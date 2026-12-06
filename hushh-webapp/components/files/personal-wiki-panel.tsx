@@ -73,6 +73,16 @@ function formatIsoDate(statusAsOf?: string, updatedAt?: number): string {
   return "—";
 }
 
+function stripMarkdownPreviewSyntax(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function formatFolderLabel(folder: string): string {
   return folder
     .split("/")
@@ -343,17 +353,19 @@ export function PersonalWikiPanel({
         setDocTarget({ kind: "wiki", page: cachedPage });
       }
       if (unavailable) return;
-      void act(
-        async () => {
+      void (async () => {
+        try {
           const detail = await FilesService.wikiPage(pageId, activeSignal);
           activeSignal.throwIfAborted();
           setDocTarget({ kind: "wiki", page: detail });
-        },
-        "Note opened",
-        false,
-      );
+        } catch {
+          if (!activeSignal.aborted) {
+            setLoadError("Could not open note. Try again.");
+          }
+        }
+      })();
     },
-    [act, getActiveSignal, ownerId, unavailable, vaultKey],
+    [getActiveSignal, ownerId, unavailable, vaultKey],
   );
 
   useEffect(() => {
@@ -485,7 +497,7 @@ export function PersonalWikiPanel({
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
           <input
             ref={importInputRef}
             type="file"
@@ -721,8 +733,8 @@ export function PersonalWikiPanel({
                           </span>
                         </div>
                         {page.tldr ? (
-                          <p className="truncate text-[11px] text-muted-foreground/80">
-                            {page.tldr}
+                          <p className="truncate text-[11.5px] text-muted-foreground/85">
+                            {stripMarkdownPreviewSyntax(page.tldr)}
                           </p>
                         ) : null}
                       </div>

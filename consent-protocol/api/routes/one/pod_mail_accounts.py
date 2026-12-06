@@ -46,6 +46,14 @@ async def account_inventory(*, consent_token: str, verifier=None, session=None, 
     }
 
 
+async def _forget_mail_sync(credential_id: str) -> None:
+    """A disconnected mailbox keeps no saved conversations or checkpoint."""
+    from hushh_mcp.services.pod_mail_sync_state import forget_mailbox
+    from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
+
+    await forget_mailbox(pod_owner_user_id(), credential_id)
+
+
 async def disconnect_account(
     account_id: str,
     *,
@@ -84,6 +92,7 @@ async def disconnect_account(
         )
     except (PodLogConflict, PodLogFenced):
         raise HTTPException(409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
+    await _forget_mail_sync(held.credential_id)
     current = store.active_mail_account(account_id)
     return {
         "accountId": account_id,

@@ -104,6 +104,50 @@ describe("what the browser asks", () => {
   });
 });
 
+describe("one card for a conversation with several requests", () => {
+  const obligation = (over: Record<string, unknown> = {}) => ({
+    id: "obl_1",
+    kind: "reply",
+    title: "Send the signed NDA",
+    reason: "Maya asked for the signed NDA.",
+    due: { date: "2026-11-24", role: "needed_by", label: "Needed by 24 November" },
+    term: null,
+    status: "open",
+    evidence: [evidence()],
+    resolution: null,
+    ...over,
+  });
+
+  it("reads every obligation with its own proof, due date and state", () => {
+    const settled = obligation({
+      id: "obl_2",
+      title: "Share the photos",
+      due: null,
+      status: "resolved",
+      resolution: evidence({ direction: "sent", from: "You", quote: "Photos attached" }),
+    });
+    const parsed = parseMailBrief(brief({ attention: [attention({ obligations: [obligation(), settled] })] }));
+    const [card] = parsed.attention;
+    expect(card!.obligations.map((item) => [item.title, item.status])).toEqual([
+      ["Send the signed NDA", "open"],
+      ["Share the photos", "resolved"],
+    ]);
+    expect(card!.obligations[0]!.due?.label).toBe("Needed by 24 November");
+    expect(card!.obligations[1]!.resolution?.quote).toBe("Photos attached");
+  });
+
+  it("makes the card its own one obligation when an answer names none", () => {
+    const [card] = parseMailBrief(brief()).attention;
+    expect(card!.obligations).toHaveLength(1);
+    expect(card!.obligations[0]).toMatchObject({ title: card!.title, status: "open", resolution: null });
+  });
+
+  it("refuses a request shown as settled without the message that settled it", () => {
+    const bad = obligation({ status: "resolved", resolution: null });
+    expect(() => parseMailBrief(brief({ attention: [attention({ obligations: [bad] })] }))).toThrow();
+  });
+});
+
 describe("what comes back", () => {
   it("reads a valid brief into plain, typed items", () => {
     const parsed = parseMailBrief(brief());
@@ -166,6 +210,22 @@ describe("what comes back", () => {
   });
 });
 
+describe("a scan that is not finished", () => {
+  it("reads a pause that saved its place, and how far the scan has got", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      scan: { checked: 300, total: 900, complete: false, paused: true },
+    });
+    expect(parsed.scanInProgress).toBe(true);
+    expect(parsed.scanPaused).toBe(true);
+    expect(parsed.scanProgress).toEqual({ checked: 300, total: 900 });
+    const done = parseMailBrief({ ...brief(), scan: { checked: 900, total: 900, complete: true, paused: false } });
+    expect(done.scanInProgress).toBeUndefined();
+    expect(done.scanPaused).toBeUndefined();
+    expect(done.scanProgress).toBeUndefined();
+  });
+});
+
 describe("how failures read", () => {
   it.each([
     ["BRIEF_UNAVAILABLE", 503, "brief_unavailable"],
@@ -186,5 +246,134 @@ describe("how failures read", () => {
     const failure = await fetchMailBrief({ vaultOwnerToken: "t" }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(MailOverviewError);
     expect((failure as MailOverviewError).reason).toBe("network");
+  });
+});
+
+const reminder = (over: Record<string, unknown> = {}) => ({
+  id: "rem_1",
+  kind: "expiry",
+  title: "Passport expires",
+  reason: "Your passport expires on this date.",
+  person: "Passport Office",
+  event_date: "2027-03-14",
+  date_text: "14 March 2027",
+  remind_on: "2026-12-14",
+  evidence: [evidence({ quote: "Your passport expires on 14 March 2027" })],
+  ...over,
+});
+
+describe("reminders", () => {
+  it("reads a reminder with the words its date came from", () => {
+    const parsed = parseMailBrief({ ...brief(), reminders: [reminder()] });
+    expect(parsed.reminders).toEqual([
+      {
+        id: "rem_1",
+        kind: "expiry",
+        title: "Passport expires",
+        reason: "Your passport expires on this date.",
+        person: "Passport Office",
+        eventDate: "2027-03-14",
+        dateText: "14 March 2027",
+        remindOn: "2026-12-14",
+        evidence: [expect.objectContaining({ quote: "Your passport expires on 14 March 2027" })],
+      },
+    ]);
+  });
+
+  it("is empty for a brief from a source that offers none", () => {
+    expect(parseMailBrief(brief()).reminders).toEqual([]);
+  });
+
+  it("leaves out a reminder it cannot fully read, and never a whole brief for one", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      reminders: [
+        reminder({ id: "rem_ok" }),
+        reminder({ id: "rem_nodate", event_date: "next spring" }),
+        reminder({ id: "rem_nokind", kind: "birthday" }),
+        reminder({ id: "rem_noquote", evidence: [] }),
+        reminder({ id: "rem_badquote", evidence: [{ source_id: "nope" }] }),
+        "not a reminder",
+        null,
+      ],
+    });
+    expect(parsed.reminders.map((row) => row.id)).toEqual(["rem_ok"]);
+  });
+
+  it("shows a reminder once, however many times it is repeated", () => {
+    expect(parseMailBrief({ ...brief(), reminders: [reminder(), reminder()] }).reminders).toHaveLength(1);
+  });
+});
+
+describe("marks from the owner's mailbox", () => {
+  it("reads a star, an important mark and a reaction as plain hints", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ signals: { starred: true, important: true, reaction: { emoji: "👍", by: "Maya Rao" } } })],
+    });
+    expect(parsed.attention[0]!.signals).toEqual({ starred: true, important: true, reaction: { emoji: "👍", by: "Maya Rao" } });
+  });
+
+  it("leaves out anything that is not exactly a mark, and shows no mark rather than an error", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ signals: { starred: "yes", important: 1, reaction: { emoji: "", by: "Maya" } } })],
+      updates: [update({ signals: "starred" })],
+    });
+    expect(parsed.attention[0]!.signals).toBeUndefined();
+    expect(parsed.updates[0]!.signals).toBeUndefined();
+  });
+});
+
+describe("how much each item matters", () => {
+  it("reads the level the product gave, with its reason", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ priority: { level: "urgent", why: "A payment is due tomorrow." } })],
+      updates: [update({ priority: { level: "important", why: "A change to the meeting time." } })],
+    });
+    expect(parsed.attention[0]!.priority).toEqual({ level: "urgent", why: "A payment is due tomorrow." });
+    expect(parsed.updates[0]!.priority).toEqual({ level: "important", why: "A change to the meeting time." });
+  });
+
+  it("does not believe a level above routine that comes without its reason", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ priority: { level: "urgent", why: "  " } }), attention({ id: "att_2", priority: { level: "important" } })],
+    });
+    expect(parsed.attention.map((item) => item.priority)).toEqual([undefined, undefined]);
+  });
+
+  it("keeps a routine or low level without a reason, and ignores a level it does not know", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ priority: { level: "low", why: "ignored" } }), attention({ id: "att_2", priority: { level: "critical", why: "x" } })],
+    });
+    expect(parsed.attention[0]!.priority).toEqual({ level: "low", why: null });
+    expect(parsed.attention[1]!.priority).toBeUndefined();
+  });
+
+  it("reads whether unchecked updates are being checked again, and nothing from a malformed value", () => {
+    expect(parseMailBrief({ ...brief(), verification: { threads: 2, recovering: true } }).verification).toEqual({ threads: 2, recovering: true });
+    expect(parseMailBrief({ ...brief(), verification: { threads: -1, recovering: true } }).verification).toBeUndefined();
+    expect(parseMailBrief({ ...brief(), verification: { threads: 1, recovering: "yes" } }).verification).toBeUndefined();
+  });
+});
+
+describe("how far back a mailbox is read", () => {
+  it("reads that a new mailbox is waiting for the owner's choice", () => {
+    expect(parseMailBrief({ ...brief(), window: { days: null, needed: true } }).window).toEqual({ days: null, needed: true });
+  });
+
+  it("reads the window a mailbox is read with, including one set before the choice existed", () => {
+    expect(parseMailBrief({ ...brief(), window: { days: 7, needed: false } }).window).toEqual({ days: 7, needed: false });
+    expect(parseMailBrief({ ...brief(), window: { days: 21, needed: false } }).window).toEqual({ days: 21, needed: false });
+  });
+
+  it("has no window for a source that keeps none, and never invents one from a malformed value", () => {
+    expect(parseMailBrief(brief()).window).toBeUndefined();
+    expect(parseMailBrief({ ...brief(), window: { days: 7 } }).window).toBeUndefined();
+    expect(parseMailBrief({ ...brief(), window: "7" }).window).toBeUndefined();
+    expect(parseMailBrief({ ...brief(), window: { days: -3, needed: false } }).window).toEqual({ days: null, needed: false });
   });
 });

@@ -22,8 +22,10 @@ class PkmAnswerCenterContributor:
                 connection.execute(
                     text("""SELECT r.request_id,r.owner_user_id,r.requester_user_id,
                 r.status,r.created_at,r.question,r.terms_digest,r.composer_consent_digest,
-                d.source_revisions, o.status AS payment_status,
-                COALESCE(o.amount_cents, r.amount_cents) AS amount_cents,
+                r.negotiation_state,r.revoked_at,r.disposed_at,
+                d.source_revisions, d.source_kind, d.vault_blob_ref,
+                o.status AS payment_status,
+                COALESCE(o.amount_cents, r.amount_cents, r.agreed_amount_cents, r.offered_amount_cents) AS amount_cents,
                 r.approved_at < now() - interval '2 minutes' AS preparation_overdue,
                 -- The resolver's proposal. Zero means nothing of the owner's
                 -- matched the question, so the requester is told the answer is
@@ -54,24 +56,36 @@ class PkmAnswerCenterContributor:
             for row in rows:
                 owner = row["owner_user_id"] == user_id
                 status = row["status"]
+                negotiation_state = row.get("negotiation_state") or "none"
+                source_kind = row.get("source_kind")
                 terminal = (
-                    status in {"answered", "declined", "cancelled", "expired"}
+                    status
+                    in {"answered", "declined", "cancelled", "expired", "not_found", "revoked"}
                     or not row["connected"]
                 )
                 staged = bool(row["answer_staged"]) and (
                     not row["answer_has_content"]
+                    or source_kind in {"vault_blob", "unified_reply"}
                     or PkmAnswerPaymentService._has_composed_answer(row, row)
                 )
-                needs = not terminal and (
-                    (
-                        owner
-                        and (
-                            status in {"pending_resolution", "awaiting_owner", "answering"}
-                            or (status == "approved" and not staged)
-                        )
+                owner_review_statuses = {
+                    "awaiting_owner_engagement",
+                    "pending_resolution",
+                    "awaiting_owner",
+                    "answering",
+                }
+                owner_turn = (
+                    negotiation_state == "countered_by_requester"
+                    or (
+                        negotiation_state != "countered_by_owner"
+                        and status in owner_review_statuses
                     )
-                    or (not owner and status == "approved")
+                    or (status == "approved" and not staged)
                 )
+                requester_turn = status == "approved" or (
+                    status in owner_review_statuses and negotiation_state == "countered_by_owner"
+                )
+                needs = not terminal and ((owner and owner_turn) or (not owner and requester_turn))
                 bucket = (
                     "history" if terminal else "incoming_requests" if needs else "outgoing_requests"
                 )
@@ -119,6 +133,13 @@ class PkmAnswerCenterContributor:
                                 if row["answer_has_content"] is None
                                 else bool(row["answer_has_content"])
                             ),
+                            "revoked_at": (
+                                row["revoked_at"].isoformat() if row.get("revoked_at") else None
+                            ),
+                            "disposed_at": (
+                                row["disposed_at"].isoformat() if row.get("disposed_at") else None
+                            ),
+                            "disposed": bool(status == "revoked"),
                         },
                     }
                 )

@@ -227,7 +227,9 @@ def test_model_callback_times_provider_and_keeps_prompt_text_out_of_logs(
     assert timing.model_call_total_ms >= 5
     if environment == "uat":
         assert timing.prompt_chars_peak == len("private system instructionprivate request text")
-        assert timing.tool_schema_chars_peak == len(repr(request.config.tools))
+        assert timing.tool_schema_chars_peak == agui_turn_timing._tool_schema_chars(
+            request.config.tools
+        )
         assert timing.history_items_peak == 1
     else:
         assert timing.prompt_chars_peak is None

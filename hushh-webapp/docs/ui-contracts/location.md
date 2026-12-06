@@ -415,7 +415,7 @@ Sources: [invitation sheet](../../components/connections/contact-invitation-shee
 | Step titles | `Invite your contacts` / `Review invitations` / `Your invitation` |
 | Selection description / review/queue description | `Choose up to 15. Contact details stay on your device.` / `One message for all selected contacts.` |
 | Search placeholder / aria | `Search contacts…` / `Search contacts to invite` |
-| Candidate group headings | `No match found` / `Not checked—mail only` |
+| Candidate group headings | `Not checked—mail only` (mail-only group) |
 | Group helper | `No match does not necessarily mean they are not on One.` |
 | Select aria / destination aria | `Select {name}` / `Destination for {name}` |
 | No selected destination | `Choose a number below` / `Choose an email below` |
@@ -433,7 +433,7 @@ Sources: [invitation sheet](../../components/connections/contact-invitation-shee
 | Link not yet available / preparation error | `An invitation link is unavailable. Retry to prepare it again.` / `Could not prepare the invitation. Check your connection and retry.` |
 | Repeat-handoff warning | `Before opening again, check your app to avoid sending the same invitation twice.` |
 | Message heading / textarea aria | `Message preview` / `Invitation message` |
-| Native composer warning | `Opens one Messages draft from your device’s messaging account. This may create a group: recipients can see each other’s numbers. Check recipients and tap Send there. Carrier charges may apply.` |
+| Native review | Shows the invitation preview and selected contacts before opening Messages. |
 | Web composer warning | `Opens one email draft with the selected addresses in BCC. Check BCC and send from your email account. Your email app must support BCC links.` |
 | Selection count | `{count} selected contact` / `{count} selected contacts` |
 | Removal visible / aria | `Remove` / `Remove {name}` |
@@ -616,7 +616,7 @@ A second pass classified the unmatched-source survey by actual caller rather tha
 | Legacy action compatibility | `action=privacy` maps to `settings`; `temp-link` maps quietly to Links | `drive-to`, `pick-me-up`, `meeting`, `safe-arrival` emit **That's no longer there.**, remove `action`, replace to `view=now`. Unknown action resolves no task. |
 | Root cold loading | **Loading location...** | A durable running share card can remain above loader. No older UI fallback. |
 | Root cold failure | Dynamic `loadError`, role alert | Banner only while `!state`; background poll failure with a usable snapshot does not flash this banner. No visible universal root Retry button in this renderer; separate One refresh command exists. |
-| Shared feature wrapper | `FeedPushPrompt context="location"` before children; live-share duration dialog mounted by wrapper | Notification control is shared Feed owner. Running-share/duration/stop interactions belong to sharing chapter. |
+| Shared feature wrapper | Live-share duration dialog mounted by wrapper; global device notification recovery is rendered by `OneAppNotificationBanner` in the signed-in One app shell | Notification prompt is shared across One rather than duplicated inside Location. Running-share/duration/stop interactions belong to sharing chapter. |
 
 Sources: [tab registry:79](../../lib/navigation/top-shell-tabs.ts#L79), [tab changes:1171](../../components/one-location/redesign/location-redesign-hub.tsx#L1172), [flow/query owners:812–1021](../../components/one-location/redesign/location-redesign-hub.tsx#L813), [close flow:1402](../../components/one-location/redesign/location-redesign-hub.tsx#L1403), [root loading:14639](../../app/one/location/page.tsx#L14485), [header:30](../../components/one-location/redesign/location-hub-summary.tsx#L30).
 

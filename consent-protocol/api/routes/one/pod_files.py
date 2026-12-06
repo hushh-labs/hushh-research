@@ -1034,3 +1034,116 @@ async def forget_workspace_state(body: WorkspaceForgetBody, owner: Owner):
             return await ws.checkpoints.forget_workspace(body.workspace_id)
     except (WorkspaceRefused, FilesRefused, PodMultiCloudStorageError) as exc:
         raise wiki_refusal(exc) from exc
+
+
+class CreateChatStagingBody(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(default="application/octet-stream", alias="mimeType", max_length=160)
+    size: int = Field(gt=0)
+    request_id: str = Field(min_length=8, max_length=128, alias="requestId")
+    thread_id: str = Field(default="", max_length=128, alias="threadId")
+    source: Literal["camera", "photos", "device", "one_files", "google_drive", "generated"] = (
+        "device"
+    )
+
+    model_config = {"populate_by_name": True}
+
+
+class PromoteChatStagingBody(BaseModel):
+    file_id: str = Field(min_length=32, max_length=32, alias="fileId")
+    target_parent: str = Field(default="root", alias="targetParent", min_length=1, max_length=32)
+    thread_id: str = Field(default="", max_length=128, alias="threadId")
+    message_id: str = Field(default="", max_length=128, alias="messageId")
+
+    model_config = {"populate_by_name": True}
+
+
+@router.post("/chat-staging/create")
+async def create_chat_staged_file(body: CreateChatStagingBody, owner: Owner):
+    from hushh_mcp.services.pod_files.chat_staging import create_staged_attachment
+
+    try:
+        async with operation(mutation=True) as library:
+            return await create_staged_attachment(
+                library,
+                name=body.name,
+                mime_type=body.mime_type,
+                size=body.size,
+                request_id=body.request_id,
+                thread_id=body.thread_id,
+                source=body.source,
+            )
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+@router.put("/chat-staging/chunk")
+async def upload_chat_staged_chunk(request: Request, owner: Owner, file_id: str, index: int):
+    try:
+        async with _receivers, operation():
+            data = bytearray()
+            async with asyncio.timeout(30):
+                async for part in request.stream():
+                    if len(data) + len(part) > CHUNK_BYTES:
+                        raise FilesRefused("FILES_CHUNK_TOO_LARGE", 413)
+                    data.extend(part)
+            async with operation(mutation=True) as library:
+                await require_files_access()
+                return await library.put_chunk(file_id, index, bytes(data))
+    except TimeoutError:
+        raise HTTPException(408, detail={"code": "FILES_UPLOAD_TIMEOUT"}) from None
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+@router.post("/chat-staging/complete")
+async def complete_chat_staged_file(body: EntryRequest, owner: Owner):
+    try:
+        async with operation(mutation=True) as library:
+            return await library.complete(body.file_id)
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+@router.get("/chat-staging/content")
+async def read_chat_staged_content(owner: Owner, file_id: str, download: bool = False):
+    from hushh_mcp.services.pod_files.chat_staging import (
+        normalize_mime_type,
+        read_attachment_bytes,
+    )
+
+    try:
+        async with operation() as library:
+            entry, raw = await read_attachment_bytes(library, file_id)
+            staging = entry.get("chatStaging") or {}
+            media_type = normalize_mime_type(staging.get("mimeType"), str(entry.get("name") or ""))
+            safe_filename = str(entry.get("name") or "attachment").replace('"', "_")
+            disposition = "attachment" if download else "inline"
+            return Response(
+                raw,
+                media_type=media_type,
+                headers={
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                    "Content-Disposition": f'{disposition}; filename="{safe_filename}"',
+                },
+            )
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+@router.post("/chat-staging/promote")
+async def promote_chat_staged_file(body: PromoteChatStagingBody, owner: Owner):
+    from hushh_mcp.services.pod_files.chat_staging import promote_staged_attachment
+
+    try:
+        async with operation(mutation=True) as library:
+            return await promote_staged_attachment(
+                library,
+                body.file_id,
+                target_parent=body.target_parent,
+                thread_id=body.thread_id,
+                message_id=body.message_id,
+            )
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc

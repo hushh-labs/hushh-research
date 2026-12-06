@@ -1,3 +1,4 @@
+import { compactActivityReceipts } from "@/lib/agent/compact-activity-receipt";
 import { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
 export { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
 import { loadAgentTurnFinancialProjection } from "@/lib/kai/plaid-vault/agent-turn-nws";
@@ -35,6 +36,8 @@ import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary"
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
 import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follow-up-suggestions";
+
+const A2UI_TOOL_NAME = "send_a2ui_json_to_client" as const;
 import { snapshotAuthSessionGeneration, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
@@ -100,6 +103,10 @@ import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/
 import { ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
+  stripAttachmentPreviewUrls,
+  type AgentMediaAttachment,
+} from "@/lib/agent/chat-attachments";
+import {
   parsePortfolioContextRequest,
   PORTFOLIO_CONTEXT_CONTRACT,
   PORTFOLIO_CONTEXT_TOOL,
@@ -124,6 +131,7 @@ export type AgentChatMessage = {
   completed_at?: string | null;
   metadata?: {
     kind?: string;
+    compactActivityReceipts?: import("@/lib/agent/compact-activity-receipt").CompactActivityReceipt[];
     display?: string;
     locationChatProposal?: MainLocationProposal;
     locationReplyFor?: string;
@@ -197,6 +205,39 @@ export type AgentChatConversation = {
   last_message_at?: string | number | null;
 };
 
+export type AdkToolTraceProvider =
+  | "gmail"
+  | "calendar"
+  | "drive"
+  | "memory"
+  | "consent"
+  | "location"
+  | "finance"
+  | "wallet"
+  | "web"
+  | "browser";
+
+export type AdkToolTraceStatus =
+  | "ok"
+  | "input_required"
+  | "proposal_ready"
+  | "blocked"
+  | "failed";
+
+export type AdkToolTraceWindow = {
+  start_date?: string;
+  end_date?: string;
+  days?: number;
+};
+
+export type AdkToolTrace = {
+  tool: string;
+  provider: AdkToolTraceProvider;
+  status: AdkToolTraceStatus;
+  item_count?: number;
+  window?: AdkToolTraceWindow;
+};
+
 export type AgentChatToolEvent = {
   callId: string;
   directiveId: string | null;
@@ -214,6 +255,8 @@ export type AgentChatToolEvent = {
   status?: string;
   /** App-authored step tag such as "Read" or "Needs review". */
   tag?: string;
+  /** Sanitized wire operational receipt (tool, provider, status, count, window). */
+  adkTrace?: AdkToolTrace;
   requiresConfirmation: boolean;
   trustedActivationRequired: boolean;
   raw: Record<string, unknown>;
@@ -235,9 +278,11 @@ export type AgentSource = {
 };
 
 export type AgentChatStreamHandlers = {
+  /** Complete projection of one live native turn. Keep surface payloads out of history. */
+  onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
   onGoalPlanProposal?: (proposal: GoalPlanInput) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
-  onBrowserTaskCreated?: () => void;
+  onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
   onReceiptPrivate?: (kind?: "portfolio" | "account") => void;
   /** At most once per turn: receipts need Gmail connected, or a sync on this device. */
@@ -266,6 +311,8 @@ export type AgentChatStreamHandlers = {
   onToken?: (token: string) => void;
   /** Provider-authored thought summary only; never raw thoughts or continuation signatures. */
   onThinkingSummary?: (chunk: string) => void;
+  /** Alias for bounded thought summaries across AG-UI and Native ADK transports. */
+  onThought?: (chunk: string) => void;
   onComplete?: (payload: { conversationId: string; model?: string }) => void;
   /** Numerical full-request accounting; no prompt or memory text. */
   onContextUsage?: (usage: { modelCallId: string; inputTokens: number; tokenCountMethod: string }) => void;
@@ -429,6 +476,24 @@ type ParkedAppActionDirective = {
   message: string;
 };
 
+function stableSerializeDirectiveValue(value: unknown): string {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return JSON.stringify(value ?? null);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerializeDirectiveValue).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${stableSerializeDirectiveValue(record[key])}`)
+    .join(",")}}`;
+}
+
+function parkedDirectiveDedupeKey(actionId: string, slots: Record<string, unknown>): string {
+  return `${actionId}:${stableSerializeDirectiveValue(slots)}`;
+}
+
 function parseStateActionDirective(
   path: string,
   value: unknown,
@@ -558,6 +623,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Information request",
     message: "Preparing an information request for your confirmation.",
     activity: "Preparing a request",
+  },
+  propose_request_counter_offer: {
+    label: "Counter-offer",
+    message: "Preparing a counter-offer card for your confirmation.",
+    activity: "Preparing a counter-offer",
+  },
+  propose_request_revocation: {
+    label: "Revoke shared answer",
+    message: "Preparing a revocation and disposal confirmation card.",
+    activity: "Preparing revocation",
   },
   list_my_connections: {
     label: "Connections",
@@ -755,6 +830,36 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking location requests you sent.",
     activity: "Checking sent location requests",
   },
+  list_eligible_location_recipients: {
+    label: "Location recipients",
+    message: "Checking who you can share location with.",
+    activity: "Checking eligible location recipients",
+  },
+  get_location_sharing_history: {
+    label: "Location history",
+    message: "Checking your location sharing history.",
+    activity: "Checking location sharing history",
+  },
+  get_location_checkin_history: {
+    label: "Check-in history",
+    message: "Checking your check-in history.",
+    activity: "Checking check-in history",
+  },
+  get_last_sos_summary: {
+    label: "SOS history",
+    message: "Checking your last SOS summary.",
+    activity: "Checking last SOS summary",
+  },
+  list_my_public_location_links: {
+    label: "Public location links",
+    message: "Checking your active public location links.",
+    activity: "Checking public location links",
+  },
+  get_location_setup_status: {
+    label: "Location setup",
+    message: "Checking your device location permission and setup.",
+    activity: "Checking location setup status",
+  },
   list_information_shared_with_me: {
     label: "Shared with you",
     message: "Checking information shared with you.",
@@ -804,6 +909,26 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Google Calendar",
     message: "Summarizing your calendar.",
     activity: "Checking your Calendar",
+  },
+  calendar_insights: {
+    label: "Google Calendar",
+    message: "Reading your week's meeting load.",
+    activity: "Reviewing your week",
+  },
+  calendar_meeting_notes: {
+    label: "Google Calendar",
+    message: "Reading the meeting notes you can access.",
+    activity: "Reading meeting notes",
+  },
+  calendar_evidence_check: {
+    label: "Google Calendar",
+    message: "Checking each point against the notes.",
+    activity: "Checking the notes",
+  },
+  calendar_changes: {
+    label: "Google Calendar",
+    message: "Checking what changed on your calendar.",
+    activity: "Checking calendar changes",
   },
   calendar_events: {
     label: "Google Calendar",
@@ -1074,6 +1199,41 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Waiting for your review.",
     activity: "Waiting for your review",
   },
+  list_skills: {
+    label: "Guidance",
+    message: "Checking available domain skills.",
+    activity: "Checking skills",
+  },
+  load_skill: {
+    label: "Guidance",
+    message: "Loading domain guidance.",
+    activity: "Loading skill",
+  },
+  load_skill_resource: {
+    label: "Guidance",
+    message: "Reading domain reference.",
+    activity: "Reading reference",
+  },
+  start_browser_task: {
+    label: "Browser",
+    message: "Working in the browser.",
+    activity: "Running browser task",
+  },
+  read_google_drive: {
+    label: "Google Drive",
+    message: "Reading from Google Drive.",
+    activity: "Reading Google Drive",
+  },
+  discover_google_drive_tools: {
+    label: "Google Drive",
+    message: "Checking Google Drive access.",
+    activity: "Checking Drive access",
+  },
+  activate_capability_pack: {
+    label: "Capabilities",
+    message: "Loaded domain capabilities.",
+    activity: "Loading capabilities",
+  },
 };
 
 const WORKSPACE_PROVIDER_NAMES: Record<string, string> = {
@@ -1111,6 +1271,196 @@ function workspaceToolPresentation(
     };
   }
   return null;
+}
+
+const ADK_TRACE_PROVIDERS = new Set<AdkToolTraceProvider>([
+  "gmail",
+  "calendar",
+  "drive",
+  "memory",
+  "consent",
+  "location",
+  "finance",
+  "wallet",
+  "web",
+  "browser",
+]);
+
+const ADK_TRACE_STATUSES = new Set<AdkToolTraceStatus>([
+  "ok",
+  "input_required",
+  "proposal_ready",
+  "blocked",
+  "failed",
+]);
+
+export function parseSafeAdkTrace(source: unknown): AdkToolTrace | null {
+  const outer = asRecord(source);
+  const candidate = asRecord(outer?.adk_trace ?? outer);
+  if (!candidate) return null;
+  const tool = typeof candidate.tool === "string" ? candidate.tool.trim() : "";
+  const provider = candidate.provider as AdkToolTraceProvider;
+  const status = candidate.status as AdkToolTraceStatus;
+  if (
+    !/^[a-z][a-z0-9_]{1,95}$/.test(tool) ||
+    /^mcp_[0-9a-f]{40}$/.test(tool) ||
+    !ADK_TRACE_PROVIDERS.has(provider) ||
+    !ADK_TRACE_STATUSES.has(status)
+  ) {
+    return null;
+  }
+  const trace: AdkToolTrace = { tool, provider, status };
+  if (
+    typeof candidate.item_count === "number" &&
+    Number.isInteger(candidate.item_count) &&
+    candidate.item_count >= 0 &&
+    candidate.item_count <= 10_000
+  ) {
+    trace.item_count = candidate.item_count;
+  }
+  const rawWindow = asRecord(candidate.window);
+  if (rawWindow) {
+    const window: AdkToolTraceWindow = {};
+    if (typeof rawWindow.start_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawWindow.start_date)) {
+      window.start_date = rawWindow.start_date;
+    }
+    if (typeof rawWindow.end_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawWindow.end_date)) {
+      window.end_date = rawWindow.end_date;
+    }
+    if (
+      typeof rawWindow.days === "number" &&
+      Number.isInteger(rawWindow.days) &&
+      rawWindow.days >= 1 &&
+      rawWindow.days <= 3660
+    ) {
+      window.days = rawWindow.days;
+    }
+    if (window.start_date || window.end_date || window.days !== undefined) {
+      trace.window = window;
+    }
+  }
+  return trace;
+}
+
+export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
+  if (trace.status === "blocked") {
+    if (trace.provider === "calendar") return "Needs Google Calendar access.";
+    if (trace.provider === "gmail") return "Needs Gmail access.";
+    if (trace.provider === "drive") return "Needs Google Drive access.";
+    if (trace.provider === "finance") return "Needs financial connection.";
+    return "Needs permission or review.";
+  }
+  if (trace.status === "failed") return "Step could not complete.";
+  if (trace.status === "input_required") return "Waiting for more detail.";
+  if (trace.status === "proposal_ready" && trace.item_count === undefined) {
+    return "Ready for your confirmation.";
+  }
+  if (trace.tool === "calendar_event_detail" && trace.item_count === undefined) {
+    return "Event details checked.";
+  }
+  if (trace.tool === "load_skill" && trace.item_count === undefined) {
+    return "Loaded domain guidance.";
+  }
+  if (typeof trace.item_count !== "number") return null;
+  const count = trace.item_count;
+  const windowNote = trace.window?.days
+    ? ` (${trace.window.days}d)`
+    : trace.window?.start_date && trace.window?.end_date
+      ? ` (${trace.window.start_date} to ${trace.window.end_date})`
+      : "";
+  if (trace.tool === "calendar_free_slots" || trace.tool === "calendar_shared_free_slots") {
+    return `${count} ${count === 1 ? "slot" : "slots"} found${windowNote}.`;
+  }
+  if (trace.tool === "calendar_events" || trace.tool === "calendar_summary") {
+    return `${count} ${count === 1 ? "event" : "events"} found${windowNote}.`;
+  }
+  if (trace.tool === "calendar_calendars") {
+    return `${count} ${count === 1 ? "calendar" : "calendars"} found.`;
+  }
+  if (trace.tool === "calendar_invitations") {
+    return `${count} ${count === 1 ? "invitation" : "invitations"} found.`;
+  }
+  if (trace.tool === "gmail_scan_receipts") {
+    return `${count} ${count === 1 ? "receipt" : "receipts"} scanned${windowNote}.`;
+  }
+  if (trace.tool === "gmail_read_attachment") {
+    return `${count} ${count === 1 ? "page" : "pages"} read.`;
+  }
+  if (trace.tool === "gmail_mailbox_insights") {
+    return `${count} ${count === 1 ? "item" : "items"} checked${windowNote}.`;
+  }
+  if (
+    trace.tool === "gmail_search_mail" ||
+    trace.tool === "gmail_list_needs_reply" ||
+    trace.tool === "ask_email_agent"
+  ) {
+    return `${count} ${count === 1 ? "thread" : "threads"} found${windowNote}.`;
+  }
+  if (trace.tool === "gmail_read_thread") {
+    return `${count} ${count === 1 ? "message" : "messages"} read.`;
+  }
+  if (trace.provider === "drive") {
+    return `${count} ${count === 1 ? "file" : "files"} checked${windowNote}.`;
+  }
+  if (trace.tool === "list_my_connections" || trace.tool === "search_my_contacts") {
+    return `${count} ${count === 1 ? "connection" : "connections"} found.`;
+  }
+  return `${count} ${count === 1 ? "item" : "items"} found${windowNote}.`;
+}
+
+export function buildNativeAdkToolEvent(
+  phase: "start" | "result",
+  input: {
+    callId: string;
+    toolName: string;
+    conversationId: string;
+    adkTrace?: AdkToolTrace | null;
+  },
+): AgentChatToolEvent | null {
+  const { callId, toolName, conversationId } = input;
+  if (
+    !callId ||
+    !toolName ||
+    toolName === FOLLOW_UP_TOOL_NAME ||
+    toolName === REACTION_TOOL_NAME ||
+    toolName === A2UI_TOOL_NAME
+  ) {
+    return null;
+  }
+  const trace = input.adkTrace ?? null;
+  const mcpTool = toolName === "connected_tool" || /^mcp_[0-9a-f]{40}$/.test(toolName);
+  const presentation =
+    workspaceToolPresentation(toolName, trace?.provider) ?? SERVER_TOOL_PRESENTATION[toolName];
+  if (!mcpTool && !presentation) return null;
+  const label = presentation?.label ?? "Connected tool";
+  const activity = presentation?.activity ?? "Using a connected tool";
+  const traceSummary = phase === "result" && trace ? formatAdkTraceSummary(trace) : null;
+  const baseMessage =
+    presentation?.message ??
+    (phase === "result" ? "Connector call finished." : "Using a connected tool.");
+  const blocked = trace?.status === "blocked" || trace?.status === "failed";
+  return {
+    callId,
+    directiveId: null,
+    conversationId,
+    contextRevision: null,
+    expiresAt: null,
+    actionId: null,
+    label,
+    activity,
+    execution: blocked ? "blocked" : "server",
+    slots: trace?.provider ? { provider: trace.provider } : {},
+    message: traceSummary ?? baseMessage,
+    ...(blocked ? { status: "blocked" } : {}),
+    ...(trace ? { adkTrace: trace } : {}),
+    requiresConfirmation: false,
+    trustedActivationRequired: false,
+    raw: {
+      protocol: "native-adk",
+      toolName,
+      ...(trace?.provider ? { provider: trace.provider } : {}),
+    },
+  };
 }
 
 export const TURN_ACTIVITY_TYPE = "one.turn_activity.v1" as const;
@@ -1172,12 +1522,21 @@ export function parseRestoredTurnActivity(descriptor: unknown): RestoredActivity
   if (!record || record.activityType !== TURN_ACTIVITY_TYPE) return [];
   const steps = asRecord(record.content)?.steps;
   if (!Array.isArray(steps)) return [];
-  return steps.slice(-10).flatMap((value): RestoredActivityStep[] => {
+  return steps.slice(-32).flatMap((value): RestoredActivityStep[] => {
     const step = asRecord(value);
     const id = typeof step?.id === "string" ? step.id.trim().slice(0, 128) : "";
     const toolName = typeof step?.tool === "string" ? step.tool : "";
     const rawStatus = step?.status;
-    if (!step || !id || !toolName || (toolName === FOLLOW_UP_TOOL_NAME || toolName === REACTION_TOOL_NAME)) return [];
+    if (
+      !step ||
+      !id ||
+      !toolName ||
+      toolName === FOLLOW_UP_TOOL_NAME ||
+      toolName === REACTION_TOOL_NAME ||
+      toolName === A2UI_TOOL_NAME
+    ) {
+      return [];
+    }
     const mcp = /^mcp_[0-9a-f]{40}$/.test(toolName);
     const presentation = workspaceToolPresentation(toolName, step.provider) ??
       SERVER_TOOL_PRESENTATION[toolName];
@@ -1331,6 +1690,41 @@ export type AgentChatConsentContinuation = {
 
 export type { PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
 
+const _warmTurnCooldownByKey = new Map<string, number>();
+
+/**
+ * Warm non-blocking turn prerequisites (connector configurations and optional
+ * local memory/session caches) off the critical send path so first-turn latency
+ * avoids cold pre-stream waterfalls.
+ */
+export function warmAgentChatTurnPrerequisites(input: {
+  userId?: string | null;
+  loadConnectorConfigurations?: () => Promise<CustomConnectorConfiguration[]>;
+  warmMemory?: () => Promise<unknown>;
+  signal?: AbortSignal;
+}): void {
+  const userId = typeof input.userId === "string" ? input.userId.trim() : "";
+  if (!userId || input.signal?.aborted) return;
+  const owner = snapshotValidatedAuthSessionOwner();
+  if (!owner || owner.userId !== userId || !isValidatedAuthSessionOwnerCurrent(owner)) return;
+  const vaultEpoch = snapshotVaultSessionEpoch();
+  const key = `${userId}:${String(vaultEpoch)}`;
+  const now = Date.now();
+  const lastWarmedAt = _warmTurnCooldownByKey.get(key) ?? 0;
+  if (now - lastWarmedAt < 30_000) return;
+  if (_warmTurnCooldownByKey.size >= 32 && !_warmTurnCooldownByKey.has(key)) {
+    const oldest = _warmTurnCooldownByKey.keys().next().value;
+    if (oldest !== undefined) _warmTurnCooldownByKey.delete(oldest);
+  }
+  _warmTurnCooldownByKey.set(key, now);
+  if (input.loadConnectorConfigurations) {
+    void input.loadConnectorConfigurations().catch(() => undefined);
+  }
+  if (input.warmMemory) {
+    void input.warmMemory().catch(() => undefined);
+  }
+}
+
 /** Start the first catalog read beside memory preparation, without adding a cache. */
 export function prepareAgentChatConnectorConfigurations(input: {
   userId: string;
@@ -1339,6 +1733,9 @@ export function prepareAgentChatConnectorConfigurations(input: {
 }): () => Promise<CustomConnectorConfiguration[]> {
   const owner = snapshotValidatedAuthSessionOwner();
   const vaultEpoch = snapshotVaultSessionEpoch();
+  if (owner && owner.userId === input.userId && isValidatedAuthSessionOwnerCurrent(owner)) {
+    _warmTurnCooldownByKey.set(`${input.userId}:${String(vaultEpoch)}`, Date.now());
+  }
   const assertCurrent = () => {
     input.signal?.throwIfAborted();
     if (!owner || owner.userId !== input.userId ||
@@ -1426,10 +1823,13 @@ async function streamAgentChatAttempt(input: {
   locationChatReview?: boolean;
   locationChatConversation?: boolean;
   locationChatContinuation?: MainLocationContinuation;
+  /** Out-of-band encrypted pod attachment handles (up to 10 files / 100 MB). */
+  mediaAttachments?: AgentMediaAttachment[];
   signal?: AbortSignal;
   handlers?: AgentChatStreamHandlers;
   /** A keyed native interrupt recovered from the pod; never a new user turn. */
-  resumeMcpReview?: { interruptId: string; reference: McpCallReviewReference; approval: McpCallApproval | null };
+  resumeMcpReview?: { interruptId: string; reference: McpCallReviewReference; approval: McpCallApproval | null;
+    transport?: "native-adk-v1" };
 }, carriedAttempt?: ProductAttempt | null): Promise<{
   conversationId: string | null;
   model: string | null;
@@ -1461,7 +1861,7 @@ async function streamAgentChatAttempt(input: {
   const handlers = input.handlers ?? {};
   const locationReviewProps = input.locationChatReview ? {
     locationChatReview: true,
-    ...(input.locationChatConversation ? { locationChatConversation: true } : {}),
+    ...(input.locationChatConversation ? { locationChatConversation: true, locationChatTimedApproval: true } : {}),
     ...(input.locationChatContinuation ? { locationChatContinuation: input.locationChatContinuation } : {}),
   } : {};
   const mcpOwner = snapshotValidatedAuthSessionOwner();
@@ -1509,6 +1909,113 @@ async function streamAgentChatAttempt(input: {
     for (const item of mcpConfigurations) connectorNames.set(item.connectorId, item.displayName);
     return { mcpConfigurations };
   };
+  const nativeResume = recovered?.transport === "native-adk-v1";
+  const officialNative = process.env.NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT === "1";
+  // A Dev browser may try Finance visuals only against a private runtime that
+  // advertises the installed preview. Ordinary releases still use the SDK gate.
+  const devFinanceVisuals = !officialNative && process.env.NEXT_PUBLIC_APP_ENV === "dev" &&
+    input.mainChat === true && Boolean(handlers.onNativeOutput);
+  // Candidate rollout: existing placements and unsupported continuation types
+  // keep their current transport until their native contracts are available.
+  const nativeFreshTurn = (officialNative || devFinanceVisuals) &&
+    !recovered && !input.attachments?.length && !input.consentContinuation && !input.financeShare &&
+    !input.feedAttention && !input.personSelectionHandle && !input.gmailInformationRequestWorkflowId &&
+    !input.driveSearchSelection && !input.pendingEmailDraft && !input.emailMemoryProjection &&
+    !input.emailMemoryCommit;
+  if (nativeResume || nativeFreshTurn) {
+    const {
+      admitsNativeCloudChat, streamNativeCloudChat, NATIVE_CLOUD_CHAT_TRANSPORT, DEV_FINANCE_VISUAL_MODE,
+    } = await import("./native-cloud-chat");
+    const visualMode = devFinanceVisuals ? DEV_FINANCE_VISUAL_MODE : undefined;
+    const headers = { Authorization: `Bearer ${input.vaultOwnerToken}`, "Content-Type": "application/json",
+      ...(await oneChatKeyHeaders(input.vaultKey)) };
+    const admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, input.signal,
+      !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
+      visualMode,
+    ).catch(() => false);
+    assertTurnSessionCurrent();
+    if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
+    if (admitted) {
+      const [connectors, turnLocation] = await Promise.all([connectorProjection(), resolveTurnLocation()]);
+      assertTurnSessionCurrent();
+      const approval = recovered?.approval;
+      const runId = crypto.randomUUID();
+      const portfolio = visualMode && !recovered && input.vaultKey && input.vaultOwnerToken
+        ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
+        : undefined;
+      const wireMediaAttachments = input.mediaAttachments?.length
+        ? stripAttachmentPreviewUrls(input.mediaAttachments)
+        : [];
+      const body = JSON.stringify({
+        transport: NATIVE_CLOUD_CHAT_TRANSPORT,
+        ...(visualMode ? { visualMode } : {}),
+        ...(portfolio ? { portfolioContext: true } : {}),
+        threadId,
+        runId,
+        ...(recovered ? { decision: { interruptId: recovered.interruptId, confirmed: Boolean(approval) } }
+          : {
+              ...(input.message.trim() ? { message: input.message } : {}),
+              ...(wireMediaAttachments.length ? { attachments: wireMediaAttachments } : {}),
+            }),
+        forwardedProps: {
+          ...connectors, timezone, turnLocation, communicationPreferences, screenContext: input.screenContext,
+          specialistFocus: input.specialistFocus, mainChat: input.mainChat,
+          ...(wireMediaAttachments.length ? { chatAttachments: wireMediaAttachments } : {}),
+          ...(!nativeResume ? locationReviewProps : {}),
+          ...(approval ? { mcpApproval: {
+            directiveId: approval.directiveId, connectorId: approval.connectorId, toolName: approval.toolName,
+            pendingHandle: approval.pendingHandle, receipt: approval.receipt,
+          } } : {}),
+        },
+      });
+      const begun = Date.now();
+      const transportAbort = new AbortController();
+      let detached = false;
+      const detach = () => { detached = true; transportAbort.abort(); };
+      const cancel = () => {
+        if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detach();
+        else transportAbort.abort();
+      };
+      const unregister = registerAttachedAgentTurn({ ownerId: input.userId, conversationId: threadId, detach });
+      input.signal?.addEventListener("abort", cancel, { once: true });
+      const current = () => turnSessionCurrent() && !transportAbort.signal.aborted;
+      try {
+        const output = await streamNativeCloudChat({
+          request: { method: "POST", headers, body, signal: transportAbort.signal },
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers, portfolio,
+          locationChatReview: !nativeResume && input.locationChatReview,
+        });
+        if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        if (!handlers.onNativeOutput && output.settledText) handlers.onToken?.(output.settledText);
+        const interrupted = output.status === "awaiting_review";
+        if (interrupted) {
+          const { recoverMcpReviews } = await import("@/lib/agent/mcp-review-recovery");
+          const reviews = await recoverMcpReviews({
+            userId: input.userId, vaultOwnerToken: input.vaultOwnerToken, vaultKey: input.vaultKey,
+            loadConnectorConfigurations: input.loadConnectorConfigurations, conversationId: threadId,
+            transport: NATIVE_CLOUD_CHAT_TRANSPORT, handlers, isCurrent: current,
+          });
+          if (!current() || !reviews.length) throw new Error("Reconnect to restore the connector review.");
+          for (const review of reviews) handlers.onMcpReview?.(review);
+          handlers.onInterrupt?.({ conversationId: threadId });
+        } else {
+          handlers.onComplete?.({ conversationId: threadId });
+        }
+        return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
+      } catch (error) {
+        if (detached) return { conversationId: threadId, model: null, text: "", interrupted: false, detached };
+        const refusal = error instanceof Error ? chatKeyRefusalCode(error.message) : null;
+        if (refusal) throw routeChatKeyRefusal(refusal, mcpVaultEpoch);
+        if (error instanceof Error && error.message === "AGENT_STREAM_INCOMPLETE") {
+          throw new AgentChatStreamLostError(threadId, begun);
+        }
+        throw error;
+      } finally {
+        input.signal?.removeEventListener("abort", cancel);
+        unregister();
+      }
+    }
+  }
   // Callers may have started their catalog read beside Soul preparation. For
   // other callers, overlap it with the derived key and optional location read.
   const initialConnectorProjection = connectorProjection();
@@ -1877,8 +2384,21 @@ async function streamAgentChatAttempt(input: {
       attemptProducedOutput = false;
       suppressTransientPodBusy = retryIndex < POD_CHAT_BUSY_RETRY_DELAYS_MS.length;
       liveness.start();
+      const wireChatAttachments = input.mediaAttachments?.length
+        ? { chatAttachments: stripAttachmentPreviewUrls(input.mediaAttachments) }
+        : {};
       try {
-        await agent.runAgent({ ...parameters, forwardedProps: { ...parameters.forwardedProps, ...locationReviewProps } }, subscriber);
+        await agent.runAgent(
+          {
+            ...parameters,
+            forwardedProps: {
+              ...parameters.forwardedProps,
+              ...locationReviewProps,
+              ...wireChatAttachments,
+            },
+          },
+          subscriber,
+        );
       } catch (err) {
         if (
           suppressTransientPodBusy &&
@@ -1967,6 +2487,7 @@ async function streamAgentChatAttempt(input: {
   const wikiArgs = new Map<string, string>();
   const publishedMcpReviews = new Set<string>();
   const emittedStateDirectivePaths = new Set<string>();
+  const emittedParkedDirectiveKeys = new Set<string>();
   const toolPayload = (callId: string, name: string, args: Record<string, unknown> = {}): AgentChatToolEvent => {
     const actionId = tools.find((tool) => tool.name === name)?.metadata?.actionId;
     const action = getKaiActionById(typeof actionId === "string" ? actionId : null);
@@ -2235,7 +2756,9 @@ async function streamAgentChatAttempt(input: {
         const metadata = (event as { metadata?: unknown }).metadata;
         if (asRecord(metadata)?.husshThoughtSummary === true &&
             typeof delta === "string" && delta.length > 0) {
-          handlers.onThinkingSummary?.(delta.slice(0, 2048));
+          const summary = delta.slice(0, 2048);
+          handlers.onThinkingSummary?.(summary);
+          handlers.onThought?.(summary);
         }
       }
       return String(event.type).startsWith("REASONING_")
@@ -2250,6 +2773,22 @@ async function streamAgentChatAttempt(input: {
     },
     onMessagesSnapshotEvent: (snapshot) => {
       const { event } = snapshot;
+      if (Array.isArray(event.messages)) {
+        for (const msg of event.messages) {
+          const rec = asRecord(msg);
+          const calls = rec?.toolCalls ?? rec?.tool_calls;
+          if (!Array.isArray(calls)) continue;
+          for (const call of calls) {
+            const callRec = asRecord(call);
+            const fnRec = asRecord(callRec?.function);
+            const id = typeof callRec?.id === "string" ? callRec.id : "";
+            const fnName = typeof fnRec?.name === "string" ? fnRec.name : "";
+            if (id && fnName && !toolNames.has(id)) {
+              toolNames.set(id, fnName);
+            }
+          }
+        }
+      }
       const serverMessageId = lastAssistantMessageId(event.messages);
       if (serverMessageId) handlers.onServerMessageId?.(serverMessageId);
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
@@ -2281,8 +2820,14 @@ async function streamAgentChatAttempt(input: {
     onToolCallStartEvent: ({ event }) => {
       attemptProducedOutput = true;
       toolNames.set(event.toolCallId, event.toolCallName);
-      // Follow-ups are chips under the answer, not a step the person waits on.
-      if (event.toolCallName === FOLLOW_UP_TOOL_NAME || event.toolCallName === REACTION_TOOL_NAME) return;
+      // Follow-ups, reactions, and A2UI surface emitters render directly as UI, never as tool steps.
+      if (
+        event.toolCallName === FOLLOW_UP_TOOL_NAME ||
+        event.toolCallName === REACTION_TOOL_NAME ||
+        event.toolCallName === A2UI_TOOL_NAME
+      ) {
+        return;
+      }
       if (event.toolCallName === "adk_request_confirmation") confirmationArgs.set(event.toolCallId, "");
       if (event.toolCallName === ACCOUNT_CONTEXT_TOOL || event.toolCallName === PORTFOLIO_CONTEXT_TOOL ||
           RECEIPT_FUNCTIONS.includes(event.toolCallName as ReceiptFunction)) receiptArgs.set(event.toolCallId, "");
@@ -2337,7 +2882,13 @@ async function streamAgentChatAttempt(input: {
         startPlaidCall(event.toolCallId, toolCallName as PlaidToolName, toolCallArgs);
         return;
       }
-      if (toolCallName === FOLLOW_UP_TOOL_NAME || toolCallName === REACTION_TOOL_NAME) return;
+      if (
+        toolCallName === FOLLOW_UP_TOOL_NAME ||
+        toolCallName === REACTION_TOOL_NAME ||
+        toolCallName === A2UI_TOOL_NAME
+      ) {
+        return;
+      }
       if (toolCallName === "adk_request_confirmation") {
         const streamed = confirmationArgs.get(event.toolCallId);
         confirmationArgs.delete(event.toolCallId);
@@ -2379,39 +2930,79 @@ async function streamAgentChatAttempt(input: {
       );
     },
     onToolCallResultEvent: ({ event }) => {
-      const toolName = toolNames.get(event.toolCallId) || "";
+      const wireAdkTrace = parseSafeAdkTrace((event as { metadata?: unknown }).metadata);
+      const rawToolCallName =
+        typeof (event as { toolCallName?: unknown }).toolCallName === "string"
+          ? ((event as { toolCallName?: string }).toolCallName ?? "").trim()
+          : "";
+      const envelopeRecord = parseRecord(event.content);
+      const envelopeOperation =
+        envelopeRecord &&
+        (envelopeRecord.schema === "receipt_result.v1" ||
+          envelopeRecord.schema === "wiki_result.v1" ||
+          envelopeRecord.schema === "plaid_result.v1") &&
+        typeof envelopeRecord.operation === "string"
+          ? envelopeRecord.operation
+          : "";
+      const toolName =
+        toolNames.get(event.toolCallId) ||
+        wireAdkTrace?.tool ||
+        rawToolCallName ||
+        envelopeOperation ||
+        "";
+      if (toolName === A2UI_TOOL_NAME) {
+        return;
+      }
+      const emitToolResult = (payload: AgentChatToolEvent) => {
+        if (wireAdkTrace) {
+          payload.adkTrace = wireAdkTrace;
+          const summary = formatAdkTraceSummary(wireAdkTrace);
+          if (summary) {
+            payload.message = summary;
+          }
+          if (wireAdkTrace.status === "blocked") {
+            payload.status = "blocked";
+            payload.execution = "blocked";
+          } else if (wireAdkTrace.status === "failed") {
+            payload.status = "error";
+          } else if (wireAdkTrace.status === "input_required") {
+            payload.status = "waiting";
+          }
+        }
+        handlers.onToolResult?.(payload);
+      };
       if (toolName === "propose_location_action") {
         if (input.locationChatReview && turnSessionCurrent()) {
           const proposal = parseMainLocationProposal(event.content);
           if (proposal) handlers.onLocationProposal?.(proposal);
         }
-        handlers.onToolResult?.(toolPayload(event.toolCallId, toolName));
+        emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
       if (toolName === "propose_goal_plan") {
         const proposal = readGoalPlanProposal(event.content);
         if (proposal) handlers.onGoalPlanProposal?.(proposal);
-        handlers.onToolResult?.(toolPayload(event.toolCallId, toolName));
+        emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
       if (toolName === "start_browser_task") {
         const result = browserTaskProgress(event.content, input.userId);
-        if (result.accepted) handlers.onBrowserTaskCreated?.();
-        handlers.onToolResult?.({ ...toolPayload(event.toolCallId, toolName, {}), ...result.event });
+        if (result.accepted) handlers.onBrowserTaskCreated?.(result.taskId);
+        emitToolResult({ ...toolPayload(event.toolCallId, toolName, {}), ...result.event });
         return;
       }
       if (toolName === ACCOUNT_CONTEXT_TOOL || toolName === PORTFOLIO_CONTEXT_TOOL || RECEIPT_FUNCTIONS.includes(toolName as ReceiptFunction)) {
         const payload = toolPayload(event.toolCallId, toolName);
         payload.raw = { protocol: "ag-ui", toolName };
         payload.message = toolName === ACCOUNT_CONTEXT_TOOL ? "Private account read finished." : toolName === PORTFOLIO_CONTEXT_TOOL ? "Private portfolio read finished." : "Receipt function finished for this turn.";
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       if (WIKI_TOOL_NAMES.includes(toolName as WikiToolName)) {
         const payload = toolPayload(event.toolCallId, toolName);
         payload.raw = { protocol: "ag-ui", toolName };
         payload.message = "Personal note checked for this turn.";
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       if (PLAID_TOOL_NAMES.includes(toolName as PlaidToolName)) {
@@ -2421,7 +3012,7 @@ async function streamAgentChatAttempt(input: {
           toolName === "sync_plaid_connector"
             ? "Live Plaid balances synced for this turn."
             : "Connected financial accounts checked for this turn.";
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       if (toolName === REACTION_TOOL_NAME) {
@@ -2467,7 +3058,7 @@ async function streamAgentChatAttempt(input: {
             ? "Waiting for your review."
             : "Connector call needs attention.";
         payload.raw = { protocol: "ag-ui", toolName };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       const workspaceConnectorTool =
@@ -2483,7 +3074,7 @@ async function streamAgentChatAttempt(input: {
           : result?.status === "input_required" ? "Choose the file again."
             : "Drive file could not be checked.";
         payload.raw = { protocol: "ag-ui", toolName };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       if (toolName === "probe_private_connector") {
@@ -2495,7 +3086,7 @@ async function streamAgentChatAttempt(input: {
         payload.message = experience?.type === "one.custom_connector_probe.v1" && experience.status !== "failed"
           ? "One checked that server." : "That server could not be checked.";
         payload.raw = { protocol: "ag-ui", toolName };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         if (experience) handlers.onStructuredExperience?.(experience, event.toolCallId);
         return;
       }
@@ -2516,7 +3107,7 @@ async function streamAgentChatAttempt(input: {
           ? parseRecord(event.content)?.status === "ok" ? "Drive status checked." : "Drive status could not be checked."
           : specialistReadMessage(toolName, statusForMessage, own?.metadata_only === true);
         payload.raw = { protocol: "ag-ui", toolName };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         if (experience && unwrapped?.status !== "no_match") {
           if (experience.type === "one.workspace_connector_setup.v1") {
             sawConnectorSetupCard = true;
@@ -2546,7 +3137,7 @@ async function streamAgentChatAttempt(input: {
           toolName,
           ...(toolName === "inspect_private_connectors" ? {} : { provider: safeArgs.provider }),
         };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         if (experience) {
           if (experience.type === "one.workspace_connector_setup.v1") {
             sawConnectorSetupCard = true;
@@ -2554,6 +3145,14 @@ async function streamAgentChatAttempt(input: {
           handlers.onStructuredExperience?.(experience, event.toolCallId);
         }
         return;
+      }
+      if (!toolName && !wireAdkTrace) {
+        // An unmapped internal tool-result echo without a known tool name or
+        // ADK trace should not emit a generic "Agent step" placeholder row.
+        const parkedOnly = parseParkedAppActionDirective(event.content);
+        if (!parkedOnly) {
+          return;
+        }
       }
       const payload = toolPayload(
         event.toolCallId,
@@ -2580,7 +3179,7 @@ async function streamAgentChatAttempt(input: {
           invalidateFilesMutationCache(input.userId);
         }
       }
-      handlers.onToolResult?.(payload);
+      emitToolResult(payload);
       const pendingIds = parsePendingConsentRequestIds(toolName, event.content);
       if (pendingIds.length > 0) {
         handlers.onPendingConsentRequests?.(pendingIds);
@@ -2590,46 +3189,50 @@ async function streamAgentChatAttempt(input: {
       // the workspace stages it or routes it through the governed executor.
       const parked = parseParkedAppActionDirective(event.content);
       if (parked) {
-        const action = getKaiActionById(parked.actionId);
-        const parkedLabel = action?.label || parked.actionId;
-        const parkedRequiresConfirmation =
-          parked.needsConfirmation || action?.execution_policy === "confirm_required";
-        const parkedTrustedActivationRequired =
-          parked.trustedActivationRequired ||
-          action?.activation_policy === "trusted_activation_required";
-        handlers.onToolWaiting?.({
-          callId: `${event.toolCallId}:directive`,
-          directiveId: event.toolCallId,
-          conversationId: threadId,
-          contextRevision: null,
-          expiresAt: null,
-          actionId: parked.actionId,
-          label: parkedLabel,
-          execution: "frontend",
-          slots: parked.slots,
-          // A parked directive that owes no confirmation runs at once in the
-          // workspace, so the sentence may only promise a pause when one is owed.
-          message: action
-            ? describeDirectiveForOwner(parked.actionId, parkedLabel, parked.slots, {
-                requiresConfirmation:
-                  parkedRequiresConfirmation || parkedTrustedActivationRequired,
-              })
-            : parked.message || "One is ready to continue.",
-          requiresConfirmation: parkedRequiresConfirmation,
-          trustedActivationRequired: parkedTrustedActivationRequired,
-          raw: {
-            protocol: "ag-ui",
-            toolName,
-            args: {},
-            parked: true,
-            // The run does not pause for a parked directive; there is no
-            // interrupt to resume. The workspace still needs a resume hook to
-            // treat this like any other staged frontend action.
-            resume: async () => undefined,
-          },
-        });
-        if (parkedRequiresConfirmation || parkedTrustedActivationRequired) {
-          stopAfterConfirmation();
+        const dedupeKey = parkedDirectiveDedupeKey(parked.actionId, parked.slots);
+        if (!emittedParkedDirectiveKeys.has(dedupeKey)) {
+          emittedParkedDirectiveKeys.add(dedupeKey);
+          const action = getKaiActionById(parked.actionId);
+          const parkedLabel = action?.label || parked.actionId;
+          const parkedRequiresConfirmation =
+            parked.needsConfirmation || action?.execution_policy === "confirm_required";
+          const parkedTrustedActivationRequired =
+            parked.trustedActivationRequired ||
+            action?.activation_policy === "trusted_activation_required";
+          handlers.onToolWaiting?.({
+            callId: `${event.toolCallId}:directive`,
+            directiveId: event.toolCallId,
+            conversationId: threadId,
+            contextRevision: null,
+            expiresAt: null,
+            actionId: parked.actionId,
+            label: parkedLabel,
+            execution: "frontend",
+            slots: parked.slots,
+            // A parked directive that owes no confirmation runs at once in the
+            // workspace, so the sentence may only promise a pause when one is owed.
+            message: action
+              ? describeDirectiveForOwner(parked.actionId, parkedLabel, parked.slots, {
+                  requiresConfirmation:
+                    parkedRequiresConfirmation || parkedTrustedActivationRequired,
+                })
+              : parked.message || "One is ready to continue.",
+            requiresConfirmation: parkedRequiresConfirmation,
+            trustedActivationRequired: parkedTrustedActivationRequired,
+            raw: {
+              protocol: "ag-ui",
+              toolName,
+              args: {},
+              parked: true,
+              // The run does not pause for a parked directive; there is no
+              // interrupt to resume. The workspace still needs a resume hook to
+              // treat this like any other staged frontend action.
+              resume: async () => undefined,
+            },
+          });
+          if (parkedRequiresConfirmation || parkedTrustedActivationRequired) {
+            stopAfterConfirmation();
+          }
         }
       }
       const experience = parseAgentToolResultExperience(
@@ -2730,6 +3333,12 @@ async function streamAgentChatAttempt(input: {
           const actionEvent = parseStateActionDirective(op.path, op.value, threadId);
           if (actionEvent) {
             emittedStateDirectivePaths.add(op.path);
+            const dedupeKey = parkedDirectiveDedupeKey(
+              actionEvent.actionId || "",
+              actionEvent.slots || {},
+            );
+            if (emittedParkedDirectiveKeys.has(dedupeKey)) continue;
+            emittedParkedDirectiveKeys.add(dedupeKey);
             handlers.onToolWaiting?.(actionEvent);
             if (
               actionEvent.requiresConfirmation ||
@@ -2963,6 +3572,7 @@ async function streamAgentChatAttempt(input: {
         emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
         ...(portfolioContextEnabled ? {
           portfolioContextContract: PORTFOLIO_CONTEXT_CONTRACT,
+          portfolioContextExpanded: true,
           portfolioSwitchContract: PORTFOLIO_SWITCH_CONTRACT,
         } : {}),
         ...(sharedWikiSession ? { wikiClientReady: true } : {}),
@@ -2996,12 +3606,23 @@ async function streamAgentChatAttempt(input: {
       const privateReadLabel = accountRead ? "Account read" : portfolioRead ? "Portfolio read" : "Receipt analysis";
       if (mcpReviews.size) throw new Error(`${privateReadLabel} must complete in its own authorized turn. Ask again.`);
       if (!receiptSessionCurrent()) throw new Error(`${privateReadLabel} authority changed. Unlock and ask again.`);
+      for (const item of receiptToolResults) {
+        const donePayload = toolPayload(item.toolCallId, item.toolName);
+        donePayload.raw = { protocol: "ag-ui", toolName: item.toolName };
+        donePayload.message =
+          item.toolName === ACCOUNT_CONTEXT_TOOL
+            ? "Private account read finished."
+            : item.toolName === PORTFOLIO_CONTEXT_TOOL
+              ? "Private portfolio read finished."
+              : "Receipt function finished for this turn.";
+        handlers.onToolResult?.(donePayload);
+      }
       // Only the receipt replies: replaying run A's question made the bridge start a second run beside the receipt call.
       agent.setMessages(receiptToolResults.map(item => ({ id: crypto.randomUUID(), role: "tool" as const, toolCallId: item.toolCallId,
         content: JSON.stringify({ schema: "receipt_result.v1", operation: item.toolName, ephemeral_result: true }) })));
       await runUntilTerminal({ tools, context: [], forwardedProps: {
         timezone, screenContext: input.screenContext, communicationPreferences, receiptToolResults, emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
-        ...(portfolioRead ? { portfolioContextContract: PORTFOLIO_CONTEXT_CONTRACT } : {}),
+        ...(portfolioRead ? { portfolioContextContract: PORTFOLIO_CONTEXT_CONTRACT, portfolioContextExpanded: true } : {}),
         ...(accountRead ? { accountContextContract: ACCOUNT_CONTEXT_CONTRACT } : {}),
       } });
       if (!receiptSessionCurrent()) throw new Error(`${privateReadLabel} authority changed. Ask again.`);
@@ -3288,6 +3909,52 @@ export function createQueuedInputPorts(getVaultOwnerToken: () => string | null, 
   return queuedInputPorts(getVaultOwnerToken, readError, isCurrent);
 }
 
+export class AgentChatSearchUnavailableError extends Error {
+  constructor() { super("Message search is not available on this agent yet."); }
+}
+
+export type AgentChatSearchResult = {
+  conversation: AgentChatConversation;
+  messageId: string | null;
+  excerpt: string;
+  createdAt: number | string | null;
+};
+export type AgentChatSearchPage = {
+  results: AgentChatSearchResult[]; nextCursor: string | null; incomplete: boolean;
+};
+
+export async function searchAgentChatHistory(input: {
+  query: string; cursor?: string; vaultOwnerToken: string; vaultKey: string; signal?: AbortSignal;
+}): Promise<AgentChatSearchPage> {
+  const owner = snapshotValidatedAuthSessionOwner();
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => !!owner && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch);
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  const response = await sendWithChatKey(async () => {
+    const result = await ApiService.searchAgentChatHistory(input);
+    input.signal?.throwIfAborted();
+    if (!current()) throw new Error("Chat search session changed");
+    return result;
+  });
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  if (response.status === 404 || response.status === 405) throw new AgentChatSearchUnavailableError();
+  if (!response.ok) throw new Error("Chat search is unavailable. Please try again.");
+  const page = await response.json() as AgentChatSearchPage;
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  if (!Array.isArray(page.results) || page.results.length > 20 ||
+      !(page.nextCursor === null || typeof page.nextCursor === "string" && page.nextCursor.length <= 1024) ||
+      typeof page.incomplete !== "boolean" || page.results.some(row =>
+        !row?.conversation || typeof row.conversation.id !== "string" ||
+        !(row.messageId === null || typeof row.messageId === "string") ||
+        typeof row.excerpt !== "string" || row.excerpt.length > 222)) {
+    throw new Error("Chat search response is unavailable. Please try again.");
+  }
+  return page;
+}
+
 export async function listAgentChatConversations(input: {
   userId: string;
   vaultOwnerToken: string;
@@ -3330,6 +3997,7 @@ export async function getAgentChatHistory(input: {
         kind?: string;
         display?: string;
         locationChatProposal?: unknown;
+        compactActivityReceipts?: unknown;
         structuredExperience?: {
           activityType?: string;
           content?: unknown;
@@ -3398,6 +4066,8 @@ export async function getAgentChatHistory(input: {
         completed_at: message.completed_at,
         metadata: message.metadata
           ? {
+              ...(message.role === "assistant" && compactActivityReceipts(message.metadata.compactActivityReceipts).length
+                ? { compactActivityReceipts: compactActivityReceipts(message.metadata.compactActivityReceipts) } : {}),
               kind: message.metadata.kind,
               display: message.metadata.display,
               ...(locationChatProposal ? { locationChatProposal } : {}),

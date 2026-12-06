@@ -1,10 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import {
+  ChevronLeftIcon as ChevronLeft,
   SpinnerGapIcon as Loader2,
   LockIcon as Lock,
   ShieldWarningIcon as ShieldAlert,
 } from "@/components/icons";
+import { SecretsListGroup } from "@/components/secrets/secrets-list-group";
+import { useBackLayer } from "@/lib/navigation/back-layers";
 
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import {
@@ -69,6 +73,18 @@ export function PkmNaturalPanelBody({
   retainedOwners?: NativeMemoryRetainedOwners;
   locationSearch?: { query: string; setQuery: (value: string) => void };
 }) {
+  const [localSecretsOpen, setLocalSecretsOpen] = useState(false);
+  const secretsOpen = retainedOwners?.secrets ? retainedOwners.secrets.open : localSecretsOpen;
+  const setSecretsOpen = retainedOwners?.secrets ? retainedOwners.secrets.setOpen : setLocalSecretsOpen;
+  const activeRoute = normalizeStaticExportPathname(usePathname() ?? ROUTES.PKM);
+  useBackLayer(
+    activeRoute,
+    !retainedOwners?.secrets && secretsOpen ? 2 : 0,
+    () => {
+      setSecretsOpen(false);
+      return true;
+    },
+  );
   const {
     authLoading,
     sessionVerificationRequired,
@@ -424,20 +440,37 @@ export function PkmNaturalPanelBody({
     );
   }
 
+  if (secretsOpen && isVaultUnlocked) {
+    return (
+      <>
+        {nativeBeacon}
+        <div className="space-y-4 pb-1 pr-px" data-memory-secrets="true">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSecretsOpen(false)}
+              className="inline-flex min-h-9 items-center gap-1 rounded-full pr-3 text-sm font-semibold text-[color:var(--app-accent)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            >
+              <ChevronLeft className="size-4 shrink-0" aria-hidden="true" />
+              Memory
+            </button>
+            <span className="text-sm font-semibold text-foreground">Secrets</span>
+          </div>
+          <SecretsListGroup onUnlock={() => model.navigate(ROUTES.PROFILE_SECURITY_VAULT)} />
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       {nativeBeacon}
       <div className="space-y-5 pb-1 pr-px" data-pkm-saved-panel="true">
         <MemoryKnowledgeHub />
-        {retainedOwners ? (
-          <MemoryCommerceSummaryView model={retainedOwners.commerce} />
-        ) : (
-          <MemoryCommerceSummary />
-        )}
         {(bootstrapLoading ||
           (!metadata && !bootstrapError) ||
           memoryCardsLoading) &&
-        memoryCards.length === 0 ? (
+        memoryCards.length === 0 && categories.length === 0 ? (
           <SurfaceInset className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
             Opening Memory…
@@ -510,6 +543,24 @@ export function PkmNaturalPanelBody({
               </div>
             ) : null}
           </>
+        )}
+        <section aria-label="Secrets" data-memory-secrets="true">
+          <SettingsGroup title="Secrets" separatorInset testId="memory-secrets-entry">
+            <SettingsRow
+              icon={Lock}
+              title="Secrets"
+              description="Encrypted website logins, keys, and ID numbers"
+              chevron
+              ariaLabel="Open Secrets"
+              testId="memory-open-secrets"
+              onClick={() => setSecretsOpen(true)}
+            />
+          </SettingsGroup>
+        </section>
+        {retainedOwners ? (
+          <MemoryCommerceSummaryView model={retainedOwners.commerce} />
+        ) : (
+          <MemoryCommerceSummary />
         )}
         <PkmSavedSharing
           userId={ownerId}

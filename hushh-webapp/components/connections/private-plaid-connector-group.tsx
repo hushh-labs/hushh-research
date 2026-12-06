@@ -402,7 +402,7 @@ export function usePrivatePlaidConnectorModel({
     ...(access && !financial.loading && !financial.error
       ? {
           connect: {
-            label: banks.length > 0 ? "Add bank" : "Connect a bank",
+            label: banks.length > 0 ? "Add bank" : "Connect Plaid",
             disabled: busy,
             run: () => {
               void connect();
@@ -696,7 +696,7 @@ export function PrivatePlaidConnectorDetail({
                 ? "Connecting…"
                 : banks.length > 0
                   ? "Add bank"
-                  : "Connect a bank"}
+                  : "Connect Plaid"}
             </Button>
             {banks.length > 0 ? (
               <Button

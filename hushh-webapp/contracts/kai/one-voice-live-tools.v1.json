@@ -2267,8 +2267,11 @@
               "enable_location",
               "enable_device_location",
               "resume_updates",
+              "pause_updates",
               "sos_review",
               "sos_stop",
+              "sos_test",
+              "emergency_share",
               "sms_contacts",
               "manage_circles",
               "manage_places",
@@ -2280,10 +2283,73 @@
               "manage_links",
               "check_in",
               "nearby_check_in",
-              "view_self"
+              "view_self",
+              "sharing_history",
+              "forget_location_history",
+              "set_geofence",
+              "manage_geofences",
+              "block_location_peer",
+              "refer_location_share",
+              "stop_viewing"
             ],
             "title": "Action",
             "type": "string"
+          },
+          "autoStopOnArrival": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Autostoponarrival"
+          },
+          "checkInMessage": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Checkinmessage"
+          },
+          "checkInPlace": {
+            "anyOf": [
+              {
+                "maxLength": 140,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Checkinplace"
+          },
+          "circleMemberOp": {
+            "anyOf": [
+              {
+                "enum": [
+                  "add",
+                  "remove",
+                  "create",
+                  "rename"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Circlememberop"
           },
           "circles": {
             "description": "Named existing Circles",
@@ -2293,6 +2359,19 @@
             "maxItems": 5,
             "title": "Circles",
             "type": "array"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Destination"
           },
           "direction": {
             "anyOf": [
@@ -2314,7 +2393,7 @@
           "durationHours": {
             "anyOf": [
               {
-                "maximum": 24.0,
+                "maximum": 720.0,
                 "minimum": 0.25,
                 "type": "number"
               },
@@ -2341,6 +2420,117 @@
             "default": null,
             "title": "Durationmode"
           },
+          "endsAt": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Endsat"
+          },
+          "geofencePlace": {
+            "anyOf": [
+              {
+                "maxLength": 140,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Geofenceplace"
+          },
+          "geofencePlaceKind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "public_place",
+                  "saved_home"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Geofenceplacekind"
+          },
+          "geofenceTrigger": {
+            "anyOf": [
+              {
+                "enum": [
+                  "share_on_arrival",
+                  "stop_on_arrival",
+                  "check_in_on_arrival",
+                  "check_in_on_departure"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Geofencetrigger"
+          },
+          "historyDays": {
+            "anyOf": [
+              {
+                "maximum": 30,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Historydays"
+          },
+          "includeEta": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Includeeta"
+          },
+          "neverShareHistory": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Neversharehistory"
+          },
+          "newCircleName": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Newcirclename"
+          },
           "people": {
             "description": "Named people",
             "items": {
@@ -2349,6 +2539,91 @@
             "maxItems": 20,
             "title": "People",
             "type": "array"
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "precise",
+                  "approximate",
+                  "city"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Precision"
+          },
+          "shareMode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "static_pin",
+                  "task_bound"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sharemode"
+          },
+          "sourceOwner": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sourceowner"
+          },
+          "startsAt": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Startsat"
+          },
+          "stopAll": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stopall"
+          },
+          "taskLabel": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tasklabel"
           }
         },
         "required": [

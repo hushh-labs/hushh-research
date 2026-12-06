@@ -289,7 +289,7 @@
     {
       "action_id": "one.scheduled_tasks.open",
       "label": "Scheduled tasks",
-      "meaning": "Open owner scheduled tasks. Opening the panel grants no execution authority.",
+      "meaning": "Open scheduled runs in Tasks. Viewing runs grants no execution authority.",
       "aliases": [
         "show scheduled tasks",
         "show my agent tasks"
@@ -318,8 +318,8 @@
       "execution_policy": "allow_direct",
       "execution_target": {
         "status": "wired",
-        "path": "control",
-        "target": "one_scheduled_tasks"
+        "path": "route",
+        "target": "/one/tasks?scheduled=1"
       },
       "control_ids": [
         "one_scheduled_tasks"

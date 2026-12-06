@@ -1,12 +1,13 @@
 vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: () => null }));
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nativeLauncherAgent } from "@/components/dashboard/native-one-dashboard";
+import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
 import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
-import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
 const schedule = vi.hoisted(() => ({
   owner: "owner",
@@ -25,15 +26,31 @@ vi.mock("@/lib/services/pod-scheduled-tasks", async (importOriginal) => ({
     status = schedule.status;
   },
 }));
+const linkPrefetchValues = vi.hoisted(() => [] as Array<boolean | null | undefined>);
+vi.mock("next/link", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/link")>();
+  const ActualLink = actual.default;
+  return {
+    ...actual,
+    default: function RosterLinkSpy(props: import("react").ComponentProps<typeof ActualLink>) {
+      if (typeof props["data-testid"] === "string" && props["data-testid"].startsWith("one-agent-")) {
+        linkPrefetchValues.push(props.prefetch);
+      }
+      return <ActualLink {...props} />;
+    },
+  };
+});
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: () => undefined }));
 
 describe("Scheduled tasks placement", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    publishValidatedAuthSessionPrincipal(null);
+    vi.unstubAllEnvs();
+  });
   beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
     schedule.owner = "owner";
-    publishValidatedAuthSessionOwner(null);
-    publishValidatedAuthSessionOwner(schedule.owner);
+    publishValidatedAuthSessionPrincipal({ firebaseUid: schedule.owner, ownerId: schedule.owner, accountGeneration: 0 });
     schedule.hosting.mockReset();
     schedule.status.mockReset();
     schedule.status.mockResolvedValue({ available: true, tasks: [] });
@@ -45,12 +62,19 @@ describe("Scheduled tasks placement", () => {
     expect(schedule.hosting).not.toHaveBeenCalled();
     expect(schedule.status).not.toHaveBeenCalled();
   });
-  it("hides Goals while keeping Scheduled tasks available on the UAT dashboard", () => {
+  it("hides both Goals and the retired Scheduled tasks button beside the view toggle on UAT", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
     render(<OneDashboardPage userId="owner" />);
     expect(screen.queryByRole("link", { name: "Open Goals" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Scheduled tasks" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Scheduled tasks" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Location" })).toBeInTheDocument();
+    expect(schedule.status).not.toHaveBeenCalled();
+  });
+  it("uses Goals as the dashboard entry on Dev without opening the legacy schedule panel", () => {
+    render(<OneDashboardPage userId="owner" />);
+    expect(screen.getByRole("link", { name: "Open Goals" })).toHaveAttribute("href", "/one/goals");
+    expect(screen.queryByRole("button", { name: "Scheduled tasks" })).not.toBeInTheDocument();
+    expect(schedule.hosting).not.toHaveBeenCalled();
     expect(schedule.status).not.toHaveBeenCalled();
   });
   it("explains the Shared limit without admitting or waking a pod", async () => {
@@ -75,7 +99,7 @@ describe("Scheduled tasks placement", () => {
     const view = render(<ScheduledTasksPanel ownerId="owner" />);
     fireEvent.click(screen.getByRole("button", { name: "Scheduled tasks" }));
     schedule.owner = "next-owner";
-    publishValidatedAuthSessionOwner(schedule.owner);
+    publishValidatedAuthSessionPrincipal({ firebaseUid: schedule.owner, ownerId: schedule.owner, accountGeneration: 0 });
     view.rerender(<ScheduledTasksPanel ownerId="next-owner" />);
     await act(async () => { settle({ hostingMode: "byoc", hushhId: "old-pod" }); });
     expect(schedule.status).not.toHaveBeenCalled();
@@ -144,6 +168,25 @@ describe("OneDashboardPage", () => {
     window.localStorage.clear();
   });
 
+  it("admits the authored label-only Goals metric without inventing a count", () => {
+    const mode = { id: "goals", title: "Goals", description: "Goals and tasks", tone: "pkm", paletteIndex: 0, primaryMetric: { value: "", label: "Goals and tasks" } } as OneAgentMode;
+    const agent = nativeLauncherAgent(mode, "agent-goals", "#D4A574");
+    const projection: NativeWorkspaceProjection = {
+      documentId: "document", ownerEpoch: "owner", ownerGeneration: 1, revision: 1,
+      workspace: "launcher", updateSequence: 1, privacyGeneration: 0, isolationGeneration: 0,
+      appearance: "dark", accentHex: "#D4A574", foregroundHex: "#FFFFFF", canvasHex: "#000000",
+      page: "overview", title: "One", enabled: true, backEnabled: false, sections: [],
+      frame: { x: 0, y: 100, width: 390, height: 600, viewportWidth: 390, viewportHeight: 844, layoutRevision: 1 },
+      launcher: { view: "grid", agents: [agent] },
+    };
+    expect(agent.artworkId).toBe("roster-goals");
+    expect(agent.metricValue).toBe("");
+    expect(validNativeWorkspace(projection)).toBe(true);
+    for (const invalid of [{ metricValue: null }, { metricValue: "x".repeat(65) }, { metricLabel: "" }]) {
+      expect(validNativeWorkspace({ ...projection, launcher: { view: "grid", agents: [{ ...agent, ...invalid }] } } as unknown as NativeWorkspaceProjection)).toBe(false);
+    }
+  });
+
   it("resolves the authored CSS accent before native launcher admission", () => {
     const mode = { id: "location", title: "Location", description: "Share with people you trust", tone: "location", primaryMetric: { value: "0", label: "live" } } as OneAgentMode;
     expect(nativeLauncherAgent(mode, "location-handle", "#123456")).toMatchObject({ artworkId: "roster-location", iconHex: "#007AFF" });
@@ -155,9 +198,6 @@ describe("OneDashboardPage", () => {
     render(<OneDashboardPage userId="owner" />);
     expect(screen.queryByTestId("dashboard-pod-presence")).toBeNull();
     expect(screen.getByTestId("one-agents-section")).toBeTruthy();
-    expect(screen.getByTestId("one-agents-section")).toContainElement(
-      screen.getByRole("button", { name: "Scheduled tasks" }),
-    );
     const files = screen.getByRole("link", { name: "Open Files" }).querySelector("svg");
     const messages = screen.getByRole("link", { name: "Open Messages" }).querySelector("svg");
     expect(files?.innerHTML).not.toEqual(messages?.innerHTML);
@@ -248,13 +288,13 @@ describe("OneDashboardPage", () => {
       "gmail",
       "calendar",
       "finance",
-      "goals",
       "ria",
       "wallet",
       "consent",
       "pkm",
       "files",
       "messages",
+      "goals",
     ] as const;
     const grid = screen.getByTestId("one-agents-grid");
     expect(
@@ -265,7 +305,7 @@ describe("OneDashboardPage", () => {
     for (const id of rosterOrder) {
       const icon = screen.getAllByTestId(`one-agent-icon-${id}`)[0];
       expect(icon).toHaveAttribute("data-agent-icon-kind", "custom");
-      expect(icon).toHaveClass("h-[68px]", "w-[68px]");
+      expect(icon).toHaveClass("h-11", "w-11", "sm:h-[68px]", "sm:w-[68px]");
       expect(icon.querySelectorAll("svg")).toHaveLength(1);
     }
     const financeIcon = screen.getAllByTestId("one-agent-icon-finance")[0];
@@ -449,8 +489,8 @@ describe("OneDashboardPage", () => {
     expect(screen.getByLabelText("Show agent list view")).toBe(listControl);
     expect(gridContent.isConnected).toBe(false);
     expect(screen.queryByTestId("one-agents-grid")).toBeNull();
-    expect(screen.getByTestId("one-agents-list")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open Goals" })).toHaveAttribute("href", ROUTES.ONE_GOALS);
+    const list = within(screen.getByTestId("one-agents-list"));
+    expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open Goals" }));
 
     fireEvent.click(gridControl);
     expect(screen.getByRole("heading", { name: "Agents (11)" })).toBe(heading);
@@ -492,5 +532,29 @@ describe("OneDashboardPage", () => {
     );
 
     expect(screen.queryByText(/winner/i)).toBeNull();
+  });
+
+  it("disables Next built-in full Link prefetch on Standard-mode agent tiles and list rows so packaged iOS route cache stays unpoisoned", () => {
+    linkPrefetchValues.length = 0;
+    render(
+      <OneDashboardPage
+        userId="standard-roster-owner"
+        capabilityStatusById={buildStatusMap({ location: {} })}
+      />,
+    );
+
+    const walletTile = screen.getByTestId("one-agent-tile-wallet");
+    const locationTile = screen.getByTestId("one-agent-tile-location");
+    expect(walletTile.getAttribute("href")).toBe("/one/wallet");
+    expect(locationTile.getAttribute("href")).toBe("/one/location");
+    expect(linkPrefetchValues.length).toBeGreaterThanOrEqual(10);
+    expect(linkPrefetchValues.every((value) => value === false)).toBe(true);
+
+    linkPrefetchValues.length = 0;
+    fireEvent.click(screen.getByTestId("one-agents-view-list"));
+    const walletRow = screen.getByTestId("one-agent-list-row-wallet");
+    expect(walletRow.getAttribute("href")).toBe("/one/wallet");
+    expect(linkPrefetchValues.length).toBeGreaterThanOrEqual(10);
+    expect(linkPrefetchValues.every((value) => value === false)).toBe(true);
   });
 });

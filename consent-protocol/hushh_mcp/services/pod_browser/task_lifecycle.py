@@ -7,6 +7,7 @@ update admission. BrowserTaskRuntime retains authenticated owner operations.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 
 from hushh_mcp.one_adk.computer_use_agent import BrowserTaskResultV1
@@ -23,6 +24,24 @@ from .task_contracts import (
 )
 from .task_state import BrowserTaskState
 
+logger = logging.getLogger(__name__)
+
+# Benign model-action or turn-budget stop codes where the browser process itself
+# is healthy and no uncertain side effect occurred. Pause under owner control so
+# the live page remains open for manual takeover or follow-up instead of wiping
+# the pane into a blank terminal state. Security, consent, SSRF, destination,
+# auth, rate-limit, and uncertain-outcome refusals still fail closed and close.
+_RECOVERABLE_OWNER_PAUSE_CODES: frozenset[str] = frozenset(
+    {
+        "BROWSER_NATIVE_ACTION_UNSUPPORTED",
+        "BROWSER_COORDINATES_INVALID",
+        "BROWSER_ACTION_INVALID",
+        "BROWSER_WAIT_LIMIT",
+        "BROWSER_MODEL_RESULT_MISSING",
+        "BROWSER_CONTINUATION_LIMIT",
+    }
+)
+
 
 class BrowserTaskLifecycle:
     def __init__(
@@ -36,10 +55,12 @@ class BrowserTaskLifecycle:
         draining: Callable[[], bool],
         checkpoint: Callable[[BrowserTaskState], Awaitable[None]],
         snapshot: Callable[[BrowserTaskState], BrowserTaskSnapshot],
+        credentials_factory=None,
     ) -> None:
         self._launcher, self._model, self._reviews, self._clock = launcher, model, reviews, clock
         self._capability, self._draining = capability, draining
         self._checkpoint, self._snapshot = checkpoint, snapshot
+        self._credentials_factory = credentials_factory
 
     async def run(self, task: BrowserTaskState) -> None:
         close = False
@@ -55,6 +76,7 @@ class BrowserTaskLifecycle:
             task.processing_approved = True
             if task.closed or task.closing is not None or self._draining():
                 return
+            initial_launch = task.control is None
             if task.control is None:
                 async with asyncio.timeout(30):
                     executor = await self._launcher.launch(
@@ -69,10 +91,36 @@ class BrowserTaskLifecycle:
                     executor=executor,
                     authority=task.authority,
                     wall_clock=self._clock,
+                    on_change=task.notify_observers,
                 )
                 await task.control.initialize()
+                if self._credentials_factory is not None:
+                    task.control.credentials = self._credentials_factory(task)
+            if initial_launch and task.request.start_paused:
+                from .contracts import BrowserAction
+
+                task.interactive_session = True
+                seed_url = task.request.allowed_origins[0] if task.request.allowed_origins else None
+                seed_action = BrowserAction(
+                    operation="navigate" if seed_url else "observe",
+                    sequence=task.control.next_sequence,
+                    control_epoch=task.control.control_epoch,
+                    **({"url": seed_url} if seed_url is not None else {}),
+                )
+                await task.control.execute(seed_action, actor="agent")
+                await task.control.take_control()
+                if not seed_url:
+                    task.model_completed = True
+                task.phase, task.code = "needs_owner", "BROWSER_AGENT_HALTED"
+                await self._checkpoint(task)
+                return
+            if task.resume_on_run:
+                task.resume_on_run = False
+                if task.control.control_owner == "owner":
+                    await task.control.resume_agent()
             await task.control.require_model_observation()
             task.phase, task.code = "running", None
+            task.notify_observers()
             result = await self._model.run(
                 control=task.control, processing=task.processing, goal=task.request.goal
             )
@@ -88,12 +136,17 @@ class BrowserTaskLifecycle:
             ):
                 task.model_completed = True
                 task.phase, task.code = "needs_owner", "BROWSER_DOWNLOAD_READY"
+            elif task.phase == "completed" and task.interactive_session:
+                await task.control.take_control()
+                task.model_completed = True
+                task.phase, task.code = "needs_owner", "BROWSER_AGENT_HALTED"
             # A completed task is terminal in the owner interface. Release its
             # browser now, rather than retaining invisible compute until idle.
             close = task.phase in {"completed", "unavailable", "outcome_uncertain", "cancelled"}
             if not close:
                 await self._checkpoint(task)
         except asyncio.CancelledError:
+            task.resume_on_run = False
             # Takeover fences the epoch before cancelling the provider task.
             # A dispatch cancelled in-flight is fenced uncertain by BrowserControl.
             if task.control and task.control.outcome_uncertain:
@@ -101,6 +154,7 @@ class BrowserTaskLifecycle:
                 await self._checkpoint(task)
             raise
         except Exception as exc:
+            task.resume_on_run = False
             if task.closing is not None:
                 return
             from hushh_mcp.runtime_providers.dependency_health import is_resource_exhausted
@@ -121,10 +175,33 @@ class BrowserTaskLifecycle:
                 "BROWSER_OWNER_APPROVAL_REQUIRED",
                 "BROWSER_MODEL_OBSERVATION_PAUSED",
                 "BROWSER_CONTINUATION_REQUIRED",
+                "BROWSER_CREDENTIAL_OWNER_REQUIRED",
+                "BROWSER_CREDENTIAL_VAULT_REQUIRED",
             }:
                 task.phase = "needs_owner"
+            elif (
+                code in _RECOVERABLE_OWNER_PAUSE_CODES
+                and task.control is not None
+                and task.control.control_owner in {"agent", "owner"}
+                and task.control.latest_frame is not None
+            ):
+                try:
+                    if task.control.control_owner == "agent":
+                        await task.control.take_control()
+                    task.phase = "needs_owner"
+                except Exception:
+                    task.phase = "unavailable"
             else:
                 task.phase = "unavailable"
+            # Metadata-only warning: never include URLs, goals, screenshots, or summaries.
+            # Use `reason=` rather than `code=` so OAuth `code=` log redaction preserves safe enum codes.
+            logger.warning(
+                "pod_browser.worker_stopped reason=%s phase=%s task_id=%s exc_type=%s",
+                code,
+                task.phase,
+                task.binding.task_id,
+                type(exc).__name__,
+            )
             close = task.phase in {"unavailable", "outcome_uncertain"}
             if not close:
                 await self._checkpoint(task)
@@ -234,6 +311,10 @@ class BrowserTaskLifecycle:
                 input_worker.cancel()
                 await asyncio.gather(input_worker, return_exceptions=True)
             await self.cancel_worker(task, except_task=initiator)
+            credentials = task.credential_worker
+            if credentials and credentials is not initiator and not credentials.done():
+                credentials.cancel()
+                await asyncio.gather(credentials, return_exceptions=True)
         finally:
             if stop is not None:
                 async with asyncio.timeout(35):

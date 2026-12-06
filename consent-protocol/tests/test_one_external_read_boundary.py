@@ -29,6 +29,7 @@ class _Model(BaseLlm):
     _steps: list = PrivateAttr()
     _advertised: list = PrivateAttr(default_factory=list)
     _instructions: list = PrivateAttr(default_factory=list)
+    _user_texts: list = PrivateAttr(default_factory=list)
 
     def __init__(self, steps):
         super().__init__(model="fixture")
@@ -37,6 +38,15 @@ class _Model(BaseLlm):
     async def generate_content_async(self, llm_request, stream=False):
         self._advertised.append(set(llm_request.tools_dict))
         self._instructions.append(str(llm_request.config.system_instruction))
+        self._user_texts.append(
+            "\n".join(
+                part.text
+                for content in (getattr(llm_request, "contents", None) or ())
+                if getattr(content, "role", None) == "user"
+                for part in (getattr(content, "parts", None) or ())
+                if getattr(part, "text", None)
+            )
+        )
         yield LlmResponse(content=types.Content(role="model", parts=self._steps.pop(0)))
 
 
@@ -90,7 +100,10 @@ async def test_actual_one_runner_blocks_parallel_followup_and_restores_next_user
         )
     ]
     assert executed == ["read"]
-    assert model._advertised == [{"ask_email_agent", "forbidden_action"}, set()]
+    assert model._advertised == [
+        {"ask_email_agent", "forbidden_action"},
+        {"ask_email_agent", "forbidden_action"},
+    ]
     responses = [response for event in first for response in event.get_function_responses()]
     blocked = next(r for r in responses if r.name == "forbidden_action").response
     assert blocked["status"] == "blocked"
@@ -158,7 +171,10 @@ async def test_calendar_event_text_cannot_trigger_action_or_survive_durable_proj
             )
         ]
         assert executed == ["read"]
-        assert model._advertised == [{"calendar_events", "forbidden_action"}, set()]
+        assert model._advertised == [
+            {"calendar_events", "forbidden_action"},
+            {"calendar_events", "forbidden_action"},
+        ]
         responses = [response for event in events for response in event.get_function_responses()]
         assert next(r for r in responses if r.name == "forbidden_action").response["reason"] == (
             "connector_read_complete"
@@ -218,8 +234,8 @@ async def test_calendar_result_instruction_cannot_trigger_action_on_next_model_s
         assert executed == ["read"]
         assert model._advertised == [
             {"calendar_events", "propose_calendar_cancellation"},
-            set(),
-            set(),
+            {"calendar_events", "propose_calendar_cancellation"},
+            {"calendar_events", "propose_calendar_cancellation"},
         ]
         responses = [response for event in events for response in event.get_function_responses()]
         assert (
@@ -282,8 +298,8 @@ async def test_actual_one_runner_allows_only_reviewable_draft_after_read():
         assert calls == ["read"]
         assert model._advertised == [
             {"ask_email_agent", "open_gmail_email_draft", "forbidden_action"},
-            {"open_gmail_email_draft"},
-            {"open_gmail_email_draft"},
+            {"ask_email_agent", "open_gmail_email_draft", "forbidden_action"},
+            {"ask_email_agent", "open_gmail_email_draft", "forbidden_action"},
         ]
         assert (
             next(r for r in responses if r.name == "open_gmail_email_draft").response["status"]
@@ -416,7 +432,10 @@ async def test_selected_file_status_is_answer_only_and_redacted_from_durable_his
             )
         ]
         assert executed == [("status", "PRIVATE_FILENAME.pdf")]
-        assert model._advertised == [{"inspect_selected_drive_files", "forbidden_action"}, set()]
+        assert model._advertised == [
+            {"inspect_selected_drive_files", "forbidden_action"},
+            {"inspect_selected_drive_files", "forbidden_action"},
+        ]
         responses = [response for event in events for response in event.get_function_responses()]
         assert (
             next(r for r in responses if r.name == "forbidden_action").response["status"]
@@ -510,7 +529,10 @@ async def test_general_drive_status_without_filename_reaches_current_live_connec
         }
         assert lifecycle.read.await_count == 3
         documents.assert_not_awaited()
-        assert model._advertised == [{"inspect_selected_drive_files"}, set()]
+        assert model._advertised == [
+            {"inspect_selected_drive_files"},
+            {"inspect_selected_drive_files"},
+        ]
     finally:
         await runner.close()
 
@@ -594,9 +616,14 @@ def test_native_mcp_continuation_requires_actual_exact_review_tool():
         config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())]),
     )
     before_external_read_model(context, request)
-    assert set(request.tools_dict) == {tool.name}
-    assert [d.name for t in request.config.tools for d in t.function_declarations] == [tool.name]
-    assert all(t.google_search is None for t in request.config.tools)
+    # Prefix-cache stability: tool schemas stay static while before_tool_callback blocks send_email.
+    assert set(request.tools_dict) == {tool.name, "send_email"}
+    assert context.state[STATE_EXTERNAL_READ_CONTINUATION] == "turn"
+    assert (
+        before_external_read_tool(request.tools_dict["send_email"], {}, context)["status"]
+        == "blocked"
+    )
+    assert before_external_read_tool(tool, {}, context) is None
 
 
 @pytest.mark.parametrize("surface,invocation", [("voice", "turn"), ("typed_chat", "")])
@@ -650,7 +677,11 @@ async def test_runner_keeps_reviewed_composition_but_blocks_parallel_unreviewed_
             )
         ]
         assert executed == ["reviewed", "reviewed"]
-        assert model._advertised == [{tool.name, "forbidden_action"}, {tool.name}, {tool.name}]
+        assert model._advertised == [
+            {tool.name, "forbidden_action"},
+            {tool.name, "forbidden_action"},
+            {tool.name, "forbidden_action"},
+        ]
         responses = [r for event in events for r in event.get_function_responses()]
         assert (
             next(r for r in responses if r.name == "forbidden_action").response["status"]
@@ -916,7 +947,7 @@ async def test_registered_mail_hop_uses_real_genes_transport_contract_and_same_c
         assert "msg1" not in str(result), "provider ids must not reach One's model result"
         assert len(requests) == 2 and all(request.method == "GET" for request in requests)
         assert requests[1].url.params["format"] == "metadata"
-        assert model._advertised == [{"ask_email_agent"}, set()]
+        assert model._advertised == [{"ask_email_agent"}, {"ask_email_agent"}]
         session = await sessions.get_session(
             app_name="one", user_id="owner", session_id="same-conversation"
         )
@@ -976,7 +1007,10 @@ async def test_direct_live_drive_read_is_answer_only_and_redacted(monkeypatch):
             )
         ]
         assert executed == [("read", "search_files")]
-        assert model._advertised == [{"read_google_drive", "forbidden_action"}, set()]
+        assert model._advertised == [
+            {"read_google_drive", "forbidden_action"},
+            {"read_google_drive", "forbidden_action"},
+        ]
         responses = [response for event in events for response in event.get_function_responses()]
         assert (
             next(r for r in responses if r.name == "forbidden_action").response["status"]
@@ -1221,10 +1255,11 @@ async def test_failed_drive_detour_can_answer_authorized_memory_without_reopenin
     assert "Your minor is the synthetic course." in answer
     assert "Connect Google Drive" not in answer
     assert executed == ["drive"]
-    assert model._advertised[1] == set()
+    assert model._advertised[1] == {"ask_documents_agent", "forbidden_action"}
     assert "Minor: synthetic course." in model._instructions[0]
-    assert "CURRENT DRIVE READ DID NOT PROVIDE FILE EVIDENCE" in model._instructions[1]
-    assert "Never claim a fresh file check" in model._instructions[1]
+    assert model._instructions[1] == model._instructions[0]
+    assert "CURRENT DRIVE READ DID NOT PROVIDE FILE EVIDENCE" in model._user_texts[1]
+    assert "Never claim a fresh file check" in model._user_texts[1]
 
 
 async def test_workspace_drive_missing_grant_asks_for_permission_not_retry(monkeypatch):
@@ -1662,7 +1697,7 @@ async def test_calendar_read_then_booking_prepares_review_without_executing_and_
         else:
             assert proposal["status"] == "confirmation_required"
             assert proposal["directive"]["payload"]["description"] == plan["description"]
-        assert model._advertised[1] == {"propose_calendar_event"}
+        assert model._advertised[1] == {"calendar_free_slots", "propose_calendar_event"}
         service.propose.assert_awaited_once()
         service.execute.assert_not_awaited()
         session = await sessions.get_session(app_name="one", user_id="owner", session_id="booking")
@@ -1862,7 +1897,8 @@ async def test_mail_connection_detour_with_pkm_memory_answers_memory_without_jso
             if part.text and not part.thought
         )
         assert "Your advisor preference is saved in memory." in answer
-        assert "CURRENT MAIL READ DID NOT PROVIDE MAILBOX EVIDENCE" in model._instructions[1]
-        assert "without raw status field names or JSON keys" in model._instructions[1]
+        assert model._instructions[1] == model._instructions[0]
+        assert "CURRENT MAIL READ DID NOT PROVIDE MAILBOX EVIDENCE" in model._user_texts[1]
+        assert "without raw status field names or JSON keys" in model._user_texts[1]
     finally:
         await runner.close()

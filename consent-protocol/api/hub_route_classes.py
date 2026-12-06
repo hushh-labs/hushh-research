@@ -68,6 +68,8 @@ POST /api/one/finance/advisor-reviews/{request_id}/meeting/action
 GET,POST /api/connectors/google_drive/sharing/packets/{packet_id}/preview
 POST /api/one/todos/suggestions
 POST /api/one/calendar/board/day
+POST /api/one/calendar/board/range
+POST /api/one/calendar/schedule/brief
 POST /api/one/calendar/conflicts/review
 POST /api/one/calendar/conflicts/confirm
 POST /api/one/calendar/conflicts/workspace/review
@@ -80,6 +82,7 @@ POST /api/one/world-model/ensure
 DELETE,GET,POST /api/one/world-model/source-reviews
 POST /api/one/world-model/source-reviews/complete
 POST /api/one/calendar/invitations
+POST /api/one/calendar/invitations/decision
 POST /api/one/calendar/schedule/today
 POST /api/one/calendar/schedule/availability
 POST /api/one/calendar/attendance/review
@@ -88,6 +91,9 @@ POST /api/one/calendar/attendance/rsvp/review
 POST /api/one/calendar/attendance/rsvp/confirm
 POST /api/one/calendar/attendance/workspace/review
 POST /api/one/calendar/attendance/workspace/confirm
+POST /api/one/calendar/holds
+POST /api/one/calendar/holds/release
+POST /api/one/calendar/sync
 POST /api/one/files/analyze
 DELETE,GET,POST /api/one/world-model/jobs
 POST /api/one/world-model/complete
@@ -117,6 +123,7 @@ POST /api/kai/gmail/receipts-memory/preview
 GET /api/kai/gmail/receipts/{user_id}
 POST /api/kai/gmail/receipts/scan
 POST /api/kai/gmail/receipts/detail
+POST /api/kai/gmail/receipts/resolve
 POST /api/kai/gmail/receipts/notice
 POST /api/kai/gmail/receipts/notice/source
 POST /api/kai/gmail/reconcile
@@ -151,6 +158,7 @@ PATCH /api/one/agent-chat/conversations/{conversation_id}
 GET /api/one/agent-chat/conversations/{user_id}
 GET,PUT /api/one/agent-chat/feedback
 GET /api/one/agent-chat/history/{conversation_id}
+POST /api/one/agent-chat/search
 POST /api/one/agent-chat/history/{conversation_id}/information-requests
 GET /api/one/agent-chat/information-requests/{bundle_id}/conversation
 POST /api/one/agent-chat/proposals
@@ -183,6 +191,7 @@ POST /api/one/calendar/meetings/approved-detail
 POST /api/one/calendar/meetings/approved-open
 POST /api/one/calendar/meetings/approved-download
 POST /api/one/calendar/meetings/detail
+POST /api/one/calendar/meetings/workspace
 POST /api/one/calendar/meetings/download
 POST /api/one/calendar/meetings/open
 POST /api/one/calendar/meetings/context
@@ -204,6 +213,10 @@ POST /api/one/email/information-requests/{workflow_id}/send-reply
 GET /api/one/email/information-requests/{workflow_id}/source-preview
 POST /api/one/email/mailbox/execute
 POST /api/one/email/prepare
+POST /api/one/email/reveal-ephemeral
+POST /api/one/email/schedule
+GET /api/one/email/scheduled
+POST /api/one/email/scheduled/{action_id}/cancel
 POST /api/one/email/send
 POST /api/one/first-connect-insights
 POST /api/one/information/chat
@@ -242,6 +255,7 @@ POST /api/one/pod/browser-approval/issue
 POST /api/one/pod/browser-approval/consume
 POST /api/one/pod/browser-approval/validate
 POST /api/one/pod/browser-approval/confirm
+POST /api/one/pod/browser-approval/credential-source
 GET,PUT /api/one/models/private-text-approval
 GET,PUT /api/one/world-model/preferences
 POST /api/one/world-model/invitations/reject
@@ -279,6 +293,7 @@ POST /api/one/pod/mcp-approval/consume
 POST /api/one/pod/mcp-approval/issue
 POST /api/one/pod/mcp-approval/rebind
 POST /api/one/u/{hushh_id}/chat-grants
+POST /api/one/u/{hushh_id}/live-grants
 POST /api/one/u/{hushh_id}/memory/provider-consent
 POST /api/one/u/{hushh_id}/memory/provider-grant
 POST /api/one/u/{hushh_id}/memory/revoke
@@ -311,7 +326,7 @@ GET /api/one/finance/advisor-reviews/{request_id}
 GET,POST /api/one/finance/shares
 DELETE,GET,PUT /api/one/finance/shares/{grant_id}
 POST /api/one/pod/browser-approval/export
-DELETE,GET,PUT /api/one/pod/storage-gateway/{object_path:path}
+DELETE,GET,POST,PUT /api/one/pod/storage-gateway/{object_path:path}
 GET,PUT /api/one/hosted-memory/pilot/envelope
 GET /api/one/files/storage
 GET /api/one/files/objects/{namespace}
@@ -322,6 +337,7 @@ GET /api/one/files/migration/wiki/{page_id}
 GET /api/one/files/migration/file/{file_id}/chunk/{index}
 POST /api/one/files/migration/complete
 POST /api/one/answer-requests/{request_id}/deliver
+POST /api/one/answer-requests/{request_id}/vault-blob-release
 GET /api/one/answer-requests/{request_id}/answer
 DELETE,PUT /api/one/circles/{circle}/chat/messages/{message}/reactions/{emoji}
 GET /api/one/circles/{circle}/chat
@@ -412,6 +428,7 @@ GET,PATCH /api/one/connect/voice-preferences
 GET,PATCH /api/one/email/information-requests/preference
 POST /api/one/insurance-agents/search
 GET,PATCH /api/one/location/account-settings
+POST /api/one/location/account-settings/pause
 GET,PATCH /api/one/location/setup-progress
 GET,PUT /api/one/models/preference
 GET /api/one/runtime/providers

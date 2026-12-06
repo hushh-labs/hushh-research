@@ -31,6 +31,12 @@ class UpdateAccountSettingsRequest(_CamelModel):
     os_permission_reported: Literal["unknown", "prompt", "granted", "denied"] | None = Field(
         default=None, alias="osPermissionReported"
     )
+    never_share_location_history: bool | None = Field(
+        default=None, alias="neverShareLocationHistory"
+    )
+    sos_priority_user_ids: list[str] | None = Field(
+        default=None, alias="sosPriorityUserIds", max_length=25
+    )
 
 
 class AdvanceSetupProgressRequest(_CamelModel):
@@ -50,6 +56,14 @@ class AdvanceSetupProgressRequest(_CamelModel):
         default=None, alias="osPermissionState"
     )
     precision: Literal["precise", "approximate"] | None = None
+
+
+class PauseLocationUpdatesRequest(_CamelModel):
+    """Timed pause or immediate resume for outgoing Location publishing (US-030)."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    duration_hours: float | None = Field(default=None, alias="durationHours", ge=0.25, le=24.0)
+    clear: bool = False
 
 
 def _account_settings_service():
@@ -94,6 +108,14 @@ def update_location_account_settings(
             service.record_os_permission(user_id=user_id, state=payload.os_permission_reported)
         if payload.precision is not None:
             service.set_precision(user_id=user_id, precision=payload.precision)
+        if payload.never_share_location_history is not None:
+            service.set_never_share_location_history(
+                user_id=user_id, enabled=payload.never_share_location_history
+            )
+        if payload.sos_priority_user_ids is not None:
+            service.set_sos_priority_order(
+                user_id=user_id, priority_user_ids=payload.sos_priority_user_ids
+            )
         if payload.sharing_state is not None:
             transition = service.set_sharing_state(
                 user_id=user_id,
@@ -154,6 +176,36 @@ def advance_location_setup_progress(
         else:
             progress = service.complete(user_id=user_id)
         return {"progress": progress.as_payload()}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.post("/location/account-settings/pause")
+def pause_location_updates(
+    payload: PauseLocationUpdatesRequest,
+    token_data: dict = Depends(require_vault_owner_token),
+):
+    """Temporarily pause outgoing Location updates without revoking shares, or resume now."""
+    user_id = _user_id(token_data)
+    service = _account_settings_service()
+    try:
+        if payload.clear:
+            settings = service.clear_timed_pause(user_id=user_id)
+        else:
+            if payload.duration_hours is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "LOCATION_PAUSE_DURATION_REQUIRED",
+                        "message": "durationHours is required unless clear=true.",
+                    },
+                )
+            settings = service.set_timed_pause(
+                user_id=user_id, duration_hours=payload.duration_hours
+            )
+        return {"settings": settings.as_payload()}
     except HTTPException:
         raise
     except Exception as exc:

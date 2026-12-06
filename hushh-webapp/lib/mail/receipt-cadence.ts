@@ -1,6 +1,7 @@
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import { receiptMoneyKind } from "./receipt-month-summary";
-import { toMinor } from "./receipt-money";
+import { parseReceiptDate } from "./receipt-date";
+import { toMinorPreferDecimal } from "./receipt-money";
 
 export type Cadence = "weekly" | "monthly" | "quarterly" | "yearly";
 
@@ -18,7 +19,7 @@ export interface MerchantSeries {
   currency: string;
   category: RecentReceiptRow["category"];
   /** Payments only, oldest first, with known amounts. */
-  points: Array<{ at: Date; minor: number; rowId: string; receiptKey: string }>;
+  points: Array<{ at: Date; minor: number; rowId: string; receiptKey: string; recurring: boolean }>;
 }
 
 export function merchantKey(row: RecentReceiptRow): string {
@@ -30,21 +31,33 @@ export function merchantSeries(rows: readonly RecentReceiptRow[]): MerchantSerie
   const groups = new Map<string, MerchantSeries>();
   for (const row of rows) {
     if (row.archived || receiptMoneyKind(row) !== "payment" || !row.receiptDate) continue;
-    const at = new Date(row.receiptDate);
-    const minor = toMinor(row.amount, row.currency);
+    const at = parseReceiptDate(row.receiptDate);
+    const minor = toMinorPreferDecimal(row.amount, row.amountDecimal, row.currency);
     if (Number.isNaN(at.getTime()) || minor === null || !row.currency) continue;
     const currency = row.currency.trim().toUpperCase();
     const key = `${merchantKey(row)}|${currency}`;
     const group = groups.get(key) ?? { key, merchant: row.merchantName, currency, category: row.category, points: [] };
-    group.points.push({ at, minor, rowId: row.id, receiptKey: row.primaryReceiptKey });
+    group.points.push({ at, minor, rowId: row.id, receiptKey: row.primaryReceiptKey, recurring: row.recurrence === "recurring" });
     groups.set(key, group);
   }
   for (const group of groups.values()) group.points.sort((a, b) => a.at.getTime() - b.at.getTime());
   return [...groups.values()];
 }
 
-/** The cadence at least 70% of the gaps agree on, or null when the dates are irregular. */
-export function detectCadence(points: ReadonlyArray<{ at: Date }>): Cadence | null {
+/**
+ * The cadence at least 70% of the gaps agree on, or null when the dates are irregular.
+ * Untagged merchants require >= 3 paid receipts; merchants where both receipts carry
+ * explicit recurrence === "recurring" evidence may match on 2 points inside RANGES.
+ */
+export function detectCadence(points: ReadonlyArray<{ at: Date; recurring?: boolean }>): Cadence | null {
+  if (points.length === 2) {
+    if (!points.every((point) => point.recurring === true)) return null;
+    const gap = (points[1]!.at.getTime() - points[0]!.at.getTime()) / DAY;
+    for (const [cadence, low, high] of RANGES) {
+      if (gap >= low && gap <= high) return cadence;
+    }
+    return null;
+  }
   if (points.length < 3) return null;
   const gaps = points.slice(1).map((point, index) => (point.at.getTime() - points[index]!.at.getTime()) / DAY);
   for (const [cadence, low, high] of RANGES) {

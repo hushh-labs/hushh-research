@@ -3,6 +3,7 @@ import SwiftUI
 
 private let nativeDockRestingHeight: CGFloat = 52
 import UIKit
+import UniformTypeIdentifiers
 
 /// Geometry only. Equal-height keyboard movement still needs an ordered receipt.
 struct NativeDockLayoutState {
@@ -119,6 +120,7 @@ final class NativeDockModel: ObservableObject {
     @Published var editorLabel = "Message One"
     @Published var expanded = false
     @Published var editable = false
+    @Published var attachEnabled = false
     @Published var awaitingConsumption = false
     @Published var awaitingTransition = false
     @Published var sendEnabled = false
@@ -326,28 +328,47 @@ struct NativeAgentDockView: View {
     @ScaledMetric(relativeTo: .body) private var actionSize = 32
     var body: some View {
         GlassEffectContainer(spacing: 8) {
-            VStack(spacing: 0) {
+            VStack(spacing: 8) {
                 if model.mode == "text" && !model.attachments.isEmpty {
                     ScrollView(.horizontal) {
-                        HStack {
+                        HStack(spacing: 8) {
                             ForEach(model.attachments, id: \.0) { id, label, editable in
-                                HStack(spacing: 0) {
+                                HStack(spacing: 2) {
                                     if editable {
                                         Button { model.action("attachment-edit", attachment: id) } label: {
-                                            Label(label, systemImage: "doc.text").lineLimit(1).frame(minHeight: 44)
-                                        }
+                                            Label(label, systemImage: "doc.text")
+                                                .font(.footnote.weight(.medium))
+                                                .lineLimit(1)
+                                                .frame(minHeight: 36)
+                                        }.buttonStyle(.plain)
                                     } else {
-                                        Label(label, systemImage: "doc.text").lineLimit(1).frame(minHeight: 44)
+                                        Label(label, systemImage: "doc.text")
+                                            .font(.footnote.weight(.medium))
+                                            .lineLimit(1)
+                                            .frame(minHeight: 36)
                                     }
-                                    Button { model.action("attachment-remove", attachment: id) } label: { Image(systemName: "xmark") }
-                                        .accessibilityLabel("Remove attachment")
-                                        .frame(minWidth: 44, minHeight: 44)
+                                    Button { model.action("attachment-remove", attachment: id) } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 32, height: 36)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Remove attachment")
                                 }
+                                .padding(.leading, 12)
+                                .padding(.trailing, 4)
+                                .glassEffect(.regular, in: .rect(cornerRadius: 14))
                             }
                         }
-                    }.scrollIndicators(.hidden).padding(.horizontal, 12)
+                        .padding(.horizontal, 4)
+                    }
+                    .scrollIndicators(.hidden)
                 }
                 HStack(alignment: .bottom, spacing: 0) {
+                    if model.mode == "text" && model.attachEnabled {
+                        attachMenuButton
+                    }
                     // The editor always keeps its SwiftUI identity and UIView.
                     NativeDockEditor(model: model)
                         .opacity(model.mode == "text" ? 1 : 0)
@@ -411,7 +432,12 @@ struct NativeAgentDockView: View {
                     if model.mode == "text" && model.expanded {
                         dockButton("arrow.down.right.and.arrow.up.left", "Finish editing") { model.action("collapse") }
                     }
-                }.padding(.vertical, 4).padding(.trailing, model.expanded ? 6 : 8)
+                }
+                .padding(.vertical, 4)
+                .padding(.leading, model.mode == "text" && model.attachEnabled ? 4 : 8)
+                .padding(.trailing, model.expanded ? 6 : 4)
+                .glassEffect(.regular, in: .rect(cornerRadius: 26))
+                .glassEffectID("agent-dock", in: glass)
             }
             // SwiftUI can lay out a new attachment row after apply measures
             // the old composer. Resize the UIKit hit area from the laid-out
@@ -419,11 +445,38 @@ struct NativeAgentDockView: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                 model.changedHeight?(height)
             }
-            .glassEffect(.regular, in: .rect(cornerRadius: 26))
-            .glassEffectID("agent-dock", in: glass)
         }
         .tint(Color(uiColor: model.accent))
         .accessibilityElement(children: .contain)
+    }
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+    private var attachMenuButton: some View {
+        Menu {
+            Button { dismissKeyboard(); model.action("attach-camera") } label: {
+                Label("Camera", systemImage: "camera")
+            }
+            Button { dismissKeyboard(); model.action("attach-photos") } label: {
+                Label("Photos", systemImage: "photo.on.rectangle")
+            }
+            Button { dismissKeyboard(); model.action("attach-files") } label: {
+                Label("Files", systemImage: "folder")
+            }
+            Button { dismissKeyboard(); model.action("attach-one-files") } label: {
+                Label("One Files", systemImage: "lock.doc")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(Color.primary)
+                .frame(width: max(44, actionSize), height: max(44, actionSize))
+                .background(Color.primary.opacity(0.08), in: Circle())
+                .contentShape(Circle())
+        }
+        .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
+        .buttonStyle(.plain)
+        .accessibilityLabel("Attach files or media")
     }
     private func dockButton(_ symbol: String, _ label: String, prominent: Bool = false, foreground: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -441,6 +494,21 @@ struct NativeAgentDockView: View {
     }
 }
 
+private final class NativeDockDocumentPickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let limit: Int
+    private let completion: ([URL]) -> Void
+    init(limit: Int, completion: @escaping ([URL]) -> Void) {
+        self.limit = limit
+        self.completion = completion
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        completion(Array(urls.prefix(limit)))
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        completion([])
+    }
+}
+
 @objc(HushhNativeDockPlugin)
 final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "HushhNativeDockPlugin"
@@ -454,8 +522,10 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "beginEditingTransition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "confirmEvent", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "snapshotDraft", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pickFiles", returnType: CAPPluginReturnPromise),
     ]
     private var fence = HushhDockFence()
+    private var documentPickerDelegate: NativeDockDocumentPickerDelegate?
     private var context = ""
     private var editorContext = ""
     private var editorRevision = 0
@@ -636,6 +706,7 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
             self.model.editorLabel = call.getString("editorLabel") ?? "Message One"
             self.model.expanded = call.getBool("expanded") ?? false
             self.model.editable = call.getBool("editable") ?? false
+            self.model.attachEnabled = call.getBool("attachEnabled") ?? false
             self.model.sendEnabled = call.getBool("sendEnabled") ?? false
             self.model.sendNowEnabled = call.getBool("sendNowEnabled") ?? false
             self.model.micEnabled = call.getBool("micEnabled") ?? false
@@ -746,6 +817,23 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve(self.ack(identity, sequence: self.fence.update, phase: "active"))
         }
     }
+    func mainFrameDocumentCommitPendingIdentity() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let identity = fence.identity else { return }
+        HushhSessionPrivacyShield.shared.retireDocument(identity.document)
+        _ = fence.retire(identity)
+        detachPresentation()
+    }
+    private func detachPresentation() {
+        model.clear()
+        context = ""
+        editorContext = ""
+        requestedVisible = false
+        compositor?.remove("agent-dock")
+        hosting?.willMove(toParent: nil); hosting?.view.removeFromSuperview(); hosting?.removeFromParent(); hosting = nil
+        placement = nil
+        layoutState = NativeDockLayoutState()
+    }
     @objc func retire(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let identity = self.identity(call) else { call.reject("NATIVE_DOCK_INVALID"); return }
@@ -758,12 +846,7 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
                     result["recovery"] = ["text": self.model.text, "context": self.editorContext,
                         "editorRevision": self.editorRevision, "consumed": self.model.awaitingConsumption] as JSObject
                 }
-                self.model.clear()
-                self.editorContext = ""
-                self.compositor?.remove("agent-dock")
-                self.hosting?.willMove(toParent: nil); self.hosting?.view.removeFromSuperview(); self.hosting?.removeFromParent(); self.hosting = nil
-                self.placement = nil
-                self.layoutState = NativeDockLayoutState()
+                self.detachPresentation()
             }
             call.resolve(result)
         }
@@ -800,6 +883,48 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
             let committed = self.model.editor?.text ?? self.model.text
             self.model.text = committed
             call.resolve(["valid": true, "text": committed, "editorRevision": self.editorRevision, "editRevision": self.fence.edit])
+        }
+    }
+    @objc func pickFiles(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let presenter = self.bridge?.viewController else {
+                call.resolve(["files": []])
+                return
+            }
+            let limit = max(1, min(10, call.getInt("limit") ?? 10))
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+            picker.allowsMultipleSelection = true
+            let delegate = NativeDockDocumentPickerDelegate(limit: limit) { [weak self] urls in
+                guard let self else {
+                    call.resolve(["files": []])
+                    return
+                }
+                self.documentPickerDelegate = nil
+                let files: [JSObject] = urls.compactMap { url in
+                    let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey, .isDirectoryKey])
+                    if values?.isDirectory == true { return nil }
+                    let byteSize = max(0, values?.fileSize ?? 0)
+                    guard byteSize > 0 else { return nil }
+                    let mimeType = values?.contentType?.preferredMIMEType
+                        ?? UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+                        ?? "application/octet-stream"
+                    let webPath = self.bridge?.portablePath(fromLocalURL: url)?.absoluteString ?? url.absoluteString
+                    return [
+                        "webPath": webPath,
+                        "name": url.lastPathComponent,
+                        "mimeType": mimeType,
+                        "byteSize": byteSize,
+                    ]
+                }
+                call.resolve(["files": files])
+            }
+            self.documentPickerDelegate = delegate
+            picker.delegate = delegate
+            var top = presenter
+            while let presented = top.presentedViewController, !presented.isBeingDismissed {
+                top = presented
+            }
+            top.present(picker, animated: true)
         }
     }
     @objc func consumeDraft(_ call: CAPPluginCall) {

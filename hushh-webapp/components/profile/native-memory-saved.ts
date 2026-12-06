@@ -14,7 +14,7 @@ import type { NativeMemoryMarkdownBlock } from "./native-memory-markdown";
 import type { PkmNaturalModel } from "./use-pkm-natural-model";
 
 type Action = (choice: NativeWorkspaceChoice) => void | Promise<unknown>;
-export type NativeMemorySavedHandoff = (target: "soul-editor" | "sharing" | "detail" | "payments" | "navigation", action: () => void) => Promise<boolean>;
+export type NativeMemorySavedHandoff = (target: "soul-editor" | "sharing" | "detail" | "payments" | "navigation" | "secrets", action: () => void) => Promise<boolean>;
 export type NativeMemorySavedModel = Pick<PkmNaturalModel,
   | "ownerId" | "soul" | "authLoading" | "canOpen" | "selectedCard" | "selectedMetadataDomain"
   | "bootstrapLoading" | "bootstrapError" | "metadata"
@@ -27,7 +27,7 @@ export type NativeMemorySavedModel = Pick<PkmNaturalModel,
 
 /** A missing field is not a license to hide a control: null means retain the
  * complete authored React owner until native can represent this state. */
-export function nativeMemorySaved({ model, commerce, handle, handoff, openPayments }: {
+export function nativeMemorySaved({ model, commerce, handle, handoff, openPayments, openSecrets }: {
   model: NativeMemorySavedModel;
   mirror?: LiveMirrorViewState;
   commerce: MemoryCommerceSummaryModel;
@@ -35,6 +35,7 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
   /** Must retire native ownership before invoking the supplied authored action. */
   handoff: NativeMemorySavedHandoff;
   openPayments: () => void;
+  openSecrets?: () => void;
   openSharing: () => void;
   markdownProjection?: { source: string; blocks: readonly NativeMemoryMarkdownBlock[] | null };
 }): { sections: readonly NativeDrawerSection[]; actions: ReadonlyMap<string, Action> } | null {
@@ -76,7 +77,14 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
   group("core-docs", CORE_AGENT_MARKDOWN_IDS.map((docId) => {
     const meta = CORE_AGENT_MARKDOWN_META[docId];
     const warm = model.ownerId ? peekCoreAgentMarkdownFile(model.ownerId, docId) : null;
-    const key = docId === "memory.md" ? "soul-edit" : docId === "identity.md" ? "identity-doc" : "soul-doc";
+    const key =
+      docId === "memory.md"
+        ? "soul-edit"
+        : docId === "identity.md"
+          ? "identity-doc"
+          : docId === "style.md"
+            ? "style-doc"
+            : "soul-doc";
     return row(
       key,
       meta.title,
@@ -87,6 +95,35 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
       { chevron: true },
     );
   }), "Core files");
+
+  const category = (domain: NativeMemorySavedModel["categories"][number], index: number) => {
+    const countLabel = `${domain.count} ${domain.count === 1 ? "memory" : "memories"}`;
+    const manifest = domain.key !== "location" && !model.sharingManifestsLoading ? model.sharingManifests[domain.key] : null;
+    const bundles = manifest ? buildPkmShareBundles(manifest) : [];
+    const enabledCount = bundles.filter(bundle => bundle.enabled).length;
+    const sharingSummary = bundles.length === 0 ? "" : enabledCount === 0 ? " · Private" : enabledCount === bundles.length ? " · Ask first" : ` · ${enabledCount} of ${bundles.length} ask first`;
+    return row(`category:${index}`, domain.title, `${countLabel}${sharingSummary}`,
+      hand(domain.key === "location" ? "navigation" : "detail", () => domain.key === "location" ? model.navigate(ROUTES.PKM_LOCATION) : model.setSelectedDomainKey(domain.key)), { chevron: true });
+  };
+  if ((model.bootstrapLoading || (!model.metadata && !model.bootstrapError) || model.memoryCardsLoading) && model.memoryCards.length === 0 && model.categories.length === 0) {
+    group("loading", [row("loading", "Opening Memory…")]);
+  } else if (model.memoryCardsLoadError && model.memoryCards.length === 0) {
+    group("memory-error", [row("memory-error", "Some saved details couldn’t be opened."),
+      row("memory-retry", "Try again", undefined, () => model.setMemoryCardsNonce(value => value + 1))]);
+  } else {
+    const categories = model.categories.map(category);
+    if (!categories.length && model.metadata && !model.bootstrapLoading && !model.bootstrapError && !model.memoryCardsLoading && !model.memoryCardsLoadError) {
+      group("empty", [row("empty", "No sharable scopes saved yet.")]);
+    }
+    group("categories", categories, model.categories.length ? "Scopes" : undefined);
+    if (model.bootstrapError) group("bootstrap-error", [row("bootstrap-error", "Some saved details couldn’t be loaded."),
+      row("bootstrap-retry", "Try again", undefined, () => model.setRefreshNonce(value => value + 1))]);
+    if (model.memoryCardsLoadError) group("refresh-error", [row("refresh-error", "Some saved details couldn’t be refreshed. Your available details are still here."),
+      row("refresh-retry", "Retry", undefined, () => model.setMemoryCardsNonce(value => value + 1))]);
+  }
+
+  group("secrets", [row("secrets-open", "Secrets", "Encrypted website logins, keys, and ID numbers.",
+    hand("secrets", () => openSecrets?.()), { chevron: true })], "Secrets");
 
   if (commerce.user) {
     const earnings = commerce.data?.earnings;
@@ -102,31 +139,6 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
     rows.push(row("earnings-open", commerce.data?.readiness?.capabilities.start_onboarding && !commerce.data.seller?.eligible ? "Set up payouts and view your wallet" : "View payments and earnings",
       undefined, hand("payments", openPayments), { chevron: true }));
     group("earnings", rows, hasEarnings ? "Memory earnings" : undefined);
-  }
-  const category = (domain: NativeMemorySavedModel["categories"][number], index: number) => {
-    const countLabel = `${domain.count} ${domain.count === 1 ? "memory" : "memories"}`;
-    const manifest = domain.key !== "location" && !model.sharingManifestsLoading ? model.sharingManifests[domain.key] : null;
-    const bundles = manifest ? buildPkmShareBundles(manifest) : [];
-    const enabledCount = bundles.filter(bundle => bundle.enabled).length;
-    const sharingSummary = bundles.length === 0 ? "" : enabledCount === 0 ? " · Private" : enabledCount === bundles.length ? " · Ask first" : ` · ${enabledCount} of ${bundles.length} ask first`;
-    return row(`category:${index}`, domain.title, `${countLabel}${sharingSummary}`,
-      hand(domain.key === "location" ? "navigation" : "detail", () => domain.key === "location" ? model.navigate(ROUTES.PKM_LOCATION) : model.setSelectedDomainKey(domain.key)), { chevron: true });
-  };
-  if ((model.bootstrapLoading || (!model.metadata && !model.bootstrapError) || model.memoryCardsLoading) && model.memoryCards.length === 0) {
-    group("loading", [row("loading", "Opening Memory…")]);
-  } else if (model.memoryCardsLoadError && model.memoryCards.length === 0) {
-    group("memory-error", [row("memory-error", "Some saved details couldn’t be opened."),
-      row("memory-retry", "Try again", undefined, () => model.setMemoryCardsNonce(value => value + 1))]);
-  } else {
-    const categories = model.categories.map(category);
-    if (!categories.length && model.metadata && !model.bootstrapLoading && !model.bootstrapError && !model.memoryCardsLoading && !model.memoryCardsLoadError) {
-      group("empty", [row("empty", "No sharable scopes saved yet.")]);
-    }
-    group("categories", categories, model.categories.length ? "Scopes" : undefined);
-    if (model.bootstrapError) group("bootstrap-error", [row("bootstrap-error", "Some saved details couldn’t be loaded."),
-      row("bootstrap-retry", "Try again", undefined, () => model.setRefreshNonce(value => value + 1))]);
-    if (model.memoryCardsLoadError) group("refresh-error", [row("refresh-error", "Some saved details couldn’t be refreshed. Your available details are still here."),
-      row("refresh-retry", "Retry", undefined, () => model.setMemoryCardsNonce(value => value + 1))]);
   }
   const sharingRows = [row("download", model.exportBusy ? "Preparing…" : "Download Memory", model.isVaultUnlocked ? "Readable file. Keep it private." : "Unlock to download.",
     () => model.handleExportMemory(), { enabled: model.isVaultUnlocked && !model.exportBusy, pending: model.exportBusy, chevron: true })];

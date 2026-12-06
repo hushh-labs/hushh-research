@@ -232,6 +232,7 @@ def test_gemini_model_matrix_uses_current_workload_equivalents() -> None:
     assert one.capabilities["heads"] == {
         "text": "gemini-default",
         "specialist_text": "gemini-default",
+        "live": "gemini-3.8-live",
     }
 
 

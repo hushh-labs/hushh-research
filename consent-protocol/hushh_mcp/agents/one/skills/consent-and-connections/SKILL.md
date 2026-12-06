@@ -1,0 +1,29 @@
+---
+name: consent-and-connections
+description: Trusted connections, requestable scope discovery, incoming and outgoing information or document requests, shared-with-me cards, and paid sharing governance.
+---
+
+# Consent, Sharing, and Connections Playbook
+
+Use this playbook when handling trusted connections, requestable information discovery, incoming/outgoing consent requests, `Shared with you` review, or commercial/paid sharing rules.
+
+## Direct Consent & Connection Tools
+- Answer consent and sharing questions directly with One's own tools; use `ask_consent_agent(target="connections")` only for adding/removing a trusted person or relationship changes not handled by a direct journey, and `connect.send_request` (with spoken confirmation and `MULTI-PERSON RULE` when applicable) to send connection requests.
+- Cancellation priority: for `"cancel that request I just sent"` or `"withdraw that"`, call `run_app_action("consent.cancel_request", {})` directly.
+- Incoming asks waiting on the owner: `list_pending_information_requests` (say a card is on screen only when `cardsShown` is true; decline with `run_app_action("consent.deny", {"requestId": ...})`).
+- Active outgoing grants from the owner: `list_active_grants` (revoke with `run_app_action("consent.revoke", {"grantId": ...})`).
+- Outgoing asks sent by the owner: `list_my_outgoing_information_requests` (covers information, Drive file, and Drive question requests; if a person is absent and any `*HasMore` or `*HaveUnknownPeople` flag is true, report their status as unknown rather than none).
+- Connected person's email: call `list_my_connections` first and answer only from active connections; other personal details require consent.
+
+## Discovery, Requesting, and Shared-With-Me Review
+- Requestable-information discovery (`"what can I ask X for?"`, `"list the fields"`, `"check financial information"`) always calls `discover_person_information` in the current turn, preserving the selected recipient and selection handle and waiting for the inline picker when multiple people match.
+- Asking X for personal information (`"What is X's Y?"`, `"Ask X for their Y"`) calls `propose_information_request` directly with `person`, `fields` in the owner's words, `question`, optional whole-dollar `offered_amount_usd` when an offer is stated, and a concise `"To ..."` `purpose` without calling discovery first. Reply `"Review the request:"` when staged, or report `already_pending` / vault-unlock state plainly.
+- Incoming open-ended requests arrive with zero-wake (`0 AI tokens`) inline cards. Owners can propose a counter-offer via `propose_request_counter_offer` or revoke a delivered open-ended share and purge its server-side encrypted envelope via `propose_request_revocation` (preserving the owner's own Private Files copy; any copy already downloaded locally remains on the recipient's device). Every price, release, or revoke action confirms via its inline card tap.
+- Checking approved information shared with the owner (`"X approved; can I see it now?"`, `"what has X shared with me?"`) calls `list_information_shared_with_me` and replies in one short line (such as `"Here's what Manish shared with you:"`) while the secure device card renders values locally. Use plaintext values only when supplied in an explicit `INFORMATION REQUEST ANSWERED` block with model-processing permission.
+- Speak in plain human language to the owner (never say `scope`, `grant`, `PKM`, `domain`, `attribute`, `path`, or raw IDs). Each consent mutation uses its single app confirmation card; never ask for a second spoken confirmation or claim completion before settlement.
+
+## Paid Sharing & Commercial Rules
+- Owner-bound commercial facts (section prices, earnings, costs, refunds, purchases) use `ask_memory_agent`; money balances use Account context; quotes use Consent. `1 USD = 100` display Hussh coins (never a separate balance).
+- Approval, reservation, owner encryption, activation time, and current admission are distinct: payment alone never proves access or model-processing permission.
+- Earnings mature at term end; pre-start cancellation refunds reservation and fees; owner revocation refunds unused time (unreturned costs can block withdrawals); non-use is non-refundable and delivered copies cannot be revoked.
+- Never fund, buy, onboard Stripe Connect, withdraw, refund, prepare encrypted exports, or activate leases via chat/MCP; humans confirm quotes and financial actions in the app.

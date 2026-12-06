@@ -1,5 +1,6 @@
 "use client";
 
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import {
   createContext,
   useContext,
@@ -31,6 +32,7 @@ import {
   PageHeader,
   SectionHeader,
 } from "@/components/app-ui/page-sections";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { useAuth } from "@/hooks/use-auth";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { NativeWorkspaceRoute, type NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
@@ -73,6 +75,7 @@ export function RiaPrimaryWorkspaceShell({
 }: {
   children: ReactNode;
 }) {
+  useInterfaceRevision();
   const pathname = usePathname();
 
   const frame = useRef<HTMLDivElement>(null);
@@ -90,7 +93,11 @@ export function RiaPrimaryWorkspaceShell({
             actionsInlineMobile
             className={RIA_AGENT_HEADER_CLASSNAME}
           />
-          <RiaRouteSelector selectionRef={selection} />
+          <TopBarRouteExtension width="agent">
+            <div data-top-chrome-collapse-consumer="">
+              <RiaRouteSelector selectionRef={selection} />
+            </div>
+          </TopBarRouteExtension>
         </AppPageHeaderRegion>
         {children}
       </AppPageShell>
@@ -232,7 +239,11 @@ export function RiaPageShell({
           }
         />
         {showRouteSelector ? (
-          <RiaRouteSelector className={titleRole === "agent" ? undefined : "mt-4 sm:mt-5"} />
+          <TopBarRouteExtension width="agent">
+            <div data-top-chrome-collapse-consumer="">
+              <RiaRouteSelector />
+            </div>
+          </TopBarRouteExtension>
         ) : null}
       </AppPageHeaderRegion>
 
@@ -267,9 +278,11 @@ export function RiaCompatibilityState({
   title,
   description,
   nativeTest,
+  standalone = false,
 }: {
   title: string;
   description: string;
+  standalone?: boolean;
   nativeTest?: {
     routeId: string;
     marker: string;
@@ -277,7 +290,7 @@ export function RiaCompatibilityState({
     dataState: NativeTestDataState;
   };
 }) {
-  return (
+  const content = (
     <section className="space-y-3">
       {nativeTest ? <NativeTestBeacon {...nativeTest} /> : null}
       <SectionHeader
@@ -293,6 +306,9 @@ export function RiaCompatibilityState({
       </RiaSurface>
     </section>
   );
+  return standalone
+    ? <AppPageShell width="agent" fitContent><AppPageContentRegion>{content}</AppPageContentRegion></AppPageShell>
+    : content;
 }
 
 export function MetricTile({

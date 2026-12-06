@@ -376,7 +376,7 @@ async def aggregate(request, binding, *, pool=None, now=None, environment="produ
         from db.connection import get_pool
 
         pool = await get_pool()
-    catalog = activity_catalog()
+    catalog = activity_catalog(environment)
     descriptors = {row["id"]: row for row in catalog["actions"]}
     if len(descriptors) != len(catalog["actions"]) or len(descriptors) > MAX_CATALOG_ACTIONS:
         raise native.AggregateUnavailable("Metrics catalogue bound exceeded")
@@ -441,7 +441,7 @@ async def aggregate(request, binding, *, pool=None, now=None, environment="produ
             or current_policy.revision != policy.revision
             or approved_binding(environment) != binding
             or [owner for owner in eligible if product_activity.enabled_for(owner)] != enabled
-            or activity_catalog()["revision"] != catalog["revision"]
+            or activity_catalog(environment)["revision"] != catalog["revision"]
         ):
             raise native.AggregateUnavailable("Metrics authority changed")
         checked = datetime.now(timezone.utc)

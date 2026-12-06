@@ -1,4 +1,5 @@
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
+import type { MailReminder } from "@/lib/mail/mail-reminder-model";
 
 /** Import-safe task values and projections. Persistence remains in the existing
  * encrypted PKM service; a renderer imports no authentication or native SDK. */
@@ -45,6 +46,38 @@ export const TODO_SOURCE_LABELS = {
 export type TodoSourceAgent = keyof typeof TODO_SOURCE_LABELS | null;
 
 /**
+ * The Calendar event a Focus time suggestion became. It is written only after Google
+ * acknowledged the booking, and it names the exact event, the account that holds it and the
+ * interval it reserved. Whether that event still stands is read from the calendar, never assumed.
+ */
+export type FocusBlock = {
+  eventRef: string;
+  account: string;
+  start: string;
+  end: string;
+  status: "confirmed";
+  bookedAt: string;
+};
+
+/**
+ * Where a task from a meeting's notes came from: the exact occurrence, the file revision it was
+ * read from, and the words in the notes. The task is the owner's own only because those words name them.
+ */
+export type MeetingFollowup = {
+  series: string;
+  occurrenceRef: string;
+  artifactRef: string;
+  revision: string | null;
+  passageId: string;
+  start: number;
+  end: number;
+  date: string;
+  quote: string;
+  ownerQuote: string;
+  dueWording: string | null;
+};
+
+/**
  * The private task model. `userId` is intentionally not duplicated in the
  * value: the encrypted PKM domain is already owner-scoped by user id.
  */
@@ -65,7 +98,11 @@ export type TodoItem = {
   deletedAt: string | null;
   revision?: number;
   mailFollowup?: MailFollowup;
+  /** The owner's decision about one Mail Overview item: a reminder, a snooze or a dismissal. */
+  mailReminder?: MailReminder;
   personalReminder?: PersonalTaskReminder;
+  focusBlock?: FocusBlock;
+  meetingFollowup?: MeetingFollowup;
 };
 
 /** Active rows are pending tasks. Completed and dismissed rows stay private. */

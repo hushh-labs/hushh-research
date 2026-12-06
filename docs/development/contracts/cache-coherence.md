@@ -61,6 +61,23 @@ Hussh frontend cache is split by sensitivity and runtime role:
 
 Every DB-backed mutation must still pass through `CacheSyncService` so views stay coherent without ad-hoc invalidation.
 
+## Bounded L1 Core and Component Cache Map
+
+`CacheService` enforces an `O(1)` bounded LRU entry ceiling (`512` entries via `Map` insertion-order promotion), `O(1)` single-flight async deduplication (`dedupe`), fingerprint-guarded writes (`setIfChanged` so unchanged background revalidations emit zero redundant renders), and on-demand expired sweeps (`evictExpired`).
+
+Alongside the top-level App Router screen manifest (`cache-coherence-screen-manifest.generated.json`), interactive drawers, side panes, modal panels, and retained surfaces without their own `page.tsx` are governed in `hushh-webapp/lib/cache/component-cache-registry.ts` and verified by `audit-cache-coherence.mjs`:
+
+| Sub-Surface | Module / Owner | Tier & Fresh Window | Prewarm Trigger | Invalidation / Purge Boundary |
+| --- | --- | --- | --- | --- |
+| Private Google Connectors | `lib/cache/connector-status-cache.ts` | Memory L1 SWR (`60s` fresh / `10m` stale, metadata only, zero secrets) | Unlock warm orchestrator + Profile pane prewarm | Vault epoch advance, user invalidation, connect/disconnect mutation, explicit Check connection |
+| Private Stripe Connector | `lib/cache/connector-status-cache.ts` | Memory L1 SWR (`60s` fresh / `10m` stale, enum only) | Panel snapshot load | Vault epoch advance, `runtime_secrets` PKM change, window focus |
+| Private Plaid Connector | `lib/pkm/pkm-domain-resource.ts` | PKM domain resource (`5m` fresh / `15m` stale) | Unlock warm orchestrator | Vault epoch advance, financial PKM mutation |
+| Left Chat History Drawer | `lib/agent/agent-chat-history-cache.ts` | Encrypted IndexedDB SWR (`5m` fresh / `30m` stale) | Unlock warm orchestrator | Vault epoch advance, thread create/rename/delete |
+| Right Profile Side Pane | `components/app-ui/profile-pane.tsx` | Retained DOM + Memory L1 SWR (`60s` fresh) | Avatar pointer/focus prewarm | Vault epoch advance, user invalidation |
+| Cloud / Local (Puppy One) Stage | `components/agent/agent-chat-workspace.tsx` | Retained zero-network DOM shell (`active=false`) | Idle callback when enabled on build | `active=false` stops loopback polling; owner change remounts |
+| One Voice Readiness | `lib/one-voice/readiness.ts` | Live readiness store (event-driven) | Root shell boot + hosting switch | Auth / hosting transition |
+| Scope Pricing Badges | `lib/services/scope-commerce-service.ts` | Batched Memory L1 SWR (`5m` fresh) | Batched catalog read | Consent mutation (`CacheSyncService`) |
+
 ## Protected document copies
 
 Hosted document terms, entitlement, packages and ciphertext use private/no-store

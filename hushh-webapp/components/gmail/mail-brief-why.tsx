@@ -12,10 +12,11 @@ import {
 } from "@/lib/mail/mail-overview-client";
 import {
   formatEvidenceDay,
-  formatMailMoment,
   mailReadFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
+import { readableEmailText } from "@/lib/mail/readable-email-text";
 import styles from "./mail-brief.module.css";
+import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
 /** What a card is being asked about: its own words, and the messages behind them. */
@@ -32,6 +33,9 @@ type Loaded =
   | { status: "loading" }
   | { status: "ready"; message: OpenedOverviewMessage }
   | { status: "error"; error: MailOverviewError };
+
+/** The summary is an extra on top of the email: it may arrive late, or never. */
+type Summarised = { sourceId: string; status: "loading" | "ready" | "none"; text?: string };
 
 /** The quote marked inside the message text, whatever whitespace separates its words. */
 function Marked({ text, quote }: { text: string; quote: string }) {
@@ -64,6 +68,7 @@ export function MailWhySheet({
   vaultOwnerToken,
   expectedAccount,
   readMessage,
+  readSummary,
   onClose,
   onReconnect,
   onUnlock,
@@ -76,12 +81,18 @@ export function MailWhySheet({
    * answers from its own runtime. Absent, the shared Mail reader is used.
    */
   readMessage?: (sourceId: string, signal: AbortSignal) => Promise<OpenedOverviewMessage>;
+  /**
+   * A short AI summary of that message. The email itself never waits for it, and an
+   * email whose summary cannot be made still opens in full.
+   */
+  readSummary?: (sourceId: string, signal: AbortSignal) => Promise<string>;
   onClose: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
 }) {
   const [viewing, setViewing] = useState<BriefEvidence | null>(null);
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
+  const [summarised, setSummarised] = useState<Summarised | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   // A new card starts at its list, or at its one message when asked to.
@@ -113,13 +124,33 @@ export function MailWhySheet({
     return () => controller.abort();
   }, [sourceId, vaultOwnerToken, expectedAccount, readMessage, attempt]);
 
+  // Once the email is on screen, its summary is asked for on the side.
+  const emailReady = loaded.status === "ready" && loaded.message.sourceId === sourceId;
+  useEffect(() => {
+    if (!sourceId || !readSummary || !emailReady) {
+      setSummarised(null);
+      return;
+    }
+    const controller = new AbortController();
+    setSummarised({ sourceId, status: "loading" });
+    readSummary(sourceId, controller.signal)
+      .then((text) => {
+        if (!controller.signal.aborted) setSummarised({ sourceId, status: "ready", text });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSummarised({ sourceId, status: "none" });
+      });
+    return () => controller.abort();
+  }, [sourceId, readSummary, emailReady]);
+
   const close = useCallback(() => {
     setViewing(null);
     onClose();
   }, [onClose]);
 
   const failure = loaded.status === "error" ? mailReadFailureCopy(loaded.error) : null;
-  const message = loaded.status === "ready" ? loaded.message : null;
+  const message = loaded.status === "ready" && loaded.message.sourceId === sourceId ? loaded.message : null;
+  const summary = summarised?.sourceId === sourceId ? summarised : null;
   // A message opened from a list has no day of its own; none is invented.
   const eyebrow = viewing
     ? [viewing.from, viewing.on ? formatEvidenceDay(viewing.on) : ""].filter(Boolean).join(" · ")
@@ -134,7 +165,7 @@ export function MailWhySheet({
       eyebrow={target ? eyebrow : undefined}
       headerTextOverflow="wrap"
       title={target ? (viewing && message?.subject ? message.subject : target.title) : "Why this?"}
-      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
+      surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       mobilePresentation="sheet"
       desktopMaxWidthClassName="sm:!max-w-[520px]"
     >
@@ -171,9 +202,11 @@ export function MailWhySheet({
             </button>
           ) : null}
           {loaded.status === "loading" ? (
-            <p className={styles.whyFrom} role="status">
-              Opening the email…
-            </p>
+            <div className={styles.whyLoading} role="status" aria-label="Opening the email">
+              <span className={styles.skeletonLine} />
+              <span className={styles.skeletonLine} />
+              <span className={styles.skeletonLine} data-short="true" />
+            </div>
           ) : null}
           {failure ? (
             <div role="alert" className="space-y-2">
@@ -195,18 +228,27 @@ export function MailWhySheet({
               ) : null}
             </div>
           ) : null}
+          {message && readSummary && summary?.status === "loading" ? (
+            <section className={styles.whySection} aria-label="Summary" data-testid="brief-summary-loading">
+              <p className={styles.whyLabel} role="status">Summarising…</p>
+              <span className={styles.skeletonLine} />
+              <span className={styles.skeletonLine} data-short="true" />
+            </section>
+          ) : null}
+          {message && summary?.status === "ready" ? (
+            <section className={styles.whySection} aria-label="Summary" data-testid="brief-summary">
+              <p className={styles.whyLabel}>Summary</p>
+              <p className={styles.whyBody}>{summary.text}</p>
+            </section>
+          ) : null}
           {message ? (
-            <>
-              <p className={styles.whyFrom}>
-                {[message.sender ?? "Unknown sender", formatMailMoment(message.receivedAt)]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
+            <section className={styles.whySection} aria-label="Email">
+              {readSummary ? <p className={styles.whyLabel}>Email</p> : null}
               <p className={styles.whyBody} data-testid="brief-message-body">
-                <Marked text={message.body} quote={viewing.quote} />
-                {message.bodyTruncated ? " …" : ""}
+                <Marked text={readableEmailText(message.body)} quote={viewing.quote} />
               </p>
-            </>
+              {message.bodyTruncated ? <p className={styles.whyFrom}>Showing the available portion of this email.</p> : null}
+            </section>
           ) : null}
         </div>
       ) : null}

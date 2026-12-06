@@ -99,6 +99,7 @@ authority. Failed runs release their in-memory capture just like completed runs.
 - Consume streams with `hushh-webapp/lib/streaming/kai-stream-client.ts`.
 - Never add route-specific ad hoc parsers.
 - In Agent Chat, consume the existing AG-UI protocol through `hushh-webapp/lib/services/agent-chat-client.ts`; assistant text deltas are the source of incremental response text, not tool progress or provider payloads.
+- Sanitized ADK tool traces (`adk_trace` metadata on `TOOL_CALL_RESULT` in AG-UI and `event: activity` frames on Native ADK streams) expose only bounded operational fields (`tool`, closed `provider` enum, closed `status` enum, optional `item_count`, and ISO `window` bounds). Private email bodies, Drive file contents, queries, subjects, filenames, and addresses never enter wire trace metadata. On completion, the Activity panel settles into a persistent `Used N tools` summary pill with an optional `Always expand` user preference (`hussh:adk-trace-always-open`).
 - Approved provider thought summaries (`REASONING_MESSAGE_CONTENT` marked `husshThoughtSummary: true`) remain optional, display-only telemetry. When the selected model emits a summary on an ordinary turn, the assistant bubble surfaces a compact top-right info trigger that opens a responsive modal/sheet with the live or settled thought summary; turns without model thoughts, private receipt turns, and consent-shared turns omit the trigger. Thought summaries stay in owner-and-vault-epoch-scoped memory only and never enter SDK message snapshots, plaintext browser storage, or unredacted history endpoints.
 - Agent Chat's 90-second byte-idle watchdog begins after response headers and a
   stream body arrive. Cold pod admission retains its separate HTTP deadline;
@@ -419,6 +420,100 @@ not sufficient diagnostic isolation. Durable projection preserves safe outcomes,
 not native connector result bodies, while retaining earlier unrelated calls
 and fresh invocations; snapshot projection restarts that boundary at a new user
 message. Live model objects remain unchanged.
+
+### Native ADK and A2UI candidate
+
+The Holdings specimen on `/design-system` consumes data-only SSE frames with
+the standard SSE `message` event. The decoder accepts visual messages only from
+the top-level private agent's validated A2UI tool result. The renderer applies
+the Hussh catalog and rejects unknown components and bindings that could address
+object prototypes. Specimen holdings are synthetic.
+
+The native runner rehearsal passes ADK events through
+`native_chat_output.py`. That projection keeps visible text and the read-only
+Hussh surface messages. An accepted `start_browser_task` result also emits the
+named `browser_task` SSE event with exactly `invocationId`, `toolCallId`,
+`status: "accepted"` and `binding: {owner_id, task_id}`. Correlation comes from
+the actual ADK invocation and function response. The projection retains only
+this bounded metadata. It omits private thought, provider state, tool
+arguments, unrelated tool results and renderer calls. The shared pod frame
+transport owns backpressure, owner-bound cancellation and request key expiry.
+The native app builder loads the installed Hussh catalog through the contract
+resolver and attaches Google's visual tool to the top-level private agent.
+The native projection also carries a validated `propose_goal_plan` response as a
+draft. The client passes the first valid proposal for the admitted turn to the
+same A2UI review used by AG-UI. The owner confirms the encrypted goal and manual
+task save in that review. Scheduling uses its own approval and receipt.
+An isolated SDK rehearsal verifies the catalog and the presenter boundary.
+After the owner session settles, the rehearsal emits `done` for completion or
+an empty `review` frame for an approval pause. Access failures use fixed error
+codes.
+The PostgreSQL MCP rehearsal exercises a native pause and resume across a
+reopened encrypted session. The review reference comes from the sealed pending
+call, and the existing action ledger consumes the owner's approval before the
+provider call runs. The browser recovers the native confirmation ID from
+owner-keyed history and sends that decision back to the same conversation.
+
+Encrypted history retains the A2UI call identity and redacted receipt.
+Raw layout arguments and rendered values stay in the admitted turn.
+An explicitly admitted Dev owner turn can set `visualMode: "finance-dev"`.
+Dev advertises this separately as `nativeFinanceVisualVersion`. The Dev web
+main Chat client checks that capability on the authenticated owner pod
+before selecting the preview. Its ADK Finance tool returns a catalog
+surface from a closed selection. The tool
+does not accept layouts, portfolio records, recipients, or confirmation.
+The browser's app-owned Finance controllers still load the unlocked
+portfolio and perform any reviewed actions.
+
+Native Finance portfolio follow-ups use the existing device-side vault reader
+within the same ADK run. One requests facts through the closed portfolio tool
+when the question needs them. An answer uses the current selection after
+reopen. The device does a fresh read on demand, and a short-lived request
+reference carries the facts to the model callback. The native `portfolio_context`
+event can request allocation amounts with `allocationValues: true`. This adds the
+saved row amounts and card denominator to the device response for that turn.
+The receipt policy keeps
+the answer out of derived memory, restores only a receipt in history, and
+reserves sharing for the app-owned review flow.
+
+The owner Cloud Chat candidate can select `native-adk-v1` before dispatch.
+The web build opts in with `NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT=1` and verifies
+the signed-in pod advertises `nativeAdkChatVersion: 1`. Native turns send one
+message or a connector decision. Current Shared, intro, and unsupported
+continuation flows use the AG-UI adapter. An admitted native stream that ends
+without a terminal frame uses the existing conversation recovery before retrying.
+
+The native Browser notice follows the validated `start` frame. The client checks
+the current owner and conversation, deduplicates the correlated invocation/call/task
+and invokes the existing `onBrowserTaskCreated` discovery callback. Multiple
+distinct tasks in one turn remain discoverable, including coalesced SSE frames.
+The notice stays in the in-flight observer, outside rendered A2UI/text and history.
+The existing approval-gated Browser card owns execution and consent. Replay and
+reconnect reuse task discovery rather than starting another Browser operation.
+
+The local Puppy bridge projects its own provider stream into the native Chat
+envelope. It uses a named `start` event for the local session ID and
+`activity` for bounded tool labels. Text arrives as ADK-shaped partial
+parts. Tool arguments and provider progress stay server-side. An upstream
+disconnect before `done` leaves any received text visible and marks the turn
+failed.
+
+An A2UI Finance sharing proposal can offer the connection or verified-advisor
+review, or open the Received view of the existing sharing manager. The person
+chooses the share in the manager. Only the live app turn can enable the sharing review. This
+review reads the current saved portfolio again before encrypting for the
+chosen recipient, keeps amounts hidden by default, and keeps recipient model
+processing off. The same live-turn checks protect statement upload, the
+reviewed source picker, Plaid connection, and stock analysis. The app resolves
+recipients, saves, and confirmation receipts through the existing controllers.
+Encrypted history retains a fixed label for a native Finance offer. Reopening
+the conversation renders that label as a read-only receipt. Recipient records,
+portfolio values, and confirmation authority stay with the app's controllers.
+
+The Saved Portfolio component lets an admitted live turn render the active
+portfolio through the app's existing vault-protected Finance card. The
+component names a section and leaves source selection and amounts to the app.
+This view does not supply structured holdings to the model's native runtime.
 
 ## 4.1 UI Stream Mapping
 

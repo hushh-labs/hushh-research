@@ -9,6 +9,15 @@ export const mailboxSchema = z.object({
   address: z.string().email(),
 });
 export type FollowupMailbox = z.infer<typeof mailboxSchema>;
+/** A file held privately by the owner's pod for a reply: what is reviewed, never its bytes. */
+export const attachmentSchema = z.object({
+  id: z.string().regex(/^att_[A-Za-z0-9_-]{24}$/),
+  name: z.string().min(1).max(120),
+  mime: z.string().min(3).max(127),
+  size: z.number().int().min(1).max(3 * 1024 * 1024),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type MailAttachment = z.infer<typeof attachmentSchema>;
 export const followupSchema = mailboxSchema.omit({ address: true }).extend({
   source_kind: z.literal("mail_thread"),
   key: z.string().regex(/^[a-f0-9]{64}$/),
@@ -26,19 +35,42 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
   promised_wording: z.string().max(80).nullable(),
   document: z.string().max(160).nullable(),
   received: z
-    .object({ source, filename: z.string().max(255).nullable() })
+    .object({
+      source,
+      filename: z.string().max(255).nullable(),
+      /** The file arrived but could not be read here, so the owner checks it is the right one. */
+      review: z.boolean().optional(),
+    })
     .optional(),
+  /**
+   * A file arrived that could not be read here. The promise is not settled: it stays open, and the
+   * owner opens the file and confirms it is the right one. Only that confirmation completes it.
+   */
+  arrived: z.object({ source, filename: z.string().min(1).max(255) }).optional(),
   scheduleId: z
     .string()
     .regex(/^schedule_[a-f0-9]{32}$/)
     .optional(),
+  draftPlan: z.object({ dueAt: z.string().datetime(), instruction: z.string().trim().min(1).max(240) }).optional(),
   watching: z.boolean().optional(),
   reviewed: z.boolean().optional(),
+  /** The reply the owner sent from here, once Gmail confirmed it. Never set before. */
+  sent: z.object({ source: source.optional(), at: z.string().datetime() }).optional(),
   draft: z
     .object({
       to: z.string().email(),
       subject: z.string().max(998),
       body: z.string().max(12000),
+      /** Others on the reply. Only people already on the email (Reply all) or typed by the owner. */
+      cc: z.array(z.string().email()).max(20).optional(),
+      /** Only ever what the owner typed. Nothing is inferred. */
+      bcc: z.array(z.string().email()).max(20).optional(),
+      /** The owner chose Reply all, so the people on the email are re-read from it when it is sent. */
+      replyAll: z.boolean().optional(),
+      /** When the writer produced this text, so an old draft is never mistaken for a fresh one. */
+      draftedAt: z.string().datetime().optional(),
+      /** Files the owner attached: named here by digest only. The pod holds the bytes until it is sent. */
+      attachments: z.array(attachmentSchema).max(10).optional(),
     })
     .optional(),
 });
@@ -62,9 +94,44 @@ export const evidenceSchema = z.object({
   files: z.array(z.string()),
 });
 
+/** What became of the follow-up the owner approved, read from its scheduled send. */
+export type FollowupSend = {
+  /** `sending` is waiting for its time or running, `sent` went out, `failed` needs the owner, `stopped` was cancelled. */
+  kind: "sending" | "sent" | "failed" | "stopped";
+  /** Epoch seconds: when it goes out, went out, or last ran. */
+  at: number;
+};
+
+type ScheduledSend = {
+  state: string;
+  next_run_at: number;
+  last_run: { finished_at?: number; started_at?: number; sent_source?: string } | null;
+};
+
+/** Pure, so the board and its tests agree. A send with no sent email is never reported as sent. */
+export function followupSend(schedule: ScheduledSend | undefined): FollowupSend | undefined {
+  if (!schedule) return undefined;
+  const ran = schedule.last_run?.finished_at ?? schedule.last_run?.started_at ?? schedule.next_run_at;
+  switch (schedule.state) {
+    case "pending_delivery":
+    case "scheduled":
+    case "running":
+      return { kind: "sending", at: schedule.next_run_at };
+    case "completed":
+      return schedule.last_run?.sent_source ? { kind: "sent", at: ran } : { kind: "failed", at: ran };
+    case "cancelled":
+    case "cancelling":
+      return { kind: "stopped", at: ran };
+    default:
+      return { kind: "failed", at: ran };
+  }
+}
+
 export function mailboxTasks(
   tasks: readonly TodoItem[],
   mailboxes: readonly FollowupMailbox[],
+  /** Sends by schedule id; a follow-up whose email is on its way or gone already is waiting, not waiting on the owner. */
+  sends?: ReadonlyMap<string, FollowupSend>,
 ) {
   return tasks.flatMap((task) => {
     const item = task.mailFollowup;
@@ -78,12 +145,22 @@ export function mailboxTasks(
       )
     )
       return [];
+    const send: FollowupSend | undefined = item.scheduleId
+      ? sends?.get(item.scheduleId)
+      : item.sent
+        ? { kind: "sent", at: Math.floor(Date.parse(item.sent.at) / 1000) }
+        : undefined;
+    // A file that arrived and could not be read needs the owner, whatever became of the send before it.
     const column =
       task.status === "done"
         ? "Done"
-        : item.waiting_on === "owner"
+        : item.arrived
           ? "To Do"
-          : "In Progress";
-    return [{ task, item, column } as const];
+          : send?.kind === "sending" || send?.kind === "sent"
+            ? "In Progress"
+            : item.draft || item.waiting_on === "owner"
+              ? "To Do"
+              : "In Progress";
+    return [{ task, item, column, send } as const];
   });
 }

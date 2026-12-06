@@ -1,8 +1,13 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
+
+const localCompanyMarks = new Map([
+  ["IBM", "/brand/email-domains/ibm.png"],
+  ["ET", "/brand/holdings/energy-transfer.png"],
+]);
 
 function hashText(value: string): number {
   let hash = 0;
@@ -40,7 +45,7 @@ function getMarkerGlyph(symbol: string, isCash: boolean): string {
   const cleaned = String(symbol || "")
     .replace(/[^a-z0-9]/gi, "")
     .toUpperCase();
-  return cleaned.length > 0 ? cleaned.charAt(0) : "•";
+  return cleaned.slice(0, 2) || "•";
 }
 
 /** The native symbol mark uses the same glyph and deterministic brand color. */
@@ -93,48 +98,61 @@ export function SymbolAvatar({
   logo?: boolean;
 }) {
   const logoUrl = logo ? getCompanyLogoUrl({ symbol, name, isCash }) : null;
-  const [logoFailed, setLogoFailed] = useState(false);
-
-  useEffect(() => {
-    setLogoFailed(false);
-  }, [logoUrl]);
-
+  const secondary = logo && !isCash ? localCompanyMarks.get(symbol.trim().toUpperCase()) : undefined;
   const markerGlyph = getMarkerGlyph(symbol, isCash);
-  const iconStyle = getIconStyle(symbol || name || "holding", isCash);
+  return <SymbolArtwork key={JSON.stringify([logoUrl, secondary])} primary={logoUrl}
+    secondary={secondary} glyph={markerGlyph} iconStyle={getIconStyle(symbol || name || "holding", isCash)}
+    size={size} className={className} />;
+}
+
+function SymbolArtwork({ primary, secondary, glyph, iconStyle, size, className }: {
+  primary: string | null;
+  secondary?: string;
+  glyph: string;
+  iconStyle: CSSProperties;
+  size: keyof typeof SIZE_CLASSES;
+  className?: string;
+}) {
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string[]>([]);
+  const source = primary && !failed.includes(primary) ? primary
+    : secondary && !failed.includes(secondary) ? secondary : null;
+  const showLogo = source !== null && loaded === source;
   const sizeClasses = SIZE_CLASSES[size];
 
   return (
     <span
       data-symbol-avatar="true"
       className={cn(
-        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
-        logoUrl && !logoFailed
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
+        showLogo
           ? "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
           : "text-white/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
         sizeClasses.shell,
         sizeClasses.text,
-        !logoUrl || logoFailed
+        !showLogo
           ? "font-bold uppercase tracking-wide"
           : undefined,
         className,
       )}
-      style={logoUrl && !logoFailed ? undefined : iconStyle}
+      style={showLogo ? undefined : iconStyle}
       aria-hidden="true"
     >
-      {logoUrl && !logoFailed ? (
+      {!showLogo && <span>{glyph}</span>}
+      {source ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={logoUrl}
+          key={source}
+          src={source}
           alt=""
-          className={cn("object-contain", sizeClasses.image)}
+          className={cn("absolute object-contain", sizeClasses.image, !showLogo && "opacity-0")}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setLogoFailed(true)}
+          onLoad={() => setLoaded(source)}
+          onError={() => setFailed(previous => [...previous, source])}
         />
-      ) : (
-        markerGlyph
-      )}
+      ) : null}
     </span>
   );
 }

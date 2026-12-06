@@ -48,6 +48,7 @@ function renderedEmailDraft(input: {
     emailDraftInstruction: "Review the reply", emailDraftAutoDraft: false,
     closeEmailDraft: vi.fn(), handleEmailSendStarted: vi.fn(), handleEmailDraftChange: vi.fn(),
     setIsEmailDrafting: vi.fn(), openConnectorSurface: vi.fn(), emailDraftGmailSend: null,
+    emailDraftOptions: {}, runDirectiveConnect: vi.fn(),
     gmailSendConnect: { pending: null }, createSourceBoundEmailReply,
     // What the workspace resolves before rendering: unrenewed, the draft as opened.
     emailDraftReply: { sourceMailRef: input.draft.sourceMailRef, envelope: input.draft, renewal: undefined },
@@ -148,6 +149,57 @@ describe("History caller authority", () => {
 });
 
 describe("Initial history warm return", () => {
+  it.each(["current", "payload update", "owner ABA", "vault change", "cache invalidation"])(
+    "acknowledges an already-rendered initial snapshot and fences %s", (transition) => {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
+      const snapshot = { ownerId: "history-owner", cacheGeneration: "original",
+        conversations: [{ id: "selected-chat" }], latestConversationId: "selected-chat",
+        latestMessages: [{ id: "cached", text: "Existing reply" }], isFresh: true };
+      let current = snapshot;
+      let invalidated: typeof snapshot | null = null;
+      const historyListOwner = { current: null as { auth: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>>; epoch: number } | null };
+      const deps = {
+        initialActiveSession: null, isVaultUnlocked: true, applicationOwnerId: "history-owner",
+        initialSelectedConversationId: "selected-chat", initialHistorySnapshot: snapshot,
+        peekAgentChatConversationMessages: vi.fn(), historyListOwner,
+        snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent,
+        vaultSessionEpoch: snapshotVaultSessionEpoch(), isVaultSessionEpochCurrent, snapshotVaultSessionEpoch,
+        isAgentChatHistorySnapshotCurrent: (_owner: string, value: typeof snapshot) => value !== invalidated,
+        storedMessagesToAgentMessages: vi.fn((messages: unknown[]) => messages),
+        createGreetingMessage: () => ({ id: "greeting" }),
+        useState: (initialize: () => unknown) => [initialize(), vi.fn()],
+        peekAgentChatHistoryCache: () => current,
+        applyCachedHistorySnapshot: vi.fn(),
+      };
+      const initialStart = source.indexOf("  const [messages, setMessages] = useState<AgentMessage[]>(() => {");
+      const initialEnd = source.indexOf("  // Retained live turns", initialStart);
+      expect(initialStart).toBeGreaterThan(0); expect(initialEnd).toBeGreaterThan(initialStart);
+      const compile = (body: string) => ts.transpileModule(body, {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+      }).outputText;
+      const initialized = new Function(...Object.keys(deps), compile(source.slice(initialStart, initialEnd) + "\nreturn messages;"))(...Object.values(deps));
+      expect(initialized).toEqual([{ ...snapshot.latestMessages[0], restoredFromHistory: true }]);
+      if (transition === "payload update") current = { ...snapshot, latestMessages: [{ id: "cached", text: "Updated reply" }] };
+      if (transition === "owner ABA") {
+        publishValidatedAuthSessionPrincipal({ firebaseUid: "other-owner", ownerId: "other-owner", accountGeneration: 0 });
+        publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
+      }
+      if (transition === "vault change") advanceVaultSessionEpoch();
+      if (transition === "cache invalidation") {
+        invalidated = snapshot;
+        current = { ...snapshot, cacheGeneration: "replacement" };
+      }
+      const start = source.indexOf("    const existingSnap =\n      typeof peekAgentChatHistoryCache");
+      const end = source.indexOf("    const restoreEpoch = historyRestoreEpochRef.current;", start);
+      expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
+      new Function(...Object.keys(deps), compile(source.slice(start, end)))(...Object.values(deps));
+      expect(deps.storedMessagesToAgentMessages).toHaveBeenCalledTimes(1);
+      if (transition === "current") expect(deps.applyCachedHistorySnapshot).not.toHaveBeenCalled();
+      else expect(deps.applyCachedHistorySnapshot).toHaveBeenCalledWith("history-owner", current, expect.any(Object));
+      publishValidatedAuthSessionPrincipal(null);
+    },
+  );
+
   it.each(["current", "watched turn", "selection", "typed turn", "foreground stream", "owner ABA", "vault change", "cache invalidation", "refresh failure"])(
     "renders expired memory before network and fences %s", async (transition) => {
       publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });

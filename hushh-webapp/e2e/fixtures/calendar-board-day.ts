@@ -10,7 +10,8 @@ export function calendarBoardDayFixture({ day, zone, durationMinutes, now, busy,
     organizer: { email: `organizer-${id}@example.test` }, can_decline: true,
     attendees: [{ email: `qa-${account_id}@example.com`, response_status: "needsAction" }],
   });
-  const first = event("default", "design", "QA Design Review", "10:00", "11:00");
+  // The design review repeats, so the workspace has a real series to show dates for.
+  const first = { ...event("default", "design", "QA Design Review", "10:00", "11:00"), recurring_event_id: "design-series" };
   const second = event("work", "client", "QA Client Call", "10:30", "11:30");
   const third = event("projects", "focus", "QA Project Focus", "13:00", "14:00");
   const accountEvents = (firstEvent: ReturnType<typeof event>) => busy

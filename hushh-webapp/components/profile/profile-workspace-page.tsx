@@ -2,7 +2,6 @@
 
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { EMAIL_UPDATES_DESCRIPTION, MarketingPreferencePanel } from "@/components/account/marketing-preference-panel";
-import { AttemptEmailPanel } from "@/components/account/attempt-email-panel";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
 
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
@@ -2453,7 +2452,7 @@ function ProfilePageContent({
         label: "Appearance",
         type: "segmented_control",
         purpose:
-          "shows the local Light, Dark, and System appearance selector for this app.",
+          "shows the local Light, System, and Dark appearance selector for this app.",
         role: "control",
         voiceAliases: ["theme", "appearance", "dark mode", "light mode"],
       },
@@ -3780,9 +3779,6 @@ function ProfilePageContent({
         <div id="email-updates">
           <MarketingPreferencePanel model={emailPreference} />
         </div>
-        <div id="activity-emails">
-          <AttemptEmailPanel owner={activePanel === "account" ? applicationOwnerId ?? null : null} />
-        </div>
       </SettingsGroup>
       <SettingsGroup title="Account actions">
         <SettingsRow
@@ -4860,6 +4856,7 @@ function ProfilePageContent({
 
   const vaultOverlays = <>
       <Dialog
+        modal
         open={passphraseDialogOpen && (!vaultNativeActive || nativeVaultPasswordFallback)}
         onOpenChange={(open) => { if (!open) vaultMethods.closePassword(); }}
       >

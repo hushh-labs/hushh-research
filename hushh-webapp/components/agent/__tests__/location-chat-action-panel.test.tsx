@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { MouseEvent, ReactNode } from "react";
 import { expect, test, vi } from "vitest";
 import { executeMainLocationPlan, expandMainLocationTarget, inspectMainLocationPlan, prepareMainLocationPlan, resolveMainLocationChoices, restoreMainLocationPlans } from "@/lib/agent/main-chat-location";
-import { getLocationAccountSettings, updateLocationAccountSettings } from "@/lib/location/account-settings";
+import { getLocationAccountSettings, pauseLocationUpdates, resumeLocationUpdates, updateLocationAccountSettings } from "@/lib/location/account-settings";
 import { parseMainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 import { directLocationShareTerms, locationPlanGroups, locationPlanSentence, locationReviewText, typedLocationEnableAuthority, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { loadChatSosReview, sendChatSos } from "@/lib/one-location/chat-sos";
@@ -36,14 +36,26 @@ vi.mock("@/lib/agent/main-chat-location", () => ({
   expandMainLocationTarget: vi.fn(async (_token, _owner, target) => [target]),
 }));
 vi.mock("@/lib/location/account-settings", () => ({
-  getLocationAccountSettings: vi.fn(), updateLocationAccountSettings: vi.fn(), LocationAccountSettingsResource: { write: vi.fn() },
+  getLocationAccountSettings: vi.fn(), updateLocationAccountSettings: vi.fn(),
+  pauseLocationUpdates: vi.fn(), resumeLocationUpdates: vi.fn(),
+  LocationAccountSettingsResource: { write: vi.fn() },
 }));
 vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: { viewEnvelope: vi.fn(async () => ({})), getPermissionState: vi.fn(async () => ({ state: "granted" })),
     requestLocationPermission: vi.fn(),
+    getState: vi.fn(async () => ({ recipients: [], ownerGrants: [], receivedGrants: [], requests: [], referrals: [], publicInvites: [], publicInviteSubmissions: [], capabilityScopes: [] })),
     listRecipients: vi.fn(async () => []), removeSmsContact: vi.fn(), addSmsContact: vi.fn(),
     listCircles: vi.fn(async () => [{ id: "family", name: "Family" }]),
     listRecipientsPage: vi.fn(async () => ({ items: [], page: 1, hasMore: false })),
+    revokeAllOwnerGrants: vi.fn(async () => ({ revokedCount: 2, revokedGrantIds: ["g1", "g2"], revokedLinkIds: [] })),
+    stopEmergencySos: vi.fn(async () => ({ status: "sos_stopped", revokedCount: 1, revokedGrantIds: ["sos-1"], notifiedRecipients: 1 })),
+    testEmergencySos: vi.fn(async () => ({ status: "test_passed", dryRun: true, locationSent: false, contactsAlerted: false, recipientCount: 1, orderedContacts: ["Alka"], sharingEnabled: true, osPermissionReported: "granted", priorityConfigured: true, summary: "SOS test done: no location sent, contacts not alerted. 1 verified contact ready." })),
+    revokePublicInvite: vi.fn(async () => ({ id: "pub-1", ownerUserId: "owner", status: "revoked" })),
+    referRecipient: vi.fn(async () => ({ referral: { id: "ref-1" }, request: { id: "req-1" } })),
+    createNamedCircle: vi.fn(async () => ({ id: "circle-new", name: "Pune Weekend", kind: "other", role: "owner", memberCount: 1, memberLimit: null })),
+    addNamedCircleMembers: vi.fn(async () => ({ circle: { id: "circle-new" } })),
+    updateNamedCircle: vi.fn(async () => ({ id: "family", name: "Core Team" })),
+    createGeofence: vi.fn(), listGeofences: vi.fn(async () => ({ rules: [] })),
     captureCurrentPosition: vi.fn(async () => ({ latitude: 1, longitude: 1, capturedAt: new Date().toISOString(), sourcePlatform: "web" })) },
 }));
 vi.mock("@/lib/one-location/chat-sos", () => ({
@@ -273,6 +285,9 @@ test.each(["never", "off without consent", "off", "on", "device denied"] as cons
   render(<LocationChatActionPanel proposal={proposal} ownerId="owner" token="token" allowReview onUnlock={() => {}}
     onFirstUse={onFirstUse} onConversationText={text} />);
   if (needsSetup) {
+    const setupButton = await screen.findByRole("button", { name: "Open Location setup" });
+    expect(onFirstUse).not.toHaveBeenCalled();
+    fireEvent.click(setupButton);
     await waitFor(() => expect(onFirstUse).toHaveBeenCalledExactlyOnceWith(proposal));
     expect(restoreMainLocationPlans).not.toHaveBeenCalled();
   } else {
@@ -315,6 +330,9 @@ test.each(["sos_review", "check_in", "nearby_check_in"] as const)("first-use %s 
   const proposal = { id: "first-use", action, conversation: true as const };
   render(<LocationChatActionPanel proposal={proposal} ownerId="owner" token="token" allowReview onUnlock={() => {}}
     onFirstUse={onFirstUse} onNearbyReady={nearby} />);
+  const setupButton = await screen.findByRole("button", { name: "Open Location setup" });
+  expect(onFirstUse).not.toHaveBeenCalled();
+  fireEvent.click(setupButton);
   await waitFor(() => expect(onFirstUse).toHaveBeenCalledExactlyOnceWith(proposal));
   expect(nearby).not.toHaveBeenCalled();
   expect(loadChatSosReview).not.toHaveBeenCalled();
@@ -462,9 +480,10 @@ test("a typed SOS confirmation uses the reviewed roster and reports the actual d
   expect(transcript.mock.lastCall?.[1]).toContain("Meet at the entrance");
   expect(router.reply?.("yes", withoutNote)).toBe(false);
   expect(sendChatSos).not.toHaveBeenCalled();
-  await act(async () => { router.reply?.("yes", transcript.mock.lastCall?.[1]); });
+  fireEvent.click(screen.getByRole("button", { name: "Send Save My Soul alert" }));
+  await waitFor(() => expect(sendChatSos).toHaveBeenCalledTimes(1));
   expect(sendChatSos).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId: "owner", review, note: "Meet at the entrance" }));
-  expect(transcript).toHaveBeenLastCalledWith("review", expect.stringContaining("delivery unknown: Priya"));
+  await waitFor(() => expect(transcript).toHaveBeenLastCalledWith("review", expect.stringContaining("delivery unknown: Priya")));
 });
 
 test("a standalone current location preview leaves account sharing off and makes no capture until a gesture", async () => {
@@ -638,8 +657,14 @@ test.each(["exact", "exact suffixed", "changed roster", "changed scope", "sharin
     const claim = vi.fn(() => ({ ...terms!, current: () => current }));
     render(<LocationChatActionPanel proposal={proposal} ownerId="owner" token="token" allowReview
       claimDirectShare={claim} onUnlock={() => {}} onConversationText={text} />);
+    if (scenario !== "wrong prepared duration") {
+      const button = await screen.findByRole("button", { name: "Share live location" });
+      expect(executeMainLocationPlan).not.toHaveBeenCalled();
+      fireEvent.click(button);
+    }
     if (scenario === "exact" || scenario === "exact suffixed") {
-      await waitFor(() => expect(text).toHaveBeenLastCalledWith("direct", "Shared your live location with Maya for 1 hour."));
+      const expectedCircle = scenario === "exact suffixed" ? "NM Circle" : "the NM circle";
+      await waitFor(() => expect(text).toHaveBeenLastCalledWith("direct", `Shared your live location with Maya (${expectedCircle}) for 1 hour.`));
       expect(executeMainLocationPlan).toHaveBeenCalledExactlyOnceWith("token", plan.planId, expect.objectContaining({ recipientKeyId: "maya-key" }));
       expect(resolveMainLocationChoices).toHaveBeenCalledWith(expect.objectContaining({ proposal: expect.objectContaining({ circles: ["nm circle"] }) }));
     } else {
@@ -710,9 +735,16 @@ test("a large reviewed Circle exposes its names in pages and reports only confir
   });
   const text = vi.fn();
   let reply: LocationConversationReply | null = null;
-  render(<LocationChatActionPanel proposal={{ id: "large", action: "ask", circles: ["NM"], durationHours: 1 }}
-    ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={text}
-    onConversationReply={(_id, handle) => { reply = handle; }} />);
+  const proposal: Parameters<typeof LocationChatActionPanel>[0]["proposal"] = {
+    id: "large", action: "ask", circles: ["NM"], durationHours: 1,
+  };
+  const sendHost = render(<div />).container.firstElementChild as HTMLDivElement;
+  const panel = (paused = false) => (
+    <LocationChatActionPanel proposal={proposal} ownerId="owner" token="token" allowReview
+      paused={paused} sendHost={sendHost} onUnlock={() => {}} onConversationText={text}
+      onConversationReply={(_id, handle) => { reply = handle; }} />
+  );
+  const { rerender } = render(panel());
   await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Ask 8 members of the NM circle to share their location for 1 hour?"));
   expect(text.mock.lastCall![1]).not.toContain("Member 1");
   act(() => { expect(reply!("names")).toBe(true); });
@@ -720,8 +752,16 @@ test("a large reviewed Circle exposes its names in pages and reports only confir
   expect(text.mock.lastCall![1]).not.toContain("Member 8");
   act(() => { expect(reply!("more")).toBe(true); });
   await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Member 8"));
+  const send = () => within(sendHost).queryByRole("button", { name: "Send location request" });
+  expect(send()).toBeEnabled();
+  rerender(panel(true));
+  expect(send()).not.toBeInTheDocument();
+  expect(reply).toBeNull();
   expect(executeMainLocationPlan).not.toHaveBeenCalled();
-  act(() => { expect(reply!("yes")).toBe(true); });
+
+  rerender(panel());
+  const resumedSend = within(sendHost).getByRole("button", { name: "Send location request" });
+  fireEvent.click(resumedSend);
   await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Sent your location request to 7 members of the NM circle for 1 hour."));
   expect(text.mock.lastCall![1]).toContain("Request to Member 8 failed.");
   expect(text.mock.lastCall![1].match(/Sent your location request/g)).toHaveLength(1);
@@ -731,10 +771,201 @@ test("a large reviewed Circle exposes its names in pages and reports only confir
   await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Member 8 · unconfirmed"));
   expect(executeMainLocationPlan).toHaveBeenCalledTimes(8);
   expect(locationPlanSentence(plans.slice(0, 2), [circle], true))
-    .toBe("Sent your location request to Member 1 and Member 2 for 1 hour.");
+    .toBe("Sent your location request to Member 1 and Member 2 (the NM circle) for 1 hour.");
   const differentTerms = [plans[0]!, { ...plans[1]!, durationHours: 2 }];
   expect(locationPlanGroups(differentTerms).map(group => locationPlanSentence(group, [circle], true))).toEqual([
-    "Sent your location request to Member 1 for 1 hour.", "Sent your location request to Member 2 for 2 hours.",
+    "Sent your location request to Member 1 (the NM circle) for 1 hour.", "Sent your location request to Member 2 (the NM circle) for 2 hours.",
   ]);
-  expect(locationReviewText(differentTerms, [circle])).toContain("Member 2 to share their location for 2 hours");
+  expect(locationReviewText(differentTerms, [circle])).toContain("Member 2 (the NM circle) to share their location for 2 hours");
 });
+
+
+test("an explicit stop for everyone reviews every active outgoing grant before revocation", async () => {
+  vi.clearAllMocks();
+  const targets = ["Ankit", "Maya"].map(label => ({ label, grantId: label, personUserId: label }));
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Outgoing", targets, requiresSelection: true }]);
+  for (const target of targets) {
+    const plan = { planId: target.grantId, grantId: target.grantId, personUserId: target.personUserId,
+      personDisplayLabel: target.label, action: "stop" as const, status: "pending" as const };
+    vi.mocked(expandMainLocationTarget).mockResolvedValueOnce([target]);
+    vi.mocked(prepareMainLocationPlan).mockResolvedValueOnce(plan);
+    vi.mocked(executeMainLocationPlan).mockResolvedValueOnce({ ...plan, status: "executed", receipt: { grantId: target.grantId } });
+  }
+  let reply: LocationConversationReply | null = null;
+  const text = vi.fn();
+  render(<LocationChatActionPanel proposal={{ id: "stop-all", action: "stop", direction: "all", conversation: true }}
+    ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={text}
+    onConversationReply={(_id, handle) => { reply = handle; }} />);
+  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Stop sharing your location with Ankit and Maya?"));
+  expect(executeMainLocationPlan).not.toHaveBeenCalled();
+  act(() => { expect(reply!("yes")).toBe(true); });
+  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Stopped sharing your location with Ankit and Maya."));
+  expect(executeMainLocationPlan).toHaveBeenCalledTimes(2);
+});
+
+test("stopAll and pause_updates execute inline E2E actions and parse new proposal terms", async () => {
+  vi.clearAllMocks();
+  const parsed = parseMainLocationProposal({
+    id: "11111111-1111-4111-8111-111111111111",
+    type: "location.chat_action",
+    action: "share_live",
+    people: ["Maya"],
+    shareMode: "static_pin",
+    precision: "city",
+  });
+  expect(parsed?.shareMode).toBe("static_pin");
+  expect(parsed?.precision).toBe("city");
+
+  render(<LocationChatActionPanel proposal={{ id: "stop-all", action: "stop", stopAll: true }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  await waitFor(() => expect(OneLocationService.revokeAllOwnerGrants).toHaveBeenCalledWith({
+    vaultOwnerToken: "token", includeSos: false, includePublicLinks: true,
+  }));
+  expect(screen.getByText(/Stopped 2 live shares/)).toBeTruthy();
+
+  vi.mocked(pauseLocationUpdates).mockResolvedValueOnce({
+    sharing_state: "on", sharing_enabled: true, precision: "precise",
+    sharing_consent_version: "v1", sharing_consent_accepted_at: null,
+    sharing_enabled_at: null, sharing_disabled_at: null,
+    os_permission_reported: "granted", os_permission_reported_at: null,
+    paused_until: "2090-01-01T12:00:00.000Z", is_paused: true,
+    sharingState: "on", sharingEnabled: true, sharingConsentVersion: "v1",
+    sharingConsentAcceptedAt: null, osPermissionReported: "granted",
+    pausedUntil: "2090-01-01T12:00:00.000Z", isPaused: true,
+  });
+  render(<LocationChatActionPanel proposal={{ id: "pause-2h", action: "pause_updates", durationHours: 2 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  await waitFor(() => expect(pauseLocationUpdates).toHaveBeenCalledWith("token", 2));
+  expect(resumeLocationUpdates).not.toHaveBeenCalled();
+});
+
+test("parses and classifies focused E2E proposals for forget history, default precision, never-share-history, circle member ops, and ETA", () => {
+  const forget = parseMainLocationProposal({
+    id: "22222222-2222-4222-8222-222222222222",
+    type: "location.chat_action",
+    action: "forget_location_history",
+    historyDays: 7,
+  });
+  expect(forget?.action).toBe("forget_location_history");
+  expect(forget?.historyDays).toBe(7);
+
+  const approxSettings = parseMainLocationProposal({
+    id: "33333333-3333-4333-8333-333333333333",
+    type: "location.chat_action",
+    action: "manage_settings",
+    precision: "approximate",
+  });
+  expect(approxSettings?.precision).toBe("approximate");
+
+  const neverHistory = parseMainLocationProposal({
+    id: "44444444-4444-4444-8444-444444444444",
+    type: "location.chat_action",
+    action: "manage_settings",
+    neverShareHistory: true,
+  });
+  expect(neverHistory?.neverShareHistory).toBe(true);
+
+  const circleAdd = parseMainLocationProposal({
+    id: "55555555-5555-4555-8555-555555555555",
+    type: "location.chat_action",
+    action: "manage_circles",
+    circles: ["Family"],
+    people: ["Alka"],
+    circleMemberOp: "add",
+  });
+  expect(circleAdd?.circleMemberOp).toBe("add");
+
+  const etaShare = parseMainLocationProposal({
+    id: "66666666-6666-4666-8666-666666666666",
+    type: "location.chat_action",
+    action: "share_live",
+    people: ["Ankit"],
+    includeEta: true,
+    destination: "KPR Hall",
+    endsAt: "2026-11-30T21:30:00+05:30",
+  });
+  expect(etaShare?.includeEta).toBe(true);
+  expect(etaShare?.destination).toBe("KPR Hall");
+});
+
+test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk public link revoke, circle create, and conversational check-in", async () => {
+  vi.clearAllMocks();
+  const parsedSos = parseMainLocationProposal({
+    id: "77777777-7777-4777-8777-777777777777",
+    type: "location.chat_action",
+    action: "emergency_share",
+    durationHours: 1,
+  });
+  expect(parsedSos?.durationHours).toBe(1);
+  // Negative control: emergency_share > 2h is rejected
+  expect(parseMainLocationProposal({
+    id: "77777777-7777-4777-8777-777777777778",
+    type: "location.chat_action",
+    action: "emergency_share",
+    durationHours: 5,
+  })).toBeNull();
+
+  const parsedDep = parseMainLocationProposal({
+    id: "88888888-8888-4888-8888-888888888888",
+    type: "location.chat_action",
+    action: "set_geofence",
+    geofenceTrigger: "check_in_on_departure",
+    geofencePlace: "Office",
+    people: ["Alka"],
+    checkInMessage: "Left office",
+  });
+  expect(parsedDep?.geofenceTrigger).toBe("check_in_on_departure");
+  expect(parsedDep?.checkInMessage).toBe("Left office");
+
+  // LOC-056: Safe stop SOS
+  render(<LocationChatActionPanel proposal={{ id: "sos-stop-1", action: "sos_stop" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  await waitFor(() => expect(OneLocationService.stopEmergencySos).toHaveBeenCalledWith("token"));
+  expect(screen.getByText(/Trusted contacts notified you are safe/)).toBeTruthy();
+
+  // LOC-059: Dry-run SOS test requires explicit tap and sends no location
+  render(<LocationChatActionPanel proposal={{ id: "sos-test-1", action: "sos_test" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  expect(OneLocationService.testEmergencySos).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Run SOS dry-run test" }));
+  await waitFor(() => expect(OneLocationService.testEmergencySos).toHaveBeenCalledWith("token"));
+  expect(await screen.findByText(/no location sent, contacts not alerted/i)).toBeTruthy();
+
+  // LOC-064: Bulk revoke public links without touching private shares
+  vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
+    recipients: [], ownerGrants: [], receivedGrants: [], requests: [], referrals: [],
+    publicInvites: [{ id: "pub-1", ownerUserId: "owner", status: "active", durationHours: 1, expiresAt: "2090-01-01T12:00:00Z" }],
+    publicInviteSubmissions: [], capabilityScopes: [],
+  } as unknown as Awaited<ReturnType<typeof OneLocationService.getState>>);
+  render(<LocationChatActionPanel proposal={{ id: "revoke-links", action: "manage_links", stopAll: true }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Revoke all public links" }));
+  await waitFor(() => expect(OneLocationService.revokePublicInvite).toHaveBeenCalledWith({ vaultOwnerToken: "token", inviteId: "pub-1" }));
+  expect(await screen.findByText(/private shares remain active/i)).toBeTruthy();
+
+  // LOC-070: Refer incoming location share using real receivedGrants ID
+  vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
+    recipients: [{ userId: "ankit", displayName: "Ankit", canReceiveLocation: true }],
+    ownerGrants: [],
+    receivedGrants: [{ id: "inc-grant-9", ownerUserId: "jhumma", ownerDisplayName: "Jhumma", recipientUserId: "owner", status: "active", expiresAt: "2090-01-01T12:00:00Z" }],
+    requests: [], referrals: [], publicInvites: [], publicInviteSubmissions: [], capabilityScopes: [],
+  } as unknown as Awaited<ReturnType<typeof OneLocationService.getState>>);
+  render(<LocationChatActionPanel proposal={{ id: "refer-1", action: "refer_location_share", sourceOwner: "Jhumma", people: ["Ankit"] }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Send referral" }));
+  await waitFor(() => expect(OneLocationService.referRecipient).toHaveBeenCalledWith({ vaultOwnerToken: "token", grantId: "inc-grant-9", referredUserId: "ankit" }));
+
+  // LOC-084: Create Circle invites members (never claims auto-joined)
+  vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
+    recipients: [{ userId: "ankit", displayName: "Ankit", canReceiveLocation: true }],
+    ownerGrants: [], receivedGrants: [], requests: [], referrals: [], publicInvites: [], publicInviteSubmissions: [], capabilityScopes: [],
+  } as unknown as Awaited<ReturnType<typeof OneLocationService.getState>>);
+  render(<LocationChatActionPanel proposal={{ id: "create-c", action: "manage_circles", circleMemberOp: "create", circles: ["Pune Weekend"], people: ["Ankit"] }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Create Circle" }));
+  await waitFor(() => expect(OneLocationService.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "token", name: "Pune Weekend", kind: "other" }));
+  expect(await screen.findByText(/join only if they accept/i)).toBeTruthy();
+
+  // LOC-046: Conversational check-in actually renders in Main Chat (fixes stage !== "check-in" bug)
+  vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({ sharing_state: "on", precision: "precise" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(OneLocationService.listRecipients).mockResolvedValueOnce([
+    { userId: "alka", displayName: "Alka", canReceiveLocation: true, keyId: "k1", publicKeyJwk: { kty: "EC" } } as unknown as Awaited<ReturnType<typeof OneLocationService.listRecipients>>[number],
+  ]);
+  render(<LocationChatActionPanel proposal={{ id: "chk-1", action: "check_in", people: ["Alka"], checkInPlace: "Pune Airport" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: "Send check-in" })).toBeVisible();
+});
+

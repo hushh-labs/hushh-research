@@ -1,0 +1,628 @@
+"use client";
+
+import { useState } from "react";
+import { format, parseISO } from "date-fns";
+
+import { FilterChip, FilterChipRow } from "@/lib/morphy-ux/ui/filter-chip";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
+import { Calendar, type DateRangeValue } from "@/components/ui/calendar";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSeparator,
+  InputOTPSlot,
+} from "@/components/ui/input-otp";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { RowDescription, RowLabel } from "@/components/app-ui/typography";
+import { Calendar as CalendarIcon, CheckIcon, ChevronDown, LockIcon } from "@/components/icons";
+import {
+  readA2uiString,
+  type A2uiActionItem,
+  type A2uiComponent,
+  type A2uiSurface,
+} from "@/lib/a2ui/surface-store";
+import type { A2uiFieldValue, A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
+import { resolveStockButtonSize } from "@/lib/a2ui/theme";
+import { cn } from "@/lib/utils";
+
+export interface A2uiInputContext {
+  surfaceId: string;
+  surface: A2uiSurface;
+  fieldValues: A2uiSurfaceFieldValues;
+  setFieldValue: (fieldName: string, value: A2uiFieldValue) => void;
+  setSecretRefValue: (secretRef: string, value: string) => void;
+  hasSecretRefValue: (secretRef: string) => boolean;
+  triggerAction: (intent: string) => void;
+  triggerFollowUp?: (prompt: string) => void;
+}
+
+function renderActionButton(
+  action: A2uiActionItem,
+  onTrigger: (intent: string) => void,
+  key: string,
+  options?: { uniformSize?: "compact" | "standard"; fullWidth?: boolean },
+) {
+  const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
+  const symmetryClass = options?.fullWidth ? "h-9 min-h-9 w-full justify-center" : "h-9 min-h-9";
+  if (action.variant === "primary" || (!action.variant && action.semanticRole === "action")) {
+    return (
+      <Button
+        key={key}
+        type="button"
+        size={size}
+        variant="default"
+        disabled={action.disabled}
+        data-a2ui-intent={action.intent}
+        className={symmetryClass}
+        onClick={() => onTrigger(action.intent)}
+      >
+        {action.label}
+      </Button>
+    );
+  }
+  const stockVariant =
+    action.variant === "destructive"
+      ? "destructive"
+      : action.semanticRole === "danger"
+        ? "danger"
+        : action.semanticRole === "success"
+          ? "success"
+          : action.variant === "secondary"
+            ? "secondary"
+            : action.variant === "ghost"
+              ? "ghost"
+              : "outline";
+  return (
+    <Button
+      key={key}
+      type="button"
+      size={size}
+      variant={stockVariant}
+      disabled={action.disabled}
+      data-a2ui-intent={action.intent}
+      className={symmetryClass}
+      onClick={() => onTrigger(action.intent)}
+    >
+      {action.label}
+    </Button>
+  );
+}
+
+function ComboboxFieldView({
+  node,
+  ctx,
+}: {
+  node: Extract<A2uiComponent, { component: "ComboboxField" }>;
+  ctx: A2uiInputContext;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+  const current =
+    typeof ctx.fieldValues[node.fieldName] === "string"
+      ? (ctx.fieldValues[node.fieldName] as string)
+      : (node.defaultValue ?? "");
+  const selected = node.options.find((opt) => opt.value === current);
+
+  return (
+    <Field data-slot="a2ui-combobox-field">
+      <FieldLabel>{label}</FieldLabel>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            className="w-full justify-between font-normal"
+          >
+            <span className="truncate">
+              {selected ? selected.label : (node.placeholder ?? "Select an option")}
+            </span>
+            <ChevronDown className="ml-2 size-4 shrink-0 opacity-60" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-[280px] p-0" align="start">
+          <Command>
+            <CommandInput placeholder={node.placeholder ?? `Search ${label.toLowerCase()}...`} />
+            <CommandList>
+              <CommandEmpty>No match found.</CommandEmpty>
+              <CommandGroup>
+                {node.options.map((opt) => (
+                  <CommandItem
+                    key={opt.value}
+                    value={opt.label}
+                    disabled={opt.disabled}
+                    onSelect={() => {
+                      ctx.setFieldValue(node.fieldName, opt.value);
+                      setOpen(false);
+                    }}
+                  >
+                    <CheckIcon
+                      className={cn(
+                        "mr-2 size-4",
+                        opt.value === current ? "opacity-100" : "opacity-0",
+                      )}
+                    />
+                    <span className="truncate">{opt.label}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </Field>
+  );
+}
+
+function DateRangeFieldView({
+  node,
+  ctx,
+}: {
+  node: Extract<A2uiComponent, { component: "DateRangeField" }>;
+  ctx: A2uiInputContext;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+  const raw = ctx.fieldValues[node.fieldName];
+  const current =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? raw
+      : { start: node.defaultStart, end: node.defaultEnd };
+
+  const selectedRange: DateRangeValue = {
+    from: current.start ? parseISO(current.start) : undefined,
+    to: current.end ? parseISO(current.end) : undefined,
+  };
+
+  const formatted =
+    selectedRange.from && selectedRange.to
+      ? `${format(selectedRange.from, "MMM d, yyyy")} to ${format(selectedRange.to, "MMM d, yyyy")}`
+      : selectedRange.from
+        ? `From ${format(selectedRange.from, "MMM d, yyyy")}`
+        : "Pick date range";
+
+  return (
+    <Field data-slot="a2ui-date-range-field">
+      <FieldLabel>{label}</FieldLabel>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="standard"
+            className="w-full justify-start gap-2 font-normal"
+          >
+            <CalendarIcon className="size-4 text-muted-foreground" />
+            <span className="truncate tabular-nums">{formatted}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto p-0" align="start">
+          <Calendar
+            mode="range"
+            selected={selectedRange}
+            onSelect={(next) => {
+              if (!next || next instanceof Date) return;
+              ctx.setFieldValue(node.fieldName, {
+                ...(next.from ? { start: format(next.from, "yyyy-MM-dd") } : {}),
+                ...(next.to ? { end: format(next.to, "yyyy-MM-dd") } : {}),
+              });
+              if (next.from && next.to) setOpen(false);
+            }}
+          />
+        </PopoverContent>
+      </Popover>
+    </Field>
+  );
+}
+
+function OtpSecretFieldView({
+  node,
+  ctx,
+}: {
+  node: Extract<A2uiComponent, { component: "OtpField" }>;
+  ctx: A2uiInputContext;
+}) {
+  const [localOtp, setLocalOtp] = useState("");
+  const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+  const length = node.length ?? 6;
+  const half = Math.floor(length / 2);
+
+  return (
+    <Field data-slot="a2ui-otp-field" data-secret-ref={node.secretRef}>
+      <div className="flex items-center justify-between gap-2">
+        <FieldLabel>{label}</FieldLabel>
+        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+          <LockIcon className="size-3" />
+          Device-only
+        </span>
+      </div>
+      <InputOTP
+        maxLength={length}
+        value={localOtp}
+        masked={node.masked ?? true}
+        aria-label={label}
+        onChange={(next) => {
+          setLocalOtp(next);
+          ctx.setSecretRefValue(node.secretRef, next);
+        }}
+      >
+        <InputOTPGroup>
+          {Array.from({ length: half }, (_, i) => (
+            <InputOTPSlot key={i} index={i} />
+          ))}
+        </InputOTPGroup>
+        <InputOTPSeparator />
+        <InputOTPGroup>
+          {Array.from({ length: length - half }, (_, i) => (
+            <InputOTPSlot key={i + half} index={i + half} />
+          ))}
+        </InputOTPGroup>
+      </InputOTP>
+    </Field>
+  );
+}
+
+function PasswordSecretFieldView({
+  node,
+  ctx,
+}: {
+  node: Extract<A2uiComponent, { component: "PasswordField" }>;
+  ctx: A2uiInputContext;
+}) {
+  const [localSecret, setLocalSecret] = useState("");
+  const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+  const inputId = `${ctx.surfaceId}-${node.id}-secret`;
+
+  return (
+    <Field data-slot="a2ui-password-field" data-secret-ref={node.secretRef}>
+      <div className="flex items-center justify-between gap-2">
+        <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
+        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+          <LockIcon className="size-3" />
+          Never sent to AI
+        </span>
+      </div>
+      <Input
+        id={inputId}
+        type="password"
+        autoComplete="off"
+        value={localSecret}
+        placeholder={node.placeholder ?? "Enter secret"}
+        onChange={(event) => {
+          const next = event.target.value;
+          setLocalSecret(next);
+          ctx.setSecretRefValue(node.secretRef, next);
+        }}
+      />
+    </Field>
+  );
+}
+
+export function renderA2uiInputPrimitive(
+  node: A2uiComponent,
+  ctx: A2uiInputContext,
+): React.ReactNode | undefined {
+  switch (node.component) {
+    case "ActionRow": {
+      const isSymmetricPair = node.actions.length === 2;
+      return (
+        <div
+          data-slot="a2ui-action-row"
+          data-symmetric-pair={isSymmetricPair ? "true" : undefined}
+          className={cn(
+            "pt-1",
+            isSymmetricPair
+              ? "grid w-full grid-cols-2 items-center gap-2"
+              : cn(
+                  "flex flex-wrap items-center gap-2",
+                  node.align === "end"
+                    ? "justify-end"
+                    : node.align === "between"
+                      ? "justify-between"
+                      : "justify-start",
+                ),
+          )}
+        >
+          {node.actions.map((action, index) =>
+            renderActionButton(
+              action,
+              ctx.triggerAction,
+              action.id ?? `${action.intent}-${index}`,
+              { uniformSize: "standard", fullWidth: isSymmetricPair },
+            ),
+          )}
+        </div>
+      );
+    }
+    case "ButtonGroupRow":
+      return (
+        <ButtonGroup data-slot="a2ui-button-group-row" className="flex-wrap">
+          {node.actions.map((action, index) =>
+            renderActionButton(action, ctx.triggerAction, action.id ?? `${action.intent}-${index}`),
+          )}
+        </ButtonGroup>
+      );
+    case "FollowUpChips":
+      return (
+        <FilterChipRow data-slot="a2ui-follow-up-chips" className="gap-1.5 pt-0.5">
+          {node.chips.map((chip) => (
+            <FilterChip
+              key={chip.label}
+              active={false}
+              className="border-[color:var(--app-accent-border)]/55 bg-[color:var(--app-accent-tint)]/45 text-foreground transition-[background-color,border-color,color] duration-[140ms] hover:border-[color:var(--app-accent)] hover:bg-[color:var(--app-accent-tint)]"
+              onClick={() => ctx.triggerFollowUp?.(chip.prompt)}
+            >
+              {chip.label}
+            </FilterChip>
+          ))}
+        </FilterChipRow>
+      );
+    case "SegmentedFilter": {
+      const label = readA2uiString(ctx.surface, node.label);
+      const current =
+        typeof ctx.fieldValues[node.fieldName] === "string"
+          ? (ctx.fieldValues[node.fieldName] as string)
+          : (node.defaultValue ?? node.options[0]?.value ?? "");
+      return (
+        <div data-slot="a2ui-segmented-filter" className="space-y-1.5">
+          {label ? <RowLabel>{label}</RowLabel> : null}
+          <SegmentedTabs
+            value={current}
+            ariaLabel={label ?? node.fieldName}
+            options={node.options.map((opt) => ({ value: opt.value, label: opt.label }))}
+            onValueChange={(next) => ctx.setFieldValue(node.fieldName, next)}
+          />
+        </div>
+      );
+    }
+    case "TextField": {
+      const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+      const description = readA2uiString(ctx.surface, node.description);
+      const current =
+        typeof ctx.fieldValues[node.fieldName] === "string"
+          ? (ctx.fieldValues[node.fieldName] as string)
+          : (node.defaultValue ?? "");
+      return (
+        <Field data-slot="a2ui-text-field">
+          <FieldLabel>{label}</FieldLabel>
+          {node.multiline ? (
+            <Textarea
+              value={current}
+              placeholder={node.placeholder}
+              required={node.required}
+              onChange={(event) => ctx.setFieldValue(node.fieldName, event.target.value)}
+            />
+          ) : (
+            <Input
+              value={current}
+              placeholder={node.placeholder}
+              required={node.required}
+              onChange={(event) => ctx.setFieldValue(node.fieldName, event.target.value)}
+            />
+          )}
+          {description ? <FieldDescription>{description}</FieldDescription> : null}
+        </Field>
+      );
+    }
+    case "SelectField": {
+      const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+      const current =
+        typeof ctx.fieldValues[node.fieldName] === "string"
+          ? (ctx.fieldValues[node.fieldName] as string)
+          : (node.defaultValue ?? "");
+      return (
+        <Field data-slot="a2ui-select-field">
+          <FieldLabel>{label}</FieldLabel>
+          <Select
+            value={current}
+            onValueChange={(next) => ctx.setFieldValue(node.fieldName, next)}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue placeholder={node.placeholder ?? "Select option"} />
+            </SelectTrigger>
+            <SelectContent>
+              {node.options.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} disabled={opt.disabled}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      );
+    }
+    case "ComboboxField":
+      return <ComboboxFieldView node={node} ctx={ctx} />;
+    case "DateRangeField":
+      return <DateRangeFieldView node={node} ctx={ctx} />;
+    case "CurrencyField": {
+      const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+      const description = readA2uiString(ctx.surface, node.description);
+      const current =
+        typeof ctx.fieldValues[node.fieldName] === "number"
+          ? (ctx.fieldValues[node.fieldName] as number)
+          : (node.defaultAmount ?? 0);
+      return (
+        <Field data-slot="a2ui-currency-field">
+          <FieldLabel>{label}</FieldLabel>
+          <InputGroup>
+            <InputGroupAddon align="inline-start">
+              {node.currency === "USD" || !node.currency ? "$" : node.currency}
+            </InputGroupAddon>
+            <InputGroupInput
+              type="number"
+              inputMode="decimal"
+              min={node.min ?? 0}
+              max={node.max ?? 100000}
+              step="1"
+              value={String(current)}
+              aria-label={label}
+              onChange={(event) => {
+                const parsed = Number(event.target.value);
+                if (Number.isFinite(parsed) && parsed >= 0) {
+                  ctx.setFieldValue(node.fieldName, parsed);
+                }
+              }}
+            />
+            <InputGroupAddon align="inline-end">{node.currency ?? "USD"}</InputGroupAddon>
+          </InputGroup>
+          {description ? <FieldDescription>{description}</FieldDescription> : null}
+        </Field>
+      );
+    }
+    case "SliderField": {
+      const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+      const current =
+        typeof ctx.fieldValues[node.fieldName] === "number"
+          ? (ctx.fieldValues[node.fieldName] as number)
+          : (node.defaultValue ?? node.min);
+      return (
+        <Field data-slot="a2ui-slider-field">
+          <div className="flex items-center justify-between gap-2">
+            <FieldLabel>{label}</FieldLabel>
+            <span className="text-xs font-medium text-foreground tabular-nums">
+              {current}
+              {node.unit ? ` ${node.unit}` : ""}
+            </span>
+          </div>
+          <Slider
+            min={node.min}
+            max={node.max}
+            step={node.step ?? 1}
+            value={[current]}
+            onValueChange={(next) => {
+              if (typeof next[0] === "number") ctx.setFieldValue(node.fieldName, next[0]);
+            }}
+          />
+        </Field>
+      );
+    }
+    case "SwitchRow": {
+      const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+      const description = readA2uiString(ctx.surface, node.description);
+      const checked =
+        typeof ctx.fieldValues[node.fieldName] === "boolean"
+          ? (ctx.fieldValues[node.fieldName] as boolean)
+          : Boolean(node.defaultChecked);
+      return (
+        <div
+          data-slot="a2ui-switch-row"
+          className="flex items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-3 py-2.5"
+        >
+          <div className="min-w-0 space-y-0.5">
+            <RowLabel>{label}</RowLabel>
+            {description ? <RowDescription>{description}</RowDescription> : null}
+          </div>
+          <Switch
+            checked={checked}
+            aria-label={label}
+            onCheckedChange={(next) => ctx.setFieldValue(node.fieldName, next)}
+          />
+        </div>
+      );
+    }
+    case "CheckboxGroup": {
+      const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+      const selected = Array.isArray(ctx.fieldValues[node.fieldName])
+        ? (ctx.fieldValues[node.fieldName] as string[])
+        : (node.defaultValues ?? []);
+      return (
+        <Field data-slot="a2ui-checkbox-group">
+          <FieldLabel>{label}</FieldLabel>
+          <div className="space-y-2">
+            {node.options.map((opt) => {
+              const isChecked = selected.includes(opt.value);
+              const itemId = `${ctx.surfaceId}-${node.id}-${opt.value}`;
+              return (
+                <div key={opt.value} className="flex items-start gap-2.5">
+                  <Checkbox
+                    id={itemId}
+                    checked={isChecked}
+                    disabled={opt.disabled}
+                    onCheckedChange={(next) => {
+                      const updated = next
+                        ? [...selected, opt.value]
+                        : selected.filter((v) => v !== opt.value);
+                      ctx.setFieldValue(node.fieldName, updated);
+                    }}
+                  />
+                  <div className="min-w-0 space-y-0.5 leading-none">
+                    <Label htmlFor={itemId} className="text-sm font-medium">
+                      {opt.label}
+                    </Label>
+                    {opt.description ? <RowDescription>{opt.description}</RowDescription> : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Field>
+      );
+    }
+    case "RadioChoice": {
+      const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+      const current =
+        typeof ctx.fieldValues[node.fieldName] === "string"
+          ? (ctx.fieldValues[node.fieldName] as string)
+          : (node.defaultValue ?? node.options[0]?.value ?? "");
+      return (
+        <Field data-slot="a2ui-radio-choice">
+          <FieldLabel>{label}</FieldLabel>
+          <RadioGroup
+            value={current}
+            onValueChange={(next) => ctx.setFieldValue(node.fieldName, next)}
+            className="space-y-2"
+          >
+            {node.options.map((opt) => {
+              const itemId = `${ctx.surfaceId}-${node.id}-${opt.value}`;
+              return (
+                <div key={opt.value} className="flex items-start gap-2.5">
+                  <RadioGroupItem id={itemId} value={opt.value} disabled={opt.disabled} />
+                  <div className="min-w-0 space-y-0.5 leading-none">
+                    <Label htmlFor={itemId} className="text-sm font-medium">
+                      {opt.label}
+                    </Label>
+                    {opt.description ? <RowDescription>{opt.description}</RowDescription> : null}
+                  </div>
+                </div>
+              );
+            })}
+          </RadioGroup>
+        </Field>
+      );
+    }
+    case "OtpField":
+      return <OtpSecretFieldView node={node} ctx={ctx} />;
+    case "PasswordField":
+      return <PasswordSecretFieldView node={node} ctx={ctx} />;
+    default:
+      return undefined;
+  }
+}

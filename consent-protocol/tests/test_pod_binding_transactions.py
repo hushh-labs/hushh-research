@@ -683,8 +683,9 @@ def test_rebind_checks_expiry_after_waiting_for_the_ledger_lock(db, private_revi
         event.remove(db.engine, "before_cursor_execute", observe)
 
 
+@pytest.mark.parametrize("use_native_runner", [False, True])
 async def test_private_native_mcp_suspend_preview_confirm_resume(
-    db, monkeypatch, tmp_path, request
+    db, monkeypatch, tmp_path, request, use_native_runner
 ):
     """Real ADK pause/preview/browser approval/resume; fake only model/provider transport."""
     from copy import deepcopy
@@ -708,13 +709,24 @@ async def test_private_native_mcp_suspend_preview_confirm_resume(
     from hushh_mcp.one_adk import governed_mcp_toolset as governed
     from hushh_mcp.one_adk import pod_agui_lifetime as lifetime
     from hushh_mcp.one_adk.agui_factory import build_authenticated_agui
+    from hushh_mcp.one_adk.chat_adk_app import build_chat_adk_app
     from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
     from hushh_mcp.one_adk.mcp_call_approval import review_private_call
+    from hushh_mcp.one_adk.native_pod_chat import (
+        AdmittedNativePodTurn,
+        NativeMcpDecision,
+        run_native_pod_chat,
+    )
     from hushh_mcp.one_adk.pod_adk_session_repository import (
         PodAdkSessionProjection,
         PodAdkSessionRepository,
     )
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.one_adk.pod_mcp_restore import (
+        pending_reviews,
+        resolve_pending_mcp_reviews,
+        restore_resume,
+    )
     from hushh_mcp.one_adk.pod_mcp_review import prepare_private_review
     from hushh_mcp.one_adk.registered_mcp_toolset import RegisteredMcpToolset
     from hushh_mcp.services import pod_binding_service
@@ -845,14 +857,17 @@ async def test_private_native_mcp_suspend_preview_confirm_resume(
         ]
     )
 
+    def make_head():
+        return LlmAgent(
+            name="one",
+            model=model,
+            instruction="Use the requested connector tool.",
+            tools=[RegisteredMcpToolset(authorize_call=review_private_call)],
+        )
+
     def make_agent():
         agent = build_authenticated_agui(
-            LlmAgent(
-                name="one",
-                model=model,
-                instruction="Use the requested connector tool.",
-                tools=[RegisteredMcpToolset(authorize_call=review_private_call)],
-            ),
+            make_head(),
             owner.sessions,
             app_name="hussh_one",
             user_id_extractor=lambda _: owner_id,
@@ -883,6 +898,24 @@ async def test_private_native_mcp_suspend_preview_confirm_resume(
         state, _ = pod_agent_chat.trusted_state(value, owner)
         return value.model_copy(update={"state": state, "forwarded_props": {}})
 
+    async def run_direct(value, *, text=None, decision=None):
+        async def prepare():
+            return build_chat_adk_app(make_head(), app_name="hussh_one"), None, AsyncMock()
+
+        checkpoint = AsyncMock()
+        frames = [
+            frame
+            async for frame in run_native_pod_chat(
+                owner,
+                AdmittedNativePodTurn(value.thread_id, value.run_id, value.state, text, decision),
+                prepare=prepare,
+                settle=checkpoint,
+                admission=admission,
+                incarnation="synthetic-incarnation",
+            )
+        ]
+        return frames, checkpoint
+
     app = FastAPI()
     app.include_router(broker_route.router)
     app.include_router(external_connectors.router)
@@ -906,33 +939,40 @@ async def test_private_native_mcp_suspend_preview_confirm_resume(
             return response
 
         owner.mcp_approval = PodMcpApprovalPort(owner, client=SimpleNamespace(post=pod_post))
-        first = [
-            event
-            async for event in make_agent().run(
-                make_input(
-                    "first",
-                    [UserMessage(id="user-1", role="user", content="Search synthetic records.")],
-                )
+        prompt = "Search synthetic records."
+        first_input = make_input("first", [UserMessage(id="user-1", role="user", content=prompt)])
+        if use_native_runner:
+            frames, checkpoint = await run_direct(first_input, text=prompt)
+            checkpoint.assert_awaited_once()
+            assert frames[-1] == b"event: review\ndata: {}\n\n"
+            assert private_argument.encode() not in b"".join(frames)
+            sealed = await owner.sessions.get_session(
+                app_name="hussh_one", user_id=owner_id, session_id=thread
             )
-        ]
-        assert not any(event.type == EventType.RUN_ERROR for event in first)
-        finished = next(event for event in reversed(first) if event.type == EventType.RUN_FINISHED)
-        assert finished.outcome.type == "interrupt"
+            (review,) = await pending_reviews(owner, sealed, use_native_ids=True)
+            interrupt_id, reference = review["interruptId"], review["reference"]
+        else:
+            first = [event async for event in make_agent().run(first_input)]
+            assert not any(event.type == EventType.RUN_ERROR for event in first)
+            finished = next(
+                event for event in reversed(first) if event.type == EventType.RUN_FINISHED
+            )
+            assert finished.outcome.type == "interrupt"
+            interrupt = finished.outcome.interrupts[0]
+            encoded = "".join(
+                event.delta
+                for event in first
+                if event.type == EventType.TOOL_CALL_ARGS
+                and event.tool_call_id == interrupt.tool_call_id
+            )
+            interrupt_id = interrupt.id
+            reference = json.loads(encoded)["toolConfirmation"]["payload"]
+            assert private_argument not in encoded
         native.assert_not_awaited()
         assert (await admission.status(incarnation="synthetic-incarnation"))["activeWork"] == 0
-        interrupt = finished.outcome.interrupts[0]
-        encoded = "".join(
-            event.delta
-            for event in first
-            if event.type == EventType.TOOL_CALL_ARGS
-            and event.tool_call_id == interrupt.tool_call_id
-        )
-        reference = json.loads(encoded)["toolConfirmation"]["payload"]
-        assert private_argument not in encoded
         # Drop every request-local secret and reconstruct the keyed recovery
         # adapter, native session repository and process epoch before review.
         from hushh_mcp.one_adk import request_secrets
-        from hushh_mcp.one_adk.pod_mcp_restore import pending_reviews, restore_resume
 
         request_secrets._values.clear()
         owner.mcp_pending = recovery_store()
@@ -946,9 +986,24 @@ async def test_private_native_mcp_suspend_preview_confirm_resume(
         restored_session = await owner.sessions.get_session(
             app_name="hussh_one", user_id=owner_id, session_id=thread
         )
-        recovered_review = await pending_reviews(owner, restored_session)
-        assert len(recovered_review) == 1 and recovered_review[0]["interruptId"] == interrupt.id
+        recovered_review = await pending_reviews(
+            owner, restored_session, use_native_ids=use_native_runner
+        )
+        assert len(recovered_review) == 1 and recovered_review[0]["interruptId"] == interrupt_id
         assert private_argument not in json.dumps(recovered_review)
+        (native_target,) = await resolve_pending_mcp_reviews(
+            owner, thread, [interrupt_id], use_native_ids=use_native_runner
+        )
+        assert any(
+            event.invocation_id == native_target.invocation_id
+            and any(
+                call.id == native_target.confirmation_id and call.name == "adk_request_confirmation"
+                for call in event.get_function_calls()
+            )
+            for event in restored_session.events
+        )
+        assert native_target.reference == recovered_review[0]["reference"]
+        assert private_argument not in json.dumps(native_target.native)
         review_body = external_connectors.McpReviewRequest(
             conversationId=thread,
             toolName=tool_name,
@@ -997,28 +1052,42 @@ async def test_private_native_mcp_suspend_preview_confirm_resume(
             for key in ("directiveId", "connectorId", "toolName", "pendingHandle")
         }
         approval["directiveId"] = preview["directiveId"]
-        second = [
-            event
-            async for event in make_agent().run(
-                await restore_resume(
-                    owner,
-                    make_input(
-                        "resume",
-                        [],
-                        approval={**approval, "receipt": receipt},
-                        resume=[
-                            ResumeEntry(
-                                interrupt_id=interrupt.id,
-                                status="resolved",
-                                payload={"confirmed": True},
-                            )
-                        ],
-                    ),
+        resume_input = make_input(
+            "resume",
+            [],
+            approval={**approval, "receipt": receipt},
+            resume=[
+                ResumeEntry(
+                    interrupt_id=interrupt_id,
+                    status="resolved",
+                    payload={"confirmed": True},
                 )
+            ],
+        )
+        if use_native_runner:
+            invalid_input = make_input(
+                "invalid-resume", [], approval={**approval, "receipt": receipt}
             )
-        ]
-        assert not any(event.type == EventType.RUN_ERROR for event in second)
-        assert any(event.type == EventType.RUN_FINISHED for event in second)
+            invalid_frames, invalid_checkpoint = await run_direct(
+                invalid_input,
+                decision=NativeMcpDecision(interrupt_id="another-confirmation", confirmed=True),
+            )
+            assert invalid_frames[-1] == b'event: error\ndata: {"code":"AGENT_ERROR"}\n\n'
+            invalid_checkpoint.assert_not_awaited()
+            native.assert_not_awaited()
+            frames, checkpoint = await run_direct(
+                resume_input,
+                decision=NativeMcpDecision(interrupt_id=interrupt_id, confirmed=True),
+            )
+            checkpoint.assert_awaited_once()
+            assert frames[-1] == b"event: done\ndata: {}\n\n"
+            assert b"Completed." in b"".join(frames)
+        else:
+            second = [
+                event async for event in make_agent().run(await restore_resume(owner, resume_input))
+            ]
+            assert not any(event.type == EventType.RUN_ERROR for event in second)
+            assert any(event.type == EventType.RUN_FINISHED for event in second)
         native.assert_awaited_once()
         assert native.await_args.kwargs["args"] == {"q": private_argument}
         recovered = await owner.sessions.get_session(
@@ -1310,6 +1379,83 @@ def test_browser_review_requires_owner_receipt_and_keeps_private_terms_off_hub(
     asyncio.run(
         _composed_browser_owner_journey(db, monkeypatch, tmp_path, post, fail_before_consume)
     )
+    from sqlalchemy.exc import DBAPIError
+
+    from db.migration_authority import _replay_sql, build_manifest_entries
+
+    base = Path(__file__).resolve().parents[1] / "db/migrations"
+    forward = base / "468_browser_credential_fill_authority.sql"
+    rollback = base / "rollback/468_browser_credential_fill_authority.rollback.sql"
+    pg.apply_file(forward)
+    try:
+        for fault in (
+            None,
+            "terms",
+            "before_unwrap",
+            "before_network",
+            "lease_expired_before_network",
+        ):
+            asyncio.run(_single_use_credential_owner_journey(db, post, fault))
+        with db.engine.connect() as conn:
+            before = conn.execute(
+                text("SELECT * FROM one_action_directive_ledger ORDER BY directive_id")
+            ).all()
+        entries = build_manifest_entries(
+            base,
+            (
+                "212_location_command_runtime.sql",
+                "231_document_review_authority.sql",
+                "248_adk_chat_action_authority.sql",
+            ),
+        ) + build_manifest_entries(
+            base / "parked",
+            (
+                "945_pod_mcp_action_authority.sql",
+                "966_pod_browser_action_authority.sql",
+                "971_private_action_channel_continuity.sql",
+            ),
+        )
+        for _ in range(2):
+            for entry in entries:
+                pg.execute(_replay_sql(entry))
+            pg.apply_file(forward)
+        with db.engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT * FROM one_action_directive_ledger ORDER BY directive_id")
+                ).all()
+                == before
+            )
+            conn.rollback()
+            for drift in (
+                "COMMENT ON CONSTRAINT pod_chat_action_identity ON one_action_directive_ledger IS NULL",
+                "ALTER TABLE one_action_directive_ledger DROP CONSTRAINT pod_chat_action_identity",
+            ):
+                transaction = conn.begin()
+                try:
+                    conn.execute(text(drift))
+                    for sql in (forward.read_text(), *(_replay_sql(entry) for entry in entries)):
+                        savepoint = conn.begin_nested()
+                        try:
+                            with pytest.raises(DBAPIError):
+                                conn.execute(text(sql))
+                        finally:
+                            savepoint.rollback()
+                finally:
+                    transaction.rollback()
+            transaction = conn.begin()
+            try:
+                with pytest.raises(DBAPIError, match="history prevents schema rollback"):
+                    conn.execute(text(rollback.read_text()))
+            finally:
+                transaction.rollback()
+    finally:
+        # Disposable fixture cleanup only. Production rollback retains history
+        # and refuses the schema down-migration while these receipts exist.
+        pg.execute(
+            "DELETE FROM one_action_directive_ledger WHERE channel='pod_chat' AND action_id='browser.credential_fill'"
+        )
+        pg.apply_file(rollback)
     assert "private synthetic" not in json.dumps(calls)
     with db.engine.begin() as conn:
         rows = conn.execute(text("SELECT * FROM one_action_directive_ledger")).mappings().all()
@@ -1504,3 +1650,411 @@ async def _composed_browser_owner_journey(db, monkeypatch, tmp_path, post, fail_
     finally:
         await fixture.composed.close()
     fixture.launcher.close.assert_awaited_once()
+
+
+async def _single_use_credential_owner_journey(db, post, fault):
+    """Real PostgreSQL review authority, TaskConsent and ciphertext-only socket bridge."""
+    import hashlib
+    import socket
+    import time
+    from tempfile import TemporaryDirectory
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    import httpcore
+
+    from hushh_mcp.services import pod_sealed_envelope as sealed
+    from hushh_mcp.services.pod_browser.connected_executor import (
+        ConnectedBrowserExecutor,
+        ConnectedBrowserWorker,
+    )
+    from hushh_mcp.services.pod_browser.contracts import (
+        BrowserBinding,
+        BrowserRefused,
+        BrowserRequest,
+    )
+    from hushh_mcp.services.pod_browser.control import BrowserControl
+    from hushh_mcp.services.pod_browser.credential_contracts import CredentialUseRequest
+    from hushh_mcp.services.pod_browser.credential_transient import PURPOSE, HumanCredentialSource
+    from hushh_mcp.services.pod_browser.credential_use import BrowserCredentialUse
+    from hushh_mcp.services.pod_browser.dispatch_journal import BrowserDispatchJournal
+    from hushh_mcp.services.pod_browser.execution_authority import (
+        BrowserExecutionAuthority,
+        PublicResearchNetworkAuthority,
+        PublicResearchPolicy,
+    )
+    from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker
+    from hushh_mcp.services.pod_browser.review_client import PodBrowserReviews
+    from hushh_mcp.services.pod_browser.review_contracts import BrowserHubMutation
+    from hushh_mcp.services.pod_browser.review_ledger import mutate_browser_review
+    from hushh_mcp.services.pod_browser.task_authority import TaskAuthority, TaskConsent
+    from hushh_mcp.services.pod_browser.task_contracts import BrowserOwnerAccess
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+    from tests.helpers.pod_browser import Executor, shared_readiness
+
+    bound = BrowserBinding(
+        owner_id="u",
+        pod_id="ha1_test",
+        incarnation="revision-a",
+        task_id="browser_" + uuid4().hex,
+        environment="development",
+        expires_at=int(time.time()) + 600,
+    )
+
+    async def held(binding=None):
+        if binding is not None and binding != bound:
+            raise BrowserRefused("BROWSER_BINDING_REFUSED")
+
+    reviews = PodBrowserReviews(
+        key=b"r" * 32,
+        pod_key_id="podk_test",
+        environment="dev",
+        epoch=1,
+        check_binding=held,
+        client=SimpleNamespace(post=post),
+    )
+    pending = []
+    consent = TaskConsent(
+        bound,
+        BrowserOwnerAccess("u", "ha1_test", "revision-a", bound.expires_at, held),
+        reviews,
+        pending.append,
+    )
+
+    directory = TemporaryDirectory(prefix="browser-receipt-integration-")
+    log = PodCommitLog(LocalObjectStore(directory.name), b"j" * 32, owner_id=bound.owner_id)
+    journal = BrowserDispatchJournal(
+        log, key=b"j" * 32, owner_id=bound.owner_id, pod_id=bound.pod_id
+    )
+    policy = PublicResearchPolicy(
+        page_urls=("https://example.com/login",), interactive_origins=("https://example.com",)
+    )
+    execution = BrowserExecutionAuthority(bound, consent, journal, policy)
+    broker = BrowserNetworkBroker(
+        binding=bound,
+        allowed_origins=frozenset({"https://example.com"}),
+        authority=PublicResearchNetworkAuthority(bound, consent, journal, policy),
+    )
+
+    class Pool:
+        calls = 0
+
+        async def handle_async_request(self, request):
+            self.calls += 1
+            return httpcore.Response(200, content=b"ok")
+
+        async def aclose(self):
+            pass
+
+    await broker._pool.aclose()
+    pool = broker._pool = Pool()
+    worker = ConnectedBrowserWorker(bound)
+    opened = []
+    directive = [None]
+    revoke_on_verify = [False]
+
+    def revoke_receipt():
+        with db.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE one_action_directive_ledger SET state='cancelled' WHERE directive_id=:id"
+                ),
+                {"id": directive[0]},
+            )
+
+    class Driver(Executor):
+        async def verify_credential_targets(self, request):
+            if revoke_on_verify[0]:
+                revoke_on_verify[0] = False
+                revoke_receipt()
+            return {
+                "action_url": "https://example.com/session",
+                "encoding": "application/x-www-form-urlencoded",
+            }
+
+        async def require_clear_secret_inputs(self):
+            pass
+
+        async def fill_credentials(self, request, lease, *, scope, check):
+            opened.append(lease)
+            assert lease.password == b"synthetic-private-password"
+            await check()
+            if fault == "before_network":
+                revoke_receipt()
+            if fault == "lease_expired_before_network":
+                control._wall_clock = lambda: time.time() + 120
+            body = b"synthetic-form"
+            await worker.fetch(
+                BrowserRequest(
+                    url="https://example.com/session",
+                    method="POST",
+                    body=body,
+                    headers=(("Content-Type", "application/x-www-form-urlencoded"),),
+                    scope=scope,
+                ),
+                credential_proof={
+                    "kind": "submit",
+                    "operation_id": request.operation_id,
+                    "request_id": "auth-root",
+                    "action_url": "https://example.com/session",
+                    "body_sha256": hashlib.sha256(body).hexdigest(),
+                },
+            )
+            return {"submitted": True, "cleared": True}
+
+    driver = Driver()
+    left, right = socket.socketpair()
+    serving = asyncio.create_task(worker.serve(right, driver))
+    host = await ConnectedBrowserExecutor.connect(
+        left, binding=bound, broker=broker, terminate=held
+    )
+    control = BrowserControl(
+        binding=bound,
+        readiness=shared_readiness(
+            credential_entry_verified=True,
+            credential_cleanup_verified=True,
+            credential_isolation_verified=True,
+        ),
+        executor=host,
+        authority=TaskAuthority(bound, consent, execution),
+    )
+
+    async def current_source(binding, aad):
+        await held(binding)
+        assert aad["sourceContentRevision"] == aad["sourceManifestRevision"] == 1
+
+    source = HumanCredentialSource(current_source)
+    port = BrowserCredentialUse(control, source, consent, allowed_origins=["https://example.com"])
+    control.credentials = port
+    request = CredentialUseRequest(
+        operation_id="credential_" + uuid4().hex,
+        handle="sec_" + "a" * 16,
+        origin="https://example.com",
+        control_epoch=1,
+        targets={
+            "username": {"x": 10, "y": 10},
+            "password": {"x": 10, "y": 40},
+            "submit": {"x": 10, "y": 70},
+        },
+    )
+    try:
+        await control.initialize()
+        with pytest.raises(BrowserRefused, match="OWNER_REQUIRED"):
+            await port.use(request)
+        terms = await port.prepare_owner(
+            handle=request.handle,
+            operation_id=request.operation_id,
+            control_epoch=1,
+            record_revision=1,
+            source_content_revision=1,
+            source_manifest_revision=1,
+        )
+        offered = await reviews.offer_review(bound, "credential_fill", terms)
+        directive[0] = offered.review_id
+        confirmed = await mutate_browser_review(
+            "confirm",
+            BrowserHubMutation(review=offered.coordination, directive_id=offered.review_id),
+            db=db,
+        )
+        await reviews.confirm_review(bound, offered.review_id, confirmed["receipt"])
+        public = port.lease_key
+        envelope = sealed.seal(
+            {"username": "synthetic-user", "password": "synthetic-private-password"},
+            purpose=PURPOSE,
+            pod_public_key_raw=sealed.b64url_decode(public["public_key"], length=32),
+            aad={
+                "purpose": PURPOSE.name,
+                "ownerId": bound.owner_id,
+                "credentialId": request.handle,
+                "recordRevision": 1,
+                "sourceContentRevision": 1,
+                "sourceManifestRevision": 1,
+                "podId": bound.pod_id,
+                "leaseKeyId": public["id"],
+                "taskId": bound.task_id,
+                "incarnation": bound.incarnation,
+                "controlEpoch": 1,
+                "origin": request.origin,
+                "operationId": request.operation_id,
+                "expiresAt": int(time.time()) + 45,
+                "nonce": str(uuid4()),
+            },
+        )
+        if fault == "terms":
+            port.prepared["terms"] = {**terms, "remember_session": True}
+        revoke_on_verify[0] = fault == "before_unwrap"
+        if fault is None:
+            assert await port.use(request, transient=(envelope, {})) == {
+                "state": "submitted",
+                "origin": request.origin,
+            }
+            assert pool.calls == len(opened) == 1 and not pending
+            # The same exact operation/envelope cannot execute twice.
+            with pytest.raises(BrowserRefused):
+                await port.use(request, transient=(envelope, {}))
+            assert pool.calls == len(opened) == 1
+            with pytest.raises(BrowserRefused, match="APPROVAL_REQUIRED"):
+                await consent.require(bound, "credential_fill", terms)
+        else:
+            with pytest.raises(BrowserRefused):
+                await port.use(request, transient=(envelope, {}))
+            assert pool.calls == 0
+            assert len(opened) == (
+                1 if fault in {"before_network", "lease_expired_before_network"} else 0
+            )
+        assert all(not any(lease.password) and not any(lease.username) for lease in opened)
+        with db.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT state,consumed_at FROM one_action_directive_ledger WHERE directive_id=:id"
+                ),
+                {"id": directive[0]},
+            ).one()
+            assert row.consumed_at is not None
+            assert row.state == (
+                "cancelled" if fault in {"before_unwrap", "before_network"} else "consumed"
+            )
+    finally:
+        await control.stop()
+        await asyncio.wait_for(serving, 2)
+        await reviews.release(bound)
+        directory.cleanup()
+
+
+def test_ace_sandbox_credential_fill_review_accepts_development_lane_against_dev_hub(
+    pg, db, monkeypatch
+):
+    import hashlib
+    import time
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import hosted_ace_placement, pod_binding_service
+    from hushh_mcp.services.action_directive_ledger import ActionDirectiveStore
+    from hushh_mcp.services.pod_browser.contracts import BrowserBinding
+    from hushh_mcp.services.pod_browser.review_client import PodBrowserReviews
+    from hushh_mcp.services.pod_browser.review_contracts import BrowserHubMutation
+    from hushh_mcp.services.pod_browser.review_ledger import mutate_browser_review
+    from hushh_mcp.services.pod_request_signing import VerifiedPod
+
+    base = Path(__file__).resolve().parents[1] / "db/migrations"
+    pg.apply_file(base / "468_browser_credential_fill_authority.sql")
+    monkeypatch.setattr(pod_binding_service, "hub_environment", lambda: "dev")
+    monkeypatch.setattr(hosted_ace_placement, "deploy_lane", lambda: "dev")
+    monkeypatch.setattr(
+        ActionDirectiveStore, "hmac_key", property(lambda _: b"synthetic-ledger-key")
+    )
+
+    owner_id = "u_ace"
+    hushh_id = "ha1_acesandboxtest"
+    pod_url = f"https://sandbox-edge-gateway.example/u/{hushh_id}"
+    service_uid = f"ace-pool-{hushh_id}"
+    owner_hash = "sha256:" + hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+
+    with db.engine.begin() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE personal_agent_registry "
+                "DROP CONSTRAINT IF EXISTS personal_agent_registry_deployment_target_check"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE personal_agent_registry "
+                "ADD COLUMN IF NOT EXISTS pod_signing_key_id TEXT, "
+                "ADD COLUMN IF NOT EXISTS user_cloud_tenant_id TEXT, "
+                "ADD COLUMN IF NOT EXISTS user_cloud_subscription_id TEXT, "
+                "ADD COLUMN IF NOT EXISTS user_cloud_resource_group TEXT"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO personal_agent_registry "
+                "(user_id,hushh_id,backend,a2a_route,status,deployment_target,"
+                "pod_key_id,pod_pubkey,pod_signing_key_id,backend_metadata) "
+                "VALUES (:uid,:hid,'ace',:url,'provisioned','ace','podk_ace','pub_ace',"
+                "'sign_ace',CAST(:meta AS jsonb))"
+            ),
+            {
+                "uid": owner_id,
+                "hid": hushh_id,
+                "url": pod_url,
+                "meta": json.dumps(
+                    {
+                        "tenancy": "hussh-hosted",
+                        "pool": "agent_sandbox_warm_pool",
+                        "service": "sandbox-edge-gateway",
+                        "serviceUid": service_uid,
+                        "url": pod_url,
+                        "ingress": "direct",
+                        "endpointVersion": 1,
+                        "directReadiness": {
+                            "verified": True,
+                            "serviceUid": service_uid,
+                            "podKeyId": "podk_ace",
+                            "url": pod_url,
+                        },
+                        "hostedAceAdmission": {
+                            "version": 1,
+                            "environment": "dev",
+                            "ownerId": owner_id,
+                            "ownerHash": owner_hash,
+                            "hushhId": hushh_id,
+                            "url": pod_url,
+                        },
+                    }
+                ),
+            },
+        )
+
+    principal = VerifiedPod(hushh_id, key_id="sign_ace")
+    bound = BrowserBinding(
+        owner_id=owner_id,
+        pod_id=hushh_id,
+        incarnation="ace-incarnation-1",
+        task_id="browser_" + "b" * 32,
+        environment="development",
+        expires_at=int(time.time()) + 600,
+    )
+
+    async def admission(_binding):
+        return None
+
+    def post(path, json):
+        operation = path.rsplit("/", 1)[-1]
+        result = asyncio.run(
+            mutate_browser_review(
+                operation, BrowserHubMutation.model_validate(json), principal=principal, db=db
+            )
+        )
+        raw = __import__("json").dumps(result).encode()
+        return SimpleNamespace(
+            status_code=200, content=raw, json=lambda: result, close=lambda: None
+        )
+
+    reviews = PodBrowserReviews(
+        key=b"c" * 32,
+        pod_key_id="podk_ace",
+        environment="development",
+        epoch=1,
+        check_binding=admission,
+        client=SimpleNamespace(post=post),
+    )
+
+    async def scenario():
+        terms = {"origin": "https://the-internet.herokuapp.com", "credential_id": "sec_" + "1" * 16}
+        offer = await reviews.offer_review(bound, "credential_fill", terms)
+        assert offer.coordination.service_uid == service_uid
+        assert offer.coordination.environment == "development"
+        confirmed = await mutate_browser_review(
+            "confirm",
+            BrowserHubMutation(review=offer.coordination, directive_id=offer.review_id),
+            db=db,
+        )
+        assert confirmed["status"] == "confirmed"
+        await reviews.confirm_review(bound, offer.review_id, confirmed["receipt"])
+        recheck = await reviews.require(bound, "credential_fill", terms)
+        assert callable(recheck)
+        await recheck()
+
+    asyncio.run(scenario())

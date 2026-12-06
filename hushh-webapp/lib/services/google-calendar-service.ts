@@ -1,7 +1,12 @@
 import { reviewBoardBooking, type CalendarBoardBookingInput, type CalendarBoardBookingReview, type CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 export type { CalendarBoardBookingInput, CalendarBoardBookingReview, CalendarExecution } from "@/lib/calendar/calendar-board-booking";
-import { ownerRequiresByocIsolation } from '@/lib/one/byoc-isolation';
-import { privateGoogleStatus, disconnectPrivateGoogle, confirmPrivateGoogleAction, requireSharedGoogleExchange, PrivateGoogleUnsupportedError } from './private-google-connections';
+import {
+  hasPrivateConnectorCustody,
+  ownerUsesPrivateConnectorCustody,
+  rememberPrivateConnectorCustody,
+  sessionUsesPrivateConnectorCustody,
+} from '@/lib/one/connector-custody';
+import { privateGoogleStatus, disconnectPrivateGoogle, confirmPrivateGoogleAction, requireSharedGoogleExchange, readOwnerConnectorWithWake, PrivateGoogleUnsupportedError } from './private-google-connections';
 import { privateCalendarEvents } from "./private-google-task-sources";
 import { ApiService } from "@/lib/services/api-service";
 import type { GoogleConnectionStatus } from "@/lib/services/google-connection-service";
@@ -28,6 +33,8 @@ export type GoogleCalendarAccount = {
 export type GoogleCalendarStatus = GoogleConnectionStatus & {
   accounts?: GoogleCalendarAccount[];
   account_limit?: number;
+  /** The hub holds no Calendar credential for this owner: their Google custody is the private agent. */
+  private_agent_required?: boolean;
 };
 
 type OAuthStart = {
@@ -35,6 +42,8 @@ type OAuthStart = {
   redirect_uri: string;
   expires_at: string;
 };
+export type NativeMailScope = "read" | "send";
+
 type NativeOAuthStart = {
   configured: boolean;
   server_client_id: string;
@@ -45,6 +54,8 @@ type NativeOAuthStart = {
   include_guest_photos?: boolean;
   include_meeting_files?: boolean;
   include_mail_access?: boolean;
+  /** Only the Mail scopes this owner's Mail does not hold yet. Absent means the whole pair. */
+  mail_scopes?: NativeMailScope[];
 };
 
 import type { CalendarEventTime, CalendarEventSummary, CalendarEventsResponse } from "@/lib/calendar/calendar-event-types";
@@ -79,6 +90,12 @@ export type CalendarBoardDay = {
   accounts: CalendarBoardAccount[]; people?: CalendarInvitationsResponse["people"]; complete: boolean; conflicts_complete: boolean;
   conflicts: CalendarBoardConflict[]; shared_free_windows: CalendarOpening[]; checked_at: string;
 };
+/** Events on every connected account across inclusive civil dates; free time and conflicts stay with the day read. */
+export type CalendarBoardRangeAccount = {
+  account_id: string; google_email: string; connection_status: string; status: "complete" | "incomplete" | "needs_reauth";
+  events: CalendarEventSummary[]; unreadable_calendars: CalendarSource[]; error?: string; reason_code?: string;
+};
+export type CalendarBoardRange = { start_date: string; end_date: string; time_zone: string; accounts: CalendarBoardRangeAccount[]; complete: boolean; checked_at: string };
 export type CalendarEventRef = { account_id: string; calendar_id: string; event_id: string };
 export type CalendarConflictPreview = {
   kind: "keep" | "decline"; ref: CalendarEventRef; title: string;
@@ -97,10 +114,52 @@ export type CalendarConflictOutcome = {
 export type CalendarConflictResult = { results: CalendarConflictOutcome[]; complete: boolean };
 export type CalendarInvitation = CalendarEventSummary & { id: string; calendar_id: string; response_status: "needsAction" | "accepted" | "declined" | "tentative"; can_respond: boolean; conflicts: CalendarEventSummary[] };
 export type CalendarInvitationsResponse = { account_email?: string; events: CalendarInvitation[]; people?: Record<string, { userId: string; displayName: string | null; photoUrl: string | null }>; pending_count: number; time_zone: string; start_at: string; end_at: string; complete: boolean; unreadable_calendars: CalendarSource[] };
-export type CalendarAttendanceReview = { exact_time?: boolean; response_status?: "accepted" | "declined" | "tentative"; calendar_id?: string; conflicts?: CalendarEventSummary[]; unchecked_calendars?: string[]; openings?: CalendarOpening[]; review_id: string; review_token: string; title: string; start?: CalendarEventTime; end?: CalendarEventTime; recipient: string | null; subject: string | null; message: string | null; rescheduling_link: string | null; sender_label: string | null; expires_at: string };
-export type CalendarAttendanceResult = { calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null };
+export type CalendarInvitationAvailability = {
+  /** `free` only when every connected account and calendar was read; otherwise `unknown`, never free. */
+  state: "free" | "busy" | "unknown"; complete: boolean; checked_at: string;
+  accounts: { account_id: string; account_email: string | null; invited: boolean; status: "checked" | "incomplete" | "unavailable"; reason_code?: string; calendars: { id: string; name: string }[]; unchecked_calendars: { id: string; name: string }[] }[];
+  suggested_openings: { start_at: string; end_at: string }[];
+};
+export type CalendarHold = { hold_id: string; state: "creating" | "active" | "releasing" | "uncertain" | "released" | "expired" | "confirmed" | "failed"; reason: string | null; calendar_id: string; start_at: string; end_at: string; expires_at: string; /** The invitation this time was offered for: the hub names its calendar and event, a private agent its keyed digest. */ invitation?: { calendar_id?: string; event_id?: string; id?: string } | null };
+/** One change after a position: identifiers, status and times only. Event content is never in the feed. */
+export type CalendarSyncChange = { event_id: string; status: string; start_at: string | null; end_at: string | null; all_day: boolean; recurring_event_id: string | null; is_recurring_master: boolean; change_seq: number };
+export type CalendarSyncResult = { sync: { state: "ready" | "busy" | "failed" | "gone"; changed: number; full: boolean; reason?: string } | null; change_seq: number; changes: CalendarSyncChange[]; complete: boolean };
+const SYNC_STATES = ["ready", "busy", "failed", "gone"];
+const HOLD_STATES = ["creating", "active", "releasing", "uncertain", "released", "expired", "confirmed", "failed"];
+export type CalendarAttendanceReview = { exact_time?: boolean; /** Present only when a private hold of the offered time was requested. */ hold?: { hours: number }; response_status?: "accepted" | "declined" | "tentative"; calendar_id?: string; conflicts?: (CalendarEventSummary & { account_id?: string; account_email?: string })[]; unchecked_calendars?: string[]; availability?: CalendarInvitationAvailability | null; openings?: CalendarOpening[]; review_id: string; review_token: string; title: string; start?: CalendarEventTime; end?: CalendarEventTime; recipient: string | null; subject: string | null; message: string | null; rescheduling_link: string | null; sender_label: string | null; expires_at: string };
+export type CalendarAttendanceResult = { hold?: CalendarHold; calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null };
 export type CalendarWindowParams = { vaultOwnerToken: string; date: string; timeZone: string; startTime: string; endTime: string; durationMinutes: 15 | 30 | 60 };
-type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean };
+type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean; hold?: boolean };
+
+/** The private agent's own account of Calendar; the hub never sees these credentials. */
+async function privateCalendarStatus(): Promise<GoogleCalendarStatus> {
+  const value = await privateGoogleStatus('calendar');
+  const connected = value.status === 'connected' && value.capabilities.read;
+  const calendarListAccess = connected && value.capabilities.calendarList === true;
+  return {
+    configured: true, connected,
+    status: value.status === 'absent' ? 'disconnected' : value.status === 'connected' && !value.capabilities.read ? 'needs_reauth' : value.status,
+    access_level: value.accessLevel, scope_csv: '', calendar_list_access: calendarListAccess,
+    ...(value.accountEmail ? { google_email: value.accountEmail } : {}),
+    // A private agent holds one Calendar login today; it is the whole account list.
+    account_limit: 1,
+    accounts: connected ? [{
+      account_id: 'default', google_email: value.accountEmail ?? null, status: 'connected', connected: true,
+      access_level: value.accessLevel, calendar_list_access: calendarListAccess,
+    }] : [],
+  };
+}
+
+/** Bounded Schedule reads on the owner's admitted pod. Idempotent, so an idle sandbox may be woken and retried. */
+export async function privateScheduleRead<T>(path: string, body: object, auth: { signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<T> {
+  if (auth.isEffectCurrent?.() === false) throw new DOMException("Superseded", "AbortError");
+  const response = await readOwnerConnectorWithWake(() => ApiService.ownerPodRequest(path, {
+    method: "POST", cache: "no-store", signal: auth.signal,
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }, false, undefined, undefined, auth.isEffectCurrent), auth.signal, true);
+  if (!response.ok) throw await calendarError(response, "Calendar could not complete this request.");
+  return response.json() as Promise<T>;
+}
 
 /** Typed transport for the Calendar API. Components never call fetch directly. */
 export class GoogleCalendarService {
@@ -108,9 +167,9 @@ export class GoogleCalendarService {
     idToken: string,
     userId: string,
   ): Promise<GoogleCalendarStatus> {
-    if (await ownerRequiresByocIsolation()) {
-      const value = await privateGoogleStatus('calendar');
-      return { configured: true, connected: value.status === 'connected' && value.capabilities.read, status: value.status === 'absent' ? 'disconnected' : value.status === 'connected' && !value.capabilities.read ? 'needs_reauth' : value.status, access_level: value.accessLevel, scope_csv: '' };
+    if (await ownerUsesPrivateConnectorCustody(userId)) {
+      const own = await privateCalendarStatus();
+      return hasPrivateConnectorCustody(userId) ? { ...own, private_agent_required: true } : own;
     }
     const response = await ApiService.apiFetch(
       `/api/one/calendar/status/${encodeURIComponent(userId)}`,
@@ -120,7 +179,10 @@ export class GoogleCalendarService {
     );
     if (!response.ok)
       throw await calendarError(response, "Unable to load Calendar connection.");
-    return response.json() as Promise<GoogleCalendarStatus>;
+    const shared = await response.json() as GoogleCalendarStatus;
+    if (shared.private_agent_required !== true) return shared;
+    rememberPrivateConnectorCustody(userId);
+    return { ...(await privateCalendarStatus()), private_agent_required: true };
   }
 
   static async startConnect(params: {
@@ -259,7 +321,7 @@ export class GoogleCalendarService {
     userId: string,
     accountId = "default",
   ): Promise<GoogleCalendarStatus> {
-    if (await ownerRequiresByocIsolation()) {
+    if (await ownerUsesPrivateConnectorCustody(userId)) {
       await disconnectPrivateGoogle('calendar');
       return this.status(idToken, userId);
     }
@@ -293,7 +355,7 @@ export class GoogleCalendarService {
     reviewContract?: 1;
     isEffectCurrent?: () => boolean;
   }): Promise<CalendarExecution> {
-    const privateOwner = await ownerRequiresByocIsolation();
+    const privateOwner = await ownerUsesPrivateConnectorCustody(params.userId);
     if (params.isEffectCurrent?.() === false) {
       throw new DOMException("The Calendar account changed.", "AbortError");
     }
@@ -344,7 +406,7 @@ export class GoogleCalendarService {
     endAt: string;
     signal?: AbortSignal;
   }): Promise<CalendarEventsResponse> {
-    if (await ownerRequiresByocIsolation()) return privateCalendarEvents(params);
+    if (await sessionUsesPrivateConnectorCustody()) return privateCalendarEvents(params);
     const response = await ApiService.apiFetch("/api/one/calendar/events", {
       method: "POST",
       signal: params.signal,
@@ -362,7 +424,10 @@ export class GoogleCalendarService {
     return response.json() as Promise<CalendarEventsResponse>;
   }
   static async today(params: { firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; date: string; timeZone: string }): Promise<CalendarDailyResponse> {
-    const result = await scheduleRead<CalendarDailyResponse>("schedule/today", { date: params.date, time_zone: params.timeZone }, params);
+    const body = { date: params.date, time_zone: params.timeZone };
+    const result = await sessionUsesPrivateConnectorCustody()
+      ? await privateScheduleRead<CalendarDailyResponse>("calendar/schedule/today", body, params)
+      : await scheduleRead<CalendarDailyResponse>("schedule/today", body, params);
     if (!result || result.date !== params.date || result.time_zone !== params.timeZone || !Array.isArray(result.events) || !Array.isArray(result.calendars) || !result.calendars.length || !Array.isArray(result.unreadable_calendars)) throw new GoogleCalendarError("Calendar events could not be checked.", "calendar_invalid_response", 502);
     return result;
   }
@@ -388,20 +453,23 @@ export class GoogleCalendarService {
   }
 
   static async availability(params: Omit<CalendarWindowParams, "vaultOwnerToken"> & { calendarOverrides?: Record<string, boolean>; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarAvailability> {
-    const result = await scheduleRead<CalendarAvailability>("schedule/availability", { ...this.windowBody({ ...params, startTime: "00:00", endTime: "24:00" }), ...(params.calendarOverrides && Object.keys(params.calendarOverrides).length ? { calendar_overrides: params.calendarOverrides } : {}) }, params);
+    const body = { ...this.windowBody({ ...params, startTime: "00:00", endTime: "24:00" }), ...(params.calendarOverrides && Object.keys(params.calendarOverrides).length ? { calendar_overrides: params.calendarOverrides } : {}) };
+    const result = await sessionUsesPrivateConnectorCustody()
+      ? await privateScheduleRead<CalendarAvailability>("calendar/schedule/availability", body, params)
+      : await scheduleRead<CalendarAvailability>("schedule/availability", body, params);
     if (!result || !this.isFullLocalDay(result, params.date, params.timeZone) || result.date !== params.date || result.time_zone !== params.timeZone || !Array.isArray(result.windows) || result.windows.length > 3 || !Number.isInteger(result.full_count) || result.full_count < result.windows.length || result.requested_duration_minutes !== params.durationMinutes || !Array.isArray(result.calendars) || !result.calendars.length || result.windows.some(window => !Number.isFinite(Date.parse(window.start_at)) || !Number.isFinite(Date.parse(window.end_at)) || Date.parse(window.end_at) <= Date.parse(window.start_at) || Date.parse(window.start_at) < Date.parse(result.time_min) || Date.parse(window.end_at) > Date.parse(result.time_max) || window.duration_minutes < params.durationMinutes || Math.floor((Date.parse(window.end_at) - Date.parse(window.start_at)) / 60000) !== window.duration_minutes)) throw new GoogleCalendarError("Availability could not be checked.", "calendar_invalid_response", 502);
     return result;
   }
 
   static async invitations(params: { firebaseIdToken: string; timeZone: string; accountId?: string; selectedCalendarId?: string; selectedEventId?: string; startAt?: string; endAt?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarInvitationsResponse> {
-    if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError("Calendar invitation review");
+    if (await sessionUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError("Calendar invitation review");
     const result = await scheduleRead<CalendarInvitationsResponse>("invitations", { time_zone: params.timeZone, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), ...(params.selectedCalendarId ? { selected_calendar_id: params.selectedCalendarId } : {}), ...(params.selectedEventId ? { selected_event_id: params.selectedEventId } : {}), ...(params.startAt ? { start_at: params.startAt } : {}), ...(params.endAt ? { end_at: params.endAt } : {}) }, params);
     if (!result || !Array.isArray(result.events) || !Number.isInteger(result.pending_count) || !Array.isArray(result.unreadable_calendars) || result.events.some(event => !event.id || !event.calendar_id || !["needsAction", "accepted", "declined", "tentative"].includes(event.response_status))) throw new GoogleCalendarError("Invitations could not be checked.", "calendar_invalid_response", 502);
     return result;
   }
 
   private static attendanceReviewBody(params: Omit<AttendanceReviewInput, "vaultOwnerToken">) {
-    return { ...this.windowBody(params), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), event_id: params.eventId, calendar_id: params.calendarId || "primary", offer_times: params.offerTimes, send_message: params.sendMessage ?? false, mail_only_retry: params.mailOnlyRetry ?? false, exact_time: params.exactTime ?? false, message: params.message, compose_message: params.composeMessage ?? false, ...(params.declineReason?.trim() ? { decline_reason: params.declineReason.trim() } : {}), ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}), ...(params.responseStatus ? { response_status: params.responseStatus } : {}) };
+    return { ...this.windowBody(params), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), event_id: params.eventId, calendar_id: params.calendarId || "primary", offer_times: params.offerTimes, send_message: params.sendMessage ?? false, mail_only_retry: params.mailOnlyRetry ?? false, exact_time: params.exactTime ?? false, message: params.message, compose_message: params.composeMessage ?? false, ...(params.hold ? { hold: true } : {}), ...(params.declineReason?.trim() ? { decline_reason: params.declineReason.trim() } : {}), ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}), ...(params.responseStatus ? { response_status: params.responseStatus } : {}) };
   }
 
   static reviewAttendance(params: AttendanceReviewInput): Promise<CalendarAttendanceReview> {
@@ -438,8 +506,34 @@ export class GoogleCalendarService {
   }
 
   private static validatedAttendanceResult(result: CalendarAttendanceResult): CalendarAttendanceResult {
-    if (!result || !["accepted", "declined", "tentative", "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email)) throw new GoogleCalendarError("Calendar did not confirm the outcome. Check Calendar and Sent Mail before retrying.", "calendar_invalid_response", 502);
+    if (!result || !["accepted", "declined", "tentative", "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email) || (result.hold !== undefined && !HOLD_STATES.includes(result.hold?.state))) throw new GoogleCalendarError("Calendar did not confirm the outcome. Check Calendar and Sent Mail before retrying.", "calendar_invalid_response", 502);
     return result;
+  }
+
+  /** The owner's open holds for one account, brought up to date first (expired holds are removed). */
+  static async holds(params: { firebaseIdToken: string; accountId?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<{ holds: CalendarHold[]; hold_hours: number; /** False while an operator has switched new holds off; existing holds are still settled. */ enabled?: boolean }> {
+    const result = await scheduleRequest<{ holds: CalendarHold[]; hold_hours: number; enabled?: boolean }>("holds", null, { ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
+    if (!result || !Array.isArray(result.holds) || result.holds.some(hold => !HOLD_STATES.includes(hold?.state))) throw new GoogleCalendarError("Holds could not be checked.", "calendar_invalid_response", 502);
+    return result;
+  }
+
+  /** Bring one account's change feed up to date and name what changed after `sinceSeq`. `run: false` only reads. */
+  static async sync(params: { firebaseIdToken: string; accountId?: string; sinceSeq: number; run?: boolean; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarSyncResult> {
+    // A private agent keeps one Google login and its own feed; the hub holds neither.
+    const result = await sessionUsesPrivateConnectorCustody()
+      ? await privateScheduleRead<CalendarSyncResult>("calendar/sync", { since_seq: params.sinceSeq, run: params.run !== false }, params)
+      : await scheduleRequest<CalendarSyncResult>("sync", null, { since_seq: params.sinceSeq, run: params.run !== false, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
+    const valid = result && Number.isSafeInteger(result.change_seq) && result.change_seq >= 0 && Array.isArray(result.changes) && typeof result.complete === "boolean"
+      && (result.sync === null || SYNC_STATES.includes(result.sync?.state));
+    if (!valid) throw new GoogleCalendarError("Calendar changes could not be checked.", "calendar_invalid_response", 502);
+    return result;
+  }
+
+  /** Withdraw a hold. It stays listed until Google confirms the event is gone. */
+  static async releaseHold(params: { firebaseIdToken: string; holdId: string; accountId?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarHold> {
+    const result = await scheduleRequest<{ hold: CalendarHold }>("holds/release", null, { hold_id: params.holdId, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
+    if (!result?.hold || !HOLD_STATES.includes(result.hold.state)) throw new GoogleCalendarError("The hold could not be checked. Check your calendar before trying again.", "calendar_invalid_response", 502);
+    return result.hold;
   }
 
   static async confirmAttendance(params: { firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; vaultOwnerToken: string; accountId?: string; reviewId: string; reviewToken: string }): Promise<CalendarAttendanceResult> {
@@ -448,6 +542,7 @@ export class GoogleCalendarService {
   }
 
   static async boardDay(params: { firebaseIdToken: string; date: string; timeZone: string; durationMinutes: 15 | 30 | 60; calendarOverridesByAccount?: Record<string, Record<string, boolean>>; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarBoardDay> {
+    if (await sessionUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError("The account board");
     const result = await scheduleRead<CalendarBoardDay>("board/day", { date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, ...(params.calendarOverridesByAccount ? { calendar_overrides_by_account: params.calendarOverridesByAccount } : {}) }, params);
     if (!result || result.date !== params.date || result.time_zone !== params.timeZone ||
         !Array.isArray(result.accounts) || result.accounts.length < 1 || result.accounts.length > 3 ||

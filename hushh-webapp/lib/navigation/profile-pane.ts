@@ -11,8 +11,12 @@ import {
 } from "@/lib/navigation/profile-routes";
 
 export const PROFILE_PANE_OPEN_EVENT = "hushh:profile-pane-open";
+export const PROFILE_PANE_PREWARM_EVENT = "hushh:profile-pane-prewarm";
 // Presentation only: a preview neither admits Profile nor changes URL/focus.
 export const PROFILE_PANE_PREVIEW_EVENT = "hushh:profile-pane-preview";
+export function requestProfilePanePrewarm(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(PROFILE_PANE_PREWARM_EVENT));
+}
 export type ProfilePanePreview = { phase: "drag" | "cancel" | "commit"; distance: number };
 export function previewProfilePane(detail: ProfilePanePreview) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(PROFILE_PANE_PREVIEW_EVENT, { detail }));
@@ -590,7 +594,7 @@ export function attachEmailPreferenceAnchorScroll(
     if (rawHash !== "email-updates" && rawHash !== "activity-emails") {
       return;
     }
-    const element = doc.getElementById(rawHash);
+    const element = doc.getElementById(rawHash) ?? doc.getElementById("email-updates");
     if (
       element &&
       element.isConnected &&

@@ -541,12 +541,31 @@ final class NativeSupportTests: XCTestCase {
         host.view.addSubview(webView)
         let target = DelegateProbe()
         let committed = expectation(description: "committed page observed")
-        let forwarder = HushhMainFrameNavigationDelegate(target: target) { _ in committed.fulfill() }
+        var commitCount = 0
+        var onCommit = { committed.fulfill() }
+        let forwarder = HushhMainFrameNavigationDelegate(target: target) { _ in
+            commitCount += 1
+            onCommit()
+        }
         webView.navigationDelegate = forwarder
         webView.loadHTMLString("<html><body>public fixture</body></html>", baseURL: nil)
         wait(for: [committed], timeout: 20)
         XCTAssertTrue(target.didStart)
         XCTAssertTrue(target.didCommit)
+
+        let sameDocument = expectation(description: "React-style history update")
+        webView.evaluateJavaScript("history.pushState({}, '', '#retained')") { _, error in
+            XCTAssertNil(error)
+            sameDocument.fulfill()
+        }
+        wait(for: [sameDocument], timeout: 5)
+        XCTAssertEqual(commitCount, 1, "Same-document navigation must retain its native owner")
+
+        let replaced = expectation(description: "Web-only replacement observed")
+        onCommit = { replaced.fulfill() }
+        webView.loadHTMLString("<html><body>Web-only replacement</body></html>", baseURL: nil)
+        wait(for: [replaced], timeout: 20)
+        XCTAssertEqual(commitCount, 2)
     }
     @MainActor
     func testEditorMenuKeepsItsDelegateUntilDismissalCompletes() {
@@ -1335,6 +1354,71 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertFalse(try projection().valid)
     }
 
+    #if DEBUG
+    @available(iOS 26.0, *)
+    @MainActor
+    func testRetainedWorkspaceSettlesWithOneLayoutAndWaitsForEditorDismissal() throws {
+        func projection(_ sequence: Int, revision: Int = 1, height: Int = 500, editing: Bool = false) throws -> NativeWorkspaceProjection {
+            var object: [String: Any] = [
+                "documentId": "public-document", "ownerEpoch": "public-owner", "ownerGeneration": 1,
+                "revision": 1, "workspace": "location", "updateSequence": sequence,
+                "privacyGeneration": 0, "isolationGeneration": 0, "appearance": "light",
+                "accentHex": "#007aff", "foregroundHex": "#111111", "canvasHex": "#ffffff",
+                "frame": ["x": 0, "y": 100, "width": 390, "height": height, "viewportWidth": 390, "viewportHeight": 844, "layoutRevision": revision],
+                "page": "overview", "title": "Location", "enabled": true, "backEnabled": false,
+                "navigation": ["id": "location-note", "depth": 1], "sections": []
+            ]
+            if editing {
+                object["textEditor"] = ["destinationId": "visit", "draft": ["text": "Synthetic note"], "draftRevision": 0,
+                    "acknowledgedEditRevision": 0, "canSave": true, "busy": false, "error": NSNull(), "label": "Message",
+                    "placeholder": "Optional", "maximum": 120, "submitLabel": "Done", "cancelLabel": "Cancel"] as [String: Any]
+            }
+            let state = try JSONDecoder().decode(NativeWorkspaceProjection.self, from: JSONSerialization.data(withJSONObject: object))
+            XCTAssertTrue(state.valid)
+            return state
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene), parent = UIViewController()
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let container = NativePresentationContainer(webView: web, basePresentation: .coherentDrawers)
+        parent.view = container
+        window.rootViewController = parent
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+        let presentation = try XCTUnwrap(NativeWorkspacePresentation(try projection(1), parent: parent, container: container))
+        let host = try XCTUnwrap(parent.children.first)
+        var settled = 0
+        func settle(_ ready: Bool) { XCTAssertTrue(ready); settled += 1 }
+        presentation.prepare(completion: settle)
+        let before = presentation.layoutPassCount
+        XCTAssertTrue(presentation.update(try projection(2)))
+        presentation.prepare(completion: settle)
+        XCTAssertEqual(presentation.layoutPassCount - before, 1)
+        XCTAssertEqual(settled, 2)
+
+        let resized = try projection(3, revision: 2, height: 385, editing: true)
+        XCTAssertFalse(presentation.update(try projection(3, height: 385)))
+        XCTAssertTrue(presentation.update(resized))
+        presentation.prepare { ready in
+            XCTAssertEqual(host.view.frame, resized.frame.rect)
+            settle(ready)
+        }
+        let editor = try XCTUnwrap(presentation.model.textEditor?.model)
+        let field = UITextField()
+        editor.editMenuPresented(field)
+        let token = try XCTUnwrap(editor.beginEditorMenuDismissal(field))
+        XCTAssertTrue(presentation.update(try projection(4, revision: 3)))
+        presentation.prepare(completion: settle)
+        XCTAssertTrue(presentation.model.hasRetiringEditorPresentations)
+        XCTAssertEqual(editor.projection.draft.text, "")
+        XCTAssertEqual(settled, 3)
+        editor.editMenuDismissed(field, token: token)
+        XCTAssertEqual(settled, 4)
+        XCTAssertTrue(parent.children.first === host)
+    }
+    #endif
+
     @MainActor
     func testRouteWorkspaceRetirementReleasesCoverageBeforeReceipt() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("Native workspace requires iOS 26") }
@@ -2011,6 +2095,17 @@ final class NativeSupportTests: XCTestCase {
     }
     #endif
 
+    func testNativeLauncherAcceptsAuthoredLabelOnlyMetrics() throws {
+        let agent = NativeWorkspaceAgent(id: "goals", label: "Goals", description: "Goals and tasks",
+            metricValue: "", metricLabel: "Goals and tasks", artworkId: "roster-goals", iconHex: "#DFF7E7")
+        XCTAssertTrue(agent.valid)
+        XCTAssertEqual(agent.metricText, "Goals and tasks")
+        XCTAssertNotNil(NativeProfileArtwork.resolve("roster-goals"))
+        let unlabeled = NativeWorkspaceAgent(id: "goals", label: "Goals", description: "Goals and tasks",
+            metricValue: "", metricLabel: "", artworkId: "roster-goals", iconHex: "#DFF7E7")
+        XCTAssertFalse(unlabeled.valid)
+    }
+
     func testNativeProfileUsesTheBundledWebArtworkAndRejectsUnknownIds() throws {
         XCTAssertFalse(NativeProfileArtwork.ids.isEmpty)
         XCTAssertEqual(Set(NativeProfileArtwork.ids).count, NativeProfileArtwork.ids.count)
@@ -2158,6 +2253,77 @@ final class NativeSupportTests: XCTestCase {
         let enlarged = try await measure("Weekend", age: "2h", size: .accessibility3)
         XCTAssertGreaterThan(enlarged.title.height, inlineAge.title.height + 5,
             "Dynamic Type must enlarge the rendered title while preserving centering and menu geometry")
+    }
+
+    @MainActor
+    func testHistorySearchAndCloseRetainTheAuthoredCategory() {
+        var row = NativeDrawerRow(id: "finance-chat", label: "Public sample", detail: nil, symbol: nil, enabled: true, destructive: nil, selected: nil, pending: nil)
+        row.historyTopic = NativeHistoryTopic(label: "Finance", custom: false, actionId: nil)
+        row.renameActionId = "rename-finance"
+        var normal = privateDrawerState(family: "history", sampleRow: row)
+        normal.historyCategories = ["Finance"]
+        normal.historySearch = NativeHistorySearch(id: "query", query: "", pending: false)
+        let model = NativeDrawerModel(normal)
+        model.historyFilter = "Finance"
+        var searching = privateDrawerState(family: "history", update: 2)
+        searching.historySearch = NativeHistorySearch(id: "query", query: "sample", pending: true)
+        model.update(searching)
+        XCTAssertEqual(model.historyFilter, "Finance")
+        var closed = privateDrawerState(family: "history", open: false, update: 3)
+        closed.historySearch = NativeHistorySearch(id: "query", query: "sample", pending: false)
+        model.update(closed)
+        XCTAssertEqual(model.historyFilter, "Finance")
+        normal = privateDrawerState(family: "history", update: 4, sampleRow: row)
+        normal.historyCategories = ["Finance"]
+        normal.historySearch = NativeHistorySearch(id: "query", query: "", pending: false)
+        model.update(normal)
+        XCTAssertEqual(model.historyFilter, "Finance")
+    }
+
+    @MainActor
+    func testNativeHistorySearchDeliversTheLatestDraftAfterChoiceSettlement() async throws {
+        func projection(_ update: Int = 1, _ query: String = "", pending: Bool = false, enabled: Bool = true) -> NativeDrawerProjection {
+            var state = privateDrawerState(family: "history", update: update, enabled: enabled)
+            state.searchable = true
+            state.historySearch = NativeHistorySearch(id: "history-query", query: query, pending: pending)
+            return state
+        }
+        var state = projection()
+        XCTAssertTrue(state.valid)
+        XCTAssertTrue(state.allows(action: "row", row: "history-query", text: ""))
+        XCTAssertFalse(state.allows(action: "row", row: "history-query", text: String(repeating: "a", count: 129)))
+        let model = NativeDrawerModel(state)
+        model.interactionEnabled = true
+        var received = [String]()
+        model.choose = { action, row, text in
+            guard action == "row", row == "history-query", let text else { return false }
+            received.append(text)
+            model.pendingSequence = received.count
+            return true
+        }
+        let host = UIHostingController(rootView: NativeDrawerContent(model: model))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { model.choose = nil; window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+        host.view.layoutIfNeeded()
+        model.search = "first"
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in received.count == 1 }, object: nil)], timeout: 3)
+        model.search = "latest"
+        state = projection(2, "first", pending: true)
+        model.update(state)
+        XCTAssertEqual(received, ["first"])
+        model.settle(sequence: 1, success: true)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in received.count == 2 }, object: nil)], timeout: 3)
+        XCTAssertEqual(received, ["first", "latest"])
+        state = projection(3, "latest")
+        model.update(state)
+        model.settle(sequence: 2, success: true)
+        state = projection(4, "latest", enabled: false)
+        XCTAssertFalse(state.allows(action: "row", row: "history-query", text: "private"))
     }
 
     func testPrivateDrawerRenameBindsTheExactEmittedTextAndRejectsUnboundedInput() throws {
@@ -3558,11 +3724,33 @@ final class NativeSupportTests: XCTestCase {
     }
 
     @MainActor
-    func testUnacknowledgedDrawerCloseRequestsFreshPresentationWithoutReplayingClose() {
+    func testUnacknowledgedDrawerCloseRequestsFreshPresentationWithoutReplayingClose() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKeyAndVisible()
+        }
         for outcome in ["refreshed", "retired", "stalled"] {
             let controller = NativeDrawerPresentationController(privateDrawerState())
-            controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            let opened = expectation(description: "\(outcome) starts with a visible settled drawer")
+            let readmitted = outcome == "retired" ? nil : expectation(description: "\(outcome) settles the fresh projection")
+            controller.presentationDidSettle = { projection in
+                switch projection.updateSequence {
+                case 1: opened.fulfill()
+                case 2:
+                    XCTAssertTrue(controller.model.interactionEnabled)
+                    XCTAssertTrue(controller.allowsInteraction("close", row: nil))
+                    readmitted?.fulfill()
+                default: XCTFail("Unexpected projection \(projection.updateSequence)")
+                }
+            }
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
             controller.activateInitialPresentation()
+            await fulfillment(of: [opened], timeout: 2)
             let host = controller.host
             var choices = 0, invalidations = 0
             controller.model.choose = { action, _, _ in
@@ -3593,16 +3781,14 @@ final class NativeSupportTests: XCTestCase {
                 refresh.fulfill()
             }
             controller.settle(open: false, userIntent: true)
-            wait(for: [refresh], timeout: 7)
-            wait(for: [recovery], timeout: 3)
+            await fulfillment(of: [refresh], timeout: 7)
+            await fulfillment(of: [recovery], timeout: 3)
             XCTAssertEqual(choices, 1, "A presentation refresh must not replay Close")
-            if outcome != "retired" {
+            if let readmitted {
                 if outcome == "stalled" { controller.update(privateDrawerState(update: 2)) }
-                let admitted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    controller.model.interactionEnabled && controller.allowsInteraction("close", row: nil)
-                }, object: controller)
-                XCTAssertEqual(XCTWaiter.wait(for: [admitted], timeout: 2), .completed,
-                    "Fresh owner presentation must restore interaction after settlement")
+                await fulfillment(of: [readmitted], timeout: 2)
+                XCTAssertTrue(controller.model.interactionEnabled)
+                XCTAssertTrue(controller.allowsInteraction("close", row: nil))
             }
             XCTAssertTrue(controller.host === host)
             XCTAssertEqual(choices, 1)
@@ -4182,6 +4368,21 @@ final class NativeSupportTests: XCTestCase {
         host.view.layoutIfNeeded()
         XCTAssertEqual(host.sizeThatFits(in: CGSize(width: 358, height: 340)).height, 52, accuracy: 1,
             "The compact editor and trailing action share a 52-point Agent Bar")
+        model.attachEnabled = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(host.sizeThatFits(in: CGSize(width: 358, height: 340)).height, 52, accuracy: 1,
+            "Enabling the leading native + attach action must preserve the 52-point compact dock height")
+        var emittedAttach = false
+        model.emit = { kind, action, _, _, _ in
+            if kind == "action" && action == "attach" { emittedAttach = true }
+        }
+        model.action("attach")
+        XCTAssertTrue(emittedAttach, "Native dock must emit attach actions when active")
+        model.emit = nil
+        model.attachEnabled = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.view.layoutIfNeeded()
         let editor = try XCTUnwrap(model.editor)
         XCTAssertFalse(editor.placeholderLabel.isHidden)
         XCTAssertEqual(editor.placeholderLabel.font, editor.font)
@@ -4725,6 +4926,17 @@ final class NativeSupportTests: XCTestCase {
         })
     }
 
+    func testNativeNavigationSuspensionRetainsTheDocumentAndItsRevisionFence() {
+        var state = HushhNativeNavigationState()
+        XCTAssertTrue(state.apply(document: "live", revision: 4, visible: true, selected: "chat"))
+        state.suspendPresentation()
+        XCTAssertFalse(state.acceptsTap("dashboard", appIsActive: true, shielded: false, keyboardVisible: false))
+        XCTAssertFalse(state.apply(document: "live", revision: 3, visible: true, selected: "feed"))
+        XCTAssertTrue(state.apply(document: "live", revision: 5, visible: true, selected: "dashboard"))
+        state.retireDocument()
+        XCTAssertFalse(state.apply(document: "live", revision: 6, visible: true, selected: "feed"))
+    }
+
     func testNativeNavigationRejectsStaleUnknownAndRetiredDocumentStates() {
         var state = HushhNativeNavigationState()
         XCTAssertTrue(state.apply(document: "first", revision: 1, visible: true, selected: "chat"))
@@ -5189,6 +5401,115 @@ final class NativeSupportTests: XCTestCase {
             router.route(for: "/one/profile/access/connection/index.txt"),
             "/app/public/one/profile/access/connection/index.txt"
         )
+    }
+
+    func testNativeRouterResolvesTrailingSlashFlightIndexWhenDotTxtIsAbsent() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hushh-native-router-\(UUID().uuidString)", isDirectory: true)
+        let routeDir = root.appendingPathComponent("one/email", isDirectory: true)
+        try FileManager.default.createDirectory(at: routeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let indexTxt = routeDir.appendingPathComponent("index.txt")
+        try Data("0:[]\n".utf8).write(to: indexTxt)
+
+        var router = HushhNativeRouter()
+        router.basePath = root.path
+
+        XCTAssertEqual(router.route(for: "/one/email.txt"), indexTxt.path)
+        XCTAssertEqual(router.route(for: "/one/email/index.txt"), indexTxt.path)
+        XCTAssertEqual(router.route(for: "/one/email"), root.path + "/index.html")
+    }
+
+    func testPackagedRouteDataMapsCanonicalFullRscRequestsToExportedFlightPayload() throws {
+        let fullRouteHeaders = ["rSc": "1", "next-router-state-tree": "[]"]
+        XCTAssertEqual(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/one/pkm/",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders
+            ),
+            "/one/pkm/index.txt"
+        )
+        XCTAssertEqual(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/one/wallet",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders
+            ),
+            "/one/wallet/index.txt"
+        )
+        XCTAssertEqual(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders
+            ),
+            "/index.txt"
+        )
+
+        XCTAssertNil(HushhPackagedRouteData.assetPath(encodedPath: "/one/pkm/", method: "HEAD", isMainFrame: false, headers: fullRouteHeaders))
+        XCTAssertNil(HushhPackagedRouteData.assetPath(encodedPath: "/one/pkm/", method: "GET", isMainFrame: true, headers: fullRouteHeaders))
+        XCTAssertNil(HushhPackagedRouteData.assetPath(encodedPath: "/one/pkm/", method: "GET", isMainFrame: false, headers: [:]))
+        XCTAssertNil(HushhPackagedRouteData.assetPath(encodedPath: "/one/pkm/", method: "GET", isMainFrame: false, headers: ["RSC": "1"]))
+        XCTAssertNil(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/one/pkm/",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders.merging(["Next-Router-Segment-Prefetch": "/_tree"]) { $1 }
+            )
+        )
+        XCTAssertNil(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/one/pkm/",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders.merging(["Next-Router-Prefetch": "1"]) { $1 }
+            )
+        )
+        for rejected in [nil, "//one/pkm", "/one/../wallet", "/one/%2e%2e/wallet", "/one%2fpkg", "/one/pkm/__next._tree.txt"] {
+            XCTAssertNil(
+                HushhPackagedRouteData.assetPath(
+                    encodedPath: rejected,
+                    method: "GET",
+                    isMainFrame: false,
+                    headers: fullRouteHeaders
+                )
+            )
+        }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hushh-packaged-route-data-\(UUID().uuidString)", isDirectory: true)
+        let walletDir = root.appendingPathComponent("one/wallet", isDirectory: true)
+        let personDir = root.appendingPathComponent("people/00000000-0000-4000-8000-000000000001", isDirectory: true)
+        try FileManager.default.createDirectory(at: walletDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: personDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try Data("0:[\"wallet\"]\n".utf8).write(to: walletDir.appendingPathComponent("index.txt"))
+        try Data("0:[\"00000000-0000-4000-8000-000000000001\"]\n".utf8).write(to: personDir.appendingPathComponent("index.txt"))
+
+        let walletPayload = HushhPackagedRouteData.loadPayload(
+            basePath: root.path,
+            encodedPath: "/one/wallet",
+            method: "GET",
+            isMainFrame: false,
+            headers: fullRouteHeaders
+        )
+        XCTAssertEqual(walletPayload.flatMap { String(data: $0, encoding: .utf8) }, "0:[\"wallet\"]\n")
+
+        let personPayload = HushhPackagedRouteData.loadPayload(
+            basePath: root.path,
+            encodedPath: "/people/person-ref-42/",
+            method: "GET",
+            isMainFrame: false,
+            headers: fullRouteHeaders
+        )
+        XCTAssertEqual(personPayload.flatMap { String(data: $0, encoding: .utf8) }, "0:[\"person-ref-42\"]\n")
     }
 
     func testNormalizeBackendUrlRewritesLocalhost() {
@@ -5722,14 +6043,27 @@ final class NativeSupportTests: XCTestCase {
         var documents = HushhSessionPrivacyDocumentState()
         documents.commit("document-a")
         XCTAssertTrue(documents.isCommitted("document-a"))
+        documents.retire("document-a")
+        XCTAssertFalse(documents.isCommitted("document-a"))
+        XCTAssertFalse(documents.accepts("document-a"), "The outgoing document is revoked before the successor identity resolves")
+        documents.observe("document-a")
+        documents.commit("document-a")
+        XCTAssertFalse(documents.accepts("document-a"), "Late bridge traffic cannot revive the outgoing document")
         documents.observe("document-b")
         XCTAssertFalse(documents.isCommitted("document-b"))
-        documents.commit("document-b")
-        XCTAssertTrue(documents.isCommitted("document-b"))
+        documents.retire("document-b")
+        documents.observe("document-b")
+        XCTAssertFalse(documents.accepts("document-b"), "An intermediate owner is revoked when another commit overtakes its identity read")
+        documents.observe("replacement-b")
+        XCTAssertFalse(documents.isCommitted("replacement-b"))
+        documents.commit("replacement-b")
+        XCTAssertTrue(documents.isCommitted("replacement-b"))
         XCTAssertFalse(documents.accepts("document-a"))
+        documents.retire("document-a")
+        XCTAssertTrue(documents.isCommitted("replacement-b"), "Late retirement cannot revoke the successor")
         documents.commit("document-c")
         XCTAssertTrue(documents.isCommitted("document-c"))
-        XCTAssertFalse(documents.isCommitted("document-b"))
+        XCTAssertFalse(documents.isCommitted("replacement-b"))
         documents.restart()
         XCTAssertFalse(documents.isCommitted("document-c"))
         XCTAssertFalse(documents.accepts("document-c"))

@@ -1,6 +1,6 @@
 "use client";
 
-import { ownerRequiresByocIsolation } from '@/lib/one/byoc-isolation';
+import { ownerUsesPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { Capacitor } from "@capacitor/core";
@@ -19,6 +19,7 @@ import {
 } from "@/lib/google/google-oauth-popup";
 import {
   clearGmailOAuthPopupAttempt,
+  consumeStoredGmailOAuthPopupSettlement,
   createGmailOAuthPopupAttempt,
   isGmailOAuthPopupSettlement,
   navigateGmailOAuthPopup,
@@ -228,7 +229,7 @@ export function connectGmailInPlace(
   if (Capacitor.isNativePlatform()) {
     return started("native", () =>
       fenced(input, () => undefined, async (current) => {
-        const privateAgent = await ownerRequiresByocIsolation();
+        const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
         if (!current()) return 'stale';
         if (privateAgent) {
           const connection = await connectPrivate('gmail', current, input);
@@ -289,7 +290,7 @@ export function connectGmailInPlace(
   );
   const popup = openGmailOAuthPopup(attempt);
   if (!popup) return started('checking', () => fenced(input, () => undefined, async (current) => {
-    const privateAgent = await ownerRequiresByocIsolation();
+    const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
     if (!current()) return 'stale';
     if (privateAgent) { const result = await connectPrivate('gmail', current, input); return typeof result === 'string' ? result : 'not_connected'; }
     return 'window_blocked';
@@ -297,7 +298,7 @@ export function connectGmailInPlace(
   return started("window", () =>
     fenced(input, () => popup.close(), async (current) => {
       try {
-        const privateAgent = await ownerRequiresByocIsolation();
+        const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
         if (!current()) return 'stale';
         if (privateAgent) { popup.close(); const result = await connectPrivate('gmail', current, input); return typeof result === 'string' ? result : 'not_connected'; }
         const idToken = await owner.getIdToken();
@@ -324,6 +325,8 @@ export function connectGmailInPlace(
           ),
           matches: settlement.matches,
           storageValue: readGmailOAuthPopupSettlementFallback,
+          readStoredSettlement: () =>
+            consumeStoredGmailOAuthPopupSettlement(attempt.attemptId),
         });
         if (!current()) return "stale";
         if (input.cancelSignal?.aborted) return "not_connected";
@@ -339,6 +342,13 @@ export function connectGmailInPlace(
       }
     }),
   );
+}
+
+/** Only the two names the native plugins understand, each once, in a stable order. */
+function nativeMailScopes(scopes: unknown): { mailScopes?: Array<"read" | "send"> } {
+  if (!Array.isArray(scopes)) return {};
+  const wanted = (["read", "send"] as const).filter((name) => scopes.includes(name));
+  return wanted.length > 0 ? { mailScopes: wanted } : {};
 }
 
 /** Calendar setup keeps scheduling, meeting files and optional Mail in one consent. */
@@ -410,7 +420,7 @@ export function connectCalendarInPlace(
   if (Capacitor.isNativePlatform()) {
     return started("native", () =>
       fenced(input, () => undefined, async (current) => {
-        const privateAgent = await ownerRequiresByocIsolation();
+        const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
         if (!current()) return 'stale';
         if (privateAgent && isAdditional) return 'not_connected';
         if (privateAgent) {
@@ -442,6 +452,7 @@ export function connectCalendarInPlace(
           ...(start.include_guest_photos ? { includeGuestPhotos: true } : {}),
           ...(start.include_meeting_files ? { includeMeetingFiles: true } : {}),
           ...(start.include_mail_access ? { includeMailAccess: true } : {}),
+          ...(start.include_mail_access ? nativeMailScopes(start.mail_scopes) : {}),
           ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
           ...(forceAccountPicker ? { forceSelectAccount: true } : {}),
         });
@@ -467,7 +478,7 @@ export function connectCalendarInPlace(
   });
   const popup = openGoogleOAuthPopup(attempt);
   if (!popup) return started('checking', () => fenced(input, () => undefined, async (current) => {
-    const privateAgent = await ownerRequiresByocIsolation();
+    const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
     if (!current()) return 'stale';
     if (privateAgent && isAdditional) return 'not_connected';
     if (privateAgent) { const result = await connectPrivate('calendar', current, input); return typeof result === 'string' ? result : 'not_connected'; }
@@ -476,7 +487,7 @@ export function connectCalendarInPlace(
   return started("window", () =>
     fenced(input, () => popup.close(), async (current) => {
       try {
-        const privateAgent = await ownerRequiresByocIsolation();
+        const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
         if (!current()) return 'stale';
         if (privateAgent && isAdditional) return 'not_connected';
         if (privateAgent) { popup.close(); const result = await connectPrivate('calendar', current, input); return typeof result === 'string' ? result : 'not_connected'; }
@@ -514,6 +525,8 @@ export function connectCalendarInPlace(
             value.service === "calendar" &&
             value.attemptId === attempt.attemptId,
           storageValue: readGoogleOAuthPopupSettlement,
+          readStoredSettlement: () =>
+            consumeStoredGoogleOAuthPopupSettlement(attempt.attemptId),
         });
         if (!current()) return "stale";
         if (input.cancelSignal?.aborted) return "not_connected";

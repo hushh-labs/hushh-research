@@ -19,6 +19,14 @@ export function privateToolProgressArgs(
     : args;
 }
 
+const BLOCKED_BROWSER_TASK_MESSAGES: Record<string, string> = {
+  BROWSER_TASK_ACTIVE: "A browser session is already active.",
+  BROWSER_DESTINATION_REFUSED: "That website isn’t allowed in this browser mode.",
+  BROWSER_MODEL_RATE_LIMITED: "Browser AI is busy right now. Try again shortly.",
+  BROWSER_DRAINING: "Agent One is restarting. Try again in a moment.",
+  BROWSER_TASK_REQUEST_INVALID: "Browser request could not be prepared.",
+};
+
 export function browserTaskProgress(content: unknown, ownerId: string) {
   let result: unknown = content;
   if (typeof result === "string") {
@@ -43,13 +51,16 @@ export function browserTaskProgress(content: unknown, ownerId: string) {
     binding?.owner_id === ownerId &&
     typeof binding.task_id === "string" &&
     /^browser_[a-f0-9]{32}$/.test(binding.task_id);
+  const code = typeof record?.code === "string" ? record.code : "";
+  const blockedMessage =
+    BLOCKED_BROWSER_TASK_MESSAGES[code] ??
+    "Browser isn’t available on this Agent One yet.";
   return {
     accepted,
+    taskId: accepted ? (binding.task_id as string) : undefined,
     event: {
       execution: accepted ? "server" : "blocked",
-      message: accepted
-        ? "Browser task prepared."
-        : "Browser isn’t available on this Agent One yet.",
+      message: accepted ? "Browser task prepared." : blockedMessage,
       raw: { protocol: "ag-ui", toolName: "start_browser_task" },
     },
   };

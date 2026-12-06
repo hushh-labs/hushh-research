@@ -93,6 +93,7 @@ import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import {
   Dialog,
@@ -130,9 +131,9 @@ import type {
   OneLocationShareDurationMode,
   PlainLocationPoint,
 } from "@/lib/one-location/types";
-import { NativeLocationRoute, NativeLocationLayer, nativeLocationDurationRows, useNativeLocationEnabled, useNativeLocationPaneActive } from "./native-location-workspace";
+import { NativeLocationRoute, NativeLocationLayer, NativeLocationReactOnly, nativeLocationDurationRows, useNativeLocationEnabled, useNativeLocationPaneActive } from "./native-location-workspace";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
-import { locationHeaderStatusText, LocationHeaderActions, LocationPrimaryShareCard, LocationRequestDurationHeader } from "./location-hub-summary";
+import { LocationHeaderActions, LocationPrimaryShareCard, LocationRequestDurationHeader } from "./location-hub-summary";
 import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
 import type { AutoApproveScope } from "@/lib/one-location/location-control-state";
 import {
@@ -205,7 +206,6 @@ import {
   type LiveShareStatus,
 } from "@/components/one-location/redesign/live-share-status-card";
 import { SosPanel, type SosDispatchStatus } from "@/components/one-location/redesign/sos-panel";
-import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { SmsContactsFlow } from "@/components/one-location/redesign/sms-contacts-flow";
 import { CheckInFlow } from "@/components/one-location/redesign/check-in-flow";
 import { SavedLocationsSection } from "@/components/one-location/saved-locations-section";
@@ -419,6 +419,7 @@ export type LocationHubViewModel = {
    * waiting stay the person's own decision.
    */
   autoApproveRequestsEnabled: boolean;
+  autoApproveUntil?: string | null;
   autoApproveScope: AutoApproveScope | null;
   /**
    * General map visibility -- Ghost Mode, inverted. `false` is Ghost.
@@ -1092,7 +1093,6 @@ function shareAudienceSelectionCopy(circleCount: number, contactCount: number) {
 }
 
 export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewModel; nativeFrame?: RefObject<HTMLDivElement | null> }) {
-  const pushPrompt = useFeedPushPrompt("location");
   const localFrame = useRef<HTMLDivElement | null>(null);
   const router = useRouter();
   const pathname = usePathname();
@@ -1166,12 +1166,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
   };
   const recoveryGuide = resolveLocationRecoveryGuide({ userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent, isNativeApp: isNative(), nativePlatform: getPlatform() });
   const nativeRoot: NativeWorkspaceSurfaceSection[] = [{ key: "location-status", rows: [
-    ...(pushPrompt ? [{ key: "notifications", label: pushPrompt.message,
-      inlineActions: [{ key: "notification-recovery", label: pushPrompt.permission === "denied" ? "Open settings" : pushPrompt.permission === "granted" ? "Retry" : "Turn on",
-        tone: "ghost" as const, enabled: !pushPrompt.isRetryingPushRegistration, pending: pushPrompt.isRetryingPushRegistration, run: pushPrompt.enable, web: true }] }] : []),
     ...(vm.loadError ? [{ key: "load-error", label: "Location unavailable", detail: vm.loadError, run: vm.onRetryLoad }] : []),
-    { key: "location-enabled", label: "My location", detail: locationHeaderStatusText(vm), toggle: { value: vm.locationEnabled,
-      change: value => value ? vm.onShowMyLocation() : vm.onHideMyLocation() } },
     ...(vm.locationBlocked ? [
       { key: "permission-guide", label: recoveryGuide.title, detail: recoveryGuide.steps.join(" ") },
       { key: "permission-retry", label: "Check again", enabled: !vm.locationAcquiring, pending: vm.locationAcquiring, run: vm.onShowMyLocation },
@@ -1185,7 +1180,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
   const renderLocationSurface = (children: ReactNode) => (
     <NativeLocationRoute model={{ close: () => closeFlow(), owner: vm.userId, tab, flow, select: next => setTab(next), root: nativeRoot }} frame={nativeFrame ?? localFrame}>
       <div ref={nativeFrame ? undefined : localFrame}>
-        <LocationFeatureRoot vm={vm} pushPrompt={pushPrompt} liveShareDurationTriggerRef={liveShareDurationTriggerRef}>{children}</LocationFeatureRoot>
+        <LocationFeatureRoot vm={vm} liveShareDurationTriggerRef={liveShareDurationTriggerRef}>{children}</LocationFeatureRoot>
       </div>
     </NativeLocationRoute>
   );
@@ -1880,12 +1875,18 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
         onOpenSettings={vm.onOpenLocationSettings}
       />
 
-      <TopShellTabs
-        tabSet={{
-          ...LOCATION_TAB_DEFINITION,
-          activeValue: tab,
-        }}
-      />
+      <NativeLocationReactOnly>
+        <TopBarRouteExtension width="agent">
+          <div data-top-chrome-collapse-consumer="">
+            <TopShellTabs
+              tabSet={{
+                ...LOCATION_TAB_DEFINITION,
+                activeValue: tab,
+              }}
+            />
+          </div>
+        </TopBarRouteExtension>
+      </NativeLocationReactOnly>
 
       <div className="-mx-[var(--page-inline-gutter-standard)]">
         <SwipeViews
@@ -1953,12 +1954,10 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
 
 function LocationFeatureRoot({
   vm,
-  pushPrompt,
   liveShareDurationTriggerRef,
   children,
 }: {
   vm: LocationHubViewModel;
-  pushPrompt: ReturnType<typeof useFeedPushPrompt>;
   liveShareDurationTriggerRef: { current: HTMLElement | null };
   children: ReactNode;
 }) {
@@ -1966,7 +1965,6 @@ function LocationFeatureRoot({
     <>
       <LocationTypographyProvider>
       <SettingsPresentationProvider density="compact">
-        <FeedPushPromptView model={pushPrompt} />
         {children}
         <LiveShareDurationDialog
           vm={vm}
@@ -3264,7 +3262,7 @@ function LocationSettingsFlow({
       : activeCircles.length
         ? autoApproveScope
         : null;
-  const activeScopeLabel = !vm.autoApproveRequestsEnabled
+  const activeScopeName = !vm.autoApproveRequestsEnabled
     ? "Choose a Circle or all contacts."
     : activeScope?.kind === "all_contacts"
       ? "All contacts"
@@ -3273,7 +3271,11 @@ function LocationSettingsFlow({
         : activeCircles.length > 1
           ? `${activeCircles.length} Circles`
           : "Choose another scope.";
-  const primaryScopeAction = vm.autoApproveRequestsEnabled ? "Save" : "Turn on";
+  const timed = vm.autoApproveRequestsEnabled && Boolean(vm.autoApproveUntil);
+  const activeScopeLabel = timed && vm.autoApproveUntil
+    ? `${activeScopeName} until ${new Date(vm.autoApproveUntil).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`
+    : activeScopeName;
+  const primaryScopeAction = timed ? "Save without a time limit" : vm.autoApproveRequestsEnabled ? "Save" : "Turn on";
   const allContactsScope = useMemo<AutoApproveScope>(
     () => ({ kind: "all_contacts" }),
     [],
@@ -3333,7 +3335,7 @@ function LocationSettingsFlow({
     { key: "scope-description", rows: [{ key: "scope-description", label: "Approve automatically for", detail: "New requests from current and future contacts or Circle members will be approved automatically. Requests already waiting still need your answer." }] },
     { key: "scope-contacts", rows: [{ key: "all-contacts", label: "All contacts", selected: draftScope?.kind === "all_contacts", run: () => setDraftScope(draftScope?.kind === "all_contacts" ? null : allContactsScope) }] },
     ...(ownedCircles.length ? [{ key: "scope-circles", title: "Circles", rows: [{ key: "all-circles", label: allDraftCirclesSelected ? "Clear all" : "Select all", run: toggleAllDraftCircles }, ...ownedCircles.map(circle => ({ key: circle.id, label: circle.name, detail: scopeMemberCountLabel(circle.memberCount), selected: draftCircleIds.includes(circle.id), run: () => setDraftScope(current => toggleAutoApproveCircle(current, circle.id)) }))] }] : []),
-    { key: "scope-actions", rows: [{ key: "scope-save", label: "Turn on auto-approval", prominent: true, enabled: Boolean(draftScope), run: commitAutoApproveScope }, { key: "scope-cancel", label: "Cancel", run: () => setScopeSheetOpen(false) }] },
+    { key: "scope-actions", rows: [{ key: "scope-save", label: timed ? primaryScopeAction : "Turn on auto-approval", prominent: true, enabled: Boolean(draftScope), run: commitAutoApproveScope }, { key: "scope-cancel", label: "Cancel", run: () => setScopeSheetOpen(false) }] },
   ];
   const nativeSections: NativeWorkspaceSurfaceSection[] = [
     { key: "automatic-approval", title: "Automatic approval", rows: [

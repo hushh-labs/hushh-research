@@ -526,4 +526,100 @@ describe("/api/kai/[...path] proxy", () => {
     expect(headers.get("Authorization")).toBeNull();
   });
 
+  it("forwards auth headers with no-store and sanitized errors for gmail/receipts/resolve", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ status: "resolved", item: null }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const okRes = await kaiRoute.POST(
+      createRequest("http://localhost:3000/api/kai/gmail/receipts/resolve", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer firebase-id-token",
+          "X-Hushh-Consent": "Bearer vault-owner-token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          user_id: "owner-uid",
+          source_id: "gmail_live_opaque.sig",
+          owner_category_vocabulary: ["Travel"],
+          owner_merchant_overrides: [],
+        }),
+      }),
+      { params: Promise.resolve({ path: ["gmail", "receipts", "resolve"] }) },
+    );
+
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("Cache-Control")).toBe("private, no-store, max-age=0");
+    expect(okRes.headers.get("Pragma")).toBe("no-cache");
+    const [url, options] = fetchSpy.mock.calls[0] ?? [];
+    expect(url).toBe("http://backend.test/api/kai/gmail/receipts/resolve");
+    expect(options?.cache).toBe("no-store");
+    const headers = options?.headers as Headers;
+    expect(headers.get("Authorization")).toBe("Bearer firebase-id-token");
+    expect(headers.get("X-Hushh-Consent")).toBe("Bearer vault-owner-token");
+
+    // Negative control: raw upstream error details never leak to client or logs.
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ detail: "SECRET_EMAIL_BODY owner@example.test amount=4200" }),
+        { status: 502, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const errRes = await kaiRoute.POST(
+      createRequest("http://localhost:3000/api/kai/gmail/receipts/resolve", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer firebase-id-token",
+          "X-Hushh-Consent": "Bearer vault-owner-token",
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }),
+      { params: Promise.resolve({ path: ["gmail", "receipts", "resolve"] }) },
+    );
+    expect(errRes.status).toBe(502);
+    expect(errRes.headers.get("Cache-Control")).toContain("no-store");
+    expect(await errRes.json()).toEqual({
+      detail: {
+        code: "GMAIL_RECEIPT_RESOLVE_UNAVAILABLE",
+        message: "Receipt details couldn't be checked right now. Please try again.",
+        retryable: true,
+      },
+    });
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain("SECRET_EMAIL_BODY");
+
+    // Recognized GMAIL_RECEIPT_RESOLVE_BUSY is preserved as retryable with safe copy.
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ detail: { code: "GMAIL_RECEIPT_RESOLVE_BUSY", message: "internal detail" } }),
+        { status: 503, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const busyRes = await kaiRoute.POST(
+      createRequest("http://localhost:3000/api/kai/gmail/receipts/resolve", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer firebase-id-token",
+          "X-Hushh-Consent": "Bearer vault-owner-token",
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }),
+      { params: Promise.resolve({ path: ["gmail", "receipts", "resolve"] }) },
+    );
+    expect(busyRes.status).toBe(503);
+    expect(await busyRes.json()).toEqual({
+      detail: {
+        code: "GMAIL_RECEIPT_RESOLVE_BUSY",
+        message: "Deep receipt resolution is busy. Please try again shortly.",
+        retryable: true,
+      },
+    });
+  });
+
 });

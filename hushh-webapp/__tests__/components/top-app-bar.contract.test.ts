@@ -108,19 +108,18 @@ describe("Top app bar responsive contract", () => {
     expect(source).not.toContain(
       '"pointer-events-none relative flex h-full w-full flex-col justify-end"',
     );
-    expect(providers).toContain("<AppTopShell model={topShellModel} />");
     expect(providers).toContain(
       "Keep persistent top chrome outside the route Suspense",
     );
-    expect(
-      providers.match(/<AppTopShell model=\{topShellModel\} \/>/g),
-    ).toHaveLength(1);
-    const topShellMount = providers.indexOf(
-      "<AppTopShell model={topShellModel} />",
-    );
-    expect(topShellMount).toBeLessThan(
-      providers.indexOf("<Suspense", topShellMount),
-    );
+    const mounts = [...providers.matchAll(/<AppTopShell\b[^>]*\/>/g)];
+    expect(mounts).toHaveLength(1);
+    const [mount] = mounts;
+    expect(mount[0]).toContain("model={topShellModel}");
+    expect(mount[0]).toContain("key={interfaceRevision}");
+    const shellRoot = providers.indexOf('data-app-shell-root="true"');
+    expect(shellRoot).toBeGreaterThan(-1);
+    expect(mount.index).toBeGreaterThan(shellRoot);
+    expect(mount.index).toBeLessThan(providers.indexOf("<Suspense", shellRoot));
     expect(providers).not.toContain("KaiCommandBarGlobal");
     expect(providers).toContain("const topShellScrollResetKey =");
     expect(providers).toContain("topShellModel.tabs.activeValue");
@@ -486,9 +485,8 @@ describe("Top app bar responsive contract", () => {
     // the muted eyebrow tone on the stroke; only the pill variant keeps the
     // translucent track. The blue ripple stays shared across both, glass by
     // default; a solid-fill control (Send) opts into the fill tint.
-    expect(shellActionSurface).toContain(
-      "text-muted-foreground hover:text-foreground",
-    );
+    expect(shellActionSurface).toContain("text-muted-foreground");
+    expect(shellActionSurface).toContain("hover:text-foreground");
     expect(shellActionSurface).toContain("bg-black/[0.05]");
     expect(shellActionSurface).toMatch(
       /<MaterialRipple\s+variant="blue"\s+effect=\{rippleEffect\}/,
@@ -601,5 +599,22 @@ describe("Top app bar responsive contract", () => {
     // must register, or they would follow the settled root value only.
     const connect = read("app/connect/page-client.tsx");
     expect(connect.split("data-top-chrome-collapse-consumer").length - 1).toBe(2);
+  });
+
+  it("elevates the active TopShellTabs pill distinctly in dark mode and pins hub tab strips", () => {
+    const source = read("components/app-ui/top-shell-tabs.tsx");
+    expect(source).toContain("dark:bg-white/[0.13]");
+    expect(read("app/globals.css")).toContain("--app-segmented-active-surface: rgba(255, 255, 255, 0.13)");
+    for (const file of [
+      "components/kai/kai-market-hub-page.tsx",
+      "components/wallet/wallet-workspace.tsx",
+      "components/one-location/redesign/location-redesign-hub.tsx",
+      "components/calendar/calendar-connected-workspace.tsx",
+      "components/gmail/gmail-workspace-navigation.tsx",
+      "components/ria/ria-page-shell.tsx",
+      "components/files/files-workspace.tsx",
+    ]) {
+      expect(read(file)).toContain("<TopBarRouteExtension");
+    }
   });
 });

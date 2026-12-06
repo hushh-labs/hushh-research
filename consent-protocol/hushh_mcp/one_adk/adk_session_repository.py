@@ -94,6 +94,10 @@ class AdkSessionRepository(Protocol):
 
     async def list(self, *, app: str, user: str, chat_marker: str) -> SessionRecordResult: ...
 
+    async def scan_page(
+        self, *, app: str, user: str, chat_marker: str, after_session_id: str, limit: int
+    ) -> SessionRecordResult: ...
+
     async def delete(
         self, *, app: str, user: str, session: str, chat_marker: str
     ) -> SessionRecordResult: ...
@@ -172,6 +176,24 @@ class PostgresAdkSessionRepository:
                  AND payload_ciphertext LIKE :chat_marker
                ORDER BY updated_at DESC LIMIT 100""",
             {"app": app, "user": user, "chat_marker": chat_marker},
+        )
+
+    async def scan_page(
+        self, *, app: str, user: str, chat_marker: str, after_session_id: str, limit: int
+    ) -> SessionRecordResult:
+        return await self._execute(
+            """SELECT session_id, payload_ciphertext, payload_iv, payload_tag,
+                      payload_algorithm, revision
+               FROM one_adk_sessions WHERE app_name = :app AND user_id = :user
+                 AND payload_ciphertext LIKE :chat_marker AND session_id > :after
+               ORDER BY session_id ASC LIMIT :limit""",
+            {
+                "app": app,
+                "user": user,
+                "chat_marker": chat_marker,
+                "after": after_session_id,
+                "limit": limit,
+            },
         )
 
     async def list_sealed_for_migration(

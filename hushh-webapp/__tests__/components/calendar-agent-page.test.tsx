@@ -8,6 +8,7 @@ import * as calendarPresentation from "@/components/calendar/native-calendar-wor
 import { CalendarAgentPage } from "@/components/calendar/calendar-agent-page";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import nativeRoutes from "@/native-route-inventory.json";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 
 describe("CalendarAgentPage", () => {
   beforeEach(() => {
@@ -82,6 +83,29 @@ describe("CalendarAgentPage", () => {
     expect(screen.queryByRole("button", { name: "Enable scheduling" })).toBeNull();
   });
 
+  it("connects through the private agent when the hub says this owner's Google lives there", async () => {
+    mocks.vaultOwnerToken = "synthetic-owner-capability";
+    mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "hussh_pods" });
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected", scope_csv: "", private_agent_required: true });
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: "connected" });
+    render(<CalendarAgentPage />);
+    fireEvent.click(await waitForConnectButton());
+    await waitFor(() => expect(mocks.privateConnect).toHaveBeenCalledWith("calendar", expect.objectContaining({ vaultOwnerCapability: "synthetic-owner-capability" })));
+    // The shared Google exchange is never started for an owner whose custody is private.
+    expect(mocks.startConnect).not.toHaveBeenCalled();
+  });
+
+  it("recovers into the private agent flow when the hub refuses a shared Calendar connection", async () => {
+    mocks.vaultOwnerToken = "synthetic-owner-capability";
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected", scope_csv: "" });
+    mocks.startConnect.mockRejectedValue(new GoogleCalendarError("Use your private agent to connect Google.", "google_private_agent_required", 409));
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: "connected" });
+    render(<CalendarAgentPage />);
+    fireEvent.click(await waitForConnectButton());
+    await waitFor(() => expect(mocks.privateConnect).toHaveBeenCalledWith("calendar", expect.anything()));
+    expect(screen.queryByText("Use your private agent to connect Google.")).toBeNull();
+  });
+
   it("opens the connected workspace with the existing chat and disconnect handlers", async () => {
     mocks.status.mockResolvedValue({
       configured: true,
@@ -109,7 +133,7 @@ describe("CalendarAgentPage", () => {
     expect(mocks.navigateToAgentChat).toHaveBeenCalledWith();
   });
 
-  it("lets a connected private owner review and cancel replacing legacy Google access", async () => {
+  it("proceeds silently into private Google sign-in without a blocking Replace Google access modal", async () => {
     mocks.vaultOwnerToken = "synthetic-owner-capability";
     mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "byoc" });
     mocks.status.mockResolvedValue({ configured: true, connected: true, status: "connected", access_level: "read" });
@@ -122,13 +146,10 @@ describe("CalendarAgentPage", () => {
     render(<CalendarAgentPage />);
     const upgrade = await screen.findByRole("button", { name: "Review Calendar scheduling" });
     fireEvent.click(upgrade);
-    await screen.findByRole("dialog", { name: "Replace Google access?" });
-    expect(reviewed).not.toHaveBeenCalled();
-    expect(mocks.startConnect).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    await waitFor(() => expect(reviewed).toHaveBeenCalledExactlyOnceWith(false));
-    await waitFor(() => expect(upgrade).not.toBeDisabled());
+    await waitFor(() => expect(reviewed).toHaveBeenCalledExactlyOnceWith(true));
     expect(screen.queryByRole("dialog", { name: "Replace Google access?" })).toBeNull();
+    expect(mocks.startConnect).not.toHaveBeenCalled();
+    await waitFor(() => expect(upgrade).not.toBeDisabled());
     expect(mocks.privateConnect).toHaveBeenCalledOnce();
   });
 

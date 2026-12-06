@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>HushhSharedDevSimulator</key>
+	<string>$(HUSHH_SHARED_DEV_SIMULATOR)</string>
 	<key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>
@@ -67,9 +69,11 @@
 	<key>NSContactsUsageDescription</key>
 	<string>Hussh One uses contacts only when you choose to find people already on Hussh.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Hussh One uses your photo library when you choose a profile picture or a card photo to scan on your device.</string>
+	<string>hussh One uses your photo library when you attach photos in chat, choose a profile picture, or scan a card on your device.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>hussh One saves captured photos to your library only when you choose to keep a photo taken for chat, your profile, or card scanning.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Hussh One uses the camera when you take a profile picture or scan a card on your device.</string>
+	<string>hussh One uses the camera when you take a photo to attach in chat, capture a profile picture, or scan a card on your device.</string>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Allow SMS safety alerts to ring on your Lock Screen until you dismiss the alarm.</string>
 	<key>UIBackgroundModes</key>
@@ -119,6 +123,8 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<true/>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NotificationKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)com.hussh.app.chatnotifications</string>

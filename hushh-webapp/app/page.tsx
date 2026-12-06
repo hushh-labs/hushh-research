@@ -1,11 +1,12 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { SessionVerificationRecovery } from "@/components/auth/session-verification-recovery";
+import { hasPriorWebAuthSessionHint } from "@/lib/auth/session-owner";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
 import { IntroStep } from "@/components/onboarding/IntroStep";
@@ -17,6 +18,9 @@ import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { SandboxCutoverStatusPill } from "@/components/connections/hussh-pods-cloud-card";
 import { useVault } from "@/lib/vault/vault-context";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 function HomeContent() {
   const router = useRouter();
@@ -45,10 +49,22 @@ function HomeContent() {
   const [routingError, setRoutingError] = useState(false);
   const [routingAttempt, setRoutingAttempt] = useState(0);
   const [authenticatedRootReady, setAuthenticatedRootReady] = useState(false);
+  const [hasSessionHint, setHasSessionHint] = useState(false);
   const activeResolutionRef = useRef<string | null>(null);
   const hasExplicitRedirect = Boolean(
     redirectPath && redirectPath !== ROUTES.HOME,
   );
+
+  useIsomorphicLayoutEffect(() => {
+    setHasSessionHint(hasPriorWebAuthSessionHint());
+  }, []);
+
+  // Only hold the full-screen wake splash during auth initialization when this
+  // browser is restoring a prior session (or arriving via an invitation /
+  // explicit deep link). Fresh signed-out visitors land straight on IntroStep
+  // with zero agent-wake delay.
+  const shouldHoldSessionBoot =
+    isOneInvitation || hasExplicitRedirect || hasSessionHint;
   // The admission read remains authoritative and continues in the background,
   // but an already-unlocked owner does not need to stare at a full-screen
   // loader while that read settles. VaultLockGuard and PhoneMandateGuard still
@@ -142,11 +158,18 @@ function HomeContent() {
   ]);
 
   if (loading) {
+    if (shouldHoldSessionBoot) {
+      return (
+        <HushhLoader
+          stage="session"
+          label="Preparing welcome…"
+        />
+      );
+    }
     return (
-      <HushhLoader
-        stage="session"
-        label="Preparing welcome…"
-      />
+      <div data-guest-entry-fallback="" className="contents">
+        <IntroStep onLogin={() => router.push(loginUrl)} />
+      </div>
     );
   }
 
@@ -214,7 +237,13 @@ function HomeContent() {
 export default function Home() {
   return (
     <>
-      <Suspense fallback={<HushhLoader stage="session" label="Preparing welcome…" />}>
+      <Suspense
+        fallback={
+          <div data-guest-entry-fallback="" className="contents">
+            <IntroStep />
+          </div>
+        }
+      >
         <HomeContent />
       </Suspense>
     </>

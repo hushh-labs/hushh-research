@@ -33,25 +33,64 @@ export function typedLocationEnableAuthority(text: string): LocationEnableAction
 
 export function locationReviewDecision(text: string) {
   const reply = normalize(text).replace(/[.!]+$/, "");
-  if (["yes", "yes please", "confirm", "approve", "share", "share it", "yes share", "yes, share it", "send it", "go ahead"].includes(reply)) return "confirm";
-  if (["no", "cancel", "no thanks", "never mind"].includes(reply)) return "cancel";
+  if ([
+    "yes", "yes please", "confirm", "approve", "share", "share it", "yes share",
+    "yes, share it", "send it", "go ahead", "sounds good", "yup", "yep", "yeah",
+    "sure", "ok", "okay", "do it", "go for it", "let's do it",
+  ].includes(reply)) return "confirm";
+  if (["no", "cancel", "no thanks", "never mind", "nevermind", "forget it", "nah", "nope", "not now", "stop"].includes(reply)) return "cancel";
   return null;
 }
 
+const ORDINAL_CHOICE_WORDS: Readonly<Record<string, number>> = {
+  first: 1, "1st": 1,
+  second: 2, "2nd": 2,
+  third: 3, "3rd": 3,
+  fourth: 4, "4th": 4,
+  fifth: 5, "5th": 5,
+};
+
 export function locationChoiceFromReply(text: string, choices: readonly MainLocationTarget[], visible?: { start: number; end: number }) {
-  const reply = normalize(text);
+  const reply = normalize(text).replace(/[.!]+$/, "");
   const number = /^(?:option )?([1-9]\d*)$/.exec(reply);
   if (number) {
     const index = Number(number[1]) - 1;
     return !visible || (index >= visible.start && index < visible.end) ? choices[index] : undefined;
+  }
+  const ordinalMatch = /^(?:the )?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)(?: one| option)?$/.exec(reply);
+  if (ordinalMatch) {
+    const ordinal = ORDINAL_CHOICE_WORDS[ordinalMatch[1]!];
+    if (ordinal) {
+      const index = ordinal - 1;
+      return !visible || (index >= visible.start && index < visible.end) ? choices[index] : undefined;
+    }
   }
   const matches = choices.filter(({ label, detail }) => [label, detail && `${label} ${detail}`, detail && `${label}, ${detail}`]
     .some((value) => value && normalize(value) === reply));
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const DURATION_NUMBER_WORDS: Readonly<Record<string, number>> = {
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5,
+  six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  fifteen: 15, thirty: 30, "forty five": 45, "forty-five": 45,
+};
+
 export function locationDurationReply(text: string) {
-  const match = /^(?:for )?(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)[.!]?$/.exec(normalize(text));
+  const cleaned = normalize(text).replace(/[.!]+$/, "").replace(/^for /, "");
+  if (["half an hour", "a half hour", "half hour"].includes(cleaned)) return 0.5;
+  if (["an hour and a half", "one and a half hours", "1.5 hours", "1.5 hrs"].includes(cleaned)) return 1.5;
+  if (["a couple hours", "a couple of hours", "couple hours", "couple of hours"].includes(cleaned)) return 2;
+  if (["a day", "one day", "1 day"].includes(cleaned)) return 24;
+  const wordMatch = /^(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|thirty|forty[- ]five)\s+(minutes?|mins?|m|hours?|hrs?|h)$/.exec(cleaned);
+  if (wordMatch) {
+    const amount = DURATION_NUMBER_WORDS[wordMatch[1]!];
+    if (amount) {
+      const hours = amount / (wordMatch[2]!.startsWith("m") ? 60 : 1);
+      return hours >= 0.25 && hours <= 24 && Number.isInteger(hours * 60) ? hours : undefined;
+    }
+  }
+  const match = /^(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)$/.exec(cleaned);
   if (!match) return undefined;
   const hours = Number(match[1]) / (match[2]!.startsWith("m") ? 60 : 1);
   return hours >= 0.25 && hours <= 24 && Number.isInteger(hours * 60) ? hours : undefined;
@@ -70,7 +109,8 @@ const circleName = (value: string) => value.replace(/\s+circle$/u, "");
 // missing term, alternate mode or edited recipient keeps the review step.
 export function directLocationShareTerms(text: string, proposal: MainLocationProposal): Omit<DirectLocationShare, "current"> | null {
   if (!proposal.conversation || proposal.action !== "share_live" || proposal.durationMode === "until_stopped" ||
-      proposal.direction || proposal.attemptId || /[\p{Cc}\p{Cf}]/u.test(text)) return null;
+      proposal.direction || proposal.attemptId || proposal.shareMode || proposal.precision ||
+      proposal.startsAt || proposal.endsAt || proposal.taskLabel || /[\p{Cc}\p{Cf}]/u.test(text)) return null;
   const command = /^(?:please )?share my (?:live )?location (?:privately )?with (.+?) for ((?:\d+(?:\.\d+)?|one|an?)\s*(?:minutes?|mins?|hours?|hrs?))(?: please)?[.!]?$/u.exec(canonicalName(text));
   if (!command) return null;
   const hours = locationDurationReply(command[2]!.replace(/^(?:one|an?)\s+/u, "1 "));
@@ -177,7 +217,7 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
   if (names.length !== plans.length) return "";
   const formatAudience = new Intl.ListFormat("en");
   let audience = formatAudience.format(names);
-  if (plans.length > PAGE_SIZE) {
+  if (targets.some(target => target.circleId && !target.personUserId) || plans.length > PAGE_SIZE) {
     const scopes: string[] = [];
     const counted = new Set<string>();
     for (const target of targets) {
@@ -186,7 +226,12 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
       if (!group.length || group.some(plan => !plan.personUserId) || new Set(group.map(plan => plan.personUserId)).size !== group.length) continue;
       counted.add(target.circleId);
       const circle = /\bcircle$/i.test(target.label) ? target.label : `the ${target.label} circle`;
-      scopes.push(`${group.length} member${group.length === 1 ? "" : "s"} of ${circle}`);
+      if (plans.length > PAGE_SIZE) {
+        scopes.push(`${group.length} member${group.length === 1 ? "" : "s"} of ${circle}`);
+      } else {
+        const memberNames = names.filter((_, index) => plans[index]?.circleId === target.circleId);
+        scopes.push(`${formatAudience.format(memberNames)} (${circle})`);
+      }
     }
     const others = names.filter((_, i) => !counted.has(plans[i]?.circleId ?? ""));
     scopes.push(...(completed && others.length > PAGE_SIZE ? [`${others.length} recipients`] : others));
@@ -204,9 +249,37 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
   }
   if (first.action === "ask") return completed ? `Sent your location request to ${audience}${term}.`
     : `Ask ${audience} to share their location${term}${includeDecision ? "? Reply yes to send or no to cancel." : "."}`;
-  const pin = first.action === "share_pin";
-  return completed ? pin ? `Sent your current location to ${audience}.` : `Shared your live location with ${audience}${term}.`
-    : `Share your ${pin ? "current" : "live"} location with ${audience}${term}${includeDecision ? "? Reply yes to share or no to cancel." : "."}`;
+  const pin = first.action === "share_pin" || first.shareMode === "static_pin";
+  const precisionNote =
+    first.precision === "city"
+      ? " (city-level only)"
+      : first.precision === "approximate"
+        ? " (approximate only)"
+        : "";
+  const etaNote = first.includeEta
+    ? first.destination
+      ? ` with live ETA to ${first.destination}`
+      : " with live ETA"
+    : "";
+  const taskNote =
+    first.shareMode === "task_bound" && first.taskLabel
+      ? ` for ${first.taskLabel}`
+      : "";
+  const scheduledStart = first.startsAt ? new Date(first.startsAt).toLocaleString() : "";
+  const fixedEnd = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
+  const effectiveTerm =
+    scheduledStart && fixedEnd
+      ? ` from ${scheduledStart} until ${fixedEnd}`
+      : !duration && first.durationMode !== "until_stopped" && fixedEnd
+        ? ` until ${fixedEnd}`
+        : term;
+  return completed
+    ? pin
+      ? `Sent your current location once as a static pin to ${audience}.`
+      : `Shared your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}.`
+    : pin
+      ? `Send your current location once as a static pin to ${audience}${includeDecision ? "? Reply yes to send or no to cancel." : "."}`
+      : `Share your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}${includeDecision ? "? Reply yes to share or no to cancel." : "."}`;
 }
 
 export function locationReviewText(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[]) {

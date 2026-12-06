@@ -49,7 +49,7 @@ export function CircleChatMessageActionDialog({ session, message, action, messag
   const feedback = <>{error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}{busy ? <p role="status" className="text-sm text-muted-foreground">{edit ? "Saving…" : "Deleting…"}</p> : null}</>;
   const controls = <>{edit ? <Button variant="outline" className="min-h-11" disabled={busy} onClick={close}>Cancel</Button> : <AlertDialogCancel className="min-h-11" disabled={busy} onClick={close}>Cancel</AlertDialogCancel>}
     <Button className="min-h-11" variant={edit ? "default" : "destructive"} disabled={busy || edit && (!text.trim() || text.trim() === message.content?.text)} onClick={() => void submit()}>{edit ? "Save changes" : "Delete message"}</Button></>;
-  if (edit) return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+  if (edit) return <Dialog modal open onOpenChange={(open) => { if (!open) close(); }}>
     <DialogContent data-profile-type-scale="circles" data-messages-type-scale={messagesLane || undefined} className="motion-reduce:animate-none" onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus?.(); }} onEscapeKeyDown={(event) => { if (saving.current) event.preventDefault(); }}>
       <DialogHeader><DialogTitle>Edit message</DialogTitle><DialogDescription>Update the text. Attachments stay with the message.</DialogDescription></DialogHeader>
       <Textarea aria-label="Edit message text" value={text} maxLength={MAX_CHAT_TEXT} disabled={busy} onChange={(event) => { setText(event.target.value); sealed.current = null; setError(null); }} className="min-h-24" />

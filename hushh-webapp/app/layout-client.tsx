@@ -23,6 +23,6 @@ export function RootLayoutClient({
   fontClasses: _fontClasses,
 }: RootLayoutClientProps) {
   return (
-    <Providers>{children}</Providers>
+    <Providers enableRetainedPrimaryTabs>{children}</Providers>
   );
 }

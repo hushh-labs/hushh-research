@@ -705,6 +705,13 @@ async function startReceiptSync() {
 const originalIndexedDB = Object.getOwnPropertyDescriptor(window, "indexedDB");
 const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
 
+/** Disconnect lives in Manage mailboxes: the mailbox is named on its row and again in the confirmation. */
+async function openDisconnectConfirmation() {
+  fireEvent.click(screen.getByRole("button", { name: "Manage mailboxes" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^disconnect \S+@\S+$/i }));
+  return screen.findByTestId("mail-disconnect-confirm");
+}
+
 describe("ProfileReceiptsPage", () => {
   beforeEach(() => {
     receiptEntries = 0; vi.useRealTimers();
@@ -1809,10 +1816,12 @@ describe("ProfileReceiptsPage", () => {
 
     expect(screen.queryByTestId("mail-receipt-sync")).not.toBeInTheDocument();
     expect(screen.queryByText("Status", { exact: true })).not.toBeInTheDocument();
-    // The Overview is the brief, Search and Write; a failed receipt sync takes none of it away.
+    // The Overview is the brief and the mail list; a failed receipt sync takes none of it away.
     expect(screen.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Write with One" })).toBeVisible();
-    expect(screen.getByRole("button", { name: /manage$/i })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Mail tools" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Write with One" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Browse mail" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Manage mailboxes" })).toBeVisible();
     expect(screen.queryByRole("status", { name: "Fetching receipts" })).not.toBeInTheDocument();
     expect(mocks.gmailReceiptsService.syncNow).not.toHaveBeenCalled();
   });
@@ -2252,7 +2261,7 @@ describe("ProfileReceiptsPage", () => {
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByTestId("mail-followups")).toBeNull();
-    expect(screen.queryByTestId("mail-tools-toggle")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Mail tools" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Mail not connected" })).toBeNull();
   });
 
@@ -2318,18 +2327,17 @@ describe("ProfileReceiptsPage", () => {
 
     mocks.useGmailConnectorStatus.mockReturnValue(connected);
     rerender(<ProfileReceiptsPage />);
-    fireEvent.keyDown(await screen.findByRole("button", { name: /manage$/i }), { key: "ArrowDown" });
-    expect(await screen.findByRole("menuitem", { name: /^disconnect$/i })).toBeVisible();
-    expect(screen.getByRole("menuitem", { name: /^reconnect$/i })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Manage mailboxes" })).toBeVisible();
+    expect(await openDisconnectConfirmation()).toBeVisible();
   });
 
   it("offers no way into KYC from Follow-ups", async () => {
     render(<ProfileReceiptsPage />);
     fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
-    // The tab opens the tracked board; the attention list is one tap away.
-    fireEvent.click(await screen.findByRole("button", { name: "View Overview follow-ups" }));
+    // The tab opens the Follow-ups themselves, with no buttons around them.
     expect(await screen.findByTestId("mail-followups")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open tracked conversations" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open tracked conversations" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View Overview follow-ups" })).toBeNull();
     expect(screen.queryByTestId("open-kyc")).toBeNull();
     expect(screen.queryByText("Requests for your details")).toBeNull();
     expect(screen.queryByRole("button", { name: /review requests/i })).toBeNull();
@@ -2359,7 +2367,6 @@ describe("ProfileReceiptsPage", () => {
     render(<ProfileReceiptsPage />);
 
     expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(await screen.findByRole("button", { name: "View Overview follow-ups" }));
     expect(await screen.findByTestId("mail-followups")).toBeVisible();
     // The mailbox the person was in is still the one shown.
     expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("akshat@example.com");
@@ -2736,7 +2743,7 @@ describe("ProfileReceiptsPage", () => {
   it("hands One an explicit Compose intent for the reviewed draft card, not a prompt", () => {
     useOneConversationSession.getState().clearSession();
     render(<ProfileReceiptsPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Write with One" }));
+    fireEvent.click(screen.getByRole("button", { name: "Compose" }));
 
     expect(mocks.navigateToAgentChat).toHaveBeenCalledOnce();
     const handoff = useOneConversationSession.getState().pendingHandoff;
@@ -2755,20 +2762,25 @@ describe("ProfileReceiptsPage", () => {
       person: name, due: null, term: null,
       action: { kind: "draft_reply", sourceId: `ms1.${name.padEnd(24, "x")}`, draft: null },
       evidence: [{ sourceId: `ms1.${name.padEnd(24, "x")}`, from: name, on: "2026-11-20", direction: "received", quote: `Question from ${name} here` }],
+      obligations: [{
+        id: `obl_${name}`, kind: "reply", title: `Reply to ${name}`, reason: "They asked you something.", due: null, term: null,
+        status: "open", resolution: null,
+        evidence: [{ sourceId: `ms1.${name.padEnd(24, "x")}`, from: name, on: "2026-11-20", direction: "received", quote: `Question from ${name} here` }],
+      }],
     });
     const names = ["Asha", "Bela", "Chet", "Dev", "Esha"];
     mocks.mailBrief.mockReturnValue(briefState({ attention: names.map(make) }));
     render(<ProfileReceiptsPage />);
 
     const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
-    expect(overview.getAllByTestId("attention-card")).toHaveLength(3);
+    expect(overview.getAllByTestId("attention-card")).toHaveLength(4);
     // The header counts everything that needs the owner, not just what fits on the Overview.
     expect(screen.getByTestId("mail-attention-count")).toHaveTextContent("5");
 
     fireEvent.click(overview.getByRole("button", { name: "All 5 in Follow-ups" }));
     expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
     const followups = within(screen.getByRole("tabpanel", { name: "Follow-ups" }));
-    expect(followups.getAllByTestId("attention-card").map((card) => within(card).getByRole("heading").textContent)).toEqual(
+    expect((await followups.findAllByTestId("attention-card")).map((card) => within(card).getByRole("heading").textContent)).toEqual(
       names.map((name) => `Reply to ${name}`),
     );
   });
@@ -2790,6 +2802,13 @@ describe("ProfileReceiptsPage", () => {
             term: null,
             action: { kind: "draft_followup", sourceId: SOURCE, draft: "Could you send the signed document when you can?" },
             evidence: [{ sourceId: SOURCE, from: "Maya Rao", on: "2026-11-18", direction: "received", quote: QUOTE }],
+            obligations: [{
+              id: "obl_signed", kind: "follow_up", title: "Get the signed document",
+              reason: "Maya said she would send it by 20 Nov and nothing has arrived.",
+              due: { date: "2026-11-20", role: "promised", label: "Promised 20 November" }, term: null,
+              status: "open", resolution: null,
+              evidence: [{ sourceId: SOURCE, from: "Maya Rao", on: "2026-11-18", direction: "received", quote: QUOTE }],
+            }],
           },
         ],
       }),
@@ -2859,23 +2878,12 @@ describe("ProfileReceiptsPage", () => {
     expect(EmailDeliveryService.saveGmailDraft).not.toHaveBeenCalled();
   });
 
-  it("reconnects through the combined reading/sending consent flow", async () => {
-    render(<ProfileReceiptsPage />);
-    fireEvent.keyDown(screen.getByRole("button", { name: /manage$/i }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^reconnect$/i }));
-    await waitFor(() => expect(GmailReceiptsService.startConnect).toHaveBeenCalledWith(
-      expect.objectContaining({ purpose: "full", userId: "user-123" }),
-    ));
-    expect(mocks.gmailOAuthPopup.open).toHaveBeenCalledOnce();
-  });
-
   it("keeps Mail connected when disconnect confirmation is canceled", async () => {
     render(<ProfileReceiptsPage />);
-    fireEvent.keyDown(screen.getByRole("button", { name: /manage$/i }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^disconnect$/i }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep connected" }));
+    const confirmation = await openDisconnectConfirmation();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Keep connected" }));
     expect(gmailView.disconnectGmail).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByTestId("mail-disconnect-confirm")).toBeNull();
     expect(activityAttempts).toEqual([]);
   });
 
@@ -2883,9 +2891,8 @@ describe("ProfileReceiptsPage", () => {
     let reject!: (reason: Error) => void;
     gmailView.disconnectGmail.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
     const rendered = render(<ProfileReceiptsPage />);
-    fireEvent.keyDown(screen.getByRole("button", { name: /manage$/i }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^disconnect$/i }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^disconnect$/i }));
+    await openDisconnectConfirmation();
+    fireEvent.click(screen.getByTestId("mail-disconnect-confirm-action"));
     await waitFor(() => expect(gmailView.disconnectGmail).toHaveBeenCalledOnce());
     expect(activityAttempts).toHaveLength(1);
     const attempt = activityAttempts[0];
@@ -2974,19 +2981,11 @@ describe("ProfileReceiptsPage", () => {
     );
     await waitFor(() => expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(2));
     expect((await loadReceiptSnapshot(testStoreSession, "akshat@example.com"))?.value.rows).toHaveLength(1);
-    // Disconnect is available through Manage on the Mail overview.
+    // Disconnect is available through Manage mailboxes, which names the mailbox before anything is deleted.
     fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
-    fireEvent.keyDown(screen.getByRole("button", { name: /manage$/i }), { key: "ArrowDown" });
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: /^disconnect$/i }),
-    );
-    expect(screen.getByText("Disconnect Mail?")).toBeTruthy();
+    expect(within(await openDisconnectConfirmation()).getByText(/^Disconnect \S+@\S+\?$/)).toBeTruthy();
 
-    fireEvent.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /^disconnect$/i,
-      }),
-    );
+    fireEvent.click(screen.getByTestId("mail-disconnect-confirm-action"));
 
     await waitFor(() => {
       expect(gmailView.disconnectGmail).toHaveBeenCalledTimes(1);

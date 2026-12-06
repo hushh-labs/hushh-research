@@ -1,0 +1,48 @@
+/* Files on a reply: compact rows under the message, a quiet Attach control, and a drop target. */
+.zone { position: relative; display: grid; gap: 8px; min-width: 0; border-radius: 12px; }
+.zone[data-dragging="true"] { outline: 2px dashed var(--app-accent); outline-offset: 4px; background: var(--app-accent-tint); }
+.drop {
+  position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; margin: 0;
+  border-radius: 12px; background: var(--app-accent-tint);
+  color: var(--app-accent); font-size: 15px; font-weight: 600; pointer-events: none;
+}
+.list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.row {
+  display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; padding: 6px 6px 6px 10px;
+  border: 1px solid var(--app-card-border-standard); border-radius: 12px;
+  background: var(--app-card-surface-default-solid);
+}
+.icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--app-accent-tint); color: var(--app-accent); }
+.text { display: grid; flex: 1 1 auto; gap: 1px; min-width: 0; }
+.name { overflow: hidden; color: var(--app-label); font-size: 15px; line-height: 20px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.meta { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+.progress {
+  display: block; height: 3px; margin-top: 3px; overflow: hidden; border-radius: 2px; background: var(--app-card-border-standard);
+  position: relative;
+}
+.progress::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: 2px; background: var(--app-accent);
+  animation: attaching 1.1s ease-in-out infinite;
+}
+@keyframes attaching { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .progress::after { animation: none; width: 60%; } }
+.action, .remove, .dismiss, .attach {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 44px; border: 0; background: transparent;
+  color: var(--app-accent); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+.action { padding: 0 10px; border-radius: 10px; }
+.remove { width: 44px; border-radius: 10px; color: var(--app-secondary-label); }
+.action:hover, .remove:hover, .attach:hover { background: var(--app-accent-tint); }
+.action:active, .remove:active, .attach:active, .dismiss:active { opacity: 0.7; }
+.action:focus-visible, .remove:focus-visible, .attach:focus-visible, .dismiss:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.action:disabled, .remove:disabled, .attach:disabled { opacity: 0.4; cursor: default; }
+.bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.attach { gap: 6px; padding: 0 12px 0 8px; border-radius: 10px; }
+.hint { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+.problem {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 10px;
+  background: var(--app-card-surface-default-solid); border: 1px solid var(--app-card-border-standard);
+  color: var(--app-label); font-size: 14px; line-height: 20px; overflow-wrap: anywhere;
+}
+.dismiss { width: 44px; min-height: 28px; margin: -4px -6px 0 0; color: var(--app-secondary-label); }

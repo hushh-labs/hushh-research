@@ -20,6 +20,8 @@ from google.genai import types as genai_types
 CALENDAR_LEAF_TOOLS: frozenset[str] = frozenset(
     {
         "calendar_summary",
+        "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "open_calendar_invitation",
         "calendar_calendars",
@@ -41,6 +43,12 @@ LOCATION_LEAF_TOOLS: frozenset[str] = frozenset(
         "list_location_shared_with_me",
         "list_pending_location_requests",
         "list_my_outgoing_location_requests",
+        "list_eligible_location_recipients",
+        "get_location_sharing_history",
+        "get_location_checkin_history",
+        "get_last_sos_summary",
+        "list_my_public_location_links",
+        "get_location_setup_status",
     }
 )
 
@@ -125,9 +133,119 @@ ALL_SCOPED_LEAF_TOOLS: frozenset[str] = (
     frozenset().union(*CAPABILITY_PACKS_BY_ID.values()) - CALENDAR_LEAF_TOOLS
 )
 
-# Pod private /one/files tools stay always-on (outside ALL_SCOPED_LEAF_TOOLS)
-# so queries about uploaded private documents never fail recall or collide with Drive.
+# Pod private /one/files tools and ADK progressive skill tools stay always-on
+# (outside ALL_SCOPED_LEAF_TOOLS) so queries never fail recall or collide.
 POD_FILES_ALWAYS_ON_TOOLS: frozenset[str] = frozenset({"files", "propose_file_schedule"})
+ADK_SKILL_ALWAYS_ON_TOOLS: frozenset[str] = frozenset(
+    {"list_skills", "load_skill", "load_skill_resource"}
+)
+
+# Canonical deduplicated root tool inventory grouped by authority boundary.
+CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
+    "progressive_skills": ("list_skills", "load_skill", "load_skill_resource"),
+    "navigation_and_actions": (
+        "open_screen",
+        "resolve_onboarding_goal",
+        "run_app_action",
+        "report_no_app_action",
+        "propose_app_action",
+        "start_app_goal",
+        "continue_app_goal",
+        "list_app_actions",
+        "propose_goal_plan",
+    ),
+    "specialists_and_search": (
+        "google_search",
+        "finance",
+        "wallet",
+        "ask_email_agent",
+        "ask_documents_agent",
+        "ask_location_agent",
+        "ask_memory_agent",
+        "ask_consent_agent",
+        "ask_connected_systems_agent",
+    ),
+    "calendar": tuple(
+        sorted(
+            CALENDAR_LEAF_TOOLS
+            | {
+                "calendar_shared_free_slots",
+                "calendar_opening_detail",
+                "calendar_meeting_notes",
+                "calendar_evidence_check",
+            }
+        )
+    ),
+    "gmail": (
+        "gmail_search_mail",
+        "gmail_scan_receipts",
+        "gmail_read_thread",
+        "gmail_read_attachment",
+        "gmail_list_needs_reply",
+        "gmail_mailbox_insights",
+        "gmail_manage_labels",
+        "gmail_manage_drafts",
+        "gmail_manage_settings",
+        "open_gmail_email_draft",
+        "open_gmail_information_request_reply",
+        "open_gmail_reply_draft",
+        "open_gmail_forward_draft",
+        "propose_gmail_mailbox_change",
+        "propose_gmail_todo",
+    ),
+    "drive_and_files": tuple(
+        sorted(
+            DRIVE_LEAF_TOOLS
+            | {
+                "discover_workspace_tools",
+                "read_workspace_tool",
+                "discover_google_drive_tools",
+                "read_google_drive",
+                "files",
+                "propose_file_schedule",
+            }
+        )
+    ),
+    "consent_and_connections": (
+        "discover_person_information",
+        "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
+        "list_my_connections",
+        "list_pending_connection_requests",
+        "list_pending_information_requests",
+        "list_my_outgoing_information_requests",
+        "list_information_shared_with_me",
+        "list_active_grants",
+        "search_my_contacts",
+    ),
+    "location": tuple(sorted(LOCATION_LEAF_TOOLS | {"get_my_location", "propose_location_action"})),
+    "finance_and_memory": (
+        "show_stock_preview",
+        "show_portfolio_card",
+        "show_portfolio_upload",
+        "show_market_gainers",
+        "add_to_pkm",
+        "read_my_pkm_domain_summary",
+        "read_my_profile_status",
+        "load_memory",
+        "search_wiki",
+        "read_wiki_page",
+        "trace_claim",
+        "optimize_personal_memory",
+    ),
+    "connectors_and_preferences": (
+        "inspect_private_connectors",
+        "manage_connector",
+        "probe_private_connector",
+        "list_available_models",
+        "set_preferred_model",
+        "propose_style_settings",
+        "get_current_time",
+        "suggest_follow_ups",
+        "react_to_message",
+    ),
+}
 _PRIVATE_FILES_EXPLICIT_HINTS: tuple[str, ...] = (
     "/one/files",
     "files library",
@@ -432,6 +550,7 @@ def _is_gemini_model_name(model: Any) -> bool:
 
 
 def _is_tool_scoping_enabled(model: Any = None) -> bool:
+    del model
     if os.getenv("HUSHH_ONE_TOOL_SCOPING_DISABLED", "").strip().lower() in {
         "1",
         "true",
@@ -441,17 +560,10 @@ def _is_tool_scoping_enabled(model: Any = None) -> bool:
     explicit = os.getenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "").strip().lower()
     if explicit in {"1", "true", "yes"}:
         return True
-    if explicit in {"0", "false", "no"}:
-        return False
-    # Live Gemini 4 Hydrogen measurements showed dynamic per-turn tool-list
-    # mutation busts Vertex implicit prefix caching on every topic shift (13.3%
-    # hit rate vs 92% on static tools — ~2.9x higher uncached token burn). Keep
-    # tool declarations static by default on Gemini unless explicitly opted in.
-    if _is_gemini_model_name(model):
-        return False
-    from hushh_mcp.runtime_settings import pod_sentinel_model_enabled
-
-    return pod_sentinel_model_enabled()
+    # Keep tool declarations static by default across all models (Gemini, Azure,
+    # BYOK) so prefix caches remain warm and multilingual/natural prompts retain
+    # full capability parity without English keyword stripping.
+    return False
 
 
 def scope_leaf_tools_before_model(callback_context: Any, llm_request: Any) -> None:
@@ -548,3 +660,112 @@ def scope_leaf_tools_before_model(callback_context: Any, llm_request: Any) -> No
     config.tools = filtered_tools
     if updated_tools_dict is not None:
         llm_request.tools_dict = updated_tools_dict
+
+
+def _roster_entry_name(tool: Any) -> str:
+    agent = getattr(tool, "agent", None)
+    if agent is not None and getattr(agent, "name", None):
+        return str(agent.name)
+    name = getattr(tool, "name", None) or getattr(tool, "__name__", None)
+    return str(name) if isinstance(name, str) and name else ""
+
+
+def deduplicate_root_roster_tools(tools: list[Any]) -> list[Any]:
+    """Deterministically deduplicate root One roster tools while preserving order."""
+    seen_names: set[str] = set()
+    seen_singleton_toolsets: set[str] = set()
+    seen_agui_filters: set[str] = set()
+    deduped: list[Any] = []
+
+    for tool in tools:
+        cls_name = type(tool).__name__
+        if cls_name in {"OneSkillToolset", "SkillToolset", "RegisteredMcpToolset"}:
+            key = "SkillToolset" if cls_name in {"OneSkillToolset", "SkillToolset"} else cls_name
+            if key in seen_singleton_toolsets:
+                continue
+            seen_singleton_toolsets.add(key)
+            if key == "SkillToolset":
+                seen_names.update(getattr(tool, "exposed_tool_names", ()))
+            deduped.append(tool)
+            continue
+        if cls_name in {
+            "WorkspaceDomainToolset",
+            "CalendarToolset",
+            "GmailToolset",
+            "DriveToolset",
+            "ContactsToolset",
+        }:
+            provider = str(getattr(tool, "provider", cls_name))
+            key = f"WorkspaceDomainToolset:{provider}"
+            if key in seen_singleton_toolsets:
+                continue
+            seen_singleton_toolsets.add(key)
+            seen_names.update(getattr(tool, "declared_names", ()))
+            deduped.append(tool)
+            continue
+        if cls_name == "AGUIToolset":
+            raw_filter = getattr(tool, "tool_filter", None)
+            if isinstance(raw_filter, list):
+                unique_filter = [
+                    name
+                    for name in dict.fromkeys(raw_filter)
+                    if name not in seen_names and name not in seen_agui_filters
+                ]
+                if not unique_filter:
+                    continue
+                seen_agui_filters.update(unique_filter)
+                if unique_filter != raw_filter:
+                    tool.tool_filter = unique_filter
+            deduped.append(tool)
+            continue
+
+        entry_name = _roster_entry_name(tool)
+        if entry_name:
+            if entry_name in seen_names:
+                continue
+            seen_names.add(entry_name)
+        deduped.append(tool)
+
+    return deduped
+
+
+def deduplicate_llm_request_tools(callback_context: Any, llm_request: Any) -> None:
+    """Guarantee zero duplicate FunctionDeclaration names in outgoing LlmRequest."""
+    del callback_context
+    config = getattr(llm_request, "config", None)
+    if config is None:
+        return
+    raw_tools = getattr(config, "tools", None)
+    if not isinstance(raw_tools, list) or not raw_tools:
+        return
+
+    seen_decls: set[str] = set()
+    mutated = False
+    cleaned_tools: list[Any] = []
+    for entry in raw_tools:
+        declarations = getattr(entry, "function_declarations", None)
+        if not isinstance(declarations, list) or not declarations:
+            cleaned_tools.append(entry)
+            continue
+        kept_decls = []
+        for decl in declarations:
+            decl_name = str(getattr(decl, "name", "") or "")
+            if decl_name and decl_name in seen_decls:
+                mutated = True
+                continue
+            if decl_name:
+                seen_decls.add(decl_name)
+            kept_decls.append(decl)
+        if kept_decls:
+            cleaned_tools.append(
+                entry
+                if len(kept_decls) == len(declarations)
+                else entry.model_copy(update={"function_declarations": kept_decls})
+            )
+        else:
+            mutated = True
+            dumped = entry.model_dump(exclude={"function_declarations"}, exclude_none=True)
+            if dumped:
+                cleaned_tools.append(entry.model_copy(update={"function_declarations": None}))
+    if mutated:
+        config.tools = cleaned_tools

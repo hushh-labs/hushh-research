@@ -6,6 +6,7 @@ import { agentChatRequest, ownerPodRequest } from "@/lib/services/pod-app-access
 import { requestPkmMemoryPreparation } from "@/lib/agent/agent-pkm-memory-preparation";
 import { canonical, openAsAgent } from "../lib/one/open-ai-selection";
 import { RECEIPT_TOOL_DECLARATIONS } from "@/lib/mail/receipt-analysis";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const pod = vi.hoisted(() => ({
   currentPodConnection: vi.fn(),
@@ -53,9 +54,9 @@ async function receiptChatProbe(capabilities: unknown, options: {
   return { result, fetch, body, action };
 }
 
-it.each([1, 0] as const)("negotiates receipt tools with installed pod protocol %s before one chat dispatch", async version => {
+it.each([3, 2, 1, 0] as const)("negotiates receipt tools with installed pod protocol %s before one chat dispatch", async version => {
   const { result, fetch, body, action } = await receiptChatProbe({
-    ...legacyChatCapabilities, ...(version ? { receiptToolVersion: 1 } : {}),
+    ...legacyChatCapabilities, ...(version ? { receiptToolVersion: version } : {}),
   });
   expect((await result).ok).toBe(true);
   const posts = fetch.mock.calls.filter(([, init]) => init.method === "POST");
@@ -67,11 +68,38 @@ it.each([1, 0] as const)("negotiates receipt tools with installed pod protocol %
   expect(fetch.mock.calls[0]![0]).toMatch(/\/capabilities$/);
 });
 
+it("negotiates higher additive receipt protocols forward-compatibly and isolates malformed optional tool families", async () => {
+  const higher = await receiptChatProbe({
+    ...legacyChatCapabilities,
+    receiptToolVersion: 1,
+    toolProtocols: { receipt: 5 },
+  });
+  expect((await higher.result).ok).toBe(true);
+  const higherPosts = higher.fetch.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(higherPosts).toHaveLength(1);
+  expect(JSON.parse(String(higherPosts[0]![1].body)).tools).toEqual(JSON.parse(higher.body).tools);
+
+  const legacyBump = await receiptChatProbe({
+    ...legacyChatCapabilities,
+    receiptToolVersion: 4,
+  });
+  expect((await legacyBump.result).ok).toBe(true);
+
+  const malformedReceipt = await receiptChatProbe({
+    ...legacyChatCapabilities,
+    receiptToolVersion: "bad",
+    toolProtocols: { receipt: "bad" },
+  });
+  expect((await malformedReceipt.result).ok).toBe(true);
+  const isolatedPosts = malformedReceipt.fetch.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(isolatedPosts).toHaveLength(1);
+  expect(JSON.parse(String(isolatedPosts[0]![1].body)).tools).toEqual([malformedReceipt.action]);
+});
+
 it.each([
-  { capabilities: { ...legacyChatCapabilities, receiptToolVersion: 2 }, status: 200 },
   { capabilities: {}, status: 200 },
   { capabilities: legacyChatCapabilities, status: 403 },
-])("refuses unverified receipt capability before POST: $status/$capabilities", async ({ capabilities, status }) => {
+])("refuses unverified core pod capability before POST: $status/$capabilities", async ({ capabilities, status }) => {
   const { result, fetch } = await receiptChatProbe(capabilities, { status });
   await expect(result).rejects.toThrow(/POD_CHAT_CAPABILITIES/);
   expect(fetch.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
@@ -87,6 +115,43 @@ it.each([{ continuation: true }, { forged: true }])("never drops unsupported rec
   const { result, fetch } = await receiptChatProbe(legacyChatCapabilities, options);
   await expect(result).rejects.toThrow(/POD_(RECEIPT_UPDATE_REQUIRED|CHAT_RECEIPT_DECLARATION_INVALID)/);
   expect(fetch.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
+});
+
+it("downgrades non-v1 ISO-4217 receipt continuations on v1 pods and preserves them verbatim on v2 pods", async () => {
+  const { legacyReceiptResult } = await import("@/lib/mail/receipt-availability");
+  const kwdSpending = {
+    schema: "receipt_analysis.v1",
+    operation: "receipt_spending",
+    status: "ok",
+    requested_range: { from: "2026-10-01", to: "2026-11-01", end_exclusive: true, timezone: "UTC" },
+    currency_totals: [{ currency: "KWD", paid_amount: "12.500", paid_transaction_count: 1, refund_amount: null, net_amount: "12.500" }],
+    results: [{ label: "Kuwait Roasters", currency: "KWD", paid_amount: "12.500", paid_transaction_count: 1, rank: 1, refund_amount: null, net_amount: "12.500" }],
+  };
+  const downgraded = legacyReceiptResult(kwdSpending) as { status: string; code: string };
+  expect(downgraded.status).toBe("unavailable");
+  expect(downgraded.code).toBe("receipt_snapshot_unavailable");
+
+  const usdSpending = {
+    ...kwdSpending,
+    currency_totals: [{ currency: "USD", paid_amount: "12.50", paid_transaction_count: 1, refund_amount: null, net_amount: "12.50" }],
+    results: [{ label: "Shop", currency: "USD", paid_amount: "12.50", paid_transaction_count: 1, rank: 1, refund_amount: null, net_amount: "12.50" }],
+  };
+  expect(legacyReceiptResult(usdSpending)).toBe(usdSpending);
+
+  // Version 2 pods allow KWD/ISO-4217 but validate the legacy 10-category set; coerce dynamic categories safely.
+  const dynamicRecords = {
+    schema: "receipt_analysis.v1",
+    operation: "receipt_records",
+    status: "ok",
+    requested_range: { from: "2026-10-01", to: "2026-11-01", end_exclusive: true, timezone: "UTC" },
+    results: [
+      { merchant: "Cursor", currency: "USD", amount: "20.00", category: "AI Tools" },
+      { merchant: "Kuwait Roasters", currency: "KWD", amount: "12.500", category: "Food" },
+    ],
+  };
+  const v2Safe = legacyReceiptResult(dynamicRecords, 2) as { results: Array<{ category: string; currency: string }> };
+  expect(v2Safe.results[0]!.category).toBe("Uncategorized");
+  expect(v2Safe.results[1]).toMatchObject({ currency: "KWD", category: "Food" });
 });
 vi.mock("@/lib/services/api-service", () => ({ ApiService: {
   getPersonalAgentStatus: async () => ({ hostingMode: "byoc" }),
@@ -122,13 +187,34 @@ it("requires owner app authority for scheduled work and permits only exact read/
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("lets only the owner's app session with pod.act change an invitation, an offer or a hold, and only by POST", async () => {
+  const fetch = vi.fn(async () => Response.json({ calendar: "declined" }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
+    session: { session: "synthetic", role: "device", scopes: ["pod.act"] } };
+  pod.currentPodConnection.mockResolvedValue(connection);
+  const routes = ["actions/calendar/invitation-response", "actions/calendar/invitation-offer", "actions/calendar/holds", "actions/calendar/holds/release"];
+  for (const route of routes) {
+    connection.session.role = "device"; connection.session.scopes = ["pod.act"];
+    await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
+    connection.session.role = "app";
+    connection.session.scopes = ["pkm.read", "pod.status"];
+    await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
+    connection.session.scopes = ["pod.act"];
+    await expect(ownerPodRequest(route, { method: "GET" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  for (const route of routes) await ownerPodRequest(route, { method: "POST", body: "{}" }, ports);
+  expect(fetch).toHaveBeenCalledTimes(routes.length);
+});
+
 it("admits typed Calendar/Mail reads only with app pkm.read authority and exact methods", async () => {
   const fetch = vi.fn(async () => Response.json({ items: [] }));
   const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
   const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
     session: { session: "synthetic", role: "device", scopes: ["pkm.read", "pod.status"] } };
   pod.currentPodConnection.mockResolvedValue(connection);
-  for (const [path, method] of [["calendar/events", "POST"], ["gmail/todos", "GET"]]) {
+  for (const [path, method] of [["calendar/events", "POST"], ["calendar/schedule/today", "POST"], ["calendar/schedule/availability", "POST"], ["calendar/schedule/event", "POST"], ["calendar/schedule/brief", "POST"], ["calendar/meetings/library", "POST"], ["calendar/meetings/files", "POST"], ["calendar/meetings/file-link", "POST"], ["calendar/meetings/workspace", "POST"], ["calendar/sync", "POST"], ["calendar/invitations", "POST"], ["calendar/invitations/decision", "POST"], ["calendar/invitations/draft", "POST"], ["gmail/todos", "GET"]]) {
     await expect(ownerPodRequest(path!, { method }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   }
   connection.session.role = "app";
@@ -137,9 +223,13 @@ it("admits typed Calendar/Mail reads only with app pkm.read authority and exact 
   expect(fetch).not.toHaveBeenCalled();
   connection.session.scopes = ["pkm.read"];
   await ownerPodRequest("calendar/events", { method: "POST", body: "{}" }, ports);
+  await ownerPodRequest("calendar/schedule/today", { method: "POST", body: "{}" }, ports);
+  await ownerPodRequest("calendar/schedule/availability", { method: "POST", body: "{}" }, ports);
   await ownerPodRequest("gmail/todos", { method: "GET" }, ports);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(4);
   fetch.mockClear();
+  await expect(ownerPodRequest("calendar/schedule/today", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
+  await expect(ownerPodRequest("calendar/schedule/availability", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   await expect(ownerPodRequest("gmail/todos", { method: "POST" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   await expect(ownerPodRequest("calendar/events", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   expect(fetch).not.toHaveBeenCalled();
@@ -345,6 +435,66 @@ it("admits reviewed owner pod wiki file routes and refuses unreviewed wiki paths
   }
   expect(fetch).toHaveBeenCalledTimes(14);
   await expect(ownerPodRequest("files/wiki/unreviewed", { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+
+  fetch.mockClear();
+  for (const [route, method] of [
+    ["files/chat-staging/create", "POST"],
+    ["files/chat-staging/chunk?file_id=aabbcc&index=0", "PUT"],
+    ["files/chat-staging/complete", "POST"],
+    ["files/chat-staging/content?file_id=aabbcc&download=true", "GET"],
+    ["files/chat-staging/promote", "POST"],
+  ] as const) {
+    const response = await ownerPodRequest(route, { method }, ports);
+    expect(response.ok).toBe(true);
+  }
+  expect(fetch).toHaveBeenCalledTimes(5);
+  await expect(ownerPodRequest("files/chat-staging/unreviewed", { method: "POST" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+});
+
+it("admits task-independent Browser Forget only with current app control authority and the exact POST route", async () => {
+  const fetch = vi.fn(async () => Response.json({ ok: true }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
+    session: { session: "synthetic-session", role: "app", scopes: ["browser.control"] } };
+  const route = "browser/sessions/forget";
+  for (const session of [{ ...connection.session, role: "device" }, { ...connection.session, scopes: ["browser.observe"] }]) {
+    pod.currentPodConnection.mockResolvedValueOnce({ ...connection, session });
+    await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_BROWSER_REQUEST_REFUSED");
+  }
+  pod.currentPodConnection.mockResolvedValue(connection);
+  await expect(ownerPodRequest(route, { method: "GET" }, ports)).rejects.toThrow("POD_BROWSER_REQUEST_REFUSED");
+  await expect(ownerPodRequest("browser/sessions/forget/all", { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+  const body = JSON.stringify({ sec_id: "sec_" + "a".repeat(16), origins: ["https://example.com"] });
+  expect((await ownerPodRequest(route, { method: "POST", body }, ports)).ok).toBe(true);
+  expect(fetch).toHaveBeenCalledOnce();
+
+  // Re-admits once when a reincarnated pod rejects a stale-epoch session on Forget (403),
+  // and admits post-takeover captured-login claim/dismiss only with browser.control.
+  fetch
+    .mockResolvedValueOnce(Response.json({ detail: { code: "BROWSER_OWNER_REFUSED" } }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ fenced: true, persisted: true, deletion_requested: true }));
+  pod.openPodSession.mockClear();
+  pod.currentPodConnection
+    .mockResolvedValueOnce(connection)
+    .mockResolvedValueOnce({
+      ...connection,
+      session: { session: "reopened-epoch-session", role: "app", scopes: ["browser.control"] },
+    });
+  const retriedForget = await ownerPodRequest(route, { method: "POST", body }, ports);
+  expect(retriedForget.ok).toBe(true);
+  expect(pod.openPodSession).toHaveBeenCalledOnce();
+
+  for (const suffix of ["captured-login/claim", "captured-login/dismiss"] as const) {
+    const captureRoute = `browser/tasks/browser_${"c".repeat(32)}/${suffix}`;
+    pod.currentPodConnection.mockResolvedValueOnce({
+      ...connection,
+      session: { session: "synthetic-session", role: "app", scopes: ["browser.observe"] },
+    });
+    await expect(ownerPodRequest(captureRoute, { method: "POST" }, ports)).rejects.toThrow("POD_BROWSER_REQUEST_REFUSED");
+    pod.currentPodConnection.mockResolvedValueOnce(connection);
+    expect((await ownerPodRequest(captureRoute, { method: "POST" }, ports)).ok).toBe(true);
+  }
 });
 
 it("admits owner pod browser download save route only when browser.control and files scopes are held", async () => {
@@ -397,6 +547,33 @@ it("admits status, config, and circle-rules routes only with app role and exact 
   await expect(ownerPodRequest("circle-rules/not-a-valid-id", { method: "DELETE" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
   expect(fetch).toHaveBeenCalledTimes(7);
 });
+
+
+it("keeps only exact credential prepare/lease routes behind browser.control", async () => {
+  const fetch = vi.fn(async () => Response.json({ accepted: true }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const root = `browser/tasks/browser_${"a".repeat(32)}/credentials`;
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
+    session: { session: "synthetic-session", role: "app", scopes: ["browser.observe"] } };
+  pod.currentPodConnection.mockResolvedValue(connection);
+  for (const [route, method] of [[root + "/use", "POST"], [root + "/transient", "POST"]]) {
+    await expect(ownerPodRequest(route, { method, body: method === "POST" ? "{}" : undefined }, ports)).rejects.toThrow("POD_BROWSER_REQUEST_REFUSED");
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  connection.session.scopes = ["browser.control"];
+  for (const [route, method] of [[root + "/use", "POST"], [root + "/transient", "POST"]]) {
+    expect((await ownerPodRequest(route, { method, body: method === "POST" ? "{}" : undefined }, ports)).ok).toBe(true);
+  }
+  connection.session.scopes = ["browser.observe"];
+  const eventsRoute = `browser/tasks/browser_${"a".repeat(32)}/events`;
+  expect((await ownerPodRequest(eventsRoute, { method: "GET" }, ports)).ok).toBe(true);
+  await expect(ownerPodRequest(eventsRoute, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_BROWSER_REQUEST_REFUSED");
+  expect(fetch).toHaveBeenCalledTimes(3);
+  await expect(ownerPodRequest(root, { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+  await expect(ownerPodRequest("credentials/cred_" + "a".repeat(32), { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+  await expect(ownerPodRequest(root + "/unreviewed", { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+});
+
 it("re-opens pod session transparently on 401 when pooled sandbox recycles without endpointVersion bump", async () => {
   pod.openPodSession.mockClear();
   let activeSession = "pst1_expired_after_idle_recycle";
@@ -475,4 +652,96 @@ it("admits sovereign pod plaid vault routes only for app POST requests with pkm.
     expect(res.ok).toBe(true);
   }
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+
+const credentialRetryRoute = `browser/tasks/browser_${"a".repeat(32)}/credentials/transient`;
+function credentialRetryConnection(role = "app", scopes = ["browser.control", "pod.status", "pkm.read", "browser.observe"], hushhId = "ha1_owner") {
+  return { endpoint: { hushhId, url: `https://${hushhId}.a.run.app`, endpointVersion: 1 },
+    session: { session: "synthetic-renewed-session", role, scopes } };
+}
+
+it("retries an admitted credential write once with its original sealed body", async () => {
+  pod.currentPodConnection.mockReset().mockResolvedValueOnce(credentialRetryConnection()).mockResolvedValue(credentialRetryConnection());
+  pod.openPodSession.mockReset().mockResolvedValue(credentialRetryConnection().session);
+  let requests = 0;
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({}, { status: ++requests === 1 ? 401 : 200 }));
+  const body = JSON.stringify({ sealed: "synthetic-envelope" });
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  expect((await ownerPodRequest(credentialRetryRoute, { method: "POST", body }, ports, "ha1_owner")).ok).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls.map(([, init]) => init.body)).toEqual([body, body]);
+  expect(pod.openPodSession).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { label: "Browser scope", route: credentialRetryRoute, next: credentialRetryConnection("app", ["browser.observe"]), error: "POD_BROWSER_REQUEST_REFUSED" },
+  { label: "Browser role", route: credentialRetryRoute, next: credentialRetryConnection("device"), error: "POD_BROWSER_REQUEST_REFUSED" },
+  { label: "activity app scope", route: "agent-chat/browser-activity", next: credentialRetryConnection("app", ["browser.control"]), error: "POD_CHAT_REQUEST_INVALID" },
+  { label: "pod identity", route: credentialRetryRoute, next: credentialRetryConnection("app", ["browser.control"], "ha1_other"), error: "POD_DIRECT_OWNER_MISMATCH" },
+])("refuses renewed $label before retransmitting a credential write", async ({ route, next, error }) => {
+  pod.currentPodConnection.mockReset().mockResolvedValueOnce(credentialRetryConnection()).mockResolvedValue(next);
+  pod.openPodSession.mockReset().mockResolvedValue(next.session);
+  const fetch = vi.fn(async () => Response.json({}, { status: 401 }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports, "ha1_owner")).rejects.toThrow(error);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it.each(["caller", "owner", "vault"] as const)("refuses a retired %s after credential session renewal", async retired => {
+  let current = true;
+  pod.currentPodConnection.mockReset().mockResolvedValue(credentialRetryConnection());
+  pod.openPodSession.mockReset().mockImplementation(async () => {
+    if (retired === "caller") current = false;
+    if (retired === "owner") publishValidatedAuthSessionPrincipal({ firebaseUid: "other", ownerId: "other", accountGeneration: 1 });
+    if (retired === "vault") advanceVaultSessionEpoch();
+    return credentialRetryConnection().session;
+  });
+  const fetch = vi.fn(async () => Response.json({}, { status: 401 }));
+  const ports = { transport: async () => ({}), fetch, isCurrent: () => current } as Parameters<typeof ownerPodRequest>[2];
+  await expect(ownerPodRequest(credentialRetryRoute, { method: "POST", body: "{}" }, ports, "ha1_owner")).rejects.toThrow(/POD_(OWNER|VAULT_SESSION)_CHANGED/);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("admits receipt resolve (POST) and sync-hint (GET) only with app pkm.read authority and refuses wrong methods or unreviewed paths", async () => {
+  const fetch = vi.fn(async () => Response.json({ ok: true }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const accountId = "a".repeat(32);
+  const resolveRoute = `connectors/gmail/accounts/${accountId}/receipts/resolve`;
+  const hintRoute = `connectors/gmail/accounts/${accountId}/receipts/sync-hint?credential_id=cred_1`;
+  const connection = {
+    endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app", endpointVersion: 1 },
+    session: { session: "pst1_valid", role: "device", scopes: ["pkm.read"] },
+  };
+  pod.currentPodConnection.mockResolvedValue(connection);
+
+  // Wrong role and missing scope refused before any network dispatch.
+  await expect(ownerPodRequest(resolveRoute, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(hintRoute, { method: "GET" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  connection.session.role = "app";
+  connection.session.scopes = ["pod.status"];
+  await expect(ownerPodRequest(resolveRoute, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(hintRoute, { method: "GET" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+
+  // Exact method enforcement + unreviewed receipt path rejection.
+  connection.session.scopes = ["pkm.read"];
+  await expect(ownerPodRequest(resolveRoute, { method: "GET" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(hintRoute, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(hintRoute, { method: "GET", body: "{}" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(`connectors/gmail/accounts/${accountId}/receipts/unreviewed`, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+
+  // Admitted routes forward cleanly with exact query string preserved.
+  expect((await ownerPodRequest(resolveRoute, { method: "POST", body: JSON.stringify({ source_id: "grs1_x" }) }, ports)).ok).toBe(true);
+  expect((await ownerPodRequest(hintRoute, { method: "GET" }, ports)).ok).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[0]?.[0]).toBe(`https://owner.a.run.app/api/one/pod/${resolveRoute}`);
+  expect(fetch.mock.calls[1]?.[0]).toBe(`https://owner.a.run.app/api/one/pod/${hintRoute}`);
+
+  // Older pods returning 404 on optional sync-hint probe must NOT spam refreshEndpointFromHub.
+  pod.refreshEndpointFromHub.mockClear();
+  fetch.mockResolvedValueOnce(Response.json({ detail: "Not Found" }, { status: 404 }));
+  const missingHint = await ownerPodRequest(hintRoute, { method: "GET" }, ports);
+  expect(missingHint.status).toBe(404);
+  expect(pod.refreshEndpointFromHub).not.toHaveBeenCalled();
 });

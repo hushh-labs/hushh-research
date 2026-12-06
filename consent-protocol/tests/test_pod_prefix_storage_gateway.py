@@ -80,6 +80,9 @@ class _TestClientRequestsAdapter:
     def get(self, url: str, **kwargs: Any) -> Any:
         return self._call("GET", url, **kwargs)
 
+    def post(self, url: str, **kwargs: Any) -> Any:
+        return self._call("POST", url, **kwargs)
+
     def put(self, url: str, **kwargs: Any) -> Any:
         return self._call("PUT", url, **kwargs)
 
@@ -434,3 +437,223 @@ def test_storage_gateway_reuses_gcs_store_and_maps_backing_errors_to_503(
         assert put_resp.status_code == 503
     finally:
         set_storage_gateway_overrides_for_tests()
+
+
+def test_prefix_store_wires_hub_refresh_alongside_bootstrap_env_token_and_retries_broker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hushh_mcp.services.pod_hub_client as hub_mod
+
+    mint_attempts = 0
+
+    class _FakeHubClient:
+        def mint_storage_prefix_bearer(self) -> tuple[str, int]:
+            nonlocal mint_attempts
+            mint_attempts += 1
+            if mint_attempts == 1:
+                raise RuntimeError("transient hub cold-start blip")
+            return ("refreshed-hub-bearer", 900)
+
+    monkeypatch.setenv("POD_STORAGE_PREFIX_BEARER_TOKEN", "bootstrap-15m-token")
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example")
+    monkeypatch.setattr(hub_mod, "PodHubClient", _FakeHubClient)
+
+    seen_auth: list[str] = []
+
+    class _MockResp:
+        def __init__(self, status_code: int, content: bytes, headers: dict[str, str]) -> None:
+            self.status_code = status_code
+            self.content = content
+            self.headers = headers
+
+        def close(self) -> None:
+            pass
+
+    class _OkSession:
+        def get(self, url: str, **kwargs: Any) -> Any:
+            seen_auth.append((kwargs.get("headers") or {}).get("Authorization", ""))
+            return _MockResp(200, b"ok", {"ETag": '"gen-1"'})
+
+    store = PrefixTokenObjectStore(
+        "https://hub.example/api/one/pod/storage-gateway/pods/ha1_refresh_01",
+        session=_OkSession(),
+    )
+    assert store._token_provider is not None
+    # Initial call uses bootstrap token within the 840s proactive window.
+    data, _ = store.get_with_generation_blocking("head.json")
+    assert data == b"ok"
+    assert seen_auth == ["Bearer bootstrap-15m-token"]
+
+    # Expire the 840s window: _current_token retries the transient blip once and mints fresh.
+    store._token_expires_at = 0.0
+    if store._process_cache_key is not None:
+        from hushh_mcp.services.pod_s3_object_store import _PROCESS_PREFIX_TOKEN_CACHE
+
+        _PROCESS_PREFIX_TOKEN_CACHE.pop(store._process_cache_key, None)
+    data2, _ = store.get_with_generation_blocking("head.json")
+    assert data2 == b"ok"
+    assert mint_attempts == 2
+    assert seen_auth[-1] == "Bearer refreshed-hub-bearer"
+
+
+async def test_prefix_gateway_gcs_start_offset_and_parallel_cold_projection_wire_roundtrip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.pod_commit_log import GcsObjectStore
+    from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
+    from tests.floci_wire_harness import floci_gcp_wire_environment
+
+    secret = "prefix_gateway_gcs_wire_secret_material_32b"  # noqa: S105
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
+    monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, secret)
+    monkeypatch.setenv(PREFIX_ALLOW_LOOPBACK_HTTP_ENV, "1")
+
+    with floci_gcp_wire_environment() as gcp_env:
+        monkeypatch.setenv("FLOCI_GCP_ENDPOINT_URL", gcp_env.endpoint_url)
+        gcs_store = GcsObjectStore("hussh-hosted-pods-test")
+        reg = _FakeRegistry(
+            {
+                "user_id": "owner-gw-gcs-01",
+                "hushh_id": "ha1_gw_gcs_01",
+                "placement_epoch": 1,
+                "status": "provisioned",
+                "backend_metadata": {},
+            }
+        )
+        set_storage_gateway_overrides_for_tests(
+            store_factory=lambda: gcs_store,
+            registry_factory=lambda: reg,
+        )
+        try:
+            app = FastAPI()
+            app.include_router(gateway_router)
+            with TestClient(app) as client:
+                token, _ = mint_prefix_gateway_token(
+                    owner_id="owner-gw-gcs-01",
+                    hushh_id="ha1_gw_gcs_01",
+                    placement_epoch=1,
+                    ttl_seconds=600,
+                )
+                prefix_store = PrefixTokenObjectStore(
+                    "http://127.0.0.1:8080/api/one/pod/storage-gateway/pods/ha1_gw_gcs_01",
+                    bearer_token=token,
+                    session=_TestClientRequestsAdapter(client),
+                )
+                writer = PodCommitLog(prefix_store, b"P" * 32, owner_id="ha1_gw_gcs_01")
+                for idx in range(36):
+                    kind = (
+                        "pod_config_v1" if idx == 0 else "browser_task_v1" if idx == 20 else "note"
+                    )
+                    await writer.append(kind, {"idx": idx})
+
+                # Verify wide limit<=1000 and cursor startOffset resumption over GCS wire.
+                page1, cur1 = await prefix_store.list_page("records", limit=15)
+                assert len(page1) == 15 and cur1 == page1[-1]
+                page2, cur2 = await prefix_store.list_page("records", cursor=cur1, limit=500)
+                assert len(page2) == 21 and cur2 == ""
+                assert page1 + page2 == sorted(set(page1 + page2))
+
+                cold_reader = PodCommitLog(prefix_store, b"P" * 32, owner_id="ha1_gw_gcs_01")
+                recovered = await OwnerRecoveryProjection(owner="ha1_gw_gcs_01").replay(cold_reader)
+                assert [row["kind"] for row in recovered] == [
+                    "pod_config_v1",
+                    "browser_task_v1",
+                ]
+
+                # Verify POST ?batch=get contract: returns existing blobs + missing list,
+                # and fails closed (403) on cross-prefix or path-traversal attempts.
+                batch_keys = [page1[0], page2[-1], "records/000000009999-missing1.bin"]
+                batch_map = await prefix_store.get_many(batch_keys, prefix="records")
+                assert isinstance(batch_map[page1[0]], bytes)
+                assert isinstance(batch_map[page2[-1]], bytes)
+                assert batch_map["records/000000009999-missing1.bin"] is None
+
+                headers = {"Authorization": f"Bearer {token}"}
+                escape_resp = client.post(
+                    "/api/one/pod/storage-gateway/pods/ha1_gw_gcs_01/records?batch=get",
+                    headers=headers,
+                    json={"keys": ["../ha1_other/head.json"]},
+                )
+                assert escape_resp.status_code == 403
+                cross_prefix_resp = client.post(
+                    "/api/one/pod/storage-gateway/pods/ha1_gw_gcs_01/records?batch=get",
+                    headers=headers,
+                    json={"keys": ["projections/owner-recovery-v2.bin"]},
+                )
+                assert cross_prefix_resp.status_code == 403
+                oversized_keys_resp = client.post(
+                    "/api/one/pod/storage-gateway/pods/ha1_gw_gcs_01/records?batch=get",
+                    headers=headers,
+                    json={"keys": [f"records/{i:012d}-aaaa1111.bin" for i in range(101)]},
+                )
+                assert oversized_keys_resp.status_code == 400
+        finally:
+            set_storage_gateway_overrides_for_tests()
+
+
+async def test_prefix_gateway_cold_replay_uses_batched_get_many_and_falls_back_on_405(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
+    from tests.floci_wire_harness import floci_prefix_gateway_environment
+
+    secret = b"prefix_batch_fallback_secret_material_32b"
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, secret.decode("utf-8"))
+    monkeypatch.setenv(PREFIX_ALLOW_LOOPBACK_HTTP_ENV, "1")
+
+    with floci_prefix_gateway_environment(secret=secret) as gw:
+        token, _ = mint_prefix_gateway_token(
+            owner_id="owner-batch-01",
+            hushh_id="ha1_batch_01",
+            placement_epoch=1,
+            ttl_seconds=600,
+            secret=secret,
+        )
+        prefix_url = f"{gw.endpoint_url}/pods/ha1_batch_01"
+        writer_store = PrefixTokenObjectStore(prefix_url, bearer_token=token)
+        writer = PodCommitLog(writer_store, b"B" * 32, owner_id="ha1_batch_01")
+        for idx in range(135):
+            kind = "pod_config_v1" if idx == 0 else "browser_task_v1" if idx == 100 else "note"
+            await writer.append(kind, {"idx": idx})
+
+        # Cold replay over real loopback Floci prefix gateway uses <= 2 batch POSTs
+        # instead of 135 individual GETs.
+        reader_store = PrefixTokenObjectStore(prefix_url, bearer_token=token)
+        post_calls: list[int] = []
+        record_get_calls: list[str] = []
+        orig_get_many = reader_store.get_many_blocking
+        orig_get = reader_store.get_with_generation_blocking
+
+        def spy_get_many(keys, *, prefix="records"):
+            post_calls.append(len(keys))
+            return orig_get_many(keys, prefix=prefix)
+
+        def spy_get(key):
+            if key.startswith("records/"):
+                record_get_calls.append(key)
+            return orig_get(key)
+
+        monkeypatch.setattr(reader_store, "get_many_blocking", spy_get_many)
+        monkeypatch.setattr(reader_store, "get_with_generation_blocking", spy_get)
+
+        reader_log = PodCommitLog(reader_store, b"B" * 32, owner_id="ha1_batch_01")
+        recovered = await OwnerRecoveryProjection(owner="ha1_batch_01").replay(reader_log)
+        assert [row["kind"] for row in recovered] == ["pod_config_v1", "browser_task_v1"]
+        assert len(post_calls) == 2
+        assert sum(post_calls) == 135
+        assert record_get_calls == []
+
+        # Rolling-upgrade fallback: if hub does not yet support batch=get (NotImplementedError),
+        # PodCommitLog falls back cleanly to single-record GETs without failing replay.
+        fallback_store = PrefixTokenObjectStore(prefix_url, bearer_token=token)
+        monkeypatch.setattr(
+            fallback_store,
+            "get_many_blocking",
+            lambda _keys, *, prefix="records": (_ for _ in ()).throw(
+                NotImplementedError("older hub")
+            ),
+        )
+        fallback_log = PodCommitLog(fallback_store, b"B" * 32, owner_id="ha1_batch_01")
+        assert len(await fallback_log.replay()) == 135

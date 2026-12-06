@@ -1,7 +1,7 @@
 import { Code2 } from "./legacy-ui-icons";
 import {
   ProfilePaneAccountIcon, ProfilePaneAppearanceIcon, ProfilePaneSecurityIcon,
-  ProfilePaneDevicesIcon, ProfilePaneConnectorsIcon, ProfilePaneInviteIcon,
+  ProfilePaneDevicesIcon, ProfilePaneConnectorsIcon, ProfilePaneHostingIcon, ProfilePaneInviteIcon,
   ProfilePaneHelpIcon, ProfilePrivacyPolicyIcon, ProfilePaneTermsIcon,
   ProfilePaneSignOutIcon, ProfilePaneWalletIcon, ProfilePaneWorldModelIcon,
   ProfilePreferenceAppearanceIcon, ProfilePreferenceAccentIcon, ProfilePreferenceVoiceIcon,
@@ -27,7 +27,7 @@ import {
 export const PROFILE_ICONS = {
   account: ProfilePaneAccountIcon, preferences: ProfilePaneAppearanceIcon,
   security: ProfilePaneSecurityIcon, devices: ProfilePaneDevicesIcon,
-  connectors: ProfilePaneConnectorsIcon, invite: ProfilePaneInviteIcon,
+  connectors: ProfilePaneConnectorsIcon, hosting: ProfilePaneHostingIcon, invite: ProfilePaneInviteIcon,
   support: ProfilePaneHelpIcon, privacy: ProfilePrivacyPolicyIcon,
   terms: ProfilePaneTermsIcon, signOut: ProfilePaneSignOutIcon,
   memory: ProfilePaneWalletIcon, worldModel: ProfilePaneWorldModelIcon,

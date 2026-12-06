@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 from typing import Any, Optional
 
 # A pod is a pod: assert pod-mode BEFORE importing app code that may read it.
@@ -56,6 +57,10 @@ from api.routes.one.pod_agent_chat import router as pod_agent_chat_router
 from api.routes.one.pod_ai_selection import router as pod_ai_selection_router
 from api.routes.one.pod_answer_composition import router as pod_answer_composition_router
 from api.routes.one.pod_browser import router as pod_browser_router
+from api.routes.one.pod_calendar_invitations import router as pod_calendar_invitations_router
+from api.routes.one.pod_calendar_meetings import router as pod_calendar_meetings_router
+from api.routes.one.pod_calendar_schedule import router as pod_calendar_schedule_router
+from api.routes.one.pod_calendar_sync import router as pod_calendar_sync_router
 from api.routes.one.pod_capabilities import (
     ai_selection_capability,
     connectors_capability,
@@ -67,6 +72,7 @@ from api.routes.one.pod_connectors import router as pod_connectors_router
 from api.routes.one.pod_files import router as pod_files_router
 from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
 from api.routes.one.pod_information_exchange import router as pod_information_exchange_router
+from api.routes.one.pod_live_direct import router as pod_live_direct_router
 from api.routes.one.pod_mail_followups import router as pod_mail_followups_router
 from api.routes.one.pod_maintenance import router as pod_maintenance_router  # noqa: E402
 from api.routes.one.pod_maintenance import (
@@ -125,7 +131,28 @@ from mcp_modules.log_redaction import (  # noqa: E402,PLC0415
     install_sensitive_log_filter as _install_pod_log_redaction,
 )
 
-logging.basicConfig(level=logging.INFO)
+
+class _MaxLevelFilter(logging.Filter):
+    """Route INFO/DEBUG to stdout so Cloud Logging keeps healthy pod logs off ERROR."""
+
+    def __init__(self, exclusive_upper: int) -> None:
+        super().__init__()
+        self._exclusive_upper = exclusive_upper
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno < self._exclusive_upper
+
+
+def _configure_pod_logging() -> None:
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setLevel(logging.DEBUG)
+    stdout_handler.addFilter(_MaxLevelFilter(logging.WARNING))
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setLevel(logging.WARNING)
+    logging.basicConfig(level=logging.INFO, handlers=[stdout_handler, stderr_handler])
+
+
+_configure_pod_logging()
 _install_pod_log_redaction()
 
 logger = logging.getLogger(__name__)
@@ -141,6 +168,7 @@ _POD_ROUTERS = (
     # The turn route: this is what makes a pod run Agent One rather than merely
     # host its prompt. Flag-gated off and pod-mode-only; see api/routes/one/pod_turn.py.
     pod_turn_router,
+    pod_live_direct_router,
     pod_agent_chat_router,
     # The learning loop's doors: conversation close (review on the conversation's
     # model), owner revoke, provider consent and memory status. Same admission as
@@ -149,6 +177,10 @@ _POD_ROUTERS = (
     pod_ai_selection_router,  # the owner's sealed "Bring your own AI"; same two doors
     pod_connectors_router,
     pod_todo_sources_router,
+    pod_calendar_invitations_router,
+    pod_calendar_meetings_router,
+    pod_calendar_schedule_router,
+    pod_calendar_sync_router,
     pod_mail_followups_router,
     pod_actions_router,
     pod_gmail_push_router,
@@ -573,6 +605,9 @@ async def _pod_startup() -> None:
     app.state.browser_composition = None
     app.state.browser_task_runtime = None
     app.state.browser_unavailable_code = "BROWSER_DISABLED"
+    from hushh_mcp.services.pod_browser.session_erasure import install_session_cleanup
+
+    install_session_cleanup(app, log=boot_log, dek=boot_dek, logger=logger)
     if os.getenv("POD_COMPUTER_USE_ENABLED", "").lower() in {"1", "true"}:
         from hushh_mcp.services.pod_browser.composition import install_browser_startup
 
@@ -630,6 +665,10 @@ async def _stop_files_queue() -> None:
         await browser.close()
         app.state.browser_composition = None
         app.state.browser_task_runtime = None
+    cleanup = getattr(app.state, "browser_session_cleanup", None)
+    if cleanup is not None:
+        cleanup.close()
+        app.state.browser_session_cleanup = None
 
     import contextlib  # noqa: PLC0415
 

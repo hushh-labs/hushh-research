@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from typing import Literal
+from urllib.parse import urlsplit
 
 from .contracts import (
     BrowserAction,
@@ -35,6 +36,7 @@ class BrowserControl:
         authority: BrowserAuthorityPort,
         wall_clock: Callable[[], float] = time.time,
         clock: Callable[[], float] = time.monotonic,
+        on_change: Callable[[], None] | None = None,
     ) -> None:
         self.binding = binding
         self.readiness = readiness
@@ -42,20 +44,25 @@ class BrowserControl:
         self._authority = authority
         self._wall_clock = wall_clock
         self._clock = clock
+        self._on_change = on_change
         self._lock = asyncio.Lock()
         self._mode: Literal["agent", "owner", "stopped", "uncertain"] = "agent"
         self._epoch = 1
         self._sequence = 0
         self._actions = 0
+        self._max_actions = 60
         self._native_calls: set[str] = set()
         self._active_seconds = 0.0
         self._agent_started = clock()
         self._last_activity = clock()
         self._initialized = False
         self._frame: BrowserFrame | None = None
+        self._visited_origins: list[str] = []
         self._revision = 1
         self._outcome_uncertain = False
         self._viewport = BrowserViewport()
+        self._secret_entry = False
+        self.credentials = None
         bind_scope = getattr(executor, "bind_scope_validator", None)
         if bind_scope is not None:
             bind_scope(self.require_execution_scope)
@@ -64,6 +71,29 @@ class BrowserControl:
         scope.remaining(self._wall_clock)
         if scope.control_epoch != self._epoch or scope.actor != self._mode:
             raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+
+    def require_action_budget(self, actor: str) -> None:
+        active_seconds = self._active_seconds + (
+            max(0.0, self._clock() - self._agent_started) if actor == "agent" else 0
+        )
+        if actor == "agent" and (self._actions >= self._max_actions or active_seconds >= 900):
+            raise BrowserRefused("BROWSER_CONTINUATION_REQUIRED")
+
+    def extend_action_budget(self, bonus: int = 60) -> int:
+        """Grant +60 continuation steps on explicit owner handback (capped at 240 total)."""
+        step = max(0, min(int(bonus), 60))
+        self._max_actions = min(240, max(self._max_actions, self._actions + step))
+        return self._max_actions
+
+    async def refresh_tabs(self):
+        """Fetch fresh tab metadata across in-process or IPC-connected executors."""
+        async_fn = getattr(self._executor, "refresh_tabs", None)
+        if callable(async_fn):
+            try:
+                return tuple(await async_fn())
+            except BrowserRefused:
+                return self.tabs
+        return self.tabs
 
     def admit_native_call(self, call_id: str) -> None:
         if not isinstance(call_id, str) or not 1 <= len(call_id) <= 256:
@@ -75,6 +105,11 @@ class BrowserControl:
     @property
     def viewport(self) -> BrowserViewport:
         return self._viewport
+
+    @property
+    def tabs(self):
+        fn = getattr(self._executor, "list_tabs", None)
+        return tuple(fn()) if callable(fn) else ()
 
     @property
     def downloads(self) -> BrowserDownloads | None:
@@ -96,7 +131,29 @@ class BrowserControl:
     @property
     def latest_frame(self) -> BrowserFrame | None:
         """Memory-only owner preview; never a model observation grant."""
-        return self._frame
+        return None if self._secret_entry else self._frame
+
+    @property
+    def visited_origins(self) -> tuple[str, ...]:
+        return tuple(self._visited_origins)
+
+    def _record_frame_origin(self, frame: BrowserFrame) -> None:
+        if frame.url == "about:blank":
+            return
+        try:
+            parsed = urlsplit(frame.url)
+            origin = public_origin(f"{parsed.scheme}://{parsed.netloc}")
+        except Exception:
+            return
+        if origin in self._visited_origins:
+            self._visited_origins.remove(origin)
+        self._visited_origins.insert(0, origin)
+        if len(self._visited_origins) > 20:
+            del self._visited_origins[20:]
+
+    def _notify(self) -> None:
+        if self._on_change is not None:
+            self._on_change()
 
     @property
     def control_epoch(self) -> int:
@@ -132,13 +189,20 @@ class BrowserControl:
     ) -> BrowserFrame:
         async with self._lock:
             await self._check()
+            if self._secret_entry:
+                raise BrowserRefused("BROWSER_MODEL_OBSERVATION_PAUSED")
             if actor != self._mode or action.control_epoch != self._epoch:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
-            qualified_native_focus = (
-                native_focus
-                and self.readiness.cloud == "azure"
-                and self.readiness.model_transport
-                == "hushh_mcp.runtime_providers.azure_browser_adk.AzureBrowserAdkModel"
+            qualified_native_focus = native_focus and (
+                (
+                    self.readiness.cloud == "azure"
+                    and self.readiness.model_transport
+                    == "hushh_mcp.runtime_providers.azure_browser_adk.AzureBrowserAdkModel"
+                )
+                or (
+                    self.readiness.model_transport_verified
+                    and self.readiness.model_transport == "google.adk.models.google_llm.Gemini"
+                )
             )
             if actor != "owner" and (
                 action.operation == "resize" or action.focus_existing and not qualified_native_focus
@@ -153,11 +217,9 @@ class BrowserControl:
                 if action.url is None:
                     raise BrowserRefused("BROWSER_ACTION_INVALID")
                 public_origin(action.url)
-            active_seconds = self._active_seconds + (
-                max(0.0, self._clock() - self._agent_started) if actor == "agent" else 0
-            )
-            if actor == "agent" and (self._actions >= 60 or active_seconds >= 900):
-                raise BrowserRefused("BROWSER_CONTINUATION_REQUIRED")
+            elif action.operation == "new_tab" and action.url is not None:
+                public_origin(action.url)
+            self.require_action_budget(actor)
             # Admission and exact approval apply even when the model omits its
             # native safety_decision. Typing may transmit before any submit.
             scope = BrowserExecutionScope(
@@ -171,7 +233,7 @@ class BrowserControl:
             await self._check()
             if actor != self._mode or action.control_epoch != self._epoch:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
-            effect = action.operation not in {"observe", "hover", "scroll"}
+            effect = action.operation not in {"observe", "hover", "scroll", "switch_tab"}
             if effect:
                 await self._authority.journal_dispatch(self.binding, action)
                 await self._check()
@@ -209,7 +271,9 @@ class BrowserControl:
                 self.require_execution_scope(scope)
                 self._viewport = expected
                 self._frame = frame
+                self._record_frame_origin(frame)
                 self._revision += 1
+                self._notify()
                 return frame
             except BaseException as exc:
                 uncertain = (
@@ -225,6 +289,7 @@ class BrowserControl:
                     if self._mode != "stopped":
                         self._mode = "uncertain"
                         self._revision += 1
+                        self._notify()
                 raise
             finally:
                 # Watching frames is not activity; an unattended preview must
@@ -234,12 +299,15 @@ class BrowserControl:
 
     async def take_control(self, *, interrupt: Callable[[], Awaitable[None]] | None = None) -> int:
         await self._check()
+        if self._secret_entry:
+            raise BrowserRefused("BROWSER_CREDENTIAL_ENTRY_ACTIVE")
         if self._mode == "agent":
             self._active_seconds += max(0.0, self._clock() - self._agent_started)
         # Publish the observation/input fence before joining an active action.
         self._mode = "owner"
         self._epoch += 1
         self._revision += 1
+        self._notify()
         # Join startup before cancelling the model worker: cancellation closes a
         # partially initialized executor. The owner fence already blocks screens.
         if not self._initialized:
@@ -256,9 +324,69 @@ class BrowserControl:
     async def require_model_observation(self, *, expected_epoch: int | None = None) -> int:
         """Recheck before ADK sees a tool frame AND before each provider request."""
         await self._check()
-        if self._mode != "agent" or (expected_epoch is not None and self._epoch != expected_epoch):
+        if (
+            self._secret_entry
+            or (self.credentials is not None and self.credentials.owner_pending)
+            or self._mode != "agent"
+            or (expected_epoch is not None and self._epoch != expected_epoch)
+        ):
             raise BrowserRefused("BROWSER_MODEL_OBSERVATION_PAUSED")
         return self._epoch
+
+    async def begin_secret_entry(self, epoch: int, *, interrupt=None) -> int:
+        await self._check()
+        if self._secret_entry or epoch != self._epoch:
+            raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+        self._secret_entry = True
+        self._last_activity = self._clock()
+        self._epoch += 1
+        self._revision += 1
+        self._frame = None
+        self._notify()
+        if interrupt is not None:
+            try:
+                await interrupt()
+            except BaseException:
+                await asyncio.shield(self.abort_secret_entry(uncertain=False))
+                raise
+        return self._epoch
+
+    async def finish_secret_entry(self, epoch: int) -> None:
+        await self._check()
+        if not self._secret_entry or self._epoch != epoch:
+            raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+        clear = getattr(self._executor, "require_clear_secret_inputs", None)
+        if clear is None:
+            raise BrowserRefused("BROWSER_SECRET_CLEANUP_UNCONFIRMED")
+        await clear()
+        action = BrowserAction(
+            operation="observe", sequence=self.next_sequence, control_epoch=epoch
+        )
+        scope = BrowserExecutionScope(
+            sequence=action.sequence,
+            control_epoch=epoch,
+            actor=self._mode,
+            deadline_at=min(self.binding.expires_at, self._wall_clock() + 30),
+        )
+        await self._authority.authorize_action(self.binding, action, scope=scope)
+        frame = await self._executor.execute(action, scope=scope)
+        await self._check()
+        self.require_execution_scope(scope)
+        require_frame_geometry(frame, action, self.viewport)
+        self._sequence, self._frame = action.sequence, frame
+        self._record_frame_origin(frame)
+        self._secret_entry = False
+        self._revision += 1
+        self._notify()
+
+    async def abort_secret_entry(self, *, uncertain: bool) -> None:
+        self._outcome_uncertain |= uncertain
+        self._mode = "uncertain" if uncertain else "stopped"
+        self._epoch += 1
+        self._revision += 1
+        self._frame = None
+        self._notify()
+        await self._executor.close()
 
     async def export_session(self, approved_origins: frozenset[str]) -> RememberedState:
         """Owner-only retention path, excluded from ADK tools and observations."""
@@ -296,6 +424,11 @@ class BrowserControl:
             await self._check()
             if self._mode != "owner":
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+            if self._secret_entry:
+                raise BrowserRefused("BROWSER_SECRET_FIELDS_NOT_CLEARED")
+            clear = getattr(self._executor, "require_clear_secret_inputs", None)
+            if clear is not None:
+                await clear()
             # Observe under owner control first. No credential-entry frames are
             # delivered to the model until explicit handback succeeds.
             action = BrowserAction(
@@ -314,11 +447,16 @@ class BrowserControl:
             await self._check()
             self._sequence = action.sequence
             self._frame = frame
+            self._record_frame_origin(frame)
+            if self.credentials is not None:
+                self.credentials.owner_pending = False
+                self.credentials.selection = None
             self._mode = "agent"
             self._agent_started = self._clock()
             self._epoch += 1
             self._revision += 1
             self._last_activity = self._clock()
+            self._notify()
             return frame
 
     async def stop(self) -> None:
@@ -329,6 +467,7 @@ class BrowserControl:
         self._epoch += 1
         self._revision += 1
         self._frame = None
+        self._notify()
         await self._executor.close()
         async with self._lock:
             self._initialized = False
@@ -341,6 +480,7 @@ class BrowserControl:
             self._epoch += 1
             self._revision += 1
             self._frame = None
+            self._notify()
             await self._executor.close()
             self._initialized = False
             return True

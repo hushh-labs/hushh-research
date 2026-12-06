@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 STATE_EXECUTION_SURFACE = "temp:one_execution_surface"
 STATE_EXTERNAL_READ = "temp:one_external_read_invocation"
 STATE_EXTERNAL_READ_CONTINUATION = "temp:one_external_read_model_continuation"
+STATE_OWNER_AVAILABILITY_ONLY = "temp:one_owner_availability_only_invocation"
+STATE_PROBE_UNTRUSTED = "temp:one_probe_untrusted_invocation"
+STATE_CHAINED_READ_COUNT = "temp:one_chained_read_count"
 STATE_DRIVE_READ_OUTCOME = "temp:one_drive_read_outcome"
 STATE_MAIL_READ_OUTCOME = "temp:one_mail_read_outcome"
 STATE_CALENDAR_READ_OUTCOME = "temp:one_calendar_read_outcome"
@@ -109,6 +112,9 @@ _CALENDAR_CONNECTION_ANSWERS = {
 _CALENDAR_READ_TOOLS = frozenset(
     {
         "calendar_summary",
+        "calendar_meeting_notes",
+        "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",
@@ -157,6 +163,8 @@ READ_TOOLS = {
     # this invocation's action authority just like a Mail or Drive read, and
     # its arguments/results must be removed from durable ADK history.
     "calendar_summary": None,
+    "calendar_insights": None,
+    "calendar_changes": None,
     "calendar_invitations": None,
     "calendar_calendars": None,
     "calendar_events": None,
@@ -165,6 +173,8 @@ READ_TOOLS = {
     "calendar_free_slots": None,
     "calendar_shared_free_slots": None,
     "calendar_opening_detail": None,
+    "calendar_meeting_notes": None,
+    "calendar_evidence_check": None,
     "search_my_contacts": None,
     # Per-provider admission and owner authority are checked inside the tool.
     # Establish the content barrier before dispatch, regardless of provider.
@@ -175,9 +185,33 @@ READ_TOOLS = {
 }
 
 
+_OWNER_AVAILABILITY_READ_TOOLS = frozenset(
+    {
+        "calendar_calendars",
+        "calendar_availability",
+        "calendar_free_slots",
+        "calendar_shared_free_slots",
+        "calendar_opening_detail",
+        "search_my_contacts",
+    }
+)
+_MAX_CHAINED_OWNER_READS = 16
+_MAX_MAIL_DRILLDOWNS = 4
+
+
 def external_read_active(context: Any) -> bool:
     invocation = getattr(context, "invocation_id", None)
     return bool(invocation) and context.state.get(STATE_EXTERNAL_READ) == invocation
+
+
+def untrusted_external_read_active(context: Any) -> bool:
+    """True when untrusted external third-party content was read in this invocation."""
+    invocation = getattr(context, "invocation_id", None)
+    return (
+        bool(invocation)
+        and context.state.get(STATE_EXTERNAL_READ) == invocation
+        and context.state.get(STATE_OWNER_AVAILABILITY_ONLY) != invocation
+    )
 
 
 def _reviewed_mcp_tool(tool: Any) -> bool:
@@ -195,40 +229,155 @@ def _reviewed_mcp_tool(tool: Any) -> bool:
 
 def _reviewable_draft_tool(tool: Any) -> bool:
     # These exact application-owned functions only prepare owner review.
-    # They never execute a Calendar mutation; confirmation retains its own
+    # They never execute a provider mutation; confirmation retains its own
     # owner/grant-bound proposal and single-claim provider-write boundary.
-    if getattr(tool, "name", None) in {
+    from google.adk.tools import FunctionTool
+
+    if type(tool) is not FunctionTool:
+        return False
+    name = getattr(tool, "name", None)
+    if name in {
         "open_calendar_invitation",
         "propose_calendar_event",
         "propose_calendar_reschedule",
         "propose_calendar_cancellation",
     }:
-        from google.adk.tools import FunctionTool
-
         from hushh_mcp.agents.calendar import tools as calendar_tools
 
-        return type(tool) is FunctionTool and tool.func is getattr(calendar_tools, tool.name)
-    if getattr(tool, "name", None) in {"open_gmail_reply_draft", "open_gmail_forward_draft"}:
-        from google.adk.tools import FunctionTool
-
+        return tool.func is getattr(calendar_tools, name)
+    if name in {"open_gmail_reply_draft", "open_gmail_forward_draft"}:
         from hushh_mcp.agents.email import chat_tools as email_chat_tools
 
-        return type(tool) is FunctionTool and tool.func is getattr(email_chat_tools, tool.name)
-    if getattr(tool, "name", None) != "open_gmail_email_draft":
-        return False
+        return tool.func is getattr(email_chat_tools, name)
+    if name == "open_gmail_email_draft":
+        from hushh_mcp.one_adk.agent_tree import open_gmail_email_draft
+
+        return tool.func is open_gmail_email_draft
+    if name in {"propose_drive_file_share", "propose_drive_file_trash"}:
+        from hushh_mcp.one_adk import drive_write_tools
+
+        return tool.func is getattr(drive_write_tools, name)
+    if name in {
+        "propose_drive_share",
+        "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
+        "propose_document_request",
+    }:
+        from hushh_mcp.one_adk import action_tools
+
+        return tool.func is getattr(action_tools, name)
+    if name == "propose_location_action":
+        from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
+
+        return tool.func is propose_location_action
+    return False
+
+
+def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bool:
+    """Allow bounded owner-scoped read and lookup chaining after an earlier read."""
     from google.adk.tools import FunctionTool
 
-    from hushh_mcp.one_adk.agent_tree import open_gmail_email_draft
+    if type(tool) is not FunctionTool:
+        return False
+    invocation = getattr(context, "invocation_id", None)
+    if (
+        not invocation
+        or context.state.get(STATE_PROBE_UNTRUSTED) == invocation
+        or context.state.get(STATE_RECEIPT_HANDBACK) == invocation
+    ):
+        return False
+    tracker = context.state.get(STATE_CHAINED_READ_COUNT)
+    count = (
+        int(tracker.get("count", 0))
+        if isinstance(tracker, Mapping) and tracker.get("invocation") == invocation
+        else 0
+    )
+    if count >= _MAX_CHAINED_OWNER_READS:
+        return False
+    name = getattr(tool, "name", None)
+    if name in {
+        "calendar_summary",
+        "calendar_insights",
+        "calendar_changes",
+        "calendar_invitations",
+        "calendar_calendars",
+        "calendar_events",
+        "calendar_event_detail",
+        "calendar_availability",
+        "calendar_free_slots",
+    }:
+        from hushh_mcp.agents.calendar import tools as calendar_tools
 
-    return type(tool) is FunctionTool and tool.func is open_gmail_email_draft
+        if tool.func is not getattr(calendar_tools, name):
+            return False
+        if name == "calendar_free_slots":
+            contact_guard = context.state.get(STATE_CONTACT_CALENDAR_READ)
+            if isinstance(contact_guard, Mapping) and contact_guard.get("invocation") == invocation:
+                return False
+        return True
+    if name in {"calendar_shared_free_slots", "calendar_opening_detail"}:
+        from hushh_mcp.agents.calendar import opening_tools as calendar_opening_tools
+
+        return tool.func is getattr(calendar_opening_tools, name)
+    if name in {"calendar_meeting_notes", "calendar_evidence_check"}:
+        from hushh_mcp.agents.calendar import evidence_tools as calendar_evidence_tools
+
+        return tool.func is getattr(calendar_evidence_tools, name)
+    if name in {
+        "gmail_search_mail",
+        "gmail_scan_receipts",
+        "gmail_list_needs_reply",
+        "gmail_mailbox_insights",
+    }:
+        from hushh_mcp.agents.email import chat_tools as email_chat_tools
+
+        return tool.func is getattr(email_chat_tools, name)
+    if name in {
+        "discover_workspace_tools",
+        "read_workspace_tool",
+        "read_selected_drive_search_result",
+    }:
+        from hushh_mcp.one_adk import workspace_mcp_tools
+
+        return tool.func is getattr(workspace_mcp_tools, name)
+    if name in {"discover_google_drive_tools", "read_google_drive"}:
+        from hushh_mcp.one_adk import drive_tools
+
+        return tool.func is getattr(drive_tools, name)
+    if name == "inspect_selected_drive_files":
+        from hushh_mcp.one_adk.selected_drive_status import inspect_selected_drive_files
+
+        return tool.func is inspect_selected_drive_files
+    if name in {"list_my_connections", "get_current_time"}:
+        from hushh_mcp.one_adk import action_tools
+
+        return tool.func is getattr(action_tools, name)
+    if name == "search_my_contacts":
+        from hushh_mcp.pod_connectors.contacts_tool import search_my_contacts
+
+        return tool.func is search_my_contacts
+    return False
+
+
+def _mail_drilldown_count(context: Any) -> int:
+    invocation = getattr(context, "invocation_id", None)
+    if not invocation:
+        return _MAX_MAIL_DRILLDOWNS
+    raw = context.state.get(STATE_MAIL_DRILLDOWN_USED)
+    if raw == invocation:
+        return _MAX_MAIL_DRILLDOWNS
+    if isinstance(raw, Mapping) and raw.get("invocation") == invocation:
+        return int(raw.get("count", 0))
+    return 0
 
 
 def _mail_ordinal_drilldown_available(context: Any) -> bool:
-    """True when one strict ordinal-only thread drill-down is still permitted."""
+    """True when bounded strict ordinal-only thread/attachment drill-down is still permitted."""
     invocation = getattr(context, "invocation_id", None)
     if not invocation or context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return False
-    if context.state.get(STATE_MAIL_DRILLDOWN_USED) == invocation:
+    if _mail_drilldown_count(context) >= _MAX_MAIL_DRILLDOWNS:
         return False
     offer = context.state.get("hussh:mail_read_offer")
     return isinstance(offer, dict) and bool(offer.get("message_ids"))
@@ -294,6 +443,7 @@ def _contact_calendar_openings_tool(
     if (
         getattr(tool, "name", None) != "calendar_free_slots"
         or not isinstance(availability, dict)
+        or availability.get("consumed") is True
         or not availability.get("invocation")
         or availability["invocation"] != context.invocation_id
     ):
@@ -367,8 +517,24 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         admitted_scheduled_surface,
         scheduled_finish_tool,
     )
+    from hushh_mcp.one_adk.skill_toolset import is_one_skill_tool
 
     if scheduled_finish_tool(tool, tool_context):
+        return None
+    if is_one_skill_tool(tool):
+        invocation = getattr(tool_context, "invocation_id", None)
+        if invocation and tool_context.state.get(STATE_PROBE_UNTRUSTED) == invocation:
+            return {
+                "status": "blocked",
+                "reason": "connector_read_complete",
+                "message": "Answer from what this chat turn already returned.",
+            }
+        if invocation and tool_context.state.get(STATE_RECEIPT_HANDBACK) == invocation:
+            return {
+                "status": "blocked",
+                "reason": "connector_read_complete",
+                "message": "Answer from what this chat turn already returned.",
+            }
         return None
     if _reviewed_mcp_tool(tool):
         invocation = getattr(tool_context, "invocation_id", None)
@@ -382,6 +548,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         ):
             return {"status": "blocked", "reason": "invocation_required"}
         tool_context.state[STATE_EXTERNAL_READ] = invocation
+        tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
         return None
     if external_read_active(tool_context):
         # A named Contacts lookup explicitly prepared for scheduling may lead
@@ -393,18 +560,51 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             == tool_context.invocation_id
             and _contact_calendar_openings_tool(tool, tool_context, args)
         ):
-            tool_context.state[STATE_CONTACT_CALENDAR_READ] = None
+            tool_context.state[STATE_CONTACT_CALENDAR_READ] = {
+                "invocation": tool_context.invocation_id,
+                "consumed": True,
+            }
             return None
         if (
             _mail_ordinal_drilldown_tool(tool, args, tool_context)
             and tool_context.state.get(STATE_EXTERNAL_READ_CONTINUATION)
             == tool_context.invocation_id
         ):
-            tool_context.state[STATE_MAIL_DRILLDOWN_USED] = tool_context.invocation_id
+            tool_context.state[STATE_MAIL_DRILLDOWN_USED] = {
+                "invocation": tool_context.invocation_id,
+                "count": _mail_drilldown_count(tool_context) + 1,
+            }
+            tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
+            return None
+        if tool_context.state.get(
+            STATE_EXECUTION_SURFACE
+        ) == "typed_chat" and _chainable_owner_read_tool(tool, args, tool_context):
+            if _missing_required_argument(tool, args):
+                return {
+                    "status": "blocked",
+                    "reason": "missing_argument",
+                    "message": "Nothing was read. Call this tool again with the owner's request.",
+                }
+            tracker = tool_context.state.get(STATE_CHAINED_READ_COUNT)
+            count = (
+                int(tracker.get("count", 0))
+                if isinstance(tracker, Mapping)
+                and tracker.get("invocation") == tool_context.invocation_id
+                else 0
+            )
+            tool_context.state[STATE_CHAINED_READ_COUNT] = {
+                "invocation": tool_context.invocation_id,
+                "count": count + 1,
+            }
+            if getattr(tool, "name", "") not in _OWNER_AVAILABILITY_READ_TOOLS:
+                tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             return None
         if (
             (
-                _reviewable_draft_tool(tool)
+                (
+                    _reviewable_draft_tool(tool)
+                    and tool_context.state.get(STATE_PROBE_UNTRUSTED) != tool_context.invocation_id
+                )
                 or (
                     _reviewable_selected_drive_share_tool(tool)
                     and _selected_share_ready(tool_context)
@@ -445,6 +645,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             tool_context.state[STATE_READ_CALL_REFUSED] = invocation
             if retried:
                 tool_context.state[STATE_EXTERNAL_READ] = invocation
+                tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             logger.info("one.read_call_refused reason=missing_argument tool=%s", tool.name)
             return {
                 "status": "blocked",
@@ -456,6 +657,12 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         # Set before any await/dispatch so parallel tool calls cannot race the
         # receipt of retrieved text into a second action.
         tool_context.state[STATE_EXTERNAL_READ] = invocation
+        if tool.name in _OWNER_AVAILABILITY_READ_TOOLS:
+            tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = invocation
+        else:
+            tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
+        if tool.name == "probe_private_connector":
+            tool_context.state[STATE_PROBE_UNTRUSTED] = invocation
     return None
 
 
@@ -552,6 +759,11 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         if isinstance(previous, Mapping) and previous.get("invocation") == invocation:
             return
         status = tool_response.get("status")
+        if status == "not_accessible":
+            # A per-file 403/404 or unsupported binary (e.g. a video recording attached
+            # to a Calendar meeting) must stay reportable to the model instead of
+            # short-circuiting the whole turn as a broken Drive connection.
+            return
         if name == "read_google_drive":
             if status not in {"ok", "permission_required"}:
                 return
@@ -648,7 +860,6 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
 
 
 def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmResponse | None:
-    from hushh_mcp.one_adk.scheduled_one_agent import scheduled_finish_tool
 
     invocation = getattr(callback_context, "invocation_id", None)
     state = getattr(callback_context, "state", {})
@@ -719,35 +930,56 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
                     content=types.Content(role="model", parts=[types.Part(text=answer)]),
                     turn_complete=True,
                 )
-            llm_request.append_instructions(
-                [instruction_template.format(outcome=outcome["outcome"])]
+            append_tail_user_note(
+                llm_request,
+                instruction_template.format(outcome=outcome["outcome"]),
             )
             break
     if external_read_active(callback_context):
-        # This callback runs only after the read's tool result has returned to
-        # the model. A parallel draft call in the original batch stays blocked.
+        # Mark continuation after the read's tool result has returned to the
+        # model while keeping llm_request.config.tools 100% static across steps
+        # so implicit prefix caching stays warm. before_external_read_tool
+        # enforces exact tool identity and blocks unauthorized mutations.
         callback_context.state[STATE_EXTERNAL_READ_CONTINUATION] = callback_context.invocation_id
-        admitted = {
-            name: tool
-            for name, tool in llm_request.tools_dict.items()
-            if scheduled_finish_tool(tool, callback_context)
-            or _reviewed_mcp_tool(tool)
-            or _reviewable_draft_tool(tool)
-            or _contact_calendar_openings_tool(tool, callback_context)
-            or _mail_ordinal_drilldown_tool(tool, None, callback_context)
-            or (
-                _selected_share_ready(callback_context)
-                and _reviewable_selected_drive_share_tool(tool)
-            )
-            or _receipt_handback_tool(tool, callback_context)
-        }
-        declarations = [tool._get_declaration() for tool in admitted.values()]
-        llm_request.tools_dict.clear()
-        llm_request.tools_dict.update(admitted)
-        # Rebuild from the admitted objects; do not preserve provider built-ins
-        # or stale function declarations that bypass the callback boundary.
-        llm_request.config.tools = (
-            [types.Tool(function_declarations=declarations)] if declarations else []
-        )
-        llm_request.config.tool_config = None
     return None
+
+
+def append_tail_user_note(llm_request: Any, note: str) -> None:
+    """Append a transient runtime note to the tail user turn without mutating ``system_instruction``.
+
+    Keeps the static prompt prefix byte-identical for implicit Gemini KV caching.
+    Falls back to appending a ``user`` content entry when ``contents`` is present
+    and holds no prior plain user turn, or to ``system_instruction`` only for
+    minimal synthetic request mocks that lack ``contents``.
+    """
+    text = str(note or "").strip()
+    if not text:
+        return
+    contents = getattr(llm_request, "contents", None)
+    if isinstance(contents, list):
+        part = types.Part(text=text)
+        for content in reversed(contents):
+            parts = getattr(content, "parts", None)
+            if (
+                getattr(content, "role", None) == "user"
+                and isinstance(parts, list)
+                and not any(getattr(existing, "function_response", None) for existing in parts)
+            ):
+                parts.append(part)
+                return
+        contents.append(types.Content(role="user", parts=[part]))
+        return
+    appender = getattr(llm_request, "append_instructions", None)
+    if callable(appender):
+        appender([text])
+        return
+    llm_request.config = getattr(llm_request, "config", None) or types.GenerateContentConfig()
+    current = llm_request.config.system_instruction
+    if isinstance(current, str):
+        llm_request.config.system_instruction = f"{current}\n{text}"
+    elif isinstance(current, types.Content):
+        llm_request.config.system_instruction = current.model_copy(
+            update={"parts": list(current.parts or []) + [types.Part(text=f"\n{text}")]}
+        )
+    else:
+        llm_request.config.system_instruction = text

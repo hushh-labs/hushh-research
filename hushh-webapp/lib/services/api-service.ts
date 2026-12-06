@@ -82,6 +82,7 @@ import {
 import {
   type AuthSessionOwnerSnapshot,
   isValidatedAuthSessionOwnerCurrent,
+  matchesValidatedFirebaseIdentity,
   snapshotValidatedAuthSessionOwner,
   snapshotValidatedAuthSessionPrincipal,
   snapshotAuthSessionGeneration,
@@ -501,7 +502,7 @@ export function webFetchTimeoutMsForPath(path: string): number {
     : path.split("?", 1)[0] ?? "";
   // Memory inference has a 90-second backend budget; allow its response to arrive.
   if (isMemoryRewritePath(path)) return 100_000;
-  if (/^\/api\/one\/pod\/(?:status|session\/(?:challenge|admit|renew))$/.test(pathname)) {
+  if (/^(?:\/u\/[^/]+)?\/api\/one\/pod\/(?:status|session\/(?:challenge|admit|renew))$/.test(pathname)) {
     return OWNER_POD_WAKE_FETCH_TIMEOUT_MS;
   }
   if (pathname === "/api/one/agent-chat/proposals") return LOCATION_COMMAND_PROPOSAL_FETCH_TIMEOUT_MS;
@@ -558,11 +559,19 @@ export async function fetchWithWebTimeout(
     );
   }, timeoutMs);
 
+  let isStreamingResponse = false;
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    // Keep callerSignal wired for the body lifetime of SSE / chunked streams so
+    // aborting a stream controller closes the underlying HTTP stream immediately.
+    isStreamingResponse = contentType.includes("text/event-stream");
+    return response;
   } finally {
     clearTimeout(timer);
-    callerSignal?.removeEventListener("abort", abortFromCaller);
+    if (!isStreamingResponse) {
+      callerSignal?.removeEventListener("abort", abortFromCaller);
+    }
   }
 }
 
@@ -2999,7 +3008,11 @@ export class ApiService {
     durationHours?: number;
     modelProcessingAllowed?: boolean;
     exportEnvelope?: import("@/lib/consent/export-envelope-v2").ConsentExportEnvelopeSubmissionV2;
+    beforeEffect?: () => Promise<void>;
+    isEffectCurrent?: () => boolean;
   }): Promise<Response> {
+    await data.beforeEffect?.();
+    if (data.isEffectCurrent && !data.isEffectCurrent()) throw new Error("CONSENT_OWNER_CHANGED");
     const requestId = data.requestId || data.token;
     const vaultOwnerToken = data.vaultOwnerToken;
     trackEvent("consent_action_submitted", {
@@ -3074,6 +3087,8 @@ export class ApiService {
 
     const response = await apiFetch("/api/consent/pending/approve", {
       method: "POST",
+      beforeDispatch: data.beforeEffect,
+      isEffectCurrent: data.isEffectCurrent,
       headers: {
         Authorization: `Bearer ${vaultOwnerToken}`,
       },
@@ -4176,6 +4191,17 @@ export class ApiService {
     );
   }
 
+  static async searchAgentChatHistory(data: {
+    query: string; cursor?: string; vaultOwnerToken: string; vaultKey: string; signal?: AbortSignal;
+  }): Promise<Response> {
+    return ApiService.agentChatRequest("/api/one/agent-chat/search", {
+      method: "POST", signal: data.signal,
+      headers: { Authorization: `Bearer ${data.vaultOwnerToken}`,
+        "Content-Type": "application/json", ...(await oneChatKeyHeaders(data.vaultKey)) },
+      body: JSON.stringify({ query: data.query, ...(data.cursor ? { cursor: data.cursor } : {}) }),
+    });
+  }
+
   static async getAgentChatHistory(data: {
     conversationId: string;
     vaultOwnerToken: string;
@@ -4183,10 +4209,12 @@ export class ApiService {
     vaultKey: string;
     limit?: number;
     before?: string;
+    transport?: "native-adk-v1";
   }): Promise<Response> {
     const query = new URLSearchParams();
     if (data.limit) query.set("limit", String(data.limit));
     if (data.before) query.set("before", data.before);
+    if (data.transport) query.set("transport", data.transport);
     const suffix = query.toString() ? `?${query.toString()}` : "";
     return ApiService.agentChatRequest(
       `/api/one/agent-chat/history/${encodeURIComponent(data.conversationId)}${suffix}`,
@@ -4476,8 +4504,17 @@ export class ApiService {
   } | null> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     const vaultEpoch = snapshotVaultSessionEpoch();
-    const current = () => Boolean(principal && isValidatedAuthSessionOwnerCurrent(principal)
-      && AuthService.getCurrentUser()?.uid === principal.firebaseUid && isVaultSessionEpochCurrent(vaultEpoch));
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
+    const current = () => Boolean(
+      principal &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }) &&
+      isVaultSessionEpochCurrent(vaultEpoch),
+    );
     const response = await ApiService.ownerPodRequest(
       "memory/status", { method: "GET", cache: "no-store" }, false, undefined, hushhId, current,
     );
@@ -4494,10 +4531,17 @@ export class ApiService {
   ): Promise<{ hushhId: string; provider?: { consent?: string } } | null> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     const vaultEpoch = snapshotVaultSessionEpoch();
-    const current = () => Boolean(principal
-      && isValidatedAuthSessionOwnerCurrent(principal)
-      && AuthService.getCurrentUser()?.uid === principal.firebaseUid
-      && isVaultSessionEpochCurrent(vaultEpoch));
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
+    const current = () => Boolean(
+      principal &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }) &&
+      isVaultSessionEpochCurrent(vaultEpoch),
+    );
     if (!current()) throw new Error("PRIVATE_AGENT_SIGN_IN_REQUIRED");
     let providerConsentToken: string | undefined;
     if (granted) {
@@ -4701,6 +4745,25 @@ export class ApiService {
     };
   }
 
+  /** Persist only the task's server-observed, content-free activity receipt. */
+  static async syncBrowserActivity(input: { conversationId: string; taskId: string; podId: string; vaultKey: string; isCurrent: () => boolean }) {
+    const { parseCompactActivityReceipt } = await import("@/lib/agent/compact-activity-receipt");
+    if (!input.isCurrent()) throw new Error("POD_OWNER_CHANGED");
+    if (!/^[A-Za-z0-9_.:-]{1,160}$/.test(input.conversationId)) throw new Error("BROWSER_ACTIVITY_UNCONFIRMED");
+    const chatHeaders = await oneChatKeyHeaders(input.vaultKey);
+    if (!input.isCurrent()) throw new Error("POD_OWNER_CHANGED");
+    const response = await this.ownerPodRequest("agent-chat/browser-activity", { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", ...chatHeaders }, body: JSON.stringify({ conversation_id: input.conversationId, task_id: input.taskId }) },
+    false, undefined, input.podId, input.isCurrent);
+    if (!input.isCurrent() || !response.ok) throw new Error("BROWSER_ACTIVITY_UNCONFIRMED");
+    const value = await response.json() as Record<string, unknown>;
+    const receipt = parseCompactActivityReceipt(value.receipt);
+    if (!input.isCurrent() || Object.keys(value).sort().join(",") !== "conversation_id,message_id,receipt" ||
+      value.conversation_id !== input.conversationId || typeof value.message_id !== "string" || !/^[A-Za-z0-9_.:-]{1,200}$/.test(value.message_id) ||
+      !receipt || receipt.task_id !== input.taskId) throw new Error("BROWSER_ACTIVITY_UNCONFIRMED");
+    return { conversationId: input.conversationId, messageId: value.message_id, receipt };
+  }
+
   /** Exact app routes only; content never falls back to the shared hub. */
   static async ownerPodRequest(path: string, init: RequestInit = {}, streaming = false,
     onChatAdmission?: (hushhId: string) => void, expectedHushhId?: string, isCurrent?: () => boolean): Promise<Response> {
@@ -4746,8 +4809,19 @@ export class ApiService {
     const uid = principal?.ownerId;
     const vaultEpoch = snapshotVaultSessionEpoch();
     if (!uid || signal?.aborted) throw new Error("BROWSER_OWNER_UNAVAILABLE");
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
     const current = () => {
-      if (signal?.aborted || !principal || !isValidatedAuthSessionOwnerCurrent(principal) || AuthService.getCurrentUser()?.uid !== principal.firebaseUid || !isVaultSessionEpochCurrent(vaultEpoch)) {
+      if (
+        signal?.aborted ||
+        !principal ||
+        !isValidatedAuthSessionOwnerCurrent(principal) ||
+        !matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+          isNative: isNativePlatform,
+          initialJsFirebaseUid: initialJsUid,
+        }) ||
+        !isVaultSessionEpochCurrent(vaultEpoch)
+      ) {
         throw new Error("BROWSER_OWNER_CHANGED");
       }
     };
@@ -4858,8 +4932,16 @@ export class ApiService {
   ): Promise<Response | null> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     const uid = principal?.ownerId;
-    const ownerIsCurrent = () => Boolean(principal && isValidatedAuthSessionOwnerCurrent(principal)
-      && AuthService.getCurrentUser()?.uid === principal.firebaseUid);
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
+    const ownerIsCurrent = () => Boolean(
+      principal &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }),
+    );
     if (!uid || !ownerIsCurrent()) return null;
     const ownerPod = await import("./owner-pod-endpoint");
     let pin = await ownerPod.loadPinnedEndpoint(uid);
@@ -4976,8 +5058,16 @@ export class ApiService {
   } | null> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     const uid = principal?.ownerId;
-    const ownerIsCurrent = () => Boolean(principal && isValidatedAuthSessionOwnerCurrent(principal)
-      && AuthService.getCurrentUser()?.uid === principal.firebaseUid);
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
+    const ownerIsCurrent = () => Boolean(
+      principal &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }),
+    );
     if (!uid || !ownerIsCurrent()) return null;
     const ownerPod = await import("./owner-pod-endpoint");
     if (!(await ownerPod.loadPinnedEndpoint(uid).catch(() => null))) return null;
@@ -5084,9 +5174,7 @@ export class ApiService {
                   raw,
                 )
               ) {
-                return new Error(
-                  "We could not finish importing this statement. Please retry.",
-                );
+                return new Error("Stream ended without terminal event");
               }
               if (
                 /network connection was lost|stream error|failed to fetch|network error/i.test(
@@ -5434,9 +5522,7 @@ export class ApiService {
               });
 
               if (!sawTerminalEvent) {
-                const error = new Error(
-                  "We could not finish importing this statement. Please retry.",
-                );
+                const error = new Error("Stream ended without terminal event");
                 updateNativePortfolioImportDebug({
                   portfolioStreamState: "missing_terminal",
                   portfolioStreamLastError: error.message,

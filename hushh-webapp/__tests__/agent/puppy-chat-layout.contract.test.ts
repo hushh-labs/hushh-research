@@ -27,10 +27,20 @@ function read(relativePath: string): string {
 describe("Puppy One chat layout", () => {
   it("hides One's whole transcript region in Puppy mode, not only its scroller", () => {
     const workspace = read("components/agent/agent-chat-workspace.tsx");
-    const region = workspace.match(
-      /className=\{cn\(\s*"relative min-h-0 flex-1 overflow-hidden",\s*isPuppySurface && "hidden",\s*\)\}\s*inert=\{isHistoryDrawerOpen\}/,
+    // Both One and Puppy occupy absolute inset-0 layers inside one shared
+    // flex-1 GPU stage so neither ever splits column height, and the inactive
+    // transcript is invisible, pointer-events-none, aria-hidden, and inert.
+    expect(workspace).toContain('data-agent-surface-stage="true"');
+    expect(workspace).toContain('data-puppy-surface-layer="true"');
+    expect(workspace).toContain('data-one-transcript-viewport="true"');
+    expect(workspace).toContain("aria-hidden={isPuppySurface || undefined}");
+    expect(workspace).toContain("inert={isHistoryDrawerOpen || isPuppySurface}");
+    expect(workspace).toMatch(
+      /data-one-transcript-viewport="true"[\s\S]*?"absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu/,
     );
-    expect(region).not.toBeNull();
+    expect(workspace).toMatch(
+      /data-one-transcript-viewport="true"[\s\S]*?opacity-0 invisible pointer-events-none/,
+    );
     // The bare, always-displayed form the defect shipped as.
     expect(workspace).not.toContain(
       'className="relative min-h-0 flex-1 overflow-hidden"\n            inert={isHistoryDrawerOpen}',

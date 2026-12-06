@@ -96,70 +96,88 @@ def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domai
     service = SignupWelcomeEmailService(
         token_provider=SimpleNamespace(_get=lambda: "fake-oauth-token")
     )
-    msg = service.build_message(
+    msg_a = service.build_message(
         to_email="teammate@hushh.ai",
         user_id="acct_0123456789abcdef0123456789abcdef",
         display_name="Neelesh Damria",
         issued_at=1_700_000_000,
+        variant="welcome_option_a",
     )
 
-    assert msg["From"] == "Hussh One <one@hushh.ai>"
-    assert msg["Reply-To"] == "one@hushh.ai"
-    assert msg["To"] == "teammate@hushh.ai"
-    assert msg["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
-    assert msg["List-Unsubscribe"].startswith("<https://one.hussh.ai/email/unsubscribe/welcome.")
-    assert "metrics.hussh" not in msg["List-Unsubscribe"]
+    assert msg_a["From"] == "Hussh One <one@hushh.ai>"
+    assert msg_a["Reply-To"] == "one@hushh.ai"
+    assert msg_a["To"] == "teammate@hushh.ai"
+    assert msg_a["Subject"] == "Welcome to One. We’re glad you’re here."
+    assert msg_a["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    assert msg_a["List-Unsubscribe"].startswith("<https://one.hussh.ai/email/unsubscribe/welcome.")
+    assert "metrics.hussh" not in msg_a["List-Unsubscribe"]
 
-    parsed = message_from_bytes(msg.as_bytes(), policy=email_default_policy)
-    parts = {
+    parsed_a = message_from_bytes(msg_a.as_bytes(), policy=email_default_policy)
+    parts_a = {
         part.get_content_type(): part.get_content()
-        for part in parsed.walk()
+        for part in parsed_a.walk()
         if not part.is_multipart()
     }
-    plain_body = parts["text/plain"]
-    html_body = parts["text/html"]
+    plain_a = parts_a["text/plain"]
+    html_a = parts_a["text/html"]
 
-    assert "Welcome to One, Neelesh." in plain_body
-    assert "Your private Agent, here for you." in plain_body
-    assert "One helps with your mail, money, and more." in plain_body
-    assert "Welcome to" in html_body
-    assert "Your private Agent, here for you." in html_body
-    assert "One helps with your mail, money, and more." in html_body
-    assert "Open One" in html_body
-    assert "A few things to try" in html_body
-    assert "Happy to have you with us," in html_body
-    assert "The One team" in html_body
-    assert "Join us on Discord" in html_body
-    assert "You&rsquo;re receiving this because you signed up for One." in html_body
-    for row_title, row_sub, row_path in (
-        ("Location", "Share with people you trust", "/one/location"),
-        ("Mail", "Read and reply", "/one/email"),
-        ("Finance", "Understand your money", "/one/kai"),
-    ):
-        assert row_title in html_body
-        assert row_sub in html_body
-        assert f"https://one.hussh.ai{row_path}" in html_body
+    assert "Welcome to One" in plain_a
+    assert "A little help for everyday life." in plain_a
+    assert "Your private Agent, here for you." in plain_a
+    assert "One helps with your mail, money, and more." in plain_a
+    assert "Start with a question:" in plain_a
+    assert "“Help me reply to an email.”" in plain_a
+
+    assert "Welcome to" in html_a
+    assert "A little help for<br />everyday life." in html_a
+    assert "Your private Agent, here for you." in html_a
+    assert "One helps with your mail, money, and more." in html_a
+    assert "Open One" in html_a
+    assert "Start with a question." in html_a
+    assert "&ldquo;Help me reply to an email.&rdquo;" in html_a
+    assert "Join us on Discord" in html_a
+    assert "You&rsquo;re receiving this because you signed up for One." in html_a
     for asset_path in (
         "/brand/hushh-mark.png",
-        "/brand/welcome/hero.png",
-        "/brand/welcome/icon-location.png",
-        "/brand/welcome/icon-mail.png",
-        "/brand/welcome/icon-finance.png",
+        "/brand/welcome/pose-01-orbit-welcome.png",
         "/brand/welcome/icon-discord.png",
         "/brand/welcome/icon-x.png",
         "/brand/welcome/icon-linkedin.png",
         "/brand/welcome/icon-instagram.png",
     ):
-        assert f"https://one.hussh.ai{asset_path}" in html_body
-    assert "https://one.hussh.ai/privacy" in html_body
-    assert "metrics.hussh" not in html_body
-    assert "metrics.hussh" not in plain_body
-    assert "https://one.hussh.ai/one/profile/account#email-updates" in html_body
-    assert "https://one.hussh.ai/email/unsubscribe/welcome." in html_body
+        assert f"https://one.hussh.ai{asset_path}" in html_a
+    assert "https://one.hussh.ai/privacy" in html_a
+    assert "metrics.hussh" not in html_a
+    assert "metrics.hussh" not in plain_a
+    assert "https://one.hussh.ai/one/profile/account#email-updates" in html_a
+    assert "https://one.hussh.ai/email/unsubscribe/welcome." in html_a
+
+    msg_b = service.build_message(
+        to_email="teammate2@hushh.ai",
+        user_id="acct_fedcba9876543210fedcba9876543210",
+        display_name="Second Member",
+        issued_at=1_700_000_000,
+        variant="welcome_option_b",
+    )
+    assert msg_b["Subject"] == "Good to have you here."
+    parsed_b = message_from_bytes(msg_b.as_bytes(), policy=email_default_policy)
+    parts_b = {
+        part.get_content_type(): part.get_content()
+        for part in parsed_b.walk()
+        if not part.is_multipart()
+    }
+    plain_b = parts_b["text/plain"]
+    html_b = parts_b["text/html"]
+    assert "Good to have you here." in html_b
+    assert "Meet One, your private Agent for everyday life." in html_b
+    assert "Ask for help with an email or a money question." in html_b
+    assert "Happy to have you with us," in html_b
+    assert "The One team" in html_b
+    assert "https://one.hussh.ai/brand/welcome/pose-02-sincere.png" in html_b
 
     for _name, _cta, url in SOCIAL_LINKS:
-        assert url in plain_body
-        assert url in html_body
+        assert url in plain_a and url in html_a
+        assert url in plain_b and url in html_b
 
 
 def test_welcome_token_cross_lane_isolation_and_uat_origin(
@@ -447,7 +465,64 @@ def test_welcome_delivery_guards_disabled_historical_test_mode_and_concurrent_de
 
     mime = message_from_bytes(sent_envelopes[0], policy=email_default_policy)
     assert mime["To"] == "qa-sink@hushh.ai"
-    assert mime["Subject"].startswith("[TEST] Welcome to Hussh One")
+    assert mime["Subject"] in {
+        "Welcome to One. We’re glad you’re here.",
+        "Good to have you here.",
+    }
+    assert "[TEST]" not in mime["Subject"]
+
+    # 5. Second new user alternates to the opposite Welcome option (Option A <-> Option B)
+    second_owner = "acct_33333333333333333333333333333333"
+    second_fb_uid = "firebase-uid-3333"
+    second_claims: dict[str, object] = {}
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_owner_admission.firebase_uid_for_owner_read",
+        lambda uid: second_fb_uid if uid == second_owner else firebase_uid,
+    )
+    monkeypatch.setattr(
+        firebase_auth,
+        "get_user",
+        lambda uid, **_kw: SimpleNamespace(
+            uid=uid,
+            disabled=False,
+            user_metadata=SimpleNamespace(
+                creation_timestamp=now_ms - 3_000,
+                last_sign_in_timestamp=None,
+            ),
+            custom_claims=second_claims if uid == second_fb_uid else claims,
+            email_verified=True,
+            email="secondmember@hushh.ai",
+            display_name="Second Member",
+            provider_data=[],
+        ),
+    )
+
+    async def second_mutation_runner(target_owner: str, *, operation, **_kwargs):
+        assert target_owner == second_owner
+        return account.account_firebase_mutations.FirebaseMutationResult(
+            operation(second_fb_uid), settled=True
+        )
+
+    second_res = asyncio.run(
+        deliver_first_account_welcome(
+            second_owner,
+            app=fake_app,
+            mutation_runner=second_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: second_claims.update(val),
+            now_ms_fn=lambda: now_ms,
+        )
+    )
+    assert second_res["status"] == "sent"
+    first_sent = next(item for item in outcomes if item.get("status") == "sent")
+    assert {first_sent["variant"], second_res["variant"]} == {
+        "welcome_option_a",
+        "welcome_option_b",
+    }
+    mime2 = message_from_bytes(sent_envelopes[1], policy=email_default_policy)
+    assert {mime["Subject"], mime2["Subject"]} == {
+        "Welcome to One. We’re glad you’re here.",
+        "Good to have you here.",
+    }
 
 
 def test_welcome_unsubscribe_multipart_form_data_and_plg_isolation_controls(
@@ -553,3 +628,498 @@ def test_welcome_unsubscribe_multipart_form_data_and_plg_isolation_controls(
     with pytest.raises(HTTPException) as prod_exc:
         _owner_export_scope("production")
     assert prod_exc.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "initial_attempt_opt_out", [False, True], ids=["new-enrollment", "attempt-opt-out"]
+)
+def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_later_reoptin(
+    monkeypatch: pytest.MonkeyPatch,
+    initial_attempt_opt_out: bool,
+) -> None:
+    """Regression for Finding 2: welcome token revokes post-claim DB enrollment and spares re-opt-in."""
+    import re
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from firebase_admin import auth as firebase_auth
+
+    from hushh_mcp.services import marketing_preferences, subagent_discovery_email_service
+    from hushh_mcp.services.signup_welcome_email_service import unsubscribe_welcome_followups
+
+    _configure_lane_authority(monkeypatch, lane="uat")
+    owner_id = "acct_44444444444444444444444444444444"
+    firebase_uid = "firebase-uid-4444"
+    owner_hash = account_deletion_user_hash(owner_id)
+    now_ms = 1_700_000_500_000
+    # Simulate PostgreSQL NOW() executing 650ms AFTER `now_ms // 1000`
+    db_clock = {"now": datetime.fromtimestamp(1_700_000_500.650421, tz=timezone.utc)}
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_owner_admission.firebase_uid_for_owner_read",
+        lambda uid: firebase_uid if uid == owner_id else uid,
+    )
+    claims: dict[str, object] = {}
+    monkeypatch.setattr(
+        firebase_auth,
+        "get_user",
+        lambda uid, **_kw: SimpleNamespace(
+            uid=uid,
+            disabled=False,
+            user_metadata=SimpleNamespace(
+                creation_timestamp=now_ms - 2_000,
+                last_sign_in_timestamp=None,
+            ),
+            custom_claims=claims,
+            email_verified=True,
+            email="subsecond@hushh.ai",
+            display_name="Subsecond Signup",
+            provider_data=[],
+        ),
+    )
+
+    state: dict[str, dict[str, object] | None] = {
+        "mkt": None,
+        "attempt": None,
+        "epoch": {"generation": uuid4()},
+    }
+    if initial_attempt_opt_out:
+        state["mkt"] = {
+            "user_id": owner_id,
+            "user_hash": owner_hash,
+            "enabled": True,
+            "frequency": "weekly",
+            "revision": 1,
+            "generation": uuid4(),
+            "disclosure_version": marketing_preferences.DISCLOSURE_VERSION,
+            "email_hash": marketing_preferences._email_hash("subsecond@hushh.ai"),
+            "consent_at": db_clock["now"],
+            "chosen_at": db_clock["now"],
+        }
+        state["attempt"] = {
+            "user_id": owner_id,
+            "user_hash": owner_hash,
+            "enabled": False,
+            "delivery_blocked": False,
+            "revision": 2,
+            "generation": uuid4(),
+            "activity_generation": state["epoch"]["generation"],
+            "email_hash": marketing_preferences._email_hash("subsecond@hushh.ai"),
+            "consent_at": db_clock["now"],
+            "chosen_at": db_clock["now"],
+        }
+    initial_attempt_preference = dict(state["attempt"]) if state["attempt"] is not None else None
+
+    class FakeTx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class FakeConn:
+        def transaction(self) -> FakeTx:
+            return FakeTx()
+
+        async def execute(self, sql: str, *args, **_kwargs):
+            if "INSERT INTO one_attempt_email_preferences" in sql and "ON CONFLICT" in sql:
+                # Re-opt-in branch inside marketing_preferences.choose_preference
+                state["attempt"] = {
+                    "user_id": args[0],
+                    "user_hash": owner_hash,
+                    "enabled": True,
+                    "delivery_blocked": False,
+                    "revision": (int(state["attempt"]["revision"]) + 1) if state["attempt"] else 1,
+                    "generation": args[1],
+                    "activity_generation": args[2],
+                    "email_hash": args[3],
+                    "consent_at": db_clock["now"],
+                    "chosen_at": db_clock["now"],
+                }
+            return "OK"
+
+        async def fetchval(self, sql: str, *_args, **_kwargs):
+            if "to_regclass" in sql:
+                return True
+            if "INSERT INTO one_product_activity_epochs" in sql:
+                return state["epoch"]["generation"]
+            return None
+
+        async def fetchrow(self, sql: str, *args, **_kwargs):
+            if "SELECT user_id FROM one_marketing_preferences WHERE user_hash=$1" in sql:
+                if state["mkt"] and args[0] == owner_hash:
+                    return {"user_id": owner_id}
+                return None
+            if "SELECT user_id FROM one_attempt_email_preferences WHERE user_hash=$1" in sql:
+                if state["attempt"] and args[0] == owner_hash:
+                    return {"user_id": owner_id}
+                return None
+            if "SELECT * FROM one_marketing_preferences WHERE user_id=$1" in sql:
+                return state["mkt"]
+            if "SELECT * FROM one_attempt_email_preferences WHERE user_id=$1" in sql:
+                return state["attempt"]
+            if "INSERT INTO one_marketing_preferences" in sql and "surface) VALUES" not in sql:
+                if "ON CONFLICT(user_id) DO UPDATE SET user_id=EXCLUDED.user_id" in sql:
+                    if state["mkt"] is None:
+                        state["mkt"] = {
+                            "user_id": args[0],
+                            "user_hash": args[1],
+                            "enabled": True,
+                            "frequency": "weekly",
+                            "revision": 1,
+                            "generation": args[2],
+                            "disclosure_version": args[3],
+                            "email_hash": args[4],
+                            "consent_at": db_clock["now"],
+                            "chosen_at": db_clock["now"],
+                        }
+                    return state["mkt"]
+                # marketing_preferences.choose_preference upsert
+                renewed = bool(args[8])
+                state["mkt"] = {
+                    "user_id": args[0],
+                    "user_hash": args[1],
+                    "enabled": bool(args[2]),
+                    "frequency": args[3],
+                    "revision": int(args[4]),
+                    "generation": args[5],
+                    "disclosure_version": args[6],
+                    "email_hash": args[7],
+                    "consent_at": db_clock["now"] if renewed else args[9],
+                    "chosen_at": db_clock["now"],
+                }
+                return state["mkt"]
+            if "INSERT INTO one_attempt_email_preferences" in sql and "RETURNING *" in sql:
+                state["attempt"] = {
+                    "user_id": args[0],
+                    "user_hash": owner_hash,
+                    "enabled": True,
+                    "delivery_blocked": False,
+                    "revision": 1,
+                    "generation": args[1],
+                    "activity_generation": args[2],
+                    "email_hash": args[3],
+                    "consent_at": db_clock["now"],
+                    "chosen_at": db_clock["now"],
+                }
+                return state["attempt"]
+            if "UPDATE one_marketing_preferences" in sql and "generation=$2" in sql:
+                mkt = state["mkt"]
+                if (
+                    mkt
+                    and mkt["enabled"]
+                    and mkt["generation"] == args[1]
+                    and mkt["consent_at"] <= args[2]
+                ):
+                    mkt["enabled"] = False
+                    mkt["revision"] = int(mkt["revision"]) + 1
+                    return {"revision": mkt["revision"]}
+                return None
+            if "UPDATE one_attempt_email_preferences" in sql and "generation=$2" in sql:
+                att = state["attempt"]
+                if (
+                    att
+                    and att["enabled"]
+                    and att["generation"] == args[1]
+                    and (att["consent_at"] is None or att["consent_at"] <= args[2])
+                ):
+                    att["enabled"] = False
+                    att["revision"] = int(att["revision"]) + 1
+                    return {"revision": att["revision"]}
+                return None
+            return None
+
+    class FakeAcquire:
+        async def __aenter__(self):
+            return FakeConn()
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class FakePool:
+        def acquire(self, **_kwargs):
+            return FakeAcquire()
+
+    async def fake_get_pool():
+        return FakePool()
+
+    monkeypatch.setattr("db.connection.get_pool", fake_get_pool)
+    monkeypatch.setattr(marketing_preferences, "get_pool", fake_get_pool)
+    monkeypatch.setattr(
+        welcome_service.AccountDeletionLifecycleService,
+        "active_projection_user_ids",
+        lambda _conn, *, user_ids: asyncio.sleep(0, result=set(user_ids)),
+    )
+    monkeypatch.setattr(
+        subagent_discovery_email_service.AccountDeletionLifecycleService,
+        "active_projection_user_ids",
+        lambda _conn, *, user_ids: asyncio.sleep(0, result=set(user_ids)),
+    )
+    monkeypatch.setattr(
+        marketing_preferences,
+        "_active_owner",
+        lambda _conn, _uid: asyncio.sleep(0),
+    )
+    monkeypatch.setattr(
+        marketing_preferences,
+        "verified_recipient",
+        lambda _uid: asyncio.sleep(
+            0,
+            result={
+                "email": "subsecond@hushh.ai",
+                "email_hash": marketing_preferences._email_hash("subsecond@hushh.ai"),
+                "name": "Subsecond Signup",
+                "created_at": db_clock["now"],
+            },
+        ),
+    )
+
+    sent_envelopes: list[bytes] = []
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.trust_env = True
+
+        def __enter__(self) -> "FakeSession":
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def mount(self, *_args, **_kwargs) -> None:
+            return None
+
+        def post(self, _url: str, *, json: dict, **_kwargs):
+            sent_envelopes.append(base64.urlsafe_b64decode(json["raw"] + "==="))
+            return SimpleNamespace(status_code=200, json=lambda: {"id": "gmail-welcome-subsec"})
+
+    monkeypatch.setattr(welcome_service.requests, "Session", FakeSession)
+    monkeypatch.setattr(
+        welcome_service,
+        "get_signup_welcome_email_service",
+        lambda: SignupWelcomeEmailService(
+            token_provider=SimpleNamespace(_get=lambda: "delegated-one-token")
+        ),
+    )
+
+    async def fake_mutation_runner(target_owner: str, *, operation, **_kwargs):
+        assert target_owner == owner_id
+        return account.account_firebase_mutations.FirebaseMutationResult(
+            operation(firebase_uid), settled=True
+        )
+
+    fake_app = SimpleNamespace(project_id="hushh-pda-uat")
+    result = asyncio.run(
+        deliver_first_account_welcome(
+            owner_id,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+        )
+    )
+    assert result["status"] == "sent"
+    assert state["mkt"] is not None and state["mkt"]["enabled"] is True
+    assert state["attempt"] is not None
+    assert state["attempt"]["enabled"] is (not initial_attempt_opt_out)
+    if initial_attempt_opt_out:
+        assert state["attempt"] == initial_attempt_preference
+
+    mime = message_from_bytes(sent_envelopes[0], policy=email_default_policy)
+    list_unsub = str(mime["List-Unsubscribe"])
+    match = re.search(r"/email/unsubscribe/(welcome\.[^>]+)", list_unsub)
+    assert match is not None
+    welcome_token = match.group(1)
+    assert len(welcome_token) <= 220
+
+    # 1. Clicking welcome unsubscribe revokes BOTH enrolled preferences (`revoked: True`)
+    unsub_res = asyncio.run(unsubscribe_welcome_followups(welcome_token))
+    assert unsub_res == {"version": 1, "unsubscribed": True, "revoked": True}
+    assert state["mkt"]["enabled"] is False
+    assert state["attempt"]["enabled"] is False
+
+    # 2. Negative control: explicit re-opt-in within the exact same second (+100ms) is protected
+    db_clock["now"] = db_clock["now"] + timedelta(milliseconds=100)
+    reopted = asyncio.run(
+        marketing_preferences.choose_preference(
+            owner_id,
+            enabled=True,
+            frequency="weekly",
+            expected_revision=int(state["mkt"]["revision"]),
+            disclosure_version=marketing_preferences.DISCLOSURE_VERSION,
+            surface="account",
+        )
+    )
+    assert reopted["enabled"] is True
+    assert state["mkt"]["enabled"] is True
+    assert state["attempt"]["enabled"] is True
+
+    stale_replay = asyncio.run(unsubscribe_welcome_followups(welcome_token))
+    assert stale_replay == {"version": 1, "unsubscribed": True, "revoked": False}
+    assert state["mkt"]["enabled"] is True
+    assert state["attempt"]["enabled"] is True
+
+
+def test_start_fresh_replacement_generation_sends_alternating_welcome_on_retained_firebase_uid(
+    monkeypatch,
+):
+    from firebase_admin import auth as firebase_auth
+
+    from api.routes import account
+    from hushh_mcp.services import signup_welcome_email_service as welcome_mod
+
+    _configure_lane_authority(monkeypatch, lane="uat")
+    monkeypatch.setenv("SUPPORT_EMAIL_MODE", "test")
+    monkeypatch.setenv("SUPPORT_EMAIL_TEST_TO", "qa-sink@hushh.ai")
+    monkeypatch.setenv("ONE_EMAIL_DELEGATED_USER", "one@hushh.ai")
+    monkeypatch.setenv(
+        "GOOGLE_SERVICE_ACCOUNT_EMAIL", "mailer@hushh-pda-uat.iam.gserviceaccount.com"
+    )
+    monkeypatch.setenv(
+        "GOOGLE_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----"
+    )
+    monkeypatch.setattr(
+        welcome_mod,
+        "get_signup_welcome_email_service",
+        lambda: SignupWelcomeEmailService(
+            token_provider=SimpleNamespace(_get=lambda: "delegated-one-token")
+        ),
+    )
+
+    now_ms = 1_796_400_000_000
+    old_fb_created_ms = now_ms - (90 * 24 * 60 * 60 * 1000)  # 90 days old retained Firebase UID
+    firebase_uid = "firebase-uid-retained-start-fresh"
+    # Previous deleted generation 0 already stamped hushhWelcomeMailAt 30 days ago
+    claims: dict[str, object] = {
+        "hushhWelcomeMailAt": (now_ms // 1000) - (30 * 24 * 60 * 60),
+        "hushhWelcomeVariant": "A",
+    }
+
+    gen1_owner = "acct_55555555555555555555555555555555"
+    gen2_owner = "acct_66666666666666666666666666666666"
+    expired_owner = "acct_77777777777777777777777777777777"
+
+    enrollment_times_ms = {
+        gen1_owner: now_ms - 5_000,  # 5s ago -> eligible
+        gen2_owner: now_ms + 20_000,  # enrolled after gen1 was deleted -> eligible
+        expired_owner: now_ms - (20 * 60 * 1000),  # 20 min ago -> outside 15 min window
+    }
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_owner_admission.firebase_uid_for_owner_read",
+        lambda _owner: firebase_uid,
+    )
+    monkeypatch.setattr(
+        firebase_auth,
+        "get_user",
+        lambda uid, **_kw: SimpleNamespace(
+            uid=uid,
+            disabled=False,
+            user_metadata=SimpleNamespace(
+                creation_timestamp=old_fb_created_ms,
+                last_sign_in_timestamp=now_ms - 6_000,
+            ),
+            custom_claims=dict(claims),
+            email_verified=True,
+            email="neeleshhushh@gmail.com",
+            display_name="Neelesh Hushh",
+            provider_data=[],
+        ),
+    )
+
+    sent_variants: list[str] = []
+
+    class _FakeResp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"id": "gmail-start-fresh-msg"}
+
+    def _fake_post(_self, _url, *, json=None, **_kw):
+        sent_variants.append(str((json or {}).get("raw", "")))
+        return _FakeResp()
+
+    monkeypatch.setattr(welcome_mod.requests.Session, "post", _fake_post)
+
+    async def fake_enroll(_owner_id, *, verified_email=None):
+        return None
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.subagent_discovery_email_service.ensure_default_subagent_email_enrollment",
+        fake_enroll,
+    )
+
+    claimed_owners: set[str] = set()
+    claim_counter = {"count": 0}
+
+    async def fake_mutation_runner(target_owner: str, *, operation, **_kwargs):
+        if target_owner in claimed_owners:
+            raise account.account_firebase_mutations.FirebaseMutationRejected(
+                "welcome_already_claimed"
+            )
+        variant = "welcome_option_a" if claim_counter["count"] % 2 == 0 else "welcome_option_b"
+        tok = account.account_firebase_mutations._CURRENT_WELCOME_VARIANT.set(variant)
+        try:
+            res = operation(firebase_uid)
+        finally:
+            account.account_firebase_mutations._CURRENT_WELCOME_VARIANT.reset(tok)
+        claimed_owners.add(target_owner)
+        claim_counter["count"] += 1
+        return account.account_firebase_mutations.FirebaseMutationResult(res, settled=True)
+
+    fake_app = SimpleNamespace(project_id="hushh-pda-uat")
+
+    # 1. Start-Fresh generation 1 on old retained Firebase UID receives Welcome Option A
+    gen1_res = asyncio.run(
+        deliver_first_account_welcome(
+            gen1_owner,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+            generation_created_ms_lookup=enrollment_times_ms.get,
+        )
+    )
+    assert gen1_res == {"status": "sent", "kind": "welcome", "variant": "welcome_option_a"}
+    assert int(claims["hushhWelcomeMailAt"]) >= enrollment_times_ms[gen1_owner] // 1000
+
+    # 2. Repeat call for the SAME Start-Fresh generation 1 is skipped (zero duplicates)
+    gen1_dup = asyncio.run(
+        deliver_first_account_welcome(
+            gen1_owner,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms + 2_000,
+            generation_created_ms_lookup=enrollment_times_ms.get,
+        )
+    )
+    assert gen1_dup == {"status": "skipped", "reason": "not_first_sign_in"}
+
+    # 3. Expired Start-Fresh generation (>15 min old) is skipped
+    expired_res = asyncio.run(
+        deliver_first_account_welcome(
+            expired_owner,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+            generation_created_ms_lookup=enrollment_times_ms.get,
+        )
+    )
+    assert expired_res == {"status": "skipped", "reason": "not_first_sign_in"}
+
+    # 4. Subsequent Start-Fresh generation 2 alternates to Welcome Option B
+    gen2_res = asyncio.run(
+        deliver_first_account_welcome(
+            gen2_owner,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms + 25_000,
+            generation_created_ms_lookup=enrollment_times_ms.get,
+        )
+    )
+    assert gen2_res == {"status": "sent", "kind": "welcome", "variant": "welcome_option_b"}
+    assert len(sent_variants) == 2

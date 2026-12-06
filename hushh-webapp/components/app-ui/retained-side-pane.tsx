@@ -1,0 +1,308 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { createPortal } from "react-dom";
+import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation";
+import { cn } from "@/lib/utils";
+import {
+  SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME,
+  SIDE_PANE_SCRIM_MOTION_CLASSNAME,
+  isDuplicateSidePaneClick,
+  isOpeningScrimGhostClick,
+  isOpeningScrimSameGesture,
+  isPrimarySidePanePointerDown,
+  nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
+  sidePaneRetainedClassName,
+  type SidePaneSide,
+} from "./side-pane-surface";
+
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
+  if (!ref) return;
+  if (typeof ref === "function") ref(value);
+  else (ref as { current: T | null }).current = value;
+}
+
+const FOCUSABLE_SELECTOR =
+  'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (node) => !node.hasAttribute("disabled") && !node.closest("[hidden], [inert]"),
+  );
+}
+
+export type RetainedSidePaneProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  side: SidePaneSide;
+  /** Keep the pane portalled in DOM while closed so opening only flips a GPU transform. */
+  keepMounted?: boolean;
+  /** Semantic accessible name for the dialog region. */
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
+  nativeLayer?: string;
+  testId?: string;
+  panelGroup?: string;
+  className?: string;
+  overlayClassName?: string;
+  contentRef?: Ref<HTMLDivElement>;
+  overlayRef?: Ref<HTMLDivElement>;
+  onOpenAutoFocus?: (event: Event) => void;
+  onCloseAutoFocus?: (event: Event) => void;
+  onEscapeKeyDown?: (event: KeyboardEvent | globalThis.KeyboardEvent) => void;
+  children: ReactNode;
+};
+
+/**
+ * Unified GPU-retained Left/Right Side Pane shared across ProfilePane,
+ * OneAgentProfileSheet, and mirrored token-for-token with AgentConnectionsDrawer.
+ *
+ * Eliminates Radix modal full-tree `aria-hidden` walks, `react-remove-scroll`
+ * body scroll-lock reflows, and synchronous DOM mount/reparenting stalls so
+ * opening and closing strictly flip a GPU compositor `translate3d` layer.
+ */
+export function RetainedSidePane({
+  open,
+  onOpenChange,
+  side,
+  keepMounted = true,
+  ariaLabel,
+  ariaLabelledBy,
+  ariaDescribedBy,
+  nativeLayer,
+  testId,
+  panelGroup,
+  className,
+  overlayClassName,
+  contentRef,
+  overlayRef,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
+  onEscapeKeyDown,
+  children,
+}: RetainedSidePaneProps) {
+  const [hydrated, setHydrated] = useState(false);
+  const [hasBeenOpened, setHasBeenOpened] = useState(open);
+  const panelNodeRef = useRef<HTMLDivElement | null>(null);
+  const scrimPointerActivationRef = useRef(0);
+  const openedAtRef = useRef(0);
+  const previousRenderOpenRef = useRef(false);
+  const previousOpenRef = useRef(open);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (open && !previousRenderOpenRef.current) {
+      openedAtRef.current = nowSidePaneTimestamp();
+      scrimPointerActivationRef.current = 0;
+    }
+    previousRenderOpenRef.current = open;
+  }, [open]);
+
+  useLayoutEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  if (open && !hasBeenOpened) {
+    setHasBeenOpened(true);
+  }
+
+  const nativeOverlayRef = useNativeNavigationOverlayRef(overlayRef, true, nativeLayer);
+  const attachPanelBase = useCallback(
+    (node: HTMLDivElement | null) => {
+      panelNodeRef.current = node;
+      assignRef(contentRef, node);
+    },
+    [contentRef],
+  );
+  const attachPanel = useNativeNavigationOverlayRef(attachPanelBase, true, nativeLayer);
+
+  // Focus handoff on open / close transitions without stealing focus from a
+  // nested Radix transient menu or dialog.
+  useEffect(() => {
+    const wasOpen = previousOpenRef.current;
+    previousOpenRef.current = open;
+    if (!wasOpen && open) {
+      openerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const focusEvent = new Event("focus", { cancelable: true });
+      onOpenAutoFocus?.(focusEvent);
+      if (!focusEvent.defaultPrevented) {
+        const panel = panelNodeRef.current;
+        const first = getFocusableElements(panel)[0] ?? panel;
+        first?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (wasOpen && !open) {
+      const closeEvent = new Event("focus", { cancelable: true });
+      onCloseAutoFocus?.(closeEvent);
+      if (!closeEvent.defaultPrevented && openerRef.current?.isConnected) {
+        openerRef.current.focus({ preventScroll: true });
+      }
+      openerRef.current = null;
+    }
+  }, [open, onCloseAutoFocus, onOpenAutoFocus]);
+
+  // Document-level Escape handling while open, yielding cleanly to any higher
+  // tier dialog/sheet/select/popover portal stacked above the pane.
+  useEffect(() => {
+    if (!open) return;
+    const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest(
+          '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"]',
+        )
+      ) {
+        return;
+      }
+      if (
+        target instanceof Element &&
+        panelNodeRef.current &&
+        panelNodeRef.current.contains(target)
+      ) {
+        // Handled by React onKeyDown below unless default wasn't handled.
+        return;
+      }
+      onEscapeKeyDown?.(event);
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      onOpenChange(false);
+    };
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [open, onEscapeKeyDown, onOpenChange]);
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (!open || event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          target.closest(
+            '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"]',
+          )
+        ) {
+          return;
+        }
+        onEscapeKeyDown?.(event);
+        if (event.defaultPrevented) return;
+        event.stopPropagation();
+        onOpenChange(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusables = getFocusableElements(panelNodeRef.current);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+    },
+    [onEscapeKeyDown, onOpenChange, open],
+  );
+
+  if (!hydrated && typeof document === "undefined") return null;
+  if (!open && !keepMounted && !hasBeenOpened) return null;
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <>
+      <div
+        ref={nativeOverlayRef}
+        aria-hidden="true"
+        data-slot="sheet-overlay"
+        data-retained-side-pane-scrim=""
+        data-state={open ? "open" : "closed"}
+        className={cn(
+          "fixed inset-0 z-(--z-sheet-overlay) touch-none bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)] [-webkit-backdrop-filter:var(--app-scrim-filter)]",
+          "transition-[opacity,visibility] motion-reduce:transition-none",
+          open
+            ? cn("pointer-events-auto visible opacity-100", SIDE_PANE_SCRIM_MOTION_CLASSNAME)
+            : cn("pointer-events-none invisible opacity-0", SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME),
+          overlayClassName,
+        )}
+        onPointerDown={(event) => {
+          if (
+            !open ||
+            !isPrimarySidePanePointerDown(event) ||
+            isOpeningScrimSameGesture(openedAtRef.current)
+          ) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          scrimPointerActivationRef.current = recordSidePanePointerToggle(side);
+          onOpenChange(false);
+        }}
+        onClick={(event) => {
+          if (!open) return;
+          if (
+            isDuplicateSidePaneClick(event, scrimPointerActivationRef.current) ||
+            isOpeningScrimGhostClick(
+              event,
+              openedAtRef.current,
+              scrimPointerActivationRef.current,
+            )
+          ) {
+            event.preventDefault();
+            return;
+          }
+          onOpenChange(false);
+        }}
+      />
+      <div
+        ref={attachPanel}
+        role="dialog"
+        tabIndex={-1}
+        aria-modal={open ? true : undefined}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
+        aria-hidden={!open || undefined}
+        inert={!open || undefined}
+        data-testid={testId}
+        data-slot="sheet-content"
+        data-retained-side-pane={side}
+        data-sheet-side={side}
+        data-side-pane-side={side}
+        data-app-side-pane=""
+        data-native-panel-group={panelGroup}
+        data-state={open ? "open" : "closed"}
+        onKeyDown={handleKeyDown}
+        className={cn(
+          "fixed z-(--z-sheet) flex flex-col outline-none",
+          sidePaneRetainedClassName(side, open),
+          open && "pointer-events-auto",
+          className,
+        )}
+      >
+        {children}
+      </div>
+    </>,
+    document.body,
+  );
+}

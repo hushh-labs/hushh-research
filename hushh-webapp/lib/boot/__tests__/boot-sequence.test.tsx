@@ -5,7 +5,11 @@ import { BootRouteCommitted, BootSurface } from "@/components/app-ui/boot-surfac
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import {
   activeBootStage,
+  AGENT_WAKE_MESSAGES,
   BOOT_TIMING,
+  BOOT_TITLE,
+  BOOT_WAKE_ROTATE_INTERVAL_MS,
+  createShuffledWakeOrder,
   IDLE_BOOT_STATE,
   isBootSurfaceShown,
   launchBootState,
@@ -31,6 +35,7 @@ const navigation = vi.hoisted(() => ({ pathname: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }));
 
 const { showAfterMs, minVisibleMs, exitMs, stuckAfterMs } = BOOT_TIMING;
+const WITTY_WAKE_LINES: readonly string[] = AGENT_WAKE_MESSAGES.slice(1);
 
 function run(initial: BootState, events: Array<[BootStage | null | "tick", number]>): BootState {
   return events.reduce<BootState>(
@@ -206,21 +211,26 @@ describe("boot surface with real guards", () => {
     await advance(showAfterMs);
     expect(screen.getByTestId("boot-surface")).toBe(surface);
     expect(surface).toHaveAttribute("data-boot-phase", "visible");
-    expect(screen.getByRole("status")).toHaveTextContent("One is getting ready");
+    const initialWakeLine = screen.getByRole("status").textContent ?? "";
+    expect(WITTY_WAKE_LINES).toContain(initialWakeLine);
+    expect(initialWakeLine).not.toBe(BOOT_TITLE);
+    expect(surface.querySelector("[data-boot-title]")).toHaveTextContent(initialWakeLine);
+    expect(surface.querySelector(".boot-status-dot")).toBeNull();
     expect(surface.querySelector("[data-boot-line]")).toBeNull();
 
     view.rerender(<App stage="phone" />);
     await advance(20);
     expect(screen.getByTestId("boot-surface")).toBe(surface);
-    expect(screen.getByRole("status")).toHaveTextContent("One is getting ready");
+    expect(screen.getByRole("status")).toHaveTextContent(initialWakeLine);
     // The guard's own loader paints nothing; the detail stays diagnostic only.
     expect(document.querySelector("[data-boot-detail='detail phone']")).toHaveAttribute("hidden");
     expect(document.querySelectorAll("[data-boot-surface]")).toHaveLength(1);
 
     view.rerender(<App stage={null} />);
     await advance(10);
-    // Released: input reaches the app at once while the surface fades.
+    // Released: input reaches the app at once while the surface fades without snapping back to BOOT_TITLE.
     expect(surface).toHaveAttribute("data-boot-phase", "exiting");
+    expect(surface.querySelector("[data-boot-title]")).toHaveTextContent(initialWakeLine);
     expect(surface).toHaveAttribute("aria-hidden", "true");
     await advance(minVisibleMs);
     expect(surface).toHaveAttribute("data-boot-phase", "idle");
@@ -268,7 +278,7 @@ describe("boot surface with real guards", () => {
     view.rerender(<App stage={null} redirecting />);
     await advance(120);
     expect(surface).toHaveAttribute("data-boot-phase", "visible");
-    expect(screen.getByRole("status")).toHaveTextContent("One is getting ready");
+    expect(WITTY_WAKE_LINES).toContain(screen.getByRole("status").textContent ?? "");
     // The destination commits on its own path: the hold ends and the surface exits.
     navigation.pathname = "/login";
     view.rerender(<App stage={null} />);
@@ -321,7 +331,7 @@ describe("boot surface with real guards", () => {
     await advance(showAfterMs + 50);
     const surface = screen.getByTestId("boot-surface");
     expect(surface).toHaveAttribute("data-boot-phase", "launch");
-    expect(screen.getByRole("status")).toHaveTextContent("One is getting ready");
+    expect(WITTY_WAKE_LINES).toContain(screen.getByRole("status").textContent ?? "");
     // Hydration drops the holder without a claim or release: the re-check sees it.
     view.rerender(<Shell serverHolder={false} />);
     await advance(150);
@@ -341,6 +351,55 @@ describe("boot surface with real guards", () => {
     await advance(showAfterMs + stuckAfterMs);
     expect(screen.getByText("This is taking longer than usual.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("shuffles witty hussh wake messages without repeating on longer cold wakes", async () => {
+    const followUps: readonly string[] = AGENT_WAKE_MESSAGES.slice(1);
+    expect(followUps.length).toBeGreaterThanOrEqual(20);
+    for (const line of AGENT_WAKE_MESSAGES) {
+      expect(line).not.toMatch(/[—–]/);
+    }
+
+    const seededA = (() => {
+      let s = 17;
+      return () => {
+        s = (s * 48271) % 2147483647;
+        return s / 2147483647;
+      };
+    })();
+    const seededB = (() => {
+      let s = 9187;
+      return () => {
+        s = (s * 48271) % 2147483647;
+        return s / 2147483647;
+      };
+    })();
+    const orderA = createShuffledWakeOrder(AGENT_WAKE_MESSAGES.length, undefined, seededA);
+    const orderB = createShuffledWakeOrder(AGENT_WAKE_MESSAGES.length, undefined, seededB);
+    expect(orderA).toHaveLength(followUps.length);
+    expect(new Set(orderA).size).toBe(followUps.length);
+    expect(orderA).not.toEqual(orderB);
+    const nextDeck = createShuffledWakeOrder(
+      AGENT_WAKE_MESSAGES.length,
+      orderA[orderA.length - 1],
+      () => 0,
+    );
+    expect(nextDeck[0]).not.toBe(orderA[orderA.length - 1]);
+
+    render(<App stage="workspace" />);
+    await advance(showAfterMs + 20);
+    const firstShown = screen.getByRole("status").textContent ?? "";
+    expect(followUps).toContain(firstShown);
+    expect(firstShown).not.toBe(BOOT_TITLE);
+    expect(screen.getByTestId("boot-surface").querySelector(".boot-status-dot")).toBeNull();
+    await advance(BOOT_WAKE_ROTATE_INTERVAL_MS + 150);
+    const secondShown = screen.getByRole("status").textContent ?? "";
+    expect(followUps).toContain(secondShown);
+    expect(secondShown).not.toBe(firstShown);
+    await advance(BOOT_WAKE_ROTATE_INTERVAL_MS);
+    const thirdShown = screen.getByRole("status").textContent ?? "";
+    expect(followUps).toContain(thirdShown);
+    expect(thirdShown).not.toBe(secondShown);
   });
 
   it("holds the cold document's surface until the route has committed", async () => {

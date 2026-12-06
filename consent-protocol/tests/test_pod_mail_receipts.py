@@ -116,11 +116,11 @@ def test_revoked_refresh_is_a_typed_reauth_result_and_never_a_server_error(mail)
         headers={"Authorization": "Bearer owner"},
     )
     assert response.status_code == 409 and response.json() == {
-        "detail": {"code": "GMAIL_CONNECTION_CHANGED"}
+        "detail": {"code": "GMAIL_REAUTH_REQUIRED"}
     }
     assert (
         mail.client.post(
-            target(mail), content=b"x" * 20001, headers={"Authorization": "Bearer owner"}
+            target(mail), content=b"x" * 49153, headers={"Authorization": "Bearer owner"}
         ).status_code
         == 413
     )
@@ -217,6 +217,38 @@ async def test_disconnect_cancels_extraction_and_releases_admission_and_scan_loc
     mail.permit.release.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_mail_state_compare_and_set_and_mailbox_partition():
+    from hushh_mcp.services.pod_commit_log import PodLogConflict
+    from hushh_mcp.services.pod_mail_private_state import latest_mail_state, save_mail_state
+
+    class Log:
+        def __init__(self):
+            self.rows = []
+
+        async def replay(self):
+            return list(self.rows)
+
+        async def append(self, kind, payload, *, expected_seq):
+            if expected_seq != len(self.rows):
+                raise PodLogConflict("head advanced")
+            self.rows.append({"seq": expected_seq + 1, "kind": kind, "payload": payload})
+
+    from unittest.mock import AsyncMock
+
+    log = Log()
+    current = AsyncMock()
+    original = ["owner-1", "mailbox-a", "grant-a", "tracking"]
+    rotated = ["owner-1", "mailbox-a", "grant-b", "tracking"]
+    sealed = {"ciphertext": "fixture-ciphertext", "iv": "fixture-iv", "tag": "fixture-tag"}
+    assert await save_mail_state(log, original, 0, sealed, current) == 1
+    with pytest.raises(PodLogConflict):
+        await save_mail_state(log, original, 0, sealed, current)
+    assert (await latest_mail_state(log, original))[0] == {"revision": 1, "sealed": sealed}
+    assert (await latest_mail_state(log, rotated))[0] is None
+    current.assert_awaited_once()
+
+
 async def test_overlapping_scan_fails_fast_409_without_queueing_behind_admission(mail, monkeypatch):
     started = asyncio.Event()
     release = asyncio.Event()
@@ -306,3 +338,353 @@ async def test_scan_refuses_llm_launch_when_admission_queue_ate_budget(mail, mon
     assert resp.status_code == 503
     assert json.loads(resp.body) == {"detail": {"code": "GMAIL_RECEIPT_SCAN_BUSY"}}
     assert scan_calls == 0
+
+
+def test_private_mail_state_receipt_prefs_ingress_and_roundtrip(mail, monkeypatch):
+    from api.middlewares.pod_ingress import is_app_surface
+    from hushh_mcp.services import pod_mail_private_state, pod_memory_service
+    from hushh_mcp.services.pod_commit_log import PodLogConflict
+
+    acct_id = public_account_id(mail.first)
+    assert is_app_surface(
+        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/read"
+    )
+    assert is_app_surface(
+        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write"
+    )
+    assert not is_app_surface(
+        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/unreviewed/write"
+    )
+
+    authority = SimpleNamespace(require_held=AsyncMock())
+    claims = {"user_id": "owner", "role": "app", "scopes": ["pkm.read", "pod.act"]}
+
+    def verified_both(auth, *, role, scope):
+        if auth != "Bearer owner" or role != "app" or scope not in {"pkm.read", "pod.act"}:
+            raise HTTPException(403, detail="owner session required")
+        return authority, claims
+
+    monkeypatch.setattr(route, "verified_session", verified_both)
+    monkeypatch.setattr(pod_memory_service, "_resolve_log", lambda: object())
+    saved_state: dict[str, dict] = {}
+
+    async def fake_save(_log, binding, expected_revision, sealed, current):
+        await current()
+        key = "|".join(binding)
+        existing = saved_state.get(key)
+        current_rev = existing["revision"] if existing else 0
+        if expected_revision != current_rev:
+            raise PodLogConflict("stale")
+        saved_state[key] = {"revision": current_rev + 1, "sealed": sealed}
+        return current_rev + 1
+
+    async def fake_latest(_log, binding):
+        return saved_state.get("|".join(binding)), None
+
+    monkeypatch.setattr(pod_mail_private_state, "save_mail_state", fake_save)
+    monkeypatch.setattr(pod_mail_private_state, "latest_mail_state", fake_latest)
+
+    app = FastAPI()
+    app.include_router(route.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer owner"}
+    sealed = {
+        "ciphertext": "QUJDREVGRw==",
+        "iv": "MTIzNDU2Nzg5MDEy",
+        "tag": "MTIzNDU2Nzg5MDEyMzQ1Ng==",
+    }
+
+    write_resp = client.post(
+        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write",
+        headers=headers,
+        json={"credential_id": mail.first.credential_id, "expected_revision": 0, "sealed": sealed},
+    )
+    assert write_resp.status_code == 200
+    assert write_resp.json() == {"revision": 1}
+
+    conflict_resp = client.post(
+        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write",
+        headers=headers,
+        json={"credential_id": mail.first.credential_id, "expected_revision": 0, "sealed": sealed},
+    )
+    assert conflict_resp.status_code == 409
+    assert conflict_resp.json()["detail"]["code"] == "MAIL_STATE_CONFLICT"
+
+    read_resp = client.post(
+        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/read",
+        headers=headers,
+        json={"credential_id": mail.first.credential_id},
+    )
+    assert read_resp.status_code == 200
+    assert read_resp.json() == {"revision": 1, "sealed": sealed}
+
+
+def test_pod_ingress_allowlist_and_sync_hint_route(mail, monkeypatch):
+    from api.middlewares.pod_ingress import is_app_surface
+
+    acct_id = public_account_id(mail.second)
+    assert is_app_surface(f"/api/one/pod/connectors/gmail/accounts/{acct_id}/receipts/resolve")
+    assert is_app_surface(f"/api/one/pod/connectors/gmail/accounts/{acct_id}/receipts/sync-hint")
+    assert not is_app_surface(
+        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/receipts/unreviewed"
+    )
+
+    hint_payload = {
+        "pending_count": 3,
+        "latest_history_id": "998877",
+        "watch_active": True,
+        "watch_expires_ms": 1900000000000,
+        "recovery_required": False,
+        "watch_scope": "all_mail",
+    }
+    fake_bell = SimpleNamespace(get_receipt_sync_hint=AsyncMock(return_value=hint_payload))
+    monkeypatch.setattr(route, "pod_gmail_doorbell", lambda: fake_bell)
+
+    resp = mail.client.get(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/sync-hint",
+        params={"credential_id": mail.second.credential_id},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "private, no-store"
+    assert resp.json() == hint_payload
+    fake_bell.get_receipt_sync_hint.assert_awaited_once_with(
+        account_id=acct_id, credential_id=mail.second.credential_id
+    )
+
+    stale = mail.client.get(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/sync-hint",
+        params={"credential_id": mail.first.credential_id},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "GMAIL_CONNECTION_CHANGED"
+
+
+async def test_pod_resolve_route_succeeds_and_returns_503_when_semaphore_saturated(
+    mail, monkeypatch
+):
+    acct_id = public_account_id(mail.second)
+    resolve_payload = {
+        "status": "resolved",
+        "item": None,
+        "tools_used": ["read_same_thread_messages"],
+        "reason_code": "resolved",
+    }
+
+    def factory(connection, require_access):
+        async def current():
+            await require_access()
+            connection.current()
+
+        async def resolve(**kwargs):
+            await kwargs["require_access"]()
+            assert kwargs["source_id"] == "gmail_live_abc.sig"
+            assert kwargs["expected_account"] == acct_id
+            return resolve_payload
+
+        return SimpleNamespace(resolve=resolve), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", factory)
+
+    ok = mail.client.post(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/resolve",
+        json={"credential_id": mail.second.credential_id, "source_id": "gmail_live_abc.sig"},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert ok.status_code == 200
+    assert ok.headers["cache-control"] == "private, no-store"
+    assert ok.json() == resolve_payload
+
+    # Negative control: saturate _RESOLVE_SEMAPHORE(2) -> 503 GMAIL_RECEIPT_RESOLVE_BUSY.
+    saturated = asyncio.Semaphore(2)
+    await saturated.acquire()
+    await saturated.acquire()
+    monkeypatch.setattr(route, "_RESOLVE_SEMAPHORE", saturated)
+    busy = mail.client.post(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/resolve",
+        json={"credential_id": mail.second.credential_id, "source_id": "gmail_live_abc.sig"},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert busy.status_code == 503
+    assert busy.headers["cache-control"] == "private, no-store"
+    assert busy.json() == {"detail": {"code": "GMAIL_RECEIPT_RESOLVE_BUSY"}}
+    saturated.release()
+    saturated.release()
+
+
+async def test_pod_session_refused_mid_resolve_and_mid_scan_returns_typed_status_never_500(
+    mail, monkeypatch
+):
+    from hushh_mcp.services.pod_session_authority import PodSessionRefused
+
+    acct_id = public_account_id(mail.second)
+
+    # First require_held succeeds (entry check); second raises PodSessionRefused (mid-flight revocation).
+    def install_revoking_session(status_code: int, code: str):
+        calls = 0
+
+        async def require_held():
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                raise PodSessionRefused(
+                    code, "owner session revoked mid-request", status=status_code
+                )
+
+        auth = SimpleNamespace(require_held=require_held)
+        claims = {"user_id": "owner", "role": "app", "scopes": ["pkm.read"]}
+
+        def verified(header, *, role, scope):
+            return auth, claims
+
+        for module in (route, pod_commands):
+            monkeypatch.setattr(module, "verified_session", verified)
+
+    def resolve_factory(connection, require_access):
+        async def current():
+            await require_access()
+
+        async def resolve(**kwargs):
+            await kwargs["require_access"]()
+            return {
+                "status": "unchanged",
+                "item": None,
+                "tools_used": [],
+                "reason_code": "no_new_evidence",
+            }
+
+        return SimpleNamespace(resolve=resolve), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", resolve_factory)
+    install_revoking_session(401, "POD_SESSION_REVOKED")
+    res_resolve = mail.client.post(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/resolve",
+        json={"credential_id": mail.second.credential_id, "source_id": "gmail_live_abc.sig"},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert res_resolve.status_code == 401
+    assert res_resolve.json() == {"detail": {"code": "POD_SESSION_REVOKED"}}
+
+    def scan_factory(connection, require_access):
+        async def current():
+            await require_access()
+
+        async def scan(**kwargs):
+            await kwargs["require_access"]()
+            return {"items": []}
+
+        return SimpleNamespace(_scan_page=scan), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", scan_factory)
+    install_revoking_session(403, "POD_SESSION_LOCKED")
+    res_scan = mail.client.post(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/scan",
+        json={"credential_id": mail.second.credential_id},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert res_scan.status_code == 403
+    assert res_scan.json() == {"detail": {"code": "POD_SESSION_LOCKED"}}
+
+
+async def test_pod_resolve_semaphore_concurrent_race_and_cancel_timeout_permit_recovery(
+    mail, monkeypatch
+):
+    acct_id = public_account_id(mail.second)
+    sem = asyncio.Semaphore(1)
+    monkeypatch.setattr(route, "_RESOLVE_SEMAPHORE", sem)
+
+    entered_current = asyncio.Event()
+    proceed_current = asyncio.Event()
+    in_resolve = asyncio.Event()
+    finish_resolve = asyncio.Event()
+    current_waiters = 0
+
+    def racing_factory(connection, require_access):
+        async def current():
+            nonlocal current_waiters
+            await require_access()
+            current_waiters += 1
+            if current_waiters == 2:
+                entered_current.set()
+            await proceed_current.wait()
+
+        async def resolve(**kwargs):
+            in_resolve.set()
+            await finish_resolve.wait()
+            return {
+                "status": "resolved",
+                "item": None,
+                "tools_used": [],
+                "reason_code": "resolved",
+            }
+
+        return SimpleNamespace(resolve=resolve), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", racing_factory)
+
+    def make_resolve_request():
+        sent = False
+
+        async def receive():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {
+                    "type": "http.request",
+                    "body": json.dumps(
+                        {
+                            "credential_id": mail.second.credential_id,
+                            "source_id": "gmail_live_abc.sig",
+                        }
+                    ).encode(),
+                    "more_body": False,
+                }
+            await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
+
+        return Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": f"/connectors/gmail/accounts/{acct_id}/receipts/resolve",
+                "headers": [],
+            },
+            receive,
+        )
+
+    t1 = asyncio.create_task(route.receipt_resolve(acct_id, make_resolve_request(), "Bearer owner"))
+    t2 = asyncio.create_task(route.receipt_resolve(acct_id, make_resolve_request(), "Bearer owner"))
+    await asyncio.wait_for(entered_current.wait(), timeout=2.0)
+    proceed_current.set()
+    await asyncio.wait_for(in_resolve.wait(), timeout=2.0)
+
+    # One request wins the single permit; the racing peer fails fast with 503 without blocking!
+    done, pending = await asyncio.wait({t1, t2}, timeout=2.0, return_when=asyncio.FIRST_COMPLETED)
+    assert len(done) == 1 and len(pending) == 1
+    loser = next(iter(done))
+    winner = next(iter(pending))
+    assert loser.result().status_code == 503
+    assert json.loads(loser.result().body) == {"detail": {"code": "GMAIL_RECEIPT_RESOLVE_BUSY"}}
+
+    # Cancel winner mid-resolve and confirm semaphore permit recovers cleanly.
+    winner.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await winner
+    assert not sem.locked()
+
+    # Timeout inside resolve also releases permit cleanly.
+    def timeout_factory(connection, require_access):
+        async def current():
+            await require_access()
+
+        async def resolve(**kwargs):
+            raise TimeoutError("resolver timed out")
+
+        return SimpleNamespace(resolve=resolve), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", timeout_factory)
+    to_resp = await route.receipt_resolve(acct_id, make_resolve_request(), "Bearer owner")
+    assert to_resp.status_code == 200
+    assert json.loads(to_resp.body)["reason_code"] == "timeout"
+    assert not sem.locked()

@@ -69,7 +69,7 @@ class PendingPeriodContext(BaseModel):
 class _DocumentPeriodMeaning(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     decision: Literal["supported", "clarify"]
-    basis: Literal["absolute", "relative"] | None
+    basis: Literal["absolute", "relative", "unbounded"] | None
     period_start: str | None = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     period_end: str | None = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     missing_dimension: MissingDimension | None
@@ -79,9 +79,13 @@ class _DocumentPeriodMeaning(BaseModel):
         if self.decision == "supported":
             if self.basis is None or self.missing_dimension is not None:
                 raise ValueError("supported period needs a basis and no missing dimension")
-            start, end = _calendar_date(self.period_start), _calendar_date(self.period_end)
-            if start > end:
-                raise ValueError("reversed period")
+            if self.basis == "unbounded":
+                if self.period_start is not None or self.period_end is not None:
+                    raise ValueError("unbounded period cannot assert period bounds")
+            else:
+                start, end = _calendar_date(self.period_start), _calendar_date(self.period_end)
+                if start > end:
+                    raise ValueError("reversed period")
         elif (
             self.period_start is not None
             or self.period_end is not None
@@ -123,8 +127,8 @@ class HostClockReceipt(BaseModel):
         except (ZoneInfoNotFoundError, ValueError) as error:
             raise ValueError("clock requires a valid IANA timezone") from error
         if self.time_zone_source == "request":
-            if self.user_time_zone_quote != self.time_zone:
-                raise ValueError("requested clock requires exact timezone evidence")
+            if not self.user_time_zone_quote or not self.user_time_zone_quote.strip():
+                raise ValueError("requested clock requires timezone evidence")
         elif self.user_time_zone_quote is not None:
             raise ValueError("only a requested timezone may carry request evidence")
         return self
@@ -254,8 +258,8 @@ def locate_period_assessment(
             raise ValueError("assessment quote has no admitted source")
         text = texts[reference.message_index]
         start = text.find(reference.quote)
-        if start < 0 or text.find(reference.quote, start + 1) >= 0:
-            raise ValueError("assessment quote is absent or ambiguous in its source")
+        if start < 0:
+            raise ValueError("assessment quote is absent in its source")
         spans.append(
             PeriodSourceSpan(
                 source=reference.source,

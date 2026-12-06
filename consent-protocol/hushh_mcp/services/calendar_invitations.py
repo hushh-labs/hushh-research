@@ -116,6 +116,7 @@ async def invitation_snapshot(
     binding=None,
     selected_calendar_id=None,
     selected_event_id=None,
+    include_window_events=False,
 ):
     """Read every page in a bounded upcoming window across the subscribed inventory.
 
@@ -142,7 +143,9 @@ async def invitation_snapshot(
             raise ValueError()
     except (ValueError, KeyError) as exc:
         raise GoogleConnectionError(
-            "Choose an invitation window of up to 93 days and a valid time zone.", status_code=422
+            "Choose an invitation window of up to 93 days and a valid time zone.",
+            status_code=422,
+            reason_code="calendar_window_too_large",
         ) from exc
     binding = binding or await schedule._read_binding(user_id)
     status = await schedule.calendar.connections.status(user_id=user_id, service="calendar")
@@ -253,4 +256,6 @@ async def invitation_snapshot(
         "unreadable_calendars": unreadable,
         "calendars": calendars,
         "complete": not unreadable,
+        # Internal only: every readable event in the window, for cross-account checks.
+        **({"window_events": events} if include_window_events else {}),
     }

@@ -50,11 +50,10 @@ function loadGoogleMaps(): Promise<void> {
   loadPromise = Promise.all([
     loader.importLibrary("maps"),
     loader.importLibrary("marker"),
-    // "places" powers the reverse-geocode fallback in LocationPickerMap. This
-    // key has the Places API (New) enabled but NOT the classic Geocoding API,
-    // so the picker resolves the pinned address via Places nearest-place lookup
-    // (the same path the backend/Your Map uses) instead of google.maps.Geocoder.
-    loader.importLibrary("places"),
+    // "places" powers the reverse-geocode fallback in LocationPickerMap. Make
+    // it non-fatal so live map tiles and markers still render even when a key
+    // restricts Places separately.
+    loader.importLibrary("places").catch(() => undefined),
   ]).then(() => undefined).catch((error) => {
     // Let the next picker mount retry a transient script/network failure.
     loadPromise = null;
@@ -64,10 +63,18 @@ function loadGoogleMaps(): Promise<void> {
 
 }
 
+export function retryGoogleMapsLoad(): void {
+  loadPromise = null;
+  authFailed = false;
+  authListeners.forEach((listener) => listener());
+}
+
 export function useGoogleMaps({ enabled = true }: { enabled?: boolean } = {}): {
   status: MapsLoadStatus;
+  retry: () => void;
 } {
   const [status, setStatus] = useState<MapsLoadStatus>("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,8 +87,12 @@ export function useGoogleMaps({ enabled = true }: { enabled?: boolean } = {}): {
       return;
     }
 
+    setStatus("loading");
     const onAuthFailure = () => {
-      if (!cancelled) setStatus("error");
+      if (!cancelled) {
+        if (authFailed) setStatus("error");
+        else setAttempt((value) => value + 1);
+      }
     };
     authListeners.add(onAuthFailure);
 
@@ -97,9 +108,15 @@ export function useGoogleMaps({ enabled = true }: { enabled?: boolean } = {}): {
       cancelled = true;
       authListeners.delete(onAuthFailure);
     };
-  }, [enabled]);
+  }, [enabled, attempt]);
 
-  return { status };
+  const retry = () => {
+    retryGoogleMapsLoad();
+    setStatus("loading");
+    setAttempt((value) => value + 1);
+  };
+
+  return { status, retry };
 }
 
 /** Test-only: clears the module singleton + auth state so each case starts fresh. */

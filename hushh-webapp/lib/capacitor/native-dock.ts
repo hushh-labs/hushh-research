@@ -1,5 +1,7 @@
 "use client";
 
+import { interfacePresentationSnapshot } from "./native-interface-revision";
+
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { nativeDocumentId } from "./session-privacy";
 import { customNativePresentationEnabled } from "./native-presentation-policy";
@@ -7,7 +9,24 @@ import type { NativeControlAppearance } from "./native-control-appearance";
 
 /** Private, memory-only input adapter. Never put these payloads in chrome
  * metadata, diagnostics, storage or retained Capacitor listener events. */
-export type DockAction = "send" | "send-now" | "mic" | "cancel" | "voice-tap" | "capture-start" | "capture-finish" | "capture-cancel" | "mute" | "attachment-edit" | "attachment-remove" | "collapse";
+export type DockAction =
+  | "attach"
+  | "attach-camera"
+  | "attach-photos"
+  | "attach-files"
+  | "attach-one-files"
+  | "send"
+  | "send-now"
+  | "mic"
+  | "cancel"
+  | "voice-tap"
+  | "capture-start"
+  | "capture-finish"
+  | "capture-cancel"
+  | "mute"
+  | "attachment-edit"
+  | "attachment-remove"
+  | "collapse";
 export type DockAttachment = { id: string; label: string; editable?: boolean };
 export type DockProjection = {
   context: string;
@@ -18,6 +37,7 @@ export type DockProjection = {
   editorLabel?: "Message One" | "Message Puppy";
   expanded: boolean;
   editable: boolean;
+  attachEnabled?: boolean;
   sendEnabled: boolean;
   sendNowEnabled?: boolean;
   micEnabled: boolean;
@@ -75,6 +95,7 @@ export interface HushhNativeDockPlugin {
   consumeDraft(options: Pick<DockEvent, keyof DockIdentity | "sequence" | "editRevision" | "privacyGeneration" | "context" | "action">): Promise<{ consumed: boolean; editRevision: number }>;
   beginEditingTransition(options: Pick<DockEvent, keyof DockIdentity | "sequence" | "editRevision" | "editorRevision" | "privacyGeneration" | "context">): Promise<{ accepted: boolean }>;
   confirmEvent(options: Pick<DockEvent, keyof DockIdentity | "sequence" | "updateSequence" | "privacyGeneration" | "context" | "kind" | "action" | "editRevision" | "editorRevision">): Promise<{ valid: boolean }>;
+  pickFiles(options: { limit: number }): Promise<{ files: Array<{ webPath: string; name: string; mimeType: string; byteSize: number }> }>;
   addListener(eventName: "input", listener: (event: DockEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: "layout", listener: (event: DockLayout) => void): Promise<PluginListenerHandle>;
   addListener(eventName: "readmissionRequested", listener: () => void): Promise<PluginListenerHandle>;
@@ -102,13 +123,13 @@ export function nativeDockRestingFrame(seat: HTMLElement) {
   }
   return { x: bounds.x, y: bounds.y - offset, width: bounds.width, height: bounds.height };
 }
-let capability: { documentId: string; promise: Promise<NativeDockCapabilities | null> } | undefined;
+let capability: { documentId: string; generation: number; promise: Promise<NativeDockCapabilities | null> } | undefined;
 export function getNativeDockCapabilities() {
   if (!customNativePresentationEnabled()) return Promise.resolve(null);
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "ios") return Promise.resolve(null);
   const documentId = nativeDocumentId();
-  if (capability?.documentId === documentId) return capability.promise;
-  capability = { documentId, promise: boundedDock(nativeDock.getCapabilities()).catch(() => null) };
+  if (capability?.documentId === documentId && capability.generation === interfacePresentationSnapshot()) return capability.promise;
+  capability = { documentId, generation: interfacePresentationSnapshot(), promise: boundedDock(nativeDock.getCapabilities()).catch(() => null) };
   return capability.promise;
 }
 export function boundedDock<T>(operation: Promise<T>): Promise<T> {
@@ -127,7 +148,25 @@ export function sameDock(identity: DockIdentity, other: DockIdentity): boolean {
   return identity.documentId === other.documentId && identity.ownerEpoch === other.ownerEpoch && identity.revision === other.revision;
 }
 
-const actions: readonly DockAction[] = ["send", "send-now", "mic", "cancel", "voice-tap", "capture-start", "capture-finish", "capture-cancel", "mute", "attachment-edit", "attachment-remove", "collapse"];
+const actions: readonly DockAction[] = [
+  "attach",
+  "attach-camera",
+  "attach-photos",
+  "attach-files",
+  "attach-one-files",
+  "send",
+  "send-now",
+  "mic",
+  "cancel",
+  "voice-tap",
+  "capture-start",
+  "capture-finish",
+  "capture-cancel",
+  "mute",
+  "attachment-edit",
+  "attachment-remove",
+  "collapse",
+];
 /** Reject malformed bridge input before it reaches a feature owner. */
 export function validDockEvent(event: DockEvent): boolean {
   if (!event || typeof event.text !== "string" || event.text.length > 1_000_000 ||

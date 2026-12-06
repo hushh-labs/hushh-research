@@ -11,12 +11,14 @@ session confirms through ``POST /api/one/pod/actions/{proposal_id}/confirm``.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import httpx
 
@@ -34,13 +36,27 @@ from hushh_mcp.services.gmail_mailbox_actions import (
     _unknown_outcome,
 )
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader, RequireAccess
+from hushh_mcp.services.mail_attachment_staging import (
+    AttachmentRefused,
+    StagedAttachment,
+    attachment_staging,
+)
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore, pod_action_proposals
 from hushh_mcp.services.pod_gmail_local import HubTableRefused, PodGmailConnection
+from hushh_mcp.services.pod_mail_recipients import recipients_hold
+
+if TYPE_CHECKING:
+    from hushh_mcp.services.gmail_reply_source_service import GmailReplySource
 
 logger = logging.getLogger(__name__)
 KIND = "gmail_mailbox"
 EMAIL_ACTIONS = frozenset({"save_draft", "send_email"})
 _BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+
+
+def _status(refusal: AttachmentRefused) -> int:
+    """A refusal here is a reviewable problem (409 or 422), never a server failure."""
+    return 409 if refusal.status == 409 else 422
 
 
 class PodGmailMailboxActions(GmailMailboxActions):
@@ -202,7 +218,157 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
         }
 
-    async def execute(self, *, user_id: str, proposal_id: str) -> dict[str, Any]:
+    async def _reply_envelope(
+        self, selection: Any, require_access: RequireAccess
+    ) -> tuple[GmailReplySource, PodGmailConnection, credentials.ConnectorCredential]:
+        from hushh_mcp.services.pod_mail_followups import run_mail
+
+        result = await run_mail(
+            "envelope",
+            selection,
+            owner=self._owner,
+            check=require_access,
+            consent_token=None,
+            model_factory=None,
+        )
+        return cast(
+            "tuple[GmailReplySource, PodGmailConnection, credentials.ConnectorCredential]",
+            result,
+        )
+
+    async def propose_thread_reply(
+        self,
+        *,
+        selection: Any,
+        body: str,
+        cc: Sequence[str] = (),
+        bcc: Sequence[str] = (),
+        attachments: Sequence[dict[str, Any]] = (),
+        require_access: RequireAccess,
+    ) -> dict[str, Any]:
+        source, _, held = await self._reply_envelope(selection, require_access)
+        if not credentials.connector_permissions(held)["capabilities"]["manage"]:
+            raise _error(
+                "GMAIL_MODIFY_PERMISSION_REQUIRED", "Reconnect this mailbox with send access.", 403
+            )
+        draft = normalize_draft(
+            {
+                "to": source.recipient_email,
+                "cc": list(cc),
+                "bcc": list(bcc),
+                "subject": source.subject,
+                "body": body,
+            }
+        )
+        if not recipients_hold(draft, source, subject=source.subject):
+            raise _error("GMAIL_DELIVERY_INVALID", "Review the recipients again.", 422)
+        exact = json.loads(draft.canonical_json())
+        # The files are named, never carried: id, name, type, size and digest. They must be held
+        # here, this owner's and unchanged, or nothing is prepared.
+        reviewed = [item.public() for item in self._reviewed_files(attachments)]
+        issued = await self._proposals().issue(
+            kind=KIND,
+            owner_id=self._owner,
+            payload={
+                "action": "send_email",
+                "draft": exact,
+                "source": selection.model_dump(),
+                "reply_fingerprint": source.fingerprint,
+                "credential_id": held.credential_id,
+                **({"attachments": reviewed} if reviewed else {}),
+            },
+        )
+        await require_access()
+        return {
+            "status": "confirmation_required",
+            "proposal_id": issued["proposal_id"],
+            "action": "send_email",
+            "preview": {**exact, **({"attachments": reviewed} if reviewed else {})},
+            "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
+        }
+
+    def _reviewed_files(self, refs: Sequence[dict[str, Any]]) -> list[StagedAttachment]:
+        if not refs:
+            return []
+        try:
+            return attachment_staging().check(owner=self._owner, refs=refs)
+        except AttachmentRefused as refusal:
+            raise _error(refusal.code, "Review the attachments again.", _status(refusal)) from None
+
+    async def _send_scoped_reply(
+        self, proposal: dict[str, Any], require_access: RequireAccess | None
+    ) -> dict[str, Any]:
+        from hushh_mcp.services.pod_mail_followups import Source
+
+        if require_access is None:
+            raise _error("GMAIL_DELIVERY_INVALID", "Open Mail and review this reply again.", 403)
+        selection = Source.model_validate(proposal["source"])
+        source, connection, held = await self._reply_envelope(selection, require_access)
+        draft = normalize_draft(proposal["draft"])
+        if (
+            source.fingerprint != proposal["reply_fingerprint"]
+            or held.credential_id != proposal["credential_id"]
+            or not recipients_hold(draft, source, subject=source.subject)
+        ):
+            raise _error("GMAIL_MAILBOX_CONNECTION_CHANGED", "Review this reply again.")
+        # The reviewed files are checked again at the last moment: a file that expired or changed is
+        # refused before Gmail is asked, never left out of the email.
+        files: list[tuple[str, str, bytes]] = []
+        reviewed = proposal.get("attachments") or []
+        if reviewed:
+            try:
+                files = attachment_staging().take(owner=self._owner, refs=reviewed)
+            except AttachmentRefused as refusal:
+                raise _error(refusal.code, "Attach the files again.", _status(refusal)) from None
+        token = await connection.get_modify_access_token(
+            user_id=self._owner,
+            expected_google_sub=held.account_subject,
+        )
+        await require_access()
+        current = credentials.active_mail_account(selection.account)
+        if (
+            not current
+            or current.status != credentials.STATUS_CONNECTED
+            or current.credential_id != held.credential_id
+        ):
+            raise _error("GMAIL_MAILBOX_CONNECTION_CHANGED", "Review this reply again.")
+        result = await self.deliver_thread_reply(
+            token,
+            proposal["draft"],
+            asdict(source.reply_context),
+            files=files,
+        )
+        if result.get("status") == "sent" and reviewed:
+            # Sent: the pod lets go of the files at once. Any other outcome keeps them for a retry.
+            attachment_staging().discard(
+                owner=self._owner, ids=[str(item.get("id")) for item in reviewed]
+            )
+        if result.get("status") == "sent" and isinstance(result.get("message_id"), str):
+            # A sealed pointer to the sent email, the same kind the scheduled send records, so the
+            # app can open it without ever holding a Gmail id.
+            # The email has gone out either way: failing to point at it never fails the send.
+            try:
+                from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
+                from hushh_mcp.services.mail_source_identity import seal_source_id
+
+                key = await asyncio.to_thread(resolve_pod_log_key)
+                result["source"] = seal_source_id(
+                    key=key,
+                    owner_user_id=self._owner,
+                    account=held.credential_id,
+                    message_id=result["message_id"],
+                )
+            except Exception as error:  # noqa: BLE001
+                logger.warning("pod_mail_send_source_not_sealed reason=%s", type(error).__name__)
+        return result
+
+    async def execute(
+        self,
+        *,
+        user_id: str,
+        proposal_id: str,
+        require_access: RequireAccess | None = None,
+    ) -> dict[str, Any]:
         proposal = (
             await self._proposals().claim(proposal_id=proposal_id, owner_id=user_id, kind=KIND)
             if user_id == self._owner
@@ -213,6 +379,17 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
                 "That mailbox change is no longer available. Check Gmail before preparing another change.",
             )
+        if "reply_fingerprint" in proposal:
+            try:
+                result = await self._send_scoped_reply(proposal, require_access)
+            except httpx.TransportError:
+                await self._proposals().settle(proposal_id=proposal_id, status="failed")
+                raise _unknown_outcome() from None
+            except Exception:
+                await self._proposals().settle(proposal_id=proposal_id, status="failed")
+                raise
+            await self._proposals().settle(proposal_id=proposal_id, status="executed")
+            return result
         message_ids = [str(item) for item in proposal.get("message_ids") or []]
         try:
             # Old proposals without a custody binding fail closed too.
@@ -261,11 +438,19 @@ class PodGmailMailboxActions(GmailMailboxActions):
         token = await self.linked_calendar_token(credential_id=credential_id, account=account)
         return await self.deliver_thread_reply(token, envelope["draft"], envelope["reply"])
 
-    async def deliver_thread_reply(self, token, draft, reply):
+    async def deliver_thread_reply(
+        self,
+        token: str,
+        draft: dict[str, Any],
+        reply: dict[str, Any],
+        *,
+        files: Sequence[tuple[str, str, bytes]] = (),
+    ) -> dict[str, Any]:
         return await self._deliver(
             token,
             {"action": "send_email", "draft": draft},
             reply_context=GmailReplyContext(**reply),
+            files=files,
         )
 
     async def _deliver(
@@ -274,10 +459,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
         proposal: dict[str, Any],
         *,
         reply_context: GmailReplyContext | None = None,
+        files: Sequence[tuple[str, str, bytes]] = (),
     ) -> dict[str, Any]:
         draft = normalize_draft(proposal["draft"])
         raw = base64.urlsafe_b64encode(
-            _message_for(draft, reply_context=reply_context).as_bytes()
+            _message_for(draft, reply_context=reply_context, files=files).as_bytes()
         ).decode("ascii")
         save = proposal["action"] == "save_draft"
         path = "/drafts" if save else "/messages/send"
@@ -297,6 +483,9 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error(
                 "GMAIL_MODIFY_PERMISSION_REQUIRED", "Reconnect Gmail with changes allowed."
             )
+        if response.status_code == 413:
+            # Gmail refused the size before accepting anything: nothing was sent.
+            raise _error("GMAIL_ATTACHMENT_TOO_LARGE", "The attachments are too large.", 422)
         if response.status_code in {400, 404}:
             raise _error("GMAIL_DELIVERY_REFUSED", "Review the email again.", 422)
         if response.status_code != 200:

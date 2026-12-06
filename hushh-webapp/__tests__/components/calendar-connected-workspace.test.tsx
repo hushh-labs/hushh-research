@@ -45,6 +45,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
     vaultOwnerToken: mocks.vaultOwnerToken,
     isVaultUnlocked: Boolean(mocks.vaultOwnerToken),
     getVaultOwnerToken: () => mocks.vaultOwnerToken,
+    getVaultKey: () => null,
     ownerTokenStatus: mocks.ownerTokenStatus,
     retryOwnerTokenRenewal: mocks.retryOwnerTokenRenewal,
   }),
@@ -349,7 +350,7 @@ describe("CalendarConnectedWorkspace", () => {
     expect(mocks.onConnect).not.toHaveBeenCalled();
   });
 
-  it("supports keyboard main-tab changes and invitation filters", async () => {
+  it("supports keyboard main-tab changes and shows the Invitations board without filters", async () => {
     render(workspace());
     await waitFor(() => expect(mocks.today).toHaveBeenCalledOnce());
     const schedule = screen.getByRole("tab", { name: "Schedule", exact: true });
@@ -359,7 +360,8 @@ describe("CalendarConnectedWorkspace", () => {
     const invitations = screen.getByRole("tab", { name: "Invitations", exact: true });
     expect(invitations).toHaveFocus();
     expect(invitations).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tablist", { name: "Invitation filters" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Invitations" })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "Invitation filters" })).not.toBeInTheDocument();
     fireEvent.keyDown(invitations, { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "Insights", exact: true })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Executive snapshot" })).toBeInTheDocument();

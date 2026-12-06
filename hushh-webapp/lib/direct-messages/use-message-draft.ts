@@ -5,6 +5,7 @@ import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 
 type Identity = { userId: string | null; scope: string; vaultKey: string | null; binding: string | null; epoch?: object };
+const DRAFT_SAVE_DEBOUNCE_MS = 400;
 const same = (a: Identity, b: Identity) => a.userId === b.userId && a.scope === b.scope
   && a.vaultKey === b.vaultKey && a.binding === b.binding && a.epoch === b.epoch;
 
@@ -24,9 +25,22 @@ export function useMessageDraft(input: {
   });
   const durable = useRef<{ identity: Identity; text: string } | null>(null);
   const localEdit = useRef<{ identity: Identity; pending: boolean } | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<{ identity: Identity; message: string } | null>(null);
   const available = Boolean(session && vaultKey && /^[a-f0-9]{64}$/i.test(vaultKey));
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const clearSaveTimer = useCallback(() => {
+    if (saveTimer.current !== null) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearSaveTimer();
+    };
+  }, [clearSaveTimer]);
   const save = useCallback((text: string) => {
     if (!session || !vaultKey || !available) return;
     const revision = edits.current;
@@ -54,8 +68,8 @@ export function useMessageDraft(input: {
         setStatus({ identity, message: "Draft saved" });
       }
     }).catch(() => undefined);
-    return () => { active = false; };
-  }, [session, scope, vaultKey, available, enabled, binding, identity, save]);
+    return () => { active = false; clearSaveTimer(); };
+  }, [session, scope, vaultKey, available, enabled, binding, identity, save, clearSaveTimer]);
   useEffect(() => {
     if (!available) return;
     const leaving = (event: BeforeUnloadEvent) => {
@@ -68,20 +82,29 @@ export function useMessageDraft(input: {
   }, [available]);
   useEffect(() => !userId ? undefined : subscribeDurableOwnerReset(owner => {
     if (owner !== userId || latest.current.userId !== userId) return;
-    edits.current += 1; value.current = ""; durable.current = null; setter.current("");
+    clearSaveTimer(); edits.current += 1; value.current = ""; durable.current = null; setter.current("");
     void MessagesDraftService.clearForUser(owner).catch(() => undefined);
-  }), [userId]);
+  }), [userId, clearSaveTimer]);
 
   const update = (next: SetStateAction<string>) => {
     const text = typeof next === "function" ? next(value.current) : next;
+    clearSaveTimer();
     edits.current += 1; value.current = text; setter.current(text);
     localEdit.current = { identity, pending: !enabled };
-    if (enabled) save(text);
+    if (enabled) {
+      const targetIdentity = identity;
+      saveTimer.current = setTimeout(() => {
+        saveTimer.current = null;
+        if (!mounted.current || !same(targetIdentity, latest.current)) return;
+        save(value.current);
+      }, DRAFT_SAVE_DEBOUNCE_MS);
+    }
   };
   const retire = useCallback(async () => {
+    clearSaveTimer();
     edits.current += 1; durable.current = null; localEdit.current = null; setStatus(null);
     return session && available ? MessagesDraftService.remove(session, scope) : null;
-  }, [session, available, scope]);
+  }, [session, available, scope, clearSaveTimer]);
   const preserve = (text: string, expectedRevision?: object) => {
     if (session && vaultKey && available)
       void MessagesDraftService.write(session, scope, vaultKey, text, binding, expectedRevision).catch(() => undefined);

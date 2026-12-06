@@ -240,6 +240,41 @@ describe("Drive popup boundary", () => {
     cancel.abort();
     await expect(result).resolves.toBeUndefined();
   });
+  it("reconciles stored settlement on window focus return without inspecting popup.closed", async () => {
+    const target = popup();
+    Object.defineProperty(target, "closed", { get: () => { throw new Error("COOP blocked"); } });
+    const currentAttempt = attempt();
+    const onFinish = vi.fn();
+    const result = waitForOAuthPopup({
+      popup: target,
+      expiresAt: currentAttempt.expiresAt,
+      signal: new AbortController().signal,
+      matches: (value) =>
+        isDrivePopupSettlement(value) &&
+        value.attemptId === currentAttempt.attemptId &&
+        value.expiresAt === currentAttempt.expiresAt,
+      storageValue: () => null,
+      readStoredSettlement: () => {
+        const raw = window.localStorage.getItem("one_drive_popup_settlement_v1");
+        if (!raw) return null;
+        window.localStorage.removeItem("one_drive_popup_settlement_v1");
+        return JSON.parse(raw) as unknown;
+      },
+      onFinish,
+    });
+    window.localStorage.setItem(
+      "one_drive_popup_settlement_v1",
+      JSON.stringify({
+        ...currentAttempt,
+        type: "drive_oauth_settlement",
+        outcome: "succeeded",
+      }),
+    );
+    window.dispatchEvent(new Event("focus"));
+    await result;
+    expect(onFinish).toHaveBeenCalledExactlyOnceWith("settled");
+    expect(target.close).toHaveBeenCalledOnce();
+  });
   it("rejects malformed expiry without an unbounded watcher", async () => {
     const target = popup();
     await expect(

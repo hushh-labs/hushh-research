@@ -1,12 +1,12 @@
 // hussh.type.ts - type system - Foundation v1.0
-// Plus Jakarta Sans is self-hosted by app/globals.css for the web and WebView.
+// Google Sans Flex (SIL OFL 1.1) is self-hosted by app/globals.css for the web and WebView.
 
 export const fontFamily = {
-  display: '"Plus Jakarta Sans", system-ui, sans-serif',
-  text: '"Plus Jakarta Sans", system-ui, sans-serif',
+  display: '"Google Sans Flex", "Google Sans Flex Fallback", system-ui, sans-serif',
+  text: '"Google Sans Flex", "Google Sans Flex Fallback", system-ui, sans-serif',
 } as const;
 
-export const weight = { regular: "400", semibold: "600", bold: "700" } as const;
+export const weight = { regular: "400", medium: "500", semibold: "600", bold: "700" } as const;
 
 export const type = {
   display: { size: 34, weight: 600, line: 36, tracking: -0.75 },

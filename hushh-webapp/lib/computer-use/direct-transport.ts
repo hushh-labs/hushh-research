@@ -1,7 +1,17 @@
+import { parseCompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import {
-  type ComputerUseBinding, type ComputerUseEnvironment, type ComputerUsePhase, type ComputerUseReview, type ComputerUseSessionReceipt, type ComputerUseSnapshot,
-  type ComputerUseTransport, sameComputerUseBinding,
+  type BrowserTabInfo,
+  type ComputerUseBinding,
+  type ComputerUseEnvironment,
+  type ComputerUsePhase,
+  type ComputerUseReview,
+  type ComputerUseSessionReceipt,
+  type ComputerUseSiteSessionExport,
+  type ComputerUseSnapshot,
+  type ComputerUseTransport,
+  sameComputerUseBinding,
 } from "./contracts";
+import { isComputerUsePauseReason } from "./ws-frame-stream";
 
 type AdmittedRequest = (path: string, init: RequestInit) => Promise<Response>;
 const ROOT = "/api/one/pod/browser/tasks";
@@ -23,7 +33,7 @@ function reviewTerms(value: unknown): ComputerUseReview | undefined {
   const review = record(value);
   const terms = record(review.terms);
   if (typeof review.review_id !== "string" || !review.review_id || review.review_id.length > 128
-    || !["model_process", "disclose", "session_remember", "session_restore", "provider_safety"].includes(String(review.purpose))) {
+    || !["model_process", "disclose", "session_remember", "session_restore", "provider_safety", "credential_fill"].includes(String(review.purpose))) {
     throw new Error("BROWSER_REVIEW_REFUSED");
   }
   const origins = terms.origins ?? terms.destination_origins ?? [];
@@ -88,7 +98,7 @@ function reviewTerms(value: unknown): ComputerUseReview | undefined {
     for (const source of fields) {
       const field = record(source);
       if (typeof field.domain !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(field.domain)
-        || ["secrets", "runtime_secrets", "wallet", "identity"].includes(field.domain)
+        || ["secrets", "runtime_secrets", "wallet", "identity", "credentials"].includes(field.domain)
         || typeof field.path !== "string" || !/^[a-z0-9_]+(?:\.[a-z0-9_]+){0,7}$/.test(field.path)) {
         throw new Error("BROWSER_REVIEW_REFUSED");
       }
@@ -139,10 +149,58 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
   if (wire.code != null && (typeof wire.code !== "string" || !/^BROWSER_[A-Z0-9_]{1,100}$/.test(wire.code))) {
     throw new Error("BROWSER_RESPONSE_REFUSED");
   }
+  if (wire.pause_reason != null && !isComputerUsePauseReason(wire.pause_reason)) {
+    throw new Error("BROWSER_RESPONSE_REFUSED");
+  }
+  if (
+    wire.linked_request_id != null &&
+    (typeof wire.linked_request_id !== "string" ||
+      !/^[a-zA-Z0-9_-]{8,128}$/.test(wire.linked_request_id))
+  ) {
+    throw new Error("BROWSER_RESPONSE_REFUSED");
+  }
   if (wire.input_pending !== undefined && typeof wire.input_pending !== "boolean") {
     throw new Error("BROWSER_RESPONSE_REFUSED");
   }
   if (wire.goal_completed !== undefined && typeof wire.goal_completed !== "boolean") throw new Error("BROWSER_RESPONSE_REFUSED");
+  if (wire.credential_entry_active !== undefined && typeof wire.credential_entry_active !== "boolean") throw new Error("BROWSER_RESPONSE_REFUSED");
+  const credentialAvailable = record(wire.capability).saved_logins_available;
+  if (credentialAvailable !== undefined && typeof credentialAvailable !== "boolean") throw new Error("BROWSER_RESPONSE_REFUSED");
+  const activityReceipt = wire.activity_receipt == null ? undefined : parseCompactActivityReceipt(wire.activity_receipt);
+  if (wire.activity_receipt != null && !activityReceipt) throw new Error("BROWSER_RESPONSE_REFUSED");
+  const credentialRequest = wire.credential_request == null ? undefined : record(wire.credential_request);
+  if (credentialRequest && (typeof credentialRequest.operation_id !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(credentialRequest.operation_id)
+    || credentialRequest.handle !== "owner_selection"
+    || typeof credentialRequest.origin !== "string" || credentialRequest.origin.length > 4096
+    || new URL(credentialRequest.origin).origin !== credentialRequest.origin || new URL(credentialRequest.origin).protocol !== "https:")) throw new Error("BROWSER_RESPONSE_REFUSED");
+  const leaseKey = credentialRequest ? record(credentialRequest.lease_key) : undefined;
+  if (leaseKey && (typeof leaseKey.id !== "string" || !/^lease_[a-f0-9]{32}$/.test(leaseKey.id) ||
+    typeof leaseKey.public_key !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(leaseKey.public_key) ||
+    !Number.isSafeInteger(leaseKey.expires_at) || (leaseKey.expires_at as number) <= 0)) throw new Error("BROWSER_RESPONSE_REFUSED");
+  const loginCapture = wire.login_capture == null ? undefined : record(wire.login_capture);
+  if (loginCapture) {
+    if (
+      loginCapture.can_save_login !== true ||
+      typeof loginCapture.origin !== "string" ||
+      loginCapture.origin.length > 2048 ||
+      typeof loginCapture.username_hint !== "string" ||
+      !loginCapture.username_hint ||
+      loginCapture.username_hint.length > 128 ||
+      !Number.isSafeInteger(loginCapture.expires_at) ||
+      (loginCapture.expires_at as number) <= 0
+    ) {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(loginCapture.origin);
+    } catch {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+    if (parsedOrigin.protocol !== "https:" || parsedOrigin.origin !== loginCapture.origin) {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+  }
   const available = record(wire.capability).available;
   if (typeof available !== "boolean") throw new Error("BROWSER_RESPONSE_REFUSED");
   if (wire.summary != null && (typeof wire.summary !== "string" || Array.from(wire.summary).length > 2000)) {
@@ -161,6 +219,30 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
   if (viewport && (integer(viewport.width, 320) > 1920 || integer(viewport.height, 240) > 1080)) {
     throw new Error("BROWSER_RESPONSE_REFUSED");
   }
+  const rawTabs = wire.tabs === undefined ? undefined : wire.tabs;
+  if (rawTabs !== undefined && (!Array.isArray(rawTabs) || rawTabs.length > 6)) {
+    throw new Error("BROWSER_RESPONSE_REFUSED");
+  }
+  const parsedTabs = (rawTabs as unknown[] | undefined)?.map((entry) => {
+    const item = record(entry);
+    if (
+      typeof item.tab_id !== "string" ||
+      !/^tab_[0-9]+$/.test(item.tab_id) ||
+      typeof item.url !== "string" ||
+      item.url.length > 2048 ||
+      typeof item.title !== "string" ||
+      item.title.length > 160 ||
+      typeof item.active !== "boolean"
+    ) {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+    return {
+      tabId: item.tab_id,
+      url: item.url,
+      title: item.title,
+      active: item.active,
+    };
+  });
   const downloads = wire.downloads === undefined ? undefined : wire.downloads;
   if (downloads !== undefined && (!Array.isArray(downloads) || downloads.length > 1)) throw new Error("BROWSER_DOWNLOAD_REFUSED");
   const offers = (downloads as unknown[] | undefined)?.map(value => {
@@ -174,11 +256,33 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
   return {
     ...(offers ? { downloads: offers } : {}),
     ...(viewport ? { viewport: { width: viewport.width as number, height: viewport.height as number } } : {}),
+    ...(parsedTabs ? { tabs: parsedTabs } : {}),
     binding, phase: wire.phase as ComputerUsePhase,
     ...(typeof wire.code === "string" ? { code: wire.code } : {}),
+    ...(isComputerUsePauseReason(wire.pause_reason) ? { pauseReason: wire.pause_reason } : {}),
+    ...(typeof wire.linked_request_id === "string"
+      ? { linkedRequestId: wire.linked_request_id }
+      : {}),
     ...(wire.input_pending !== undefined ? { inputPending: wire.input_pending as boolean } : {}),
     ...(wire.goal_completed !== undefined ? { goalCompleted: wire.goal_completed as boolean } : {}),
-    ...(wire.phase === "completed" && typeof wire.summary === "string" ? { summary: wire.summary } : {}),
+    ...(record(wire.binding).expires_at !== undefined ? { authorizationExpiresAt: integer(record(wire.binding).expires_at, 1) } : {}),
+    ...(wire.credential_entry_active !== undefined ? { credentialEntryActive: wire.credential_entry_active as boolean } : {}),
+    ...(activityReceipt ? { activityReceipt } : {}),
+    ...(credentialAvailable !== undefined ? { savedLoginsAvailable: credentialAvailable as boolean } : {}),
+    ...(credentialRequest && leaseKey ? { credentialRequest: { operationId: credentialRequest.operation_id as string, handle: "owner_selection" as const, origin: credentialRequest.origin as string,
+      leaseKey: { id: leaseKey.id as string, publicKey: leaseKey.public_key as string, expiresAt: leaseKey.expires_at as number } } } : {}),
+    ...(loginCapture ? {
+      loginCapture: {
+        canSaveLogin: true as const,
+        origin: loginCapture.origin as string,
+        usernameHint: loginCapture.username_hint as string,
+        expiresAt: loginCapture.expires_at as number,
+      },
+    } : {}),
+    ...((wire.phase === "completed" || wire.phase === "needs_owner" || wire.phase === "unavailable")
+      && typeof wire.summary === "string"
+      ? { summary: wire.summary }
+      : {}),
     capability: available ? "ready" : "unavailable",
     controlOwner: wire.control_owner as ComputerUseSnapshot["controlOwner"],
     controlEpoch: integer(wire.control_epoch, 1), nextSequence: integer(wire.next_sequence, 1),
@@ -220,14 +324,14 @@ export async function readComputerUseJson(response: Response, allowError = false
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-function delay(signal: AbortSignal): Promise<void> {
+function delay(signal: AbortSignal, ms = 250): Promise<void> {
   return new Promise((resolve) => {
     const finish = () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
       resolve();
     };
-    const timer = setTimeout(finish, 500);
+    const timer = setTimeout(finish, ms);
     signal.addEventListener("abort", finish, { once: true });
     if (signal.aborted) finish();
   });
@@ -246,6 +350,49 @@ export function createDirectComputerUseTransport(
     return parseComputerUseSnapshot(await readComputerUseJson(response), binding);
   };
   return {
+    useTransientCredential: (binding, handle, operation_id, control_epoch, payload, signal) => snapshot(binding, "/credentials/transient", {
+      method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ handle, operation_id, control_epoch, ...payload }),
+    }),
+    prepareCredential: (binding, handle, operation_id, control_epoch, selection, signal) => snapshot(binding, "/credentials/use", {
+      method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ handle, operation_id, control_epoch, record_revision: selection.recordRevision,
+        source_content_revision: selection.sourceContentRevision, source_manifest_revision: selection.sourceManifestRevision, remember_session: selection.rememberSession }),
+    }),
+    claimCapturedLogin: async (binding, signal) => {
+      const response = await request(`${path(binding)}/captured-login/claim`, {
+        method: "POST",
+        signal,
+        cache: "no-store",
+        headers: { "X-Browser-Pod-Incarnation": binding.incarnation },
+      });
+      const body = record(await readComputerUseJson(response));
+      if (
+        typeof body.origin !== "string" ||
+        body.origin.length > 2048 ||
+        typeof body.username !== "string" ||
+        !body.username ||
+        body.username.length > 512 ||
+        typeof body.password !== "string" ||
+        !body.password ||
+        body.password.length > 4096
+      ) {
+        throw new Error("BROWSER_LOGIN_CAPTURE_REFUSED");
+      }
+      const parsed = new URL(body.origin);
+      if (parsed.protocol !== "https:" || parsed.origin !== body.origin) {
+        throw new Error("BROWSER_LOGIN_CAPTURE_REFUSED");
+      }
+      return {
+        origin: body.origin,
+        username: body.username,
+        password: body.password,
+      };
+    },
+    dismissCapturedLogin: (binding, signal) => snapshot(binding, "/captured-login/dismiss", {
+      method: "POST",
+      signal,
+    }),
     saveDownload: async (binding, id, name, parent, signal) => {
       const response = await request(`${path(binding)}/downloads/${encodeURIComponent(id)}`, {
         method: "POST", signal, cache: "no-store",
@@ -299,21 +446,191 @@ export function createDirectComputerUseTransport(
       }
       throw new Error("BROWSER_SESSION_RESPONSE_REFUSED");
     },
+    listTabs: async (binding, signal): Promise<readonly BrowserTabInfo[]> => {
+      const response = await request(`${path(binding)}/tabs`, {
+        method: "GET",
+        signal,
+        cache: "no-store",
+        headers: { "X-Browser-Pod-Incarnation": binding.incarnation },
+      });
+      if (!response.ok) throw new Error("BROWSER_RESPONSE_UNAVAILABLE");
+      const raw = await readComputerUseJson(response);
+      if (!Array.isArray(raw) || raw.length > 6) throw new Error("BROWSER_RESPONSE_REFUSED");
+      return raw.map((entry) => {
+        const item = record(entry);
+        if (
+          typeof item.tab_id !== "string" ||
+          !/^tab_[0-9]+$/.test(item.tab_id) ||
+          typeof item.url !== "string" ||
+          typeof item.title !== "string" ||
+          typeof item.active !== "boolean"
+        ) {
+          throw new Error("BROWSER_RESPONSE_REFUSED");
+        }
+        return {
+          tabId: item.tab_id,
+          url: item.url,
+          title: item.title,
+          active: item.active,
+        };
+      });
+    },
+    releaseControl: async (binding, controlEpoch, signal): Promise<ComputerUseSnapshot> => {
+      const response = await request(`${path(binding)}/release-control`, {
+        method: "POST",
+        signal,
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Browser-Pod-Incarnation": binding.incarnation,
+        },
+        body: JSON.stringify({ control_epoch: controlEpoch }),
+      });
+      if (response.status === 404 || response.status === 405) {
+        return snapshot(binding, "/control", {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operation: "resume", control_epoch: controlEpoch }),
+        });
+      }
+      if (!response.ok) throw new Error("BROWSER_CONTROL_UNAVAILABLE");
+      return parseComputerUseSnapshot(await readComputerUseJson(response), binding);
+    },
+    exportSiteSession: async (
+      binding,
+      siteDomain,
+      signal,
+      options,
+    ): Promise<ComputerUseSiteSessionExport> => {
+      const response = await request(`${path(binding)}/session/export`, {
+        method: "POST",
+        signal,
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Browser-Pod-Incarnation": binding.incarnation,
+        },
+        body: JSON.stringify({
+          site_domain: siteDomain,
+          remember: Boolean(options?.remember),
+          ...(options?.origin ? { origin: options.origin } : {}),
+          ...(options?.accountId ? { account_id: options.accountId } : {}),
+        }),
+      });
+      if (!response.ok) throw new Error("BROWSER_SESSION_RESPONSE_REFUSED");
+      const body = record(await readComputerUseJson(response));
+      return {
+        siteDomain: String(body.siteDomain ?? siteDomain),
+        cookieCount: Number(body.cookieCount ?? 0),
+        originCount: Number(body.originCount ?? 0),
+        approvedOrigins: Array.isArray(body.approvedOrigins)
+          ? (body.approvedOrigins as string[])
+          : [],
+        remembered: body.remembered === true,
+      };
+    },
+    watchEvents: async (binding, signal, receive) => {
+      const response = await request(`${path(binding)}/events`, {
+        signal,
+        cache: "no-store",
+        headers: {
+          Accept: "text/event-stream",
+          "X-Browser-Pod-Incarnation": binding.incarnation,
+        },
+      });
+      if (signal.aborted) return;
+      if (!response.ok || !response.body) throw new Error("BROWSER_EVENTS_UNAVAILABLE");
+      const contentType = response.headers.get("Content-Type")?.split(";")[0]?.trim();
+      if (contentType !== "text/event-stream") throw new Error("BROWSER_EVENTS_REFUSED");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        while (!signal.aborted) {
+          const part = await reader.read();
+          if (part.done) break;
+          buffer += decoder.decode(part.value, { stream: true }).replaceAll("\r\n", "\n");
+          if (buffer.length > 256 * 1024) throw new Error("BROWSER_EVENTS_REFUSED");
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            const rawBlock = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            boundary = buffer.indexOf("\n\n");
+            if (!rawBlock.trim()) continue;
+            let eventName = "message";
+            const dataLines: string[] = [];
+            for (const line of rawBlock.split("\n")) {
+              if (!line || line.startsWith(":")) continue;
+              if (line.startsWith("event:")) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trimStart());
+              }
+            }
+            if ((eventName === "snapshot" || eventName === "message") && dataLines.length > 0) {
+              const parsed = parseComputerUseSnapshot(JSON.parse(dataLines.join("\n")), binding);
+              if (!signal.aborted) receive(parsed);
+            }
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    },
     watchFrames: async (binding, signal, receive) => {
       let waitingSince: number | undefined;
+      let notReadyPolls = 0;
+      let transientErrors = 0;
+      let lastEpoch = -1;
+      let lastSequence = -1;
+      let unchangedPolls = 0;
+      const MAX_TRANSIENT_FRAME_ERRORS = 12;
+      const transientBackoffMs = (attempt: number) =>
+        Math.min(4_000, 250 * 2 ** Math.max(0, attempt - 1));
       while (!signal.aborted) {
-        const response = await request(`${path(binding)}/frame`, { signal, cache: "no-store",
-          headers: { "X-Browser-Pod-Incarnation": binding.incarnation } });
+        let response: Response;
+        try {
+          response = await request(`${path(binding)}/frame`, {
+            signal,
+            cache: "no-store",
+            headers: {
+              Accept: "image/png",
+              "X-Browser-Pod-Incarnation": binding.incarnation,
+            },
+          });
+        } catch (error) {
+          if (signal.aborted) return;
+          transientErrors += 1;
+          if (transientErrors > MAX_TRANSIENT_FRAME_ERRORS) throw error;
+          await delay(signal, transientBackoffMs(transientErrors));
+          continue;
+        }
         if (signal.aborted || response.status === 410) return;
         if (response.status === 409) {
           const body = record(await readComputerUseJson(response, true));
           if (record(body.detail).code === "BROWSER_FRAME_NOT_READY") {
             waitingSince ??= Date.now();
             if (Date.now() - waitingSince > 120_000) throw new Error("BROWSER_FRAME_UNAVAILABLE");
-            await delay(signal);
+            notReadyPolls += 1;
+            await delay(signal, Math.min(1_000, 250 * notReadyPolls));
             continue;
           }
         }
+        if (
+          response.status === 429 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504
+        ) {
+          transientErrors += 1;
+          if (transientErrors > MAX_TRANSIENT_FRAME_ERRORS) throw new Error("BROWSER_FRAME_UNAVAILABLE");
+          await delay(signal, transientBackoffMs(transientErrors));
+          continue;
+        }
+        transientErrors = 0;
+        notReadyPolls = 0;
         if (response.headers.get("Content-Type")?.split(";")[0] !== "image/png") {
           throw new Error("BROWSER_FRAME_REFUSED");
         }
@@ -335,7 +652,15 @@ export function createDirectComputerUseTransport(
         if (width > 1920 || height > 1080) throw new Error("BROWSER_FRAME_REFUSED");
         if (!signal.aborted) receive({ binding, controlEpoch, sequence, width, height, png });
         waitingSince = undefined;
-        await delay(signal);
+        if (controlEpoch === lastEpoch && sequence === lastSequence) {
+          unchangedPolls = Math.min(unchangedPolls + 1, 10);
+        } else {
+          lastEpoch = controlEpoch;
+          lastSequence = sequence;
+          unchangedPolls = 0;
+        }
+        const nextDelayMs = unchangedPolls >= 3 ? 650 : 220;
+        await delay(signal, nextDelayMs);
       }
     },
   };

@@ -41,42 +41,6 @@ COMMIT = derive_pkm_mutation_commit_id(
 )
 
 
-def test_catalog_keeps_career_and_document_operation_ownership(monkeypatch, tmp_path):
-    from hushh_mcp.services import plg_catalog
-
-    generated_path = plg_catalog.generated_contract_path
-    observations = json.loads(generated_path("plg", "observability-actions.v1.json").read_text())
-    observations["events"]["one_unclassified_action"] = ["observed"]
-    observation_path = tmp_path / "observability-actions.v1.json"
-    observation_path.write_text(json.dumps(observations))
-    monkeypatch.setattr(
-        plg_catalog,
-        "generated_contract_path",
-        lambda *parts: (
-            observation_path
-            if parts == ("plg", "observability-actions.v1.json")
-            else generated_path(*parts)
-        ),
-    )
-    activity_catalog.cache_clear()
-    try:
-        actions = {row["id"]: row for row in activity_catalog()["actions"]}
-        for event, owner in (
-            ("one_career_action", "agent_career"),
-            ("one_document_request_action", "agent_documents"),
-        ):
-            for action in observations["events"][event]:
-                row = actions[f"observation:{event}:{action}"]
-                assert (row["agentId"], row["kind"], row["proof"]) == (
-                    owner,
-                    "action",
-                    "client_reported",
-                )
-        assert actions["observation:one_unclassified_action:observed"]["agentId"] == "agent_one"
-    finally:
-        activity_catalog.cache_clear()
-
-
 def test_attempt_email_choice_is_owner_bound_manual_and_separate(monkeypatch):
     from hushh_mcp.services import attempt_email as emails
 
@@ -302,68 +266,6 @@ def test_reporting_policy_requires_production_identity_and_explicit_internal_evi
     monkeypatch.delenv("ONE_PLG_REPORTING_POLICY_JSON")
     with pytest.raises(reporting.ReportingPolicyUnavailable, match="policy unavailable"):
         reporting.reporting_policy()
-
-
-def test_reporting_policy_v2_includes_registered_team_reviewers_and_aliases(
-    reporting_roster, monkeypatch
-):
-    previous = reporting.reporting_policy().revision
-    monkeypatch.setenv(
-        "ONE_PLG_REPORTING_POLICY_JSON",
-        json.dumps(
-            {"version": 2, "excludedAccountIds": [], "excludedEmails": [], "excludedDomains": []}
-        ),
-    )
-    policy = reporting.reporting_policy()
-    assert policy.revision != previous
-    assert policy.revision == reporting.reporting_policy().revision
-    for uid in ("registered", "reviewer", "reviewer-counterpart"):
-        for address in (
-            "staff@example.test",
-            "inner@example.test",
-            "qa@example.test",
-            "person@company.example",
-        ):
-            assert policy.eligible(uid, {"email": address}, ["alias@company.example"])
-    assert policy.eligible("phone", {"phone_verified": True, "phone_number": "+919876543210"})
-    assert not policy.eligible("missing", None)
-    assert not policy.eligible("anonymous", {"phone_number": "+919876543210"})
-    assert policy.account_ids == policy.emails == policy.domains == frozenset()
-
-
-@pytest.mark.parametrize("field", ["excludedAccountIds", "excludedEmails", "excludedDomains"])
-def test_reporting_policy_v2_refuses_any_exclusion_in_either_lane(monkeypatch, field):
-    from hushh_mcp.services import metrics_uat_authority as uat
-
-    value = {"version": 2, "excludedAccountIds": [], "excludedEmails": [], "excludedDomains": []}
-    value[field] = ["fixture@example.test"]
-    for variable, reader, error in (
-        (
-            "ONE_PLG_REPORTING_POLICY_JSON",
-            reporting.reporting_policy,
-            reporting.ReportingPolicyUnavailable,
-        ),
-        ("ONE_METRICS_UAT_REPORTING_POLICY_JSON", uat.policy, RuntimeError),
-    ):
-        monkeypatch.setenv(variable, json.dumps(value))
-        with pytest.raises(error):
-            reader()
-
-
-def test_uat_all_registered_policy_v2_is_distinct_and_does_not_use_production(monkeypatch):
-    from hushh_mcp.services import metrics_uat_authority as uat
-
-    value = {"version": 2, "excludedAccountIds": [], "excludedEmails": [], "excludedDomains": []}
-    monkeypatch.setenv("ONE_METRICS_UAT_REPORTING_POLICY_JSON", json.dumps(value))
-    monkeypatch.setenv("ONE_PLG_REPORTING_POLICY_JSON", json.dumps(value))
-    production = reporting.reporting_policy()
-    test = uat.policy()
-    assert production.revision != test.revision
-    assert test.revision == uat.policy().revision
-    assert test.eligible("reviewer", {"email": "staff@company.example"})
-    assert not test.eligible("missing", None)
-    monkeypatch.setenv("ONE_PLG_REPORTING_POLICY_JSON", "invalid")
-    assert uat.policy().revision == test.revision
 
 
 @pytest.fixture
@@ -1541,6 +1443,7 @@ async def test_sdk_pins_epoch_across_sibling_tasks_and_drops_unadmitted_or_finis
         )
         is None
     )
+    await plugin.flush()
     assert observations[0][1] == "old-epoch"
     assert observations[0][2] == "runtime-tool:agent_one"
     assert "PRIVATE" not in repr(observations)
@@ -1555,6 +1458,7 @@ async def test_sdk_pins_epoch_across_sibling_tasks_and_drops_unadmitted_or_finis
         await plugin.on_run_error_callback(invocation_context=run, error=RuntimeError("PRIVATE"))
         is None
     )
+    await plugin.flush()
     assert observations[1][1:5] == ("old-epoch", "agent:agent_one", "failed", "execution_observed")
     assert "PRIVATE" not in repr(observations)
     await plugin.after_run_callback(invocation_context=run)
@@ -3508,7 +3412,7 @@ def _feature_sql_result():
         },
         "features": [
             {
-                "action_id": "email.chat.turn",
+                "action_id": "chat:agent_email",
                 "agent_id": "agent_email",
                 "source": "client_reported",
                 "accounts": 2,

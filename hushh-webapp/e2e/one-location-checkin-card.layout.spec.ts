@@ -45,7 +45,10 @@ for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);
     await openFixture(page, { dark: viewport.width === 430 });
     await expect(page.getByRole("heading", { level: 1, name: "Save your first place" })).toBeInViewport({ ratio: 1 });
-    await expect(page.getByText("Share live · Check in · SMS (Save My Soul)", { exact: true })).toBeVisible();
+    await expect(page.getByText("Pin a familiar place for quick check-ins and trusted sharing.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Share live · Check in · SMS (Save My Soul)")).toHaveCount(0);
+    const placeHeadingSize = await page.getByRole("heading", { level: 1, name: "Save your first place" }).evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+    expect(placeHeadingSize).toBeCloseTo(20, 0);
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("button", { name: "Set up later" })).toBeInViewport({ ratio: 1 });
@@ -64,8 +67,15 @@ for (const viewport of VIEWPORTS) {
     expect(hint.x + hint.width).toBeLessThanOrEqual(map!.x + map!.width - 7.5);
     await page.getByTestId("save-location-modal").screenshot({ path: testInfo.outputPath("your-place.png"), animations: "disabled" });
     await page.getByRole("button", { name: "Edit address details" }).click();
+    const detailsHeading = page.getByRole("heading", { name: "Address details", exact: true });
+    await expect(detailsHeading).toBeVisible();
+    expect(await detailsHeading.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeCloseTo(20, 0);
+    const doneButton = page.getByRole("button", { name: "Done", exact: true });
+    const doneBox = (await doneButton.boundingBox())!;
+    expect(doneBox.height).toBeGreaterThanOrEqual(40);
+    expect(doneBox.width).toBeGreaterThanOrEqual(200);
     await page.getByRole("textbox", { name: "House or flat" }).fill("Flat 4B");
-    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await doneButton.click();
     await page.getByRole("button", { name: "Save & continue" }).click();
     await expect(page.getByRole("heading", { name: "Find your circle" })).toBeVisible();
     await page.getByRole("button", { name: "Go back" }).click();

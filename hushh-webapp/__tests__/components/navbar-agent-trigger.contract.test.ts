@@ -95,7 +95,7 @@ describe("Navbar bottom chrome contract", () => {
       /<Navbar\s+shellNavigationHidden=\{model\.navigationHidden\}\s+layout="slot"/,
     );
     expect(bottomShell).toContain('<AgentBar layout="slot" />');
-    expect(bottomShell).toContain("items-center gap-1.5");
+    expect(bottomShell).toContain("items-center gap-1 ");
     expect(agentBar).toContain('data-agent-dock="one-agent-dock"');
     expect(agentBar).toContain('role="group"');
     expect(agentBar).toContain('aria-label="Agent One"');

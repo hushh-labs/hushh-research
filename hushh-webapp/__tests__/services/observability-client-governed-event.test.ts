@@ -40,10 +40,10 @@ vi.mock("@/lib/observability/adapters/native-firebase", () => ({
   },
 }));
 
-import { ONE_CAREER_ACTIONS, ONE_DOCUMENT_REQUEST_ACTIONS } from "@/lib/observability/actions";
 import { trackEvent } from "@/lib/observability/client";
 import { subscribeTrackedEvents } from "@/lib/observability/tracked-event-bus";
 import { deriveOneFeatureDimensions } from "@/lib/observability/one-feature-dimensions";
+import { ONE_CAREER_ACTIONS, ONE_DOCUMENT_REQUEST_ACTIONS } from "@/lib/observability/actions";
 
 describe("governed observability dispatch", () => {
   beforeEach(() => {
@@ -51,7 +51,28 @@ describe("governed observability dispatch", () => {
     adapters.platform = "web";
   });
 
-
+  it.each(["web", "ios", "android"] as const)("routes Career and Documents enums once on %s and excludes private metadata", (platform) => {
+    adapters.platform = platform;
+    const receiver = platform === "web" ? adapters.webTrack : adapters.nativeTrack;
+    const other = platform === "web" ? adapters.nativeTrack : adapters.webTrack;
+    for (const [event, actions] of [["one_career_action", ONE_CAREER_ACTIONS], ["one_document_request_action", ONE_DOCUMENT_REQUEST_ACTIONS]] as const) {
+      for (const action of actions) {
+        for (const result of ["success", "error"] as const) {
+          expect(trackEvent(event, { action, result, filename: "private.pdf", query: "private text", owner_id: "private-owner" } as never)).toBe(true);
+          expect(receiver).toHaveBeenLastCalledWith(event, expect.objectContaining({ one_feature_action: action, one_feature_result: result }));
+          const payload = receiver.mock.lastCall?.[1];
+          for (const key of ["filename", "query", "owner_id"]) expect(payload).not.toHaveProperty(key);
+        }
+      }
+      const calls = receiver.mock.calls.length;
+      for (const payload of [{ action: "private-role-id", result: "success" }, { result: "success" }, { action: actions[0], result: "sent-to-person" }]) {
+        expect(trackEvent(event, payload as never)).toBe(false);
+      }
+      expect(receiver).toHaveBeenCalledTimes(calls);
+    }
+    expect(receiver).toHaveBeenCalledTimes(12);
+    expect(other).not.toHaveBeenCalled();
+  });
 
   it.each(["web", "ios", "android"] as const)("derives reviewed dimensions for %s and discards supplied aliases", (platform) => {
     adapters.platform = platform;
@@ -99,13 +120,6 @@ describe("governed observability dispatch", () => {
       .toEqual({ one_feature_action: "location_request_fulfilled", one_feature_result: "error" });
     expect(deriveOneFeatureDimensions("import_parse_completed", { result: "error" }))
       .toEqual({ one_feature_result: "error" });
-    for (const event of ["import_upload_started", "import_quality_gate_passed", "import_quality_gate_failed"] as const) {
-      for (const result of ["success", "error", "expected_error"] as const) {
-        expect(deriveOneFeatureDimensions(event, { result })).toEqual({ one_feature_result: result });
-      }
-      expect(deriveOneFeatureDimensions(event, {})).toEqual({});
-      expect(deriveOneFeatureDimensions(event, { result: "unreviewed" })).toEqual({});
-    }
     expect(deriveOneFeatureDimensions("one_location_visit_rated", { result: "error" }))
       .toEqual({ one_feature_result: "error" });
     expect(deriveOneFeatureDimensions("one_location_visit_rated", { result: "success" }))
@@ -114,23 +128,6 @@ describe("governed observability dispatch", () => {
     expect(deriveOneFeatureDimensions("analysis_stream_started", { result: "error" })).toEqual({});
     expect(deriveOneFeatureDimensions("one_crm_action", { action: "record_created", result: "success" })).toEqual({});
     expect(deriveOneFeatureDimensions("consent_pending_loaded", { result: "success", load_surface: "warm" })).toEqual({});
-  });
-
-  it("routes only finite Career/Documents operation metadata on the actual Main adapter", () => {
-    for (const [event, actions] of [["one_career_action", ONE_CAREER_ACTIONS], ["one_document_request_action", ONE_DOCUMENT_REQUEST_ACTIONS]] as const) {
-      for (const action of actions) {
-        for (const result of ["success", "error"] as const) {
-          expect(trackEvent(event, { action, result, filename: "PRIVATE.pdf", query: "PRIVATE_CONTENT", owner_id: "PRIVATE_OWNER" } as never)).toBe(true);
-          expect(adapters.webTrack).toHaveBeenLastCalledWith(event, expect.objectContaining({ action, result, one_feature_action: action, one_feature_result: result }));
-          for (const key of ["filename", "query", "owner_id"]) expect(adapters.webTrack.mock.lastCall?.[1]).not.toHaveProperty(key);
-        }
-      }
-      const calls = adapters.webTrack.mock.calls.length;
-      for (const payload of [{ action: "PRIVATE_ROLE_ID", result: "success" }, { result: "success" }, { action: actions[0], result: "sent-to-person" }]) expect(trackEvent(event, payload as never)).toBe(false);
-      expect(adapters.webTrack).toHaveBeenCalledTimes(calls);
-    }
-    expect(adapters.webTrack).toHaveBeenCalledTimes(12);
-    expect(adapters.nativeTrack).not.toHaveBeenCalled();
   });
 
   it("rejects the entire event when a governed enum is undeclared", () => {

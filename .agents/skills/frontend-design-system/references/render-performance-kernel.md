@@ -33,6 +33,41 @@ rule set a surface inherits when it is built.
    sheet is a ladder bug, never a reason for a new number.
 9. Uses the `.motion-step-enter` utility or the single route transition; no
    second motion engine, no per-node GSAP on high-churn surfaces.
+10. Paints `0ms` Frame-1 tactile feedback on `pointerdown`. Never use web
+    components or ripple wrappers that hold touch feedback behind a `100-150ms`
+    scroll-disambiguation timer or attach per-button `MutationObserver`s. Use
+    lightweight CSS/GPU `pointerdown` ripple + subtle press scale (`0.97` to
+    `0.985`) with `touch-action: manipulation` across interactive controls.
+11. Commits route transitions immediately. `useRouteTransition` must never block
+    `startViewTransition` behind multi-frame `setTimeout` holds or delay
+    `router.push` behind exit animations. Isolate `usePathname`/`useSearchParams`
+    consumers to leaf chrome components rather than root provider wrappers.
+12. Isolates high-frequency input state (such as `<ChatComposer>`) into leaf
+    components so keystrokes never re-render full transcript workspaces.
+13. Preserves first-tap composer focus and directional scroll motion in Chat:
+    when bottom chrome is compacted (`--bottom-chrome-progress > 0`), tapping the
+    composer reveals bottom chrome without capture-phase `preventDefault`
+    blocking native input focus. Header character compaction responds
+    directionally to upward/downward scroll deltas anywhere in the conversation,
+    not only at `scrollTop === 0`.
+14. Isolates restored transcript rows, structured experience cards, and dynamic
+    chunks inside bounded React error boundaries, and handles `ChunkLoadError`
+    skew with a guarded one-shot reload so no single malformed record or deploy
+    rollout wedges `GlobalError`.
+15. Retains the four primary signed-in workspaces (`Chat`, `One`, `Connect`,
+    `Feed`) and admitted Profile drawer DOM inside React 19 `<Activity>`
+    boundaries (`components/app-ui/retained-primary-tab-deck.tsx` and
+    `components/app-ui/profile-pane.tsx`) with per-workspace CSS layout
+    containment (`contain: layout style`), immediate teardown on vault relock or
+    owner switch, and `stripTransientOverlaySearchString` query isolation so
+    opening or closing drawers never re-renders covered workspaces.
+16. Drives spring indicators on the GPU compositor thread via the Web Animations
+    API (`runCompositorTransformSpring` in `lib/motion/closed-form-spring.ts`)
+    rather than per-frame JavaScript `requestAnimationFrame` loops during route
+    commits, retains Next.js 16 client router segments (`staleTimes`) to avoid
+    redundant `?_rsc=` trips on `/one/*` drill-ins, and verifies `?perf=1`
+    frame pacing against the local runtime + Floci stack before promoting to
+    `dev`.
 
 ## Proving it
 

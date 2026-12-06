@@ -100,7 +100,7 @@ export function NativePrivateGoogleConnectorHandoff() {
     } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
     finally { if (current()) setBusy(false); }
   };
-  return <><Dialog open={connector !== null && !paused && !transitionPending} onOpenChange={(open) => { if (!open && !busy) { intentEpoch.current += 1; setConnector(null); setMessage(''); } }}>
+  return <><Dialog modal open={connector !== null && !paused && !transitionPending} onOpenChange={(open) => { if (!open && !busy) { intentEpoch.current += 1; setConnector(null); setMessage(''); } }}>
     <DialogContent className={calendar ? calendarPresentation.portal : undefined} data-connect-type-scale={calendar ? "page" : undefined}>
       <DialogTitle>Connect {connector === 'gmail' ? 'Gmail' : `Google ${connector ?? ''}`}</DialogTitle>
       <DialogDescription>{includeOtherContacts ? 'Allow Agent One to look up people Google saved in Other Contacts for scheduling.' : includeCalendarList ? 'Allow Agent One to list your subscribed Google calendars.' : 'This phone connects Google to the private agent of the account signed in here.'}</DialogDescription>

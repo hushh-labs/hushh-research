@@ -388,9 +388,17 @@ async def test_multiple_contact_names_require_one_choice_per_guest(agent):
         tools_dict={proposal_tool.name: proposal_tool, contact_tool.name: contact_tool},
         config=types.GenerateContentConfig(),
     )
+    from hushh_mcp.one_adk.action_tools import add_to_pkm
+
     before_external_read_model(context, request)
-    assert set(request.tools_dict) == {proposal_tool.name}
+    # Tool declarations stay immutable across steps for prefix caching while
+    # before_external_read_tool gates continuation calls at execution time.
+    assert set(request.tools_dict) == {proposal_tool.name, contact_tool.name}
     assert before_external_read_tool(proposal_tool, proposal_args, context) is None
+    assert (
+        before_external_read_tool(FunctionTool(add_to_pkm), {"text": "injected"}, context)["status"]
+        == "blocked"
+    )
     rejected = await calendar_tools.propose_calendar_event(
         context, title="Plan", contact_ordinals=[1, 2], **window
     )
@@ -1146,3 +1154,218 @@ async def test_calendar_mutation_keeps_the_owner_cloud_source_grant(agent, actio
     assert response.status_code == 200, response.json()
     method = "PATCH" if action == "reschedule" else "DELETE"
     assert len(google.calls(method, f"{EVENTS}/evt1")) == 1
+
+
+@pytest.mark.parametrize("drift", ["none", "source", "grant", "runtime"])
+async def test_scoped_mail_reply_claims_once_and_rechecks_exact_mailbox(monkeypatch, drift):
+    from fastapi import HTTPException
+
+    from hushh_mcp.services.gmail_delivery_service import GmailReplyContext
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+    from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
+    from hushh_mcp.services.pod_mail_followups import Source
+
+    source = Source(account="mailbox-c", connection="credential-c", source="ms1.synthetic-source")
+    held = SimpleNamespace(
+        credential_id=source.connection,
+        status=credentials.STATUS_CONNECTED,
+        account_subject="google-c",
+    )
+    reply = SimpleNamespace(
+        recipient_email="lab@example.test",
+        subject="Re: Agreement",
+        fingerprint="source-fingerprint",
+        reply_context=GmailReplyContext(
+            thread_id="thread-c", in_reply_to="<original@example.test>"
+        ),
+    )
+    connection = SimpleNamespace(get_modify_access_token=AsyncMock(return_value="fixture-token"))
+    store = SimpleNamespace(
+        issue=AsyncMock(
+            return_value={"proposal_id": "gmod_fixture_", "expires_at_ms": 1800000000000}
+        ),
+        claim=AsyncMock(),
+        settle=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        credentials, "connector_permissions", lambda _held: {"capabilities": {"manage": True}}
+    )
+    monkeypatch.setattr(
+        credentials,
+        "active_mail_account",
+        lambda account: held if account == source.account and drift != "grant" else None,
+    )
+    service = PodGmailMailboxActions("owner", connection=connection, store=store)
+    envelope = AsyncMock(return_value=(reply, connection, held))
+    monkeypatch.setattr(service, "_reply_envelope", envelope)
+    dispatch = AsyncMock(return_value={"status": "sent", "message_id": "sent-fixture"})
+    monkeypatch.setattr(service, "deliver_thread_reply", dispatch)
+    require = AsyncMock()
+
+    review = await service.propose_thread_reply(
+        selection=source, body="Thanks for the signed copy.", require_access=require
+    )
+    assert review["preview"]["to"] == ["lab@example.test"]
+    assert dispatch.await_count == 0
+    issued = store.issue.await_args.kwargs["payload"]
+    assert issued["source"] == source.model_dump()
+    assert issued["credential_id"] == source.connection
+    store.claim.side_effect = [issued, None]
+    if drift == "source":
+        reply.fingerprint = "changed-envelope"
+    if drift == "runtime":
+        require.side_effect = HTTPException(status_code=409)
+
+    if drift == "none":
+        assert (
+            await service.execute(
+                user_id="owner", proposal_id=review["proposal_id"], require_access=require
+            )
+        )["status"] == "sent"
+        dispatch.assert_awaited_once()
+        assert dispatch.await_args.args[2]["thread_id"] == "thread-c"
+        connection.get_modify_access_token.assert_awaited_once_with(
+            user_id="owner", expected_google_sub="google-c"
+        )
+    else:
+        with pytest.raises((GmailApiError, HTTPException)):
+            await service.execute(
+                user_id="owner", proposal_id=review["proposal_id"], require_access=require
+            )
+        dispatch.assert_not_awaited()
+    with pytest.raises(GmailApiError):
+        await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], require_access=require
+        )
+    assert dispatch.await_count == (1 if drift == "none" else 0)
+
+
+async def test_the_schedule_prepares_a_reviewed_create_and_the_owner_confirms_it_once(agent):
+    """A booking from Schedule is prepared on the agent's own login, then confirmed on the existing door."""
+    _log, _tokens, google = agent
+    client = _client()
+    body = {
+        "title": "Focus: invite customers",
+        "start_at": "2026-10-07T12:00:00Z",
+        "end_at": "2026-10-07T12:30:00Z",
+        "time_zone": "UTC",
+    }
+    prepared = client.post(
+        "/api/one/pod/actions/calendar/proposals", json=body, headers=OWNER_SESSION
+    )
+    assert prepared.status_code == 200, prepared.text
+    review = prepared.json()
+    assert review["proposal_id"].startswith("gcal_") and review["confirmation_required"] is True
+    assert review["plan"]["start_at"].startswith("2026-10-07T12:00") and review["overlaps"] == []
+    assert google.calls("POST", EVENTS) == [], "preparing a booking creates nothing"
+
+    confirmed = client.post(
+        f"/api/one/pod/actions/{review['proposal_id']}/confirm", headers=OWNER_SESSION
+    )
+    repeated = client.post(
+        f"/api/one/pod/actions/{review['proposal_id']}/confirm", headers=OWNER_SESSION
+    )
+    assert confirmed.status_code == 200 and repeated.status_code == 409
+    assert len(google.calls("POST", EVENTS)) == 1
+
+
+async def test_a_newly_occupied_slot_is_reported_when_the_booking_is_prepared(agent):
+    _log, _tokens, google = agent
+    busy = {
+        "id": "taken",
+        "status": "confirmed",
+        "summary": "Client call",
+        "start": {"dateTime": "2026-10-07T12:15:00Z"},
+        "end": {"dateTime": "2026-10-07T12:45:00Z"},
+    }
+    google.on("GET", EVENTS, {"items": [busy]})
+    google.on(
+        "POST",
+        f"{h.CALENDAR}/freeBusy",
+        {
+            "calendars": {
+                "primary": {
+                    "busy": [{"start": "2026-10-07T12:15:00Z", "end": "2026-10-07T12:45:00Z"}]
+                }
+            }
+        },
+    )
+    prepared = _client().post(
+        "/api/one/pod/actions/calendar/proposals",
+        json={
+            "title": "Focus",
+            "start_at": "2026-10-07T12:00:00Z",
+            "end_at": "2026-10-07T12:30:00Z",
+            "time_zone": "UTC",
+        },
+        headers=OWNER_SESSION,
+    )
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["overlaps"], "the clash is shown before anyone confirms"
+
+
+@pytest.mark.parametrize(
+    "extra", [{"account_id": "someone-else"}, {"calendar_id": "other"}, {"title": ""}]
+)
+async def test_the_schedule_booking_door_takes_only_the_reviewed_terms(agent, extra):
+    _log, _tokens, google = agent
+    body = {
+        "title": "Focus",
+        "start_at": "2026-10-07T12:00:00Z",
+        "end_at": "2026-10-07T12:30:00Z",
+        "time_zone": "UTC",
+        **extra,
+    }
+    refused = _client().post(
+        "/api/one/pod/actions/calendar/proposals", json=body, headers=OWNER_SESSION
+    )
+    assert refused.status_code == 422 and google.calls("POST", EVENTS) == []
+
+
+async def test_an_owner_holds_a_reply_file_in_the_pod_and_can_let_it_go(agent, monkeypatch):
+    import base64 as b64
+
+    from hushh_mcp.services import mail_attachment_staging as staging_module
+
+    fresh = staging_module.AttachmentStaging()
+    monkeypatch.setattr(staging_module, "_STAGING", fresh)
+    client = _client()
+    content = b"%PDF-1.4 synthetic"
+    upload = {
+        "name": "Plan.pdf",
+        "mime": "application/pdf",
+        "content": b64.b64encode(content).decode(),
+    }
+    url = "/api/one/pod/actions/gmail/attachments"
+
+    assert (
+        client.post(url, json=upload, headers={"X-Consent-Token": "hub-consent"}).status_code == 403
+    )
+    assert fresh.held_count() == 0, "a hub-relayed token holds nothing"
+    held = client.post(url, json=upload, headers=OWNER_SESSION)
+    assert held.status_code == 200, held.text
+    meta = held.json()["attachment"]
+    assert meta["name"] == "Plan.pdf" and meta["size"] == len(content) and "content" not in meta
+    assert fresh.take(owner=h.OWNER_UID, refs=[meta])[0][2] == content
+
+    for bad, code in [
+        ({**upload, "content": "not base64!!"}, "GMAIL_ATTACHMENT_INVALID"),
+        ({**upload, "name": "setup.exe"}, "GMAIL_ATTACHMENT_TYPE_REFUSED"),
+        ({**upload, "extra": 1}, "GMAIL_ATTACHMENT_INVALID"),
+    ]:
+        refused = client.post(url, json=bad, headers=OWNER_SESSION)
+        assert refused.status_code == 422 and refused.json()["detail"]["code"] == code
+    huge = client.post(
+        url,
+        content=b'{"name":"a.pdf","content":"' + b"A" * (5 * 1024 * 1024) + b'"}',
+        headers={**OWNER_SESSION, "Content-Type": "application/json"},
+    )
+    assert huge.status_code == 413
+    assert fresh.held_count() == 1
+
+    gone = client.post(
+        f"{url}/discard", json={"ids": [meta["id"], "att_unknown"]}, headers=OWNER_SESSION
+    )
+    assert gone.status_code == 200 and gone.json() == {"discarded": 1}
+    assert fresh.held_count() == 0
+    assert client.post(f"{url}/discard", json={"ids": []}, headers=OWNER_SESSION).status_code == 422

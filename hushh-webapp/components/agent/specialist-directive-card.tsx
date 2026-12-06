@@ -39,6 +39,8 @@ export type SpecialistCardProps = {
   busyLabel?: string;
   /** Keeps Cancel available while busy, so an open sign-in can be abandoned. */
   cancelWhileBusy?: boolean;
+  reviewPulse?: boolean;
+  reviewNudge?: string | null;
 };
 
 export function SpecialistDirectiveCard({
@@ -52,11 +54,14 @@ export function SpecialistDirectiveCard({
   busy,
   busyLabel,
   cancelWhileBusy = false,
+  reviewPulse = false,
+  reviewNudge = null,
 }: SpecialistCardProps) {
   return (
     <div
-      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} rounded-2xl border border-primary/20 bg-primary/5 p-3`}
+      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]`}
       data-testid="specialist-directive-card"
+      data-review-pulse={reviewPulse ? "true" : undefined}
       data-connect-type-scale={brand === "calendar" ? "page" : undefined}
     >
       <div className="flex items-center gap-3">
@@ -87,6 +92,11 @@ export function SpecialistDirectiveCard({
           ))}
         </ul>
       ) : null}
+      {reviewNudge ? (
+        <p role="status" data-testid="specialist-directive-review-nudge" className="mt-2.5 text-xs font-medium text-[color:var(--app-accent)]">
+          {reviewNudge}
+        </p>
+      ) : null}
       <SpecialistDirectiveActions
         brand={brand}
         confirmLabel={confirmLabel}
@@ -95,6 +105,7 @@ export function SpecialistDirectiveCard({
         busy={busy}
         busyLabel={busyLabel}
         cancelWhileBusy={cancelWhileBusy}
+        reviewPulse={reviewPulse}
       />
     </div>
   );
@@ -157,7 +168,7 @@ export function SpecialistFreeTextPromptCard({
   return (
     <div
       data-testid="specialist-free-text-prompt-card"
-      className="rounded-2xl border border-primary/20 bg-primary/5 p-4"
+      className="rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
     >
       <p className="text-sm font-medium">{question}</p>
       <textarea
@@ -797,79 +808,83 @@ export function SpecialistPendingConsentRequestCard({
           ) : null}
         </div>
       </div>
-      <div className="mt-3.5 flex min-h-11 flex-wrap items-center justify-end gap-2">
-        {!resolved ? (
-          fundedDurationLocked && duration ? (
-            <span
-              data-testid="specialist-pending-consent-locked-term"
-              className="mr-auto inline-flex h-10 items-center rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-neutral-fill)]/70 px-3.5 text-[13.5px] font-medium text-muted-foreground"
-            >
-              {duration} · Funded
-            </span>
+      <div className="mt-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          {!resolved ? (
+            fundedDurationLocked && duration ? (
+              <span
+                data-testid="specialist-pending-consent-locked-term"
+                className="inline-flex h-9 items-center rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-neutral-fill)]/70 px-3 text-[13px] font-medium text-muted-foreground"
+              >
+                {duration} · Funded
+              </span>
+            ) : (
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="For how long"
+                  data-testid="specialist-pending-consent-term-select"
+                  disabled={busy}
+                  value={selectedOptionValue}
+                  onChange={(event) => {
+                    const raw = event.target.value;
+                    if (!raw) {
+                      setOverrideHours(null);
+                      return;
+                    }
+                    const parsed = Number(raw);
+                    if (Number.isFinite(parsed) && parsed > 0) {
+                      setOverrideHours(Math.round(parsed));
+                    }
+                  }}
+                  className="h-9 min-h-9 cursor-pointer appearance-none rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-neutral-fill)] pl-3 pr-7 text-[16px] font-medium leading-[18px] tracking-[-0.008em] text-foreground transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:border-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[color:var(--app-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-neutral-fill-strong)]"
+                >
+                  {!selectedOptionValue ? <option value="">Default term</option> : null}
+                  {hasCustomDurationOption && duration ? (
+                    <option value={selectedOptionValue}>{duration}</option>
+                  ) : null}
+                  {REQUEST_DURATION_OPTIONS.map((option) => (
+                    <option key={option.hours} value={String(option.hours)}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  className="pointer-events-none absolute right-2.5 size-3.5 text-[color:var(--app-secondary-label)]"
+                >
+                  <path
+                    d="M4.25 6.25L8 10L11.75 6.25"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+            )
           ) : (
-            <div className="relative mr-auto inline-flex items-center">
-              <select
-                aria-label="For how long"
-                data-testid="specialist-pending-consent-term-select"
-                disabled={busy}
-                value={selectedOptionValue}
-                onChange={(event) => {
-                  const raw = event.target.value;
-                  if (!raw) {
-                    setOverrideHours(null);
-                    return;
-                  }
-                  const parsed = Number(raw);
-                  if (Number.isFinite(parsed) && parsed > 0) {
-                    setOverrideHours(Math.round(parsed));
-                  }
-                }}
-                className="h-10 min-h-10 cursor-pointer appearance-none rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-neutral-fill)] pl-3.5 pr-8 text-[16px] font-medium leading-[18px] tracking-[-0.008em] text-foreground transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:border-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[color:var(--app-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13.5px] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-neutral-fill-strong)]"
-              >
-                {!selectedOptionValue ? <option value="">Default term</option> : null}
-                {hasCustomDurationOption && duration ? (
-                  <option value={selectedOptionValue}>{duration}</option>
-                ) : null}
-                {REQUEST_DURATION_OPTIONS.map((option) => (
-                  <option key={option.hours} value={String(option.hours)}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 16 16"
-                fill="none"
-                className="pointer-events-none absolute right-3 size-3.5 text-[color:var(--app-secondary-label)]"
-              >
-                <path
-                  d="M4.25 6.25L8 10L11.75 6.25"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-          )
-        ) : null}
-        <Button
-          data-testid="specialist-pending-consent-details"
-          size="sm"
-          variant="outline"
-          className="h-10 min-h-10 px-4 font-medium"
-          disabled={busy}
-          onClick={() => onDetails(overrideHours !== null && !fundedDurationLocked ? { ...item, expiryHours: overrideHours } : item)}
-        >
-          Details
-        </Button>
+            <span />
+          )}
+          <Button
+            data-testid="specialist-pending-consent-details"
+            size="sm"
+            variant="ghost"
+            className="h-9 min-h-9 px-3 text-[13px] font-medium text-muted-foreground hover:text-foreground"
+            disabled={busy}
+            onClick={() => onDetails(overrideHours !== null && !fundedDurationLocked ? { ...item, expiryHours: overrideHours } : item)}
+          >
+            Details
+          </Button>
+        </div>
         {resolved ? null : (
-          <>
+          <div className="grid w-full grid-cols-2 items-center gap-2">
             <Button
               data-testid="specialist-pending-consent-deny"
               size="sm"
               variant={denyArmed ? "destructive" : "subdued"}
-              className="h-10 min-h-10 px-4"
+              className="h-9 min-h-9 w-full justify-center px-3.5"
               disabled={busy}
               aria-label={denyTap.ariaLabel("Don't allow")}
               data-armed={denyArmed ? "true" : undefined}
@@ -883,7 +898,7 @@ export function SpecialistPendingConsentRequestCard({
             <Button
               data-testid="specialist-pending-consent-approve"
               size="sm"
-              className="h-10 min-h-10 px-4"
+              className="h-9 min-h-9 w-full justify-center px-3.5"
               disabled={busy || (isNegativeNet && !negativeAccepted)}
               isLoading={busy}
               onClick={() => {
@@ -904,7 +919,7 @@ export function SpecialistPendingConsentRequestCard({
             >
               {isCommercial && displayCoins > 0 ? "Allow & Share" : "Allow"}
             </Button>
-          </>
+          </div>
         )}
       </div>
     </div>
@@ -993,9 +1008,10 @@ export function OneStreamEventCard({
     <div
       data-testid="one-stream-event-card"
       data-event-kind={item.eventKind}
-      className="consent-presentation-surface flex flex-col gap-3 rounded-[14px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors dark:border-white/[0.09] dark:shadow-none sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+      className="consent-presentation-surface @container min-w-0 overflow-hidden rounded-[14px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors dark:border-white/[0.09] dark:shadow-none"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 flex-col gap-3 @[460px]:flex-row @[460px]:items-center @[460px]:justify-between @[460px]:gap-4">
+      <div className="flex min-w-0 flex-1 items-start gap-3 @[460px]:items-center">
         {isConnection || hasNamedActor ? (
           <div className="relative shrink-0">
             <ConnectionPersonAvatar
@@ -1048,7 +1064,7 @@ export function OneStreamEventCard({
           ) : null}
         </div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:self-center">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-1.5 @[460px]:w-auto @[460px]:shrink-0 @[460px]:self-center">
         {item.href && onOpen ? (
           <Button
             data-testid="one-stream-event-open"
@@ -1092,6 +1108,7 @@ export function OneStreamEventCard({
             ) : null}
           </>
         ) : null}
+      </div>
       </div>
     </div>
   );

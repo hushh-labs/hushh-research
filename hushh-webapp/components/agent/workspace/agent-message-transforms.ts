@@ -1,10 +1,16 @@
+import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
+import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
 import type {
   EmailDeliveryHistoryItem,
 } from "@/components/agent/email-delivery-history-card";
-import { parseEmailDraftToolResult, type GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
+import {
+  parseEmailDraftToolResult,
+  type EmailDraftPrimaryAction,
+  type GmailSendReadiness,
+} from "@/lib/agent/email-draft-tool-result";
 import {
   scopeItemFromPendingConsent,
   type ConsentScopeItem,
@@ -19,6 +25,7 @@ import {
   type SpecialistPendingConsentRequestItem,
 } from "@/components/agent/specialist-directive-card";
 import {
+  canonicalAdkToolBadge,
   connectorBrandForTool,
   agentActivityIconForTool,
   isRoutineReadinessTool,
@@ -28,7 +35,7 @@ import {
 import type { DriveCompilationUiState } from "@/lib/agent/drive-batch-progress";
 import { foldSubmittedRequestReceipts } from "@/lib/agent/consent-continuation";
 import { wireOutcomeForSentLabel } from "@/lib/consent/open-granted-person-information";
-import { parseChatTimestamp } from "@/lib/agent/chat-time-separators";
+import { parseChatTimestamp, safeIsoTimestamp } from "@/lib/agent/chat-time-separators";
 import { parseAgentActivityExperience, type AgentStructuredExperience, type AgentStructuredExperienceWithPresentation } from "@/lib/agent/agui-structured-experiences";
 import type { AgentPkmContext } from "@/lib/agent/agent-pkm-memory";
 import { parseStoredTextAttachments, type AgentTextAttachment } from "@/lib/agent/large-text-attachment";
@@ -62,9 +69,12 @@ export const AGENT_PKM_CAPTURE_DEADLINE_MS = 4 * 60_000;
 export const AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS = 8 * 60_000;
 
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
+import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import type { LocationConversationScope } from "@/lib/agent/main-chat-location-conversation";
 
 export type AgentMessage = {
+  compactActivityReceipts?: CompactActivityReceipt[];
+  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[] };
   locationChatProposal?: MainLocationProposal;
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
@@ -84,6 +94,8 @@ export type AgentMessage = {
   text: string;
   /** Pasted text sent with a user turn: rendered as a chip, never as `text`. */
   attachments?: AgentTextAttachment[];
+  /** Encrypted staged media/files sent with a user turn (compact handles only). */
+  mediaAttachments?: AgentMediaAttachment[];
   timestamp: string;
   /**
    * When the message was sent or created (epoch ms): the live send moment or
@@ -136,6 +148,8 @@ export type AgentMessage = {
    * (`metadata.consentBundleId`) when the server tags it.
    */
   consentBundleId?: string;
+  /** Client-only optimistic tag cleared when authoritative server history confirms no consent linkage. */
+  optimisticConsentBundleId?: string;
   /** The outcome chip's words for the person; the message text stays the fixed sent label. */
   consentChipText?: string;
   /** The server already hid this answer because the sharing it used ended. */
@@ -319,7 +333,7 @@ export function upsertVisibleStreamEvent(
       } : item,
     );
   }
-  return [...current, event].slice(-10);
+  return [...current, event].slice(-32);
 }
 
 export function settleVisibleStreamEvents(
@@ -412,12 +426,13 @@ export function clearDriveCompilationFromMessages(messages: AgentMessage[]): Age
  * context, history, or telemetry.
  */
 export type AgentWalletWidget =
-  | { id: string; kind: "add" }
+  | { id: string; anchorMessageId?: string; kind: "add" }
   /** Secrets the device guard kept from an outgoing turn: ids and labels only. */
-  | { id: string; kind: "secrets"; items: KeptSecretRef[] }
-  | { id: string; kind: "list"; summaries: WalletCardSummary[] }
+  | { id: string; anchorMessageId?: string; kind: "secrets"; items: KeptSecretRef[] }
+  | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[] }
   | {
       id: string;
+      anchorMessageId?: string;
       kind: "reveal";
       summary: WalletCardSummary;
       secrets: WalletCardSecrets;
@@ -440,6 +455,8 @@ export type AgentRunTurnOptions = {
   deferPkmContext?: boolean;
   /** Pasted text sent as separate document parts beside the typed text. */
   attachments?: AgentTextAttachment[];
+  /** Encrypted staged media/files sent via out-of-band pod staging handles. */
+  mediaAttachments?: AgentMediaAttachment[];
   /**
    * Queued messages sent together as this one turn, in order. Each shows as
    * its own bubble; the first one's id identifies the turn's message.
@@ -542,7 +559,16 @@ export function getConsentRequiredPayload(
 
 export function getGmailEmailDraftPayload(
   event: AgentChatToolEvent | null,
-): { instruction: string; driveFileId: string | null; initialDraft: EmailDraft | null; gmailSend: GmailSendReadiness | null } | null {
+): {
+  instruction: string;
+  driveFileId: string | null;
+  initialDraft: EmailDraft | null;
+  gmailSend: GmailSendReadiness | null;
+  primaryAction?: EmailDraftPrimaryAction;
+  scheduledSendAt?: string | null;
+  scheduledSendDisplay?: string | null;
+  credentialWarning?: boolean;
+} | null {
   if (!event || event.raw.toolName !== "open_gmail_email_draft") return null;
   // A refusal opens no card; an event without a result (an older server) still does.
   const result = parseEmailDraftToolResult(event.raw.result);
@@ -568,6 +594,10 @@ export function getGmailEmailDraftPayload(
         driveFileId: driveFileId && driveFileId.length <= 256 ? driveFileId : null,
         initialDraft: Object.values(initialDraft).some(Boolean) ? initialDraft : null,
         gmailSend: result?.gmailSend ?? null,
+        ...(result?.primaryAction ? { primaryAction: result.primaryAction } : {}),
+        ...(result?.scheduledSendAt ? { scheduledSendAt: result.scheduledSendAt } : {}),
+        ...(result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
+        ...(result?.credentialWarning ? { credentialWarning: true } : {}),
       }
     : null;
 }
@@ -1409,8 +1439,11 @@ export function storedMessageToAgentMessage(
   message: StoredAgentChatMessage,
   seenExperienceIds: Set<string> = new Set(),
 ): AgentMessage | null {
-  if (message.role !== "user" && message.role !== "assistant") return null;
+  if (!message || (message.role !== "user" && message.role !== "assistant")) return null;
   const createdAt = restoredMessageTime(message.created_at);
+  const rawContent = typeof message.content === "string" ? message.content : "";
+  const rawDisplay =
+    typeof message.metadata?.display === "string" ? message.metadata.display : "";
   // A selection message must never re-render its raw `I selected:` seed on
   // reload: prefer the persisted display label and render it as a chip. The
   // backend (Task 3) guarantees metadata.display for new selection messages;
@@ -1420,28 +1453,31 @@ export function storedMessageToAgentMessage(
   // when the server did not mark it (it refused the continuation, or a retry
   // sent the label as a plain turn): the chip then names the request above it.
   const isConsentOutcomeLabel =
-    message.role === "user" && wireOutcomeForSentLabel(message.content.trim()) !== null;
+    message.role === "user" && wireOutcomeForSentLabel(rawContent.trim()) !== null;
   const isSelection = message.metadata?.kind === "selection" || isConsentOutcomeLabel;
   // Detect legacy rows: user message with raw seed content and no usable metadata.
   const isLegacySelectionSeed =
     !isSelection &&
     message.role === "user" &&
-    LEGACY_SELECTION_SEED.test(message.content);
+    LEGACY_SELECTION_SEED.test(rawContent);
 
   const displayText =
     isConsentOutcomeLabel
-      ? message.content.trim()
-      : isSelection && message.metadata?.display
-      ? message.metadata.display
+      ? rawContent.trim()
+      : isSelection && rawDisplay
+      ? rawDisplay
       : isLegacySelectionSeed
         ? "Your selection"
-        : message.content;
+        : rawContent;
   const descriptor = message.metadata?.structuredExperience;
   const restoredExperience =
     descriptor && typeof descriptor.activityType === "string"
       ? parseAgentActivityExperience(descriptor.activityType, descriptor.content)
       : null;
-  const orderedExperiences = message.metadata?.structuredExperiences?.flatMap((entry, index) => {
+  const rawStructuredExperiences = Array.isArray(message.metadata?.structuredExperiences)
+    ? message.metadata.structuredExperiences
+    : undefined;
+  const orderedExperiences = rawStructuredExperiences?.flatMap((entry, index) => {
     if (!entry || typeof entry.activityType !== "string") return [];
     const experience = parseAgentActivityExperience(entry.activityType, entry.content);
     return experience ? [{
@@ -1484,12 +1520,14 @@ export function storedMessageToAgentMessage(
     ? parseRestoredTurnActivity(message.metadata?.turnActivity).map((step) => {
       // The same product mark the live row carried, from the same rule.
       const brand = connectorBrandForTool(step.toolName, step.provider) ?? step.provider;
+      const toolBadge = canonicalAdkToolBadge(step.toolName);
       return {
         id: step.id,
         label: step.label,
         message: step.message,
         status: step.status,
         ...(step.tag ? { tag: step.tag } : {}),
+        ...(toolBadge ? { toolBadge } : {}),
         ...(brand ? { brand } : {}),
         icon: agentActivityIconForTool(step.toolName),
         ...(step.connectorId ? { connectorId: step.connectorId } : {}),
@@ -1517,6 +1555,7 @@ export function storedMessageToAgentMessage(
       : undefined;
   return {
     id: message.id,
+    ...(compactActivityReceipts(message.metadata?.compactActivityReceipts).length ? { compactActivityReceipts: compactActivityReceipts(message.metadata?.compactActivityReceipts) } : {}),
     serverMessageId: message.role === "assistant" ? message.id : undefined,
     role: message.role,
     text: displayText,
@@ -1584,6 +1623,7 @@ export function labelRestoredConnectorSteps<T extends { streamEvents?: AgentVisi
 }
 
 export function storedMessagesToAgentMessages(messages: StoredAgentChatMessage[]): AgentMessage[] {
+  if (!Array.isArray(messages)) return [];
   const seenExperienceIds = new Set<string>();
   // A sent request comes back as a draft plus its Send receipt; fold them so
   // the card restores in place as sent, never as "Not sent yet".
@@ -1599,7 +1639,9 @@ export function agentMessagesToStoredMessages(
   const result: StoredAgentChatMessage[] = [];
   for (const message of messages) {
     if (message.id === "agent-greeting") continue;
+    const receipts = compactActivityReceipts(message.compactActivityReceipts);
     const hasMetadata =
+      receipts.length > 0 ||
       Boolean(message.locationChatProposal) ||
       Boolean(message.locationChatText || message.locationReplyFor) ||
       Boolean(message.attachments?.length) ||
@@ -1610,6 +1652,7 @@ export function agentMessagesToStoredMessages(
       message.queuedPlacement === "joined";
     const metadata: StoredAgentChatMessage["metadata"] = hasMetadata
       ? {
+          ...(receipts.length ? { compactActivityReceipts: receipts } : {}),
           ...(message.locationChatProposal ? { locationChatProposal: message.locationChatProposal } : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
@@ -1621,10 +1664,7 @@ export function agentMessagesToStoredMessages(
           ...(message.queuedPlacement === "joined" ? { queuedInput: "joined" as const } : {}),
         }
       : undefined;
-    const timestampIso =
-      typeof message.sentAtMs === "number" && Number.isFinite(message.sentAtMs)
-        ? new Date(message.sentAtMs).toISOString()
-        : null;
+    const timestampIso = safeIsoTimestamp(message.sentAtMs) ?? null;
     result.push({
       id: message.serverMessageId || message.id,
       conversation_id: conversationId,

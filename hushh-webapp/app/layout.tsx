@@ -22,6 +22,10 @@ const nativeRuntimeAttestation = (() => {
   const value = String(process.env.NEXT_PUBLIC_HUSHH_NATIVE_RUNTIME_ATTESTATION || "").trim();
   return /^[a-f0-9]{64}$/.test(value) ? value : "";
 })();
+const webReleaseSha = (() => {
+  const value = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
+  return /^[a-f0-9]{40}$/.test(value) ? value : "";
+})();
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -99,10 +103,14 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className="h-full">
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        {webReleaseSha ? (
+          <meta name="x-hushh-web-release" content={webReleaseSha} />
+        ) : null}
         <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
+          rel="preload"
+          href="/fonts/GoogleSansFlex/google-sans-flex-latin-variable.woff2"
+          as="font"
+          type="font/woff2"
           crossOrigin="anonymous"
         />
         <JsonLd data={buildOrganizationGraph()} />
@@ -121,6 +129,16 @@ export default function RootLayout({
           strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: `try{var c=window.Capacitor;if(c&&typeof c.getPlatform==="function"&&c.getPlatform()==="ios"){document.documentElement.classList.add("native-ios");}else if(c&&typeof c.getPlatform==="function"&&c.getPlatform()==="android"){document.documentElement.classList.add("native-android");}}catch(e){}`,
+          }}
+        />
+        {/* Fresh web visitor boot bypass: avoid showing an agent wake splash
+            to first-time signed-out visitors on `/` or `/login`, while keeping
+            returning signed-in visitors protected from a pre-hydration guest flash. */}
+        <Script
+          id="guest-boot-bypass"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{
+            __html: `try{var r=document.documentElement;if(!r.classList.contains("native-ios")&&!r.classList.contains("native-android")){var p=window.location.pathname.replace(/\\/+$/,"")||"/";var s=window.location.search||"";if((p==="/"||p==="/login")&&!s){var h=localStorage.getItem("hushh.auth.session_hint.v1")==="1";if(!h){for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf("firebase:authUser:")===0){h=true;break;}}}r.setAttribute(h?"data-boot-returning-entry":"data-boot-guest-entry","1");}}}catch(e){}`,
           }}
         />
         {nativeRuntimeAttestation ? (

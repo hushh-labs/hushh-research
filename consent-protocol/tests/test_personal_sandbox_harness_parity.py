@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from hushh_mcp.one_adk import action_tools
-from hushh_mcp.one_adk.agui_factory import _adk_context_cache_config
+from hushh_mcp.one_adk.chat_adk_app import _adk_context_cache_config
 from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
     SandboxEdgeGatewayManager,
     create_sandbox_edge_gateway_app,
@@ -588,10 +588,11 @@ def test_all_59_root_adk_tools_verified_across_tier1_stems_and_tier2_dynamic_unl
         activate_capability_pack,
         scope_leaf_tools_before_model,
     )
+    from hushh_mcp.one_adk.workspace_toolsets import expand_declared_tool_names
 
     monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
     roster = _one_roster_tools(allow_receipt_tools=True)
-    roster_names = [str(getattr(t, "name", None) or getattr(t, "__name__", "")) for t in roster]
+    roster_names = sorted(expand_declared_tool_names(roster))
     assert len(roster_names) >= 59
     always_on_names = {n for n in roster_names if n not in ALL_SCOPED_LEAF_TOOLS}
     assert len(always_on_names) >= 23
@@ -1133,79 +1134,127 @@ async def test_optimize_knowledge_base_deduplicates_repairs_and_hard_pins_paid_g
 
 
 @pytest.mark.asyncio
-async def test_active_lease_renews_sentinel_model_surrogate_in_place_past_one_hour() -> None:
-    """An active sandbox lease with open streams past 60m renews its surrogate in place instead of 401-ing."""
+async def test_lease_rotates_before_the_signed_model_surrogate_expires_on_any_sentinel_replica() -> (
+    None
+):
+    """Sentinel replicas verify the signed expiry on their own, so a renewal minted on one replica
+    cannot keep a lease alive on another. The edge gateway moves the owner to a fresh lease before
+    that expiry instead of extending it, so no replica ever answers 401 for a live lease."""
     import secrets
 
     from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
         ActiveOwnerLease,
         SandboxEdgeGatewayManager,
     )
-    from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import SentinelProxyRuntime
+    from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
+        SentinelEgressError,
+        SentinelProxyRuntime,
+    )
 
     fake_now = [1_000_000]
-    sentinel = SentinelProxyRuntime(
-        hmac_key=b"S" * 32,
-        control_token=secrets.token_hex(16),
-        clock_s=lambda: fake_now[0],
-    )
-    token, exp_s = sentinel.mint_model_surrogate(
-        lease_id="lease_live_1", owner_id="ha1_ownerrenew000000000000000000", ttl_seconds=3600
+    control_token = secrets.token_hex(16)
+
+    def replica() -> SentinelProxyRuntime:
+        return SentinelProxyRuntime(
+            hmac_key=b"S" * 32,
+            control_token=control_token,
+            proxy_port=0,
+            control_port=0,
+            clock_s=lambda: fake_now[0],
+        )
+
+    replica_a, replica_b = replica(), replica()
+    owner_id = "ha1_ownerrenew000000000000000000"
+    token, exp_s = replica_a.mint_model_surrogate(
+        lease_id="lease_live_1", owner_id=owner_id, ttl_seconds=3600
     )
     assert exp_s == 1_003_600
 
     class _SentinelBridge:
+        """The control balancer reaches one replica per call."""
+
+        minted = 0
+
         def mint_model_surrogate(
             self, *, lease_id: str, owner_id: str, ttl_seconds: int = 3600
         ) -> str:
-            tok, _ = sentinel.mint_model_surrogate(
+            type(self).minted += 1
+            tok, _ = replica_a.mint_model_surrogate(
                 lease_id=lease_id, owner_id=owner_id, ttl_seconds=ttl_seconds
             )
             return tok
 
         def delete_lease(self, lease_id: str) -> bool:
-            sentinel.delete_lease(lease_id)
+            replica_a.delete_lease(lease_id)
             return True
 
     deleted_claims: list[str] = []
 
-    class _DummyClaimClient:
+    class _Rotated(Exception):
+        pass
+
+    class _ClaimClient:
         def delete_claim(self, claim_name: str) -> None:
             deleted_claims.append(claim_name)
 
+        def create_and_wait_claim(self, **_: Any) -> Any:
+            raise _Rotated
+
     mgr = SandboxEdgeGatewayManager(
-        claim_client=_DummyClaimClient(),  # type: ignore[arg-type]
+        claim_client=_ClaimClient(),  # type: ignore[arg-type]
         master_seed=b"M" * 32,
         sentinel_control=_SentinelBridge(),
         idle_timeout_s=1800.0,
         clock_s=lambda: float(fake_now[0]),
     )
-    owner_id = "ha1_ownerrenew000000000000000000"
-    mgr._leases[owner_id] = ActiveOwnerLease(
-        hushh_id=owner_id,
-        lease_id="lease_live_1",
-        claim_name="claim-live-1",
-        sandbox_name="sbx-live-1",
-        pod_ip="10.0.0.5",
-        port=8080,
-        pod_key_id="pk1",
-        pod_public_key="pub1",
-        last_activity_s=float(fake_now[0]),
-        surrogate_expires_at_s=float(exp_s),
-        active_ws_count=1,
+
+    def lease(*, streams: int) -> ActiveOwnerLease:
+        return ActiveOwnerLease(
+            hushh_id=owner_id,
+            lease_id="lease_live_1",
+            claim_name="claim-live-1",
+            sandbox_name="sbx-live-1",
+            pod_ip="10.0.0.5",
+            port=8080,
+            pod_key_id="pk1",
+            pod_public_key="pub1",
+            last_activity_s=float(fake_now[0]),
+            surrogate_expires_at_s=float(exp_s),
+            active_ws_count=streams,
+        )
+
+    # Inside the 300s window with a live stream: keep serving; never extend the expiry.
+    mgr._leases[owner_id] = lease(streams=1)
+    fake_now[0] = 1_003_420
+    kept = await mgr.ensure_owner_lease(owner_id)
+    assert kept.claim_name == "claim-live-1"
+    assert kept.surrogate_expires_at_s == float(exp_s)
+    assert deleted_claims == []
+    assert _SentinelBridge.minted == 0
+    assert (
+        replica_b.authorize_model_surrogate(token, client_ip="10.0.0.5").lease_id == "lease_live_1"
     )
 
-    # Advance 57 minutes (inside the 300s renewal window, with active_ws_count=1!)
-    fake_now[0] = 1_003_420
-    renewed = await mgr.ensure_owner_lease(owner_id)
-    assert renewed.claim_name == "claim-live-1"
-    assert deleted_claims == []
-    assert renewed.surrogate_expires_at_s == float(1_003_420 + 3600)
+    # Idle in the same window: move to a fresh lease now instead of waiting for the 401s.
+    mgr._leases[owner_id] = lease(streams=0)
+    with pytest.raises(_Rotated):
+        await mgr.ensure_owner_lease(owner_id)
+    assert deleted_claims == ["claim-live-1"]
+    assert owner_id not in mgr._leases
 
-    # Advance past the original 60m mark (65 minutes): original token is still valid!
-    fake_now[0] = 1_003_900
-    grant = sentinel.authorize_model_surrogate(token, client_ip="10.0.0.5")
-    assert grant.surrogate_token == token
+    # A stream still open at the signed expiry is rotated too, because the token dies on every replica.
+    deleted_claims.clear()
+    mgr._leases[owner_id] = lease(streams=1)
+    fake_now[0] = 1_003_575
+    with pytest.raises(_Rotated):
+        await mgr.ensure_owner_lease(owner_id)
+    assert deleted_claims == ["claim-live-1"]
+
+    # The original token is what the pod holds: it is dead on every replica once its hour has passed.
+    fake_now[0] = 1_003_601
+    for sentinel in (replica_a, replica_b):
+        with pytest.raises(SentinelEgressError):
+            sentinel.authorize_model_surrogate(token, client_ip="10.0.0.5")
 
 
 def test_information_discovery_projection_admits_paid_scopes() -> None:

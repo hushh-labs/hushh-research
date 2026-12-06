@@ -2,11 +2,62 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from hushh_mcp.services.gmail_message_text import message_text
 
-MAX_PDF_BYTES = 512 * 1024
+MAX_PDF_BYTES = 2 * 1024 * 1024
+MAX_RESOLVER_ATTACHMENT_BYTES = 3 * 1024 * 1024
+_MAX_PDF_CANDIDATES = 2
+_MAX_RESOLVER_ATTACHMENTS = 4
+_RESOLVER_MIME_MAP: dict[str, str] = {
+    "application/pdf": "application/pdf",
+    "image/png": "image/png",
+    "image/jpeg": "image/jpeg",
+    "image/jpg": "image/jpeg",
+    "image/webp": "image/webp",
+}
+_RESOLVER_EXT_MAP: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+_OPAQUE_PDF_ID = re.compile(r"\d{3,}")
+_PRIMARY_PDF_WORDS = (
+    "invoice",
+    "receipt",
+    "bill",
+    "statement",
+    "order",
+    "ticket",
+    "itinerary",
+    "booking",
+    "folio",
+    "payment",
+    "confirmation",
+    "tax",
+    "voucher",
+    "summary",
+)
+_EXCLUDED_PDF_WORDS = (
+    "advertisement",
+    "advert",
+    "promo",
+    "flyer",
+    "newsletter",
+    "terms",
+    "privacy",
+    "policy",
+    "brochure",
+    "manual",
+    "guide",
+    "handbook",
+    "catalog",
+    "tnc",
+)
 
 
 def receipt_parts(payload: Any) -> list[dict[str, Any]]:
@@ -24,28 +75,79 @@ def receipt_parts(payload: Any) -> list[dict[str, Any]]:
     return result
 
 
-def html_fallback(payload: Any) -> str:
+def html_fallback(payload: Any, *, preserve_tables: bool = True) -> str:
     parts = [
         part
         for part in receipt_parts(payload)
         if part.get("mimeType") == "text/html" and not part.get("filename")
     ]
-    return message_text({"parts": parts})
+    return message_text({"parts": parts}, preserve_tables=preserve_tables)
 
 
 def pdf_candidates(payload: Any) -> list[dict[str, Any]]:
     # A transport prefilter, not receipt classification. The dedicated extractor
     # must still establish transaction evidence from any parsed document.
-    candidates = []
+    primary: list[dict[str, Any]] = []
+    fallback: list[dict[str, Any]] = []
     for part in receipt_parts(payload):
         filename = str(part.get("filename") or "").lower()
         body = part.get("body")
         if (
-            part.get("mimeType") == "application/pdf"
-            and any(word in filename for word in ("invoice", "receipt"))
-            and isinstance(body, dict)
-            and type(body.get("size")) is int
-            and 0 < body["size"] <= MAX_PDF_BYTES
+            part.get("mimeType") != "application/pdf"
+            or not isinstance(body, dict)
+            or type(body.get("size")) is not int
+            or not 0 < body["size"] <= MAX_PDF_BYTES
+            or any(word in filename for word in _EXCLUDED_PDF_WORDS)
         ):
-            candidates.append(body)
-    return candidates[:1]
+            continue
+        if any(word in filename for word in _PRIMARY_PDF_WORDS):
+            primary.append(body)
+        elif _OPAQUE_PDF_ID.search(filename):
+            fallback.append(body)
+    return (primary + fallback)[:_MAX_PDF_CANDIDATES]
+
+
+def resolvable_attachments(payload: Any) -> list[dict[str, Any]]:
+    """Discover up to 4 PDF/PNG/JPEG/WebP attachments <= 3 MB for on-demand deep resolution."""
+    found: list[dict[str, Any]] = []
+    for part in receipt_parts(payload):
+        if len(found) >= _MAX_RESOLVER_ATTACHMENTS:
+            break
+        raw_filename = str(part.get("filename") or "").strip()
+        lower_name = raw_filename.lower()
+        body = part.get("body")
+        if not isinstance(body, dict):
+            continue
+        raw_mime = str(part.get("mimeType") or "").split(";", 1)[0].strip().lower()
+        mime = _RESOLVER_MIME_MAP.get(raw_mime)
+        if mime is None and raw_mime in {"", "application/octet-stream"}:
+            mime = next(
+                (mapped for ext, mapped in _RESOLVER_EXT_MAP.items() if lower_name.endswith(ext)),
+                None,
+            )
+        if mime is None:
+            continue
+        if mime == "application/pdf" and any(word in lower_name for word in _EXCLUDED_PDF_WORDS):
+            continue
+        size = body.get("size")
+        inline_data = body.get("data") if isinstance(body.get("data"), str) else None
+        attachment_id = (
+            body.get("attachmentId") if isinstance(body.get("attachmentId"), str) else None
+        )
+        if not inline_data and not attachment_id:
+            continue
+        if type(size) is not int:
+            size = (len(inline_data) * 3 // 4) if inline_data else 0
+        if not (0 < size <= MAX_RESOLVER_ATTACHMENT_BYTES):
+            continue
+        found.append(
+            {
+                "index": len(found),
+                "filename": raw_filename[:160] or f"attachment_{len(found)}",
+                "mime_type": mime,
+                "size": size,
+                "attachment_id": attachment_id,
+                "inline_data": inline_data,
+            }
+        )
+    return found

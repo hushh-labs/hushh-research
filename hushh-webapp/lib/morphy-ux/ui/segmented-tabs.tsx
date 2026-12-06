@@ -9,6 +9,8 @@ export interface SegmentedTabOption {
   value: string;
   label: string;
   accessibleLabel?: string;
+  /** Optional subtle trailing counter (e.g. unread/lane counts in Messages). */
+  badge?: string | number;
 }
 
 export type SegmentedTabsVariant =
@@ -16,6 +18,8 @@ export type SegmentedTabsVariant =
   | "agent-top"
   | "subordinate"
   | "filter";
+
+const POINTER_DEDUP_MS = 450;
 
 export function SegmentedTabs({
   value,
@@ -44,6 +48,7 @@ export function SegmentedTabs({
   variant?: SegmentedTabsVariant;
 }) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const lastPointerActivateAtRef = useRef(0);
   const resolvedDesktopColumns = Math.max(options.length, 1);
   const resolvedMobileColumns = Math.max(
     mobileColumns ?? resolvedDesktopColumns,
@@ -51,6 +56,13 @@ export function SegmentedTabs({
   );
   const isSubordinate = variant === "subordinate";
   const isFilter = variant === "filter";
+  const activeIndex = options.findIndex((option) => option.value === value);
+  const usesSlidingIndicator =
+    !isSubordinate &&
+    !isFilter &&
+    options.length > 1 &&
+    activeIndex >= 0 &&
+    resolvedMobileColumns === resolvedDesktopColumns;
   const select = (next: string) => {
     if (disabled || next === value) return;
     onValueChange(next);
@@ -69,12 +81,12 @@ export function SegmentedTabs({
           ? "relative flex w-full max-w-full items-center gap-2 overflow-x-auto"
           : "relative grid w-full [grid-template-columns:repeat(var(--segmented-mobile-cols),minmax(0,1fr))] sm:[grid-template-columns:repeat(var(--segmented-desktop-cols),minmax(0,1fr))]",
         variant === "agent-top"
-          ? "h-9 min-h-0 rounded-[10px]"
+          ? "h-9 min-h-0 rounded-[10px] p-0.5"
           : isSubordinate
             ? "h-10 min-h-0 rounded-none border-b border-border/50 bg-transparent p-0"
             : isFilter
               ? "min-h-8"
-              : "min-h-11 rounded-[14px] p-0.5 backdrop-blur-xl",
+              : "min-h-9 rounded-[10px] p-0.5",
         !isSubordinate && !isFilter && "border-0",
         "bg-[color:var(--app-segmented-track-surface)] shadow-none",
         isSubordinate && "border-b border-border/50 bg-transparent",
@@ -88,6 +100,19 @@ export function SegmentedTabs({
         } as CSSProperties
       }
     >
+      {usesSlidingIndicator ? (
+        <div
+          aria-hidden="true"
+          data-testid="segmented-tabs-indicator"
+          className="pointer-events-none absolute inset-y-0.5 left-0 z-0 flex items-center justify-center transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none"
+          style={{
+            width: `${100 / options.length}%`,
+            transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
+          }}
+        >
+          <span className="h-full w-[calc(100%-4px)] rounded-[8px] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:bg-white/[0.13] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.12)]" />
+        </div>
+      ) : null}
       {options.map((option, index) => {
         const isActive = option.value === value;
 
@@ -106,7 +131,21 @@ export function SegmentedTabs({
             tabIndex={isActive ? 0 : -1}
             disabled={disabled}
             data-state={isActive ? "active" : "inactive"}
-            onClick={() => {
+            onPointerDown={(event) => {
+              if (disabled || event.button !== 0 || (event.pointerType && !event.isPrimary)) return;
+              lastPointerActivateAtRef.current =
+                typeof performance !== "undefined" ? performance.now() : Date.now();
+              select(option.value);
+            }}
+            onClick={(event) => {
+              const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+              if (
+                event.detail > 0 &&
+                lastPointerActivateAtRef.current > 0 &&
+                now - lastPointerActivateAtRef.current < POINTER_DEDUP_MS
+              ) {
+                return;
+              }
               select(option.value);
             }}
             onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
@@ -129,28 +168,30 @@ export function SegmentedTabs({
               select(next.value);
             }}
               className={cn(
-                "relative isolate flex min-w-0 items-center justify-center overflow-hidden border text-center transition-[background-color,border-color,box-shadow,color] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+                "relative isolate z-10 flex min-w-0 items-center justify-center gap-1.5 overflow-hidden border text-center transition-[background-color,border-color,box-shadow,color] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
                 variant === "agent-top"
                   ? "h-full min-h-0 rounded-[8px] px-1 py-0 min-[360px]:px-2 sm:px-3"
                   : isSubordinate
                     ? "h-full min-h-0 rounded-none border-x-0 border-t-0 border-b-2 px-3 py-0 text-sm sm:px-4"
                     : isFilter
                       ? "h-8 min-h-8 flex-none rounded-full px-3 py-0 text-xs sm:text-sm"
-                      : "min-h-10 rounded-[12px] px-3 py-2 sm:px-4",
+                      : "min-h-8 rounded-[8px] px-3 py-1.5 text-[13px] sm:px-3.5",
                 isActive
                   ? cn(
                       isSubordinate
-                        ? "z-10 border-b-[color:var(--app-accent)] bg-transparent text-[color:var(--app-accent)] font-semibold shadow-none"
+                        ? "border-b-[color:var(--app-accent)] bg-transparent text-[color:var(--app-accent)] font-semibold shadow-none"
                         : isFilter
-                          ? "z-10 border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)] font-semibold shadow-none"
-                          : "z-10 border-transparent bg-white dark:bg-zinc-800 text-[color:var(--app-accent)] font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.34),inset_0_0.5px_0_rgba(255,255,255,0.1)]",
-                      variant === "agent-top" && "mx-0.5",
+                          ? "border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)] font-semibold shadow-none"
+                          : usesSlidingIndicator
+                            ? "border-transparent bg-transparent text-[color:var(--app-accent)] font-semibold shadow-none"
+                            : "border-transparent bg-[color:var(--app-card-surface-default-solid)] dark:bg-white/[0.13] text-[color:var(--app-accent)] font-semibold shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.12)]",
+                      variant === "agent-top" && !usesSlidingIndicator && "mx-0.5",
                     )
                   : isSubordinate
                     ? "border-transparent bg-transparent text-[color:var(--app-secondary-label)] [@media(hover:hover)]:hover:text-[color:var(--app-label)]"
                     : isFilter
                       ? "border-border/60 bg-[color:var(--app-card-surface-compact)] text-[color:var(--app-secondary-label)] [@media(hover:hover)]:hover:border-[color:var(--app-accent-border)]"
-                      : "border-transparent bg-transparent text-[color:var(--app-secondary-label)] [@media(hover:hover)]:hover:bg-black/5 dark:[@media(hover:hover)]:hover:bg-white/5",
+                      : "border-transparent bg-transparent text-[color:var(--app-secondary-label)] [@media(hover:hover)]:hover:bg-black/5 dark:[@media(hover:hover)]:hover:bg-white/[0.06]",
                 disabled && "cursor-not-allowed opacity-60",
               )}
           >
@@ -180,6 +221,19 @@ export function SegmentedTabs({
             >
               {option.label}
             </span>
+            {option.badge !== undefined && option.badge !== "" ? (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "relative z-10 inline-flex shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-4 tabular-nums",
+                  isActive
+                    ? "bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]"
+                    : "bg-foreground/[0.06] text-[color:var(--app-secondary-label)]",
+                )}
+              >
+                {option.badge}
+              </span>
+            ) : null}
           </button>
         );
       })}

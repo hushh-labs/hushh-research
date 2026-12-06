@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from hushh_mcp.services.google_calendar_booking import booking_event_id
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     CALENDAR_LIST_READ_SCOPE,
@@ -878,6 +879,7 @@ def test_calendar_create_requests_google_meet_and_emails_the_invite(
             "expected_binding": _Connections().binding,
             "params": {"sendUpdates": "all", "conferenceDataVersion": 1},
             "payload": {
+                "id": booking_event_id("user-1", plan),
                 "summary": "Client call",
                 "description": None,
                 "location": None,
@@ -2669,3 +2671,44 @@ def test_exact_slot_cannot_shift_interval_zone_or_coverage_in_a_review():
     with pytest.raises(GoogleConnectionError, match="slot review changed"):
         asyncio.run(service.propose(user_id="user-1", action="create", payload=payload))
     assert requests == []
+
+
+def test_reschedule_add_meet_link_adds_conference_data_and_version_param():
+    service, requests, _ = _reschedule_harness(_event())
+    proposal = _reschedule(
+        service,
+        start_at="",
+        end_at="",
+        location="Cafe Coffee Day",
+        add_meet_link=True,
+    )
+    assert proposal["plan"]["add_meet_link"] is True
+    with pytest.raises(GoogleConnectionError, match="new version"):
+        asyncio.run(service.execute(user_id="user-1", proposal_id="gcal_example"))
+    asyncio.run(
+        service.execute(
+            user_id="user-1",
+            proposal_id="gcal_example",
+            client_review_contract=1,
+        )
+    )
+    patches = [call for call in requests if call["method"] == "PATCH"]
+    assert len(patches) == 1
+    assert patches[0]["params"].get("conferenceDataVersion") == "1"
+    assert patches[0]["payload"]["location"] == "Cafe Coffee Day"
+    assert (
+        patches[0]["payload"]["conferenceData"]["createRequest"]["conferenceSolutionKey"]["type"]
+        == "hangoutsMeet"
+    )
+
+    # Negative control: event already containing a Google Meet link does not request a duplicate one.
+    existing_meet_event = {
+        **_event(),
+        "hangoutLink": "https://meet.google.com/abc-defg-hij",
+    }
+    patch_existing = service._reschedule_patch(
+        {"preserve_time": True, "location": "Room B", "add_meet_link": True},
+        existing_meet_event,
+    )
+    assert patch_existing == {"location": "Room B"}
+    assert "conferenceData" not in patch_existing

@@ -1,18 +1,20 @@
 "use client";
 
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { createNativeWorkspaceHandles, useNativeWorkspaceHandoff } from "@/lib/capacitor/use-native-workspace-handoff";
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
 import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type OneAgentRosterProps } from "./one-agent-roster";
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
-import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
-import { ScheduledTasksPanelBody, scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { WalletEntryWarmup } from "@/components/wallet/wallet-entry-warmup";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { AGENT_ICON_MAP } from "@/components/icons/agents/agent-icons";
-import { nativeColorTokenHex } from "@/lib/capacitor/native-control-appearance";
+import { nativeColorTokenHex, readNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
+import { AGENT_PROFILE_LAUNCHER_PALETTE } from "@/lib/design/agent-theme-registry";
 import { resolvedAccentHex, useAccent } from "@/lib/theme/accent";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { useNativeWorkspace, useNativeWorkspacePresentation } from "@/lib/capacitor/use-native-workspace";
@@ -28,16 +30,17 @@ export function NativeOneDashboard(props: OneAgentRosterProps) {
   return <LauncherOwner key={`${props.userId}:${generation}`} {...props} />;
 }
 function LauncherOwner(props: OneAgentRosterProps) {
+  useInterfaceRevision();
   const roster = useOneAgentRosterModel(props);
   const discovery = usePublicProfileDiscoveryEntry(props.userId);
   const tasks = useScheduledTasksModel(props.userId ?? "");
   const frame = useRef<HTMLDivElement>(null);
   const fallback = <>
     <PublicProfileDiscoveryEntryBody model={discovery} />
-    <OneAgentRosterBody model={roster} scheduledContent={props.userId ? <ScheduledTasksPanelBody model={tasks} /> : null} />
+    <OneAgentRosterBody model={roster} />
   </>;
   return <AppPageShell as="main" width="reading" fitContent ref={frame}
-    className="relative isolate bg-[color:var(--one-launcher-background)]" data-one-launcher-root="true"
+    className="relative isolate bg-[color:var(--one-launcher-background)] [--app-page-content-bottom-gap:12px]" data-one-launcher-root="true"
     nativeTest={{ routeId: ROUTES.ONE_HOME, marker: "native-route-one-home", authState: "authenticated", dataState: "loaded" }}>
     <WalletEntryWarmup />
     {customNativePresentationEnabled()
@@ -74,10 +77,17 @@ function LauncherPresentation({ fallback, ...model }: LauncherModel & { fallback
   return <LauncherBody {...model} presentation={presentation} openDiscovery={openDiscovery} activationRevision={handoff.activationRevision} />;
 }
 export function nativeLauncherAgent(mode: OneAgentMode, id: string, accentHex: string) {
+  let iconHex = accentHex;
+  if (mode.id === "location") iconHex = nativeColorTokenHex("--agent-location-blue") ?? resolvedAccentHex().toUpperCase();
+  if (mode.id === "goals") {
+    const palette = AGENT_PROFILE_LAUNCHER_PALETTE;
+    const style = palette[((mode.paletteIndex % palette.length) + palette.length) % palette.length]!;
+    iconHex = style[readNativeControlAppearance("accent")?.appearance === "dark" ? "--agent-icon-profile-fg-dark" : "--agent-icon-profile-fg"]!;
+  }
   return { id, label: mode.title, description: mode.description, metricValue: mode.primaryMetric.value,
-    metricLabel: mode.primaryMetric.label, artworkId: `roster-${Object.hasOwn(AGENT_ICON_MAP, mode.id) ? mode.id : "default"}`,
-    // Fixed glyph colors are generated from the authored SVG, not app tones.
-    iconHex: mode.id === "location" ? nativeColorTokenHex("--agent-location-blue") ?? resolvedAccentHex().toUpperCase() : accentHex };
+    metricLabel: mode.primaryMetric.label, artworkId: `roster-${mode.id === "goals" || Object.hasOwn(AGENT_ICON_MAP, mode.id) ? mode.id : "default"}`,
+    // Fixed artwork colors and the authored Goals palette retain their Web treatment.
+    iconHex };
 }
 function LauncherBody({ roster, discovery, tasks, frame, presentation, openDiscovery, activationRevision }: LauncherModel & {
   presentation: ReturnType<typeof useNativeWorkspacePresentation>; openDiscovery: () => Promise<void>; activationRevision: number;
@@ -90,6 +100,13 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useLayoutEffect(() => { live.current = { roster, discovery, tasks, pathname }; });
   useLayoutEffect(() => { setPage(0); }, [tasks.open]);
+  const visibleModeHrefsKey = roster.visibleModes.map((mode) => mode.href).join("\0");
+  useEffect(() => {
+    if (pathname !== ROUTES.ONE_HOME || tasks.open || typeof router.prefetch !== "function") return;
+    for (const href of visibleModeHrefsKey ? visibleModeHrefsKey.split("\0") : []) {
+      if (href) prefetchInternalRoute(router, href);
+    }
+  }, [pathname, router, tasks.open, visibleModeHrefsKey]);
   const owner = roster.userId!;
   const current = () => mounted.current && live.current.pathname === ROUTES.ONE_HOME && live.current.roster.userId === owner;
   const handles = useMemo(() => createNativeWorkspaceHandles(String(owner)), [owner]);
@@ -138,7 +155,6 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
     ]);
   } else {
     section("utilities", [
-      ...(areScheduledTasksAvailable() ? [row("scheduled", "Scheduled tasks", () => tasks.changeOpen(true), { symbol: "calendar.badge.clock", chevron: true })] : []),
       ...(discovery.visible ? [row("discovery", discovery.ready ? "Review your profile" : "Claim your profile",
         () => discovery.ready ? router.push(ROUTES.ONE_PROFILE_DISCOVERY) : openDiscovery(), { chevron: true })] : []),
     ]);

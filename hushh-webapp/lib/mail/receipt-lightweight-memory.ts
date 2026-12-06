@@ -23,7 +23,7 @@ export function lightweightReceiptMemory(source: ReceiptSnapshot): LightweightRe
   for (const row of snapshot.rows) {
     if (!paidReceiptMoney(row)) continue;
     if (row.display_kind === "merchant" && safeAffinityLabel(row.merchant)) merchants.set(row.merchant, (merchants.get(row.merchant) ?? 0) + 1);
-    if (row.category) categories.set(row.category, (categories.get(row.category) ?? 0) + 1);
+    if (row.category && safeAffinityLabel(row.category)) categories.set(row.category, (categories.get(row.category) ?? 0) + 1);
     if (row.recurrence === "recurring" && safeAffinityLabel(row.merchant)) recurring.set(row.merchant, (recurring.get(row.merchant) ?? 0) + 1);
   }
   const ranked = (values: Map<string, number>) => [...values].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20);

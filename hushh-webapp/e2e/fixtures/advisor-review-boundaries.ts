@@ -47,7 +47,7 @@ export async function advisorRequest(
   if (path === "/portfolio-analysis") {
     document.body.dataset.portfolioReviewCalls = String(Number(document.body.dataset.portfolioReviewCalls || 0) + 1);
     if (document.body.dataset.portfolioReviewFailed === "true") throw new Error("Provider unavailable");
-    return { score: 72, takeaway: "One holding dominates this snapshot.", reason: "The position makes up most of the saved allocation.", next_step: "Compare that weight with your plan.", advisor_reason: null };
+    return { score: 72, takeaway: "One holding dominates this snapshot.", reason: "The position makes up most of the saved allocation.", next_step: "Compare that weight with your plan.", advisor_reason: document.body.dataset.portfolioReviewAdvisor === "true" ? "An advisor can help assess that concentration." : null };
   }
   document.body.dataset.advisorCandidateScope = body.scope;
   const records = [

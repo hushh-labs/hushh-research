@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ComputerUseCredentials } from "@/components/computer-use/computer-use-credentials";
 import { ComputerUseTaskCard } from "@/components/computer-use/computer-use-task-card";
 import { type ComputerUseBinding, type ComputerUseSnapshot, type ComputerUseTransport } from "@/lib/computer-use/contracts";
 import { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
@@ -8,16 +9,24 @@ import { computerUsePoint, createComputerUseCanvas, fitComputerUseViewport } fro
 import { ComputerUsePreview } from "@/components/computer-use/computer-use-preview";
 import { ComputerUseClient } from "@/lib/services/computer-use-client";
 import { ComputerUseOwnerBridge } from "@/components/computer-use/computer-use-owner-bridge";
-import { ComputerUseActiveTasks } from "@/components/computer-use/computer-use-active-tasks";
+import {
+  BrowserTasksFallbackSlot,
+  BrowserTasksMessageSlot,
+  BrowserTasksTimelineProvider,
+  ComputerUseActiveTasks,
+} from "@/components/computer-use/computer-use-active-tasks";
 import {
   WorkspaceSplitPaneDock,
   WorkspaceSplitPaneProvider,
 } from "@/components/computer-use/workspace-split-pane";
-import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import type { NativeSessionPrivacyState } from "@/lib/capacitor/session-privacy";
+import { snapshotValidatedAuthSessionOwner, publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
 
-const api = vi.hoisted(() => ({ getComputerUseAdmission: vi.fn(), ownerPodRequest: vi.fn(), apiFetch: vi.fn(), owner: "owner" }));
+const api = vi.hoisted(() => ({ getComputerUseAdmission: vi.fn(), ownerCredentialSealContext: vi.fn(), ownerPodRequest: vi.fn(), apiFetch: vi.fn(), owner: "owner" }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: api }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: api.owner }) } }));
 
@@ -25,6 +34,24 @@ vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 vi.mock("@/lib/morphy-ux/morphy", () => ({
   morphyToast: { promise: (promise: Promise<unknown>) => promise, error: vi.fn(), info: vi.fn() },
 }));
+
+const credentials = vi.hoisted(() => ({ list: vi.fn(), snapshot: vi.fn(), seal: vi.fn(), importCsv: vi.fn() }));
+vi.mock("@/lib/pkm/secrets-vault-service", () => ({
+  SecretsVaultService: {
+    listWebsiteLogins: credentials.list,
+    websiteLoginSnapshot: credentials.snapshot,
+    importCsvWebsiteLogins: credentials.importCsv,
+  },
+}));
+vi.mock("@/lib/pkm/website-credential-lease", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/pkm/website-credential-lease")>(), sealTransientCredentialUse: credentials.seal,
+}));
+const credentialSession = vi.hoisted(() => ({ key: "synthetic-key" as string | null, token: "synthetic-vault-owner" as string | null,
+  privacy: undefined as NativeSessionPrivacyState | undefined, listeners: new Set<() => void>() }));
+vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: credentialSession.key, vaultOwnerToken: credentialSession.token,
+  getVaultKey: () => credentialSession.key, getVaultOwnerToken: () => credentialSession.token }) }));
+vi.mock("@/lib/capacitor/session-privacy", () => ({ nativePrivacyObservation: () => ({ state: credentialSession.privacy }),
+  subscribeNativePrivacyObservation: (listener: () => void) => { credentialSession.listeners.add(listener); return () => credentialSession.listeners.delete(listener); } }));
 
 const binding: ComputerUseBinding = {
   ownerId: "owner", podId: "pod", incarnation: "incarnation", taskId: "task", environment: "development",
@@ -86,20 +113,40 @@ it("reconciles Stop once when a pending resize advanced the control epoch", asyn
   controller.dispose();
 });
 
-it("keeps Stop reachable on a collapsed active Browser card", async () => {
+it("halts in-place on Stop while running and renders a compact receipt on Close", async () => {
   const api = transport();
-  vi.mocked(api.control).mockResolvedValue(snapshot({ phase: "cancelled", controlOwner: "stopped", controlEpoch: 2, revision: 2 }));
+  vi.mocked(api.control)
+    .mockResolvedValueOnce(snapshot({ phase: "needs_owner", controlOwner: "owner", code: "BROWSER_AGENT_HALTED", controlEpoch: 2, revision: 2 }))
+    .mockResolvedValueOnce(snapshot({
+      phase: "cancelled",
+      controlOwner: "stopped",
+      controlEpoch: 3,
+      revision: 3,
+      activityReceipt: {
+        v: 1,
+        kind: "browser_task",
+        state: "cancelled",
+        task_id: "browser_" + "a".repeat(32),
+        operation_id: "task_" + "a".repeat(24),
+      },
+    }));
   const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Close browser preview" }));
   const stop = await screen.findByRole("button", { name: "Stop" });
-  expect(screen.getByRole("button", { name: "View browser" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeEnabled();
+  expect(screen.getByTestId("browser-inline-thumbnail")).toBeVisible();
   fireEvent.click(stop);
-  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "cancel", 1, expect.any(AbortSignal)));
+  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "halt", 1, expect.any(AbortSignal)));
+  const close = await screen.findByRole("button", { name: "Close" });
+  expect(screen.getByRole("button", { name: "Resume agent" })).toBeEnabled();
+  fireEvent.click(close);
+  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "cancel", 2, expect.any(AbortSignal)));
+  expect(await screen.findByTestId("browser-compact-receipt")).toHaveTextContent("Browser task closed.");
   view.unmount();
 });
-it("opens actual Browser work once after approval and preserves the owner's dismissal", async () => {
+it("keeps running and needs_owner Browser work in background mode until explicitly expanded", async () => {
   const api = transport();
   const review = { id: "model-review", purpose: "model_process" as const, model: "Synthetic model", origins: [] };
+  const discloseReview = { id: "disclose-review", purpose: "disclose" as const, origins: ["https://example.com"], details: [] };
   vi.mocked(api.read).mockResolvedValue(snapshot({ code: "BROWSER_WAITING_FOR_WORKER", approvedOrigins: [] }));
   vi.mocked(api.review).mockResolvedValue(snapshot({ revision: 3 }));
   const view = render(
@@ -109,7 +156,7 @@ it("opens actual Browser work once after approval and preserves the owner's dism
     </WorkspaceSplitPaneProvider>,
   );
   expect(await screen.findByText("Waiting for current background work to finish…")).toBeVisible();
-  expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.watchFrames).not.toHaveBeenCalled();
   vi.mocked(api.read).mockResolvedValue(snapshot({
@@ -120,14 +167,32 @@ it("opens actual Browser work once after approval and preserves the owner's dism
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.watchFrames).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Allow for this task" }));
+  await waitFor(() => expect(api.review).toHaveBeenCalledOnce());
+  // Running work stays calm in background mode until explicitly expanded.
+  expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+  expect(await screen.findByTestId("browser-inline-thumbnail")).toBeVisible();
+
+  // Even needs_owner review stays in background mode without forcibly hijacking the viewport.
+  vi.mocked(api.read).mockResolvedValue(snapshot({
+    phase: "needs_owner", revision: 4, review: discloseReview,
+  }));
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(3));
+  expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+  expect(screen.getByTestId("browser-background-chip")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Review request" })).toBeVisible();
+
+  // Explicit click on Open browser expands cleanly into Split Pane; closing returns to background mode.
+  fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
   expect(await screen.findByTestId("workspace-split-pane-dock")).toBeVisible();
-  expect(api.review).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Close browser preview" }));
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
 
-  vi.mocked(api.read).mockResolvedValue(snapshot({ revision: 4 }));
+  vi.mocked(api.read).mockResolvedValue(snapshot({
+    phase: "needs_owner", revision: 5, review: discloseReview,
+  }));
   fireEvent(document, new Event("visibilitychange"));
-  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(4));
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.control).not.toHaveBeenCalled();
   view.unmount();
@@ -140,55 +205,63 @@ beforeEach(() => {
   api.getComputerUseAdmission.mockReset().mockResolvedValue(null);
   api.ownerPodRequest.mockReset();
   api.apiFetch.mockReset();
+  api.ownerCredentialSealContext.mockReset().mockResolvedValue({});
+  credentials.list.mockReset(); credentials.seal.mockReset();
+  credentials.snapshot.mockReset();
+  vi.mocked(morphyToast.error).mockClear();
+  credentialSession.key = "synthetic-key"; credentialSession.token = "synthetic-vault-owner"; credentialSession.privacy = undefined;
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("private browser control", () => {
-  it("confirms only metadata at the hub and retries a lost pod reply with the same owner receipt", async () => {
-    const id = "dir_" + "a".repeat(32);
-    const receipt = "synthetic-owner-receipt-" + "x".repeat(32);
-    const wireBinding = { owner_id: "owner", pod_id: "pod", incarnation: "incarnation",
-      task_id: "task", environment: "development", expires_at: Math.floor(Date.now() / 1000) + 600 };
-    const coordination = { binding: wireBinding, purpose: "model_process", commitment: "a".repeat(64),
-      pod_key_id: "pod-key", environment: "dev", epoch: 1, service_uid: "service",
-      extra_private_value: "never-upload-this" };
-    const wire = { binding: wireBinding, phase: "needs_owner", control_owner: "agent",
-      control_epoch: 1, next_sequence: 1, revision: 1, capability: { available: true },
-      review: { review_id: id, purpose: "model_process", coordination,
-        terms: { task_goal: "private synthetic goal", model: "synthetic-model", fields: [], values: {} } } };
-    api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod", environment: "development" });
-    let lost = true;
-    api.ownerPodRequest.mockImplementation((path: string) => {
-      if (path === "browser/capability") return Promise.resolve(Response.json({
-        available: true, owner_id: "owner", pod_id: "pod", incarnation: "incarnation", environment: "development",
-      }));
-      if (path.endsWith("/review") && lost) {
-        lost = false;
-        return Promise.reject(new Error("synthetic lost pod reply"));
-      }
-      return Promise.resolve(Response.json(wire));
-    });
-    api.apiFetch.mockResolvedValue(Response.json({ status: "confirmed", directive_id: id, receipt }));
-    const client = new ComputerUseClient("owner", () => "synthetic-vault-bearer");
-    const signal = new AbortController().signal;
-    await client.capability(signal);
-    await expect(client.transport().review(binding, id, signal)).rejects.toThrow("lost pod reply");
-    await client.transport().review(binding, id, signal);
-    expect(api.apiFetch).toHaveBeenCalledOnce();
-    const [path, request] = api.apiFetch.mock.calls[0];
-    expect(path).toBe("/api/one/pod/browser-approval/confirm");
-    expect(request.headers.Authorization).toBe("Bearer synthetic-vault-bearer");
-    expect(request.body).not.toMatch(/private synthetic|never-upload-this|task_goal/);
-    const podReviews = api.ownerPodRequest.mock.calls.filter(([path]) => path.endsWith("/review"));
-    expect(podReviews).toHaveLength(2);
-    expect(podReviews.map(([, init]) => JSON.parse(init.body))).toEqual([
-      { review_id: id, receipt }, { review_id: id, receipt },
-    ]);
-    expect(JSON.stringify(api.ownerPodRequest.mock.calls)).not.toContain("synthetic-vault-bearer");
-    coordination.binding = { ...wireBinding, incarnation: "another" };
-    await expect(client.transport().review(binding, id, signal)).rejects.toThrow("BROWSER_REVIEW_CHANGED");
-    expect(api.apiFetch).toHaveBeenCalledOnce();
-  });
+  it.each(["model_process", "credential_fill"] as const)(
+    "confirms only metadata at the hub and retries a lost pod reply with the same owner receipt (%s)",
+    async (purpose) => {
+      const id = "dir_" + "a".repeat(32);
+      const receipt = "synthetic-owner-receipt-" + "x".repeat(32);
+      const wireBinding = { owner_id: "owner", pod_id: "pod", incarnation: "incarnation",
+        task_id: "task", environment: "development", expires_at: Math.floor(Date.now() / 1000) + 600 };
+      const coordination = { binding: wireBinding, purpose, commitment: "a".repeat(64),
+        pod_key_id: "pod-key", environment: purpose === "credential_fill" ? "development" : "dev", epoch: 1, service_uid: "service",
+        extra_private_value: "never-upload-this" };
+      const wire = { binding: wireBinding, phase: "needs_owner", control_owner: "agent",
+        control_epoch: 1, next_sequence: 1, revision: 1, capability: { available: true },
+        review: { review_id: id, purpose, coordination,
+          terms: { task_goal: "private synthetic goal", model: "synthetic-model", fields: [], values: {} } } };
+      api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod", environment: "development" });
+      let lost = true;
+      api.ownerPodRequest.mockImplementation((path: string) => {
+        if (path === "browser/capability") return Promise.resolve(Response.json({
+          available: true, owner_id: "owner", pod_id: "pod", incarnation: "incarnation", environment: "development",
+        }));
+        if (path.endsWith("/review") && lost) {
+          lost = false;
+          return Promise.reject(new Error("synthetic lost pod reply"));
+        }
+        return Promise.resolve(Response.json(wire));
+      });
+      api.apiFetch.mockResolvedValue(Response.json({ status: "confirmed", directive_id: id, receipt }));
+      const client = new ComputerUseClient("owner", () => "synthetic-vault-bearer");
+      const signal = new AbortController().signal;
+      await client.capability(signal);
+      await expect(client.transport().review(binding, id, signal)).rejects.toThrow("lost pod reply");
+      await client.transport().review(binding, id, signal);
+      expect(api.apiFetch).toHaveBeenCalledOnce();
+      const [path, request] = api.apiFetch.mock.calls[0];
+      expect(path).toBe("/api/one/pod/browser-approval/confirm");
+      expect(request.headers.Authorization).toBe("Bearer synthetic-vault-bearer");
+      expect(request.body).not.toMatch(/private synthetic|never-upload-this|task_goal/);
+      const podReviews = api.ownerPodRequest.mock.calls.filter(([path]) => path.endsWith("/review"));
+      expect(podReviews).toHaveLength(2);
+      expect(podReviews.map(([, init]) => JSON.parse(init.body))).toEqual([
+        { review_id: id, receipt }, { review_id: id, receipt },
+      ]);
+      expect(JSON.stringify(api.ownerPodRequest.mock.calls)).not.toContain("synthetic-vault-bearer");
+      coordination.binding = { ...wireBinding, incarnation: "another" };
+      await expect(client.transport().review(binding, id, signal)).rejects.toThrow("BROWSER_REVIEW_CHANGED");
+      expect(api.apiFetch).toHaveBeenCalledOnce();
+    },
+  );
 
   it("refuses late review confirmation across sign-out and same-owner reauthentication", async () => {
     api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod", environment: "development" });
@@ -237,7 +310,7 @@ describe("private browser control", () => {
     vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
     const count = vi.fn();
     const view = render(<ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" onReviewCountChange={count} />);
-    await screen.findByRole("button", { name: "Close browser preview" });
+    await screen.findByRole("button", { name: "Open browser" });
     const review = { id: "safety", purpose: "provider_safety" as const, origins: [], details: [] };
     vi.mocked(direct.read).mockResolvedValue(snapshot({ phase: "needs_owner", revision: 2, review }));
     fireEvent(document, new Event("visibilitychange"));
@@ -250,7 +323,7 @@ describe("private browser control", () => {
     fireEvent(document, new Event("visibilitychange"));
     await waitFor(() => expect(count).toHaveBeenLastCalledWith(1));
     vi.mocked(direct.control).mockResolvedValue(snapshot({ phase: "cancelled", controlOwner: "stopped", controlEpoch: 2, revision: 5 }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Stop" })[0]!);
     await waitFor(() => expect(count).toHaveBeenLastCalledWith(0));
     expect(discover).toHaveBeenCalledOnce();
     expect(direct.review).toHaveBeenCalledOnce();
@@ -265,7 +338,7 @@ describe("private browser control", () => {
     const count = vi.fn();
     const props = { ownerId: "owner", refreshKey: 1, route: "/one", onReviewCountChange: count };
     const view = render(<ComputerUseActiveTasks {...props} />);
-    await screen.findByRole("button", { name: "Close browser preview" });
+    await screen.findByRole("button", { name: "Open browser" });
     let finish!: (value: ComputerUseSnapshot) => void;
     vi.mocked(direct.read).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     fireEvent(document, new Event("visibilitychange"));
@@ -290,14 +363,46 @@ describe("private browser control", () => {
     const view = render(<ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" />);
     expect(await screen.findByText(phase === "completed" ? "Found the requested public result. <script>example</script>" : "Your AI is busy. Try this task again later.")).toBeVisible();
     expect(view.container.querySelector("script")).toBeNull();
-    expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled();
+    expect(screen.getByTestId("browser-launch-new")).toBeEnabled();
+    expect(screen.getByTestId("browser-dismiss-terminal")).toBeEnabled();
     expect(start).not.toHaveBeenCalled();
     expect(api.apiFetch).not.toHaveBeenCalled();
+  });
+  it("supersedes prior-incarnation interrupted notices once a current task exists and supports dismissing standalone notices", async () => {
+    const staleBinding = { ...binding, incarnation: "previous", taskId: "browser_" + "b".repeat(32) };
+    const discover = vi.spyOn(ComputerUseClient.prototype, "tasks")
+      .mockResolvedValueOnce([{ binding: staleBinding, phase: "outcome_uncertain", current: false }])
+      .mockResolvedValueOnce([
+        { binding: staleBinding, phase: "outcome_uncertain", current: false },
+        { binding, phase: "unavailable", current: true },
+      ]);
+    const direct = transport();
+    vi.mocked(direct.read).mockResolvedValue(
+      snapshot({ phase: "unavailable", controlOwner: "stopped", code: "BROWSER_MODEL_RATE_LIMITED" }),
+    );
+    vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+    const count = vi.fn();
+    const view = render(
+      <ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" onReviewCountChange={count} />,
+    );
+    expect(await screen.findByLabelText("Interrupted browser task")).toBeVisible();
+    await waitFor(() => expect(count).toHaveBeenLastCalledWith(1));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByLabelText("Interrupted browser task")).toBeNull());
+    await waitFor(() => expect(count).toHaveBeenLastCalledWith(0));
+
+    view.rerender(
+      <ComputerUseActiveTasks ownerId="owner" refreshKey={2} route="/one" onReviewCountChange={count} />,
+    );
+    expect(await screen.findByText("Your AI is busy. Try this task again later.")).toBeVisible();
+    expect(screen.queryByLabelText("Interrupted browser task")).toBeNull();
+    expect(discover).toHaveBeenCalledTimes(2);
+    view.unmount();
   });
   it("Back closes preview before leaving chat without stopping the owner's task", async () => {
     const api = transport();
     const view = render(<ComputerUseTaskCard binding={binding} transport={api} route="/" />);
-    fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
     expect(screen.getByLabelText("Browser preview")).toBeTruthy();
     act(() => { expect(unwindBackLayer("/")).toBe(true); });
     expect(screen.queryByLabelText("Browser preview")).toBeNull();
@@ -333,7 +438,7 @@ describe("private browser control", () => {
   it("keeps only schedule metadata and refuses a changed owner's late result", async () => {
     api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod" });
     const row = { id: "schedule_" + "a".repeat(32), title: "Organize test", capability: "agent_files.organize_file.v1",
-      revision: 2, state: "scheduled", repeat: "once", timezone: "UTC", next_run_at: 2000,
+      revision: 2, state: "scheduled", repeat: "weekly", weekdays: [0, 4], timezone: "UTC", next_run_at: 2000,
       authorization_expires_at: 3000, last_run: null, terms: { private: "must-not-enter-view" } };
     const oneTask = { ...row, id: "schedule_" + "b".repeat(32), title: "Review updates", capability: "agent_one.execute_task.v1" };
     const templates = [row.capability, oneTask.capability];
@@ -342,7 +447,11 @@ describe("private browser control", () => {
     const status = await client.status();
     expect(status.templates).toEqual(templates);
     expect(status.tasks.map(({ capability }) => capability)).toEqual(templates);
+    expect(status.tasks[0]?.weekdays).toEqual([0, 4]);
     expect(JSON.stringify(status)).not.toContain("must-not-enter-view");
+    api.ownerPodRequest.mockResolvedValueOnce(Response.json({ available: true, code: null,
+      authorization_limit_at: 1000000, templates, tasks: [{ ...row, weekdays: [0, 0] }] }));
+    await expect(client.status()).rejects.toThrow("SCHEDULE_RESPONSE_REFUSED");
     api.ownerPodRequest.mockImplementation(async () => { api.owner = "other"; publishValidatedAuthSessionOwner("other"); return Response.json(row); });
     await expect(client.organizeFile({ id: "b".repeat(32), name: "test" }, 2000, "request-id")).rejects.toThrow("SCHEDULE_RESPONSE_REFUSED");
   });
@@ -627,7 +736,7 @@ describe("private browser control", () => {
     const api = transport();
     vi.mocked(api.read).mockResolvedValue(snapshot({ phase: "unavailable", capability: "unavailable", controlOwner: "stopped" }));
     render(<ComputerUseTaskCard binding={binding} transport={api} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled());
     expect(screen.getByText("Browser unavailable on Agent One.")).toBeInTheDocument();
     expect(api.watchFrames).not.toHaveBeenCalled();
   });
@@ -637,7 +746,7 @@ describe("private browser control", () => {
     const context = { clearRect: vi.fn(), drawImage: vi.fn() };
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
     render(<ComputerUseTaskCard binding={binding} transport={api} />);
-    fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
     await waitFor(() => expect(api.watchFrames).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Take control" }));
     await screen.findByRole("button", { name: "Resume agent" });
@@ -662,6 +771,10 @@ describe("private browser control", () => {
     expect(() => parseComputerUseSnapshot({ ...wire, binding: { ...wire.binding, pod_id: "other" } }, binding)).toThrow();
     expect(parseComputerUseSnapshot({ ...wire, capability: { available: true, public_research_only: true } }, binding).publicResearchOnly).toBe(true);
     expect(() => parseComputerUseSnapshot({ ...wire, capability: { available: true, public_research_only: "true" } }, binding)).toThrow();
+    const request = { operation_id: "operation_123", handle: "owner_selection", origin: "https://example.com",
+      lease_key: { id: "lease_" + "a".repeat(32), public_key: "A".repeat(43), expires_at: 2_000_000_000 } };
+    expect(parseComputerUseSnapshot({ ...wire, credential_request: request }, binding).credentialRequest?.leaseKey).toEqual({ id: request.lease_key.id, publicKey: request.lease_key.public_key, expiresAt: request.lease_key.expires_at });
+    expect(() => parseComputerUseSnapshot({ ...wire, credential_request: { ...request, lease_key: { ...request.lease_key, id: "standing_pod_key" } } }, binding)).toThrow();
   });
 
   it("renders only exact selected scalar details and never exposes stored sign-in values", () => {
@@ -772,7 +885,7 @@ it("stops background polling and frame streaming while paused in needs_owner", a
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(apiTransport.read).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "View browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -781,6 +894,39 @@ it("stops background polling and frame streaming while paused in needs_owner", a
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("streams task snapshots via watchEvents SSE without background setInterval polling", async () => {
+  const encoder = new TextEncoder();
+  const firstWire = {
+    binding: { owner_id: "owner", pod_id: "pod", incarnation: "incarnation", task_id: "task", environment: "development" },
+    phase: "running", capability: { available: true }, control_owner: "agent",
+    control_epoch: 1, next_sequence: 1, revision: 1, approved_origins: ["https://example.com"],
+  };
+  const secondWire = {
+    ...firstWire,
+    phase: "needs_owner",
+    revision: 2,
+    approved_origins: ["https://docs.example.com", "https://example.com"],
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(encoder.encode(`: keepalive\n\nevent: snapshot\ndata: ${JSON.stringify(firstWire)}\n\n`));
+      ctrl.enqueue(encoder.encode(`event: snapshot\ndata: ${JSON.stringify(secondWire)}\n\n`));
+      ctrl.close();
+    },
+  });
+  const request = vi.fn().mockResolvedValue(new Response(stream, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+  }));
+  const direct = createDirectComputerUseTransport(request);
+  const snapshots: ComputerUseSnapshot[] = [];
+  await direct.watchEvents!(binding, new AbortController().signal, (item) => snapshots.push(item));
+  expect(snapshots).toHaveLength(2);
+  expect(snapshots[0]?.phase).toBe("running");
+  expect(snapshots[1]?.phase).toBe("needs_owner");
+  expect(snapshots[1]?.approvedOrigins?.[0]).toBe("https://docs.example.com");
 });
 
 it("docks WorkspaceSplitPane and switches across Browser, Activity, and Terminal without idle polling", async () => {
@@ -801,15 +947,26 @@ it("docks WorkspaceSplitPane and switches across Browser, Activity, and Terminal
       <WorkspaceSplitPaneDock />
     </WorkspaceSplitPaneProvider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
-  expect(await screen.findByTestId("workspace-split-pane-dock")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+  const dock = await screen.findByTestId("workspace-split-pane-dock");
+  expect(dock).toBeVisible();
+  expect(within(dock).getByTestId("browser-tab-active")).toBeVisible();
+  expect(within(dock).getByTestId("browser-nav-back")).toBeInTheDocument();
+  expect(within(dock).getByTestId("browser-nav-forward")).toBeInTheDocument();
+  expect(within(dock).getByTestId("browser-nav-reload")).toBeInTheDocument();
+  expect(within(dock).getByTestId("browser-control-ownership-badge")).toBeVisible();
   expect(api.ownerPodRequest).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+  // Activity (Session details) and Terminal stay tucked cleanly in the Browser overflow menu.
+  fireEvent.keyDown(within(dock).getByTestId("browser-overflow-trigger"), { key: "Enter" });
+  fireEvent.click(await screen.findByTestId("browser-menu-activity"));
   expect(screen.getByTestId("workspace-activity-panel")).toBeVisible();
+  expect(screen.queryByText(/Turn epoch/i)).toBeNull();
   expect(api.ownerPodRequest).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByTestId("browser-menu-activity")).toBeNull());
 
-  fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
+  fireEvent.keyDown(within(dock).getByTestId("browser-overflow-trigger"), { key: "Enter" });
+  fireEvent.click(await screen.findByTestId("browser-menu-terminal"));
   expect(await screen.findByTestId("workspace-terminal-panel")).toBeVisible();
   await waitFor(() =>
     expect(api.ownerPodRequest).toHaveBeenCalledWith(
@@ -885,4 +1042,629 @@ it("accepts matching uat admission while refusing production and cross-environme
     code: "BROWSER_QUALIFIED",
     publicResearchOnly: false,
   });
+});
+
+
+it("keeps protected-entry status live while stopping all preview frames", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(snapshot({ credentialEntryActive: true, inputPending: true }));
+  const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  await screen.findByText("Signing in privately. AI screen viewing is paused.");
+  expect(wire.watchFrames).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
+  vi.mocked(wire.read).mockResolvedValue(snapshot({ revision: 2, credentialEntryActive: false, code: "BROWSER_CREDENTIAL_SUBMITTED" }));
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Open browser" })).toBeEnabled());
+  view.unmount();
+});
+
+
+const loginSelection = { operationId: "credential_operation", handle: "owner_selection" as const, origin: "https://example.com",
+  leaseKey: { id: "lease_" + "a".repeat(32), publicKey: "A".repeat(43), expiresAt: 2_000_000_000 } };
+const loginSummary = { id: "sec_" + "a".repeat(16), label: "Private account", boundOrigins: [loginSelection.origin],
+  revision: 1, updatedAt: "2026-11-26", staySignedInEnabled: false };
+function loginWire() {
+  const wire = transport();
+  const pending = snapshot({ phase: "needs_owner", savedLoginsAvailable: true, credentialRequest: loginSelection,
+    authorizationExpiresAt: 2_000_000_000 });
+  vi.mocked(wire.read).mockResolvedValue(pending);
+  wire.prepareCredential = vi.fn().mockResolvedValue({ ...pending, revision: 2,
+    review: { id: "fill_review", purpose: "credential_fill", origins: [loginSelection.origin], details: [] } });
+  vi.mocked(wire.review).mockResolvedValue({ ...pending, revision: 3 });
+  wire.useTransientCredential = vi.fn().mockResolvedValue(snapshot({ credentialEntryActive: true, revision: 4 }));
+  credentials.list.mockResolvedValue([loginSummary]);
+  credentials.snapshot.mockResolvedValue({ item: { revision: 1, updated_at: loginSummary.updatedAt,
+    credential: { username: "synthetic-owner" }, value: "synthetic-password" }, contentRevision: 2, manifestRevision: 3 });
+  credentials.seal.mockResolvedValue({ envelope: { aad: { operationId: loginSelection.operationId, controlEpoch: 1 } } });
+  return { wire, pending };
+}
+it("requires the fixed host Allow after metadata-only account selection and keeps Type myself available", async () => {
+  const { wire, pending } = loginWire();
+  const controller = new ComputerUseTaskController(binding, wire); await controller.refresh();
+  const manual = vi.fn();
+  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} onTypeMyself={manual} />);
+  expect(screen.getByText("Sign in to https://example.com?")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Private account" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled());
+  expect(wire.prepareCredential).toHaveBeenCalledWith(binding, loginSummary.id, loginSelection.operationId, 1,
+    { recordRevision: 1, sourceContentRevision: 2, sourceManifestRevision: 3, rememberSession: false }, expect.any(AbortSignal));
+  expect(credentials.seal).not.toHaveBeenCalled(); expect(wire.review).not.toHaveBeenCalled(); expect(wire.useTransientCredential).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(wire.useTransientCredential).toHaveBeenCalledOnce());
+  expect(wire.review).toHaveBeenCalledWith(binding, "fill_review", expect.any(AbortSignal));
+  expect(credentials.seal.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(wire.review).mock.invocationCallOrder[0]!);
+  expect(credentials.seal.mock.calls[0]![2]).toMatchObject({ leaseKey: loginSelection.leaseKey, podId: binding.podId });
+  expect(api.ownerCredentialSealContext).not.toHaveBeenCalled();
+  view.unmount(); controller.dispose();
+  const next = loginWire(); const nextController = new ComputerUseTaskController(binding, next.wire); await nextController.refresh();
+  render(<ComputerUseCredentials controller={nextController} snapshot={next.pending} route="/one" pending={false} onTypeMyself={manual} />);
+  fireEvent.click(screen.getByRole("button", { name: "Type myself" })); expect(manual).toHaveBeenCalledOnce();
+  expect(next.wire.useTransientCredential).not.toHaveBeenCalled(); nextController.dispose();
+});
+it.each([
+  ["empty username", "", "synthetic-password"],
+  ["oversized password", "synthetic-owner", "p".repeat(5000)],
+  ["UTF-8 byte overflow", "synthetic-owner", "😀".repeat(1025)],
+  ["encoded payload overflow", "synthetic-owner", "\u0001".repeat(3000)],
+])("keeps a saved login available for manual entry without preparing or approving %s", async (_reason, username, password) => {
+  const { wire, pending } = loginWire();
+  credentials.snapshot.mockResolvedValue({ item: { revision: 1, updated_at: loginSummary.updatedAt,
+    credential: { username }, value: password }, contentRevision: 2, manifestRevision: 3 });
+  const controller = new ComputerUseTaskController(binding, wire); await controller.refresh();
+  const manual = vi.fn();
+  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} onTypeMyself={manual} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Private account" }));
+  await waitFor(() => expect(morphyToast.error).toHaveBeenCalledWith("Use Type myself for this saved login."));
+  expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+  expect(wire.prepareCredential).not.toHaveBeenCalled(); expect(wire.review).not.toHaveBeenCalled();
+  expect(credentials.seal).not.toHaveBeenCalled(); expect(wire.useTransientCredential).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Private account" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(wire.prepareCredential).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Type myself" })); expect(manual).toHaveBeenCalledOnce();
+  view.unmount(); controller.dispose();
+});
+it.each(["owner", "selection"])("fences a selected account before prepare when its %s changes", async fault => {
+  const { wire, pending } = loginWire(); const controller = new ComputerUseTaskController(binding, wire); await controller.refresh();
+  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} onTypeMyself={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" }));
+  const choose = await screen.findByRole("button", { name: "Private account" });
+  if (fault === "owner") act(() => { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("owner"); });
+  else { vi.mocked(wire.read).mockResolvedValue({ ...pending, revision: 2, credentialRequest: { ...loginSelection, operationId: "replacement_operation" } }); await act(() => controller.refresh()); }
+  fireEvent.click(choose); await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(wire.prepareCredential).not.toHaveBeenCalled(); expect(credentials.seal).not.toHaveBeenCalled(); controller.dispose(); view.unmount();
+});
+it.each(["lock", "epoch", "privacy"])("retires delayed account reads and post-Allow sealing on same-owner %s", async retirement => {
+  const identity = snapshotValidatedAuthSessionOwner(); const { wire, pending } = loginWire();
+  const controller = new ComputerUseTaskController(binding, wire); await controller.refresh();
+  const retire = () => {
+    if (retirement === "lock") { credentialSession.key = null; credentialSession.token = null; advanceVaultSessionEpoch(); }
+    else if (retirement === "epoch") advanceVaultSessionEpoch();
+    else { credentialSession.privacy = { shielded: true, generation: 1, appIsActive: false, cause: "inactive" }; credentialSession.listeners.forEach(listener => listener()); }
+  };
+  let finishRead!: (value: unknown) => void;
+  credentials.list.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} onTypeMyself={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" })); await waitFor(() => expect(credentials.list).toHaveBeenCalledOnce());
+  act(retire); await act(async () => finishRead([loginSummary]));
+  expect(screen.queryByRole("button", { name: "Private account" })).toBeNull(); expect(screen.queryByRole("dialog")).toBeNull();
+  expect(snapshotValidatedAuthSessionOwner()).toEqual(identity);
+  act(() => { credentialSession.key = "synthetic-key"; credentialSession.token = "synthetic-vault-owner"; credentialSession.privacy = undefined;
+    credentialSession.listeners.forEach(listener => listener()); advanceVaultSessionEpoch(); });
+  credentials.list.mockResolvedValue([loginSummary]); let finishSeal!: (value: unknown) => void; let beforeEffect!: () => Promise<void>;
+  credentials.seal.mockImplementationOnce(context => { beforeEffect = context.beforeEffect; return new Promise(resolve => { finishSeal = resolve; }); });
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" })); fireEvent.click(await screen.findByRole("button", { name: "Private account" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled()); fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(credentials.seal).toHaveBeenCalledOnce()); act(retire);
+  await act(async () => finishSeal({ envelope: { aad: { operationId: loginSelection.operationId, controlEpoch: 1 } } }));
+  expect(wire.useTransientCredential).not.toHaveBeenCalled(); await expect(beforeEffect()).rejects.toThrow();
+  expect(snapshotValidatedAuthSessionOwner()).toEqual(identity); view.unmount(); controller.dispose();
+});
+
+it("refreshes and reconnects watchEvents SSE when an active stream closes before terminal completion", async () => {
+  vi.useFakeTimers();
+  try {
+    const api = transport();
+    let streams = 0;
+    api.watchEvents = vi.fn(async (_binding, _signal, receive) => {
+      streams += 1;
+      if (streams === 1) {
+        receive(snapshot({ phase: "running", revision: 1, credentialEntryActive: true }));
+        return;
+      }
+      receive(snapshot({ phase: "completed", revision: 3, summary: "Signed in to Secure Area." }));
+    });
+    vi.mocked(api.read).mockResolvedValue(
+      snapshot({ phase: "running", revision: 2, credentialEntryActive: true }),
+    );
+
+    const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(api.read).toHaveBeenCalledTimes(1);
+    expect(api.watchEvents).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
+    expect(api.watchEvents).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Signed in to Secure Area.")).toBeVisible();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    // Terminal phase stops further SSE reconnects.
+    expect(api.watchEvents).toHaveBeenCalledTimes(2);
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("claims post-takeover captured login once into Secrets and supports Launch browser / Dismiss on terminal cards", async () => {
+  publishValidatedAuthSessionOwner("owner");
+  credentialSession.key = "synthetic-key";
+  credentialSession.token = "synthetic-vault-owner";
+  credentials.importCsv.mockResolvedValue({ created: 1, updated: 0 });
+
+  const wire = transport();
+  const offer = {
+    canSaveLogin: true as const,
+    origin: "https://the-internet.herokuapp.com",
+    usernameHint: "to***h",
+    expiresAt: Math.floor(Date.now() / 1000) + 600,
+  };
+  wire.claimCapturedLogin = vi.fn().mockResolvedValue({
+    origin: "https://the-internet.herokuapp.com",
+    username: "tomsmith",
+    password: "SYNTHETIC_CAPTURED_PASSWORD",
+  });
+  vi.mocked(wire.read)
+    .mockResolvedValueOnce(
+      snapshot({
+        phase: "completed",
+        controlOwner: "stopped",
+        revision: 2,
+        summary: "Logged in successfully.",
+        loginCapture: offer,
+      }),
+    )
+    .mockResolvedValueOnce(
+      snapshot({
+        phase: "completed",
+        controlOwner: "stopped",
+        revision: 3,
+        summary: "Logged in successfully.",
+      }),
+    );
+
+  const onLaunchBrowser = vi.fn();
+  const onDismiss = vi.fn();
+  const view = render(
+    <ComputerUseTaskCard
+      binding={binding}
+      transport={wire}
+      onLaunchBrowser={onLaunchBrowser}
+      onDismiss={onDismiss}
+    />,
+  );
+
+  expect(
+    await screen.findByText("Save login for the-internet.herokuapp.com (to***h)?"),
+  ).toBeVisible();
+  // Dismiss is hidden while an unsaved login capture offer is still pending.
+  expect(screen.queryByTestId("browser-dismiss-terminal")).toBeNull();
+
+  fireEvent.click(screen.getByTestId("browser-save-captured-login"));
+  await waitFor(() => expect(wire.claimCapturedLogin).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(credentials.importCsv).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "owner", vaultKey: "synthetic-key" }),
+      [
+        {
+          label: "the-internet.herokuapp.com",
+          boundOrigins: ["https://the-internet.herokuapp.com"],
+          username: "tomsmith",
+          password: "SYNTHETIC_CAPTURED_PASSWORD",
+          staySignedInEnabled: true,
+        },
+      ],
+    ),
+  );
+
+  // Once saved, Launch browser and Dismiss are both available on the terminal card.
+  const launchBtn = await screen.findByTestId("browser-launch-new");
+  const dismissBtn = await screen.findByTestId("browser-dismiss-terminal");
+  fireEvent.click(launchBtn);
+  fireEvent.click(dismissBtn);
+  expect(onLaunchBrowser).toHaveBeenCalledOnce();
+  expect(onDismiss).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
+it("keeps Take control enabled and Review request visible on Browser tab during open-web disclose pause and auto-recovers after transient control failure", async () => {
+  const wire = transport();
+  const discloseReview = {
+    id: "google-disclose",
+    purpose: "disclose" as const,
+    origins: [],
+    destination: "https://www.google.com",
+    details: [{ label: "Website action", value: "Send information" }],
+  };
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      approvedOrigins: [],
+      review: discloseReview,
+    }),
+  );
+  vi.mocked(wire.control).mockRejectedValueOnce(new Error("BROWSER_TASK_UNAVAILABLE"));
+
+  const view = render(
+    <WorkspaceSplitPaneProvider>
+      <ComputerUseTaskCard binding={binding} transport={wire} />
+      <WorkspaceSplitPaneDock />
+    </WorkspaceSplitPaneProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+  const dock = await screen.findByTestId("workspace-split-pane-dock");
+  const takeControl = within(dock).getByRole("button", { name: "Take control" });
+  expect(takeControl).toBeEnabled();
+  expect(within(dock).getByRole("button", { name: "Review request" })).toBeVisible();
+
+  // A transient control failure triggers an automatic refresh so controls never stay dead.
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      controlOwner: "owner",
+      controlEpoch: 2,
+      revision: 2,
+      approvedOrigins: ["https://www.google.com"],
+    }),
+  );
+  fireEvent.click(takeControl);
+  await waitFor(() =>
+    expect(within(dock).getByRole("button", { name: "Resume agent" })).toBeEnabled(),
+  );
+  view.unmount();
+});
+
+it("anchors Browser cards inline at their turn message and hides unanchored terminal tasks from earlier chats", async () => {
+  publishValidatedAuthSessionOwner("owner");
+  const herokuBinding = { ...binding, taskId: "browser_" + "1".repeat(32) };
+  const googleBinding = { ...binding, taskId: "browser_" + "2".repeat(32) };
+  const tasksSpy = vi.spyOn(ComputerUseClient.prototype, "tasks").mockResolvedValue([
+    { binding: herokuBinding, phase: "completed", current: true },
+    { binding: googleBinding, phase: "running", current: true },
+  ]);
+  const direct = transport();
+  vi.mocked(direct.read).mockImplementation(async (target) =>
+    snapshot({
+      binding: target,
+      phase: "running",
+      approvedOrigins: ["https://www.google.com"],
+    }),
+  );
+  const transportSpy = vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+
+  try {
+    const view = render(
+      <BrowserTasksTimelineProvider
+        enabled
+        ownerId="owner"
+        conversationKey="thread-google"
+        taskMessageAnchors={{ [googleBinding.taskId]: "msg-turn-1" }}
+        visibleMessageIds={["msg-turn-1", "msg-turn-2"]}
+        refreshKey={1}
+        route="/"
+      >
+        <div data-testid="row-turn-1">
+          <p>Turn 1: Open google.com</p>
+          <BrowserTasksMessageSlot messageId="msg-turn-1" />
+        </div>
+        <div data-testid="row-turn-2">
+          <p>Turn 2: Follow-up question</p>
+          <BrowserTasksMessageSlot messageId="msg-turn-2" />
+        </div>
+        <div data-testid="row-fallback">
+          <BrowserTasksFallbackSlot />
+        </div>
+      </BrowserTasksTimelineProvider>,
+    );
+
+    const row1 = screen.getByTestId("row-turn-1");
+    const row2 = screen.getByTestId("row-turn-2");
+    const fallback = screen.getByTestId("row-fallback");
+
+    expect(await within(row1).findByText("www.google.com")).toBeVisible();
+    // Newer Turn 2 and post-transcript fallback stay clean; completed Heroku task from earlier chat is absent.
+    expect(within(row2).queryByLabelText("Browser tasks")).toBeNull();
+    expect(within(fallback).queryByLabelText("Browser tasks")).toBeNull();
+    expect(direct.read).toHaveBeenCalledWith(googleBinding, expect.any(AbortSignal));
+    expect(direct.read).not.toHaveBeenCalledWith(herokuBinding, expect.any(AbortSignal));
+    view.unmount();
+  } finally {
+    tasksSpy.mockRestore();
+    transportSpy.mockRestore();
+  }
+});
+
+it("keeps unanchored outcome_uncertain and prior-incarnation tasks out of BrowserTasksTimelineProvider new chats", async () => {
+  publishValidatedAuthSessionOwner("owner");
+  const uncertainBinding = { ...binding, taskId: "browser_" + "3".repeat(32) };
+  const priorIncarnationBinding = {
+    ...binding,
+    incarnation: "old_incarnation",
+    taskId: "browser_" + "4".repeat(32),
+  };
+  const tasksSpy = vi.spyOn(ComputerUseClient.prototype, "tasks").mockResolvedValue([
+    { binding: uncertainBinding, phase: "outcome_uncertain", current: true },
+    { binding: priorIncarnationBinding, phase: "outcome_uncertain", current: false },
+  ]);
+  const direct = transport();
+  const transportSpy = vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+  const reviewCount = vi.fn();
+
+  try {
+    const view = render(
+      <BrowserTasksTimelineProvider
+        enabled
+        ownerId="owner"
+        conversationKey="draft"
+        taskMessageAnchors={{}}
+        visibleMessageIds={["msg-new-turn-1"]}
+        refreshKey={1}
+        route="/one"
+        onReviewCountChange={reviewCount}
+      >
+        <div data-testid="new-chat-row-1">
+          <p>Turn 1 in new chat</p>
+          <BrowserTasksMessageSlot messageId="msg-new-turn-1" />
+        </div>
+        <div data-testid="new-chat-fallback">
+          <BrowserTasksFallbackSlot />
+        </div>
+      </BrowserTasksTimelineProvider>,
+    );
+
+    await waitFor(() => expect(tasksSpy).toHaveBeenCalled());
+    await waitFor(() => expect(reviewCount).toHaveBeenLastCalledWith(0));
+    expect(within(screen.getByTestId("new-chat-row-1")).queryByLabelText("Browser task")).toBeNull();
+    expect(
+      within(screen.getByTestId("new-chat-row-1")).queryByLabelText("Interrupted browser task"),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId("new-chat-fallback")).queryByLabelText("Browser task"),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId("new-chat-fallback")).queryByLabelText("Interrupted browser task"),
+    ).toBeNull();
+    expect(direct.read).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    tasksSpy.mockRestore();
+    transportSpy.mockRestore();
+  }
+});
+
+it("keeps chat-started browser tasks in background mode until expanded, maps BROWSER_TASK_ACTIVE honestly, and supports Fullscreen", async () => {
+  const { browserTaskProgress } = await import("@/lib/computer-use/chat-progress");
+  const blocked = browserTaskProgress(
+    JSON.stringify({ status: "blocked", code: "BROWSER_TASK_ACTIVE" }),
+    "owner",
+  );
+  expect(blocked.accepted).toBe(false);
+  expect(blocked.event.message).toBe("A browser session is already active.");
+
+  const liveBinding = { ...binding, taskId: "browser_" + "9".repeat(32) };
+  const tasksSpy = vi
+    .spyOn(ComputerUseClient.prototype, "tasks")
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ binding: liveBinding, phase: "needs_owner", current: true }]);
+  const direct = transport();
+  vi.mocked(direct.read).mockResolvedValue(
+    snapshot({
+      binding: liveBinding,
+      phase: "needs_owner",
+      controlOwner: "owner",
+      code: "BROWSER_AGENT_HALTED",
+      goalCompleted: true,
+      summary: "Opened google.com.",
+      approvedOrigins: ["https://www.google.com"],
+    }),
+  );
+  const transportSpy = vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+
+  try {
+    const view = render(
+      <WorkspaceSplitPaneProvider>
+        <ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/" />
+        <WorkspaceSplitPaneDock />
+      </WorkspaceSplitPaneProvider>,
+    );
+    await waitFor(() => expect(tasksSpy).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+
+    // Chat starts/continues a live browser task -> stays cleanly in background mode until user clicks Open browser.
+    view.rerender(
+      <WorkspaceSplitPaneProvider>
+        <ComputerUseActiveTasks ownerId="owner" refreshKey={2} route="/" />
+        <WorkspaceSplitPaneDock />
+      </WorkspaceSplitPaneProvider>,
+    );
+    expect(await screen.findByTestId("browser-background-chip")).toBeVisible();
+    expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+
+    // Explicit click on Open browser expands into Split Pane.
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+    const dock = await screen.findByTestId("workspace-split-pane-dock");
+    expect(dock).toBeVisible();
+    // Single unified top bar: no Fit this screen button, no broken Resume agent, no duplicate Close pill next to X.
+    expect(within(dock).queryByRole("button", { name: "Fit this screen" })).toBeNull();
+    expect(within(dock).queryByRole("button", { name: "Resume agent" })).toBeNull();
+    expect(within(dock).queryByRole("button", { name: "Close" })).toBeNull();
+    expect(within(dock).getByTestId("browser-overflow-trigger")).toBeEnabled();
+    expect(within(dock).getByTestId("browser-fullscreen-toggle")).toBeEnabled();
+    // Inline Chat card collapses cleanly to a single-line live chip while Split Pane is open.
+    expect(screen.getByTestId("browser-inline-active-chip")).toBeVisible();
+
+    // True Fullscreen toggle expands edge-to-edge and Esc returns cleanly to Split Pane.
+    fireEvent.click(within(dock).getByTestId("browser-fullscreen-toggle"));
+    expect(await screen.findByTestId("workspace-fullscreen-overlay")).toBeVisible();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("workspace-fullscreen-overlay")).toBeNull());
+    expect(screen.getByTestId("workspace-split-pane-dock")).toBeVisible();
+    view.unmount();
+  } finally {
+    tasksSpy.mockRestore();
+    transportSpy.mockRestore();
+  }
+});
+
+it("shows honest session-ended copy when capability is ready and phase is unavailable", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "unavailable",
+      capability: "ready",
+      controlOwner: "stopped",
+      code: "BROWSER_TASK_UNAVAILABLE",
+    }),
+  );
+  const view = render(
+    <ComputerUseTaskCard binding={binding} transport={wire} onLaunchBrowser={vi.fn()} />,
+  );
+  expect(
+    await screen.findByText("This browser session stopped unexpectedly. Launch browser to start a fresh one."),
+  ).toBeVisible();
+  expect(screen.queryByText("Browser unavailable on Agent One.")).toBeNull();
+  view.unmount();
+});
+
+it("resolves Close cleanly when SSE confirms cancelled and unmounts the controller before the HTTP reply", async () => {
+  const wire = transport();
+  const controller = new ComputerUseTaskController(binding, wire);
+  vi.mocked(wire.read).mockResolvedValueOnce(
+    snapshot({ phase: "needs_owner", controlOwner: "owner", controlEpoch: 2, revision: 2 }),
+  );
+  await controller.refresh();
+
+  vi.mocked(wire.control).mockImplementationOnce(
+    (_binding, _op, _epoch, signal) =>
+      new Promise<ComputerUseSnapshot>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+          once: true,
+        });
+      }),
+  );
+
+  const closing = controller.control("cancel");
+  controller.applyEvent(
+    snapshot({ phase: "cancelled", controlOwner: "stopped", controlEpoch: 3, revision: 3 }),
+  );
+  controller.dispose();
+  await expect(closing).resolves.toBeUndefined();
+});
+
+it("renders multi-tab browser strip and dispatches new_tab, switch_tab, and close_tab inputs", async () => {
+  const wire = transport();
+  const multiTabSnapshot = snapshot({
+    phase: "needs_owner",
+    controlOwner: "owner",
+    controlEpoch: 2,
+    revision: 2,
+    tabs: [
+      { tabId: "tab_1", url: "https://example.com", title: "Example", active: true },
+      { tabId: "tab_2", url: "https://news.ycombinator.com", title: "Hacker News", active: false },
+    ],
+  });
+  vi.mocked(wire.read).mockResolvedValue(multiTabSnapshot);
+  vi.mocked(wire.input).mockResolvedValue(multiTabSnapshot);
+  const view = render(
+    <WorkspaceSplitPaneProvider>
+      <ComputerUseTaskCard binding={binding} transport={wire} />
+      <WorkspaceSplitPaneDock />
+    </WorkspaceSplitPaneProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+  const dock = await screen.findByTestId("workspace-split-pane-dock");
+
+  expect(within(dock).getByTestId("browser-tab-active")).toHaveTextContent("Example");
+  expect(within(dock).getByTestId("browser-tab-tab_2")).toHaveTextContent("Hacker News");
+  expect(within(dock).getByTestId("browser-address-input")).toHaveAttribute(
+    "placeholder",
+    "https://example.com",
+  );
+
+  fireEvent.click(within(dock).getByTestId("browser-new-tab-button"));
+  await waitFor(() =>
+    expect(wire.input).toHaveBeenCalledWith(
+      binding,
+      expect.objectContaining({ operation: "new_tab", control_epoch: 2 }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  fireEvent.click(within(dock).getByTestId("browser-tab-tab_2"));
+  await waitFor(() =>
+    expect(wire.input).toHaveBeenCalledWith(
+      binding,
+      expect.objectContaining({ operation: "switch_tab", tab_id: "tab_2", control_epoch: 2 }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  fireEvent.click(within(dock).getByTestId("browser-tab-close-tab_2"));
+  await waitFor(() =>
+    expect(wire.input).toHaveBeenCalledWith(
+      binding,
+      expect.objectContaining({ operation: "close_tab", tab_id: "tab_2", control_epoch: 2 }),
+      expect.any(AbortSignal),
+    ),
+  );
+  view.unmount();
+});
+
+it("hands control directly to the owner when clicking the live canvas while One is browsing", async () => {
+  const wire = transport();
+  const runningSnap = snapshot({
+    phase: "running",
+    controlOwner: "agent",
+    controlEpoch: 1,
+    revision: 1,
+  });
+  const ownerSnap = snapshot({
+    phase: "needs_owner",
+    controlOwner: "owner",
+    controlEpoch: 2,
+    revision: 2,
+  });
+  vi.mocked(wire.read).mockResolvedValue(runningSnap);
+  vi.mocked(wire.control).mockResolvedValue(ownerSnap);
+  const view = render(
+    <WorkspaceSplitPaneProvider>
+      <ComputerUseTaskCard binding={binding} transport={wire} />
+      <WorkspaceSplitPaneDock />
+    </WorkspaceSplitPaneProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+  const dock = await screen.findByTestId("workspace-split-pane-dock");
+  const canvas = await within(dock).findByLabelText("Browser screen. Take control to interact.");
+  fireEvent.pointerDown(canvas, { button: 0, clientX: 40, clientY: 40 });
+  await waitFor(() =>
+    expect(wire.control).toHaveBeenCalledWith(
+      binding,
+      "takeover",
+      1,
+      expect.any(AbortSignal),
+    ),
+  );
+  view.unmount();
 });

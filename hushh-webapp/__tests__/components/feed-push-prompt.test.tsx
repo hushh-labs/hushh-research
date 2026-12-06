@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -6,12 +6,22 @@ const state = vi.hoisted(() => ({
   deliveryMode: "inbox_only",
   deliveryDetail: null as string | null,
   retry: vi.fn(),
+  isRetryingPushRegistration: false,
   openSettings: vi.fn(),
   requestAlarm: vi.fn(),
+  isAuthenticated: true,
+  authLoading: false,
+  sessionVerificationRequired: false,
+  userId: "user-1",
+  isVaultUnlocked: true,
 }));
 
-vi.mock("@capacitor/core", () => ({
-  Capacitor: { isNativePlatform: () => state.native },
+vi.mock("@capacitor/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@capacitor/core")>()),
+  Capacitor: {
+    isNativePlatform: () => state.native,
+    getPlatform: () => (state.native ? "ios" : "web"),
+  },
 }));
 
 vi.mock("@/components/consent/notification-provider", () => ({
@@ -19,7 +29,22 @@ vi.mock("@/components/consent/notification-provider", () => ({
     deliveryMode: state.deliveryMode,
     deliveryDetail: state.deliveryDetail,
     retryPushRegistration: state.retry,
-    isRetryingPushRegistration: false,
+    isRetryingPushRegistration: state.isRetryingPushRegistration,
+  }),
+}));
+
+vi.mock("@/hooks/use-auth", () => ({
+  useAuth: () => ({
+    isAuthenticated: state.isAuthenticated,
+    loading: state.authLoading,
+    sessionVerificationRequired: state.sessionVerificationRequired,
+    userId: state.userId,
+  }),
+}));
+
+vi.mock("@/lib/vault/vault-context", () => ({
+  useVault: () => ({
+    isVaultUnlocked: state.isVaultUnlocked,
   }),
 }));
 
@@ -29,10 +54,19 @@ vi.mock("@/lib/morphy-ux/button", () => ({
   ),
 }));
 
-vi.mock("@/lib/services/notification-settings-service", () => ({ NotificationSettingsService: { open: state.openSettings } }));
-vi.mock("@/lib/capacitor", () => ({ HushhNotifications: { requestEmergencySmsAlarmPermission: state.requestAlarm } }));
+vi.mock("@/lib/services/notification-settings-service", () => ({
+  NotificationSettingsService: { open: state.openSettings },
+}));
+vi.mock("@/lib/capacitor", () => ({
+  HushhNotifications: { requestEmergencySmsAlarmPermission: state.requestAlarm },
+}));
 
-import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
+import {
+  FeedPushPrompt,
+  isOneNotificationBannerSuppressedRoute,
+  OneAppNotificationBanner,
+  resetOneAppNotificationBannerDismissal,
+} from "@/components/feed/feed-push-prompt";
 
 function setPermission(permission: NotificationPermission) {
   const requestPermission = vi.fn(async () => "granted" as const);
@@ -48,17 +82,29 @@ describe("FeedPushPrompt", () => {
     state.native = false;
     state.deliveryMode = "inbox_only";
     state.deliveryDetail = null;
+    state.isRetryingPushRegistration = false;
+    state.isAuthenticated = true;
+    state.authLoading = false;
+    state.sessionVerificationRequired = false;
+    state.userId = "user-1";
+    state.isVaultUnlocked = true;
     state.retry.mockReset();
     state.openSettings.mockReset();
     state.requestAlarm.mockReset().mockResolvedValue({ supported: true, authorized: true });
+    resetOneAppNotificationBannerDismissal();
   });
   afterEach(() => {
+    cleanup();
     Reflect.deleteProperty(window, "Notification");
+    resetOneAppNotificationBannerDismissal();
   });
 
-  it("asks the browser inside the tap, then registers this device", async () => {
+  it("asks the browser inside the tap, then registers this device with simple generic copy", async () => {
     const requestPermission = setPermission("default");
     render(<FeedPushPrompt />);
+
+    expect(await screen.findByText("Notifications are off.")).toBeTruthy();
+    expect(screen.queryByText(/Save My Soul|location shares|even when the app is closed/i)).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
 
@@ -82,6 +128,15 @@ describe("FeedPushPrompt", () => {
     rerender(<FeedPushPrompt />);
     expect(container.innerHTML).toBe("");
   });
+
+  it("stays hidden when notifications are skipped in native test harness", () => {
+    state.native = true;
+    state.deliveryMode = "push_failed_fallback_active";
+    state.deliveryDetail = "native_test_notifications_skipped";
+    const { container } = render(<FeedPushPrompt />);
+    expect(container.innerHTML).toBe("");
+  });
+
   it("offers registration retry after permission is granted but delivery failed", async () => {
     const requestPermission = setPermission("granted");
     render(<FeedPushPrompt context="chat" />);
@@ -89,6 +144,7 @@ describe("FeedPushPrompt", () => {
     expect(state.retry).toHaveBeenCalledOnce();
     expect(requestPermission).not.toHaveBeenCalled();
   });
+
   it("provides native authorization and settings recovery", async () => {
     state.native = true;
     const { rerender } = render(<FeedPushPrompt />);
@@ -96,9 +152,11 @@ describe("FeedPushPrompt", () => {
     expect(state.retry).toHaveBeenCalledOnce();
     state.deliveryMode = "push_blocked";
     rerender(<FeedPushPrompt />);
+    expect(await screen.findByText("Notifications are off in device settings.")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Open settings" }));
     await waitFor(() => expect(state.openSettings).toHaveBeenCalledOnce());
   });
+
   it("does not hide quiet OS settings behind a successfully registered token", async () => {
     state.native = true;
     state.deliveryMode = "push_active";
@@ -110,7 +168,7 @@ describe("FeedPushPrompt", () => {
     expect(state.retry).not.toHaveBeenCalled();
   });
 
-  it("offers SMS alarm permission separately when ordinary push already works", async () => {
+  it("offers urgent alarm permission separately when ordinary push already works", async () => {
     state.native = true;
     state.deliveryMode = "push_active";
     state.deliveryDetail = "native_emergency_alarm_not_authorized";
@@ -138,4 +196,183 @@ describe("FeedPushPrompt", () => {
       expect(state.retry).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("OneAppNotificationBanner", () => {
+  beforeEach(() => {
+    state.native = false;
+    state.deliveryMode = "inbox_only";
+    state.deliveryDetail = null;
+    state.isRetryingPushRegistration = false;
+    state.isAuthenticated = true;
+    state.authLoading = false;
+    state.sessionVerificationRequired = false;
+    state.userId = "user-1";
+    state.isVaultUnlocked = true;
+    state.retry.mockReset();
+    state.openSettings.mockReset();
+    resetOneAppNotificationBannerDismissal();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    Reflect.deleteProperty(window, "Notification");
+    resetOneAppNotificationBannerDismissal();
+  });
+
+  it("renders compactly on eligible One routes, exposes Location voice recovery on /one/location, and syncs session dismissal", async () => {
+    setPermission("default");
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/feed" />);
+    expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
+    expect(screen.getByText("Notifications are off.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBeNull();
+
+    rerender(<OneAppNotificationBanner pathname="/one/location" />);
+    expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBe(
+      "one-location-notification-recovery",
+    );
+
+    const dismissButton = screen.getByRole("button", { name: "Dismiss notification prompt" });
+    fireEvent.click(dismissButton);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+
+    rerender(<OneAppNotificationBanner pathname="/one/messages" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+  });
+
+  it("stays hidden on Chat, /one home, and Connect routes", () => {
+    setPermission("default");
+    for (const suppressedPath of ["/", "/agent", "/one", "/one/connect", "/one/connect/settings", "/connect"]) {
+      expect(isOneNotificationBannerSuppressedRoute(suppressedPath)).toBe(true);
+      const { unmount } = render(<OneAppNotificationBanner pathname={suppressedPath} />);
+      expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+      unmount();
+    }
+
+    for (const allowedPath of ["/one/feed", "/one/location", "/one/messages", "/one/calendar"]) {
+      expect(isOneNotificationBannerSuppressedRoute(allowedPath)).toBe(false);
+    }
+  });
+
+  it("shows the one-time Apple-style permission dialog on confirmed undecided state, triggers OS prompt on Allow, and never reopens", async () => {
+    vi.useFakeTimers();
+    const requestPermission = setPermission("default");
+    state.deliveryDetail = "permission_default";
+
+    const { rerender } = render(
+      <OneAppNotificationBanner enabled={false} dialogEnabled pathname="/" />,
+    );
+
+    // Compact banner stays suppressed on Chat, and dialog waits for settle delay.
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+
+    expect(screen.getByTestId("one-notification-permission-dialog")).toBeTruthy();
+    expect(screen.getByText("Allow notifications?")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Notifications may include alerts, sounds, and badges. You can change this anytime in Settings.",
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(state.retry).toHaveBeenCalledTimes(1);
+
+    // Re-mounting after Allow does not re-open the one-time dialog.
+    rerender(<OneAppNotificationBanner enabled={false} dialogEnabled pathname="/one" />);
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+  });
+
+  it("persists Not now dismissal and keeps the compact recovery strip available on eligible pages without duplicating while open", async () => {
+    vi.useFakeTimers();
+    state.native = true;
+    state.deliveryMode = "inbox_only";
+    state.deliveryDetail = "native_permission_prompt";
+
+    const { unmount } = render(
+      <OneAppNotificationBanner enabled dialogEnabled pathname="/one/feed" />,
+    );
+
+    // Compact strip stays hidden while the one-time dialog is pending/open.
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+
+    expect(screen.getByTestId("one-notification-permission-dialog")).toBeTruthy();
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+    expect(state.retry).not.toHaveBeenCalled();
+    // On an eligible page like /one/feed, the quiet compact strip is available after Not now.
+    expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
+
+    // Even after remounting (e.g. next app launch), the dialog stays dismissed in localStorage.
+    unmount();
+    render(<OneAppNotificationBanner enabled={false} dialogEnabled pathname="/" />);
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+  });
+
+  it("does not flash the permission dialog before native OS permission status is confirmed", async () => {
+    vi.useFakeTimers();
+    state.native = true;
+    state.deliveryMode = "inbox_only";
+    state.deliveryDetail = null;
+
+    render(<OneAppNotificationBanner enabled={false} dialogEnabled pathname="/one" />);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+  });
+
+  it("stays hidden while the vault is locked or when explicitly disabled", () => {
+    setPermission("default");
+    state.isVaultUnlocked = false;
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/feed" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+
+    state.isVaultUnlocked = true;
+    rerender(<OneAppNotificationBanner enabled={false} pathname="/one/feed" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+  });
+
+  it("keeps the compact banner mounted in place during retries so layout never bounces", async () => {
+    setPermission("granted");
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/files" />);
+    expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+    state.isRetryingPushRegistration = true;
+    rerender(<OneAppNotificationBanner pathname="/one/files" />);
+    expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
+    expect(screen.getByText("Reconnecting notifications…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+
+    state.isRetryingPushRegistration = false;
+    rerender(<OneAppNotificationBanner pathname="/one/files" />);
+    expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
 });

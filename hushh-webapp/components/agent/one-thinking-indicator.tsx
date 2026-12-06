@@ -46,10 +46,7 @@ export function OneThinkingIndicator({
   const explicitLabel =
     typeof label === "string" && label.trim().length > 0 ? label.trim() : null;
   const fallbackLabel = ONE_TURN_PHASE_LABELS[phase];
-  const isGenericThinking =
-    phase === "thinking" &&
-    (!explicitLabel || /^thinking\.{0,3}$|^thinking…$/i.test(explicitLabel));
-  const showVisibleLabel = !hideLabel && !isGenericThinking;
+  const showVisibleLabel = !hideLabel;
   const accessibleLabel = explicitLabel ?? fallbackLabel;
 
   return (
@@ -57,20 +54,18 @@ export function OneThinkingIndicator({
       data-testid="one-thinking-indicator"
       data-turn-phase={phase}
       className={cn(
-        "inline-flex items-center gap-2.5 py-1 text-[13.5px] leading-6 text-muted-foreground",
+        "inline-flex items-center gap-2 py-0.5 text-[12.5px] font-medium leading-5 tracking-[-0.01em] text-muted-foreground",
         className,
       )}
     >
       <span
-        className="one-typing-rhythm inline-flex items-center gap-[5px] px-0.5 py-1"
         aria-hidden="true"
-      >
-        <span className="one-typing-rhythm-dot" />
-        <span className="one-typing-rhythm-dot" />
-        <span className="one-typing-rhythm-dot" />
-      </span>
+        className="size-1.5 shrink-0 rounded-full bg-foreground/45 motion-safe:animate-pulse"
+      />
       {showVisibleLabel ? (
-        <span>{accessibleLabel}</span>
+        <span className="one-thinking-shimmer-text">
+          {accessibleLabel}
+        </span>
       ) : (
         <span className="sr-only">{accessibleLabel}</span>
       )}

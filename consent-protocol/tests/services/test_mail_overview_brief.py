@@ -145,13 +145,20 @@ def _follow_up(**over):
         "due": {"date": "2026-11-21", "date_text": "21 Nov", "role": "promised"},
         "term": None,
         "draft": None,
+        "status": "open",
+        "resolution": None,
     }
     item.update(over)
     return item
 
 
-def _raw(attention=(), updates=()):
-    return {"attention": list(attention), "updates": list(updates), "none_reason": ""}
+def _raw(attention=(), updates=(), threads=()):
+    return {
+        "attention": list(attention),
+        "updates": list(updates),
+        "threads": list(threads),
+        "none_reason": "",
+    }
 
 
 # --- stated dates ------------------------------------------------------------------
@@ -235,8 +242,8 @@ def test_the_first_evidence_message_must_be_one_the_owner_received():
     assert result["rejected"] == {"primary_not_received": 1}
 
 
-def test_a_reply_the_owner_already_sent_is_not_still_needed():
-    rows = [
+def _ask_and_answer_rows():
+    return [
         _row(
             "g-ask",
             thread="th-a",
@@ -247,34 +254,90 @@ def test_a_reply_the_owner_already_sent_is_not_still_needed():
         ),
         _row("g-answer", thread="th-a", direction="sent", text="45 days works for us.", day=21),
     ]
+
+
+def _reply_item(packet, **over):
+    ref = next(m.ref for m in packet.messages if m.message_id == "g-ask")
     item = {
         "kind": "reply",
-        "thread": "t1",
+        "thread": next(m.thread for m in packet.messages if m.message_id == "g-ask"),
         "title": "Choose the payment term",
         "reason": "Morgan asked which term you prefer.",
         "context": None,
-        "evidence": [{"ref": "m2", "quote": "Should the payment term be 30 or 45 days?"}],
+        "evidence": [{"ref": ref, "quote": "Should the payment term be 30 or 45 days?"}],
         "due": None,
         "term": None,
         "draft": None,
+        "status": "open",
+        "resolution": None,
     }
-    packet = build_packet(rows, now=NOW)
-    ref = next(m.ref for m in packet.messages if m.message_id == "g-ask")
-    item["evidence"][0]["ref"] = ref
-    result = verify_brief(_raw([item]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    item.update(over)
+    return item
+
+
+def test_a_message_from_the_owner_does_not_by_itself_settle_a_request():
+    # Whether the owner's later message actually answers is the model's reading of the whole
+    # conversation. Code does not settle a request because someone wrote after it.
+    packet = build_packet(_ask_and_answer_rows(), now=NOW)
+    result = verify_brief(_raw([_reply_item(packet)]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    [card] = result["attention"]
+    assert card["title"] == "Choose the payment term"
+    assert [o["status"] for o in card["obligations"]] == ["open"]
+    assert result["rejected"] == {}
+
+
+def test_a_request_the_model_settles_leaves_only_when_the_settling_message_is_quoted():
+    packet = build_packet(_ask_and_answer_rows(), now=NOW)
+    answer = next(m.ref for m in packet.messages if m.message_id == "g-answer")
+    settled = _reply_item(
+        packet, status="resolved", resolution={"ref": answer, "quote": "45 days works for us"}
+    )
+    result = verify_brief(_raw([settled]), packet, owner_user_id=OWNER, account=ACCOUNT)
     assert result["attention"] == []
-    assert result["rejected"] == {"already_answered": 1}
+    assert result["rejected"] == {}
 
 
-def test_a_follow_up_is_dropped_once_the_counterpart_has_written_again():
-    rows = _promise_rows() + [
+def test_a_settled_claim_that_cannot_be_proved_leaves_the_request_open():
+    packet = build_packet(_ask_and_answer_rows(), now=NOW)
+    ask = next(m.ref for m in packet.messages if m.message_id == "g-ask")
+    answer = next(m.ref for m in packet.messages if m.message_id == "g-answer")
+    claims = {
+        "no quote at all": None,
+        "a quote the message does not contain": {"ref": answer, "quote": "We agreed to 60 days."},
+        "a message that is not in the conversation": {
+            "ref": "m99",
+            "quote": "45 days works for us",
+        },
+        "the request itself": {"ref": ask, "quote": "Should the payment term be 30 or 45 days?"},
+    }
+    for claim, resolution in claims.items():
+        item = _reply_item(packet, status="resolved", resolution=resolution)
+        result = verify_brief(_raw([item]), packet, owner_user_id=OWNER, account=ACCOUNT)
+        assert [c["title"] for c in result["attention"]] == ["Choose the payment term"], claim
+        assert result["attention"][0]["obligations"][0]["status"] == "open", claim
+
+
+def test_a_message_that_came_before_the_request_cannot_settle_it():
+    rows = [
         _row(
-            "g-later",
-            thread="th-a",
-            text="Here are the files, attached.",
-            day=22,
-            attachments=["assets.zip"],
-        )
+            "g-early", thread="th-a", direction="sent", text="Sending the draft terms soon.", day=19
+        ),
+        *_ask_and_answer_rows()[:1],
+    ]
+    packet = build_packet(rows, now=NOW)
+    early = next(m.ref for m in packet.messages if m.message_id == "g-early")
+    item = _reply_item(
+        packet,
+        status="resolved",
+        resolution={"ref": early, "quote": "Sending the draft terms soon"},
+    )
+    result = verify_brief(_raw([item]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert len(result["attention"]) == 1
+
+
+def test_a_follow_up_stays_open_after_the_same_person_writes_without_delivering():
+    rows = _promise_rows() + [
+        _row("g-later", thread="th-a", text="Sorry, a short delay: sending next week.", day=22)
     ]
     packet = build_packet(rows, now=NOW)
     ref = next(m.ref for m in packet.messages if m.message_id == "g-promise")
@@ -282,8 +345,268 @@ def test_a_follow_up_is_dropped_once_the_counterpart_has_written_again():
         evidence=[{"ref": ref, "quote": "I will send the final brand assets by 21 Nov"}]
     )
     result = verify_brief(_raw([item]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert [c["title"] for c in result["attention"]] == ["Get the final brand assets"]
+    assert result["rejected"] == {}
+
+
+def _several_requests_rows():
+    return [
+        _row(
+            "g-multi",
+            thread="th-m",
+            name="Maya Rao",
+            address="maya@example.com",
+            text=(
+                "Please send the signed NDA by 24 Nov. Also confirm the Birch workshop quote. "
+                "And share the site photos."
+            ),
+            day=19,
+        ),
+        _row("g-nda", thread="th-m", direction="sent", text="The signed NDA is attached.", day=22),
+    ]
+
+
+def _several_requests(packet, *, settled=("nda",)):
+    ref = {m.message_id: m.ref for m in packet.messages}
+    thread = next(m.thread for m in packet.messages if m.message_id == "g-multi")
+    base = {"kind": "reply", "thread": thread, "context": None, "term": None, "draft": None}
+    items = [
+        {
+            **base,
+            "title": "Send the signed NDA",
+            "reason": "Maya asked for the signed NDA.",
+            "evidence": [{"ref": ref["g-multi"], "quote": "Please send the signed NDA by 24 Nov"}],
+            "due": {"date": "2026-11-24", "date_text": "24 Nov", "role": "needed_by"},
+            "status": "open",
+            "resolution": None,
+        },
+        {
+            **base,
+            "title": "Confirm the Birch quote",
+            "reason": "Maya asked to confirm the quote.",
+            "evidence": [{"ref": ref["g-multi"], "quote": "Also confirm the Birch workshop quote"}],
+            "due": None,
+            "status": "open",
+            "resolution": None,
+        },
+        {
+            **base,
+            "title": "Share the site photos",
+            "reason": "Maya asked for the photos.",
+            "evidence": [{"ref": ref["g-multi"], "quote": "And share the site photos"}],
+            "due": None,
+            "status": "open",
+            "resolution": None,
+        },
+    ]
+    if "nda" in settled:
+        items[0]["status"] = "resolved"
+        items[0]["resolution"] = {"ref": ref["g-nda"], "quote": "The signed NDA is attached"}
+    return items
+
+
+def test_one_conversation_with_several_requests_is_one_card_that_keeps_every_obligation():
+    packet = build_packet(_several_requests_rows(), now=NOW)
+    result = verify_brief(
+        _raw(_several_requests(packet, settled=())), packet, owner_user_id=OWNER, account=ACCOUNT
+    )
+    [card] = result["attention"]
+    assert [o["title"] for o in card["obligations"]] == [
+        "Send the signed NDA",  # due first
+        "Confirm the Birch quote",
+        "Share the site photos",
+    ]
+    assert card["title"] == "Send the signed NDA"
+    assert card["due"]["label"] == "Needed by 24 November"
+    # Each obligation carries its own proof, and none shares another's.
+    assert [o["evidence"][0]["quote"] for o in card["obligations"]] == [
+        "Please send the signed NDA by 24 Nov",
+        "Also confirm the Birch workshop quote",
+        "And share the site photos",
+    ]
+    assert len({o["id"] for o in card["obligations"]}) == 3
+
+
+def test_settling_one_obligation_never_removes_the_others():
+    packet = build_packet(_several_requests_rows(), now=NOW)
+    result = verify_brief(
+        _raw(_several_requests(packet)), packet, owner_user_id=OWNER, account=ACCOUNT
+    )
+    [card] = result["attention"]
+    states = {o["title"]: o["status"] for o in card["obligations"]}
+    assert states == {
+        "Send the signed NDA": "resolved",
+        "Confirm the Birch quote": "open",
+        "Share the site photos": "open",
+    }
+    # The card leads with an open one, and the settled one keeps the message that settled it.
+    assert card["title"] in {"Confirm the Birch quote", "Share the site photos"}
+    nda = next(o for o in card["obligations"] if o["status"] == "resolved")
+    assert nda["resolution"]["quote"] == "The signed NDA is attached"
+    assert nda["resolution"]["direction"] == "sent"
+    # Once every obligation is settled the conversation no longer needs the owner.
+    everything = _several_requests(packet)
+    for item in everything:
+        item["status"], item["resolution"] = (
+            nda["status"],
+            {
+                "ref": next(m.ref for m in packet.messages if m.message_id == "g-nda"),
+                "quote": "The signed NDA is attached",
+            },
+        )
+    done = verify_brief(_raw(everything), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert done["attention"] == []
+
+
+def test_the_card_belongs_to_the_conversation_so_it_survives_a_changed_lead():
+    packet = build_packet(_several_requests_rows(), now=NOW)
+    before = verify_brief(
+        _raw(_several_requests(packet, settled=())), packet, owner_user_id=OWNER, account=ACCOUNT
+    )["attention"][0]
+    after = verify_brief(
+        _raw(_several_requests(packet)), packet, owner_user_id=OWNER, account=ACCOUNT
+    )["attention"][0]
+    assert before["title"] != after["title"]
+    assert before["id"] == after["id"]
+
+
+def test_the_nearest_due_date_comes_first_and_a_repeated_obligation_is_not_added_twice():
+    rows = _promise_rows() + [
+        _row(
+            "g-b",
+            thread="th-b",
+            name="Sam",
+            address="sam@example.com",
+            text="I will send the signed document by 24 Nov, promise.",
+            day=20,
+        )
+    ]
+    packet = build_packet(rows, now=NOW)
+    refs = {m.message_id: (m.ref, m.thread) for m in packet.messages}
+    later = _follow_up(
+        thread=refs["g-b"][1],
+        title="Get the signed document",
+        evidence=[{"ref": refs["g-b"][0], "quote": "I will send the signed document by 24 Nov"}],
+        due={"date": "2026-11-24", "date_text": "24 Nov", "role": "promised"},
+    )
+    earlier = _follow_up(
+        thread=refs["g-promise"][1],
+        evidence=[
+            {"ref": refs["g-promise"][0], "quote": "I will send the final brand assets by 21 Nov"}
+        ],
+    )
+    repeated = _follow_up(
+        thread=refs["g-promise"][1],
+        evidence=[
+            {"ref": refs["g-promise"][0], "quote": "I will send the final brand assets by 21 Nov"}
+        ],
+    )
+    result = verify_brief(
+        _raw([later, earlier, repeated]), packet, owner_user_id=OWNER, account=ACCOUNT
+    )
+    assert [item["title"] for item in result["attention"]] == [
+        "Get the final brand assets",
+        "Get the signed document",
+    ]
+    assert result["rejected"] == {"duplicate_obligation": 1}
+
+
+def test_no_count_cuts_what_the_owner_is_told():
+    rows = [
+        _row(f"g-{n}", thread=f"th-{n}", text=f"Please send report number {n}.", day=20)
+        for n in range(30)
+    ]
+    packet = build_packet(rows, now=NOW, limit=None)
+    items = [
+        {
+            **_follow_up(),
+            "kind": "reply",
+            "thread": m.thread,
+            "title": f"Send report {m.message_id}",
+            "evidence": [{"ref": m.ref, "quote": m.text.rstrip(".")}],
+            "due": None,
+        }
+        for m in packet.messages
+    ]
+    result = verify_brief(_raw(items), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert len(result["attention"]) == 30
+
+
+def test_a_conversation_the_model_did_not_decide_about_is_not_reported_as_reviewed():
+    rows = [
+        _row("g-one", thread="th-1", text="Nothing needed here, just saying hello.", day=20),
+        _row("g-two", thread="th-2", text="Also a plain hello.", day=20),
+        _row("g-three", thread="th-3", text="Could you say which colour you prefer?", day=20),
+        _row("g-four", thread="th-4", text="Another hello.", day=20),
+    ]
+    packet = build_packet(rows, now=NOW, limit=None)
+    alias = {m.message_id: m.thread for m in packet.messages}
+    answer = _raw(
+        threads=[
+            {"thread": alias["g-one"], "verdict": "nothing"},
+            {"thread": alias["g-four"], "verdict": "need_earlier_messages"},
+            {"thread": "t99", "verdict": "nothing"},  # not in the packet: ignored
+        ]
+    )
+    result = mail_overview_brief.verify_items(answer, packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert result["reviewed"] == {alias["g-one"]}
+    assert result["earlier"] == {alias["g-four"]}
+    # g-two and g-three were never decided about: in neither set, so a caller must not record them
+    # as having nothing for the owner.
+    assert {alias["g-two"], alias["g-three"]}.isdisjoint(result["reviewed"] | result["earlier"])
+
+
+def test_an_update_may_follow_a_conversation_whose_requests_are_all_settled():
+    rows = _ask_and_answer_rows() + [
+        _row(
+            "g-thanks",
+            thread="th-a",
+            name="Morgan Lee",
+            address="morgan@example.com",
+            text="Confirmed: 45 days it is.",
+            day=22,
+        )
+    ]
+    packet = build_packet(rows, now=NOW)
+    ref = {m.message_id: m.ref for m in packet.messages}
+    thread = next(m.thread for m in packet.messages if m.message_id == "g-ask")
+    settled = _reply_item(
+        packet,
+        status="resolved",
+        resolution={"ref": ref["g-answer"], "quote": "45 days works for us"},
+    )
+    update = {
+        "kind": "confirmation",
+        "thread": thread,
+        "title": "Payment term confirmed",
+        "line": "Morgan confirmed 45 days.",
+        "before": None,
+        "after": {"ref": ref["g-thanks"], "quote": "Confirmed: 45 days it is"},
+        "action": "none",
+        "draft": None,
+    }
+    result = verify_brief(_raw([settled], [update]), packet, owner_user_id=OWNER, account=ACCOUNT)
     assert result["attention"] == []
-    assert result["rejected"] == {"counterpart_has_written_since": 1}
+    assert [u["title"] for u in result["updates"]] == ["Payment term confirmed"]
+    # While a request is still open, the same update is held back.
+    still_open = verify_brief(
+        _raw([_reply_item(packet)], [update]), packet, owner_user_id=OWNER, account=ACCOUNT
+    )
+    assert still_open["updates"] == []
+    assert still_open["rejected"] == {"update_on_attention_thread": 1}
+
+
+def test_the_model_is_told_how_much_of_a_long_conversation_it_was_not_shown():
+    rows = [_row("g-long", thread="th-long", text="Please confirm.", day=20)]
+    packet = build_packet(rows, now=NOW, sizes={"th-long": 9})
+    prompt = json.loads(model_prompt(packet))
+    assert prompt["conversations_shown_in_part"] == [
+        {"thread": "t1", "earlier_messages_not_shown": 8}
+    ]
+    whole = json.loads(model_prompt(build_packet(rows, now=NOW, sizes={"th-long": 1})))
+    assert "conversations_shown_in_part" not in whole
+    cut = build_packet([{**rows[0], "text_cut": True}], now=NOW)
+    assert json.loads(model_prompt(cut))["messages"][0]["text_cut"] is True
 
 
 def test_a_date_the_mail_does_not_state_is_dropped_but_the_item_stays():
@@ -345,48 +668,6 @@ def test_copy_carrying_a_link_or_an_address_is_refused():
         ):
             _packet, result = _verify(_raw([_follow_up(**{field: bad})]), _promise_rows())
             assert result["attention"] == []
-
-
-def test_one_item_per_thread_and_the_nearest_due_date_comes_first():
-    rows = _promise_rows() + [
-        _row(
-            "g-b",
-            thread="th-b",
-            name="Sam",
-            address="sam@example.com",
-            text="I will send the signed document by 24 Nov, promise.",
-            day=20,
-        )
-    ]
-    packet = build_packet(rows, now=NOW)
-    refs = {m.message_id: (m.ref, m.thread) for m in packet.messages}
-    later = _follow_up(
-        thread=refs["g-b"][1],
-        title="Get the signed document",
-        evidence=[{"ref": refs["g-b"][0], "quote": "I will send the signed document by 24 Nov"}],
-        due={"date": "2026-11-24", "date_text": "24 Nov", "role": "promised"},
-    )
-    earlier = _follow_up(
-        thread=refs["g-promise"][1],
-        evidence=[
-            {"ref": refs["g-promise"][0], "quote": "I will send the final brand assets by 21 Nov"}
-        ],
-    )
-    duplicate = _follow_up(
-        thread=refs["g-promise"][1],
-        title="Get the assets again",
-        evidence=[
-            {"ref": refs["g-promise"][0], "quote": "I will send the final brand assets by 21 Nov"}
-        ],
-    )
-    result = verify_brief(
-        _raw([later, earlier, duplicate]), packet, owner_user_id=OWNER, account=ACCOUNT
-    )
-    assert [item["title"] for item in result["attention"]] == [
-        "Get the final brand assets",
-        "Get the signed document",
-    ]
-    assert result["rejected"] == {"duplicate_thread": 1}
 
 
 # --- updates -----------------------------------------------------------------------
@@ -471,6 +752,86 @@ def test_an_approval_without_evidence_of_approval_is_refused():
     for item in (paraphrased, no_owner_message, from_owner):
         result = verify_brief(_raw(updates=[item]), packet, owner_user_id=OWNER, account=ACCOUNT)
         assert result["updates"] == []
+
+
+def _pickup_rows():
+    return [
+        _row(
+            "g-moved",
+            thread="th-m",
+            name="Sharukhan",
+            address="sharukhan@example.com",
+            subject="Delivery schedule revised",
+            text=(
+                "The Birch sample pickup previously scheduled for December 1 at 09:00 IST "
+                "has moved to December 2 at 11:00 IST. The booking is already updated; "
+                "no confirmation is needed."
+            ),
+            day=22,
+        )
+    ]
+
+
+def _self_stated_change(packet, **over):
+    ref = next(m for m in packet.messages if m.message_id == "g-moved")
+    item = {
+        "kind": "change",
+        "thread": ref.thread,
+        "title": "Birch pickup moved",
+        "line": "Pickup moved from 1 Dec 09:00 to 2 Dec 11:00 IST.",
+        "before": None,
+        "after": {
+            "ref": ref.ref,
+            "quote": "previously scheduled for December 1 at 09:00 IST has moved to December 2 at 11:00 IST",
+        },
+        "action": "none",
+        "draft": None,
+    }
+    item.update(over)
+    return item
+
+
+def test_a_received_message_can_state_its_own_change():
+    packet = build_packet(_pickup_rows(), now=NOW)
+    result = verify_brief(
+        _raw(updates=[_self_stated_change(packet)]), packet, owner_user_id=OWNER, account=ACCOUNT
+    )
+
+    [update] = result["updates"]
+    assert (update["kind"], update["person"], update["on"]) == ("change", "Sharukhan", "2026-11-22")
+    # Only the one message is cited, and the card opens exactly that message.
+    [evidence] = update["evidence"]
+    assert evidence["direction"] == "received"
+    assert open_source_id(evidence["source_id"], owner_user_id=OWNER).message_id == "g-moved"
+    assert update["action"] == {"kind": "none", "source_id": None, "draft": None}
+
+
+def test_a_change_without_an_earlier_message_must_quote_what_changed():
+    packet = build_packet(_pickup_rows(), now=NOW)
+    # The quote states no date, time or amount, so there is nothing that changed to compare.
+    no_numbers = _self_stated_change(
+        packet,
+        line="The pickup was rescheduled.",
+        after={
+            "ref": next(m.ref for m in packet.messages),
+            "quote": "The booking is already updated; no confirmation is needed",
+        },
+    )
+    result = verify_brief(_raw(updates=[no_numbers]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert result["updates"] == []
+    assert result["rejected"] == {"change_without_before": 1}
+    # An update that is not a change still does not need an earlier message.
+    received = _self_stated_change(packet, kind="received")
+    result = verify_brief(_raw(updates=[received]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert [row["kind"] for row in result["updates"]] == ["received"]
+
+
+def test_a_self_stated_change_still_cannot_invent_a_number():
+    packet = build_packet(_pickup_rows(), now=NOW)
+    inflated = _self_stated_change(packet, line="Pickup moved from 1 Dec 09:00 to 3 Dec 11:00 IST.")
+    result = verify_brief(_raw(updates=[inflated]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert result["updates"] == []
+    assert result["rejected"] == {"number_not_in_quote": 1}
 
 
 def test_a_number_in_an_update_must_come_from_its_quotes():
@@ -930,7 +1291,11 @@ class _HonestListing(FakeGmail):
         if request.url.path.endswith("/messages"):
             self.requests.append(request)
             limit = int(request.url.params.get("maxResults", "100"))
-            return _response({"messages": self.listing["messages"][:limit]})
+            entries = self.listing["messages"]
+            page = {"messages": entries[:limit]}
+            if len(entries) > limit:
+                page["nextPageToken"] = "next"
+            return _response(page)
         return super().handler(request)
 
 

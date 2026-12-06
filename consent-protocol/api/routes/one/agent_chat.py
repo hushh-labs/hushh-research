@@ -59,6 +59,11 @@ from hushh_mcp.one_adk.consent_continuation import (
     ConsentContinuationError,
     continued_outcomes,
 )
+from hushh_mcp.one_adk.conversation_search import (
+    ConversationSearchRequest,
+    InvalidSearchCursor,
+    search_conversations,
+)
 from hushh_mcp.one_adk.conversation_titles import ensure_conversation_titles
 from hushh_mcp.one_adk.email_memory_turn import admit_email_memory
 from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
@@ -133,6 +138,7 @@ from hushh_mcp.one_adk.location_chat_proposal import (
     STATE_LOCATION_CHAT_CONTINUATION,
     STATE_LOCATION_CHAT_CONVERSATION,
     STATE_LOCATION_CHAT_REVIEW,
+    STATE_LOCATION_CHAT_TIMED_APPROVAL,
     admit_location_chat_continuation,
     admit_location_chat_review,
 )
@@ -156,9 +162,10 @@ from hushh_mcp.one_adk.plaid_turn_admission import (
 )
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_DESCRIPTION,
-    PORTFOLIO_CONTEXT_PARAMETERS,
     PORTFOLIO_CONTEXT_TOOL,
     STATE_PORTFOLIO_CONTEXT_ENABLED,
+    portfolio_context_parameters,
+    portfolio_context_version,
 )
 from hushh_mcp.one_adk.queued_input import QueuedInputError
 from hushh_mcp.one_adk.queued_input import registry as queued_input_registry
@@ -265,8 +272,23 @@ def admit_client_tools(tools: list[Any]) -> list[Any]:
 router = APIRouter(tags=["Agent One"])
 
 
+_pending_identity_refreshes: set[str] = set()
+
+
+async def _background_refresh_owner_identity(user_id: str) -> None:
+    try:
+        from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
+
+        await get_gmail_receipts_service().refresh_owner_identity_profile(user_id=user_id)
+    except Exception:  # noqa: BLE001 - best-effort background repair
+        return
+    finally:
+        _pending_identity_refreshes.discard(user_id)
+
+
 async def _owner_display_name_for_turn(user_id: str) -> str:
-    """Return bounded account metadata without making a chat turn depend on it."""
+    """Return bounded account metadata without blocking chat turn startup."""
+    import asyncio
 
     try:
         identity = (await ActorIdentityService().get_many([user_id])).get(user_id) or {}
@@ -275,16 +297,16 @@ async def _owner_display_name_for_turn(user_id: str) -> str:
                 ActorIdentityService.validate_display_name(str(identity.get("display_name") or ""))
             )
         except ValueError:
-            # A pre-enrichment Gmail connection can be repaired from its
-            # owner-bound provider grant. This is still account metadata, not
-            # an implicit PKM write.
-            from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
-
-            await get_gmail_receipts_service().refresh_owner_identity_profile(user_id=user_id)
-            refreshed = (await ActorIdentityService().get_many([user_id])).get(user_id) or {}
-            return str(
-                ActorIdentityService.validate_display_name(str(refreshed.get("display_name") or ""))
-            )
+            # Schedule profile enrichment off the critical path so a chat turn
+            # never blocks synchronously on an external Google Gmail API call.
+            if (
+                user_id
+                and len(_pending_identity_refreshes) < 64
+                and user_id not in _pending_identity_refreshes
+            ):
+                _pending_identity_refreshes.add(user_id)
+                asyncio.create_task(_background_refresh_owner_identity(user_id))
+            return ""
     except Exception:  # noqa: BLE001 - identity metadata is a best-effort nicety
         return ""
 
@@ -378,29 +400,13 @@ def _current_user_text(input_data: RunAgentInput) -> str:
 
 
 def _selected_content_authorized(input_data: RunAgentInput) -> bool:
-    """Only an explicit current owner request can authorize a selected-file export."""
-    text = _current_user_text(input_data)
-    return bool(
-        re.match(
-            r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
-            r"(?:read\b|summari[sz]e\b|show\s+(?:me\s+)?(?:the\s+)?(?:contents?|text)\b|"
-            r"what\s+(?:does\s+(?:this|the)\s+(?:file|document)\s+say|is\s+in\s+(?:this|the)\s+(?:file|document)))",
-            text,
-            re.IGNORECASE,
-        )
-    )
+    """Admit selected-file reading when the authenticated owner sent a message with the chip."""
+    return bool(_current_user_text(input_data).strip())
 
 
 def _selected_share_authorized(input_data: RunAgentInput) -> bool:
-    """Untrusted file metadata cannot induce an unasked-for share draft."""
-    return bool(
-        re.match(
-            r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
-            r"(?:share\b|send\s+(?:this|the)\s+(?:file|document)\b)",
-            _current_user_text(input_data),
-            re.IGNORECASE,
-        )
-    )
+    """Admit staging a reviewable share card when the authenticated owner sent a message with the chip."""
+    return bool(_current_user_text(input_data).strip())
 
 
 async def _resolve_turn_credentials(
@@ -498,17 +504,15 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
                 parameters=ACCOUNT_CONTEXT_PARAMETERS,
             )
         )
-    portfolio_contract = forwarded.pop("portfolioContextContract", None)
+    requested_portfolio_version = portfolio_context_version(forwarded)
     portfolio_switch_contract = forwarded.pop("portfolioSwitchContract", None)
-    portfolio_enabled = bool(
-        token and user_id and type(portfolio_contract) is int and portfolio_contract == 1
-    )
-    if portfolio_enabled:
+    portfolio_version = requested_portfolio_version if token and user_id else 0
+    if portfolio_version:
         input_data.tools.append(
             Tool(
                 name=PORTFOLIO_CONTEXT_TOOL,
                 description=PORTFOLIO_CONTEXT_DESCRIPTION,
-                parameters=PORTFOLIO_CONTEXT_PARAMETERS,
+                parameters=portfolio_context_parameters(portfolio_version),
             )
         )
     drive_search_selection = await _admit_drive_search_selection(
@@ -686,6 +690,9 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         STATE_LOCATION_CHAT_REVIEW: location_review,
         STATE_LOCATION_CHAT_CONVERSATION: location_review
         and forwarded.get("locationChatConversation") is True,
+        STATE_LOCATION_CHAT_TIMED_APPROVAL: location_review
+        and forwarded.get("locationChatConversation") is True
+        and forwarded.get("locationChatTimedApproval") is True,
         STATE_LOCATION_CHAT_CONTINUATION: admit_location_chat_continuation(
             forwarded, owner_admitted=bool(token and user_id)
         ),
@@ -728,7 +735,7 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         **email_memory,
         STATE_NWS_REPORT: admit_nws_report(forwarded, owner_admitted=bool(token and user_id)),
         STATE_ACCOUNT_CONTEXT_ENABLED: account_enabled,
-        STATE_PORTFOLIO_CONTEXT_ENABLED: portfolio_enabled,
+        STATE_PORTFOLIO_CONTEXT_ENABLED: portfolio_version,
         STATE_PORTFOLIO_SWITCH_ENABLED: bool(
             token
             and user_id
@@ -1052,6 +1059,31 @@ async def export_migration_sessions(
         },
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.post("/api/one/agent-chat/search", dependencies=HUB_CHAT_GUARD)
+async def search_chat_history(
+    input: ConversationSearchRequest,
+    request: Request,
+    token: dict = Depends(require_vault_owner_chat_key),
+):
+    owner = str(token["user_id"])
+
+    async def admitted():
+        return None  # Existing dependency binds this request to its owner's chat key.
+
+    try:
+        result = await search_conversations(
+            input,
+            owner=owner,
+            sessions=_shared_sessions(),
+            consent=lambda session: _consent_access_for_history(owner, session.state),
+            check_access=admitted,
+            disconnected=request.is_disconnected,
+        )
+    except InvalidSearchCursor:
+        raise HTTPException(400, detail="Invalid search continuation") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/one/agent-chat/conversations/{user_id}", dependencies=HUB_CHAT_GUARD)

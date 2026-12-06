@@ -56,6 +56,7 @@ import { SettingsDetailPanel } from "@/components/profile/settings-ui";
 import { WalletSharingHistory, type WalletNativeHistoryProjection } from "./wallet-sharing-history";
 import { WalletCollectionSkeleton } from "./wallet-collection-skeleton";
 import workspaceStyles from "./wallet-workspace.module.css";
+import { useWalletCardNumber } from "./use-wallet-card-number";
 import { presentationState, mergeSavedCard, removeCardPresentation, rejectPresentationArtwork } from "@/lib/wallet/wallet-presentation-state";
 import { ProfilePaneSearchIcon } from "@/components/profile/profile-pane-icons";
 import {
@@ -88,6 +89,7 @@ import presentationStyles from "@/components/wallet/wallet-connect-presentation.
 import { WalletSharing } from "@/components/wallet/wallet-sharing";
 import { useAuth } from "@/hooks/use-auth";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import { trackEvent } from "@/lib/observability/client";
@@ -342,7 +344,7 @@ export function WalletWorkspace() {
       }
     }
   };
-  const [nativeWallet] = useState(() => nativeWalletCardFormsEnabled());
+  const nativeWallet = nativeWalletCardFormsEnabled();
   const walletTabs = nativeWallet ? NATIVE_WALLET_TABS : WALLET_TABS;
   const [walletAccessOpen, setWalletAccessOpen] = useState(false);
   const walletAccessTrigger = useRef<HTMLButtonElement>(null);
@@ -859,6 +861,11 @@ export function WalletWorkspace() {
     };
   }, []);
 
+  const numberScope = useMemo(() => ({ visit: profileVisit, revision: numberScopeRevision }), [profileVisit, numberScopeRevision]);
+  const ownerNumber = useWalletCardNumber({ card: focusedCard,
+    active: ready && activeTab === "cards" && focusedCardId === focusedCard?.cardId && selectedDeckCardId === focusedCardId,
+    scope: numberScope, getContext: getCardShareContext });
+
   const readSecurityCode = async (cardId: string): Promise<string | undefined> => {
     const context = getCardShareContext(cardId);
     const epoch = snapshotVaultSessionEpoch();
@@ -1063,7 +1070,6 @@ export function WalletWorkspace() {
     <>
   {view.kind === "list" && focusedCard ? (
     <div
-      className="motion-step-enter [animation-delay:var(--motion-duration-sm)]"
       data-testid="one-wallet-card-actions"
     >
       <WalletSavedCardSharing compact key={`${renderedOwnerId}:${numberScopeRevision}:${focusedCard.cardId}`} card={focusedCard} getContext={getCardShareContext} disabled={Boolean(busyCardId)} />
@@ -1071,6 +1077,7 @@ export function WalletWorkspace() {
         key={focusedCard.cardId}
         card={focusedCard}
         name={cardholderNames[focusedCard.cardId]}
+        pan={ownerNumber.pan} numberFailed={ownerNumber.failed} onRetryNumber={ownerNumber.retry}
         onCopyCardNumber={() => copyCardNumber(focusedCard.cardId)}
         onReadSecurityCode={() => readSecurityCode(focusedCard.cardId)}
         securityCodeScope={`${renderedOwnerId}:${numberScopeRevision}`}
@@ -1152,17 +1159,23 @@ export function WalletWorkspace() {
                 <Button ref={addTrigger} size="compact" disabled={!ready || Boolean(currentSave)} onClick={() => selectTab("add")} aria-label="Add a card" data-testid="one-wallet-add"><Plus aria-hidden="true" className="size-4" />Add card</Button>
               </div>
             </div> : null}
-            <TopShellTabs
-              tabSet={{
-                id: "wallet",
-                label: "Wallet",
-                queryParam: "view",
-                activeValue: collectionTab,
-                tabs: walletTabs.map((option) => ({ ...option, href: pathname })),
-              }}
-              onValueChange={selectTab}
-              disabled={!ready}
-            />
+            {!nativeWorkspaceOwnsWalletSurface ? (
+              <TopBarRouteExtension width="wallet">
+                <div data-top-chrome-collapse-consumer="">
+                  <TopShellTabs
+                    tabSet={{
+                      id: "wallet",
+                      label: "Wallet",
+                      queryParam: "view",
+                      activeValue: collectionTab,
+                      tabs: walletTabs.map((option) => ({ ...option, href: pathname })),
+                    }}
+                    onValueChange={selectTab}
+                    disabled={!ready}
+                  />
+                </div>
+              </TopBarRouteExtension>
+            ) : null}
           </div>
           <div className="-mx-[var(--page-inline-gutter-standard)]"
             aria-hidden={nativeWorkspaceOwnsWalletSurface}
@@ -1217,7 +1230,7 @@ export function WalletWorkspace() {
           ) : null}
 
           {showSearch ? (
-            <div className="relative w-full max-w-[360px]">
+            <div className="relative mx-auto w-full max-w-[820px]">
               <ProfilePaneSearchIcon
                 aria-hidden="true"
                 className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2"
@@ -1250,6 +1263,7 @@ export function WalletWorkspace() {
               nativeHistoryContext={getHistoryContext}
               addDisabled={Boolean(currentSave)}
               cardholderNames={cardholderNames}
+              selectedNumber={ownerNumber.pan} numberFailed={ownerNumber.failed} onRetryNumber={ownerNumber.retry}
               artworks={artworks}
               pendingArtworkIds={ownedSnapshot?.pendingArtworkIds}
               selectedCardId={selectedDeckCardId}

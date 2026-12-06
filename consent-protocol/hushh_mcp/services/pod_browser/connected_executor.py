@@ -23,6 +23,7 @@ from .contracts import (
     BrowserRequest,
     BrowserResponse,
     BrowserSessionExecutionPort,
+    BrowserTabInfo,
 )
 from .origin import public_origin
 from .session_state import RememberedState
@@ -36,6 +37,20 @@ def _bound(payload: dict, binding: BrowserBinding, fields: set[str]) -> None:
         raise BrowserRefused("BROWSER_BRIDGE_INVALID")
     if payload["binding"] != binding.model_dump(mode="json"):
         raise BrowserRefused("BROWSER_BINDING_REFUSED")
+
+
+_RECOVERABLE_CREDENTIAL_CHECK_ERRORS = frozenset(
+    {
+        "BROWSER_CREDENTIAL_TARGET_REFUSED",
+        "BROWSER_CREDENTIAL_FORM_REFUSED",
+        "BROWSER_CREDENTIAL_ORIGIN_CHANGED",
+        "BROWSER_CREDENTIAL_TARGET_CHANGED",
+    }
+)
+_RECOVERABLE_NON_FATAL_OPERATIONS = frozenset({"list_tabs", "session_export"})
+_RECOVERABLE_TAB_ERRORS = frozenset(
+    {"BROWSER_TAB_NOT_FOUND", "BROWSER_NAVIGATION_TIMEOUT", "BROWSER_NO_HISTORY"}
+)
 
 
 def _error(exc: Exception, fallback: str) -> dict:
@@ -75,6 +90,21 @@ class ConnectedBrowserExecutor:
         self._shutdown: asyncio.Task | None = None
         self._requests = 0
         self._scope: BrowserExecutionScope | None = None
+        self._cached_tabs: tuple[BrowserTabInfo, ...] = ()
+
+    def list_tabs(self) -> tuple[BrowserTabInfo, ...]:
+        return self._cached_tabs
+
+    async def refresh_tabs(self) -> tuple[BrowserTabInfo, ...]:
+        result = await self._call("list_tabs", action=None, timeout=5)
+        raw_tabs = result.get("tabs")
+        if not isinstance(raw_tabs, list):
+            raise BrowserRefused("BROWSER_BRIDGE_INVALID")
+        parsed = tuple(
+            BrowserTabInfo.model_validate(item) for item in raw_tabs[:6] if isinstance(item, dict)
+        )
+        self._cached_tabs = parsed
+        return parsed
 
     def bind_scope_validator(self, check: Callable[[BrowserExecutionScope], None]) -> None:
         self._broker.bind_scope_validator(check)
@@ -106,16 +136,24 @@ class ConnectedBrowserExecutor:
 
     async def _fetch(self, payload: dict) -> dict:
         try:
-            _bound(payload, self._binding, {"request"})
+            _bound(
+                payload,
+                self._binding,
+                {"request", "credential_proof"} if "credential_proof" in payload else {"request"},
+            )
             self._requests += 1
-            if self._shutdown is not None or self._requests > 512:
+            # Modern e-commerce / SPA workflows routinely issue 200-400 fetches per
+            # page load; keep a bounded ceiling without breaking multi-step chains.
+            if self._shutdown is not None or self._requests > 2048:
                 raise BrowserRefused("BROWSER_STOPPED")
             request = BrowserRequest.model_validate_json(json.dumps(payload["request"]))
             if request.scope != self._scope:
                 raise BrowserRefused("BROWSER_ACTION_SCOPE_REFUSED")
             if request.scope is not None:
                 request.scope.remaining()
-            response = await self._broker.fetch(request)
+            response = await self._broker.fetch(
+                request, credential_proof=payload.get("credential_proof")
+            )
             return dict(response.model_dump(mode="json"))
         except Exception as exc:
             return _error(exc, "BROWSER_NETWORK_REFUSED")
@@ -138,6 +176,14 @@ class ConnectedBrowserExecutor:
                 # Even observation can overlap an autosave network request.
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN") from None
             await self._broker.check_observation()
+            if isinstance(result.get("error"), str) and (
+                (
+                    operation in {"credential_verify", "credential_prepare"}
+                    and result["error"] in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
+                )
+                or result["error"] in _RECOVERABLE_TAB_ERRORS
+            ):
+                raise BrowserRefused(result["error"])
             if "error" in result:
                 raise BrowserRefused(
                     "BROWSER_OUTCOME_UNCERTAIN"
@@ -145,8 +191,20 @@ class ConnectedBrowserExecutor:
                     else "BROWSER_EXECUTOR_REFUSED"
                 )
             return dict(result)
-        except BaseException:
-            await self.close()
+        except BaseException as exc:
+            is_recoverable = isinstance(exc, BrowserRefused) and (
+                (
+                    operation in {"credential_verify", "credential_prepare"}
+                    and exc.code in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
+                )
+                or exc.code in _RECOVERABLE_TAB_ERRORS
+                or (
+                    operation in _RECOVERABLE_NON_FATAL_OPERATIONS
+                    and exc.code not in {"BROWSER_OUTCOME_UNCERTAIN", "BROWSER_BRIDGE_INVALID"}
+                )
+            )
+            if not is_recoverable:
+                await self.close()
             raise
 
     async def initialize(self) -> None:
@@ -186,6 +244,73 @@ class ConnectedBrowserExecutor:
         except (ValueError, BrowserRefused):
             await self.close()
             raise BrowserRefused("BROWSER_SESSION_STATE_REFUSED") from None
+
+    async def require_clear_secret_inputs(self) -> None:
+        if await self._call("credential_clear", action=None) != {"cleared": True}:
+            raise BrowserRefused("BROWSER_SECRET_CLEANUP_UNCONFIRMED")
+
+    async def harvest_owner_login(self, *, promote_pending: bool = False):
+        from .login_capture import TransientCapturedLogin
+
+        result = await self._call(
+            "login_harvest", action=None, promote_pending=bool(promote_pending)
+        )
+        if set(result) != {"captured"}:
+            await self.close()
+            raise BrowserRefused("BROWSER_BRIDGE_INVALID")
+        captured = result["captured"]
+        if captured is None:
+            return None
+        if (
+            not isinstance(captured, dict)
+            or set(captured) != {"origin", "username", "password"}
+            or not all(isinstance(captured[key], str) for key in ("origin", "username", "password"))
+        ):
+            await self.close()
+            raise BrowserRefused("BROWSER_BRIDGE_INVALID")
+        try:
+            return TransientCapturedLogin.create(
+                origin=captured["origin"],
+                username=captured["username"],
+                password=captured["password"],
+            )
+        except BrowserRefused:
+            return None
+        finally:
+            captured.clear()
+
+    async def verify_credential_targets(self, request) -> dict:
+        result = await self._call("credential_verify", request=request.model_dump(mode="json"))
+        if result.get("verified") is not True or set(result) != {"verified", "target"}:
+            raise BrowserRefused("BROWSER_CREDENTIAL_TARGET_REFUSED")
+        return result["target"]
+
+    async def prepare_credential_lease(self, request, *, binding=None) -> dict:
+        result = await self._call("credential_prepare", request=request.model_dump(mode="json"))
+        if set(result) != {"id", "public_key", "expires_at"}:
+            raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTOR_UNAVAILABLE")
+        return result
+
+    async def fill_credentials(self, request, lease, *, scope, check) -> dict:
+        if not isinstance(lease.envelope, dict):
+            raise BrowserRefused("BROWSER_CREDENTIAL_TRANSIENT_REQUIRED")
+        await check()
+        self._scope = scope
+        self._broker.bind_credential_check(check)
+        self._broker.bind_credential_authority(lease.submission)
+        try:
+            return await self._call(
+                "credential_fill",
+                request=request.model_dump(mode="json"),
+                envelope=lease.envelope,
+                target=lease.expected_target,
+                scope=scope.model_dump(mode="json"),
+                timeout=scope.remaining(),
+            )
+        finally:
+            self._scope = None
+            self._broker.bind_credential_check(None)
+            self._broker.bind_credential_authority(None)
 
     async def import_session(
         self, state: RememberedState, approved_origins: frozenset[str]
@@ -237,10 +362,15 @@ class ConnectedBrowserWorker:
     def __init__(self, binding: BrowserBinding) -> None:
         self._binding = binding
         self._channel: ConnectedBrowserTransport | None = None
-        self._network_gate = asyncio.Lock()
+        from .credential_transient import CredentialLeaseKeys
+
+        self._lease_keys = CredentialLeaseKeys(binding)
+        # Allow bounded concurrent subresource fetches (4 in-flight) instead of
+        # serializing modern SPA asset waterfalls behind a single lock.
+        self._network_gate = asyncio.Semaphore(4)
         self._network_requests = 0
 
-    async def fetch(self, request: BrowserRequest) -> BrowserResponse:
+    async def fetch(self, request: BrowserRequest, *, credential_proof=None) -> BrowserResponse:
         if self._channel is None:
             raise BrowserRefused("BROWSER_BINDING_REFUSED")
         # Pages load many assets together. Backpressure belongs before the
@@ -255,11 +385,11 @@ class ConnectedBrowserWorker:
             # This request was never sent; unlike reply loss, it is not uncertain.
             raise BrowserRefused("BROWSER_NETWORK_REFUSED") from None
         try:
-            return await self._fetch(request)
+            return await self._fetch(request, credential_proof=credential_proof)
         finally:
             self._network_gate.release()
 
-    async def _fetch(self, request: BrowserRequest) -> BrowserResponse:
+    async def _fetch(self, request: BrowserRequest, *, credential_proof=None) -> BrowserResponse:
         if self._channel is None:
             raise BrowserRefused("BROWSER_BINDING_REFUSED")
         try:
@@ -267,6 +397,11 @@ class ConnectedBrowserWorker:
                 {
                     "binding": self._binding.model_dump(mode="json"),
                     "request": request.model_dump(mode="json"),
+                    **(
+                        {"credential_proof": credential_proof}
+                        if credential_proof is not None
+                        else {}
+                    ),
                 },
                 timeout=request.scope.remaining() if request.scope else 20,
             )
@@ -286,10 +421,25 @@ class ConnectedBrowserWorker:
                 fields = {"operation", "origins", "state"} if session else {"operation", "action"}
                 if payload.get("operation") == "execute":
                     fields.add("scope")
+                elif payload.get("operation") == "login_harvest":
+                    fields = {"operation", "action", "promote_pending"}
+                elif payload.get("operation") == "credential_fill":
+                    fields = {"operation", "request", "envelope", "scope", "target"}
+                elif payload.get("operation") in {"credential_verify", "credential_prepare"}:
+                    fields = {"operation", "request"}
                 _bound(payload, self._binding, fields)
                 return await self._dispatch(executor, payload)
             except Exception as exc:
-                return _error(exc, "BROWSER_EXECUTOR_REFUSED")
+                fallback = (
+                    exc.code
+                    if payload.get("operation") in {"credential_verify", "credential_prepare"}
+                    and isinstance(exc, BrowserRefused)
+                    and exc.code in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
+                    else "BROWSER_CREDENTIAL_TARGET_REFUSED"
+                    if payload.get("operation") == "credential_verify"
+                    else "BROWSER_EXECUTOR_REFUSED"
+                )
+                return _error(exc, fallback)
 
         try:
             self._channel = await ConnectedBrowserTransport.connect(connection, command)
@@ -302,14 +452,18 @@ class ConnectedBrowserWorker:
                 else:
                     connection.close()
             finally:
+                self._lease_keys.clear()
                 await executor.close()
 
-    @staticmethod
-    async def _dispatch(executor: BrowserSessionExecutionPort, payload: dict) -> dict:
+    async def _dispatch(self, executor: BrowserSessionExecutionPort, payload: dict) -> dict:
         match payload["operation"]:
             case "initialize" if payload["action"] is None:
                 await executor.initialize()
                 return {"initialized": True}
+            case "list_tabs" if payload["action"] is None:
+                fn = getattr(executor, "list_tabs", None)
+                tabs = tuple(fn()) if callable(fn) else ()
+                return {"tabs": [tab.model_dump(mode="json") for tab in tabs[:6]]}
             case "execute":
                 action = BrowserAction.model_validate_json(json.dumps(payload["action"]))
                 scope = (
@@ -319,11 +473,37 @@ class ConnectedBrowserWorker:
                 )
                 if scope is not None:
                     scope.require_action(action, BrowserBinding.model_validate(payload["binding"]))
+                    self._lease_keys.retire_epoch(scope.control_epoch)
                 return dict((await executor.execute(action, scope=scope)).model_dump(mode="json"))
             case "session_export" if payload["state"] is None:
                 origins = _origins(payload["origins"])
                 state = (await executor.export_session(origins)).for_origins(origins)
                 return dict(state.model_dump(mode="json"))
+            case "credential_clear" if payload["action"] is None:
+                await executor.require_clear_secret_inputs()
+                return {"cleared": True}
+            case "login_harvest" if (
+                payload["action"] is None and type(payload["promote_pending"]) is bool
+            ):
+                take = getattr(executor, "take_ready_owner_login", None)
+                ready = take(promote_pending=payload["promote_pending"]) if callable(take) else None
+                return {"captured": None if ready is None else ready.claim_once()}
+            case "credential_fill":
+                from .credential_bridge import worker_fill
+
+                return await worker_fill(executor, payload, keys=self._lease_keys)
+            case "credential_prepare":
+                from .credential_contracts import CredentialUseRequest
+
+                request = CredentialUseRequest.model_validate(payload["request"])
+                await executor.verify_credential_targets(request)
+                return self._lease_keys.prepare(request)
+            case "credential_verify":
+                from .credential_contracts import CredentialUseRequest
+
+                request = CredentialUseRequest.model_validate_json(json.dumps(payload["request"]))
+                target = await executor.verify_credential_targets(request)
+                return {"verified": True, "target": target}
             case "session_import":
                 origins = _origins(payload["origins"])
                 state = RememberedState.model_validate_json(json.dumps(payload["state"]))

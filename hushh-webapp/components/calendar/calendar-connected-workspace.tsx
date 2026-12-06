@@ -7,16 +7,16 @@ import { CalendarAccountBoard } from "./calendar-account-board";
 import { CalendarDateNavigation } from "./calendar-date-navigation";
 import { CalendarInsights } from "./calendar-insights";
 import type { CalendarMeetingReturnContext } from "@/lib/calendar/calendar-oauth-journey";
-import { CalendarInvitations } from "./calendar-invitations";
+import { CalendarInvitationsBoard } from "./calendar-invitations-board";
 import type { CalendarInvitationHandoff, CalendarAttendanceHandoff } from "@/lib/calendar/calendar-invitation-handoff";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { useCalendarHusshPeople } from "@/lib/calendar/use-calendar-hussh-people";
-import type { CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckCircle, Lock, MoreHorizontal, Plus } from "@/components/icons";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { AskOneButton } from "@/components/agent/ask-one-button";
@@ -34,6 +34,8 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { useCalendarFollowupStartup } from "@/lib/calendar/use-calendar-followup-startup";
+import { useCalendarSyncFeed } from "@/lib/calendar/use-calendar-sync-feed";
+import { useScheduleTaskActions, useScheduleTasks } from "@/lib/calendar/use-schedule-tasks";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { calendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 import { CalendarJoinLink } from "./calendar-join-link";
@@ -41,6 +43,7 @@ import { isCalendarEventEnded, isFinalInvitationResponse } from "@/lib/calendar/
 export { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { GoogleCalendarService, GoogleCalendarError, calendarFailure, type CalendarEventSummary, type CalendarSource, type CalendarAvailability, type CalendarAttendanceResult, type GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { CalendarAvailabilityArt, CalendarHelperIcon, CalendarTimelineRow, calendarResponse, GoogleCalendarMark, calendarDate, availabilityTimeRangeLabel, calendarProviderDayUrl, MAIN_TABS, SCHEDULE_TABS, durationLabel, eventTime, timeRangeLabel } from "./calendar-schedule-presentation";
+import { NativeCalendarReactOnly } from "./native-calendar-workspace";
 export { calendarDate } from "./calendar-schedule-presentation";
 import { earliestCalendarSlot, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
@@ -96,17 +99,26 @@ export function CalendarConnectedWorkspace(props: Props) {
     connectionRevision: props.connectionRevision ?? 0,
     getIdToken: props.getIdToken,
   });
+  useCalendarSyncFeed({
+    userId: props.userId,
+    accountIds: props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
+      ?? (props.status.connected ? ["default"] : []),
+    connectionRevision: props.connectionRevision ?? 0,
+    getIdToken: props.getIdToken,
+  });
   const accountKey = (props.status.accounts || []).map(account => `${account.account_id}:${account.google_email}:${account.status}:${account.grant_generation || ""}`).join("|") || props.status.google_email || "";
   const calendarPeople = useCalendarHusshPeople({ userId: props.userId, accountKey, connectionRevision: props.connectionRevision, getIdToken: props.getIdToken, vaultOwnerToken });
+  const scheduleTasks = useScheduleTasks(props.userId, { getVaultKey, vaultOwnerToken });
+  const taskActions = useScheduleTaskActions(props.userId, { getVaultKey, vaultOwnerToken }, scheduleTasks.refresh);
   if (props.status.accounts?.length && props.onAddAccount && props.onDisconnectAccount && props.onReconnectAccount) {
     return <CalendarAccountBoard key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAddAccount={props.onAddAccount}
-      onReconnectAccount={props.onReconnectAccount} calendarPeople={calendarPeople}
+      onReconnectAccount={props.onReconnectAccount} calendarPeople={calendarPeople} scheduleTasks={scheduleTasks} taskActions={taskActions}
       onDisconnectAccount={props.onDisconnectAccount} token={vaultOwnerToken} />;
   }
-  return <ConnectedSchedule key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} calendarPeople={calendarPeople} />;
+  return <ConnectedSchedule key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} />;
 }
 
-function ConnectedSchedule({ userId, status, calendarPeople, busy, onConnect, onAllowMeetingFiles, onChat, onDisconnect, onMailConnect, connectionNotice, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, connectionRevision }: Props & { calendarPeople: CalendarHusshPeople }) {
+function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFiles, onChat, onDisconnect, onMailConnect, connectionNotice, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, connectionRevision }: Props) {
   const getIdTokenRef = useRef(getIdToken);
   getIdTokenRef.current = getIdToken;
   const [tab, setTab] = useState("schedule");
@@ -442,8 +454,14 @@ function ConnectedSchedule({ userId, status, calendarPeople, busy, onConnect, on
         </DropdownMenuContent></DropdownMenu>
       </>} />
       {connectionNotice}
-      <TopShellTabs disabled={submitting || busy} tabSet={{ id: "calendar", label: "Calendar", queryParam: null, activeValue: tab, tabs: MAIN_TABS }} onValueChange={setTab} />
-      {tab === "invitations" ? <div role="tabpanel" id="top-shell-calendar-panel-invitations" aria-labelledby="top-shell-calendar-tab-invitations"><CalendarInvitations workspaceLayout calendarPeople={calendarPeople} userId={userId} accountEmail={status.google_email} zone={zone} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onMailConnect={onMailConnect} onBusyChange={setSubmitting} /></div> : tab !== "schedule" ? <div role="tabpanel" id="top-shell-calendar-panel-insights" aria-labelledby="top-shell-calendar-tab-insights"><CalendarInsights key={`${userId}:${calendarAccountKey}:${epoch}:${today}:${zone}`} userId={userId} account={status.accounts?.find(account => account.account_id === "default") || { account_id: "default", google_email: status.google_email || null, connected: status.connected, status: status.status, access_level: status.access_level ?? null, calendar_list_access: status.calendar_list_access ?? false, scope_csv: status.scope_csv }} today={today} zone={zone} connectionRevision={connectionRevision} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} /></div> : <div role="tabpanel" id="top-shell-calendar-panel-schedule" className="space-y-3">
+      <NativeCalendarReactOnly>
+        <TopBarRouteExtension width="agent">
+          <div data-top-chrome-collapse-consumer="">
+            <TopShellTabs disabled={submitting || busy} tabSet={{ id: "calendar", label: "Calendar", queryParam: null, activeValue: tab, tabs: MAIN_TABS }} onValueChange={setTab} />
+          </div>
+        </TopBarRouteExtension>
+      </NativeCalendarReactOnly>
+      {tab === "invitations" ? <div role="tabpanel" id="top-shell-calendar-panel-invitations" aria-labelledby="top-shell-calendar-tab-invitations"><CalendarInvitationsBoard userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} /></div> : tab !== "schedule" ? <div role="tabpanel" id="top-shell-calendar-panel-insights" aria-labelledby="top-shell-calendar-tab-insights"><CalendarInsights key={`${userId}:${calendarAccountKey}:${epoch}:${today}:${zone}`} userId={userId} account={status.accounts?.find(account => account.account_id === "default") || { account_id: "default", google_email: status.google_email || null, connected: status.connected, status: status.status, access_level: status.access_level ?? null, calendar_list_access: status.calendar_list_access ?? false, scope_csv: status.scope_csv }} today={today} zone={zone} connectionRevision={connectionRevision} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} /></div> : <div role="tabpanel" id="top-shell-calendar-panel-schedule" className="space-y-3">
         <div className="py-1"><SegmentedTabs disabled={submitting || busy} variant="filter" ariaLabel="Schedule views" options={SCHEDULE_TABS} value={view} onValueChange={setView} /></div>
         <CalendarDateNavigation date={date} today={today} disabled={submitting || busy} onChange={setDate} todayRef={refreshButton} />
         {view === "today" ? <section aria-label="Today's events" aria-busy={eventsLoading} className="space-y-3">

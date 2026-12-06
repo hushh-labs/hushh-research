@@ -1780,7 +1780,7 @@
     },
     "voicePlaybook": {
       "playbookId": "route.one.calendar",
-      "purpose": "Connect Google Calendar; use the account Board, Invitations and Insights tabs. Board Free time opens an account-bound booking form whose Schedule meeting action confirms the displayed details; the legacy single-account Schedule view keeps its chat handoff. Invitations lists real upcoming received invitations and supports reviewed RSVP and same-conversation alternate-time Mail. Insights shows live weekly totals and a permission-checked Recordings & Notes library. Meeting context continues the existing conversation without Memory capture.",
+      "purpose": "Connect Google Calendar; use the Schedule, Invitations and Insights tabs. Schedule shows the selected day, week, month or free time across every connected account, with From One suggestions for focus time, overlaps and meeting prep. A free-time opening or a focus suggestion opens an account-bound booking review whose Schedule meeting action confirms the displayed details after availability is rechecked; the single-account fallback keeps its chat handoff. Invitations lists real upcoming received invitations and supports reviewed RSVP and same-conversation alternate-time Mail. Insights shows live weekly totals and a permission-checked Recordings & Notes library. Meeting context continues the existing conversation without Memory capture.",
       "screen": "calendar",
       "entryCue": "Connect Calendar when you want schedule help from One.",
       "proactivity": "ambient",
@@ -1797,7 +1797,7 @@
         "callbackError": "Return to the verified callback recovery path without claiming success.",
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
-      "completionBoundary": "Board booking creates one event only after owner confirmation and rechecking the selected account, writable destination and every checked account's availability. A Google Meet Join reminder names the event account but cannot switch the external app's identity. RSVP changes only the connected attendee on the selected event occurrence after exact confirmation. Alternate-time proposals continue in the existing chat; Mail delivery has a separate outcome, and the organizer must update their meeting. Back closes the deepest Calendar dialog before leaving the route, and waits while a confirmed response settles. In Insights, Back unwinds meeting detail to the filtered library, then the overview, before the route parent. Recording and notes content requires independent live provider authorization.",
+      "completionBoundary": "A Schedule booking creates one event only after owner confirmation and rechecking the selected account, writable destination and every checked account's availability, for a shared owner and for a private agent alike. A Google Meet Join reminder names the event account but cannot switch the external app's identity. RSVP changes only the connected attendee on the selected event occurrence after exact confirmation. Alternate-time proposals continue in the existing chat; Mail delivery has a separate outcome, and the organizer must update their meeting. Back closes the deepest Calendar dialog before leaving the route, and waits while a confirmed response settles. In Insights, Back unwinds meeting detail to the filtered library, then the overview, before the route parent. Recording and notes content requires independent live provider authorization.",
       "nextRoute": null,
       "returnPolicy": "stay",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
@@ -1821,7 +1821,13 @@
     "mode": "standard",
     "shellVerification": {
       "file": "components/goals/goals-workspace.tsx",
-      "includes": ["AppPageShell", "AppPageHeaderRegion", "AppPageContentRegion", "PageHeader", "SurfaceCard"]
+      "includes": [
+        "AppPageShell",
+        "AppPageHeaderRegion",
+        "AppPageContentRegion",
+        "PageHeader",
+        "SurfaceCard"
+      ]
     },
     "voicePlaybook": {
       "playbookId": "route.one.goals",
@@ -1846,7 +1852,24 @@
       "outOfScopeBehavior": "Never invent a control or infer execution permission from a saved goal."
     },
     "backVerification": {
-      "cases": [{ "href": "/one/goals", "expected": { "href": "/one", "mode": "push", "transitionMode": "full" } }],
+      "cases": [
+        {
+          "href": "/one/goals",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/goals?goal=goal_example",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        }
+      ],
       "kind": "parent"
     }
   },
@@ -1880,7 +1903,7 @@
         "callbackError": "Return to the verified callback recovery path without claiming success.",
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
-      "completionBoundary": "Ordinary task saves require owner confirmation. Scheduled results reflect the current Pod's last-run receipt, including uncertain outcomes. Back closes the scheduled-runs view before leaving Tasks.",
+      "completionBoundary": "Ordinary task saves require owner confirmation. Scheduled runs appear on the Tasks page and results reflect the current Pod's last-run receipt, including uncertain outcomes. When a native workspace opens scheduled runs as a dialog, Back closes that dialog before leaving Tasks.",
       "nextRoute": null,
       "returnPolicy": "stay",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
@@ -1897,15 +1920,35 @@
         },
         {
           "href": "/one/tasks?scheduled=1",
-          "expected": { "href": "/one", "mode": "push", "transitionMode": "full" }
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
         },
         {
           "href": "/one/tasks?from=goals",
-          "expected": { "href": "/one/goals", "mode": "push", "transitionMode": "full" }
+          "expected": {
+            "href": "/one/goals",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/tasks?from=goals&goal=goal_example",
+          "expected": {
+            "href": "/one/goals?goal=goal_example",
+            "mode": "push",
+            "transitionMode": "full"
+          }
         },
         {
           "href": "/one/tasks?from=unknown",
-          "expected": { "href": "/one", "mode": "push", "transitionMode": "full" }
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
         }
       ],
       "kind": "parent"
@@ -1940,7 +1983,12 @@
     "backVerification": {
       "kind": "redirect",
       "reason": "The compatibility entry redirects to Tasks and has no standalone Back target.",
-      "cases": [{ "href": "/one/todos", "expected": null }]
+      "cases": [
+        {
+          "href": "/one/todos",
+          "expected": null
+        }
+      ]
     }
   },
   {
@@ -2087,6 +2135,47 @@
         }
       ],
       "kind": "parent"
+    }
+  },
+  {
+    "route": "/one/pkm/logins",
+    "mode": "redirect",
+    "exemptionReason": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+    "voicePlaybook": {
+      "playbookId": "route.one.pkm.logins.compatibility",
+      "purpose": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+      "screen": "pkm",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the redirect failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified root Chat route without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "The redirect completes after Memory opens; secret use still requires the unlocked owner and explicit Allow.",
+      "nextRoute": "/one/pkm",
+      "returnPolicy": "stay",
+      "outOfScopeBehavior": "Use the canonical Memory Secrets controls."
+    },
+    "backVerification": {
+      "kind": "redirect",
+      "reason": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+      "cases": [
+        {
+          "href": "/one/pkm/logins",
+          "expected": {
+            "href": "/one/pkm",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        }
+      ]
     }
   },
   {

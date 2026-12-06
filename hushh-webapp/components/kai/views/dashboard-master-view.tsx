@@ -17,6 +17,7 @@ import {
   Search,
   Loader2,
   FileUp,
+  MoreHorizontal,
 } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
@@ -45,7 +46,10 @@ import { nativeColorTokenHex, useNativeControlAppearance } from "@/lib/capacitor
 import { symbolAvatarFallback } from "@/components/kai/shared/symbol-avatar";
 import { normalizePriceHistory } from "@/lib/kai/price-history";
 import { PortfolioOverview, portfolioOverviewLayout } from "@/components/kai/views/portfolio-overview";
-import { portfolioBriefingFacts, SavedPortfolioBriefing } from "@/components/kai/views/portfolio-briefing";
+import { portfolioBriefingFacts, PortfolioBriefing } from "@/components/kai/views/portfolio-briefing";
+import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
+import { usePortfolioReview } from "@/lib/finance-sharing/use-portfolio-review";
+import { authorizeSelectedPortfolioReview, PORTFOLIO_REVIEW_DISCLOSURE } from "@/lib/finance-sharing/portfolio-review-authorization";
 import { AdvisorReviewHub } from "@/components/kai/advisor/advisor-review-hub";
 import { formatCurrency } from "@/lib/kai/market-value-format";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
@@ -476,6 +480,19 @@ export function DashboardMasterView({
     activeSource === "statement" && Boolean(statementEditablePortfolio);
   const displayedPortfolio =
     activeSource === "statement" ? statementEditablePortfolio : activePortfolio;
+  const portfolioSource = useMemo(() => ({
+    kind: activeSource, snapshotId: activeSource === "statement" ? activeStatementSnapshotId : null,
+  }), [activeSource, activeStatementSnapshotId]);
+  const { capture: captureReviewOwner, ready: reviewOwnerReady, session: reviewOwnerSession } = useFinanceShareContext();
+  // Refresh the captured authority with each unlocked owner session.
+  const reviewOwner = useMemo(() => ({
+    session: reviewOwnerSession,
+    context: reviewOwnerReady ? captureReviewOwner() : null,
+  }), [captureReviewOwner, reviewOwnerReady, reviewOwnerSession]).context;
+  const portfolioReview = usePortfolioReview(
+    portfolioPaneSelected && displayedPortfolio && !isSourcesLoading ? reviewOwner : null,
+    portfolioSource,
+  );
   const isPlaidView = activeSource === "plaid";
   const hasPlaidConnections = (plaidStatus?.aggregate?.item_count || 0) > 0;
   const plaidConfigured = plaidStatus?.configured ?? true;
@@ -714,7 +731,14 @@ export function DashboardMasterView({
 
   const handleSourceChange = useCallback(
     (nextSource: PortfolioSource) => {
+      const owner = captureReviewOwner();
       const operation = changeActiveSource(nextSource);
+      if (owner) {
+        void operation.then(() => authorizeSelectedPortfolioReview(owner, {
+          kind: nextSource,
+          snapshotId: nextSource === "statement" ? activeStatementSnapshotId : null,
+        })).catch(() => undefined);
+      }
       void morphyToast.promise(operation, {
         loading: "Changing active portfolio…",
         success: "Active portfolio updated.",
@@ -722,7 +746,7 @@ export function DashboardMasterView({
       });
       return operation;
     },
-    [changeActiveSource],
+    [activeStatementSnapshotId, captureReviewOwner, changeActiveSource],
   );
 
   const handleRefreshPlaid = useCallback(() => {
@@ -741,7 +765,13 @@ export function DashboardMasterView({
 
   const handleStatementSnapshotChange = useCallback(
     (snapshotId: string) => {
+      const owner = captureReviewOwner();
       const operation = changeActiveStatementSnapshot(snapshotId);
+      if (owner) {
+        void operation.then(() => authorizeSelectedPortfolioReview(owner, {
+          kind: "statement", snapshotId,
+        })).catch(() => undefined);
+      }
       void morphyToast.promise(operation, {
         loading: "Changing saved statement…",
         success: "Saved statement updated.",
@@ -749,7 +779,7 @@ export function DashboardMasterView({
       });
       return operation;
     },
-    [changeActiveStatementSnapshot],
+    [captureReviewOwner, changeActiveStatementSnapshot],
   );
 
   const handleDeleteStatementSnapshot = useCallback(
@@ -2007,8 +2037,12 @@ export function DashboardMasterView({
             source={sourceDisplayLabel}
             importLabel={portfolioImportLabel(activeSource, statementSnapshots, activeStatementSnapshotId)}
             onImport={onReupload}
-            briefing={<SavedPortfolioBriefing
-              source={{ kind: activeSource, snapshotId: activeSource === "statement" ? activeStatementSnapshotId : null }}
+            briefing={<PortfolioBriefing
+              review={portfolioReview.review}
+              model={portfolioReview.input?.model ?? model}
+              preferences={portfolioReview.input?.preferences}
+              netDeposits={activeSource === "statement" ? model.summaryMetrics.netDepositsPeriod : null}
+              reviewing={portfolioReview.state.status === "reviewing"}
               onOpen={() => router.push(buildKaiPortfolioSectionRoute("analysis"))}
             />}
             sharing={<FinancePortfolioSharing presentation={presentation} model={model} source={{ kind: activeSource, snapshotId: activeSource === "statement" ? activeStatementSnapshotId : null }} />}
@@ -2089,7 +2123,8 @@ export function DashboardMasterView({
         {section === "analysis" ? (
           <AdvisorReviewHub
             model={model}
-            source={{ kind: activeSource, snapshotId: activeSource === "statement" ? activeStatementSnapshotId : null }}
+            source={portfolioSource}
+            portfolioReview={portfolioReview}
           />
         ) : null}
 
@@ -2268,12 +2303,13 @@ export function DashboardMasterView({
                       trailing={
                         showManageEntries ? (
                           <ShellActionSurface
-                            variant="pill"
-                            className="h-11 whitespace-nowrap text-sm"
+                            variant="icon"
+                            className="size-11 border-transparent bg-transparent shadow-none"
                             aria-label={`Manage entries for ${holding.symbol || "holding"}`}
+                            aria-haspopup="dialog"
                             onClick={() => openHoldingEntries(holding.client_id)}
                           >
-                            Manage
+                            <MoreHorizontal className="size-4" aria-hidden="true" />
                           </ShellActionSurface>
                         ) : (
                           <span className="text-right">
@@ -2459,11 +2495,13 @@ export function DashboardMasterView({
         kind: "balance", value: formatCurrency(model.hero.totalValue), ...(facts.change === null ? {} : { change: `${formatCurrency(facts.change)}${facts.changePct === null ? "" : ` · ${facts.changePct.toFixed(2)}%`}` }),
         points: model.quality.historyReady ? normalizePriceHistory(model.history) : [], period,
         invested: facts.invested === null ? "Unavailable" : formatCurrency(facts.invested), cash: facts.cash === null ? "Unavailable" : formatCurrency(facts.cash),
-      } }, ...actions.slice(0, 1)] }, { key: "briefing", rows: [{ key: "briefing", label: "Agent One’s briefing", finance: {
+      } }, ...actions.slice(0, 1)] }, { key: "briefing", rows: [{ key: "briefing", label: "Portfolio review", finance: {
         kind: "briefing", ...(briefing.largest ? { name: briefing.largest.name, ...(briefing.largest.symbol ? { symbol: briefing.largest.symbol } : {}), percent: briefing.largest.weightPct } : {}),
         cash: briefing.cashShare === null ? "Unavailable" : `${briefing.cashShare.toFixed(1)}%`, ...(briefing.leadingSector ? { sector: `${briefing.leadingSector.sector} share · ${briefing.leadingSector.pct.toFixed(1)}%` } : {}),
         history: model.quality.historyReady ? "Dated history available" : "No dated history",
-      } }, { key: "analysis", label: "View analysis", run: () => router.push(buildKaiPortfolioSectionRoute("analysis")) }] },
+      } }, ...(portfolioReview.review ? [{ key: "review-takeaway", label: portfolioReview.review.takeaway }]
+        : portfolioReview.state.status === "reviewing" ? [{ key: "review-progress", label: "Reviewing your portfolio…", pending: true }] : []),
+        { key: "analysis", label: "View analysis", run: () => router.push(buildKaiPortfolioSectionRoute("analysis")) }] },
       { key: "performance", title: "Performance", rows: [
         { key: "balance-change", label: "Reported balance change", detail: facts.change === null ? "Unavailable" : formatCurrency(facts.change) },
         { key: "dated-history", label: "Dated history", detail: model.quality.historyReady ? "Available" : "Not provided" },
@@ -2485,10 +2523,10 @@ export function DashboardMasterView({
     }
     if (section === "sources") {
       const rows: NativeWorkspaceSurfaceRow[] = [];
-      if (availableSources.length > 1) rows.push({ key: "source-choice", label: "Portfolio source", enabled: canChangePortfolioSource && !sourceBusy, pending: isChangingSource,
+      if (availableSources.length > 1) rows.push({ key: "source-choice", label: "Portfolio source", detail: PORTFOLIO_REVIEW_DISCLOSURE, enabled: canChangePortfolioSource && !sourceBusy, pending: isChangingSource,
         choices: availableSources.map(source => ({ key: source, label: source === "statement" ? "Statement" : "Brokerage", selected: activeSource === source, run: () => handleSourceChange(source) })) });
       else rows.push({ key: "source-only", label: "Portfolio source", detail: sourceDisplayLabel });
-      if (activeSource === "statement" && statementSnapshots.length > 1) rows.push({ key: "statement-choice", label: "Saved statement", enabled: canChangePortfolioSource && !sourceBusy, pending: isChangingStatementSnapshot,
+      if (activeSource === "statement" && statementSnapshots.length > 1) rows.push({ key: "statement-choice", label: "Saved statement", detail: PORTFOLIO_REVIEW_DISCLOSURE, enabled: canChangePortfolioSource && !sourceBusy, pending: isChangingStatementSnapshot,
         choices: statementSnapshots.map(snapshot => ({ key: snapshot.id, label: snapshot.label, selected: snapshot.id === (activeStatementSnapshotId || statementSnapshots[0]?.id), run: () => handleStatementSnapshotChange(snapshot.id) })) });
       if (activeSource === "plaid" && hasPlaidConnections) rows.push({ key: "refresh-plaid", label: "Refresh connected accounts", enabled: !sourceBusy, pending: isPlaidRefreshing, run: handleRefreshPlaid });
       if (plaidConfigured !== false) rows.push({ key: "manage-banks", label: "Manage connections", enabled: !sourceBusy, pending: isLinkingPlaid, web: true, run: openPlaidLinkFlow });

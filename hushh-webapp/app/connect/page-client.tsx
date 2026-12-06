@@ -1,9 +1,10 @@
 "use client";
 
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
-import { NativeConnectWorkspace, type NativeConnectPerson } from "@/components/connect/native-connect-workspace";
+import { NativeConnectWorkspace, type NativeConnectModel, type NativeConnectPerson } from "@/components/connect/native-connect-workspace";
 import { navigateDirectMessage } from "@/lib/direct-messages/navigate-direct-message";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -39,6 +40,7 @@ import { loadNetworkPreviewList } from "@/components/connect/network-preview-lis
 import { readConnectListMemory, saveConnectListMemory, connectListScrollTop, restoreConnectListScroll } from "@/lib/connect/connect-list-memory";
 import { SectionLabel } from "@/components/app-ui/typography";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import {
   SettingsGroup,
   SettingsPresentationProvider,
@@ -159,7 +161,7 @@ import {
 } from "@/lib/services/connections-service";
 import { relationshipCta } from "@/lib/connections/relationship-label";
 import { connectPersonName } from "@/lib/connections/person-label";
-import { connectViewTabs, TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
+import { connectUnifiedTabs, TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
 import {
@@ -172,7 +174,6 @@ import { ConnectionStatusBadges } from "@/components/connections/connection-stat
 import {
   CONNECT_DIRECTORY_CONTENT_CLASSNAME,
   CONNECT_PAGER_BUTTON_CLASSNAME,
-  CONNECT_SEARCH_INPUT_CLASSNAME,
   CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME,
   CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
   CONNECT_SEARCH_PLACEHOLDER,
@@ -184,7 +185,6 @@ import {
 import { cn } from "@/lib/utils";
 import styles from "@/components/connect/connect-workspace.module.css";
 import { useConnectionSearch } from "@/components/connect/use-connection-search";
-import { Tabs, TabsContent } from "@/components/ui/tabs";
 import {
   CONNECT_PAGE_CONTENT_CLASSNAME,
   CONNECT_SECTION_HEADING_CLASSNAME,
@@ -276,24 +276,14 @@ export function writeStoredConnectSearchQuery(query: string): void {
  * Held by e2e/connect-sticky-header.layout.spec.ts.
  */
 const CONNECT_STICKY_HEADER_CLASSNAME =
-  "sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 mx-[calc(var(--page-inline-gutter-standard)*-1)] space-y-2.5 bg-background px-[var(--page-inline-gutter-standard)] pb-2.5 pt-1.5 sm:space-y-3";
+  "w-full space-y-1.5";
 
 /**
- * The search row pins UNDER the header, not with it.
- *
- * This field searches the directory, and the directory is what sits below it --
- * `My connections` is above. Lifting it into the header would fix a control to
- * the top of a screen where the first thing under it is a list the field does
- * not filter. Pinned in place instead, it arrives exactly when its own results
- * do and stays for as long as they are on screen.
- *
- * The offset is the solid chrome edge plus whatever the header above measured.
- *
- * Opaque for the same reason the header above it is: at 85% the directory rows
- * this field filters read straight through it as they scroll past.
+ * Search bar pinned directly beneath the unified Connect switcher inside the
+ * shared layout-level TopBarRouteExtension slot (opaque shell mask above).
  */
 const CONNECT_STICKY_SEARCH_CLASSNAME =
-  "sticky top-[calc(var(--top-shell-mask-solid-height,0px)+var(--connect-sticky-header-height,0px))] z-10 mx-[calc(var(--page-inline-gutter-standard)*-1)] bg-background px-[var(--page-inline-gutter-standard)] pb-2 pt-0.5";
+  "relative z-10 w-full";
 
 /** Short, unambiguous date in the viewer's local calendar. */
 function formatConnectedDate(date: Date): string {
@@ -575,6 +565,7 @@ async function resolveConnectionForVoice({
 }
 
 export default function ConnectPageClient() {
+  useInterfaceRevision();
   const { user, userId, phoneNumber, resolveVerifiedPhoneNumber } = useRequireAuth();
   const router = useRouter();
 
@@ -608,7 +599,13 @@ export default function ConnectPageClient() {
   );
   const [surface, setSurface] = useState<ConnectSurface>(routeSurface);
   const requestedSurfaceRef = useRef<ConnectSurface | null>(null);
-  useEffect(() => { setSurface(routeSurface); requestedSurfaceRef.current = null; }, [routeSurface]);
+  useEffect(() => {
+    if (customNativePresentationEnabled() && routeSurface !== readConnectSurface(
+      new URLSearchParams(window.location.search).get(CONNECT_SURFACE_PARAM),
+    )) return;
+    setSurface(routeSurface);
+    requestedSurfaceRef.current = null;
+  }, [routeSurface]);
   const mutualPersonRef = surface === "all" ? searchParams.get(CONNECT_MUTUALS_PARAM)?.trim() || null : null;
   /** Which Circle flow, if any, the URL is asking for. Part of the scroll key
    *  below, because opening one is a new screen even though the path is not. */
@@ -692,10 +689,9 @@ export default function ConnectPageClient() {
     EMPTY_CIRCLES_SNAPSHOT,
   );
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const nativeConnectFrame = useRef<HTMLDivElement | null>(null);
+  const nativeInterface = customNativePresentationEnabled();
   const connectStackRef = useRef<HTMLDivElement | null>(null);
   const [stickyHeader, setStickyHeader] = useState<HTMLDivElement | null>(null);
-  const [viewTabsNode, setViewTabsNode] = useState<HTMLDivElement | null>(null);
   const directoryMenuRef = useRef<HTMLDivElement | null>(null);
   const directoryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
@@ -840,16 +836,23 @@ export default function ConnectPageClient() {
     if (!header || !stack) return;
     const toolbar = stack.querySelector<HTMLElement>(`[data-testid="${connectionView === "connections" ? "connect-my-connections-group" : "connect-directory-group"}"] > div:first-child`);
     const publish = () => {
-      for (const [name, node] of [["--connect-sticky-header-height", header], ["--connect-view-tabs-height", viewTabsNode],
-        ["--connect-list-toolbar-height", toolbar]] as const) {
-        stack.style.setProperty(name, `${Math.ceil(node?.getBoundingClientRect().height ?? 0)}px`);
+      const bands = [
+        ["--connect-sticky-header-height", header],
+        ["--connect-list-toolbar-height", toolbar],
+      ] as const;
+      const measurements = bands.map(([name, node]) => [
+        name,
+        `${Math.ceil(node?.getBoundingClientRect().height ?? 0)}px`,
+      ] as const);
+      for (const [name, value] of measurements) {
+        if (stack.style.getPropertyValue(name) !== value) stack.style.setProperty(name, value);
       }
     };
     publish();
     const observer = new ResizeObserver(publish);
-    for (const node of [header, viewTabsNode, toolbar]) if (node) observer.observe(node);
+    for (const node of [header, toolbar]) if (node) observer.observe(node);
     return () => observer.disconnect();
-  }, [stickyHeader, viewTabsNode, surface, connectionView, tab]);
+  }, [stickyHeader, surface, connectionView, tab]);
 
   useEffect(() => {
     if (useWebDirectoryPopover) return;
@@ -1633,7 +1636,13 @@ export default function ConnectPageClient() {
         setPendingRemoveTarget(null);
       }
       const href = `${ROUTES.CONNECT}?${params.toString()}`;
-      beginRouteTransition(href, () => router.push(href, { scroll: false }), "programmatic", "contextual");
+      if (customNativePresentationEnabled()) {
+        // Both tabs are views of this document. Commit the URL with the
+        // selection so a delayed router transition cannot undo the next tap.
+        window.history.pushState(null, "", href);
+      } else {
+        beginRouteTransition(href, () => router.push(href, { scroll: false }), "programmatic", "contextual");
+      }
     },
     [router, searchParams, surface],
   );
@@ -2317,7 +2326,19 @@ export default function ConnectPageClient() {
   // it is, so a connection the server has not annotated is simply not an
   // advisor, instead of becoming one by sitting under the advisor tab.
   const connectionSearch = useConnectionSearch({ ownerId: userId, query: debouncedConnectionsQuery, audience: connectionAudience, loadPage: loadConnectionsPage, revision: connections });
-  const sortedConnections = connectionSearch.active ? connectionSearch.items : connections;
+  const sortedConnections = useMemo(() => {
+    if (connectionSearch.active) return connectionSearch.items;
+    return [...connections].sort((a, b) => {
+      const aTime = a.createdAt ? Date.parse(a.createdAt) : Number.NaN;
+      const bTime = b.createdAt ? Date.parse(b.createdAt) : Number.NaN;
+      const aValid = Number.isFinite(aTime);
+      const bValid = Number.isFinite(bTime);
+      if (aValid && bValid) return bTime - aTime;
+      if (aValid) return -1;
+      if (bValid) return 1;
+      return 0;
+    });
+  }, [connectionSearch.active, connectionSearch.items, connections]);
   const pendingRemoveConnection = pendingRemoveTarget?.ownerId === userId && pendingRemoveTarget?.generation === batchDraftGenerationRef.current ? pendingRemoveTarget.connection : null;
   const circleIdeas = useCircleDiscoveryCardModel(useLivingConnections({
     currentUserId: userId, circlesState, ownerName: connectPersonName({ displayName: user?.displayName }), ownerPhotoUrl: user?.photoURL,
@@ -3297,9 +3318,8 @@ export default function ConnectPageClient() {
   );
   };
 
-  const fallback = (
+  const renderPage = (circleBody?: React.ReactNode) => (
     <AppPageShell
-      ref={nativeConnectFrame}
       as="main"
       data-connect-page=""
       // Connect owns its role scale; Profile typography stays scoped to Profile.
@@ -3347,21 +3367,17 @@ export default function ConnectPageClient() {
       }}
     >
       <SettingsPresentationProvider density="compact">
-        {isFocusedCircleTask || (surface === "circles" && customNativePresentationEnabled()) ? (
+        {isFocusedCircleTask || (surface === "circles" && nativeInterface) ? (
           <AppPageContentRegion className={CONNECT_PAGE_CONTENT_CLASSNAME}>
             <div className={cn("mx-auto w-full", circleFlowAction !== "circle-detail" && "max-w-[560px]")}>
-              <ConnectCirclesTab
-                nativePresentation={{ frameRef: nativeConnectFrame, selectSurface, ideas: circleIdeas,
-                  fallbackTabs: !isFocusedCircleTask ? <TopShellTabs tabSet={{ ...CONNECT_SURFACE_TAB_DEFINITION, activeValue: surface }} onValueChange={commitSurface} /> : undefined,
-                  includeIdeas: !isFocusedCircleTask,
-                }}
+              {circleBody ?? <ConnectCirclesTab
                 onStateChange={setCirclesState}
                 currentUserId={userId}
                 isActive={surface === "circles"}
                 onRequestConnection={sendConnectRequest}
                 onCancelConnectionRequest={cancelConnectionRequest}
                 refreshToken={circleRefreshToken}
-              />
+              />}
             </div>
           </AppPageContentRegion>
         ) : (
@@ -3374,44 +3390,296 @@ export default function ConnectPageClient() {
                   ref={connectStackRef}
                   className="relative space-y-3 sm:space-y-4"
                 >
-                  <div
-                    ref={setStickyHeader}
-                    data-testid="connect-sticky-header"
-                    data-top-chrome-collapse-consumer=""
-                    className={CONNECT_STICKY_HEADER_CLASSNAME}
-                  >
-                    <TopShellTabs
-                      tabSet={{
-                        ...CONNECT_SURFACE_TAB_DEFINITION,
-                        activeValue: surface,
-                      }}
-                      onValueChange={commitSurface}
-                    />
-                  </div>
+                  {(() => {
+                    const activeUnifiedConnectTab =
+                      surface === "circles" ? "circles" : connectionView;
+                    const unifiedConnectTabSet = connectUnifiedTabs(
+                      activeUnifiedConnectTab,
+                      connectionsHeadingLabel === "My connections"
+                        ? "Connections"
+                        : connectionsHeadingLabel,
+                    );
+                    const handleUnifiedConnectTab = (value: string) => {
+                      if (value === "circles") {
+                        commitSurface("circles");
+                        return;
+                      }
+                      const nextView = value === "discover" ? "discover" : "connections";
+                      setConnectionView(nextView);
+                      if (surface === "circles") {
+                        commitSurface("all");
+                      }
+                    };
+                    return (
+                      <>
+                  <TopBarRouteExtension width="connect">
+                    <div
+                      ref={setStickyHeader}
+                      data-testid="connect-sticky-header"
+                      data-top-chrome-collapse-consumer=""
+                      className={CONNECT_STICKY_HEADER_CLASSNAME}
+                    >
+                      <TopShellTabs
+                        tabSet={unifiedConnectTabSet}
+                        onValueChange={handleUnifiedConnectTab}
+                      />
+                      <div
+                        className="relative min-w-0"
+                        hidden={activeUnifiedConnectTab !== "connections"}
+                        aria-hidden={activeUnifiedConnectTab !== "connections" || undefined}
+                        inert={activeUnifiedConnectTab !== "connections"}
+                      >
+                        <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          type="search"
+                          aria-label="Search my connections by name, email or phone"
+                          placeholder="Name, email or phone"
+                          value={connectionsQuery}
+                          onChange={event => setConnectionsQuery(event.target.value)}
+                          className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
+                        />
+                      </div>
+                      <div
+                        data-testid="connect-search-row"
+                        data-top-chrome-collapse-consumer=""
+                        hidden={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
+                        aria-hidden={
+                          (activeUnifiedConnectTab !== "discover" || tab === "nearby") || undefined
+                        }
+                        inert={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
+                        className={cn(
+                          CONNECT_STICKY_SEARCH_CLASSNAME,
+                          activeUnifiedConnectTab === "discover" && tab !== "nearby"
+                            ? "block"
+                            : "hidden",
+                        )}
+                      >
+                          <div className="relative">
+                            <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-muted-foreground/80">
+                              <SearchIcon className="size-4" />
+                            </span>
+                            <Input
+                              ref={searchInputRef}
+                              type="text"
+                              value={query}
+                              onChange={(event) => setQuery(event.target.value)}
+                              placeholder={CONNECT_SEARCH_PLACEHOLDER}
+                              aria-label="Search people"
+                              data-voice-control-id="one-connect-search"
+                              className={cn(
+                                "h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 text-[16px] shadow-none sm:text-[14px]",
+                                query
+                                  ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
+                                  : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
+                              )}
+                              enterKeyHint="search"
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                  event.preventDefault();
+                                  setDirectoryQuery(event.currentTarget.value.trim());
+                                  event.currentTarget.blur();
+                                }
+                              }}
+                              onFocus={(event) => {
+                                const field = event.currentTarget;
+                                const dismiss = () => field.blur();
+                                window.addEventListener("touchmove", dismiss, {
+                                  passive: true,
+                                  once: true,
+                                });
+                                field.addEventListener(
+                                  "blur",
+                                  () => window.removeEventListener("touchmove", dismiss),
+                                  { once: true },
+                                );
+                              }}
+                            />
+                            {query ? (
+                              <button
+                                type="button"
+                                aria-label="Clear search"
+                                onClick={() => {
+                                  setQuery("");
+                                  searchInputRef.current?.focus();
+                                }}
+                                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                              >
+                                <X className="size-4" />
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                    </div>
+                  </TopBarRouteExtension>
 
-                  {/* Both surfaces live in one pager so the tab strip above is
-                      swipeable, the way Finance and Consent are; a swipe commits the
-                      same route the tab pill pushes. */}
+                  {/* All three views live in one unified 120fps GPU pager so
+                      Connections, Find people, and Circles glide seamlessly. */}
                   <SwipeViews
                     className={CONNECT_SWIPE_CLIP_GUARD_CLASSNAME}
-                    tabSetId={CONNECT_SURFACE_TAB_DEFINITION.id}
-                    activeValue={surface}
-                    options={CONNECT_SURFACE_TAB_DEFINITION.tabs}
-                    onSelectionCommit={commitSurface}
+                    tabSetId={unifiedConnectTabSet.id}
+                    activeValue={activeUnifiedConnectTab}
+                    options={unifiedConnectTabSet.tabs}
+                    onSelectionCommit={handleUnifiedConnectTab}
                     panelInset="none"
                     viewportMinHeight="fill"
                     heightMode="active"
                   >
                     <div
                       data-connect-surface="all"
+                      id="top-shell-connect-views-panel-connections"
+                      aria-labelledby="top-shell-connect-views-tab-connections"
+                      aria-label={connectionsHeadingLabel}
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
-                      <Tabs value={connectionView} onValueChange={setConnectionView} className={styles.connectionViews}>
-                        <div ref={setViewTabsNode} className={styles.viewTabs}>
-                          <TopShellTabs tabSet={connectViewTabs(connectionView, `${connectionsHeadingLabel}${connectionsLoaded ? ` ${connectionsTotalCount}` : ""}`)}
-                            onValueChange={value => setConnectionView(value as typeof connectionView)} />
+                      <SettingsGroup
+                        className="bg-transparent"
+                        titleControl={<span className={styles.listMeta}>{connectionsLoaded ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
+                        titleAction={
+                          <Button type="button" variant="plain" size="compact"
+                            aria-label="Refresh contacts" aria-busy={connectionsRefreshingFirstPage}
+                            disabled={connectionsRefreshingFirstPage} onClick={handleRefreshConnections}
+                            className={styles.utilityAction}>
+                            <RefreshCw aria-hidden="true" className={cn("mr-1.5 size-4 shrink-0", connectionsRefreshingFirstPage && "animate-spin")} />
+                            {connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh"}
+                          </Button>
+                        }
+                        separatorInset={false}
+                        headingClassName="items-center !mt-0 !mb-1 !px-0"
+                        contentId="connect-my-connections-panel"
+                        shellClassName={cn(
+                          "!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none",
+                        )}
+                        contentClassName="!divide-y-0"
+                        testId="connect-my-connections-group"
+                      >
+                        {(connectionsRefreshError || connectionSearch.error) && (
+                          <SettingsRow
+                            title="Could not refresh connections"
+                            description="Your list may be out of date. Tap to retry."
+                            onClick={connectionSearch.active ? connectionSearch.retry : handleRefreshConnections}
+                            disabled={connectionsRefreshingFirstPage || connectionSearch.loading}
+                            density="compact"
+                          />
+                        )}
+                        {sortedConnections.length === 0 &&
+                        (!connectionsLoaded || connectionSearch.loading) ? (
+                          Array.from({ length: 4 }, (_, index) => (
+                            <SettingsRow
+                              key={`connection-placeholder-${index}`}
+                              layout="person"
+                              leading={<Skeleton className="h-10 w-10 rounded-full" />}
+                              title={<Skeleton className="h-4 w-32 rounded" />}
+                              disabled
+                            />
+                          ))
+                        ) : sortedConnections.length === 0 ? (
+                          <SettingsRow
+                            title={
+                              connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet"
+                            }
+                            density="compact"
+                            disabled
+                          />
+                        ) : (
+                          sortedConnections.map((connection) => {
+                            const connectionName = connectPersonName(connection);
+                            return (
+                              <ConnectPersonRow
+                                key={connection.connectionId}
+                                leading={
+                                  <ConnectionPersonAvatar
+                                    size="compact"
+                                    className="!size-9 max-[350px]:!size-8"
+                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(connection.userId))}
+                                    photoUrl={connection.photoUrl ?? null}
+                                    label={connectionName}
+                                    verified={connection.isRia === true}
+                                    fromContacts={connection.connectedFromContacts === true}
+                                    showBadgeDetails
+                                  />
+                                }
+                                leadingInteractive={connection.isRia === true || connection.connectedFromContacts === true}
+                                title={connectionName}
+                                description={
+                                  connection.createdAt &&
+                                  !Number.isNaN(
+                                    Date.parse(connection.createdAt),
+                                  )
+                                    ? formatConnectedDate(new Date(connection.createdAt))
+                                    : undefined
+                                }
+                                voiceLabel={connectionName}
+                                openLabel={`Open ${connectionName}'s profile`}
+                                onOpen={
+                                  connection.publicPersonRef
+                                    ? () =>
+                                        router.push(
+                                          buildPersonProfileRoute(
+                                            connection.publicPersonRef!,
+                                            { from: connectReturnHref },
+                                          ),
+                                        )
+                                    : undefined
+                                }
+                                trailing={
+                                  <span className="flex shrink-0 items-center justify-end gap-0 whitespace-nowrap">
+                                    {connection.publicPersonRef ? (
+                                      <Button
+                                        type="button"
+                                        variant="plain"
+                                        size="icon-touch"
+                                        aria-label={`Message ${connectionName}`}
+                                        onClick={() => {
+                                          void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
+                                        }}
+                                      >
+                                        <ProfilePaneMessageIcon size={22} strokeWidth={1.65} className="translate-x-1.5" />
+                                      </Button>
+                                    ) : <span className="size-11 shrink-0" aria-hidden="true" />}
+                                    <Button
+                                      type="button"
+                                      variant="plain"
+                                      size="icon-touch"
+                                      aria-label={`Options for ${connectionName}`}
+                                      aria-haspopup="dialog"
+                                      onClick={() => setPendingRemoveTarget(userId ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection } : null)}
+                                    >
+                                      <MoreHorizontal aria-hidden="true" className="size-5 -translate-x-1.5" />
+                                    </Button>
+                                  </span>
+                                }
+                              />
+                            );
+                          })
+                        )}
+                      </SettingsGroup>
+                      {(connectionSearch.active ? connectionSearch.hasMore : connectionsHasMore) ? (
+                        <div className="mt-3 flex justify-center">
+                          <Button
+                            type="button"
+                            variant="plain"
+                            size="compact"
+                            className={CONNECT_PAGER_BUTTON_CLASSNAME}
+                            disabled={
+                              connectionsLoadingMore || connectionSearch.loading ||
+                              connectionsRefreshingFirstPage
+                            }
+                            onClick={() => void (connectionSearch.active ? connectionSearch.loadMore() : handleLoadMoreConnections())}
+                          >
+                            {connectionsLoadingMore || connectionSearch.loading
+                              ? "Loading…"
+                              : "Load more connections"}
+                          </Button>
                         </div>
-                        <TabsContent forceMount value="discover" hidden={connectionView !== "discover"} className="motion-step-enter" id="top-shell-connect-views-panel-discover" aria-labelledby="top-shell-connect-views-tab-discover" aria-label="Find people">
+                      ) : null}
+                    </div>
+                    <div
+                      data-connect-surface="discover"
+                      id="top-shell-connect-views-panel-discover"
+                      aria-labelledby="top-shell-connect-views-tab-discover"
+                      aria-label="Find people"
+                      className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
+                    >
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div>{exploreNetworkAction}<NearbyDirectories getIdToken={getIdToken} /></div> : (
                             <SettingsGroup
                               testId="connect-directory-group"
@@ -3463,113 +3731,6 @@ export default function ConnectPageClient() {
                               shellClassName="!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none"
                               contentClassName={CONNECT_DIRECTORY_CONTENT_CLASSNAME}
                               separatorInset
-                              // The search row belongs to THIS list, so it is read after
-                              // the heading that names the list -- not before it. It used
-                              // to sit above "People", which put the sentence that
-                              // instructs it underneath the box it
-                              // instructs, and gave the reader a field before anything on
-                              // screen had said what it searched. It still pins under the
-                              // tab strips on scroll; it just no longer arrives first.
-                              toolbar={
-                                /* No `w-full` here any more, and it is load-bearing: this row
-                    bleeds to the page gutters with a negative inline margin, and
-                    `width: 100%` resolves against the text column, so the margin
-                    only slid the row 16px left instead of widening it. A block
-                    flex container fills its containing block on its own, and with
-                    `auto` the margins can do their job. `cn` is tailwind-merge, so
-                    a later `w-full` would have beaten anything the constant said.
-                    Held by e2e/connect-sticky-header.layout.spec.ts. */
-                                <div
-                                  data-testid="connect-search-row"
-                                  data-top-chrome-collapse-consumer=""
-                                  className={cn(
-                                    CONNECT_STICKY_SEARCH_CLASSNAME,
-                                    "block",
-                                  )}
-                                >
-                                  <div className="relative">
-                                    <span className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none text-muted-foreground/80">
-                                      <SearchIcon className="h-4.5 w-4.5" />
-                                    </span>
-                                    <Input
-                                      ref={searchInputRef}
-                                      type="text"
-                                      value={query}
-                                      onChange={(event) =>
-                                        setQuery(event.target.value)
-                                      }
-                                      placeholder={CONNECT_SEARCH_PLACEHOLDER}
-                                      aria-label="Search people"
-                                      data-voice-control-id="one-connect-search"
-                                      className={cn(
-                                        CONNECT_SEARCH_INPUT_CLASSNAME,
-                                        query
-                                          ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
-                                          : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
-                                      )}
-                                      enterKeyHint="search"
-                                      onKeyDown={(event) => {
-                                        // iOS soft-keyboard "return" must dismiss the keyboard;
-                                        // blurring the field is what actually closes it in the
-                                        // Capacitor webview (there is no form submit here).
-                                        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                                          event.preventDefault();
-                                          setDirectoryQuery(event.currentTarget.value.trim());
-                                          event.currentTarget.blur();
-                                        }
-                                      }}
-                                      onFocus={(event) => {
-                                        // Keyboard-dismiss "on drag": the first scroll/drag while
-                                        // the field is focused blurs it, so an open keyboard never
-                                        // locks the results out of view. Scoped to this field's
-                                        // focus lifecycle and cleaned up on blur.
-                                        const field = event.currentTarget;
-                                        // Scroll the field into view above the on-screen keyboard.
-                                        // Tapping it otherwise leaves it hidden behind the keyboard
-                                        // until the user manually scrolls up. The delay lets the
-                                        // keyboard animate in so the shrunken viewport is measured.
-                                        window.setTimeout(() => {
-                                          field.scrollIntoView({
-                                            block: "center",
-                                            behavior: "smooth",
-                                          });
-                                        }, 300);
-                                        const dismiss = () => field.blur();
-                                        window.addEventListener(
-                                          "touchmove",
-                                          dismiss,
-                                          {
-                                            passive: true,
-                                            once: true,
-                                          },
-                                        );
-                                        field.addEventListener(
-                                          "blur",
-                                          () =>
-                                            window.removeEventListener(
-                                              "touchmove",
-                                              dismiss,
-                                            ),
-                                          { once: true },
-                                        );
-                                      }}
-                                    />
-                                    {query ? (
-                                      <button
-                                        type="button"
-                                        aria-label="Clear search"
-                                        onClick={() => {
-                                          setQuery("");
-                                          searchInputRef.current?.focus();
-                                        }}
-                                        className="press-scale absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[#1d1d1f] transition-colors hover:text-black dark:text-white"
-                                      >
-                                        <X className="h-5 w-5" />
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              }
                             >
                               {exploreNetworkAction}
                               {directoryLoading ? (
@@ -3921,183 +4082,13 @@ export default function ConnectPageClient() {
                                 )}
                             </SettingsGroup>
                           )}
-                        </TabsContent>
-                        <TabsContent forceMount value="connections" hidden={connectionView !== "connections"} className="motion-step-enter" id="top-shell-connect-views-panel-connections" aria-labelledby="top-shell-connect-views-tab-connections" aria-label={connectionsHeadingLabel}>
-                          <SettingsGroup
-                            className="bg-transparent"
-                            titleControl={<span className={styles.listMeta}>{connectionsLoaded ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
-                            titleAction={
-                              <Button type="button" variant="plain" size="compact"
-                                aria-label="Refresh contacts" aria-busy={connectionsRefreshingFirstPage}
-                                disabled={connectionsRefreshingFirstPage} onClick={handleRefreshConnections}
-                                className={styles.utilityAction}>
-                                <RefreshCw aria-hidden="true" className={cn("mr-1.5 size-4 shrink-0", connectionsRefreshingFirstPage && "animate-spin")} />
-                                {connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh"}
-                              </Button>
-                            }
-                            toolbar={<div className={styles.rosterSearch}>
-                              <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                              <Input type="search" aria-label="Search my connections by name, email or phone"
-                                placeholder="Name, email or phone" value={connectionsQuery}
-                                onChange={event => setConnectionsQuery(event.target.value)} />
-                            </div>}
-                            separatorInset={false}
-                            headingClassName="items-center !mt-0 !mb-1 !px-0"
-                            contentId="connect-my-connections-panel"
-                            shellClassName={cn(
-                              // Visible, not clipped: the 44px action targets reach 11px past
-                              // the column, and a clipped shell scrolls sideways to reveal
-                              // whichever one takes focus.
-                              "!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none",
-                            )}
-                            contentClassName="!divide-y-0"
-                            testId="connect-my-connections-group"
-                          >
-                            {(connectionsRefreshError || connectionSearch.error) && (
-                              <SettingsRow
-                                title="Could not refresh connections"
-                                description="Your list may be out of date. Tap to retry."
-                                onClick={connectionSearch.active ? connectionSearch.retry : handleRefreshConnections}
-                                disabled={connectionsRefreshingFirstPage || connectionSearch.loading}
-                                density="compact"
-                              />
-                            )}
-                            {sortedConnections.length === 0 &&
-                            (!connectionsLoaded || connectionSearch.loading) ? (
-                              // The list's resting shape while its first page
-                              // is on the way: same rows, same height, no claim.
-                              Array.from({ length: 4 }, (_, index) => (
-                                <SettingsRow
-                                  key={`connection-placeholder-${index}`}
-                                  layout="person"
-                                  leading={
-                                    <Skeleton className="h-10 w-10 rounded-full" />
-                                  }
-                                  title={
-                                    <Skeleton className="h-4 w-32 rounded" />
-                                  }
-                                  disabled
-                                />
-                              ))
-                            ) : sortedConnections.length === 0 ? (
-                              <SettingsRow
-                                // No description. "Connections appear here." explained what
-                                // an empty list already showed, and the obvious replacement
-                                // -- pointing at the search box -- is the sentence the
-                                // directory section directly below already carries. Saying
-                                // it twice on one screen is what made it noise the first
-                                // time. The title is the whole message.
-                                title={
-                                  connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet"
-                                }
-                                density="compact"
-                                disabled
-                              />
-                            ) : (
-                              sortedConnections.map((connection) => {
-                                const connectionName = connectPersonName(connection);
-                                return (
-                                  <ConnectPersonRow
-                                    key={connection.connectionId}
-                                    leading={
-                                      <ConnectionPersonAvatar
-                                        size="compact"
-                                        className="!size-9 max-[350px]:!size-8"
-                                        fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(connection.userId))}
-                                        photoUrl={connection.photoUrl ?? null}
-                                        label={connectionName}
-                                        verified={connection.isRia === true}
-                                        fromContacts={connection.connectedFromContacts === true}
-                                        showBadgeDetails
-                                      />
-                                    }
-                                    leadingInteractive={connection.isRia === true || connection.connectedFromContacts === true}
-                                    title={connectionName}
-                                    description={
-                                      connection.createdAt &&
-                                      !Number.isNaN(
-                                        Date.parse(connection.createdAt),
-                                      )
-                                        ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}`
-                                        : "Connected"
-                                    }
-                                    voiceLabel={connectionName}
-                                    openLabel={`Open ${connectionName}'s profile`}
-                                    onOpen={
-                                      connection.publicPersonRef
-                                        ? () =>
-                                            router.push(
-                                              buildPersonProfileRoute(
-                                                connection.publicPersonRef!,
-                                                { from: connectReturnHref },
-                                              ),
-                                            )
-                                        : undefined
-                                    }
-                                    trailing={
-                                      <span className="flex shrink-0 items-center justify-end gap-0 whitespace-nowrap">
-                                        {connection.publicPersonRef ? (
-                                          <Button
-                                            type="button"
-                                            variant="plain"
-                                            size="icon-touch"
-                                            aria-label={`Message ${connectionName}`}
-                                            onClick={() => {
-                                              void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
-                                            }}
-                                          >
-                                            <ProfilePaneMessageIcon size={22} strokeWidth={1.65} className="translate-x-1.5" />
-                                          </Button>
-                                        ) : <span className="size-11 shrink-0" aria-hidden="true" />}
-                                        <Button
-                                          type="button"
-                                          variant="plain"
-                                          size="icon-touch"
-                                          aria-label={`Options for ${connectionName}`}
-                                          aria-haspopup="dialog"
-                                          onClick={() => setPendingRemoveTarget(userId ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection } : null)}
-                                        >
-                                          <MoreHorizontal aria-hidden="true" className="size-5 -translate-x-1.5" />
-                                        </Button>
-                                      </span>
-                                    }
-                                  />
-                                );
-                              })
-                            )}
-                          </SettingsGroup>
-
-                          {(connectionSearch.active ? connectionSearch.hasMore : connectionsHasMore) ? (
-                            <div className="flex justify-center">
-                              <Button
-                                type="button"
-                                variant="plain"
-                                size="compact"
-                                className={CONNECT_PAGER_BUTTON_CLASSNAME}
-                                disabled={
-                                  connectionsLoadingMore || connectionSearch.loading ||
-                                  connectionsRefreshingFirstPage
-                                }
-                                onClick={() => void (connectionSearch.active ? connectionSearch.loadMore() : handleLoadMoreConnections())}
-                              >
-                                {connectionsLoadingMore || connectionSearch.loading
-                                  ? "Loading…"
-                                  : "Load more connections"}
-                              </Button>
-                            </div>
-                          ) : null}
-
-
-                        </TabsContent>
-                      </Tabs>
                     </div>
                     <div
                       data-connect-surface="circles"
                       className={cn(CONNECT_SWIPE_PANE_INSET_CLASSNAME, "space-y-3 sm:space-y-4")}
                     >
 
-                      <ConnectCirclesTab
-                nativePresentation={{ frameRef: nativeConnectFrame, selectSurface, ideas: circleIdeas }}
+                      {circleBody ?? <ConnectCirclesTab
                         onSearchActiveChange={setCircleSearchActive}
                         createDialogOpen={createCircleDialogOpen}
                         onCreateDialogOpenChange={setCreateCircleDialogOpen}
@@ -4108,10 +4099,13 @@ export default function ConnectPageClient() {
                         onRequestConnection={sendConnectRequest}
                         onCancelConnectionRequest={cancelConnectionRequest}
                         refreshToken={circleRefreshToken}
-                      />
+                      />}
                       <div hidden={circleSearchActive}><CircleDiscoveryCardBody model={circleIdeas} /></div>
                     </div>
                   </SwipeViews>
+                      </>
+                    );
+                  })()}
                 </div>
               </SurfaceStack>
             </AppPageContentRegion>
@@ -4439,6 +4433,8 @@ export default function ConnectPageClient() {
       </SettingsPresentationProvider>
     </AppPageShell>
   );
+  if (!nativeInterface) return renderPage();
+
   const roster = connectionView === "connections";
   const nativePeople: NativeConnectPerson[] = roster ? sortedConnections.map(connection => ({
     key: `connection:${connection.connectionId}`, label: connectPersonName(connection),
@@ -4481,7 +4477,7 @@ export default function ConnectPageClient() {
       ],
     };
   });
-  return <NativeConnectWorkspace fallback={fallback} model={{
+  const connectionsModel: NativeConnectModel = {
     ...(pendingRemoveConnection ? { confirmation: {
       title: "Remove connection", description: `Remove ${connectPersonName(pendingRemoveConnection)} from your connections?`,
       confirm: { key: `remove-confirm:${pendingRemoveConnection.connectionId}`, label: busyId === pendingRemoveId ? "Removing…" : "Remove", enabled: !busyId, destructive: true, run: () => handleRemove(pendingRemoveConnection) },
@@ -4510,8 +4506,29 @@ export default function ConnectPageClient() {
     ],
     selectionMode: isSelectionMode, selectionCount: selectedPeople.size, selectionLimit: MAX_BULK_CONNECTION_REQUESTS,
     cancelSelection: () => { setIsSelectionMode(false); setSelectedPeople(new Map()); setShowLimitBanner(false); },
-    webOnly: surface === "circles" || (connectionView === "discover" && tab === "nearby"),
+    webOnly: connectionView === "discover" && tab === "nearby",
     webChildOpen: batchConnectDraft !== null || contactSync.resultsOpen || contactSync.discoverabilityConsentDialogProps.open || createCircleDialogOpen,
-  }} />;
+  };
 
+  return <ConnectCirclesTab
+    currentUserId={userId}
+    isActive={surface === "circles"}
+    onStateChange={setCirclesState}
+    onSearchActiveChange={setCircleSearchActive}
+    onRequestConnection={sendConnectRequest}
+    onCancelConnectionRequest={cancelConnectionRequest}
+    createDialogOpen={createCircleDialogOpen}
+    onCreateDialogOpenChange={setCreateCircleDialogOpen}
+    refreshToken={circleRefreshToken}
+    nativePresentation={{
+      selectSurface, ideas: circleIdeas, includeIdeas: !isFocusedCircleTask,
+      fallbackTabs: surface === "circles" && !isFocusedCircleTask
+        ? <TopShellTabs tabSet={{ ...CONNECT_SURFACE_TAB_DEFINITION, activeValue: surface }} onValueChange={commitSurface} />
+        : undefined,
+      render: (circleModel, circleBody) => <NativeConnectWorkspace
+        model={circleModel ?? connectionsModel}
+        renderFallback={() => renderPage(circleBody)}
+      />,
+    }}
+  />;
 }

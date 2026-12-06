@@ -52,8 +52,8 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
     { id: "preferences-appearance", rows: [
       { id: "preferences-theme", label: "Appearance", enabled: activeTheme !== null, artworkId: "appearance", options: [
         { id: "theme-light", label: "Light", symbol: "sun.max", selected: activeTheme === "light" },
-        { id: "theme-dark", label: "Dark", symbol: "moon", selected: activeTheme === "dark" },
         { id: "theme-system", label: "System", symbol: "desktopcomputer", selected: activeTheme === "system" || activeTheme === null },
+        { id: "theme-dark", label: "Dark", symbol: "moon", selected: activeTheme === "dark" },
       ] },
       { id: "preferences-accent", label: "Accent", enabled: !!palette, artworkId: "accent", options: [
         { id: "accent-blue", label: "Blue", ...(palette ? { colorHex: palette.blue } : {}), selected: accent === "blue" },
@@ -71,7 +71,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
           { id: "native-interface-off", label: "Off", selected: !nativeInterface.selected },
         ] }, ...(nativeInterface.pendingChange ? [{ id: "preferences-native-interface-undo", label: "Keep current interface", detail: "Cancel the pending change.", enabled: !nativeInterface.saving, artworkId: "appearance", chevron: true }] : [])] : []),
     ] },
-    { id: "preferences-notifications", title: "Notifications", rows: [
+    { id: "preferences-notifications-section", title: "Notifications", rows: [
       { id: "preferences-notifications", label: openDeviceSettings ? "Notification settings" : "Turn on notifications",
         enabled: !isRetryingPushRegistration, pending: isRetryingPushRegistration, symbol: "bell",
         chevron: openDeviceSettings },

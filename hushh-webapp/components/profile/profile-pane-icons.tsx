@@ -124,6 +124,16 @@ export function ProfilePaneConnectorsIcon(props: ProfilePaneIconProps) {
   );
 }
 
+/** Cloud hosting artwork matching the iOS `cloud` symbol in the Profile recipe. */
+export function ProfilePaneHostingIcon(props: ProfilePaneIconProps) {
+  return (
+    <PaneIcon {...props}>
+      <path d="M6.8 18.5h10.7a4.2 4.2 0 0 0 .7-8.35A5.7 5.7 0 0 0 7.2 8.4a4.1 4.1 0 0 0-.4 10.1Z" />
+      <path className="profile-pane-icon-accent" d="M9.5 14.5h5M12 12v5" />
+    </PaneIcon>
+  );
+}
+
 export function ProfilePaneInviteIcon(props: ProfilePaneIconProps) {
   return <PeoplePairIcon {...props} />;
 }

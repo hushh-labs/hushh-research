@@ -1,3 +1,4 @@
+import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import type { AgentTextAttachment } from "@/lib/agent/large-text-attachment";
 import type { DriveSearchSelection } from "@/lib/services/drive-search-service";
 
@@ -6,6 +7,8 @@ export type QueuedAgentPrompt = {
   text: string;
   /** Pasted text queued with this turn; sent as its own part, shown as a chip. */
   attachments?: AgentTextAttachment[];
+  /** Encrypted staged media/files queued with this turn (compact handles only). */
+  mediaAttachments?: AgentMediaAttachment[];
   createdAtMs: number;
   /**
    * An opaque, owner-selected Gmail information-request reference. It is
@@ -130,18 +133,23 @@ export class SerialAgentOperationQueue<T> {
     return this.items;
   }
 
-  async drain(run: (item: T) => Promise<void> | void): Promise<void> {
+  async drain(
+    run: (item: T) => Promise<void> | void,
+    beforeShift?: () => Promise<void> | void,
+  ): Promise<void> {
     if (this.draining) return;
     this.draining = true;
     try {
       while (this.items.length > 0) {
+        if (beforeShift) await beforeShift();
+        if (this.items.length === 0) break;
         const next = this.items.shift();
         if (next !== undefined) await run(next);
       }
     } finally {
       this.draining = false;
       if (this.items.length > 0) {
-        void this.drain(run);
+        void this.drain(run, beforeShift);
       }
     }
   }

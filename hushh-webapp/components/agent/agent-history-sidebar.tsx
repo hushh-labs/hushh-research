@@ -29,19 +29,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -51,12 +41,16 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { AnimatedMenuCrossIcon } from "@/components/agent/animated-menu-cross-icon";
 import { HusshOneLockup } from "@/components/brand/hussh-one-lockup";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
+import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
 import { parseChatTimestamp } from "@/lib/agent/chat-time-separators";
 import { cn } from "@/lib/utils";
 
 type AgentHistorySidebarProps = {
   conversations: AgentChatConversation[];
+  search?: ChatHistorySearch;
+  onSelectSearchResult?: (result: AgentChatSearchResult) => void;
   activeConversationId: string | null;
   loading?: boolean;
   disabled?: boolean;
@@ -137,8 +131,8 @@ export function resolveConversationCategory(
   return "Personal";
 }
 
-export function normalizeTitle(title: string): string {
-  return title.trim().replace(/\s+/g, " ");
+export function normalizeTitle(title: string | null | undefined): string {
+  return (typeof title === "string" ? title : "").trim().replace(/\s+/g, " ");
 }
 
 export function isPinnedOneStreamConversation(
@@ -249,6 +243,8 @@ export function conversationGroupKey(
 
 export function AgentHistorySidebar({
   conversations,
+  search,
+  onSelectSearchResult,
   activeConversationId,
   loading = false,
   disabled = false,
@@ -273,7 +269,6 @@ export function AgentHistorySidebar({
   onCreateNew,
   onSelectConversation,
   onRenameConversation,
-  onCategorizeConversation,
   onDeleteConversation,
 }: AgentHistorySidebarProps) {
   const shortcutInteraction = useShortcutIconMotion();
@@ -290,11 +285,10 @@ export function AgentHistorySidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<AgentChatConversation | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeCategory, setActiveCategory] = useState<string>("All");
-  const [customCategoryTarget, setCustomCategoryTarget] =
-    useState<AgentChatConversation | null>(null);
-  const [customCategoryDraft, setCustomCategoryDraft] = useState("");
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const searchQuery = search?.query ?? localSearchQuery;
+  const setSearchQuery = search?.setQuery ?? setLocalSearchQuery;
+  const searchingMessages = !!search && !!searchQuery.trim();
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
@@ -302,31 +296,13 @@ export function AgentHistorySidebar({
     () => focusedHistory(conversations, pinnedOneConversationId, showPinnedOneStream),
     [conversations, pinnedOneConversationId, showPinnedOneStream],
   );
-  const categorySummary = useMemo(() => historyCategories(chatConversations), [chatConversations]);
-
-  const effectiveActiveCategory =
-    activeCategory === "All" || categorySummary.counts.has(activeCategory)
-      ? activeCategory
-      : "All";
 
   const filteredConversations = useMemo(() => {
-    return chatConversations.filter((conversation) => {
-      const category = resolveConversationCategory(conversation);
-      if (
-        effectiveActiveCategory !== "All" &&
-        category !== effectiveActiveCategory
-      ) {
-        return false;
-      }
-      if (!trimmedQuery) return true;
-      return (
-        displayConversationLabel(conversation)
-          .toLowerCase()
-          .includes(trimmedQuery) ||
-        category.toLowerCase().includes(trimmedQuery)
-      );
-    });
-  }, [chatConversations, effectiveActiveCategory, trimmedQuery]);
+    if (!trimmedQuery) return chatConversations;
+    return chatConversations.filter((conversation) =>
+      displayConversationLabel(conversation).toLowerCase().includes(trimmedQuery),
+    );
+  }, [chatConversations, trimmedQuery]);
 
   const groupedConversations = useMemo(() => {
     const now = Date.now();
@@ -381,49 +357,12 @@ export function AgentHistorySidebar({
     void Promise.resolve(onDeleteConversation(targetId)).catch(() => undefined);
   };
 
-  const assignCategory = (conversationId: string, category: string | null) => {
-    if (!onCategorizeConversation) return;
-    const normalized = category ? normalizeCategoryLabel(category) : null;
-    void Promise.resolve(onCategorizeConversation(conversationId, normalized)).catch(
-      () => undefined,
-    );
-  };
-
-  const openCustomCategoryModal = (conversation: AgentChatConversation) => {
-    setCustomCategoryTarget(conversation);
-    setCustomCategoryDraft(
-      conversation.category_source === "custom"
-        ? normalizeCategoryLabel(conversation.category) ?? ""
-        : "",
-    );
-  };
-
-  const submitCustomCategory = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!customCategoryTarget) return;
-    const nextCategory = normalizeCategoryLabel(customCategoryDraft);
-    if (!nextCategory) return;
-    const targetId = customCategoryTarget.id;
-    setCustomCategoryTarget(null);
-    setCustomCategoryDraft("");
-    assignCategory(targetId, nextCategory);
-  };
-
   const renderConversationItem = (conversation: AgentChatConversation) => {
     const title = displayConversationLabel(conversation);
     const active = conversation.id === activeConversationId;
     const pending = actionPendingId === conversation.id;
     const isRenaming = renamingId === conversation.id;
     const timeLabel = formatRelativeTime(conversationTimestamp(conversation));
-    const resolvedCategory = resolveConversationCategory(conversation);
-    const isCustomCategory = conversation.category_source === "custom";
-    const menuCategoryChoices = Array.from(
-      new Set([
-        ...STANDARD_CHAT_CATEGORIES,
-        ...categorySummary.customNames,
-        ...(isCustomCategory ? [resolvedCategory] : []),
-      ]),
-    );
 
     if (collapsed && !isMobileMode) {
       return (
@@ -525,18 +464,24 @@ export function AgentHistorySidebar({
               aria-current={active ? "page" : undefined}
               title={title}
             >
-              <span className="flex min-w-0 items-baseline gap-2">
+              <span className="flex min-w-0 items-center gap-2.5">
               <span data-agent-history-row-title
-                className={cn("min-w-0 flex-1 whitespace-normal wrap-break-word leading-tight", isMobileMode ? "text-[13px]" : "text-[14px]")}>
+                className={cn("min-w-0 flex-1 truncate leading-[1.35]", isMobileMode ? "text-[13.5px]" : "text-[13.5px]")}>
                 {title}
               </span>
 
               {timeLabel ? (
                 <time
                   data-agent-history-row-description
-                  dateTime={new Date(conversationTimestamp(conversation)).toISOString()}
+                  dateTime={(() => {
+                    const ts = conversationTimestamp(conversation);
+                    const parsed = ts ? new Date(ts) : null;
+                    return parsed && Number.isFinite(parsed.getTime())
+                      ? parsed.toISOString()
+                      : undefined;
+                  })()}
                   className={cn(
-                    "shrink-0 whitespace-nowrap align-baseline text-[11px] tabular-nums font-normal text-[color:var(--one-chat-meta)]",
+                    "shrink-0 whitespace-nowrap text-[11px] tabular-nums font-normal text-[color:var(--one-chat-meta)]/85",
                     // Opacity preserves inline geometry on hover and focus.
                     !isMobileMode &&
                       "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 group-has-[[data-state=open]]:opacity-100",
@@ -546,20 +491,14 @@ export function AgentHistorySidebar({
                 </time>
               ) : null}
               </span>
-              {isCustomCategory ? (
-                <span
-                  data-testid="agent-history-row-category"
-                  className="mt-1 inline-flex max-w-full items-center truncate rounded-full bg-[color:var(--app-accent)]/[0.09] px-1.5 py-px text-[10px] font-medium leading-tight text-[color:var(--app-accent)] dark:bg-white/[0.09] dark:text-foreground/80"
-                >
-                  {resolvedCategory}
-                </span>
-              ) : null}
               {isMobileMode ? <MaterialRipple variant="none" effect="fade" disabled={disabled || pending} disableHover className="z-10" /> : null}
             </button>
 
             <div
               className={cn(
-                isMobileMode ? "w-11 shrink-0" : "w-8 shrink-0",
+                isMobileMode
+                  ? "w-9 shrink-0 transition-opacity duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[[data-state=open]]:opacity-100"
+                  : "w-8 shrink-0",
                 // Touch keeps it visible; desktop reveals it with the time,
                 // on hover or keyboard focus (focusing the row shows it before
                 // Tab reaches it), and holds it while the menu is open.
@@ -575,11 +514,11 @@ export function AgentHistorySidebar({
                 <DropdownMenuTrigger asChild>
                   <Button
                     type="button"
-                    variant="plain"
+                    variant="bare"
                     size="icon-xs"
                     showRipple={false}
                     className={cn(
-                      "group/row-actions bg-transparent p-0 text-foreground/65 hover:bg-transparent hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent",
+                      "group/row-actions rounded-[8px] bg-transparent p-0 text-foreground/65 shadow-none hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent",
                       isMobileMode ? "flex h-11 w-11 items-center justify-end pr-1" : "grid h-8 w-8 place-items-center",
                     )}
                     disabled={disabled || pending}
@@ -589,7 +528,7 @@ export function AgentHistorySidebar({
                     <span
                       data-agent-history-row-action-pill
                       className={cn(
-                        "grid place-items-center rounded-[8px] transition-colors duration-150 motion-reduce:transition-none group-hover/row-actions:bg-foreground/[0.07] group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
+                        "grid place-items-center rounded-[8px] transition-colors duration-[120ms] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
                         isMobileMode ? "size-8" : "size-7",
                       )}
                     >
@@ -608,63 +547,24 @@ export function AgentHistorySidebar({
                   alignOffset={isMobileMode ? 0 : -6}
                   collisionPadding={12}
                   // Drawer menus share Profile's material even through a portal.
-                  className="w-max min-w-0 max-w-[calc(100vw-24px)] rounded-[17px] border-0 bg-[color:var(--one-chat-menu,var(--popover))] p-1 text-foreground shadow-[0_12px_32px_-10px_rgba(0,0,0,0.22),0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.4)]"
+                  className="flex w-max min-w-[9.5rem] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[17px] border border-[color:var(--app-glass-border)] bg-[color:var(--one-chat-menu,var(--popover))] p-1.5 text-foreground shadow-[0_12px_32px_-10px_rgba(0,0,0,0.22),0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.4)]"
                 >
-                  {/* Bring the labels closer while keeping both 44px tap targets. */}
+                  {/* Concentric 11px inner radius inside 17px card with 6px padding; symmetric vertical centering keeps icon and text centered inside the hover pill. */}
                   <DropdownMenuItem
-                    className="h-11 cursor-pointer gap-3 rounded-[14px] px-3 pt-2.5 pb-0.5 text-[15px] focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground [&_svg]:!size-[18px]"
+                    className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground [&_svg]:!size-[18px] [&_svg]:shrink-0"
                     onSelect={() => startRename(conversation)}
                   >
                     <Pencil aria-hidden="true" />
-                    Rename
+                    <span>Rename</span>
                   </DropdownMenuItem>
-                  {onCategorizeConversation ? (
-                    <>
-                      <DropdownMenuSeparator className="my-1 bg-[color:var(--one-chat-divider)]" />
-                      <DropdownMenuLabel className="px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[color:var(--one-chat-meta)]">
-                        Category
-                      </DropdownMenuLabel>
-                      {menuCategoryChoices.map((choice) => {
-                        const selected = resolvedCategory === choice;
-                        return (
-                          <DropdownMenuItem
-                            key={choice}
-                            className="h-9 cursor-pointer justify-between gap-3 rounded-[12px] px-3 text-[13.5px] focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground"
-                            onSelect={() => assignCategory(conversation.id, choice)}
-                          >
-                            <span className="truncate">{choice}</span>
-                            {selected ? (
-                              <Check className="size-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
-                            ) : null}
-                          </DropdownMenuItem>
-                        );
-                      })}
-                      <DropdownMenuItem
-                        className="h-9 cursor-pointer gap-2 rounded-[12px] px-3 text-[13.5px] text-[color:var(--app-accent)] focus:!bg-[color:var(--one-chat-row-active)] focus:!text-[color:var(--app-accent)]"
-                        onSelect={() => openCustomCategoryModal(conversation)}
-                      >
-                        <Plus className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span>Custom topic…</span>
-                      </DropdownMenuItem>
-                      {isCustomCategory ? (
-                        <DropdownMenuItem
-                          className="h-9 cursor-pointer gap-2 rounded-[12px] px-3 text-[13px] text-muted-foreground focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground"
-                          onSelect={() => assignCategory(conversation.id, null)}
-                        >
-                          <span>Automatic category</span>
-                        </DropdownMenuItem>
-                      ) : null}
-                      <DropdownMenuSeparator className="my-1 bg-[color:var(--one-chat-divider)]" />
-                    </>
-                  ) : null}
                   <DropdownMenuItem
                     variant="destructive"
                     // Inherit the row color even when it transitions on focus.
-                    className="h-11 cursor-pointer gap-3 rounded-[14px] px-3 pt-0.5 pb-2.5 text-[15px] data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px]"
+                    className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
                     onSelect={() => setDeleteTarget(conversation)}
                   >
                     <Trash2 inheritColor aria-hidden="true" />
-                    Delete
+                    <span>Delete</span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>}
@@ -686,6 +586,9 @@ export function AgentHistorySidebar({
         type="search"
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
+        maxLength={128}
+        disabled={disabled}
+        onKeyDown={(event) => { if (event.key === "Escape" && searchQuery) { event.stopPropagation(); setSearchQuery(""); } }}
         // Short, as in the reference: "Search chats" was cut to "Search ch"
         // in the narrower column. The accessible name keeps the full phrase.
         placeholder="Search"
@@ -693,9 +596,10 @@ export function AgentHistorySidebar({
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}
+        enterKeyHint="search"
         className={cn(
-          "rounded-full border border-[color:var(--one-chat-search-border)] bg-[color:var(--one-chat-search-bg)] pl-9 pr-9 text-[14px] text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25",
-          isMobileMode ? "h-11" : "h-9",
+          "rounded-full border border-[color:var(--one-chat-search-border)] bg-[color:var(--one-chat-search-bg)] pl-9 pr-9 text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 [&::-webkit-search-cancel-button]:appearance-none",
+          isMobileMode ? "h-11 text-[16px]" : "h-9 text-[14px]",
         )}
       />
       <SearchClearButton
@@ -705,57 +609,10 @@ export function AgentHistorySidebar({
       />
     </div>
   );
-  const categoryFilterBar =
-    chatConversations.length > 0 && categorySummary.ordered.length > 0 ? (
-      <div
-        data-testid="agent-history-category-bar"
-        role="tablist"
-        aria-label="Chat categories"
-        className={cn(
-          "flex min-w-0 w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-          isMobileMode ? "px-[var(--page-inline-gutter-standard)]" : "px-3",
-        )}
-      >
-        {["All", ...categorySummary.ordered].map((categoryName) => {
-          const selected = effectiveActiveCategory === categoryName;
-          const count =
-            categoryName === "All"
-              ? chatConversations.length
-              : (categorySummary.counts.get(categoryName) ?? 0);
-          return (
-            <button
-              key={categoryName}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              data-testid={`agent-history-category-${categoryName.toLowerCase().replace(/\s+/g, "-")}`}
-              onClick={() => setActiveCategory(categoryName)}
-              className={cn(
-                "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium leading-none outline-none transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50",
-                selected
-                  ? "bg-foreground text-background shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:bg-white dark:text-zinc-950"
-                  : "border border-[color:var(--one-chat-divider)] bg-transparent text-[color:var(--one-chat-meta)] hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground",
-              )}
-            >
-              <span>{categoryName}</span>
-              <span
-                className={cn(
-                  "text-[10px] tabular-nums",
-                  selected ? "opacity-75" : "opacity-60",
-                )}
-              >
-                {count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    ) : null;
-
   // Quiet list rows, as in the reference: no pill outline or glass, only a
   // hover fill. The shared control keeps its focus ring and ripple.
   const footerButtonClassName = cn(
-    "h-11 min-h-11 w-full rounded-[12px] border-transparent bg-transparent text-[14px] font-medium text-foreground shadow-none hover:bg-[color:var(--one-chat-row-hover)] sm:text-[14px]",
+    "h-11 min-h-11 w-full rounded-[12px] border-transparent bg-transparent text-[14px] font-medium text-foreground shadow-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--one-chat-row-hover)] sm:text-[14px]",
     railMode ? "justify-center px-0 sm:px-0" : "justify-start gap-3 px-3 sm:gap-3 sm:px-3",
     isMobileMode && "text-[13px] sm:text-[13px]",
   );
@@ -769,9 +626,9 @@ export function AgentHistorySidebar({
           // The modal drawer's outer frame owns its inset and material.
           // The persistent desktop column keeps the workspace surface.
           isMobileMode
-            ? "bg-[color:var(--one-chat-sidebar)]"
+            ? "h-full w-full flex-1 bg-[color:var(--one-chat-sidebar)]"
             : "border-r border-[color:var(--one-chat-divider)] bg-[color:var(--one-chat-sidebar)]",
-          railMode ? "w-16" : "w-60",
+          !isMobileMode && (railMode ? "w-16" : "w-60"),
           className
         )}
         aria-label="Agent chat history"
@@ -782,15 +639,15 @@ export function AgentHistorySidebar({
           <div data-stationary-panel-chrome data-agent-history-header data-agent-history-header-layout="aligned" className="flex h-[var(--agent-chat-header-row-height)] shrink-0 items-center gap-3 px-[var(--agent-chat-header-inline-gutter)]">
               {onClose && !hideCloseButton ? (
                 <span data-agent-history-close>{closeControl ?? <ShellActionSurface
-                  variant="icon" className="size-11 text-foreground" onClick={onClose}
+                  variant="icon" className="size-11 !border-0 !bg-transparent !shadow-none text-foreground" onClick={onClose}
                   aria-label="Close chat history" title="Close chat history"
-                ><AnimatedMenuCrossIcon isOpen /></ShellActionSurface>}</span>
+                ><span aria-hidden="true" className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--profile-pane-surface-soft,var(--app-glass-surface))]"><AnimatedMenuCrossIcon isOpen /></span></ShellActionSurface>}</span>
               ) : null}
               <div className="flex min-w-0 items-center gap-2">
                 <h2 data-agent-history-title className="truncate text-[20px] font-semibold leading-[23px] tracking-[-0.025em] text-foreground">
                   {listTitle}
                 </h2>
-                {chatConversations.length > 0 ? (
+                {!searchingMessages && chatConversations.length > 0 ? (
                   <span className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-[color:var(--one-chat-meta)]">
                     {chatConversations.length}
                   </span>
@@ -802,7 +659,7 @@ export function AgentHistorySidebar({
         {isMobileMode ? (
           <>
             {showPinnedOneStream ? (
-              <div data-agent-history-controls className="px-4 pb-2.5 pt-1">
+              <div data-agent-history-controls className="relative z-10 shrink-0 border-b border-[color:var(--profile-pane-hair)] bg-[color:var(--background)] px-[var(--page-inline-gutter-standard)] pb-3 pt-1">
                 <button
                   type="button"
                   data-testid="agent-history-pinned-one"
@@ -841,33 +698,8 @@ export function AgentHistorySidebar({
                 </button>
               </div>
             ) : null}
-            <div data-agent-history-controls className="px-4 pb-1">
-              {showPinnedOneStream ? (
-                <div
-                  data-agent-history-chats-label
-                  className="border-t border-[color:var(--one-chat-divider)] px-2 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--one-chat-meta)]"
-                >
-                  Chats
-                </div>
-              ) : null}
-              {puppyFootnote}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-chat-new-button
-                className="flex h-11 w-full items-center justify-start gap-2 rounded-[12px] border-0 bg-transparent px-3 text-[15px] font-medium text-foreground shadow-none transition-[transform,background-color] motion-reduce:transition-none duration-150 hover:bg-[color:var(--one-chat-row-hover)] active:bg-[color:var(--one-chat-row-active)] dark:bg-transparent dark:hover:bg-[color:var(--one-chat-row-hover)]"
-                onClick={onCreateNew}
-                disabled={createNewDisabled}
-                aria-label="Create new chat"
-                title="Create new chat"
-              >
-                <Plus className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                <span data-agent-history-row-title>New chat</span>
-              </Button>
-            </div>
-            <div data-agent-history-controls className="pb-1 pt-1.5">{searchField}</div>
-            {categoryFilterBar}
+            {puppyFootnote}
+
           </>
         ) : railMode ? (
           <div className="flex w-full flex-col items-center gap-2 p-3">
@@ -910,6 +742,7 @@ export function AgentHistorySidebar({
               type="button"
               variant="ghost"
               size="icon"
+              data-chat-new-button
               className="h-11 w-11 rounded-xl text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
               onClick={onCreateNew}
               disabled={createNewDisabled}
@@ -967,30 +800,12 @@ export function AgentHistorySidebar({
                 </div>
               </div>
             ) : null}
-            {/* Search first, scoped directly to Chats, then New chat beside it. */}
-            <div className={cn("flex shrink-0 items-center gap-2 px-3", showPinnedOneStream ? "py-1" : "h-[var(--agent-chat-header-height,4rem)] pt-[var(--agent-chat-header-safe-top,0px)]")}>
-              {searchField}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                data-chat-new-button
-                className="h-11 w-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
-                onClick={onCreateNew}
-                disabled={createNewDisabled}
-                aria-label="Create new chat"
-                title="New chat"
-              >
-                <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
-              </Button>
-            </div>
-            {categoryFilterBar}
           </>
         )}
 
         {!isMobileMode && !railMode && puppyFootnote ? <div className="px-4">{puppyFootnote}</div> : null}
 
-        <div className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 pt-0.5 scrollbar-thin scrollbar-thumb-black/10 dark:scrollbar-thumb-white/10 scrollbar-track-transparent", isMobileMode ? "px-[var(--page-inline-gutter-standard)]" : "px-2.5")}>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 pt-2 scrollbar-thin scrollbar-thumb-black/10 dark:scrollbar-thumb-white/10 scrollbar-track-transparent", isMobileMode ? "px-[var(--page-inline-gutter-standard)]" : "px-2.5")}>
           {railMode ? <div className="h-2" aria-hidden="true" /> : null}
 
           {!railMode && surface === "one" ? driveActivity : null}
@@ -1003,7 +818,7 @@ export function AgentHistorySidebar({
             </div>
           ) : null}
 
-          {!railMode && !loading && chatConversations.length === 0 ? (
+          {!railMode && !searchingMessages && !loading && chatConversations.length === 0 ? (
             <div className="my-3 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[color:var(--one-chat-divider)] px-4 py-8 text-center">
               <div className="mb-2.5 grid h-10 w-10 place-items-center rounded-xl bg-[color:var(--one-chat-field)] text-muted-foreground">
                 <MessageSquare className="h-5 w-5 opacity-70" aria-hidden="true" />
@@ -1027,7 +842,7 @@ export function AgentHistorySidebar({
           ) : null}
 
           {!railMode &&
-          !loading &&
+          !searchingMessages && !loading &&
           chatConversations.length > 0 &&
           filteredConversations.length === 0 ? (
             <div className="my-3 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[color:var(--one-chat-divider)] px-4 py-7 text-center">
@@ -1036,9 +851,7 @@ export function AgentHistorySidebar({
               </div>
               <p className="text-[13px] font-semibold text-foreground/80">No matches found</p>
               <p className="mt-0.5 max-w-[210px] truncate text-[11.5px] text-muted-foreground">
-                {searchQuery.trim()
-                  ? `No chats match “${searchQuery.trim()}”`
-                  : `No chats in ${effectiveActiveCategory}`}
+                {`No chats match “${searchQuery.trim()}”`}
               </p>
               <Button
                 type="button"
@@ -1047,15 +860,35 @@ export function AgentHistorySidebar({
                 className="mt-2 h-8 text-xs text-muted-foreground hover:text-foreground"
                 onClick={() => {
                   setSearchQuery("");
-                  setActiveCategory("All");
                 }}
               >
-                {searchQuery.trim() ? "Clear search" : "Show all chats"}
+                Clear search
               </Button>
             </div>
           ) : null}
 
-          {railMode ? (
+          {searchingMessages ? (
+            <div aria-label="Chat search results" aria-busy={search.pending} className="space-y-1 py-2">
+              {search.titleOnly ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Showing chat titles. Message search is not available yet.</p> : null}
+              {search.results.map((result) => (
+                <button key={`${result.conversation.id}:${result.messageId ?? "title"}`} type="button"
+                  className="block min-h-11 w-full rounded-xl px-3 py-3 text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"
+                  disabled={disabled} onClick={() => onSelectSearchResult?.(result)}>
+                  {result.excerpt ? <p className="line-clamp-3 text-[14px] leading-relaxed"><SearchExcerpt text={result.excerpt} query={searchQuery} /></p> : null}
+                  <p className={cn("mt-1 truncate text-[12px]", result.excerpt ? "text-muted-foreground" : "text-foreground")}>
+                    {displayConversationLabel(result.conversation)}
+                    {result.createdAt ? ` · ${formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0)}` : ""}
+                  </p>
+                </button>
+              ))}
+              {search.pending ? <div role="status" className="flex min-h-11 items-center gap-2 px-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" />Searching messages…</div> : null}
+              {search.error ? <div role="status" className="px-3 py-3 text-sm text-muted-foreground">Search couldn’t finish. <Button variant="ghost" size="sm" onClick={search.retry}>Try again</Button></div> : null}
+              {!search.pending && !search.error && !search.incomplete && !search.results.length ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">No matches found</p> : null}
+              {search.limited ? <p className="px-3 py-2 text-xs text-muted-foreground">Refine your search for more matches.</p> : null}
+              {search.incomplete ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Some chats couldn’t be searched.</p> : null}
+              {!search.pending && search.hasMore && !search.error ? <Button variant="ghost" className="min-h-11 w-full" onClick={search.more}>More results</Button> : null}
+            </div>
+          ) : railMode ? (
             <div
               className="space-y-1"
               role="list"
@@ -1134,6 +967,24 @@ export function AgentHistorySidebar({
             ) : null}
           </div>
         ) : null}
+        {!railMode ? (
+          <div
+            data-agent-history-search-controls
+            className={cn(
+              "flex shrink-0 items-center gap-2 border-t border-[color:var(--one-chat-divider)] pt-3",
+              isMobileMode
+                ? "px-[var(--page-inline-gutter-standard)] pb-3"
+                : "px-4 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]",
+            )}
+          >
+            {searchField}
+            <Button type="button" variant="ghost" size="icon" data-chat-new-button
+              className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground"
+              onClick={onCreateNew} disabled={createNewDisabled} aria-label="Create new chat" title="New chat">
+              <Pencil className="size-[19px]" aria-hidden="true" />
+            </Button>
+          </div>
+        ) : null}
         </SidePanelMotionBody>
       </aside>
 
@@ -1167,54 +1018,13 @@ export function AgentHistorySidebar({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <Dialog
-        open={Boolean(customCategoryTarget)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setCustomCategoryTarget(null);
-            setCustomCategoryDraft("");
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-[360px]" srDescription="Assign a custom category topic to this chat.">
-          <DialogHeader>
-            <DialogTitle>Custom category</DialogTitle>
-            <DialogDescription>
-              Organize this conversation under your own topic.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={submitCustomCategory} className="space-y-4">
-            <Input
-              value={customCategoryDraft}
-              onChange={(event) => setCustomCategoryDraft(event.target.value)}
-              placeholder="e.g. Advisory, Travel, Family"
-              aria-label="Category name"
-              maxLength={32}
-              autoFocus
-              autoComplete="off"
-            />
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  setCustomCategoryTarget(null);
-                  setCustomCategoryDraft("");
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={!normalizeCategoryLabel(customCategoryDraft)}
-              >
-                Save
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </>
   );
+}
+
+function SearchExcerpt({ text, query }: { text: string; query: string }) {
+  const normalized = query.trim().toLocaleLowerCase();
+  const position = text.toLocaleLowerCase().indexOf(normalized);
+  if (!normalized || position < 0) return text;
+  return <>{text.slice(0, position)}<mark className="bg-transparent font-semibold text-foreground">{text.slice(position, position + normalized.length)}</mark>{text.slice(position + normalized.length)}</>;
 }

@@ -12,6 +12,7 @@ import base64
 import hashlib
 import ipaddress
 import json
+import logging
 import re
 import secrets
 from datetime import UTC, datetime, time, timedelta
@@ -33,6 +34,7 @@ from hushh_mcp.services.calendar_attendance_confirmation import (
     send_reviewed_organizer_mail,
 )
 from hushh_mcp.services.calendar_decline_comment import clean_decline_reason, patch_with_comment
+from hushh_mcp.services.calendar_holds import CalendarHoldService, hold_hours, holds_enabled
 from hushh_mcp.services.calendar_invitations import own_attendee
 from hushh_mcp.services.gmail_delivery_service import get_gmail_delivery_service
 from hushh_mcp.services.google_calendar_service import (
@@ -41,6 +43,8 @@ from hushh_mcp.services.google_calendar_service import (
 )
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.product_value_receipts import capture_value_epoch, record_calendar_effect
+
+logger = logging.getLogger(__name__)
 
 _READABLE_CALENDAR_ROLES = frozenset({"reader", "writer", "owner", "writerWithoutPrivateAccess"})
 _INVENTORY_MAX = 100
@@ -100,6 +104,32 @@ def _recipient_origin(value: str | None) -> str:
             "calendar_rescheduling_unavailable",
         ) from exc
     return (value or "").rstrip("/")
+
+
+def proposed_time_paragraph(
+    start_at: str, end_at: str, minutes: int, time_zone: str, *, hold: bool
+) -> str:
+    """The exact time an owner offers, as the organizer's email states it.
+
+    One wording for a shared owner's reviewed email and a private agent's draft, so the
+    owner reviews the same sentence whichever cloud holds their Google login.
+    """
+    display_zone = ZoneInfo(time_zone)
+
+    def label(value: str) -> str:
+        return (
+            datetime.fromisoformat(value.replace("Z", "+00:00"))
+            .astimezone(display_zone)
+            .strftime("%d %b %Y, %H:%M")
+        )
+
+    text = (
+        f"\n\nProposed time: {label(start_at)} – {label(end_at)} ({time_zone}), {minutes} minutes. "
+        "Please confirm and update your invitation."
+    )
+    if hold:
+        text += f"\nI am holding this time for {hold_hours()} hours."
+    return text
 
 
 def day_window(
@@ -199,9 +229,22 @@ class CalendarScheduleService:
         return await asyncio.to_thread(self.db.execute_raw, sql, params)
 
     async def today(
-        self, *, user_id: str, date: str, time_zone: str, include_hidden_invitations: bool = False
+        self,
+        *,
+        user_id: str,
+        date: str,
+        time_zone: str,
+        include_hidden_invitations: bool = False,
+        through: str | None = None,
     ):
-        start, end = day_window(date, time_zone)
+        """One civil day, or the inclusive civil dates ``date`` through ``through``.
+
+        The range form feeds the Week and Month views with exactly the same
+        per-event contract as a single day, so a meeting never reads differently
+        in two views.
+        """
+        start = day_window(date, time_zone)[0]
+        end = day_window(through or date, time_zone)[1]
         binding = await self._read_binding(user_id)
         calendars = await self._included_calendars(user_id, binding=binding)
         unreadable = [
@@ -221,6 +264,7 @@ class CalendarScheduleService:
                     end=end,
                     binding=binding,
                     include_hidden_invitations=include_hidden_invitations,
+                    through=through,
                 )
 
         tasks = [
@@ -261,6 +305,7 @@ class CalendarScheduleService:
         return {
             "events": events,
             "date": date,
+            **({"through": through} if through else {}),
             "time_zone": time_zone,
             "calendars": calendars,
             "unreadable_calendars": unreadable,
@@ -268,7 +313,16 @@ class CalendarScheduleService:
         }
 
     async def _day_events(
-        self, *, user_id, calendar, date, start, end, binding, include_hidden_invitations=False
+        self,
+        *,
+        user_id,
+        calendar,
+        date,
+        start,
+        end,
+        binding,
+        include_hidden_invitations=False,
+        through=None,
     ):
         # Google matches all-day dates using the source calendar's zone. Fetch
         # around both civil days, then apply the selected day's exact contract.
@@ -276,7 +330,8 @@ class CalendarScheduleService:
         query_start, query_end = start - timedelta(days=2), end + timedelta(days=2)
         if calendar.get("time_zone"):
             try:
-                source_start, source_end = day_window(date, calendar["time_zone"])
+                source_start = day_window(date, calendar["time_zone"])[0]
+                source_end = day_window(through or date, calendar["time_zone"])[1]
                 query_start, query_end = min(start, source_start), max(end, source_end)
             except GoogleConnectionError:
                 # Some valid source zones skip/repeat midnight. Keep the broad
@@ -302,7 +357,7 @@ class CalendarScheduleService:
                     raise _error(
                         "The day's events could not be checked.", 502, "calendar_invalid_response"
                     )
-                if not self._event_in_day(event, date=date, start=start, end=end):
+                if not self._event_in_day(event, date=date, start=start, end=end, through=through):
                     continue
                 events[event["id"]] = {
                     **event,
@@ -331,7 +386,7 @@ class CalendarScheduleService:
         raise _error("Too many events to load this day. Open Google Calendar to see them all.")
 
     @staticmethod
-    def _event_in_day(event, *, date, start, end):
+    def _event_in_day(event, *, date, start, end, through=None):
         try:
             left, right = event["start"], event["end"]
             if left.get("date") and right.get("date"):
@@ -339,7 +394,10 @@ class CalendarScheduleService:
                 last = local_date.fromisoformat(right["date"])
                 if last <= first:
                     raise ValueError()
-                return first <= local_date.fromisoformat(date) < last
+                # An all-day event ends on an exclusive civil date.
+                return first <= local_date.fromisoformat(through or date) and last > (
+                    local_date.fromisoformat(date)
+                )
             first = datetime.fromisoformat(left["dateTime"].replace("Z", "+00:00"))
             last = datetime.fromisoformat(right["dateTime"].replace("Z", "+00:00"))
             if first.tzinfo is None or last.tzinfo is None or last <= first:
@@ -803,7 +861,14 @@ class CalendarScheduleService:
             raise _error("The invitation could not be checked. Try again.", 502)
         return event, patch, email
 
-    async def _invitation_conflicts(self, *, user_id, event, calendar_id, time_zone, binding):
+    async def _invitation_availability(
+        self, *, user_id, event, calendar_id, time_zone, binding, suggest=False, opening_date=None
+    ):
+        """Conflicts for the invitation's whole interval on every connected account.
+
+        Coverage is explicit: an account or calendar that could not be read leaves the
+        state unknown, never free. Only the invited account is ever written to.
+        """
         from hushh_mcp.services.calendar_invitations import event_bounds, occurrence_key
 
         calendars = await self._included_calendars(user_id, binding=binding)
@@ -839,7 +904,230 @@ class CalendarScheduleService:
         )
         if selected is None:
             raise _error("This invitation changed. Load it again before responding.", 409)
-        return selected["conflicts"], [c["id"] for c in snapshot["unreadable_calendars"]]
+        invited_id = getattr(self.calendar.connections, "account_id", "default")
+        unreadable = {c["id"] for c in snapshot["unreadable_calendars"]}
+        label = lambda c: {"id": c["id"], "name": c.get("name") or ""}  # noqa: E731
+        conflicts = [
+            {**c, "account_id": invited_id, "account_email": snapshot["account_email"]}
+            for c in selected["conflicts"]
+        ]
+        unchecked = [c["id"] for c in snapshot["unreadable_calendars"]]
+        accounts = [
+            {
+                "account_id": invited_id,
+                "account_email": snapshot["account_email"],
+                "invited": True,
+                "status": "incomplete" if unreadable else "checked",
+                "calendars": [label(c) for c in snapshot["calendars"] if c["id"] not in unreadable],
+                "unchecked_calendars": [label(c) for c in snapshot["unreadable_calendars"]],
+            }
+        ]
+        owner = getattr(self.calendar.connections, "owner", self.calendar.connections)
+        board = None
+        if callable(getattr(owner, "calendar_accounts_status", None)):
+            from hushh_mcp.services.calendar_account_board_service import (
+                CalendarAccountBoardService,
+            )
+
+            board = CalendarAccountBoardService(owner)
+            try:
+                coverage = await board.invitation_coverage(
+                    user_id=user_id, focus=focus, invited_account_id=invited_id, time_zone=time_zone
+                )
+            except GoogleConnectionError as exc:
+                # Without the account inventory the other calendars are unknown, not free.
+                coverage = {"accounts": []}
+                accounts.append(
+                    {
+                        "account_id": "*",
+                        "account_email": None,
+                        "invited": False,
+                        "status": "unavailable",
+                        "reason_code": exc.reason_code or "calendar_accounts_unavailable",
+                        "calendars": [],
+                        "unchecked_calendars": [],
+                    }
+                )
+                unchecked.append("*:*")
+            for other in coverage["accounts"]:
+                conflicts.extend(other.pop("conflicts"))
+                accounts.append({**other, "invited": False})
+                unchecked.extend(
+                    f"{other['account_id']}:{c['id']}" for c in other["unchecked_calendars"]
+                )
+                if other["status"] == "unavailable":
+                    unchecked.append(f"{other['account_id']}:*")
+        complete = all(item["status"] == "checked" for item in accounts)
+        state = "busy" if conflicts else "free" if complete else "unknown"
+        openings: list[dict[str, str]] = []
+        day: dict[str, Any] | None = None
+        if opening_date:
+            # Another time on a chosen day does not depend on whether the original is free.
+            day = {"date": opening_date, "openings": [], "complete": False, "limited": False}
+            if board is not None:
+                try:
+                    day = await board.day_openings(
+                        user_id=user_id, focus=focus, time_zone=time_zone, date=opening_date
+                    )
+                except GoogleConnectionError as exc:
+                    if exc.status_code == 422:
+                        raise
+            openings = day["openings"]
+        elif suggest and state == "busy" and board is not None and complete:
+            try:
+                openings = await board.shared_openings(
+                    user_id=user_id, focus=focus, time_zone=time_zone
+                )
+            except GoogleConnectionError:
+                openings = []
+        return {
+            "conflicts": conflicts,
+            "unchecked": unchecked,
+            "availability": {
+                "state": state,
+                "complete": complete,
+                "checked_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "accounts": accounts,
+                "suggested_openings": openings,
+                **(
+                    {
+                        "openings_date": day["date"],
+                        "openings_complete": day["complete"],
+                        "openings_limited": day["limited"],
+                    }
+                    if day is not None
+                    else {}
+                ),
+            },
+        }
+
+    async def invitation_decision(
+        self,
+        *,
+        user_id,
+        event_id,
+        calendar_id,
+        time_zone,
+        expected_account_email=None,
+        opening_date=None,
+    ):
+        """The invitation's whole interval checked on every connected account, without replying.
+
+        The same check an accept review makes, so what the card shows is what accepting would
+        find: the meetings that overlap, which calendars were and were not read, and the earliest
+        openings free on every connected account for the full duration. Nothing is written.
+
+        With ``opening_date`` (a local ``YYYY-MM-DD``) the openings are instead the times on that
+        day that fit the full length on every connected account, whether or not the original
+        request is free, and the answer says whether every calendar was read for that day.
+        """
+        binding = await self._read_binding(user_id)
+        event, _patch, email = await self._event(
+            user_id, event_id, calendar_id, binding, "accepted"
+        )
+        require_review_account_email(expected_account_email, email)
+        checked = await self._invitation_availability(
+            user_id=user_id,
+            event=event,
+            calendar_id=calendar_id,
+            time_zone=time_zone,
+            binding=binding,
+            suggest=True,
+            opening_date=opening_date,
+        )
+        await self.calendar._check_read_binding(user_id, binding)
+        return {
+            "event_id": event_id,
+            "calendar_id": calendar_id,
+            "account_email": email,
+            "conflicts": checked["conflicts"],
+            "availability": checked["availability"],
+        }
+
+    async def respond_direct(
+        self,
+        *,
+        user_id,
+        event_id,
+        calendar_id,
+        response_status,
+        time_zone,
+        reason="",
+        accept_conflicts=False,
+        expected_account_email=None,
+    ):
+        """Answer one invitation on the owner's own calendar: no email, no hold, no stored review.
+
+        The Calendar write is the whole of it. The invitation is read again, one already answered
+        is refused, an accept is checked on every connected calendar and a clash is refused until
+        the owner has said they accept it, and the change is sent with the event's etag so an
+        invitation that moved is refused. The answer is read back before it is reported.
+        """
+        if response_status not in {"accepted", "declined", "tentative"}:
+            raise _error("Choose a valid invitation response.")
+        binding = await self._read_binding(user_id)
+        event, patch, email = await self._event(
+            user_id, event_id, calendar_id, binding, response_status
+        )
+        require_review_account_email(expected_account_email, email)
+        own = own_attendee(event, email, raw=True) or {}
+        _require_unanswered_invitation(own.get("responseStatus"), "rsvp", False)
+        if response_status == "accepted" and not accept_conflicts:
+            checked = await self._invitation_availability(
+                user_id=user_id,
+                event=event,
+                calendar_id=calendar_id,
+                time_zone=time_zone,
+                binding=binding,
+            )
+            if checked["availability"]["state"] != "free":
+                raise _error(
+                    "This time is already booked or could not be fully checked. Confirm to accept anyway.",
+                    409,
+                    "calendar_conflict_unconfirmed",
+                )
+        await self.calendar._check_read_binding(user_id, binding)
+        comment = clean_decline_reason(reason, response_status)
+        result: dict[str, Any] = {
+            "calendar": "failed",
+            "email": "not_sent",
+            "calendar_error": None,
+            "email_error": None,
+        }
+        try:
+            response = await self.calendar._request(
+                user_id=user_id,
+                method="PATCH",
+                path=f"/calendars/{quote(calendar_id, safe='')}/events/{quote(event_id, safe='')}",
+                access="manage",
+                headers={"If-Match": event["etag"]},
+                params={"sendUpdates": "all"},
+                payload=patch_with_comment(patch, comment),
+                expected_binding=binding,
+            )
+        except GoogleConnectionError as exc:
+            # A write that may have landed is unknown, never failed: the owner checks before retrying.
+            result["calendar"] = "unknown" if exc.status_code in (409, 502, 503, 504) else "failed"
+            result["calendar_error"] = str(exc)
+            return result
+        mine = next(
+            (
+                item
+                for item in response.get("attendees", [])
+                if str(item.get("email") or "").casefold() == email.casefold()
+            ),
+            {},
+        )
+        if mine.get("responseStatus") != response_status or (
+            comment and mine.get("comment") != comment
+        ):
+            result["calendar"] = "unknown"
+            result["calendar_error"] = (
+                "Calendar did not confirm your response. Check the invitation before retrying."
+            )
+            return result
+        result["calendar"] = response_status
+        return result
 
     async def _proposed_time(self, *, user_id, date, time_zone, start_time, end_time):
         """An exact proposal, never represented as a free opening when busy."""
@@ -894,7 +1182,18 @@ class CalendarScheduleService:
         response_status: str = "declined",
         expected_account_email: str | None = None,
         review_kind: AttendanceReviewKind = "legacy_owner",
+        hold: bool = False,
     ):
+        if hold and not (
+            offer_times and exact_time and response_status == "declined" and not mail_only_retry
+        ):
+            raise _error("A hold needs one exact alternative time offered with your decline.")
+        if hold and not holds_enabled():
+            raise _error(
+                "Holding a time is switched off right now. Offer the time without a hold.",
+                409,
+                "calendar_hold_unavailable",
+            )
         if compose_message and not (send_message or offer_times):
             raise _error("Email composition requires an organiser message.")
         if (offer_times or send_message) and response_status != "declined":
@@ -921,15 +1220,18 @@ class CalendarScheduleService:
                 "This invitation is no longer declined. Review it again before sending Mail.",
                 409,
             )
-        conflicts, unchecked = [], []
+        conflicts, unchecked, availability = [], [], None
         if response_status == "accepted":
-            conflicts, unchecked = await self._invitation_conflicts(
+            checked = await self._invitation_availability(
                 user_id=user_id,
                 event=event,
                 calendar_id=calendar_id,
                 time_zone=time_zone,
                 binding=binding,
+                suggest=True,
             )
+            conflicts, unchecked = checked["conflicts"], checked["unchecked"]
+            availability = checked["availability"]
         review_id = secrets.token_urlsafe(24)
         await self.calendar._check_read_binding(user_id, binding)
         plan = {
@@ -976,6 +1278,21 @@ class CalendarScheduleService:
                 alternatives = [
                     {key: proposed[key] for key in ("start_at", "end_at", "duration_minutes")}
                 ]
+                if hold:
+                    if conflicts:
+                        raise _error(
+                            "This time is not free on every included calendar, so it cannot be held. Choose another time.",
+                            409,
+                            "calendar_hold_conflict",
+                        )
+                    plan["hold"] = {
+                        "calendar_id": "primary",
+                        "start_at": proposed["start_at"],
+                        "end_at": proposed["end_at"],
+                        "time_zone": time_zone,
+                        "title": str(event.get("summary") or "our meeting"),
+                        "organizer_email": organizer_email,
+                    }
             elif offer_times:
                 openings = await self.availability(
                     user_id=user_id,
@@ -1038,18 +1355,13 @@ class CalendarScheduleService:
                 or "I can't attend our meeting. Please choose an alternative time using the link below and update the invitation."
             )
             if proposed:
-                display_zone = ZoneInfo(time_zone)
-                start_label = (
-                    datetime.fromisoformat(proposed["start_at"].replace("Z", "+00:00"))
-                    .astimezone(display_zone)
-                    .strftime("%d %b %Y, %H:%M")
+                body += proposed_time_paragraph(
+                    proposed["start_at"],
+                    proposed["end_at"],
+                    proposed["duration_minutes"],
+                    time_zone,
+                    hold=bool(hold),
                 )
-                end_label = (
-                    datetime.fromisoformat(proposed["end_at"].replace("Z", "+00:00"))
-                    .astimezone(display_zone)
-                    .strftime("%d %b %Y, %H:%M")
-                )
-                body += f"\n\nProposed time: {start_label} – {end_label} ({time_zone}), {proposed['duration_minutes']} minutes. Please confirm and update your invitation."
             # The sealed plan binds the exact recipient and message to confirmation.
             draft = {
                 "to": organizer_email,
@@ -1106,8 +1418,10 @@ class CalendarScheduleService:
             "response_status": response_status,
             "conflicts": conflicts,
             "unchecked_calendars": unchecked,
+            "availability": availability,
             "openings": alternatives,
             "exact_time": exact_time,
+            **({"hold": {"hours": hold_hours()}} if plan.get("hold") else {}),
             "review_token": review_token,
             "title": event.get("summary") or "Untitled event",
             "start": event.get("start"),
@@ -1205,6 +1519,36 @@ class CalendarScheduleService:
                     "This invitation is no longer declined. Review it again before sending Mail.",
                     409,
                 )
+            if plan.get("hold") and not mail_only_retry:
+                # Reserve the time first: it is private and reversible. If it cannot be
+                # placed, nothing has been declined or sent and the owner can try again.
+                if not holds_enabled():
+                    raise _error(
+                        "Holding a time was switched off after this review, so nothing was declined or sent. Offer the time without a hold.",
+                        409,
+                        "calendar_hold_unavailable",
+                    )
+                held = plan["hold"]
+                placed = await CalendarHoldService(calendar=self.calendar, db=self.db).create(
+                    user_id=user_id,
+                    review_id=review_id,
+                    binding=tuple(plan["binding"]),
+                    source_calendar_id=plan.get("calendar_id", "primary"),
+                    source_event_id=plan["event_id"],
+                    title=held["title"],
+                    organizer_email=held["organizer_email"],
+                    start_at=held["start_at"],
+                    end_at=held["end_at"],
+                    time_zone=held["time_zone"],
+                    calendar_id=held.get("calendar_id", "primary"),
+                )
+                result["hold"] = placed
+                if placed["state"] != "active":
+                    raise _error(
+                        "The time could not be held, so nothing was declined or sent. Try again, or offer the time without a hold.",
+                        409,
+                        "calendar_hold_unavailable",
+                    )
             comment_changed = (
                 bool(plan.get("decline_reason"))
                 and attendee.get("comment", "") != plan["decline_reason"]
@@ -1260,6 +1604,19 @@ class CalendarScheduleService:
                 else "Calendar could not confirm your response."
             )
         await send_reviewed_organizer_mail(self, user_id=user_id, plan=plan, result=result)
+        if (result.get("hold") or {}).get("state") == "active" and result["calendar"] == "failed":
+            # The decline did not happen, so nothing was offered. Do not keep the time.
+            try:
+                result["hold"] = await CalendarHoldService(
+                    calendar=self.calendar, db=self.db
+                ).release(
+                    user_id=user_id,
+                    hold_id=result["hold"]["hold_id"],
+                    reason="not_declined",
+                    binding=tuple(plan["binding"]),
+                )
+            except GoogleConnectionError:
+                logger.warning("calendar.hold.release_after_failed_decline_unconfirmed")
         await self._sql(
             "UPDATE calendar_attendance_reviews SET state = 'complete', result_json = CAST(:result AS jsonb) WHERE review_id = :review_id AND user_id = :user_id",
             {**params, "result": json.dumps(result)},

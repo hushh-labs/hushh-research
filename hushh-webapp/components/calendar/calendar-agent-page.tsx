@@ -3,7 +3,7 @@
 import { useVault } from '@/lib/vault/vault-context';
 import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
-import { ownerRequiresByocIsolation } from '@/lib/one/byoc-isolation';
+import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 
@@ -55,6 +55,7 @@ import {
   GoogleCalendarService,
   type GoogleCalendarStatus,
 } from "@/lib/services/google-calendar-service";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
@@ -325,37 +326,44 @@ export function CalendarAgentPage({
     setBusy(true);
     const activity = captureProductAttempt("calendar.connection.connect", operationOwnerId);
     activity.started();
+    /** Google custody lives with the owner's private agent: connect through it, from Calendar. */
+    const connectPrivately = async () => {
+      if (strictMeetingUpgrade) {
+        activity.settled("blocked");
+        toast.error("Meeting file access is not available for private Google connections yet.", { className: presentationStyles.toast });
+        return;
+      }
+      if (!vaultKey || !vaultOwnerToken) {
+        activity.settled("blocked");
+        toast.error('Unlock your vault to connect Google.', { className: presentationStyles.toast });
+        return;
+      }
+      const outcome = await connectGoogleConnector('calendar', {
+        // The shared flow asks for subscribed-calendar access with the first grant; so does the private one.
+        ...(includeCalendarList ? { includeCalendarList: true } : {}),
+        vaultOwnerCapability: vaultOwnerToken,
+        confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
+        isCurrent: () => activeOwnerIdRef.current === operationOwnerId,
+      });
+      if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
+      if (!outcome.ok) {
+        if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('calendar');
+        else toast.error(connectRefusalMessage(outcome.code, 'Calendar'), { className: presentationStyles.toast });
+        if (outcome.code === 'SIGN_IN_CANCELLED') activity.settled("cancelled");
+        return;
+      }
+      // The owner-authenticated connector save already acknowledged the connection.
+      activity.settled("returned");
+      const current = await GoogleCalendarService.status(await user.getIdToken(), operationOwnerId);
+      if (activeOwnerIdRef.current === operationOwnerId) setStatus(current);
+      return;
+    };
     try {
-      const privateAgent = await ownerRequiresByocIsolation();
+      const privateAgent = status?.private_agent_required === true || await ownerUsesPrivateConnectorCustody(operationOwnerId);
       if (activeOwnerIdRef.current !== operationOwnerId) { popup?.close(); return; }
       if (privateAgent) {
         popup?.close();
-        if (strictMeetingUpgrade) {
-          activity.settled("blocked");
-          toast.error("Meeting file access is not available for private Google connections yet.", { className: presentationStyles.toast });
-          return;
-        }
-        if (!vaultKey || !vaultOwnerToken) {
-          activity.settled("blocked");
-          toast.error('Unlock your vault to connect Google.', { className: presentationStyles.toast });
-          return;
-        }
-        const outcome = await connectGoogleConnector('calendar', {
-          vaultOwnerCapability: vaultOwnerToken,
-          confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
-          isCurrent: () => activeOwnerIdRef.current === operationOwnerId,
-        });
-        if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
-        if (!outcome.ok) {
-          if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('calendar');
-          else toast.error(connectRefusalMessage(outcome.code, 'Calendar'), { className: presentationStyles.toast });
-          if (outcome.code === 'SIGN_IN_CANCELLED') activity.settled("cancelled");
-          return;
-        }
-        // The owner-authenticated connector save already acknowledged the connection.
-        activity.settled("returned");
-        const current = await GoogleCalendarService.status(await user.getIdToken(), operationOwnerId);
-        if (activeOwnerIdRef.current === operationOwnerId) setStatus(current);
+        await connectPrivately();
         return;
       }
       if (journeyVariant === "onboarding") {
@@ -529,6 +537,17 @@ export function CalendarAgentPage({
       if (identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId) setBusy(false);
     } catch (error) {
       if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
+      // The hub refused because this owner's Google now lives with their private agent.
+      if (error instanceof GoogleCalendarError && error.reasonCode === "google_private_agent_required") {
+        rememberPrivateConnectorCustody(operationOwnerId);
+        popup?.close();
+        setPopupWaiting(false);
+        try { await connectPrivately(); }
+        catch (privateError) {
+          toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Calendar.", { className: presentationStyles.toast });
+        }
+        return;
+      }
       const result =
         error && typeof error === "object" && "code" in error &&
         error.code === "USER_CANCELLED"
@@ -668,27 +687,6 @@ export function CalendarAgentPage({
       </AlertDialog></NativeCalendarReactOnly>
   );
 
-  const connectMail = async () => {
-    if (!user || !userId || busyRef.current) return;
-    const attemptIdentity = identity;
-    const cancel = new AbortController();
-    popupCancelRef.current = cancel;
-    const started = connectGmailInPlace({
-      owner: user, purpose: "send", presentation: "calendar", signal: popupLifetimeRef.current?.signal,
-      cancelSignal: cancel.signal,
-      isCurrent: () => identityRef.current === attemptIdentity && activeOwnerIdRef.current === userId,
-    });
-    setBusy(true); setPopupWaiting(started.surface === "window");
-    try {
-      const outcome = await started.result;
-      if (identityRef.current !== attemptIdentity) return;
-      if (outcome !== "connected") throw new Error("Mail sending was not enabled. Your draft is still here.");
-      morphyToast.success("Mail sending enabled. Review your message again.", { className: presentationStyles.toast });
-    } finally {
-      if (identityRef.current === attemptIdentity) { setBusy(false); setPopupWaiting(false); }
-    }
-  };
-
   const hasWorkspace = (connected || Boolean(status?.accounts?.length)) && journeyVariant === "workspace" && Boolean(user && userId && status);
   const nativeRoot: CalendarNativeSection[] = [{ key: "connection", rows: [
     { key: "status", label: checkingConnection ? "Checking Calendar connection…" : statusError || connectionLabel, detail },
@@ -816,7 +814,7 @@ export function CalendarAgentPage({
         onDisconnectAccount={(accountId) => { setDisconnectAccountId(accountId); setDisconnectConfirmOpen(true); }}
         onChat={(prompt, slot, invitation, attendance) => openCalendarChat(slot || invitation || attendance ? undefined : prompt?.trim() || "Summarize my calendar events and help me plan meetings", slot, invitation, attendance)}
         onDisconnect={() => { const trigger = document.activeElement; disconnectTriggerRef.current = trigger instanceof HTMLButtonElement ? trigger : null; setDisconnectConfirmOpen(true); }}
-        onMailConnect={connectMail} onFollowupMailConnect={connectSelectedFollowupMail}
+        onFollowupMailConnect={connectSelectedFollowupMail}
         connectionNotice={popupWaitingNotice} getIdToken={() => user.getIdToken()} connectionRevision={statusRequestRef.current} />
       {disconnectDialog}
       {transitionDialog}

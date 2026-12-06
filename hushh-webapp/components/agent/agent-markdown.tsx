@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, type ReactNode } from "react";
+import { createContext, memo, useContext, useId, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -85,13 +85,17 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
   return (
     <div
       data-agent-code-block
-      className="my-3 overflow-hidden rounded-xl bg-[color:var(--agent-md-well)] shadow-[inset_0_0_0_1px_var(--agent-md-rule)] first:mt-0 last:mb-0"
+      className="my-3 overflow-hidden rounded-2xl border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-well)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] first:mt-0 last:mb-0 dark:bg-[#0A0A0C] dark:shadow-none"
     >
-      <div className="flex h-8 items-center justify-between px-1 shadow-[inset_0_-1px_0_var(--agent-md-rule)]">
+      <div className="flex h-9 items-center justify-between border-b border-[color:var(--agent-md-rule)] bg-[color:color-mix(in_srgb,var(--app-accent)_4%,var(--agent-md-well))] px-2.5 dark:bg-white/[0.025]">
         <span
           data-agent-code-language
-          className="px-2 text-[12px] font-medium leading-4 text-[color:var(--agent-md-muted)]"
+          className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold tracking-[0.01em] text-[color:var(--agent-md-muted)]"
         >
+          <span
+            aria-hidden="true"
+            className="size-1.5 rounded-full bg-[color:var(--app-accent)]/80"
+          />
           {language ?? "Code"}
         </span>
         <button
@@ -100,12 +104,12 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
           aria-label={copied ? "Code copied" : "Copy code"}
           title={copied ? "Copied" : "Copy code"}
           data-agent-copy-code
-          className="relative grid size-8 cursor-pointer place-items-center rounded-lg text-[color:var(--agent-md-muted)] transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+          className="relative grid size-7 cursor-pointer place-items-center rounded-full text-[color:var(--agent-md-muted)] transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
         >
           {copied ? (
-            <Check aria-hidden className="size-4 text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]" />
+            <Check aria-hidden className="size-3.5 text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]" />
           ) : (
-            <Copy aria-hidden className="size-4" />
+            <Copy aria-hidden className="size-3.5" />
           )}
           <span aria-live="polite" className="sr-only">
             {copied ? "Code copied to clipboard" : ""}
@@ -119,7 +123,7 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
         aria-label={language ? `${language} code` : "Code"}
         // Keyboard users can scroll a long line into view.
         tabIndex={0}
-        className="m-0 overflow-x-auto p-3 text-[13px] leading-5 text-foreground [tab-size:2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="m-0 overflow-x-auto p-3.5 text-[13px] leading-5 text-foreground [tab-size:2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
       >
         {/* The font sits on <code>: preflight gives every code element the app's
             mono token, which is the product sans, and would undo it on <pre>. */}
@@ -168,10 +172,10 @@ function headingRenderer(level: 1 | 2 | 3 | 4) {
   // Sizes and line boxes live in globals.css: the base layer locks h2-h6 to
   // the app title scale with !important, which no utility class can beat.
   const styles = {
-    1: "mb-2 mt-4",
-    2: "mb-2 mt-4",
-    3: "mb-1 mt-4",
-    4: "mb-1 mt-4 text-[color:var(--agent-md-muted)]",
+    1: "mb-2 mt-4 flex items-center gap-2 tracking-[-0.018em]",
+    2: "mb-1.5 mt-4 flex items-center gap-2 tracking-[-0.015em]",
+    3: "mb-1 mt-3 text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] tracking-[-0.01em]",
+    4: "mb-1 mt-2.5 text-[color:var(--agent-md-muted)]",
   } as const;
   const TAGS = { 1: "h2", 2: "h3", 3: "h4", 4: "h5" } as const;
   const Tag = TAGS[level];
@@ -186,7 +190,13 @@ function headingRenderer(level: 1 | 2 | 3 | 4) {
     }
     return (
       <Tag dir="auto" className={cn("text-foreground", styles[level], "first:mt-0")}>
-        {children}
+        {level === 1 || level === 2 ? (
+          <span
+            aria-hidden="true"
+            className="inline-block h-[13px] w-[3px] shrink-0 rounded-full bg-[color:var(--app-accent)]"
+          />
+        ) : null}
+        <span>{children}</span>
       </Tag>
     );
   }
@@ -197,7 +207,7 @@ function Paragraph({ children }: { children?: ReactNode }) {
   const sources = useContext(SourcesLabel);
   if (sources) return <span className="min-w-0">{children}</span>;
   return (
-    <p dir="auto" className="my-2.5 leading-[1.6] tabular-nums first:mt-0 last:mb-0">
+    <p dir="auto" className="my-2 leading-[1.6] tabular-nums first:mt-0 last:mb-0">
       {children}
     </p>
   );
@@ -213,7 +223,10 @@ function OrderedList({ children, start }: { children?: ReactNode; start?: number
     );
   }
   return (
-    <ol start={start} className="my-2.5 list-decimal space-y-1.5 pl-5 leading-[1.58] tabular-nums marker:tabular-nums marker:text-[color:var(--agent-md-muted)] first:mt-0 last:mb-0">
+    <ol
+      start={start}
+      className="my-2.5 list-decimal space-y-1.5 pl-5 leading-[1.6] tabular-nums marker:font-semibold marker:tabular-nums marker:text-[color:var(--app-accent-deep)] dark:marker:text-[color:var(--app-accent-bright)] first:mt-0 last:mb-0"
+    >
       {children}
     </ol>
   );
@@ -238,9 +251,9 @@ function ListItem({ children, className, id }: { children?: ReactNode; className
 
 /* ── Tables ───────────────────────────────────────────────────────────── */
 
-// A cell this long wraps inside a readable column instead of stretching the
-// table; anything shorter stays on one line and the table scrolls.
-const LONG_CELL_CHARACTERS = 32;
+// Keep short labels and numeric figures crisp on one line while allowing
+// descriptive cells to wrap cleanly inside the 760px desktop reading column.
+const SHORT_LABEL_CHARACTERS = 18;
 const NUMERIC_CELL_RE = /^[+-]?(?:\$[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?%?|~?\$[\d,]+(?:\.\d+)?)$/;
 
 function isNumericCell(node: HastElement | undefined): boolean {
@@ -249,9 +262,14 @@ function isNumericCell(node: HastElement | undefined): boolean {
 }
 
 function cellClassName(node: HastElement | undefined): string {
-  const raw = hastText(node);
-  const wrapClass = raw.length > LONG_CELL_CHARACTERS ? "min-w-48 whitespace-normal" : "whitespace-nowrap";
-  return isNumericCell(node) ? `${wrapClass} text-right font-medium tabular-nums` : wrapClass;
+  const raw = hastText(node).trim();
+  if (isNumericCell(node)) {
+    return "whitespace-nowrap text-right font-semibold tabular-nums text-foreground";
+  }
+  if (raw.length <= SHORT_LABEL_CHARACTERS) {
+    return "whitespace-nowrap";
+  }
+  return "min-w-[8rem] max-w-[16rem] whitespace-normal leading-[1.45]";
 }
 
 // Module scope on purpose: a components map rebuilt per render gives every
@@ -269,7 +287,7 @@ const components: Components = {
   ul: ({ children, className: listClass }) => (
     <ul
       className={cn(
-        "my-2.5 list-disc space-y-1.5 pl-5 leading-[1.58] tabular-nums marker:text-[color:var(--agent-md-muted)] first:mt-0 last:mb-0",
+        "my-2.5 list-disc space-y-1.5 pl-5 leading-[1.6] tabular-nums marker:text-[color:var(--app-accent)] first:mt-0 last:mb-0",
         listClass?.includes("contains-task-list") && "list-none pl-0",
       )}
     >
@@ -294,7 +312,7 @@ const components: Components = {
           aria-label={`Source ${number}`}
           className="agent-md-citation -my-1 inline-flex h-6 min-w-6 items-center justify-center p-0 align-middle no-underline"
         >
-          <span className="grid h-4 min-w-4 place-items-center rounded-full bg-[color:var(--agent-md-well)] px-1 text-[11px] font-semibold leading-4 tabular-nums text-[color:var(--agent-md-link)] shadow-[inset_0_0_0_1px_var(--agent-md-rule)]">
+          <span className="grid h-4 min-w-4 place-items-center rounded-full border border-[color:var(--app-accent-border)]/60 bg-[color:var(--app-accent-tint)] px-1 text-[10.5px] font-semibold leading-4 tabular-nums text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
             {number}
           </span>
         </ChatMarkdownLink>
@@ -332,7 +350,7 @@ const components: Components = {
       <span>{alt}</span>
     ),
   code: ({ children }) => (
-    <code className="rounded-md bg-[color:var(--agent-md-well)] px-1 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[0.875em] [font-variant-ligatures:none] shadow-[inset_0_0_0_1px_var(--agent-md-rule)] [overflow-wrap:anywhere]">
+    <code className="rounded-md border border-[color:var(--app-accent-border)]/35 bg-[color:color-mix(in_srgb,var(--app-accent)_5%,var(--agent-md-well))] px-1.5 py-[1px] font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[0.85em] text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]">
       {children}
     </code>
   ),
@@ -340,21 +358,23 @@ const components: Components = {
   blockquote: ({ children }) => (
     <blockquote
       dir="auto"
-      className="my-3 pl-3 text-[color:var(--agent-md-quote)] shadow-[inset_2px_0_0_var(--agent-md-rule-strong)] first:mt-0 last:mb-0"
+      className="my-3 rounded-r-2xl border-l-[3px] border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/55 py-2.5 pl-3.5 pr-3.5 text-[color:var(--agent-md-quote)] dark:bg-[color:var(--app-accent-tint)]/40 first:mt-0 last:mb-0"
     >
       {children}
     </blockquote>
   ),
-  hr: () => <hr className="my-4 h-px border-0 bg-[color:var(--agent-md-rule)]" />,
+  hr: () => (
+    <hr className="my-4 h-px border-0 bg-gradient-to-r from-transparent via-[color:var(--app-accent-border)] to-transparent" />
+  ),
   table: ({ children }) => (
     <div
       data-agent-table-scroll
       role="region"
       aria-label="Table"
       tabIndex={0}
-      className="my-3 max-w-full overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] bg-background/50 first:mt-0 last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+      className="my-3 max-w-full overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] first:mt-0 last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] dark:bg-[#0A0A0C]/95 dark:shadow-none"
     >
-      <table className="agent-md-table w-full min-w-max border-separate border-spacing-0 text-left text-[13.5px] leading-5 tabular-nums [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
+      <table className="agent-md-table w-full min-w-max border-separate border-spacing-0 text-left text-[13px] leading-[19px] tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--app-accent-tint)]/35 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
         {children}
       </table>
     </div>
@@ -363,7 +383,7 @@ const components: Components = {
     <th
       dir="auto"
       style={style}
-      className="whitespace-nowrap bg-[color:var(--agent-md-well)] px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]"
+      className="whitespace-nowrap bg-[color:color-mix(in_srgb,var(--app-accent)_7%,var(--agent-md-well))] px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]"
     >
       {children}
     </th>
@@ -375,7 +395,7 @@ const components: Components = {
   ),
 };
 
-export function AgentMarkdown({
+export const AgentMarkdown = memo(function AgentMarkdown({
   text,
   className,
 }: {
@@ -406,4 +426,4 @@ export function AgentMarkdown({
       </ReactMarkdown>
     </div>
   );
-}
+});

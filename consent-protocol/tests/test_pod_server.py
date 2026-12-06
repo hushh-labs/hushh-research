@@ -363,6 +363,13 @@ OWNER_REACHABLE_PATHS = frozenset(
     {
         "/api/one/pod/answers/compose",
         "/api/one/pod/actions/gmail/proposals",
+        "/api/one/pod/actions/gmail/attachments",
+        "/api/one/pod/actions/gmail/attachments/discard",
+        "/api/one/pod/actions/calendar/proposals",
+        "/api/one/pod/actions/calendar/invitation-response",
+        "/api/one/pod/actions/calendar/invitation-offer",
+        "/api/one/pod/actions/calendar/holds",
+        "/api/one/pod/actions/calendar/holds/release",
         "/api/one/pod/actions/{proposal_id}/confirm",
         "/api/one/pod/actions/{proposal_id}/status",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/catalog",
@@ -371,6 +378,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/oauth/cancel",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/oauth/complete",
         "/api/one/pod/agent-chat/feedback",
+        "/api/one/pod/agent-chat/browser-activity",
         "/api/one/pod/agent-chat/proposals",
         "/api/one/pod/agent-chat/proposals/typed",
         "/api/one/pod/agent-chat/proposals/{command_id}",
@@ -380,24 +388,52 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/agent-chat/runs/{conversation_id}/queue/{client_message_id}",
         "/api/one/pod/agent-chat/runs/{conversation_id}/stop",
         "/api/one/pod/browser/capability",
+        "/api/one/pod/browser/sessions/forget",
         "/api/one/pod/browser/tasks",
         "/api/one/pod/browser/tasks/{task_id}",
         "/api/one/pod/browser/tasks/{task_id}/control",
+        "/api/one/pod/browser/tasks/{task_id}/events",
         "/api/one/pod/browser/tasks/{task_id}/frame",
         "/api/one/pod/browser/tasks/{task_id}/input",
+        "/api/one/pod/browser/tasks/{task_id}/release-control",
         "/api/one/pod/browser/tasks/{task_id}/review",
         "/api/one/pod/browser/tasks/{task_id}/session",
+        "/api/one/pod/browser/tasks/{task_id}/session/export",
+        "/api/one/pod/browser/tasks/{task_id}/stream",
+        "/api/one/pod/browser/tasks/{task_id}/tabs",
         "/api/one/pod/browser/tasks/{task_id}/downloads/{download_id}",
+        "/api/one/pod/browser/tasks/{task_id}/credentials",
+        "/api/one/pod/browser/tasks/{task_id}/credentials/use",
+        "/api/one/pod/browser/tasks/{task_id}/credentials/transient",
+        "/api/one/pod/browser/tasks/{task_id}/captured-login/claim",
+        "/api/one/pod/browser/tasks/{task_id}/captured-login/dismiss",
         "/api/one/pod/connectors/{connector_id}",
         "/api/one/pod/connectors/gmail/accounts",
         "/api/one/pod/connectors/gmail/accounts/{account_id}",
+        "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/{operation}",
+        "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/resolve",
+        "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint",
+        "/api/one/pod/connectors/gmail/accounts/{account_id}/state/{state}/{operation}",
         # Bounded To-do metadata; the routes still require an owner app session,
         # pkm.read and the current local Google grant (test_pod_todo_sources.py).
         "/api/one/pod/calendar/events",
+        "/api/one/pod/calendar/schedule/today",
+        "/api/one/pod/calendar/schedule/availability",
+        "/api/one/pod/calendar/schedule/event",
+        "/api/one/pod/calendar/schedule/brief",
+        "/api/one/pod/calendar/invitations",
+        "/api/one/pod/calendar/invitations/decision",
+        "/api/one/pod/calendar/invitations/draft",
+        "/api/one/pod/calendar/meetings/library",
+        "/api/one/pod/calendar/meetings/files",
+        "/api/one/pod/calendar/meetings/file-link",
+        "/api/one/pod/calendar/meetings/workspace",
+        "/api/one/pod/calendar/sync",
         "/api/one/pod/gmail/todos",
-        "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/{operation}",
         "/api/one/pod/gmail/followups/brief",
         "/api/one/pod/gmail/followups/recent",
+        "/api/one/pod/gmail/followups/overview-search",
+        "/api/one/pod/gmail/followups/thread",
         "/api/one/pod/gmail/followups/account",
         "/api/one/pod/gmail/followups/search",
         "/api/one/pod/gmail/followups/open",
@@ -405,6 +441,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/gmail/followups/check",
         "/api/one/pod/gmail/followups/draft",
         "/api/one/pod/gmail/followups/document",
+        "/api/one/pod/gmail/followups/reconcile",
         "/api/one/pod/todos/suggestions",
         "/api/one/pod/todos/suggestions/status",
         "/health",
@@ -415,14 +452,19 @@ OWNER_REACHABLE_PATHS = frozenset(
         # app session, pkm.read, owner-bound chat key and encrypted recovery fence.
         "/api/one/pod/agent-chat",
         "/api/one/pod/agent-chat/capabilities",
+        "/api/one/pod/agent-chat/portfolio-context",
         "/api/one/pod/agent-chat/migration/import",
         "/api/one/pod/agent-chat/history/{conversation_id}/information-requests",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/review",
         "/api/one/pod/agent-chat/conversations/{conversation_id}",
         "/api/one/pod/agent-chat/conversations/{user_id}",
         "/api/one/pod/agent-chat/history/{conversation_id}",
+        "/api/one/pod/agent-chat/search",
         "/api/one/pod/commands/transcriptions",
         "/api/one/pod/commands/assess",
+        "/api/one/pod/live/readiness",
+        "/api/one/pod/live/session",
+        "/api/one/pod/live/ws",
         "/api/one/pod/memory/proposals",
         "/api/one/pod/files/jobs",
         "/api/one/pod/files/repair-index",
@@ -434,6 +476,11 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/files/chunk",
         "/api/one/pod/files/complete",
         "/api/one/pod/files/mutate",
+        "/api/one/pod/files/chat-staging/create",
+        "/api/one/pod/files/chat-staging/chunk",
+        "/api/one/pod/files/chat-staging/complete",
+        "/api/one/pod/files/chat-staging/content",
+        "/api/one/pod/files/chat-staging/promote",
         "/api/one/pod/files/wiki/overview",
         "/api/one/pod/files/wiki/page",
         "/api/one/pod/files/wiki/opt-in",
@@ -501,7 +548,8 @@ def _concrete(path: str) -> str:
     values = {
         "task_id": "browser_" + "0" * 32,
         "account_id": "0" * 32,
-        "operation": "scan",
+        "state": "tracking",
+        "operation": "scan" if "/receipts/" in path else "read",
         "download_id": "0" * 32,
         "command_id": "00000000-0000-4000-8000-000000000001",
         "connector_id": "gmail"
@@ -517,7 +565,30 @@ def _concrete(path: str) -> str:
 def test_the_owner_reachable_surface_is_exactly_these_paths():
     from api.middlewares.pod_ingress import is_app_surface
 
+    # Path reachability does not authorize new verbs. Pin the ephemeral entry
+    # and static history seams independently of their ingress regex/shared prefix.
+    credential_methods = {
+        "/api/one/pod/browser/sessions/forget": {"POST"},
+        "/api/one/pod/browser/tasks/{task_id}/events": {"GET"},
+        "/api/one/pod/browser/tasks/{task_id}/credentials": {"GET"},
+        "/api/one/pod/browser/tasks/{task_id}/credentials/use": {"POST"},
+        "/api/one/pod/browser/tasks/{task_id}/credentials/transient": {"POST"},
+        "/api/one/pod/browser/tasks/{task_id}/captured-login/claim": {"POST"},
+        "/api/one/pod/browser/tasks/{task_id}/captured-login/dismiss": {"POST"},
+        "/api/one/pod/agent-chat/browser-activity": {"POST"},
+    }
+    methods = {
+        path: {
+            method
+            for route in pod_server.app.routes
+            if getattr(route, "path", None) == path
+            for method in getattr(route, "methods", ())
+        }
+        for path in credential_methods
+    }
+    assert methods == credential_methods
     mounted = _paths()
+    assert not any(path.startswith("/api/one/pod/credentials") for path in mounted)
     expected = OWNER_REACHABLE_PATHS | QUEUE_REACHABLE_PATHS | PROVIDER_REACHABLE_PATHS
     assert expected <= mounted, (
         f"pinned as owner-reachable but not mounted: {sorted(expected - mounted)}"

@@ -101,7 +101,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
 
   it("manages opt-in, candidate confirmation, unified Markdown sheet editing, Forget confirmation, Back unwind, and vault-lock closure without technical jargon", async () => {
     const view = render(<FilesWorkspace />);
-    const wikiFolderButton = await screen.findByRole("button", {
+    const wikiFolderButton = await screen.findByRole("tab", {
       name: "Personal wiki",
     });
     await waitFor(() =>
@@ -176,7 +176,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     ).toBeInTheDocument();
 
     // Switch to Edit mode and save note
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Edit" }));
     fireEvent.change(await screen.findByRole("textbox", { name: "Summary" }), {
       target: { value: "Updated travel summary" },
     });
@@ -227,7 +227,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
 
   it("exposes Personal wiki as a top-level folder inside Files and unwinds Back to root", async () => {
     render(<FilesWorkspace />);
-    const wikiFolderButton = await screen.findByRole("button", {
+    const wikiFolderButton = await screen.findByRole("tab", {
       name: "Personal wiki",
     });
     fireEvent.click(wikiFolderButton);
@@ -240,8 +240,9 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
       expect(screen.queryByTestId("files-personal-wiki-view")).toBeNull(),
     );
     expect(
-      await screen.findByTestId("files-personal-wiki-folder"),
+      await screen.findByTestId("files-section-switcher"),
     ).toBeInTheDocument();
+    expect(screen.queryByTestId("files-personal-wiki-folder")).toBeNull();
   });
 
   it("opens initialDoc core markdown sheet and keeps Core agent files usable even when remote wiki overview fails", async () => {
@@ -264,7 +265,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     expect(screen.getByTestId("wiki-core-doc-identity.md")).toBeInTheDocument();
     expect(screen.getByTestId("wiki-core-doc-soul.md")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Edit" }));
     expect(await screen.findByLabelText("memory.md content")).toBeInTheDocument();
     await waitFor(() => expect(onConsumed).toHaveBeenCalled());
   });
@@ -272,7 +273,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
   it("runs grant-safe Optimize memory from Personal wiki and renders the consolidation receipt", async () => {
     render(<FilesWorkspace />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /Personal wiki/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Personal wiki/i }));
     const optimizeBtn = await screen.findByTestId("wiki-optimize-memory-button");
     fireEvent.click(optimizeBtn);
 
@@ -452,7 +453,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     });
 
     render(<FilesWorkspace />);
-    const wikiFolderButton = await screen.findByRole("button", {
+    const wikiFolderButton = await screen.findByRole("tab", {
       name: "Personal wiki",
     });
     fireEvent.click(wikiFolderButton);

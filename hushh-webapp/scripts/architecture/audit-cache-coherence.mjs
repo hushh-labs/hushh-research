@@ -831,6 +831,61 @@ function linkageInvariants() {
     );
   }
 
+  // Invariant 5: Bounded O(1) L1 LRU/single-flight CacheService and component
+  // sub-surface SWR contracts (especially private connector statuses so row
+  // navigation never wipes warm state or flickers "Checking connection…").
+  const cacheServiceSource = readSource("lib/services/cache-service.ts");
+  const connectorCacheSource = readSource("lib/cache/connector-status-cache.ts");
+  const componentRegistrySource = readSource("lib/cache/component-cache-registry.ts");
+  const privateGooglePanelSource = readSource("components/connections/private-google-connectors-panel.tsx");
+  if (
+    !cacheServiceSource.includes("DEFAULT_MAX_ENTRIES") ||
+    !cacheServiceSource.includes("dedupe<T>(") ||
+    !cacheServiceSource.includes("setIfChanged<T>(") ||
+    !cacheServiceSource.includes("evictExpired(")
+  ) {
+    violations.push(
+      "cache-service.ts must expose bounded O(1) LRU (DEFAULT_MAX_ENTRIES), single-flight dedupe, fingerprint-guarded setIfChanged, and evictExpired",
+    );
+  }
+  if (
+    !connectorCacheSource.includes("subscribeVaultSessionEpoch") ||
+    !connectorCacheSource.includes("peekPrivateGoogleConnectorStatuses") ||
+    !connectorCacheSource.includes("fetchPrivateGoogleConnectorStatuses") ||
+    !connectorCacheSource.includes("prewarmPrivateGoogleConnectorStatuses") ||
+    !connectorCacheSource.includes("cache.dedupe") ||
+    !connectorCacheSource.includes("setIfChanged")
+  ) {
+    violations.push(
+      "connector-status-cache.ts must stay vault-epoch purged, single-flight deduped, and fingerprint-guarded",
+    );
+  }
+  if (
+    !privateGooglePanelSource.includes("peekPrivateGoogleConnectorStatuses") ||
+    !privateGooglePanelSource.includes("fetchPrivateGoogleConnectorStatuses") ||
+    privateGooglePanelSource.includes("setStatuses({}); setManaged({}); setReadable({});")
+  ) {
+    violations.push(
+      "private-google-connectors-panel.tsx must hydrate from peekPrivateGoogleConnectorStatuses and never wipe warm status maps on row visitKey changes",
+    );
+  }
+  if (
+    !componentRegistrySource.includes("COMPONENT_CACHE_REGISTRY") ||
+    !componentRegistrySource.includes("private-google-connectors") ||
+    !componentRegistrySource.includes("agent-chat-history-drawer") ||
+    !componentRegistrySource.includes("profile-side-pane-shell") ||
+    !componentRegistrySource.includes("puppy-one-local-surface")
+  ) {
+    violations.push(
+      "component-cache-registry.ts must register canonical interactive sub-surfaces (connectors, chat history, profile pane, puppy surface)",
+    );
+  }
+  if (warmSource && !warmSource.includes("prewarmPrivateGoogleConnectorStatuses")) {
+    violations.push(
+      "unlock-warm-orchestrator.ts must passively prewarm private Google connector status metadata on unlock",
+    );
+  }
+
   return violations;
 }
 

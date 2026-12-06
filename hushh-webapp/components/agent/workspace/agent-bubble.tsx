@@ -1,20 +1,24 @@
 "use client";
 
-import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
+
+import { isValidElement, memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
   Copy,
-  Info,
   Loader2,
   Mail,
+  Maximize2,
   RotateCcw,
   ThumbsDown,
   ThumbsUp,
 } from "@/components/icons";
+import { Capacitor } from "@capacitor/core";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
-import { ownerPodTurnRecoveryPanel } from "@/lib/agent/owner-pod-turn-errors";
+import { ownerPodTurnRecoveryAction } from "@/lib/agent/owner-pod-turn-errors";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 import { isAndroid } from "@/lib/capacitor/platform";
 import { cn } from "@/lib/utils";
@@ -32,6 +36,7 @@ import {
   type SpecialistPendingConsentRequestItem,
 } from "@/components/agent/specialist-directive-card";
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
+import { chatStructuredExperienceItems } from "@/lib/agent/structured-experience-order";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import type { ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { AgentResponseReportButton } from "@/components/agent/agent-response-report";
@@ -41,6 +46,7 @@ import {
   OneChatBubble,
   OneChatTimeSeparator,
 } from "@/components/agent/chat-message-styles";
+import { safeIsoTimestamp } from "@/lib/agent/chat-time-separators";
 import {
   AgentTurnStreamPanel,
   AgentActivityMark,
@@ -52,6 +58,11 @@ import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
 import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
+import {
+  downloadChatAttachment,
+  parseDeliverableA2uiIntent,
+  promoteChatAttachmentToFiles,
+} from "@/lib/agent/chat-attachments";
 import { AgentThoughtProcessSheet } from "@/components/agent/agent-thought-process-sheet";
 import { SecretPlaceholderText } from "@/components/secrets/secret-placeholder-text";
 import type { GmailInformationRequestSourcePreview } from "@/lib/services/gmail-information-requests-service";
@@ -207,46 +218,10 @@ export function GmailInformationRequestAttachment({
   );
 }
 
-export const AgentBubble = memo(function AgentBubble({
-  message,
-  onOpenConnections,
-  onInformationRequestSubmitted,
-  onCompileDriveNotes,
-  onDownloadDriveNotes,
-  onRetry,
-  retryDisabled = false,
-  busyConsentItemId = null,
-  turnPanelOpportunities,
-  onConsentRevoke,
-  onConsentDetails,
-  onPendingConsentApprove,
-  onPendingConsentDeny,
-  onPendingConsentDetails,
-  onOneStreamAccept,
-  onOneStreamDecline,
-  onOneStreamOpen,
-  rating = null,
-  onRate,
-  reported = false,
-  onReport,
-  gmailInformationRequestAttachment,
-  driveMemoryReview,
-  onResendAttachment,
-  onConfirmMemoryNeedsOwner,
-  onRetryMemorySave,
-  pendingMemoryCards,
-  canConfirmMemoryNeedsOwner,
-  onUnlockVault,
-  ephemeralCard,
-  businessProfileCard,
-  pendingPhase = "thinking",
-  pendingLabel = null,
-  conversationId,
-  allowFinancePreviewStart = false,
-  onConfirmFinanceAnalysis,
-  onMailQuickAction,
-}: {
+type AgentBubbleProps = {
   message: AgentMessage;
+  animateEntrance?: boolean;
+  activeConnectorActionId?: string | null;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
   onInformationRequestSubmitted?: (activityId: string, receipt: InformationRequestSubmissionReceipt) => Promise<void>;
   onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
@@ -290,12 +265,158 @@ export const AgentBubble = memo(function AgentBubble({
   pendingPhase?: OneTurnPendingPhase;
   pendingLabel?: string | null;
   conversationId?: string | null;
+  nativeSurfaces?: import("@/lib/a2ui/surface-store").A2uiSurfaces;
+  allowNativeFinanceActions?: boolean;
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onMailQuickAction?: (prompt: string) => void;
-}) {
+  onRefreshClient?: () => void;
+  /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
+  showAgentTrace?: boolean;
+};
+
+function areSlotNodesEqual(prevNode: ReactNode, nextNode: ReactNode): boolean {
+  if (Object.is(prevNode, nextNode)) return true;
+  if (
+    isValidElement(prevNode) &&
+    isValidElement(nextNode) &&
+    prevNode.type === nextNode.type &&
+    prevNode.key !== null &&
+    prevNode.key === nextNode.key
+  ) {
+    const prevProps = (prevNode.props ?? {}) as Record<string, unknown>;
+    const nextProps = (nextNode.props ?? {}) as Record<string, unknown>;
+    const keys = new Set([...Object.keys(prevProps), ...Object.keys(nextProps)]);
+    for (const key of keys) {
+      const a = prevProps[key];
+      const b = nextProps[key];
+      if (typeof a === "function" && typeof b === "function") continue;
+      if (!Object.is(a, b)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function dedupeThinkingSummary(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const sections = trimmed.split(/(?=^\*\*[^*\n]{2,64}\*\*)/m);
+  const kept: string[] = [];
+  let previousNormalized = "";
+  for (const section of sections) {
+    const clean = section.trim();
+    if (!clean) continue;
+    const normalized = clean.replace(/\s+/g, " ").toLowerCase();
+    if (normalized === previousNormalized) continue;
+    kept.push(clean);
+    previousNormalized = normalized;
+  }
+  return kept.join("\n\n");
+}
+
+function areAgentBubblePropsEqual(
+  prev: AgentBubbleProps,
+  next: AgentBubbleProps,
+): boolean {
+  return (
+    Object.is(prev.message, next.message) &&
+    Boolean(prev.animateEntrance ?? true) === Boolean(next.animateEntrance ?? true) &&
+    Boolean(prev.retryDisabled) === Boolean(next.retryDisabled) &&
+    (prev.busyConsentItemId ?? null) === (next.busyConsentItemId ?? null) &&
+    areSlotNodesEqual(prev.turnPanelOpportunities, next.turnPanelOpportunities) &&
+    (prev.rating ?? null) === (next.rating ?? null) &&
+    Boolean(prev.reported) === Boolean(next.reported) &&
+    areSlotNodesEqual(
+      prev.gmailInformationRequestAttachment,
+      next.gmailInformationRequestAttachment,
+    ) &&
+    areSlotNodesEqual(prev.driveMemoryReview, next.driveMemoryReview) &&
+    Object.is(prev.pendingMemoryCards, next.pendingMemoryCards) &&
+    Boolean(prev.canConfirmMemoryNeedsOwner) === Boolean(next.canConfirmMemoryNeedsOwner) &&
+    areSlotNodesEqual(prev.ephemeralCard, next.ephemeralCard) &&
+    areSlotNodesEqual(prev.businessProfileCard, next.businessProfileCard) &&
+    (prev.pendingPhase ?? "thinking") === (next.pendingPhase ?? "thinking") &&
+    (prev.pendingLabel ?? null) === (next.pendingLabel ?? null) &&
+    (prev.conversationId ?? null) === (next.conversationId ?? null) &&
+    (prev.activeConnectorActionId ?? null) === (next.activeConnectorActionId ?? null) &&
+    Object.is(prev.nativeSurfaces, next.nativeSurfaces) &&
+    Boolean(prev.allowNativeFinanceActions) === Boolean(next.allowNativeFinanceActions) &&
+    Boolean(prev.allowFinancePreviewStart) === Boolean(next.allowFinancePreviewStart) &&
+    Boolean(prev.onOpenConnections) === Boolean(next.onOpenConnections) &&
+    Boolean(prev.onInformationRequestSubmitted) === Boolean(next.onInformationRequestSubmitted) &&
+    Boolean(prev.onCompileDriveNotes) === Boolean(next.onCompileDriveNotes) &&
+    Boolean(prev.onDownloadDriveNotes) === Boolean(next.onDownloadDriveNotes) &&
+    Boolean(prev.onRetry) === Boolean(next.onRetry) &&
+    Boolean(prev.onConsentRevoke) === Boolean(next.onConsentRevoke) &&
+    Boolean(prev.onConsentDetails) === Boolean(next.onConsentDetails) &&
+    Boolean(prev.onPendingConsentApprove) === Boolean(next.onPendingConsentApprove) &&
+    Boolean(prev.onPendingConsentDeny) === Boolean(next.onPendingConsentDeny) &&
+    Boolean(prev.onPendingConsentDetails) === Boolean(next.onPendingConsentDetails) &&
+    Boolean(prev.onOneStreamAccept) === Boolean(next.onOneStreamAccept) &&
+    Boolean(prev.onOneStreamDecline) === Boolean(next.onOneStreamDecline) &&
+    Boolean(prev.onOneStreamOpen) === Boolean(next.onOneStreamOpen) &&
+    Boolean(prev.onRate) === Boolean(next.onRate) &&
+    Boolean(prev.onReport) === Boolean(next.onReport) &&
+    Boolean(prev.onResendAttachment) === Boolean(next.onResendAttachment) &&
+    Boolean(prev.onConfirmMemoryNeedsOwner) === Boolean(next.onConfirmMemoryNeedsOwner) &&
+    Boolean(prev.onRetryMemorySave) === Boolean(next.onRetryMemorySave) &&
+    Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
+    Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
+    Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction) &&
+    Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
+    Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true)
+  );
+}
+
+export const AgentBubble = memo(function AgentBubble({
+  message,
+  animateEntrance = true,
+  activeConnectorActionId,
+  onOpenConnections,
+  onInformationRequestSubmitted,
+  onCompileDriveNotes,
+  onDownloadDriveNotes,
+  onRetry,
+  retryDisabled = false,
+  busyConsentItemId = null,
+  turnPanelOpportunities,
+  onConsentRevoke,
+  onConsentDetails,
+  onPendingConsentApprove,
+  onPendingConsentDeny,
+  onPendingConsentDetails,
+  onOneStreamAccept,
+  onOneStreamDecline,
+  onOneStreamOpen,
+  rating = null,
+  onRate,
+  reported = false,
+  onReport,
+  gmailInformationRequestAttachment,
+  driveMemoryReview,
+  onResendAttachment,
+  onConfirmMemoryNeedsOwner,
+  onRetryMemorySave,
+  pendingMemoryCards,
+  canConfirmMemoryNeedsOwner,
+  onUnlockVault,
+  ephemeralCard,
+  businessProfileCard,
+  pendingPhase = "thinking",
+  pendingLabel = null,
+  conversationId,
+  nativeSurfaces,
+  allowNativeFinanceActions,
+  allowFinancePreviewStart = false,
+  onConfirmFinanceAnalysis,
+  onMailQuickAction,
+  onRefreshClient,
+  showAgentTrace = true,
+}: AgentBubbleProps) {
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [copied, setCopied] = useState(false);
+  const [thoughtExpandedInline, setThoughtExpandedInline] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
   const thoughtTriggerRef = useRef<HTMLButtonElement | null>(null);
   // The rating is owned by the workspace so it survives a reload; the bubble
@@ -312,7 +433,7 @@ export const AgentBubble = memo(function AgentBubble({
     !message.receiptRedacted &&
     !message.consentAccessEnded &&
     !message.consentBundleId
-      ? (message.thinkingSummary ?? "").trim()
+      ? dedupeThinkingSummary(message.thinkingSummary ?? "")
       : "";
   const hasThinkingSummary = thinkingSummary.length > 0;
   const isThinkingStreaming = Boolean(
@@ -321,23 +442,14 @@ export const AgentBubble = memo(function AgentBubble({
   const streamEvents = (message.streamEvents ?? []).filter(
     (event) => event.label !== "Memory" && event.label !== "Add to Memory",
   );
-  const structuredExperiences =
-    message.structuredExperiences ??
-    (message.structuredExperience
-      ? [
-          {
-            id: "legacy-structured-experience",
-            experience: message.structuredExperience,
-          },
-        ]
-      : []);
+  const structuredExperiences = chatStructuredExperienceItems(message);
   // Use the activity surface only while a turn is active or when the settled
   // turn has safe, inspectable activity. Plain completed answers stay readable.
   const hasStreamContent =
     isStreaming ||
     streamEvents.length > 0 ||
     Boolean(message.sources?.length) ||
-    structuredExperiences.length > 0;
+    structuredExperiences.length > 0 || Boolean(nativeSurfaces?.size);
   const shouldRenderStreamPanel =
     !isUser && !isError && hasStreamContent && !message.renderAsPlainAssistantMessage;
   const animated = useAnimatedAssistantText(
@@ -500,42 +612,148 @@ export const AgentBubble = memo(function AgentBubble({
     </div>
   ) : null;
 
-  const renderThoughtButton = (floating: boolean) => {
-    if (!hasThinkingSummary) return null;
+  const renderThoughtDisclosure = () => {
+    if (!hasThinkingSummary || !showAgentTrace) return null;
     const label = isThinkingStreaming
       ? "View live thought process"
       : "View thought process";
+    const headingMatches = [...thinkingSummary.matchAll(/^\*\*([^*\n]{2,64})\*\*/gm)].map(
+      (match) => match[1]!.trim(),
+    );
+    const activeHeading = headingMatches.at(-1) ?? null;
+    const stepCount = headingMatches.length;
     return (
-      <button
-        ref={thoughtTriggerRef}
-        type="button"
-        data-testid="agent-bubble-thought-trigger"
-        data-streaming={isThinkingStreaming ? "true" : undefined}
-        aria-label={label}
-        aria-haspopup="dialog"
-        aria-expanded={thoughtOpen}
-        title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
-        onClick={() => setThoughtOpen(true)}
-        className={cn(
-          "grid size-6 shrink-0 cursor-pointer place-items-center rounded-full transition-[background-color,color,opacity] duration-[140ms] ease-[var(--ease-out)] after:absolute after:-inset-2 after:content-[''] motion-reduce:transition-none active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
-          floating ? "absolute top-2 right-2 z-10" : "relative",
-          isThinkingStreaming
-            ? "bg-[color:var(--app-accent)]/14 text-[color:var(--app-accent)]"
-            : "text-[color:var(--one-chat-meta)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.07] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.09]",
-        )}
+      <Collapsible
+        open={thoughtExpandedInline}
+        onOpenChange={setThoughtExpandedInline}
+        className="mb-1"
       >
-        <Info
-          aria-hidden="true"
-          weight={thoughtOpen || isThinkingStreaming ? "fill" : "regular"}
-          className={cn(
-            "size-3.5",
-            isThinkingStreaming && "motion-safe:animate-pulse",
-          )}
-        />
-        <MaterialRipple variant="none" effect="glass" />
-      </button>
+        <div className="flex items-center justify-between gap-2">
+          <CollapsibleTrigger asChild>
+            <button
+              ref={thoughtTriggerRef}
+              type="button"
+              data-testid="agent-bubble-thought-trigger"
+              data-streaming={isThinkingStreaming ? "true" : undefined}
+              aria-label={label}
+              aria-expanded={thoughtExpandedInline || thoughtOpen}
+              title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
+              className={cn(
+                "group relative -ml-2 inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg bg-transparent px-2 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
+              )}
+            >
+              {isThinkingStreaming ? (
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+                />
+              ) : null}
+              <span className={cn(isThinkingStreaming && "one-thinking-shimmer-text")}>
+                {isThinkingStreaming ? "Thinking…" : "Thought process"}
+              </span>
+              {isThinkingStreaming && activeHeading ? (
+                <span className="hidden max-w-[16rem] truncate font-normal text-muted-foreground/65 sm:inline">
+                  · {activeHeading}
+                </span>
+              ) : !isThinkingStreaming && stepCount > 1 ? (
+                <span className="font-normal tabular-nums text-muted-foreground/55">
+                  · {stepCount}
+                </span>
+              ) : null}
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "size-3 shrink-0 opacity-50 transition-[transform,opacity] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-hover:opacity-85",
+                  thoughtExpandedInline ? "rotate-0" : "-rotate-90",
+                )}
+              />
+              <MaterialRipple variant="none" effect="glass" />
+            </button>
+          </CollapsibleTrigger>
+          {thoughtExpandedInline ? (
+            <div className="inline-flex shrink-0 items-center gap-1.5">
+              {isThinkingStreaming ? (
+                <span
+                  data-testid="agent-thought-streaming-badge"
+                  className="text-[10.5px] font-medium text-[color:var(--app-accent)]"
+                >
+                  Live
+                </span>
+              ) : null}
+              <button
+                type="button"
+                aria-label="Open thought process side panel"
+                title="Open in side panel"
+                onClick={() => {
+                  setThoughtExpandedInline(false);
+                  setThoughtOpen(true);
+                }}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-[120ms] hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]"
+              >
+                <Maximize2 className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+        </div>
+        <CollapsibleContent>
+          <div
+            data-testid="agent-thought-process-sheet"
+            className="mt-1 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
+          >
+            <AgentMarkdown text={thinkingSummary} />
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     );
   };
+
+  const visibleCompactReceipts = (() => {
+    if (isUser) return [];
+    const seen = new Set<string>();
+    const hasBrowserToolStep = streamEvents.some(
+      (event) => event.toolBadge === "start_browser_task",
+    );
+    return compactActivityReceipts(message.compactActivityReceipts).filter((receipt) => {
+      const label = compactActivityLabel(receipt);
+      if (hasBrowserToolStep && receipt.kind !== "browser_sign_in") return false;
+      if (seen.has(label)) return false;
+      seen.add(label);
+      return true;
+    });
+  })();
+
+  const handleA2uiSurfaceAction = useCallback(
+    async (surfaceId: string, intent: string) => {
+      const parsed = parseDeliverableA2uiIntent(intent);
+      if (!parsed) return;
+      const surface = nativeSurfaces?.get(surfaceId);
+      const rawName = surface?.dataModel?.fileName;
+      const fileName = typeof rawName === "string" && rawName ? rawName : "deliverable";
+      if (parsed.action === "save_to_files") {
+        try {
+          await promoteChatAttachmentToFiles({
+            fileId: parsed.fileId,
+            threadId: conversationId ?? "",
+            messageId: message.id,
+          });
+          toast.success(`Saved "${fileName}" to One Files.`);
+        } catch {
+          toast.error("Could not save deliverable to One Files.");
+        }
+        return;
+      }
+      try {
+        await downloadChatAttachment({
+          fileId: parsed.fileId,
+          fileName,
+          download: parsed.action === "download",
+        });
+      } catch {
+        toast.error("Could not open this encrypted deliverable.");
+      }
+    },
+    [conversationId, message.id, nativeSurfaces],
+  );
 
   return (
     <div
@@ -545,20 +763,19 @@ export const AgentBubble = memo(function AgentBubble({
       data-agent-settled-row={!isStreaming ? "true" : undefined}
       // The time is kept on the row for tooling; the transcript shows it in
       // the centered separator above each group instead of under every bubble.
-      data-message-sent-at={message.sentAtMs ? new Date(message.sentAtMs).toISOString() : undefined}
+      data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}
       className={cn(
-        "motion-step-enter flex w-full items-start gap-2",
+        "flex w-full items-start gap-2",
+        animateEntrance && !message.restoredFromHistory && "motion-step-enter",
         isUser ? "justify-end" : "justify-start",
       )}
     >
       <div
         className={cn(
           "min-w-0",
-          (shouldRenderStreamPanel || backgroundOnly) && !isUser
-            ? "w-full max-w-none"
-            : isUser
-              ? "max-w-[90%] sm:max-w-[min(76%,42rem)]"
-              : "w-full max-w-[90%] sm:max-w-[min(82%,48rem)]",
+          isUser
+            ? "max-w-[88%] sm:max-w-[min(76%,42rem)]"
+            : "w-full max-w-none",
         )}
       >
         <OneChatBubble
@@ -571,15 +788,28 @@ export const AgentBubble = memo(function AgentBubble({
               "rounded-2xl border border-destructive/20 bg-destructive/[0.06] px-4 py-2.5 text-foreground",
           )}
         >
+          {visibleCompactReceipts.map((receipt) => (
+            <p
+              key={JSON.stringify([receipt.kind, receipt.task_id, receipt.operation_id])}
+              className="mb-1 text-xs text-muted-foreground"
+              data-testid="browser-static-activity-receipt"
+            >
+              {compactActivityLabel(receipt)}
+            </p>
+          ))}
+          {!isUser ? renderThoughtDisclosure() : null}
           {isUser ? (
             <>
               {message.text ? (
                 <span className="whitespace-pre-wrap break-words"><SecretPlaceholderText text={message.text} /></span>
               ) : null}
-              {message.attachments?.length ? (
+              {(message.attachments?.length || message.mediaAttachments?.length) ? (
                 <div className={cn(message.text && "mt-2")}>
                   <AgentMessageAttachments
                     attachments={message.attachments}
+                    mediaAttachments={message.mediaAttachments}
+                    conversationId={conversationId}
+                    messageId={message.id}
                     onResend={onResendAttachment}
                   />
                 </div>
@@ -589,15 +819,21 @@ export const AgentBubble = memo(function AgentBubble({
             </>
           ) : shouldRenderStreamPanel ? (
             <AgentTurnStreamPanel
+              showAgentTrace={showAgentTrace}
               conversationId={conversationId}
+              nativeSurfaces={nativeSurfaces}
+              allowNativePortfolioRead={Boolean(nativeSurfaces?.size)}
+              nativeFinanceActionMessageId={allowNativeFinanceActions ? message.id : undefined}
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
+              onA2uiSurfaceAction={handleA2uiSurfaceAction}
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}
               structuredExperience={message.structuredExperience}
               structuredExperiences={structuredExperiences}
               onOpenConnections={onOpenConnections}
+              activeConnectorActionId={activeConnectorActionId}
               onInformationRequestSubmitted={onInformationRequestSubmitted}
               onCompileDriveNotes={onCompileDriveNotes}
               onDownloadDriveNotes={onDownloadDriveNotes}
@@ -607,7 +843,6 @@ export const AgentBubble = memo(function AgentBubble({
               isError={isError}
               pendingPhase={pendingPhase}
               pendingLabel={pendingLabel}
-              pendingTrailingAction={renderThoughtButton(false)}
               opportunities={turnPanelOpportunities}
               response={
                 assistantText ? (
@@ -620,10 +855,8 @@ export const AgentBubble = memo(function AgentBubble({
                     className={cn(
                       ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME,
                       "relative w-full min-w-0 max-w-full break-words",
-                      hasThinkingSummary && "pr-9",
                     )}
                   >
-                    {renderThoughtButton(true)}
                     <AgentMarkdown text={assistantText} />
                     {hoverResponseActionsNode}
                   </div>
@@ -632,7 +865,6 @@ export const AgentBubble = memo(function AgentBubble({
             />
           ) : assistantText ? (
             <>
-              {showAssistantBubble ? renderThoughtButton(true) : null}
               <div
                 data-agent-streaming-settle={
                   !isUser && (isStreaming || animated.tailSettling) ? "true" : undefined
@@ -640,25 +872,13 @@ export const AgentBubble = memo(function AgentBubble({
                 data-agent-streaming-cursor={
                   !isUser && isStreaming ? "true" : undefined
                 }
-                className={cn(hasThinkingSummary && showAssistantBubble && "pr-5")}
               >
                 <AgentMarkdown text={assistantText} />
               </div>
               {showAssistantBubble && !isError ? hoverResponseActionsNode : null}
             </>
           ) : backgroundOnly || canRenderConsentActions ||
-            canRenderPendingConsentRequest || canRenderOneStreamEvent ? null : !isStreaming ? (
-            hasThinkingSummary ? (
-              <div className="flex items-center justify-end">
-                {renderThoughtButton(false)}
-              </div>
-            ) : null
-          ) : message.ephemeral ? null : hasThinkingSummary ? (
-            <div className="flex items-center justify-between gap-2">
-              <AgentThinkingDots phase={pendingPhase} label={pendingLabel} />
-              {renderThoughtButton(false)}
-            </div>
-          ) : (
+            canRenderPendingConsentRequest || canRenderOneStreamEvent ? null : !isStreaming ? null : message.ephemeral ? null : (
             <AgentThinkingDots phase={pendingPhase} label={pendingLabel} />
           )}
           {!isUser && isError && message.errorNotice ? (
@@ -671,8 +891,41 @@ export const AgentBubble = memo(function AgentBubble({
             </p>
           ) : null}
           {!isUser && isError ? (() => {
-            const recoveryPanel = ownerPodTurnRecoveryPanel(assistantText || message.errorNotice);
-            if (!recoveryPanel) return null;
+            const recoveryAction = ownerPodTurnRecoveryAction(
+              assistantText || message.errorNotice,
+              { isNative: Capacitor.isNativePlatform() },
+            );
+            if (!recoveryAction) return null;
+            if (recoveryAction === "update-app") {
+              return (
+                <p
+                  data-testid="agent-message-client-update-hint"
+                  className="mt-2 text-xs text-muted-foreground"
+                >
+                  Update One from the App Store or TestFlight to continue.
+                </p>
+              );
+            }
+            if (recoveryAction === "refresh") {
+              return (
+                <div className="mt-2.5">
+                  <button
+                    type="button"
+                    data-testid="agent-message-client-refresh-action"
+                    onClick={() => {
+                      if (onRefreshClient) {
+                        onRefreshClient();
+                      } else if (typeof window !== "undefined") {
+                        window.location.reload();
+                      }
+                    }}
+                    className="inline-flex h-8 touch-manipulation items-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                  >
+                    Refresh One
+                  </button>
+                </div>
+              );
+            }
             return (
               <div className="mt-2.5">
                 <button
@@ -683,13 +936,13 @@ export const AgentBubble = memo(function AgentBubble({
                     openProfilePane(
                       window.location.pathname,
                       window.location.search,
-                      { panel: recoveryPanel, detail: null },
+                      { panel: recoveryAction, detail: null },
                       { returnsToOrigin: true },
                     );
                   }}
                   className="inline-flex h-8 touch-manipulation items-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                 >
-                  {recoveryPanel === "software-updates" ? "Open Agent updates" : "Open Hosting"}
+                  {recoveryAction === "software-updates" ? "Open Agent updates" : "Open Hosting"}
                 </button>
               </div>
             );
@@ -777,7 +1030,7 @@ export const AgentBubble = memo(function AgentBubble({
       </div>
     </div>
   );
-});
+}, areAgentBubblePropsEqual);
 
 /** The centered date/time line that opens a group of messages. */
 export function ChatTimeSeparatorRow({ separator }: { separator: ChatTimeSeparator }) {
@@ -815,7 +1068,7 @@ export function ChatAgentSubtitle({ text, working, brand, icon, presenceDot }: {
     return () => window.clearTimeout(timer);
   }, [display, text, working, brand, icon, presenceDot]);
   if (!display.text) return null;
-  return <p aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-48 items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-64">
+  return <p aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
     <span className={`flex min-w-0 items-center gap-1.5 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
       {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : display.working ? <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" /> : display.presenceDot ? <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${PRESENCE_DOT_CLASS[display.presenceDot]}`} /> : null}
       <span className="truncate">{display.text}</span>

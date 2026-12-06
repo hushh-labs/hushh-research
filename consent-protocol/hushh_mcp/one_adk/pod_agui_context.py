@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
@@ -16,6 +17,15 @@ from hushh_mcp.one_adk.pod_adk_session_repository import (
     PodAdkSessionRepository,
 )
 from hushh_mcp.services.chat_key import bind_request_chat_key_owner, request_has_chat_key
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from google.adk.agents import LlmAgent
+
+    from api.routes.one.pod_turn import PodTurnRequest
+    from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn
+    from hushh_mcp.one_adk.pod_chat_memory import PodChatMemory
 
 _projection: PodAdkSessionProjection | None = None
 _TERMINAL_MANAGERS: dict[tuple[str, str, str], Any] = {}
@@ -114,20 +124,27 @@ class PodChatContext:
         self._browser_incarnation = pod_incarnation()
 
     async def _browser_access(self) -> None:
+        from hushh_mcp.services.pod_session_authority import SCOPE_BROWSER_INVOKE
+
+        await self._require_browser_session(SCOPE_BROWSER_INVOKE)
+
+    async def _browser_history_access(self) -> None:
+        from hushh_mcp.services.pod_session_authority import SCOPE_BROWSER_OBSERVE
+
+        await self._require_browser_session(SCOPE_BROWSER_OBSERVE)
+
+    async def _require_browser_session(self, scope: str) -> None:
         from api.routes.one.pod_session import verified_session
         from hushh_mcp.services.pod_browser.contracts import BrowserRefused
         from hushh_mcp.services.pod_session_authority import (
             ROLE_APP,
-            SCOPE_BROWSER_INVOKE,
             PodSessionRefused,
         )
         from hushh_mcp.services.pod_upgrade_admission import pod_incarnation
 
         try:
             await self.require_access()
-            authority, claims = verified_session(
-                self.authorization, role=ROLE_APP, scope=SCOPE_BROWSER_INVOKE
-            )
+            authority, claims = verified_session(self.authorization, role=ROLE_APP, scope=scope)
             if (
                 authority is not self.authority
                 or claims != self.claims
@@ -272,19 +289,16 @@ class PodChatContext:
         ):
             yield
 
-    async def build_agent(self, options: Any):
+    async def _prepare_text_head(
+        self, options: PodTurnRequest, *, include_client_receipt_tools: bool = True
+    ) -> tuple[LlmAgent, PodChatMemory | None, Callable[[Any], Awaitable[None]]]:
+        """Resolve the owner-authorized model, specialist runtime, and turn memory."""
         from api.routes.one.pod_turn import (
             _require_local_puppy_admission,
             _resolve_model,
             _resolve_owner_target,
         )
-        from hushh_mcp.one_adk.agent_tree import (
-            ONE_APP_NAME,
-            _PrivateLiveAccessPlugin,
-            build_one_text_agent,
-        )
-        from hushh_mcp.one_adk.agui_factory import build_authenticated_agui
-        from hushh_mcp.one_adk.pod_agui_lifetime import PodTimedADKAgent
+        from hushh_mcp.one_adk.agent_tree import build_one_text_agent
         from hushh_mcp.one_adk.text_runtime import _runtime_model
         from hushh_mcp.services.pod_specialist_runtime import build_pod_specialist_runtime
 
@@ -322,7 +336,11 @@ class PodChatContext:
             runtime_mode=mode,
             runtime_credential=options.runtime_credential,
             puppy_device_id=options.puppy_device_id,
-            runtime_credential_transport=options.runtime_credential_transport,
+            runtime_credential_transport=(
+                "vertex_api_key"
+                if options.runtime_credential_transport == "vertex_api_key"
+                else "developer_api"
+            ),
             runtime_vertex_project=options.vertex_project,
             runtime_vertex_location=options.vertex_location,
         )
@@ -340,8 +358,50 @@ class PodChatContext:
                 allow_workspace_tools=False,
                 allow_private_mcp=True,
                 include_thought_summaries=True,
+                include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
             )
+        return head, memory, prepare
+
+    def stream_native(
+        self, options: PodTurnRequest, turn: AdmittedNativePodTurn
+    ) -> AsyncGenerator[bytes, None]:
+        from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, _PrivateLiveAccessPlugin
+        from hushh_mcp.one_adk.chat_adk_app import build_native_visual_chat_app
+        from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
+        from hushh_mcp.one_adk.native_pod_chat import run_native_pod_chat
+
+        async def prepare():
+            from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+
+            head, memory, prepare_memory = await self._prepare_text_head(
+                options, include_client_receipt_tools=False
+            )
+            if turn.portfolio_read is not None:
+                from google.adk.tools import FunctionTool
+
+                head.tools.append(FunctionTool(turn.portfolio_read.read_portfolio_context))
+            app = build_native_visual_chat_app(
+                head,
+                app_name=ONE_APP_NAME,
+                plugins=[
+                    _PrivateLiveAccessPlugin(self.require_access),
+                    *product_activity_plugins("agent_one"),
+                ],
+                finance_only=turn.state.get(STATE_DEV_FINANCE_VISUALS) is True,
+            )
+            return app, memory, prepare_memory
+
+        return run_native_pod_chat(self, turn, prepare=prepare, settle=self._finish_turn)
+
+    async def build_agent(self, options: PodTurnRequest):
+        from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+        from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, _PrivateLiveAccessPlugin
+        from hushh_mcp.one_adk.agui_factory import build_authenticated_agui
+        from hushh_mcp.one_adk.pod_agui_lifetime import PodTimedADKAgent
+        from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
+
+        head, memory, prepare = await self._prepare_text_head(options)
         agent = build_authenticated_agui(
             head,
             self.sessions,
@@ -350,7 +410,11 @@ class PodChatContext:
             agent_class=PodTimedADKAgent,
             max_concurrent_executions=1,
             memory_service=memory,
-            plugins=[_PrivateLiveAccessPlugin(self.require_access)],
+            artifact_service=PodEncryptedArtifactService(owner_id=self.owner),
+            plugins=[
+                _PrivateLiveAccessPlugin(self.require_access),
+                *product_activity_plugins("agent_one"),
+            ],
         )
         agent.configure_pod_turn(
             require_access=self.require_access,

@@ -92,7 +92,25 @@ describe("describeOneVoiceLiveStatus", () => {
     });
   });
 
-  it("explains Confidential Sandbox private commands and Azure unavailability clearly", () => {
+  it("explains Confidential Sandbox live voice and Azure unavailability clearly", () => {
+    expect(
+      describeOneVoiceLiveStatus(
+        resolved({
+          liveEnabled: true,
+          serverStatus: "ready",
+          model: "gemini-3.8-live",
+          microphoneOwner: "pod_live",
+          hostingMode: "hussh_pods",
+          deploymentTarget: "ace",
+        }),
+      ),
+    ).toMatchObject({
+      status: "ready",
+      label: "Ready",
+      description:
+        "Tap Talk to One to speak privately with Gemini 3.8 Live on your Confidential Sandbox.",
+    });
+
     expect(
       describeOneVoiceLiveStatus(
         resolved({

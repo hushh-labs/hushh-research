@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PrivateMailSessionProvider, usePrivateMailSession } from "../private-mail-session";
+import { readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), brief: vi.fn(), tasks: vi.fn() }));
@@ -24,9 +25,9 @@ it("warms from unlock outside Mail, restores the last slot, and hides late or re
   const boxes = ["A","B","C"].map(accountId => ({accountId, credentialId: "grant-"+accountId, email: accountId+"@example.test", status: "connected", capabilities: {read: true}}));
   mocks.list.mockResolvedValue(boxes);
   mocks.tasks.mockResolvedValue({tasks: []});
-  let finish!: (value: {account: string}) => void;
+  let finish!: (value: {account: string; attention: unknown[]}) => void;
   mocks.brief.mockImplementation(async (box: {account: string}) => box.account === "B"
-    ? new Promise(resolve => { finish = resolve; }) : {account: "summary-"+box.account});
+    ? new Promise(resolve => { finish = resolve; }) : {account: "summary-"+box.account, attention: []});
   const tree = <PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>;
   const first = render(tree);
   await screen.findByText("summary-A");
@@ -35,7 +36,7 @@ it("warms from unlock outside Mail, restores the last slot, and hides late or re
   expect(screen.queryByText("summary-A")).toBeNull();
   fireEvent.click(screen.getByRole("button", {name:"C"}));
   await screen.findByText("summary-C");
-  await act(async () => finish({account:"summary-B"}));
+  await act(async () => finish({account:"summary-B", attention: []}));
   expect(screen.queryByText("summary-B")).toBeNull();
   first.unmount();
   const restarted = render(tree);
@@ -61,7 +62,7 @@ it("lists a mailbox whose permission lapsed as expired and never selects it", as
     {accountId: "B", credentialId: "grant-B", email: "B@example.test", status: "connected", capabilities: {read: true}},
   ]);
   mocks.tasks.mockResolvedValue({tasks: []});
-  mocks.brief.mockResolvedValue({account: "summary"});
+  mocks.brief.mockResolvedValue({account: "summary", attention: []});
   function Expired() {
     const session = usePrivateMailSession()!;
     return <><p>{"selected:" + (session.selected?.accountId ?? "none")}</p><p>{"expired:" + session.expired.map(row => row.email).join(",")}</p></>;
@@ -70,6 +71,98 @@ it("lists a mailbox whose permission lapsed as expired and never selects it", as
   render(<PrivateMailSessionProvider><Expired /></PrivateMailSessionProvider>);
   await screen.findByText("expired:lapsed@example.test");
   expect(screen.getByText("selected:B")).toBeDefined();
+});
+
+it("tries a failed mailbox check again by itself, with growing pauses, and stops after three", async () => {
+  vi.useFakeTimers();
+  try {
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+    mocks.list.mockRejectedValue(new Error("the private agent is waking"));
+    function Failed() { return <p>{"failed:" + String(usePrivateMailSession()!.inventoryFailed)}</p>; }
+    render(<PrivateMailSessionProvider><Failed /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    for (const [pause, calls] of [[2_000, 2], [6_000, 3], [15_000, 4]] as const) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(pause); });
+      expect(mocks.list).toHaveBeenCalledTimes(calls);
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(mocks.list).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("failed:true")).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+
+it("shows A's last brief while a new read for A and a superseded read for B are pending", async () => {
+  localStorage.clear();
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+  mocks.list.mockResolvedValue(["A", "B"].map(accountId => ({
+    accountId, credentialId: "grant-" + accountId, email: accountId + "@example.test", status: "connected", capabilities: {read: true},
+  })));
+  mocks.tasks.mockResolvedValue({tasks: []});
+  let resolveB!: (brief: object) => void;
+  mocks.brief.mockResolvedValueOnce({account: "A saved", attention: []})
+    .mockImplementationOnce(() => new Promise(resolve => { resolveB = resolve; }))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("A saved");
+  fireEvent.click(screen.getByRole("button", {name: "B"}));
+  await screen.findByText("B@example.test");
+  expect(screen.queryByText("A saved")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name: "A"}));
+  expect(screen.getByText("A saved")).toBeDefined();
+  await act(async () => resolveB({account: "B stale", attention: []}));
+  expect(screen.queryByText("B stale")).toBeNull();
+  expect(screen.getByText("A saved")).toBeDefined();
+});
+
+it("restores the authorized mailbox after a reload while one live refresh is pending", async () => {
+  localStorage.clear();
+  const vaultKey = "ab".repeat(32);
+  const account = "cache-test";
+  const connection = "current-grant";
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey, vaultOwnerToken: "token"});
+  mocks.list.mockResolvedValue([{accountId: account, credentialId: connection, email: "me@example.test",
+    status: "connected", capabilities: {read: true}}]);
+  mocks.tasks.mockResolvedValue({tasks: []});
+  await writeEncryptedOwnerUiRecord({ownerId: "owner", vaultKey, namespace: `mail.brief.v1/${account}/${connection}/`,
+    value: {account, generated_at: new Date().toISOString(), coverage: {messages: 24, window_days: 21, may_be_partial: true},
+      attention: [], updates: []}});
+  let finish!: (value: object) => void;
+  mocks.brief.mockReset().mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText(account, {selector: "p"});
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  expect(mocks.brief).toHaveBeenCalledTimes(1);
+  let finishInventory!: (rows: unknown[]) => void;
+  mocks.list.mockImplementationOnce(() => new Promise(resolve => { finishInventory = resolve; }));
+  const attempts = mocks.list.mock.calls.length;
+  const recheck = () => window.dispatchEvent(new CustomEvent("test:grants", {detail: "recheck"}));
+  act(() => { recheck(); });
+  expect(screen.getByText(account, {selector: "p"})).toBeDefined();
+  await waitFor(() => expect(finishInventory).toBeTypeOf("function"));
+  act(() => { recheck(); });
+  expect(mocks.list).toHaveBeenCalledTimes(attempts + 1);
+  await act(async () => finishInventory([{accountId: account, credentialId: connection, email: "me@example.test",
+    status: "connected", capabilities: {read: true}}]));
+  expect(mocks.brief).toHaveBeenCalledTimes(1);
+  await act(async () => finish({account: "updated", attention: []}));
+  expect(screen.getByText("updated")).toBeDefined();
+});
+
+it("purges an old grant on cold start and preserves other encrypted resources", async () => {
+  const vaultKey = "cd".repeat(32);
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey, vaultOwnerToken: "token"});
+  mocks.list.mockResolvedValue([]);
+  const revoked = {ownerId: "owner", vaultKey, namespace: "mail.brief.v1/old/revoked/"};
+  const other = {...revoked, namespace: "another-resource"};
+  await writeEncryptedOwnerUiRecord({...revoked, value: "old"});
+  await writeEncryptedOwnerUiRecord({...other, value: "keep"});
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await waitFor(async () => expect(await readEncryptedOwnerUiRecord(revoked)).toBeNull());
+  expect((await readEncryptedOwnerUiRecord(other))?.value).toBe("keep");
 });
 
 it("bounds automatic grant rechecks with cooldown and circuit breaker while keeping manual retry open", async () => {
@@ -91,6 +184,7 @@ it("bounds automatic grant rechecks with cooldown and circuit breaker while keep
     expect(mocks.list).toHaveBeenCalledTimes(1);
 
     const recheck = () => window.dispatchEvent(new CustomEvent("test:grants", {detail: "recheck"}));
+    // First recheck executes; immediate burst within 15s cooldown is ignored.
     act(() => { recheck(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(mocks.list).toHaveBeenCalledTimes(2);
@@ -98,6 +192,7 @@ it("bounds automatic grant rechecks with cooldown and circuit breaker while keep
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(mocks.list).toHaveBeenCalledTimes(2);
 
+    // After cooldown, second auto-recheck runs; third is stopped by the circuit breaker.
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
     act(() => { recheck(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -108,6 +203,7 @@ it("bounds automatic grant rechecks with cooldown and circuit breaker while keep
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(mocks.list).toHaveBeenCalledTimes(3);
 
+    // Manual owner retry resets the circuit breaker cleanly.
     fireEvent.click(screen.getByRole("button", {name: "retry"}));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(mocks.list).toHaveBeenCalledTimes(4);
@@ -116,3 +212,70 @@ it("bounds automatic grant rechecks with cooldown and circuit breaker while keep
   }
 });
 
+
+it("carries on by itself when a scan pauses to save its place, and calls repeated pauses with nothing read a stall", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    mocks.brief.mockReset();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+    mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+    mocks.tasks.mockResolvedValue({tasks: []});
+    const paused = (read: number) => ({account: "A", attention: [], updates: [], coverage: {messages: read}, scanInProgress: true, scanPaused: true, scanProgress: {checked: read, total: 900}});
+    function Watch() {
+      const session = usePrivateMailSession()!;
+      return <><p>{"updating:" + String(session.briefUpdating)}</p><p>{"error:" + String(session.briefError)}</p><p>{"read:" + String(session.brief?.coverage.messages ?? "none")}</p></>;
+    }
+    mocks.brief.mockResolvedValueOnce(paused(100)).mockResolvedValueOnce(paused(200))
+      .mockResolvedValueOnce({account: "A", attention: [], updates: [], coverage: {messages: 300}});
+    render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    // The first pause keeps what it found on screen and does not look like a failure.
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("read:100")).toBeDefined();
+    expect(screen.getByText("updating:true")).toBeDefined();
+    expect(screen.getByText("error:false")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(mocks.brief).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("read:300")).toBeDefined();
+    expect(screen.getByText("updating:false")).toBeDefined();
+
+    // Pauses that read nothing new are a stall, not progress.
+    cleanup();
+    mocks.brief.mockReset();
+    mocks.brief.mockResolvedValue(paused(100));
+    render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    for (let pause = 0; pause < 6; pause += 1) await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(mocks.brief).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("error:true")).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("counts only what is waiting on the owner: a snoozed or dismissed card is not counted", async () => {
+  localStorage.clear();
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+  mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+  const card = (id: string) => ({id, person: "Maya", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}});
+  const decision = (item: string, state: string, over: object) => ({
+    id: "t_" + item, status: "pending", sourceAgent: "gmail",
+    mailReminder: {account: "A", connection: "grant-A", subject: "attention", item, state, stamp: "ms1." + item, source: null}, ...over,
+  });
+  const later = new Date(Date.now() + 3_600_000).toISOString();
+  mocks.tasks.mockResolvedValue({tasks: [
+    decision("b", "snoozed", {personalReminder: {id: "r", dueAt: later, state: "pending"}}),
+    decision("c", "dismissed", {status: "deleted"}),
+    // Another mailbox's decision about a card with the same id changes nothing here.
+    {...decision("a", "dismissed", {status: "deleted"}), mailReminder: {account: "other", connection: "grant-A", subject: "attention", item: "a", state: "dismissed", stamp: "ms1.a", source: null}},
+  ]});
+  mocks.brief.mockResolvedValue({account: "A", attention: [card("a"), card("b"), card("c")], updates: [], reminders: []});
+  function Count() {
+    const session = usePrivateMailSession()!;
+    return <p>{"count:" + (session.attentionCounts.A ?? "none") + " items:" + session.mailItems.length}</p>;
+  }
+  render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
+  await screen.findByText("count:1 items:3");
+});

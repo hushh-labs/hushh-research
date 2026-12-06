@@ -53,6 +53,7 @@ import {
   openGmailOAuthPopup,
   navigateGmailOAuthPopup,
   isGmailOAuthPopupSettlement,
+  consumeStoredGmailOAuthPopupSettlement,
   readGmailOAuthPopupSettlementFallback,
   clearGmailOAuthPopupAttempt,
 } from "@/lib/profile/gmail-oauth-popup";
@@ -160,7 +161,7 @@ type ConnectorListEntry = {
   accountDetail?: string;
   connected: boolean;
   onOpen?: () => void;
-  action?: { label: string; onClick: () => void; disabled?: boolean };
+  action?: { label: string; buttonText?: string; onClick: () => void; disabled?: boolean };
   trailingText?: string;
   /** A change on this connector is in flight. */
   pending?: "connect" | "disconnect";
@@ -239,7 +240,7 @@ function connectorRowStatus(entry: ConnectorListEntry): string | undefined {
  * beside them moves when the state changes.
  */
 function ConnectorActionLabel({ entry }: { entry: ConnectorListEntry }) {
-  const verb = entry.action?.label.split(" ")[0] ?? "";
+  const verb = entry.action?.buttonText ?? entry.action?.label.split(" ")[0] ?? "";
   return (
     <span className="grid place-items-center">
       <span aria-hidden="true" className="invisible [grid-area:1/1]">Disconnect</span>
@@ -1698,6 +1699,8 @@ function OwnerConnectorsPanel({
               isGmailOAuthPopupSettlement(value) &&
               value.attemptId === attempt.attemptId,
             storageValue: readGmailOAuthPopupSettlementFallback,
+            readStoredSettlement: () =>
+              consumeStoredGmailOAuthPopupSettlement(attempt.attemptId),
             onFinish: (reason) => {
               if (reason === "closed") webPopupFailureCode = "USER_CANCELLED";
               else if (reason === "expired") webPopupFailureCode = "POPUP_TIMEOUT";
@@ -1827,7 +1830,7 @@ function OwnerConnectorsPanel({
           ? "Calendar connected."
           : outcome === "failed"
             ? "Could not finish Calendar connection. Try again."
-            : "Calendar not connected.",
+            : calendar.connected ? "Calendar changes weren’t enabled." : "",
       );
     });
   };
@@ -2320,6 +2323,7 @@ function OwnerConnectorsPanel({
           ? undefined
         : {
             label: driveConnectionProfile === "live" ? "Review Google Drive access" : "Connect Google Drive",
+            buttonText: "Connect",
             onClick: () => {
               showConnector("google_drive");
               if (driveConnectionProfile !== "live") startDrive(driveConnectionProfile);
@@ -2372,7 +2376,7 @@ function OwnerConnectorsPanel({
         : undefined,
       connected: plaidConnections.length > 0,
       onOpen: () => showConnector("plaid"),
-      pending: disconnecting.plaid ? "disconnect" : undefined,
+      pending: disconnecting.plaid ? "disconnect" : plaidBusy && plaidConnections.length === 0 ? "connect" : undefined,
       failure: disconnectFailures.plaid,
       detail: financial.error
         ? "Status unavailable"
@@ -2383,6 +2387,18 @@ function OwnerConnectorsPanel({
             : plaidConnections.length
               ? "Connected"
               : "Link bank & investment accounts",
+      action:
+        financial.loading || financial.error || plaidConnections.length > 0
+          ? undefined
+          : {
+              label: "Connect Plaid",
+              onClick: () => {
+                showConnector("plaid");
+                void connectPlaidFromChat();
+              },
+              disabled: plaidBusy,
+            },
+      trailingText: financial.loading ? "Checking…" : undefined,
     },
     ...(surface === "profile" ? ["instagram", "linkedin"].map((id): ConnectorListEntry => ({
       id,
@@ -2424,6 +2440,7 @@ function OwnerConnectorsPanel({
               : item.catalogState === "unavailable"
                 ? "Unavailable"
                 : undefined;
+        const isStripeActionable = Boolean(item.stripeReadiness) && !storedGrant;
         // A curated connection stuck before verification cannot be used by Kai,
         // so it reads as needing sign-in rather than as connected.
         const signInNeeded =
@@ -2431,38 +2448,45 @@ function OwnerConnectorsPanel({
         return {
           id: item.connectorId,
           name: item.displayName,
-          detail:
-            catalogStateLabel ??
-            (signInNeeded && canStartCurated
+          detail: isStripeActionable
+            ? "Payments & payouts"
+            : signInNeeded && canStartCurated
               ? "Sign-in needed"
               : curated && storedGrant && !canStartCurated
                 ? "Unavailable"
-                : undefined),
+                : undefined,
           connected: curated ? item.status === "connected" : storedGrant,
           onOpen: storedGrant || canStartCurated || item.stripeReadiness ? () => showConnector(item.connectorId) : undefined,
           pending: disconnecting[item.connectorId] ? "disconnect" : undefined,
           failure: disconnectFailures[item.connectorId],
-          action: !curated
-            ? undefined
-            : canStartCurated && (signInNeeded || !storedGrant)
-              ? {
-                  label: `${signInNeeded ? "Reconnect" : "Connect"} ${item.displayName}`,
-                  onClick: () => {
-                    showConnector(item.connectorId);
-                    connectCurated(item.connectorId, item.displayName);
-                },
-                disabled: curatedBusy || loading,
+          action: isStripeActionable
+            ? {
+                label: `Connect ${item.displayName}`,
+                onClick: () => showConnector(item.connectorId),
+                disabled: loading,
               }
-              : storedGrant
+            : !curated
+              ? undefined
+              : canStartCurated && (signInNeeded || !storedGrant)
                 ? {
-                  label: `Disconnect ${item.displayName}`,
-                  onClick: () => askToDisconnect(item.connectorId, `curated:${item.connectorId}`, true),
-                  disabled: curatedBusy,
-                }
-                : undefined,
-          trailingText:
-            catalogStateLabel ??
-            (!storedGrant && !curated ? labels[item.status] : undefined),
+                    label: `${signInNeeded ? "Reconnect" : "Connect"} ${item.displayName}`,
+                    onClick: () => {
+                      showConnector(item.connectorId);
+                      connectCurated(item.connectorId, item.displayName);
+                    },
+                    disabled: curatedBusy || loading,
+                  }
+                : storedGrant
+                  ? {
+                      label: `Disconnect ${item.displayName}`,
+                      onClick: () => askToDisconnect(item.connectorId, `curated:${item.connectorId}`, true),
+                      disabled: curatedBusy,
+                    }
+                  : undefined,
+          trailingText: isStripeActionable
+            ? undefined
+            : catalogStateLabel ??
+              (!storedGrant && !curated ? labels[item.status] : undefined),
         };
       }),
   ];
@@ -2636,12 +2660,11 @@ function OwnerConnectorsPanel({
     ...(gmail.status?.connected && !isNativeMailSurface && missingMailPermissionsCount >= 2 ? { enableAll: detailAction("Enable all Mail permissions", mailBusy || gmail.loadingStatus, () => { void connectMail("full"); }) } : {}),
     ...(mailPopupPending ? { cancelSignIn: detailAction("Cancel sign-in", false, () => mailPopupCancel.current?.abort()) } : {}),
   };
-  const baseCalendarHelper = null;
   const calendarPermissions = googleCalendarPermissions(calendar.status);
   const calendarDetail: Extract<ConnectorDetailPresentation, { kind: "calendar" }> = {
     kind: "calendar", description: calendarDescription, status: calendarStatusLabel,
     message: calendarPopupPending ? "Finish signing in with Google in the window that opened." : calendarBusy ? "Updating Calendar…" : calendarMessage,
-    helper: [baseCalendarHelper, showGoogleClearanceNote ? GOOGLE_APPS_CLEARANCE_NOTE : null].filter(Boolean).join(" ") || null,
+    helper: showGoogleClearanceNote ? GOOGLE_APPS_CLEARANCE_NOTE : null,
     connection: calendar.connected ? detailAction("Disconnect Calendar", calendarBusy, () => setConfirm("calendar"), true) :
       detailAction(calendarConnectLabel, calendarBusy, () => { void connectCalendar(); }),
     permissions: calendar.connected ? calendarPermissions.rows : [],
@@ -2762,7 +2785,7 @@ function OwnerConnectorsPanel({
     ...(!financial.loading && !financial.error
       ? {
           connect: detailAction(
-            plaidConnections.length > 0 ? "Add bank" : "Connect a bank",
+            plaidConnections.length > 0 ? "Add bank" : "Connect Plaid",
             plaidBusy,
             () => { void connectPlaidFromChat(); },
           ),
@@ -3690,7 +3713,7 @@ function OwnerConnectorsPanel({
                   )}
                   {!financial.loading && !financial.error && (
                     <Button className={touch} size="compact" variant="outline" disabled={plaidBusy} onClick={() => { void connectPlaidFromChat(); }}>
-                      {plaidConnections.length > 0 ? "Add bank" : "Connect a bank"}
+                      {plaidConnections.length > 0 ? "Add bank" : "Connect Plaid"}
                     </Button>
                   )}
                 </div>

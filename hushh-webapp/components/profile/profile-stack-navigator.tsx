@@ -4,9 +4,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 
 import { SettingsPresentationProvider } from "@/components/app-ui/settings-ui";
 import { PageHeader } from "@/components/app-ui/page-sections";
+import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
 import { cn } from "@/lib/utils";
 
-const STACK_TRANSITION_MS = 150;
+// Synced with `--motion-stack-duration` in app/globals.css (unified physics).
+const STACK_TRANSITION_MS = 220;
 
 export type ProfileStackEntry = {
   key: string;
@@ -58,6 +60,8 @@ export function ProfileStackNavigator({
   resetScroll?: boolean;
   onActiveEntryChange?: (entry: Pick<ProfileStackEntry, "key" | "title"> | null) => void;
 }) {
+  const surfaceActive = useVoiceSurfaceActive();
+  const wasSurfaceActiveRef = useRef(surfaceActive);
   const [activeIndex, setActiveIndex] = useState(entries.length);
   const [renderedEntries, setRenderedEntries] = useState(entries);
   const pruneTimerRef = useRef<number | null>(null);
@@ -79,6 +83,8 @@ export function ProfileStackNavigator({
   }, []);
 
   useEffect(() => {
+    const wasActive = wasSurfaceActiveRef.current;
+    wasSurfaceActiveRef.current = surfaceActive;
     // Our own retained-screen update is not a new navigation request.
     if (screensMatch(requestedEntriesRef.current, entries)) return;
     requestedEntriesRef.current = entries;
@@ -87,6 +93,18 @@ export function ProfileStackNavigator({
       cancelAnimationFrame(entryFrameRef.current);
       entryFrameRef.current = null;
     }
+    if (pruneTimerRef.current !== null) {
+      window.clearTimeout(pruneTimerRef.current);
+      pruneTimerRef.current = null;
+    }
+    // Snap immediately when the hosting Profile pane is hidden (post-exit root
+    // reset) or transitioning from hidden -> visible on reopen so an inner
+    // 220ms horizontal slide never fights the outer drawer entrance.
+    if (!surfaceActive || !wasActive) {
+      setRenderedEntries(entries);
+      setActiveIndex(entries.length);
+      return;
+    }
     const enter = (index: number) => {
       entryFrameRef.current = requestAnimationFrame(() => {
         if (generationRef.current !== generation) return;
@@ -94,10 +112,6 @@ export function ProfileStackNavigator({
         setActiveIndex(index);
       });
     };
-    if (pruneTimerRef.current !== null) {
-      window.clearTimeout(pruneTimerRef.current);
-      pruneTimerRef.current = null;
-    }
 
     if (screensMatch(renderedEntries, entries)) {
       setActiveIndex(entries.length);
@@ -138,7 +152,7 @@ export function ProfileStackNavigator({
 
     setRenderedEntries(entries);
     setActiveIndex(nextLength);
-  }, [entries, renderedEntries]);
+  }, [entries, renderedEntries, surfaceActive]);
 
   const activeKey = activeIndex === 0
     ? "root"
@@ -218,7 +232,7 @@ export function ProfileStackNavigator({
       className="relative w-full overflow-x-clip"
       data-profile-stack="true"
     >
-      <div className="grid w-full grid-cols-1 [grid-template-areas:'stack']">
+      <div className="relative grid w-full grid-cols-1 [grid-template-areas:'stack']">
         {screens.map((entry, index) => {
           const offset = index - Math.max(activeIndex, 0);
           const isActive = offset === 0;
@@ -226,10 +240,10 @@ export function ProfileStackNavigator({
             <section
               key={entry.key}
               className={cn(
-                "w-full min-w-0 [grid-area:stack] transition-[transform,opacity] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                "w-full min-w-0 [grid-area:stack] transform-gpu [backface-visibility:hidden] transition-[transform,opacity] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
                 isActive
                   ? "relative z-10 opacity-100"
-                  : "pointer-events-none absolute inset-x-0 top-0 opacity-0",
+                  : "pointer-events-none absolute inset-0 overflow-hidden opacity-0",
               )}
               style={{ transform: `translateX(${offset * 100}%)` }}
               aria-hidden={isActive ? undefined : true}

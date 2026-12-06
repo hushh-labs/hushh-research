@@ -40,8 +40,11 @@ export function hasPodReceiptTools(request: RequestInit): boolean {
   );
 }
 
-export function receiptToolVersion(value: unknown): 0 | 1 {
-  const capabilities = record(value);
+const MAX_SUPPORTED_RECEIPT_TOOL_VERSION = 3 as const;
+const MAX_SUPPORTED_PLAID_TOOL_VERSION = 1 as const;
+const MAX_SUPPORTED_WIKI_TOOL_VERSION = 1 as const;
+
+function assertPodChatCoreCapabilities(capabilities: Item): void {
   if (
     record(capabilities.identity).type !== "google-adk" ||
     record(capabilities.transport).streaming !== true ||
@@ -49,11 +52,59 @@ export function receiptToolVersion(value: unknown): 0 | 1 {
   ) {
     throw new Error("POD_CHAT_CAPABILITIES_INVALID");
   }
-  if (!Object.hasOwn(capabilities, "receiptToolVersion")) return 0;
-  if (capabilities.receiptToolVersion !== 1) {
-    throw new Error("POD_CHAT_CAPABILITIES_INVALID");
+}
+
+function readToolProtocolCandidate(
+  capabilities: Item,
+  family: "receipt" | "plaid" | "wiki",
+  legacyField: "receiptToolVersion" | "plaidConnectorToolVersion" | "clientWikiRecallVersion",
+): { present: boolean; value: unknown } {
+  const protocols = capabilities.toolProtocols;
+  if (protocols && typeof protocols === "object" && !Array.isArray(protocols)) {
+    const map = protocols as Item;
+    if (Object.hasOwn(map, family)) {
+      return { present: true, value: map[family] };
+    }
   }
-  return 1;
+  if (Object.hasOwn(capabilities, legacyField)) {
+    return { present: true, value: capabilities[legacyField] };
+  }
+  return { present: false, value: undefined };
+}
+
+/**
+ * Forward-compatible additive version negotiation with per-tool-family fault
+ * isolation: valid higher integer versions clamp to the client's max supported
+ * version, while malformed optional values disable only that tool family so
+ * core Agent One chat (Location, Mail, Calendar) stays online.
+ */
+function negotiateAdditiveToolVersion(
+  capabilities: Item,
+  family: "receipt" | "plaid" | "wiki",
+  legacyField: "receiptToolVersion" | "plaidConnectorToolVersion" | "clientWikiRecallVersion",
+  maxSupported: number,
+): number {
+  const candidate = readToolProtocolCandidate(capabilities, family, legacyField);
+  if (!candidate.present) return 0;
+  const raw = candidate.value;
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) {
+    return Math.min(raw, maxSupported);
+  }
+  console.warn(
+    `[pod-capabilities] Isolating malformed ${family} tool protocol advertisement; continuing core chat without ${family} tools.`,
+  );
+  return 0;
+}
+
+export function receiptToolVersion(value: unknown): 0 | 1 | 2 | 3 {
+  const capabilities = record(value);
+  assertPodChatCoreCapabilities(capabilities);
+  return negotiateAdditiveToolVersion(
+    capabilities,
+    "receipt",
+    "receiptToolVersion",
+    MAX_SUPPORTED_RECEIPT_TOOL_VERSION,
+  ) as 0 | 1 | 2 | 3;
 }
 
 export function admittedPodActionIds(value: unknown): ReadonlySet<string> | null {
@@ -61,29 +112,32 @@ export function admittedPodActionIds(value: unknown): ReadonlySet<string> | null
   if (!Object.hasOwn(capabilities, "admittedActionIds")) return null;
   const raw = capabilities.admittedActionIds;
   if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string" || !item)) {
-    throw new Error("POD_CHAT_CAPABILITIES_INVALID");
+    console.warn(
+      "[pod-capabilities] Isolating malformed admittedActionIds; stripping client gateway action tools while keeping core chat online.",
+    );
+    return new Set<string>();
   }
   return new Set(raw);
 }
 
 export function plaidConnectorToolVersion(value: unknown): 0 | 1 {
   const capabilities = record(value);
-  if (!Object.hasOwn(capabilities, "plaidConnectorToolVersion")) return 0;
-  if (capabilities.plaidConnectorToolVersion === 0) return 0;
-  if (capabilities.plaidConnectorToolVersion !== 1) {
-    throw new Error("POD_CHAT_CAPABILITIES_INVALID");
-  }
-  return 1;
+  return negotiateAdditiveToolVersion(
+    capabilities,
+    "plaid",
+    "plaidConnectorToolVersion",
+    MAX_SUPPORTED_PLAID_TOOL_VERSION,
+  ) as 0 | 1;
 }
 
 export function clientWikiRecallVersion(value: unknown): 0 | 1 {
   const capabilities = record(value);
-  if (!Object.hasOwn(capabilities, "clientWikiRecallVersion")) return 0;
-  if (capabilities.clientWikiRecallVersion === 0) return 0;
-  if (capabilities.clientWikiRecallVersion !== 1) {
-    throw new Error("POD_CHAT_CAPABILITIES_INVALID");
-  }
-  return 1;
+  return negotiateAdditiveToolVersion(
+    capabilities,
+    "wiki",
+    "clientWikiRecallVersion",
+    MAX_SUPPORTED_WIKI_TOOL_VERSION,
+  ) as 0 | 1;
 }
 
 function decodeActionToolId(name: string): string | null {
@@ -161,9 +215,9 @@ export function projectPodActionTools(
 
 export function projectPodReceiptTools(
   request: RequestInit,
-  version: 0 | 1,
+  version: 0 | 1 | 2 | 3,
 ): RequestInit {
-  if (version === 1) return request;
+  if (version >= 1) return request;
   const turn = record(JSON.parse(String(request.body)));
   if (receiptContinuation(turn)) throw new Error("POD_RECEIPT_UPDATE_REQUIRED");
   if (!Array.isArray(turn.tools)) throw new Error("POD_CHAT_REQUEST_INVALID");

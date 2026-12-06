@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -413,10 +413,16 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     const selected = [replyRef.current, actionRef.current?.message].filter((item): item is OpenMessage => Boolean(item));
     const loaded = new Map([...selected.map((item) => [item.id, item] as const), ...messagesRef.current.map((item) => [item.id, item] as const), ...targetsRef.current]);
     if (!loaded.size) return;
-    const updates = await CircleChatService.updates(session, [...loaded.keys()].slice(0, 600), signal);
-    if (!active.current || signal?.aborted) return;
-    applyStates([...updates.states, ...updates.unavailableIds.map((id) => ({ id, revision: loaded.get(id)?.revision ?? 0, hidden: true, deletedForEveryoneAt: null }))]);
-    const changed = updates.states.filter((state) => !state.hidden && !state.deletedForEveryoneAt && state.revision > (loaded.get(state.id)?.revision ?? 0)).map((state) => state.id);
+    const ids = [...loaded.keys()];
+    const batches: { states: CircleMessageState[]; unavailableIds: string[] }[] = [];
+    for (let index = 0; index < ids.length; index += 600) {
+      batches.push(await CircleChatService.updates(session, ids.slice(index, index + 600), signal));
+      if (!active.current || signal?.aborted) return;
+    }
+    const states = batches.flatMap((batch) => batch.states);
+    const unavailableIds = batches.flatMap((batch) => batch.unavailableIds);
+    applyStates([...states, ...unavailableIds.map((id) => ({ id, revision: loaded.get(id)?.revision ?? 0, hidden: true, deletedForEveryoneAt: null }))]);
+    const changed = states.filter((state) => !state.hidden && !state.deletedForEveryoneAt && state.revision > (loaded.get(state.id)?.revision ?? 0)).map((state) => state.id);
     for (let index = 0; index < changed.length && active.current; index += 40) {
       const resolved = await CircleChatService.resolve(session, changed.slice(index, index + 40), signal);
       if (!active.current || signal?.aborted) return;
@@ -463,13 +469,16 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         if (!active.current || generation !== historyGeneration.current) continue;
         await reconcile(abort.signal);
         if (!active.current || generation !== historyGeneration.current) continue;
-        await cacheTargets(page.replyTargets);
+        // Reply targets are secondary metadata. Start decrypting them in
+        // parallel, but do not hold the first visible transcript on them.
+        const replyTargetsReady = cacheTargets(page.replyTargets);
         if (!last.current) setHasOlder(page.hasMore);
         mergeMembershipEvents(page.events);
         // Keep the older scroll window stable while still reconciling live
         // reactions and receipts for the messages visible in that window.
         const holdOlderWindow = anchored.current || !atBottomRef.current && messagesRef.current.length >= 300;
         append(holdOlderWindow ? [] : await decrypt(page.items), page.receipts, page.reactionUpdates, generation);
+        await replyTargetsReady;
         if (generation !== historyGeneration.current) continue;
         if (!holdOlderWindow && active.current && page.items.length) last.current = Math.max(last.current, ...page.items.map((item) => item.sequence));
         // Repair a reconnect gap in bounded pages, without skipping any sequence.
@@ -496,11 +505,10 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       }
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), REFRESH_REPAIR_INTERVAL_MS);
     window.addEventListener(CIRCLE_CHAT_CHANGED, event); window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
     const removeLifecycle = appInteractionCoordinator.subscribeLifecycle(() => { void refresh(); });
-    return () => { active.current = false; abort.abort(); clearInterval(timer); removeLifecycle();
+    return () => { active.current = false; abort.abort(); removeLifecycle();
       window.removeEventListener(CIRCLE_CHAT_CHANGED, event); window.removeEventListener("online", refresh);
       document.removeEventListener("visibilitychange", refresh); };
   }, [session, append, decrypt, fail, mergeMembershipEvents, reconcile, cacheTargets]);
@@ -700,6 +708,30 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
       window.dispatchEvent(new CustomEvent(CIRCLE_CHAT_CHANGED, { detail: { userId: session.userId, circleId: session.circleId } }));
     }}><ArrowDown className="size-4" aria-hidden="true" />Go to latest messages</Button> : null;
+  const replyDisabled = Boolean(pending) || sending;
+  const replyDisabledRef = useRef(replyDisabled);
+  replyDisabledRef.current = replyDisabled;
+  const handleReply = useCallback((message: OpenMessage) => {
+    if (replyDisabledRef.current) return;
+    setReply(message);
+    composerEditor.current?.focus();
+  }, []);
+  const handleAction = useCallback((message: OpenMessage, action: CircleMessageAction) => {
+    setActionRequest({ message, action });
+  }, []);
+  const handleMediaError = useCallback((err: unknown) => {
+    if (unavailable(err)) fail(err);
+  }, [fail]);
+  const messageById = useMemo(
+    () => new Map(messages.map((row) => [row.id, row])),
+    [messages],
+  );
+  const timelineItems = useMemo(() => [
+    ...messages.map((message, index) => ({ kind: "message" as const, id: `${message.senderUserId}:${message.clientMessageId ?? message.id}`, createdAt: message.createdAt, message, previous: messages[index - 1] })),
+    ...(outgoing ? [{ kind: "message" as const, id: `${outgoing.senderUserId}:${outgoing.clientMessageId}`, createdAt: outgoing.createdAt, message: outgoing, previous: messages.at(-1) }] : []),
+    ...groupCircleMembershipEvents(membershipEvents).map((events) => ({ kind: "event" as const, id: events[0]!.id, createdAt: events.at(-1)!.createdAt, events })),
+  ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id)), [messages, outgoing, membershipEvents]);
+
   return <div className={`${file ? "[--chat-preview-height:5rem]" : "[--chat-preview-height:0px]"} ${chatLane ? "flex h-full min-h-0 flex-col" : inlineStyles.body}`}>
     <div ref={transcript} tabIndex={0} aria-label="Circle messages" onScroll={() => rememberReadingPosition()} style={chatLane ? { height: "auto", minHeight: 0, flex: "1 1 0", paddingBottom: "10rem" } : undefined}
       className={chatLane
@@ -739,19 +771,15 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         }
       }}>Load earlier messages</Button> : null}
       {!loading && !messages.length && !membershipEvents.length && !outgoing ? <p className="py-8 text-center text-sm text-muted-foreground">Start the conversation. Say hello or share a file.</p> : null}
-      <div role="log" aria-label="Circle message history" aria-live={atBottom && visible ? "polite" : "off"} aria-relevant="additions" aria-busy={loading || loadingOlder}><ol ref={messageList}>{[
-        ...messages.map((message, index) => ({ kind: "message" as const, id: `${message.senderUserId}:${message.clientMessageId ?? message.id}`, createdAt: message.createdAt, message, previous: messages[index - 1] })),
-        ...(outgoing ? [{ kind: "message" as const, id: `${outgoing.senderUserId}:${outgoing.clientMessageId}`, createdAt: outgoing.createdAt, message: outgoing, previous: messages.at(-1) }] : []),
-        ...groupCircleMembershipEvents(membershipEvents).map((events) => ({ kind: "event" as const, id: events[0]!.id, createdAt: events.at(-1)!.createdAt, events })),
-      ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id))
+      <div role="log" aria-label="Circle message history" aria-live={atBottom && visible ? "polite" : "off"} aria-relevant="additions" aria-busy={loading || loadingOlder}><ol ref={messageList}>{timelineItems
         .map((item) => item.kind === "event" ? <CircleMembershipEventPill key={`event:${item.id}`} events={item.events} /> : <CircleChatMessage key={`message:${item.id}`}
           message={item.message} previous={item.previous} session={session} visible={visible} layoutBlocked={readingBlocked} scrollRoot={transcript} messagesLane={chatLane}
-          onReply={(message) => { if (!pending && !sending) { setReply(message); composerEditor.current?.focus(); } }}
-          replyDisabled={Boolean(pending) || sending}
-          onAction={(message, action) => setActionRequest({ message, action })}
-          replyTarget={"replyToMessageId" in item.message && item.message.replyToMessageId ? messages.find((row) => row.id === item.message.replyToMessageId) ?? replyTargets.get(item.message.replyToMessageId) : undefined}
+          onReply={handleReply}
+          replyDisabled={replyDisabled}
+          onAction={handleAction}
+          replyTarget={"replyToMessageId" in item.message && item.message.replyToMessageId ? messageById.get(item.message.replyToMessageId) ?? replyTargets.get(item.message.replyToMessageId) : undefined}
           onJump={jump}
-          onViewerChange={viewerChanged} onMediaError={(error) => { if (unavailable(error)) fail(error); }} />)}</ol></div>
+          onViewerChange={viewerChanged} onMediaError={handleMediaError} />)}</ol></div>
       <div ref={bottom} className="h-1" />
     </div>
     {!chatLane ? <div className={inlineStyles.latestControlSlot} data-circle-chat-latest-slot>{latestControl}</div> : null}

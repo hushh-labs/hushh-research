@@ -102,6 +102,7 @@ export function FilesDetailsDialog({
 }) {
   return (
     <Dialog
+      modal
       open={panel !== null}
       onOpenChange={(open) => {
         if (!open) onClose();

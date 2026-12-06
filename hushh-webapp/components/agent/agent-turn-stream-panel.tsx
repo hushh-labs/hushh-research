@@ -1,10 +1,15 @@
 "use client";
 
-import { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
+import { chatStructuredExperienceItems, latestMailQuickActionId, onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
 export { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import {
+  A2uiSurfaceView,
+  type A2uiAgentBridgeInstance,
+  type A2uiSurfaceActionHandler,
+} from "@/components/a2ui/a2ui-surface-view";
 import {
   AppStreamPanel,
   type AppStreamProgressItem,
@@ -22,6 +27,7 @@ import {
 } from "@/lib/agent/drive-batch-progress";
 import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import type { AgentChatToolEvent, AgentSource } from "@/lib/services/agent-chat-client";
+import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
 import { resolveProductionTurnGoogleNote } from "@/lib/agent/production-visitor-posture";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
@@ -47,10 +53,22 @@ const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
   probe_private_connector: "connectors",
   discover_workspace_tools: "connectors",
   read_workspace_tool: "connectors",
+  manage_connector: "connectors",
   ask_connected_systems_agent: "connectors",
   ask_memory_agent: "memory",
   read_my_pkm_domain_summary: "memory",
   add_to_pkm: "memory",
+  search_wiki: "memory",
+  read_wiki_page: "memory",
+  trace_claim: "memory",
+  optimize_personal_memory: "memory",
+  files: "memory",
+  search_files: "memory",
+  read_file: "memory",
+  write_file: "memory",
+  create_folder: "memory",
+  organize_file: "memory",
+  propose_file_schedule: "memory",
   ask_consent_agent: "consent",
   discover_person_information: "consent",
   propose_information_request: "consent",
@@ -60,8 +78,17 @@ const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
   list_my_outgoing_information_requests: "consent",
   list_information_shared_with_me: "consent",
   finance: "finance",
+  sync_plaid_connector: "finance",
+  read_plaid_mirror: "finance",
+  show_market_gainers: "finance",
+  show_portfolio_card: "finance",
+  show_portfolio_upload: "finance",
+  show_stock_preview: "finance",
+  read_my_portfolio_context: "finance",
+  read_my_account_context: "finance",
   wallet: "wallet",
   ask_location_agent: "location",
+  propose_location_action: "location",
   get_my_location: "location",
   list_my_location_circles: "location",
   get_location_circle_members: "location",
@@ -72,7 +99,9 @@ const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
   read_my_profile_status: "profile",
   list_my_connections: "profile",
   list_pending_connection_requests: "profile",
+  search_my_contacts: "profile",
   google_search: "web",
+  start_browser_task: "web",
 };
 
 export function agentActivityIconForTool(toolName: unknown): AgentActivityIcon {
@@ -99,6 +128,8 @@ export type AgentVisibleStreamEvent = {
   status: AgentVisibleStreamStatus;
   /** App-authored, e.g. "Read" or "Needs review". Never provider text. */
   tag?: string;
+  /** Canonical server ADK tool name badge (never opaque hashes or internal ids). */
+  toolBadge?: string;
   /** First-party product whose official mark labels this step. */
   brand?: ConnectorBrand;
   icon?: AgentActivityIcon;
@@ -130,16 +161,25 @@ export function connectorBrandForTool(toolName: unknown, provider?: unknown): Co
 const GMAIL_TOOLS: ReadonlySet<string> = new Set([
   "ask_email_agent",
   "gmail_search_mail",
+  "gmail_scan_receipts",
   "gmail_read_thread",
+  "gmail_read_attachment",
   "gmail_list_needs_reply",
+  "gmail_mailbox_insights",
+  "gmail_manage_labels",
+  "gmail_manage_drafts",
+  "gmail_manage_settings",
   "open_gmail_email_draft",
   "open_gmail_information_request_reply",
   "open_gmail_reply_draft",
+  "open_gmail_forward_draft",
   "propose_gmail_mailbox_change",
   "propose_gmail_todo",
 ]);
 const DRIVE_TOOLS: ReadonlySet<string> = new Set([
   "ask_documents_agent",
+  "read_google_drive",
+  "discover_google_drive_tools",
   "inspect_selected_drive_files",
   "read_selected_drive_search_result",
   "propose_drive_share",
@@ -152,7 +192,13 @@ const DRIVE_TOOLS: ReadonlySet<string> = new Set([
   "comment_on_drive_file",
 ]);
 const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
+  "calendar_invitations",
+  "open_calendar_invitation",
   "calendar_summary",
+  "calendar_insights",
+  "calendar_changes",
+  "calendar_meeting_notes",
+  "calendar_evidence_check",
   "calendar_events",
   "calendar_calendars",
   "calendar_event_detail",
@@ -165,6 +211,41 @@ const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
   "propose_calendar_cancellation",
 ]);
 
+const HIDDEN_BADGE_TOOLS: ReadonlySet<string> = new Set([
+  "adk_request_confirmation",
+  "suggest_follow_ups",
+  "react_to_message",
+  "connected_tool",
+]);
+
+/** Return canonical server ADK tool badge name, excluding opaque hashes and client action ids. */
+export function canonicalAdkToolBadge(toolName: unknown): string | undefined {
+  if (typeof toolName !== "string") return undefined;
+  if (HIDDEN_BADGE_TOOLS.has(toolName)) return undefined;
+  if (/^mcp_[0-9a-f]{40}$/.test(toolName)) return undefined;
+  if (toolName.startsWith("hussh_action_") || toolName.includes(".")) return undefined;
+  if (
+    GMAIL_TOOLS.has(toolName) ||
+    DRIVE_TOOLS.has(toolName) ||
+    CALENDAR_TOOLS.has(toolName) ||
+    Object.hasOwn(TOOL_ACTIVITY_ICONS, toolName) ||
+    ROUTINE_READINESS_TOOLS.has(toolName) ||
+    /^(open|run|propose|list|start|continue)_app_(screen|action|actions|goal)$/.test(toolName) ||
+    toolName === "open_screen" ||
+    toolName === "propose_goal_plan" ||
+    toolName === "propose_style_settings" ||
+    toolName === "list_available_models" ||
+    toolName === "set_preferred_model" ||
+    toolName === "start_browser_task" ||
+    toolName === "list_skills" ||
+    toolName === "load_skill" ||
+    toolName === "load_skill_resource"
+  ) {
+    return toolName;
+  }
+  return undefined;
+}
+
 export const PRIVATE_MEMORY_PREPARATION_EVENT_ID = "private-memory-preparation";
 
 /**
@@ -172,6 +253,7 @@ export const PRIVATE_MEMORY_PREPARATION_EVENT_ID = "private-memory-preparation";
  * checked." on every answer tells the person nothing, so these tools are routine.
  */
 const ROUTINE_READINESS_TOOLS: ReadonlySet<string> = new Set([
+  "activate_capability_pack",
   "discover_workspace_tools",
   "get_current_time",
   "report_no_app_action",
@@ -223,12 +305,26 @@ export type AgentTurnStreamPanelProps = {
     id: string;
     experience: AgentStructuredExperienceWithPresentation;
   }>;
+  /** Turn-local surfaces from an admitted stream. Keep these out of saved history. */
+  nativeSurfaces?: A2uiSurfaces;
+  /** Optional interactive action handler for Morphy-One A2UI surfaces. */
+  onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
+  /** Optional follow-up prompt handler for A2UI FollowUpChips. */
+  onA2uiFollowUpPrompt?: (prompt: string) => void;
+  /** Optional Semantic Agent Bridge observer per mounted A2UI surface. */
+  onA2uiBridgeReady?: (surfaceId: string, bridge: A2uiAgentBridgeInstance) => void;
+  /** The live assistant message that may offer owner-controlled Finance actions. */
+  nativeFinanceActionMessageId?: string;
+  allowNativePortfolioRead?: boolean;
+  activeConnectorActionId?: string | null;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
   onInformationRequestSubmitted?: (activityId: string, receipt: InformationRequestSubmissionReceipt) => Promise<void>;
   onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
   onDownloadDriveNotes?: () => void;
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
+  /** Controlled by Profile > Appearance "Reasoning & tools" toggle. */
+  showAgentTrace?: boolean;
 };
 
 const MAX_VISIBLE_SOURCES = 8;
@@ -304,11 +400,13 @@ export function agentToolEventToVisibleStreamEvent(
   const status: AgentVisibleStreamStatus =
     toolEvent.execution === "blocked" || toolEvent.status === "blocked"
       ? "blocked"
-      : toolEvent.status === "waiting"
-        ? "waiting"
-        : phase === "result"
-          ? "done"
-          : "running";
+      : toolEvent.status === "error"
+        ? "error"
+        : toolEvent.status === "waiting"
+          ? "waiting"
+          : phase === "result"
+            ? "done"
+            : "running";
   const fallback =
     phase === "start"
       ? "Preparing the next step."
@@ -317,19 +415,22 @@ export function agentToolEventToVisibleStreamEvent(
         : status === "blocked"
           ? "That step needs attention."
           : "Step complete.";
+  const rawToolName = toolEvent.adkTrace?.tool ?? toolEvent.raw?.toolName;
   const brand = connectorBrandForTool(
-    toolEvent.raw?.toolName,
-    toolEvent.raw?.provider ?? toolEvent.slots?.provider,
+    rawToolName,
+    toolEvent.adkTrace?.provider ?? toolEvent.raw?.provider ?? toolEvent.slots?.provider,
   );
+  const toolBadge = canonicalAdkToolBadge(rawToolName);
   return {
     id: visibleToolEventId(toolEvent, nowMs),
     label: normalizeToolLabel(toolEvent),
     message: cleanVisibleText(toolEvent.message, fallback),
     status,
     ...(toolEvent.tag ? { tag: toolEvent.tag } : {}),
+    ...(toolBadge ? { toolBadge } : {}),
     ...(brand ? { brand } : {}),
-    icon: agentActivityIconForTool(toolEvent.raw?.toolName),
-    ...(isRoutineReadinessTool(toolEvent.raw?.toolName) ? { routine: true as const } : {}),
+    icon: agentActivityIconForTool(rawToolName),
+    ...(isRoutineReadinessTool(rawToolName) ? { routine: true as const } : {}),
     createdAtMs: nowMs,
   };
 }
@@ -385,9 +486,33 @@ export function driveBatchProgressToVisibleStreamEvent(
 export const CONSENT_ASK_EXPERIENCE_TYPES: ReadonlySet<string> = new Set([
   "one.scope_discovery.v1",
   "one.information_request_review.v1",
+  "one.open_ended_ask.v1",
+  "one.open_ended_action.v1",
   // One's one-line reply reads first, then the secure card it points to (C6).
   "one.shared_with_me_card.v1",
+  // Connector setup cards (Plaid, Stripe, Google Workspace) follow One's intro sentence ("in the card below").
+  "one.workspace_connector_setup.v1",
 ]);
+
+/** Isolated 1Hz elapsed-work timer leaf so root Markdown and A2UI trees never re-render on timer ticks. */
+const StreamingElapsedLabel = memo(function StreamingElapsedLabel({
+  startedAtMs,
+}: {
+  startedAtMs: number;
+}) {
+  const [seconds, setSeconds] = useState(() =>
+    Math.floor(Math.max(0, performance.now() - startedAtMs) / 1000),
+  );
+  useEffect(() => {
+    const sync = () => {
+      setSeconds(Math.floor(Math.max(0, performance.now() - startedAtMs) / 1000));
+    };
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAtMs]);
+  return <>Working for {seconds}s</>;
+});
 
 export function AgentTurnStreamPanel({
   allowFinancePreviewStart,
@@ -406,42 +531,55 @@ export function AgentTurnStreamPanel({
   sources = [],
   structuredExperience = null,
   structuredExperiences = [],
+  nativeSurfaces,
+  onA2uiSurfaceAction,
+  onA2uiFollowUpPrompt,
+  onA2uiBridgeReady,
+  nativeFinanceActionMessageId,
+  allowNativePortfolioRead = false,
+  activeConnectorActionId,
   onOpenConnections,
   onInformationRequestSubmitted,
   onCompileDriveNotes,
   onDownloadDriveNotes,
   driveCompilation,
   onMailQuickAction,
+  showAgentTrace = true,
 }: AgentTurnStreamPanelProps) {
-  const turnStartedAt = useRef<number | null>(null);
-  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
-  const [timingPhase, setTimingPhase] = useState<"idle" | "running" | "done">("idle");
-  // Wall clock for routine steps: one that is still running shows once it is slow.
-  const [clockMs, setClockMs] = useState(() => Date.now());
+  const [streamStartedAtMs, setStreamStartedAtMs] = useState<number | null>(() =>
+    isStreaming ? performance.now() : null,
+  );
   useEffect(() => {
-    if (isStreaming && timingPhase !== "running") {
-      turnStartedAt.current = performance.now();
-      setElapsedMs(0);
-      setTimingPhase("running");
-    } else if (!isStreaming && timingPhase === "running") {
-      if (turnStartedAt.current !== null)
-        setElapsedMs(Math.max(0, performance.now() - turnStartedAt.current));
-      setTimingPhase("done");
+    setStreamStartedAtMs((current) => {
+      if (isStreaming) return current ?? performance.now();
+      return null;
+    });
+  }, [isStreaming]);
+  // Only tick a wall-clock check when a routine readiness step is actively
+  // running and has not yet crossed ROUTINE_STEP_SLOW_MS — never re-render the
+  // full streaming Markdown/A2UI tree once per second otherwise.
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  const pendingRoutineDeadlineMs = useMemo(() => {
+    if (!isStreaming) return null;
+    let earliest: number | null = null;
+    for (const event of streamEvents) {
+      const routine = event.routine === true || event.id === PRIVATE_MEMORY_PREPARATION_EVENT_ID;
+      if (!routine || event.status !== "running") continue;
+      const deadline = event.createdAtMs + ROUTINE_STEP_SLOW_MS;
+      if (deadline > clockMs && (earliest === null || deadline < earliest)) {
+        earliest = deadline;
+      }
     }
-    if (!isStreaming) return;
-    const timer = window.setInterval(() => {
-      setClockMs(Date.now());
-      if (turnStartedAt.current !== null)
-        setElapsedMs(Math.max(0, performance.now() - turnStartedAt.current));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [isStreaming, timingPhase]);
+    return earliest;
+  }, [isStreaming, streamEvents, clockMs]);
+  useEffect(() => {
+    if (pendingRoutineDeadlineMs === null) return;
+    const delay = Math.max(50, pendingRoutineDeadlineMs - Date.now());
+    const timer = window.setTimeout(() => setClockMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [pendingRoutineDeadlineMs]);
   const visibleEvents = useMemo(
-    () => streamEvents.filter((event) =>
-      // Successful Mail reads are evidence for the answer, not an Activity log.
-      // Keep blocked/error/review steps visible and retain all diagnostics in telemetry.
-      !(event.brand === "gmail" && (event.status === "running" || event.status === "done")) &&
-      isInformativeActivityEvent(event, clockMs)),
+    () => streamEvents.filter((event) => isInformativeActivityEvent(event, clockMs)),
     [streamEvents, clockMs],
   );
   const progressItems = useMemo<AppStreamProgressItem[]>(
@@ -451,15 +589,21 @@ export function AgentTurnStreamPanel({
         label: event.label,
         message: event.message,
         status: event.status,
+        ...(event.batchProgress && event.status === "blocked" ? { attentionOnDone: true } : {}),
         tag: event.tag,
+        toolBadge: event.toolBadge,
         mark: <AgentActivityMark brand={event.brand} icon={event.icon ?? (event.id === PRIVATE_MEMORY_PREPARATION_EVENT_ID ? "memory" : "action")} />,
         durationMs: event.durationMs,
       })),
     [visibleEvents]
   );
   const specialistItems = useMemo(
-    () => normalizeSpecialistSources(sources.filter((source) => source.agentId !== "agent_email")),
+    () => normalizeSpecialistSources(sources),
     [sources],
+  );
+  const combinedProgressItems = useMemo<AppStreamProgressItem[]>(
+    () => (specialistItems.length === 0 ? progressItems : [...progressItems, ...specialistItems]),
+    [progressItems, specialistItems],
   );
   const checkingMail = isStreaming && streamEvents.some((event) =>
     event.brand === "gmail" && event.status === "running");
@@ -477,24 +621,28 @@ export function AgentTurnStreamPanel({
   );
   const experienceItems = useMemo(
     () =>
-      onePerPersonSharedCard(structuredExperiences.length > 0
-        ? structuredExperiences
-        : structuredExperience
-          ? [{ id: "legacy-structured-experience", experience: structuredExperience }]
-          : []),
+      onePerPersonSharedCard(chatStructuredExperienceItems({ structuredExperiences, structuredExperience })),
     [structuredExperience, structuredExperiences],
   );
+
+  const liveMailActionId = latestMailQuickActionId(experienceItems);
 
   // One's lead-in ("I'll ask Kushal. Here's what I'd request:") reads before
   // the ask card it introduces, the way a person talks.
   const leadsIntoConsentCard = experienceItems.some(({ experience }) =>
     CONSENT_ASK_EXPERIENCE_TYPES.has(experience.type));
 
+  const showElapsedLabel =
+    isStreaming &&
+    combinedProgressItems.length === 0 &&
+    responseText.trim().length > 0;
+
   return (
     <AppStreamPanel
       title="One activity"
+      showActivityTrace={showAgentTrace}
       structuredContentPlacement={leadsIntoConsentCard ? "after" : "before"}
-      progressItems={[...progressItems, ...specialistItems]}
+      progressItems={combinedProgressItems}
       progressValue={batchIsStreaming && currentBatchProgress
         ? driveBatchProgressPercent(currentBatchProgress)
         : null}
@@ -505,19 +653,31 @@ export function AgentTurnStreamPanel({
           currentBatchProgress.phase === "summarizing" ||
           currentBatchProgress.phase === "finalizing"),
       )}
-      // A running turn shows its elapsed time. A finished turn shows none:
-      // its timing is never stored, so a reopened chat could not repeat it,
-      // and a completed answer must look the same live and restored.
+      // A running turn shows its elapsed time in an isolated leaf only while
+      // prose streams without an active tool trace. A finished turn shows none
+      // so live and restored answers match identically.
       statusMessage={checkingMail
         ? "Checking your email…"
-        : isStreaming && timingPhase === "running" && elapsedMs !== null && (progressItems.length > 0 || specialistItems.length > 0 || responseText.trim().length > 0)
-          ? `Working for ${Math.floor(elapsedMs / 1000)}s`
+        : showElapsedLabel && streamStartedAtMs !== null
+          ? <StreamingElapsedLabel startedAtMs={streamStartedAtMs} />
         : undefined}
       responseText={responseText}
       response={response}
       structuredContent={
-        experienceItems.length > 0 ? (
+        experienceItems.length > 0 || nativeSurfaces?.size ? (
           <div className="space-y-3">
+            {nativeSurfaces && [...nativeSurfaces].map(([id, surface]) => (
+              <A2uiSurfaceView key={id} surfaceId={id} surface={surface}
+                allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
+                financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
+                  ? JSON.stringify([nativeFinanceActionMessageId, id]) : undefined}
+                onConfirmFinanceAnalysis={nativeFinanceActionMessageId && !isStreaming && !isError
+                  ? onConfirmFinanceAnalysis : undefined}
+                onSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
+                onFollowUpPrompt={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
+                onBridgeReady={onA2uiBridgeReady ? (bridge) => onA2uiBridgeReady(id, bridge) : undefined}
+                portfolioConversationId={allowNativePortfolioRead && !isError ? conversationId ?? undefined : undefined} />
+            ))}
             {experienceItems.map(({ id, experience }) => {
               const scopedCompilation = experience.type === "one.connector_read.v1" &&
                 experience.connector === "drive" && experience.ownerCompileQuery &&
@@ -528,16 +688,17 @@ export function AgentTurnStreamPanel({
                 key={id}
                 experience={experience}
                 conversationId={conversationId}
-                  allowPortfolioChanges={!isStreaming && !isError}
+                  allowPortfolioUpload={!isStreaming && !isError}
                 allowFinancePreviewStart={allowFinancePreviewStart && !isStreaming && !isError}
                 onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
                 onOpenConnections={onOpenConnections}
+                allowConnectorAction={activeConnectorActionId === undefined || id === activeConnectorActionId}
                 onInformationRequestSubmitted={onInformationRequestSubmitted
                   ? (receipt) => onInformationRequestSubmitted(id, receipt) : undefined}
                 onCompileDriveNotes={onCompileDriveNotes}
                 onDownloadDriveNotes={scopedCompilation ? onDownloadDriveNotes : undefined}
                 driveCompilation={scopedCompilation}
-                onMailQuickAction={onMailQuickAction}
+                onMailQuickAction={id === liveMailActionId ? onMailQuickAction : undefined}
               />;
             })}
           </div>

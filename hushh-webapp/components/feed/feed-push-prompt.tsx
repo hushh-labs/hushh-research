@@ -1,12 +1,162 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
+import { Bell, BellOff, Loader2, X } from "@/components/icons";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/lib/morphy-ux/button";
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
+import { cn } from "@/lib/utils";
+import { useVault } from "@/lib/vault/vault-context";
 
 type BrowserPermission = NotificationPermission | "unsupported";
+export type FeedPushPromptContext = "app" | "settings" | "chat" | "location";
+export type FeedPushPromptReason = "alarm" | "quiet" | "denied" | "reconnect" | "default";
+
+const BANNER_DISMISS_PREFIX = "hushh:one-notification-banner-dismissed:v1:";
+const PERMISSION_DIALOG_SEEN_PREFIX = "hushh:one-notification-permission-prompted:v1:";
+const PERMISSION_DIALOG_SETTLE_MS = 350;
+
+const UNSUPPORTED_DELIVERY_DETAILS = new Set([
+  "native_test_notifications_skipped",
+  "notification_unsupported",
+  "service_worker_unsupported",
+]);
+
+const NATIVE_UNDECIDED_DETAILS = new Set([
+  "native_permission_prompt",
+  "native_permission_prompt-with-rationale",
+]);
+
+const dismissedKeys = new Set<string>();
+const dismissalListeners = new Set<() => void>();
+
+const promptedDialogKeys = new Set<string>();
+const promptDialogListeners = new Set<() => void>();
+
+function notifyDismissalListeners() {
+  for (const listener of dismissalListeners) listener();
+}
+
+function subscribeBannerDismissal(listener: () => void) {
+  dismissalListeners.add(listener);
+  return () => {
+    dismissalListeners.delete(listener);
+  };
+}
+
+function bannerDismissKey(userId: string | null | undefined, reason: FeedPushPromptReason): string {
+  return `${BANNER_DISMISS_PREFIX}${userId?.trim() || "signed-in"}:${reason}`;
+}
+
+function isBannerDismissed(key: string): boolean {
+  if (dismissedKeys.has(key)) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function dismissBanner(key: string): void {
+  dismissedKeys.add(key);
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(key, "1");
+    } catch {
+      // Fall back to in-memory session dismissal when storage is unavailable.
+    }
+  }
+  notifyDismissalListeners();
+}
+
+function notifyPromptDialogListeners() {
+  for (const listener of promptDialogListeners) listener();
+}
+
+function subscribePermissionDialogSeen(listener: () => void) {
+  promptDialogListeners.add(listener);
+  return () => {
+    promptDialogListeners.delete(listener);
+  };
+}
+
+function permissionDialogSeenKey(userId: string | null | undefined): string {
+  return `${PERMISSION_DIALOG_SEEN_PREFIX}${userId?.trim() || "signed-in"}`;
+}
+
+function hasSeenPermissionDialog(key: string): boolean {
+  if (promptedDialogKeys.has(key)) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markPermissionDialogSeen(key: string): void {
+  promptedDialogKeys.add(key);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(key, "1");
+    } catch {
+      // Fall back to in-memory state when storage is unavailable.
+    }
+  }
+  notifyPromptDialogListeners();
+}
+
+/** Clears persisted notification permission dialog state for isolated tests. */
+export function resetOneAppNotificationPermissionPrompt(): void {
+  promptedDialogKeys.clear();
+  if (typeof window !== "undefined") {
+    try {
+      for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+        const key = window.localStorage.key(i);
+        if (key?.startsWith(PERMISSION_DIALOG_SEEN_PREFIX)) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage access errors in restricted environments.
+    }
+  }
+  notifyPromptDialogListeners();
+}
+
+/** Clears in-session banner dismissal and permission dialog state for isolated tests. */
+export function resetOneAppNotificationBannerDismissal(): void {
+  dismissedKeys.clear();
+  if (typeof window !== "undefined") {
+    try {
+      for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+        const key = window.sessionStorage.key(i);
+        if (key?.startsWith(BANNER_DISMISS_PREFIX)) {
+          window.sessionStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage access errors in restricted environments.
+    }
+  }
+  notifyDismissalListeners();
+  resetOneAppNotificationPermissionPrompt();
+}
 
 function browserPermission(): BrowserPermission {
   if (typeof window === "undefined" || !("Notification" in window)) {
@@ -15,97 +165,470 @@ function browserPermission(): BrowserPermission {
   return Notification.permission;
 }
 
-/** Explicit permission action for browser and native notification registration. */
-export function useFeedPushPrompt(context: "settings" | "chat" | "location" = "settings") {
+/** Explicit permission action for browser and native notification registration across One. */
+export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   const { deliveryMode, deliveryDetail, retryPushRegistration, isRetryingPushRegistration } =
     useConsentNotificationState();
   const [permission, setPermission] = useState<BrowserPermission>("unsupported");
-  const alarmPermissionNeeded = Capacitor.isNativePlatform() && deliveryDetail === "native_emergency_alarm_not_authorized";
-  const quietNative = Capacitor.isNativePlatform() && (
-    ["native_alerts_disabled", "native_sound_disabled", "native_emergency_sound_disabled"].includes(deliveryDetail ?? "")
-    || (context === "chat" && ["native_chat_alerts_disabled", "native_chat_sound_disabled"].includes(deliveryDetail ?? ""))
-  );
+  const [isRequestingPermission, setIsRequestingPermission] = useState(false);
+  const alarmPermissionNeeded =
+    Capacitor.isNativePlatform() && deliveryDetail === "native_emergency_alarm_not_authorized";
+  const quietNative =
+    Capacitor.isNativePlatform() &&
+    (["native_alerts_disabled", "native_sound_disabled", "native_emergency_sound_disabled"].includes(
+      deliveryDetail ?? "",
+    ) ||
+      (context === "chat" &&
+        ["native_chat_alerts_disabled", "native_chat_sound_disabled"].includes(deliveryDetail ?? "")));
 
   useEffect(() => {
-    if (Capacitor.isNativePlatform()) setPermission(deliveryMode === "push_blocked" || quietNative ? "denied" : "default");
-    else setPermission(browserPermission());
+    if (Capacitor.isNativePlatform()) {
+      if (deliveryMode === "push_blocked" || quietNative) {
+        setPermission("denied");
+      } else if (deliveryMode === "push_failed_fallback_active") {
+        setPermission("granted");
+      } else {
+        setPermission("default");
+      }
+    } else {
+      setPermission(browserPermission());
+    }
   }, [deliveryMode, quietNative]);
 
+  if (deliveryDetail && UNSUPPORTED_DELIVERY_DETAILS.has(deliveryDetail)) {
+    return null;
+  }
   if (deliveryMode === "push_active" && !quietNative && !alarmPermissionNeeded) {
     return null;
   }
   if (permission === "unsupported") return null;
 
   const enable = async () => {
-    if (Capacitor.isNativePlatform()) {
-      if (alarmPermissionNeeded && permission !== "denied") {
-        const { HushhNotifications } = await import("@/lib/capacitor");
-        const result = await HushhNotifications.requestEmergencySmsAlarmPermission();
-        setPermission(result.authorized ? "granted" : "denied");
+    setIsRequestingPermission(true);
+    try {
+      if (Capacitor.isNativePlatform()) {
+        if (alarmPermissionNeeded && permission !== "denied") {
+          const { HushhNotifications } = await import("@/lib/capacitor");
+          const result = await HushhNotifications.requestEmergencySmsAlarmPermission();
+          setPermission(result.authorized ? "granted" : "denied");
+          retryPushRegistration();
+          return;
+        }
+        if (permission === "denied") {
+          const { NotificationSettingsService } = await import("@/lib/services/notification-settings-service");
+          await NotificationSettingsService.open();
+          return;
+        }
         retryPushRegistration();
         return;
       }
-      if (permission === "denied") {
-        const { NotificationSettingsService } = await import("@/lib/services/notification-settings-service");
-        await NotificationSettingsService.open();
+      if (permission === "granted") {
+        retryPushRegistration();
         return;
       }
-      retryPushRegistration();
-      return;
+      let result: BrowserPermission;
+      try {
+        result = await Notification.requestPermission();
+      } catch {
+        result = browserPermission();
+      }
+      setPermission(result);
+      if (result === "granted") retryPushRegistration();
+    } finally {
+      setIsRequestingPermission(false);
     }
-    if (permission === "granted") { retryPushRegistration(); return; }
-    let result: BrowserPermission;
-    try {
-      result = await Notification.requestPermission();
-    } catch {
-      result = browserPermission();
-    }
-    setPermission(result);
-    if (result === "granted") retryPushRegistration();
   };
 
-  const message = alarmPermissionNeeded ? "Allow SMS alarms to hear Save My Soul alerts on your Lock Screen until you dismiss them."
-          : quietNative ? "Device alerts or sounds are off. Enable them in notification settings to hear alerts."
-          : permission === "denied"
-          ? Capacitor.isNativePlatform() ? "Allow notifications in device settings to get message alerts." : "Notifications are blocked for One in this browser. Allow them in site settings to get alerts."
-          : permission === "granted" ? "Reconnect notifications to receive message alerts."
-          : context === "location" ? "Turn on device notifications for Save My Soul alerts, location shares, and requests when One is closed."
-          : context === "chat" ? "Allow device notifications to hear new messages when you leave this chat."
-          : "Get notifications for direct messages, Circle chats, and requests.";
-  return { permission, quietNative, alarmPermissionNeeded, enable, isRetryingPushRegistration, context, message };
+  const reasonKey: FeedPushPromptReason = alarmPermissionNeeded
+    ? "alarm"
+    : quietNative
+      ? "quiet"
+      : permission === "denied"
+        ? "denied"
+        : permission === "granted"
+          ? "reconnect"
+          : "default";
+
+  const title = alarmPermissionNeeded
+    ? "Allow urgent alarms"
+    : quietNative
+      ? "Notifications are muted"
+      : permission === "denied"
+        ? "Notifications are off"
+        : permission === "granted"
+          ? "Reconnect notifications"
+          : "Allow notifications";
+
+  const message = alarmPermissionNeeded
+    ? "Allow urgent alarms for critical alerts."
+    : quietNative
+      ? "Device alerts or sounds are off."
+      : permission === "denied"
+        ? Capacitor.isNativePlatform()
+          ? "Notifications are off in device settings."
+          : "Notifications are blocked for One in browser settings."
+        : permission === "granted"
+          ? "Notifications need to reconnect."
+          : "Notifications are off.";
+
+  const actionLabel =
+    permission === "denied"
+      ? "Open settings"
+      : alarmPermissionNeeded
+        ? "Allow alarms"
+        : permission === "granted"
+          ? "Retry"
+          : "Turn on";
+
+  const permissionUndecidedConfirmed =
+    reasonKey === "default" &&
+    deliveryMode === "inbox_only" &&
+    (Capacitor.isNativePlatform()
+      ? NATIVE_UNDECIDED_DETAILS.has(deliveryDetail ?? "")
+      : deliveryDetail === "permission_default");
+
+  return {
+    permission,
+    quietNative,
+    alarmPermissionNeeded,
+    enable,
+    isRetryingPushRegistration,
+    isRequestingPermission,
+    permissionUndecidedConfirmed,
+    context,
+    title,
+    message,
+    actionLabel,
+    reasonKey,
+  };
 }
 
-export function FeedPushPrompt({ context = "settings" }: { context?: "settings" | "chat" | "location" } = {}) {
+export function FeedPushPrompt({ context = "settings" }: { context?: FeedPushPromptContext } = {}) {
   return <FeedPushPromptView model={useFeedPushPrompt(context)} />;
 }
 
-export function FeedPushPromptView({ model }: { model: ReturnType<typeof useFeedPushPrompt> }) {
+export function FeedPushPromptView({
+  model,
+  variant = "inline",
+  onDismiss,
+  voiceControlId,
+  className,
+}: {
+  model: ReturnType<typeof useFeedPushPrompt>;
+  variant?: "inline" | "banner";
+  onDismiss?: () => void;
+  voiceControlId?: string;
+  className?: string;
+}) {
   if (!model) return null;
-  const { permission, alarmPermissionNeeded, enable, isRetryingPushRegistration, context } = model;
+  const {
+    permission,
+    quietNative,
+    enable,
+    isRetryingPushRegistration,
+    isRequestingPermission,
+    context,
+    message,
+    actionLabel,
+  } = model;
+  const canAct =
+    permission === "default" ||
+    permission === "granted" ||
+    (permission === "denied" && Capacitor.isNativePlatform());
+  const muted = permission === "denied" || quietNative;
+  const Icon = muted ? BellOff : Bell;
+  const resolvedVoiceControlId =
+    voiceControlId ?? (context === "location" ? "one-location-notification-recovery" : undefined);
+
+  const isBusy = isRetryingPushRegistration || isRequestingPermission;
+
   return (
     <div
       role="status"
       data-testid="feed-push-prompt"
-      className="mb-3 flex w-full flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-2"
+      data-notification-prompt-variant={variant}
+      data-notification-prompt-busy={isBusy ? "true" : undefined}
+      className={cn(
+        "relative flex w-full flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-3 sm:px-3.5",
+        variant === "inline" && "mb-2.5",
+        className,
+      )}
     >
-      <p data-profile-role="description" className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
-        {model.message}
-      </p>
-      {permission === "default" || permission === "granted" || (permission === "denied" && Capacitor.isNativePlatform()) ? (
-        <Button
-          data-profile-role="action"
-          type="button"
-          data-voice-control-id={context === "location" ? "one-location-notification-recovery" : undefined}
-          variant="none"
-          effect="fade"
-          size="compact"
-          className="min-h-11 shrink-0"
-          disabled={isRetryingPushRegistration}
-          onClick={() => void enable()}
+      <div className="flex min-w-[165px] flex-1 items-center gap-2.5">
+        <span
+          aria-hidden="true"
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-full",
+            muted
+              ? "bg-muted text-[color:var(--app-secondary-label)]"
+              : "bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]",
+          )}
         >
-          {permission === "denied" ? "Open settings" : alarmPermissionNeeded ? "Allow alarms" : permission === "granted" ? "Retry" : "Turn on"}
-        </Button>
+          {isBusy ? (
+            <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+          ) : (
+            <Icon className="size-3.5" />
+          )}
+        </span>
+        <p
+          data-profile-role="description"
+          className="min-w-0 flex-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-primary-label)]"
+        >
+          {isBusy ? "Reconnecting notifications…" : message}
+        </p>
+      </div>
+      {canAct || onDismiss ? (
+        <div className="ms-auto flex shrink-0 items-center gap-1.5">
+          {canAct ? (
+            <Button
+              data-profile-role="action"
+              type="button"
+              data-voice-control-id={resolvedVoiceControlId}
+              variant="none"
+              effect="fade"
+              size="sm"
+              className="h-7 min-h-7 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+              disabled={isBusy}
+              onClick={() => void enable()}
+            >
+              {isBusy ? "Retrying…" : actionLabel}
+            </Button>
+          ) : null}
+          {onDismiss ? (
+            <button
+              type="button"
+              aria-label="Dismiss notification prompt"
+              onClick={onDismiss}
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
+  );
+}
+
+/** Routes where the global top notification banner is intentionally suppressed. */
+export function isOneNotificationBannerSuppressedRoute(
+  pathname: string | null | undefined,
+): boolean {
+  const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
+  return (
+    normalizedPath === ROUTES.HOME ||
+    normalizedPath === ROUTES.AGENT ||
+    normalizedPath.startsWith(`${ROUTES.AGENT}/`) ||
+    normalizedPath === ROUTES.ONE_HOME ||
+    normalizedPath === ROUTES.CONNECT ||
+    normalizedPath.startsWith(`${ROUTES.CONNECT}/`) ||
+    normalizedPath === "/connect" ||
+    normalizedPath.startsWith("/connect/")
+  );
+}
+
+/**
+ * Global One-wide notification permission flow:
+ * - Presents a one-time Apple-style generic permission dialog ("Allow notifications?")
+ *   when OS permission is confirmed undecided, triggering the native OS prompt on tap.
+ * - Falls back to a compact, single-line recovery strip on eligible signed-in surfaces.
+ */
+export function OneAppNotificationBanner({
+  enabled = true,
+  dialogEnabled = false,
+  pathname,
+  maxWidthClassName = "max-w-[var(--app-shell-reading)]",
+  className,
+}: {
+  enabled?: boolean;
+  dialogEnabled?: boolean;
+  pathname?: string | null;
+  maxWidthClassName?: string;
+  className?: string;
+}) {
+  const bannerAllowed = enabled && !isOneNotificationBannerSuppressedRoute(pathname);
+  if (!bannerAllowed && !dialogEnabled) return null;
+  return (
+    <OneAppNotificationBannerContent
+      bannerAllowed={bannerAllowed}
+      dialogEnabled={dialogEnabled}
+      pathname={pathname}
+      maxWidthClassName={maxWidthClassName}
+      className={className}
+    />
+  );
+}
+
+function OneAppNotificationBannerContent({
+  bannerAllowed,
+  dialogEnabled,
+  pathname,
+  maxWidthClassName,
+  className,
+}: {
+  bannerAllowed: boolean;
+  dialogEnabled: boolean;
+  pathname?: string | null;
+  maxWidthClassName: string;
+  className?: string;
+}) {
+  const { isAuthenticated, loading: authLoading, sessionVerificationRequired, userId } = useAuth();
+  const { isVaultUnlocked } = useVault();
+  const model = useFeedPushPrompt("app");
+
+  const dismissKey = bannerDismissKey(userId, model?.reasonKey ?? "default");
+  const dismissed = useSyncExternalStore(
+    subscribeBannerDismissal,
+    () => isBannerDismissed(dismissKey),
+    () => false,
+  );
+
+  const promptKey = permissionDialogSeenKey(userId);
+  const hasSeenPrompt = useSyncExternalStore(
+    subscribePermissionDialogSeen,
+    () => hasSeenPermissionDialog(promptKey),
+    () => true,
+  );
+
+  const isNativeTestHarness =
+    typeof window !== "undefined" && window.__HUSHH_NATIVE_TEST__?.enabled === true;
+
+  const isSessionReady =
+    isAuthenticated && !authLoading && !sessionVerificationRequired && isVaultUnlocked;
+
+  const shouldOfferPermissionDialog =
+    isSessionReady &&
+    dialogEnabled &&
+    !isNativeTestHarness &&
+    !hasSeenPrompt &&
+    Boolean(model?.permissionUndecidedConfirmed) &&
+    !model?.isRetryingPushRegistration &&
+    !model?.isRequestingPermission;
+
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (!shouldOfferPermissionDialog) {
+      setDialogOpen(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDialogOpen(true);
+    }, PERMISSION_DIALOG_SETTLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [shouldOfferPermissionDialog]);
+
+  const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
+  const isLocationRoute =
+    normalizedPath === ROUTES.ONE_LOCATION ||
+    normalizedPath.startsWith(`${ROUTES.ONE_LOCATION}/`);
+
+  const handleDismissDialog = useCallback(() => {
+    markPermissionDialogSeen(promptKey);
+    setDialogOpen(false);
+  }, [promptKey]);
+
+  const handleAllowFromDialog = useCallback(() => {
+    markPermissionDialogSeen(promptKey);
+    setDialogOpen(false);
+    if (model) {
+      void model.enable();
+    }
+  }, [model, promptKey]);
+
+  useBackLayer(normalizedPath, dialogOpen ? 100 : 0, () => {
+    if (!dialogOpen) return false;
+    handleDismissDialog();
+    return true;
+  });
+
+  if (!isSessionReady || !model) {
+    return null;
+  }
+
+  // Keep the banner mounted in place during retries so tapping Retry updates
+  // inline instead of unmounting and bouncing the entire page layout up/down.
+  const showCompactBanner =
+    bannerAllowed &&
+    !dismissed &&
+    !dialogOpen &&
+    !shouldOfferPermissionDialog;
+
+  return (
+    <>
+      {dialogOpen ? (
+        <AlertDialog
+          open={dialogOpen}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) handleDismissDialog();
+          }}
+        >
+          <AlertDialogContent
+            size="sm"
+            data-testid="one-notification-permission-dialog"
+            className="max-w-[300px] gap-4 rounded-[24px] p-5 sm:max-w-[320px] sm:p-6"
+          >
+            <AlertDialogHeader className="gap-1.5 text-center sm:place-items-center sm:text-center">
+              <div
+                aria-hidden="true"
+                className="mx-auto mb-1 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
+              >
+                <Bell className="size-5" />
+              </div>
+              <AlertDialogTitle className="text-center text-[17px] font-semibold leading-[22px] tracking-[-0.015em] text-[color:var(--app-primary-label)]">
+                Allow notifications?
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-center text-[13.5px] leading-[19px] text-[color:var(--app-secondary-label)]">
+                Notifications may include alerts, sounds, and badges. You can change this anytime in Settings.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="grid grid-cols-2 gap-2.5 sm:grid sm:grid-cols-2">
+              <AlertDialogCancel
+                variant="secondary"
+                size="standard"
+                className="mt-0 w-full text-[14px] font-medium"
+                onClick={handleDismissDialog}
+              >
+                Not now
+              </AlertDialogCancel>
+              <AlertDialogAction
+                variant="default"
+                size="standard"
+                data-voice-control-id={
+                  isLocationRoute ? "one-location-notification-recovery" : undefined
+                }
+                className="w-full text-[14px] font-semibold"
+                disabled={model.isRetryingPushRegistration || model.isRequestingPermission}
+                onClick={(event) => {
+                  event.preventDefault();
+                  handleAllowFromDialog();
+                }}
+              >
+                Allow
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      ) : null}
+      {showCompactBanner ? (
+        <div
+          data-testid="one-app-notification-banner"
+          className={cn(
+            "mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5",
+            maxWidthClassName,
+            className,
+          )}
+        >
+          <FeedPushPromptView
+            model={model}
+            variant="banner"
+            voiceControlId={isLocationRoute ? "one-location-notification-recovery" : undefined}
+            onDismiss={() => dismissBanner(dismissKey)}
+          />
+        </div>
+      ) : null}
+    </>
   );
 }

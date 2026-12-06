@@ -22,20 +22,17 @@ const getVaultOwnerToken = () => vaultSnapshot.vaultOwnerToken;
 
 export function useVault() {
   const snapshot = useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener); }, () => vaultSnapshot);
-  return { ...snapshot, getVaultOwnerToken, isVaultUnlocked: Boolean(snapshot.vaultOwnerToken), retryOwnerTokenRenewal: async () => authorizeSyntheticVault() };
+  return { ...snapshot, getVaultOwnerToken, getVaultKey: () => (typeof location !== "undefined" && new URLSearchParams(location.search).has("vault") ? "synthetic-vault-key" : null) as string | null, isVaultUnlocked: Boolean(snapshot.vaultOwnerToken), retryOwnerTokenRenewal: async () => authorizeSyntheticVault() };
 }
 export function useRouter() {
   return { push: () => {}, replace: () => {}, prefetch: () => {} };
 }
 export function usePathname() { return "/one/calendar"; }
 export function useSearchParams() { return new URLSearchParams(); }
-// The shared cache can import market readers, but this fixture serves only
-// Calendar. Preserve the error imports without admitting market requests.
-export class MarketNewsSnapshotChangedError extends Error {}
-export function isMarketInsightsEmptyError() { return false; }
 export class ApiService {
   static apiFetch(path: string, init?: RequestInit) { return globalThis.fetch(path, init); }
   static async getPersonalAgentStatus() { return { hostingMode: "shared" }; }
+  static async getPersonalAgentStatusForRouting() { return { hostingMode: "shared" }; }
 }
 
 /** Identity is synthetic; the fixture never initializes or signs in to Firebase. */

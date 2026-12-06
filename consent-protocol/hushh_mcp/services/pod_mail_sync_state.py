@@ -1,0 +1,693 @@
+"""Durable Mail synchronization state for one owner's private agent.
+
+Two things are kept for each connected mailbox, in one sealed object beside the commit log:
+
+* the checkpoint: where the first scan stands, and the Gmail `historyId` the mailbox was last
+  settled at, so a later check reads only what changed;
+* the ledger: for every conversation already assessed, a signature of the exact messages in it
+  and what was found, so an unchanged conversation is never sent to the model again.
+
+This is operational state, not memory. It never holds a message body, a snippet, an attachment or
+a header. A finding keeps only what the owner already sees on a card: a short title and reason,
+a short verified quote and an opaque sealed source id. Nothing here is written to PKM, and a
+finding becomes a Task only when the owner acts on it.
+
+The object is a rebuildable cache. Losing it costs one assessment pass, never an item the owner
+saved. It is sealed with the pod's log key, bound to the owner and the mailbox, written with a
+compare-and-swap so a stale process cannot replace a newer one, and read back only after the log
+confirms it is open.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import logging
+import os
+import time
+from collections import OrderedDict
+from datetime import datetime, timezone
+from typing import Any
+
+from hushh_mcp.services.mail_priority import attention_key, update_key
+from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
+
+LEDGER_KEY = "projections/mail-sync-v1.bin"
+SCHEMA = 1
+# The whole object, all of an owner's mailboxes together.
+MAX_OBJECT_BYTES = 24 * 1024 * 1024
+# What a conversation found for the owner stays until the conversation changes. A passing update is
+# short-lived context, so it is kept this long and then falls away; an action that is still open
+# never ages out.
+UPDATE_RETENTION_SECONDS = 14 * 86400
+# A conversation whose finding could not be verified is assessed again after a pause that grows with
+# each failed attempt, not on every check: a model that missed once usually gets it right on the next
+# read, so the first pause is short; a conversation that keeps failing waits longer each time.
+UNVERIFIED_RETRY_STEPS = (10 * 60, 60 * 60, 6 * 3600)
+UNVERIFIED_RETRY_SECONDS = UNVERIFIED_RETRY_STEPS[-1]
+# A conversation that the model could not settle without messages that could not be shown to it is not
+# going to read differently soon: it waits the longest pause at once.
+_PATIENT_REASONS = frozenset({"need_earlier"})
+# How many failed attempts a finding gets before the owner is told it could not be verified. Until
+# then the screen says it is being checked again.
+UNVERIFIED_RECOVERY_ATTEMPTS = 3
+# Bump when the Overview instructions or what verification accepts change: every saved finding
+# was produced under the old rules, so it is assessed again.
+ASSESSMENT_VERSION = 4
+# The contact counts kept per conversation are bounded: the people on one conversation, nothing more.
+_MAX_CONTACTS_PER_THREAD = 12
+# How far back a newly connected mailbox is read, in days. The owner picks one, once, when the
+# mailbox is connected. A mailbox that was already being read before this choice existed keeps the
+# window it was read with, and is never asked.
+WINDOW_CHOICES = (1, 7, 30, 90)
+LEGACY_WINDOW_DAYS = 21
+# A reminder stays in view until the day it is about has passed. It is not a passing update: it
+# does not age out with the conversation's last message.
+REMINDER_GRACE_DAYS = 1
+_MAX_MAILBOXES = 8
+
+_logger = logging.getLogger(__name__)
+
+
+def model_identity() -> str:
+    """Which model reads this owner's mail, in a form that survives a restart.
+
+    The pod's selection revision is a counter that starts over with every process, so it cannot be
+    saved. The provider, model and transport can: a different one assesses differently, a new key
+    for the same one does not.
+    """
+    from hushh_mcp.services.pod_ai_selection import current_ai_selection
+
+    selection = current_ai_selection()
+    if selection is None:
+        return "default"
+    shape = "|".join([selection.provider, selection.model or "", selection.transport or ""])
+    return hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
+
+
+def fingerprint(identity: str) -> str:
+    """What a saved finding depends on: the rules it was made under and the model that made it."""
+    from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA
+
+    shape = json.dumps(EMAIL_OVERVIEW_BRIEF_SCHEMA, sort_keys=True, default=str)
+    digest = hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
+    return f"{ASSESSMENT_VERSION}:{digest}:{identity}"
+
+
+def is_window_choice(days: Any) -> bool:
+    """One of the offered windows, as a whole number (a boolean is not a number of days)."""
+    return type(days) is int and days in WINDOW_CHOICES
+
+
+def thread_marks(members: list[dict]) -> str:
+    """The importance marks on a conversation, message by message: `id:s`, `id:i` or `id:si` for each
+    message that is starred or marked important. Reading, archiving and every other label are not
+    part of what a conversation says.
+
+    The mark belongs to the message it is on: a star that moves from one message to another leaves
+    the same two or three words "starred" on the conversation, yet says something different about it,
+    so the conversation's signature must change with it.
+    """
+    marks = sorted(
+        f"{m['id']}:{'s' if m.get('starred') else ''}{'i' if m.get('important') else ''}"
+        for m in members
+        if m.get("starred") or m.get("important")
+    )
+    return ",".join(marks)
+
+
+def thread_signature(thread: str, message_ids: list[str], marks: str = "") -> str:
+    """The exact messages in a conversation and the owner's importance marks on them.
+
+    A reply, a deletion, a move, a star added or removed changes it. A conversation with no marks
+    has the signature it always had, so adding this changes nothing for an unmarked conversation.
+    """
+    body = thread + "|" + "|".join(sorted(message_ids))
+    if marks:
+        body += "|marks:" + marks
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
+
+
+def _scan_state() -> dict[str, Any]:
+    return {
+        "state": "first",  # first: still reading the mailbox; ready: only changes are read
+        "page": None,  # Gmail's token for the next page of the listing
+        "before": None,  # the listing's upper date bound, when it continues by date
+        "after": None,  # the listing's lower date bound, when it recovers a gap
+        "oldest": None,  # the oldest message date reached, in epoch seconds
+        "baseline": None,  # the historyId read just before the listing began
+        "seen": 0,
+        "total": None,
+        "started": 0.0,
+    }
+
+
+def _history_state() -> dict[str, Any]:
+    return {"id": None, "at": 0.0, "start": None, "page": None, "target": None}
+
+
+class MailboxLedger:
+    """One mailbox's checkpoint and assessed conversations. Plain data; no I/O."""
+
+    def __init__(self, credential: str, subject: str, signature: str) -> None:
+        self.credential = credential
+        self.subject = subject
+        self.fingerprint = signature
+        self.scan = _scan_state()
+        self.history = _history_state()
+        # How far back this mailbox is read, chosen once by the owner. None: not chosen.
+        self.window: dict[str, Any] = {"days": None, "at": 0.0}
+        # thread id -> [signature, assessed_at, attention, updates, unverified, reminders]
+        self.threads: dict[str, list[Any]] = {}
+        # When the rules or the model changed, what was found before is still shown, and every
+        # conversation assessed before this moment is looked at again. 0: nothing is pending.
+        self.invalidated_at = 0.0
+        self.dirty = False
+
+    # -- the first scan's window ---------------------------------------------------------------
+
+    def needs_window(self) -> bool:
+        """True for a mailbox that was just connected and whose owner has not chosen how far back to
+        look. A mailbox already being read (or read before) is never asked."""
+        return (
+            self.window["days"] is None
+            and not self.threads
+            and not self.scan["started"]
+            and not self.history["id"]
+            and self.scan["state"] == "first"
+        )
+
+    def window_days(self) -> int:
+        days = self.window["days"]
+        return days if days in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS) else LEGACY_WINDOW_DAYS
+
+    def choose_window(self, days: int, now: float) -> bool:
+        """Record the owner's choice. Only the first choice counts, and only before reading began."""
+        if not is_window_choice(days) or not self.needs_window():
+            return False
+        self.window = {"days": days, "at": now}
+        self.dirty = True
+        return True
+
+    # -- reading -------------------------------------------------------------------------------
+
+    def fresh(self, thread: str, signature: str, now: float) -> bool:
+        """True when this exact conversation was assessed and nothing asks to look again."""
+        entry = self.threads.get(thread)
+        if entry is None or entry[0] != signature or entry[1] < self.invalidated_at:
+            return False
+        retry = entry[4]
+        return not (retry and now >= retry["at"])
+
+    def view(self, now: float) -> tuple[list[dict], list[dict], set[str]]:
+        """Every open action, then the updates still current, and what could not be verified."""
+        attention: list[dict] = []
+        updates: list[dict] = []
+        unverified: set[str] = set()
+        for entry in self.threads.values():
+            attention.extend(entry[2])
+            updates.extend(item for item in entry[3] if _is_recent(item, entry[1], now))
+            if entry[4]:
+                unverified.update(entry[4]["sections"])
+        today = datetime.fromtimestamp(now, timezone.utc).date()
+        # What matters most leads (the level the model gave it), then what is due soon, then what is
+        # not dated, and a request overdue by weeks no longer leads its level. Updates read by level,
+        # then newest first. A finding saved before levels existed counts as routine.
+        # Copies, so a caller can never change what is saved. The order key is not sent on.
+        return (
+            [
+                _shown(item)
+                for item in sorted(attention, key=lambda item: attention_key(item, today))
+            ],
+            [_shown(item) for item in sorted(updates, key=update_key)],
+            unverified,
+        )
+
+    def verification(self, now: float) -> dict[str, Any]:
+        """What could not be verified, and whether it is still being looked at again.
+
+        `recovering` is true while every finding in that state still has attempts left: the owner is
+        told it is being checked again, not that it failed. Once a finding has used its attempts it is
+        reported as not verified.
+        """
+        held = [entry[4] for entry in self.threads.values() if entry[4]]
+        sections = sorted({section for retry in held for section in retry["sections"]})
+        return {
+            "sections": sections,
+            "threads": len(held),
+            "recovering": bool(held)
+            and all(int(retry.get("n") or 1) < UNVERIFIED_RECOVERY_ATTEMPTS for retry in held),
+        }
+
+    def due_again(self, now: float) -> list[str]:
+        """Conversations whose finding could not be verified and whose pause is over."""
+        return [
+            thread for thread, entry in self.threads.items() if entry[4] and now >= entry[4]["at"]
+        ]
+
+    def contacts(self) -> dict[str, dict[str, Any]]:
+        """How often the owner and each person wrote to each other, in the conversations read so far.
+
+        Added up from what each conversation contributed, so reading a conversation again replaces its
+        part instead of counting it twice, and a forgotten conversation takes its part with it.
+        """
+        total: dict[str, dict[str, Any]] = {}
+        for entry in self.threads.values():
+            for address, (sent, received, last) in _entry_contacts(entry).items():
+                held = total.setdefault(address, {"sent": 0, "received": 0, "last": None})
+                held["sent"] += sent
+                held["received"] += received
+                if last and (held["last"] is None or last > held["last"]):
+                    held["last"] = last
+        return total
+
+    def reminders_view(self, now: float) -> list[dict]:
+        """Every reminder whose day has not passed, nearest first. They outlive Recent updates."""
+        today = datetime.fromtimestamp(now, timezone.utc).date()
+        live = [
+            item
+            for entry in self.threads.values()
+            for item in _entry_reminders(entry)
+            if _reminder_live(item, today)
+        ]
+        live.sort(key=lambda item: (str(item.get("event_date") or ""), str(item.get("id") or "")))
+        return [_shown(item) for item in live]
+
+    def shown_threads(self, now: float) -> list[str]:
+        """Conversations behind anything the owner can see: an open action, a current update, a
+        reminder, or a finding waiting to be verified. A lost history position checks these first."""
+        today = datetime.fromtimestamp(now, timezone.utc).date()
+        return [
+            thread
+            for thread, entry in self.threads.items()
+            if entry[2]
+            or entry[4]
+            or any(_is_recent(item, entry[1], now) for item in entry[3])
+            or any(_reminder_live(item, today) for item in _entry_reminders(entry))
+        ]
+
+    # -- writing -------------------------------------------------------------------------------
+
+    def put(
+        self,
+        thread: str,
+        signature: str,
+        now: float,
+        attention: list[dict],
+        updates: list[dict],
+        unverified: tuple[str, ...] = (),
+        reminders: list[dict] | None = None,
+        why: tuple[str, ...] = (),
+        contacts: dict[str, list[Any]] | None = None,
+    ) -> None:
+        held = self.threads.get(thread)
+        # The same conversation failing again counts as another attempt; a conversation that changed
+        # starts over.
+        before = held[4] if held and held[0] == signature and held[4] else None
+        attempt = (int(before.get("n") or 1) + 1) if before and unverified else 1
+        retry = {
+            "at": now + retry_delay(attempt, why),
+            "sections": list(unverified),
+            "n": attempt,
+            "why": sorted(set(why))[:6],
+        }
+        self.threads[thread] = [
+            signature,
+            now,
+            [_stored(item) for item in attention],
+            [_stored(item) for item in updates],
+            retry if unverified else None,
+            [_stored(item) for item in reminders or []],
+            _contacts_stored(contacts),
+        ]
+        self.dirty = True
+
+    def drop(self, thread: str) -> None:
+        if self.threads.pop(thread, None) is not None:
+            self.dirty = True
+
+    def settle_scan(self, **changes: Any) -> None:
+        self.scan.update(changes)
+        self.dirty = True
+
+    def settle_history(self, **changes: Any) -> None:
+        self.history.update(changes)
+        self.dirty = True
+
+    def reset_scan(self, *, after: float | None = None) -> None:
+        """Read the mailbox again, from the newest message, keeping what is already known."""
+        fresh = _scan_state()
+        fresh["after"] = int(after) if after else None
+        self.scan = fresh
+        self.dirty = True
+
+    def invalidate(self, signature: str, now: float) -> None:
+        """The rules or the model changed. Nothing the owner can see is dropped: every saved
+        finding stays until its conversation is assessed again under the new ones."""
+        self.fingerprint = signature
+        self.invalidated_at = now
+        self.scan = _scan_state()
+        self.history = _history_state()
+        self.dirty = True
+
+    def stale_shown(self, now: float) -> list[str]:
+        """Saved before the rules or model changed, and still behind something the owner can see."""
+        return [
+            thread
+            for thread in self.shown_threads(now)
+            if self.threads[thread][1] < self.invalidated_at
+        ]
+
+    def finish_rescan(self) -> None:
+        """The whole mailbox was read again: what was not seen in it is gone, and nothing is pending."""
+        if not self.invalidated_at:
+            return
+        for thread in [t for t, entry in self.threads.items() if entry[1] < self.invalidated_at]:
+            del self.threads[thread]
+        self.invalidated_at = 0.0
+        self.dirty = True
+
+    def shrink(self, keep_fraction: float = 0.8) -> bool:
+        """Forget the oldest conversations with nothing open, so the object fits its bound.
+
+        An open action is never forgotten. A forgotten conversation is only assessed again if it
+        changes. Returns False when nothing more can be forgotten.
+        """
+        quiet = sorted(
+            (
+                thread
+                for thread, entry in self.threads.items()
+                if not entry[2] and not _entry_reminders(entry)
+            ),
+            key=lambda thread: self.threads[thread][1],
+        )
+        count = int(len(quiet) * (1 - keep_fraction)) or (1 if quiet else 0)
+        for thread in quiet[:count]:
+            del self.threads[thread]
+        if count:
+            self.dirty = True
+        return bool(count)
+
+    # -- storage -------------------------------------------------------------------------------
+
+    def dump(self) -> dict[str, Any]:
+        return {
+            "subject": self.subject,
+            "fingerprint": self.fingerprint,
+            "scan": self.scan,
+            "history": self.history,
+            "window": self.window,
+            "threads": self.threads,
+            "invalidatedAt": self.invalidated_at,
+        }
+
+    @classmethod
+    def restore(
+        cls, raw: Any, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
+        """What was saved. A ledger made for another Google account is not used at all. One made
+        under other rules or another model keeps its findings and is assessed again."""
+        ledger = cls(credential, subject, signature)
+        if (
+            not isinstance(raw, dict)
+            or raw.get("subject") != subject
+            or not isinstance(raw.get("scan"), dict)
+            or not isinstance(raw.get("history"), dict)
+            or not isinstance(raw.get("threads"), dict)
+        ):
+            return ledger
+        threads: dict[str, list[Any]] = {}
+        for thread, entry in raw["threads"].items():
+            if (
+                isinstance(thread, str)
+                and isinstance(entry, list)
+                and len(entry) in (5, 6, 7)
+                and isinstance(entry[0], str)
+                and isinstance(entry[1], (int, float))
+                and isinstance(entry[2], list)
+                and isinstance(entry[3], list)
+                and (entry[4] is None or isinstance(entry[4], dict))
+                and (len(entry) == 5 or isinstance(entry[5], list))
+                and (len(entry) < 7 or isinstance(entry[6], dict))
+            ):
+                # A conversation saved before reminders or contact counts existed has none.
+                threads[thread] = [
+                    *entry,
+                    *([[]] if len(entry) == 5 else []),
+                    *([{}] if len(entry) < 7 else []),
+                ]
+        ledger.scan = {
+            **_scan_state(),
+            **{k: v for k, v in raw["scan"].items() if k in _scan_state()},
+        }
+        ledger.history = {
+            **_history_state(),
+            **{k: v for k, v in raw["history"].items() if k in _history_state()},
+        }
+        ledger.threads = threads
+        window = raw.get("window")
+        if (
+            isinstance(window, dict)
+            and window.get("days") in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS)
+            and isinstance(window.get("at"), (int, float))
+        ):
+            ledger.window = {"days": window["days"], "at": float(window["at"])}
+        elif threads or raw["scan"].get("started") or raw["history"].get("id"):
+            # A mailbox read before the window could be chosen keeps the window it was read with
+            # and is never asked, even if every saved finding was since cleared.
+            ledger.window = {"days": LEGACY_WINDOW_DAYS, "at": 0.0}
+        pending = raw.get("invalidatedAt")
+        ledger.invalidated_at = float(pending) if isinstance(pending, (int, float)) else 0.0
+        if raw.get("fingerprint") != signature:
+            ledger.invalidate(signature, now)
+        return ledger
+
+
+def _entry_reminders(entry: list[Any]) -> list[dict]:
+    return entry[5] if len(entry) > 5 and isinstance(entry[5], list) else []
+
+
+def _entry_contacts(entry: list[Any]) -> dict[str, tuple[int, int, str | None]]:
+    held = entry[6] if len(entry) > 6 and isinstance(entry[6], dict) else {}
+    out: dict[str, tuple[int, int, str | None]] = {}
+    for address, value in held.items():
+        if (
+            isinstance(address, str)
+            and isinstance(value, list)
+            and len(value) == 3
+            and isinstance(value[0], int)
+            and isinstance(value[1], int)
+        ):
+            out[address] = (value[0], value[1], value[2] if isinstance(value[2], str) else None)
+    return out
+
+
+def _contacts_stored(contacts: dict[str, list[Any]] | None) -> dict[str, list[Any]]:
+    """The people on one conversation: address -> [owner wrote, they wrote, last day], the busiest
+    first and never more than a dozen."""
+    if not contacts:
+        return {}
+    busiest = sorted(contacts.items(), key=lambda pair: -(int(pair[1][0]) + int(pair[1][1])))
+    return {address: list(value) for address, value in busiest[:_MAX_CONTACTS_PER_THREAD]}
+
+
+def retry_delay(attempt: int, why: tuple[str, ...] | list[str] = ()) -> float:
+    """How long to wait before reading a conversation again after its `attempt`-th failure."""
+    if why and set(why) <= _PATIENT_REASONS:
+        return UNVERIFIED_RETRY_STEPS[-1]
+    return UNVERIFIED_RETRY_STEPS[min(max(attempt, 1), len(UNVERIFIED_RETRY_STEPS)) - 1]
+
+
+def _reminder_live(item: dict, today: Any) -> bool:
+    try:
+        day = datetime.fromisoformat(str(item["event_date"])).date()
+    except (KeyError, ValueError):
+        return False
+    return (today - day).days <= REMINDER_GRACE_DAYS
+
+
+def _is_recent(item: dict, assessed_at: float, now: float) -> bool:
+    """An update is short-lived context: it is shown while the message behind it is recent."""
+    try:
+        moment = datetime.fromisoformat(str(item["on"])).replace(tzinfo=timezone.utc).timestamp()
+    except (KeyError, ValueError):
+        moment = assessed_at
+    return now - moment <= UPDATE_RETENTION_SECONDS
+
+
+def _shown(item: dict) -> dict:
+    return {
+        key: value
+        for key, value in item.items()
+        if key not in ("_sort", "_thread", "_since", "_at")
+    }
+
+
+def _stored(item: dict) -> dict:
+    kept = {
+        key: value
+        for key, value in copy.deepcopy(item).items()
+        if key not in ("_thread", "_since", "_at")
+    }
+    if "_sort" in kept:
+        kept["_sort"] = list(kept["_sort"])
+    return kept
+
+
+class VolatileStore:
+    """The same port without a durable log: a pod with none keeps this runtime's memory only."""
+
+    def __init__(self) -> None:
+        self._ledgers: OrderedDict[tuple[str, str], MailboxLedger] = OrderedDict()
+
+    async def load(
+        self, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
+        held = self._ledgers.get((credential, subject))
+        if held is None:
+            held = MailboxLedger(credential, subject, signature)
+            self._ledgers[(credential, subject)] = held
+        elif held.fingerprint != signature:
+            held.invalidate(signature, now)
+        self._ledgers.move_to_end((credential, subject))
+        while len(self._ledgers) > _MAX_MAILBOXES:
+            self._ledgers.popitem(last=False)
+        return held
+
+    async def save(self, ledger: MailboxLedger) -> bool:
+        ledger.dirty = False
+        return True
+
+    async def forget(self, credential: str) -> None:
+        for key in [key for key in self._ledgers if key[0] == credential]:
+            del self._ledgers[key]
+
+
+class SealedStore:
+    """The ledger in the pod's own object store, sealed with the pod's log key."""
+
+    def __init__(self, log: Any, *, owner: str, hushh_id: str) -> None:
+        if not owner or not hushh_id or getattr(log, "_owner_id", None) != hushh_id:
+            raise ValueError("Mail sync storage needs the owner's own log")
+        self._log, self._owner, self._hushh_id = log, owner, hushh_id
+
+    async def _read(self) -> tuple[dict[str, Any], Any]:
+        await self._log.require_open()
+        try:
+            blob, generation = await self._log._store.get_bounded_with_generation(
+                LEDGER_KEY, max_bytes=MAX_OBJECT_BYTES + 1024 * 1024
+            )
+        except ObjectReadTooLarge:
+            # Never written by this code, so it is not ours to read or replace.
+            raise RuntimeError("MAIL_SYNC_OBJECT_TOO_LARGE") from None
+        if blob is None:
+            return {}, generation
+        try:
+            record = self._log._unseal(blob)
+        except Exception:
+            # A cache that cannot be read is rebuilt, never trusted.
+            _logger.warning("pod.mail_sync_unreadable")
+            return {}, generation
+        mailboxes = record.get("mailboxes")
+        if (
+            record.get("kind") != LEDGER_KEY
+            or record.get("schema") != SCHEMA
+            or record.get("owner") != self._owner
+            or record.get("hushhId") != self._hushh_id
+            or not isinstance(mailboxes, dict)
+        ):
+            return {}, generation
+        return mailboxes, generation
+
+    async def load(
+        self, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
+        mailboxes, _ = await self._read()
+        await self._log.require_open()
+        return MailboxLedger.restore(mailboxes.get(credential), credential, subject, signature, now)
+
+    async def save(self, ledger: MailboxLedger) -> bool:
+        """Write this mailbox, leaving every other one as it is. False when it was not stored."""
+        for _ in range(4):
+            mailboxes, generation = await self._read()
+            mailboxes[ledger.credential] = ledger.dump()
+            for stale in list(mailboxes)[:-_MAX_MAILBOXES]:
+                del mailboxes[stale]
+            blob = self._seal(mailboxes)
+            while len(blob) > MAX_OBJECT_BYTES:
+                if not ledger.shrink():
+                    return False
+                mailboxes[ledger.credential] = ledger.dump()
+                blob = self._seal(mailboxes)
+            try:
+                written = await self._log._store.put_if_generation(LEDGER_KEY, blob, generation)
+            except Exception:
+                _logger.warning("pod.mail_sync_write_unconfirmed")
+                return False
+            await self._log.require_open()
+            if written is not None:
+                ledger.dirty = False
+                return True
+        return False
+
+    def _seal(self, mailboxes: dict[str, Any]) -> bytes:
+        return self._log._seal(
+            {
+                "kind": LEDGER_KEY,
+                "schema": SCHEMA,
+                "owner": self._owner,
+                "hushhId": self._hushh_id,
+                "mailboxes": mailboxes,
+            }
+        )
+
+    async def forget(self, credential: str) -> None:
+        """Remove one mailbox's state when it is disconnected or its permission is revoked."""
+        for _ in range(4):
+            mailboxes, generation = await self._read()
+            if credential not in mailboxes:
+                return
+            del mailboxes[credential]
+            written = await self._log._store.put_if_generation(
+                LEDGER_KEY, self._seal(mailboxes), generation
+            )
+            if written is not None:
+                return
+
+
+def resolve_store(owner: str) -> VolatileStore | SealedStore:
+    """The owner's durable store when this pod has a log, else this runtime's memory."""
+    hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
+    if not hushh_id:
+        return _volatile
+    try:
+        from hushh_mcp.services.pod_memory_service import _resolve_log
+        from hushh_mcp.services.pod_session_authority import active_session_authority
+
+        authority = active_session_authority()
+        log = getattr(getattr(authority, "_store", None), "_log", None)
+        if log is None or getattr(log, "_owner_id", None) != hushh_id:
+            log = _resolve_log()
+        if log is None or getattr(log, "_owner_id", None) != hushh_id:
+            return _volatile
+        return SealedStore(log, owner=owner, hushh_id=hushh_id)
+    except Exception:
+        _logger.warning("pod.mail_sync_store_unavailable")
+        return _volatile
+
+
+async def forget_mailbox(owner: str, credential: str) -> None:
+    """Drop one mailbox's state. Never raises: a disconnect must not fail on a cache."""
+    try:
+        await resolve_store(owner).forget(credential)
+        await _volatile.forget(credential)
+    except Exception:
+        _logger.warning("pod.mail_sync_forget_failed")
+
+
+_volatile = VolatileStore()
+
+
+def now() -> float:
+    return time.time()

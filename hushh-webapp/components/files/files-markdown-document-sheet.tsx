@@ -1,5 +1,6 @@
 "use client";
 
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import {
   useCallback,
   useEffect,
@@ -10,17 +11,18 @@ import {
 } from "react";
 
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import {
+  extractLeadingTldr,
+  filterNonDuplicateWikiClaims,
+} from "@/lib/files/wiki/canonical-autowriter";
 import { NativeFeatureBack, NativeFeaturePage } from "@/components/app-ui/native-feature-page";
-import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import {
   Check,
-  Code2,
+  ChevronDown,
   Copy,
   Download,
-  Eye,
   FileText,
   Loader2,
-  PencilLine,
   Search,
   X,
 } from "@/components/icons";
@@ -44,6 +46,7 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import type { FileEntry, WikiPageDetail } from "@/lib/files/service";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import type { CoreAgentMarkdownId } from "@/lib/pkm/agent-core-markdown-files";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -90,6 +93,28 @@ function isMarkdownLikeFilename(name: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(name);
 }
 
+/** Strips raw Markdown syntax tokens when rendering concise fact summaries. */
+function formatPlainFactText(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(^|\s)\*([^*]+)\*(?=\s|$|[.,;:])/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Avoids repeating a clipped summary blockquote when the body already opens with the same text. */
+function isSummaryDuplicateOfBody(summary: string, body: string): boolean {
+  const cleanSummary = formatPlainFactText(summary).toLowerCase();
+  const cleanBody = formatPlainFactText(body.replace(/^[-*•]\s+/gm, "")).toLowerCase();
+  if (!cleanSummary || !cleanBody) return false;
+  const probeLength = Math.min(cleanSummary.length, 48);
+  if (probeLength < 24) return cleanBody.startsWith(cleanSummary);
+  return cleanBody.startsWith(cleanSummary.slice(0, probeLength));
+}
+
 export function FilesMarkdownDocumentSheet({
   open,
   target,
@@ -120,6 +145,7 @@ export function FilesMarkdownDocumentSheet({
   }) => Promise<boolean>;
   onForgetWikiClaim?: (params: { pageId: string; claimId: string; statement: string }) => Promise<void>;
 }) {
+  useInterfaceRevision();
   const isMobile = useIsMobile();
   const nativePage = customNativePresentationEnabled();
   const owner = snapshotValidatedAuthSessionOwner();
@@ -215,12 +241,11 @@ export function FilesMarkdownDocumentSheet({
     if (target.kind === "wiki") {
       const parts: string[] = [];
       if (draftTitle.trim()) parts.push(`# ${draftTitle.trim()}`);
-      if (draftSummary.trim()) parts.push(`> ${draftSummary.trim()}`);
       if (draftBody.trim()) parts.push(draftBody.trim());
       return parts.join("\n\n");
     }
     return draftBody;
-  }, [target, draftTitle, draftSummary, draftBody]);
+  }, [target, draftTitle, draftBody]);
 
   const sourceLines = useMemo(() => {
     const raw =
@@ -350,74 +375,35 @@ export function FilesMarkdownDocumentSheet({
 
     return (
       <div className="flex min-h-0 flex-1 flex-col" onKeyDown={handleKeyDown}>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[color:var(--agent-md-rule)] px-4 py-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            {nativePage ? (
-              <NativeFeatureBack
-                owner={owner?.userId ?? null}
-                context="files-markdown-document"
-                layer="profile-pane"
-                onBack={requestClose}
-              />
-            ) : null}
-            <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{headerTitle}</p>
-              <p className="truncate text-xs text-muted-foreground">{headerSubtitle}</p>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              type="button"
-              variant={mode === "preview" ? "secondary" : "ghost"}
-              size="compact"
-              onClick={() => setMode("preview")}
-              aria-pressed={mode === "preview"}
-            >
-              <Eye className="mr-1.5 size-3.5" aria-hidden="true" />
-              Preview
-            </Button>
-            <Button
-              type="button"
-              variant={mode === "source" ? "secondary" : "ghost"}
-              size="compact"
-              onClick={() => setMode("source")}
-              aria-pressed={mode === "source"}
-            >
-              <Code2 className="mr-1.5 size-3.5" aria-hidden="true" />
-              Source
-            </Button>
-            {editable ? (
-              <Button
-                type="button"
-                variant={mode === "edit" ? "secondary" : "ghost"}
-                size="compact"
-                onClick={() => setMode("edit")}
-                aria-pressed={mode === "edit"}
+        <div className="shrink-0 space-y-2.5 border-b border-[color:var(--agent-md-rule)] px-4 pb-3 pt-3.5 sm:px-5 sm:pt-4">
+          {/* Row 1: Full readable document title + single close action (zero duplicate X). */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              {nativePage ? (
+                <NativeFeatureBack
+                  owner={owner?.userId ?? null}
+                  context="files-markdown-document"
+                  layer="profile-pane"
+                  label="Close document"
+                  onBack={requestClose}
+                />
+              ) : null}
+              <span
+                className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.05] text-muted-foreground"
+                aria-hidden="true"
               >
-                <PencilLine className="mr-1.5 size-3.5" aria-hidden="true" />
-                Edit
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-touch"
-              aria-label={copied ? "Copied" : "Copy markdown"}
-              onClick={() => void handleCopy()}
-            >
-              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-touch"
-              aria-label={`Download ${filenameForDownload}`}
-              onClick={handleDownload}
-            >
-              <Download className="size-4" />
-            </Button>
+                <FileText className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="line-clamp-2 text-[15.5px] font-semibold leading-[21px] tracking-[-0.015em] text-foreground">
+                  {headerTitle}
+                </p>
+                <p className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground">
+                  {headerSubtitle}
+                </p>
+              </div>
+            </div>
+
             {!nativePage ? (
               <Button
                 type="button"
@@ -425,61 +411,157 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label="Close document"
                 onClick={requestClose}
+                className="-mr-1.5 -mt-1 size-9 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
               >
                 <X className="size-4" />
               </Button>
             ) : null}
           </div>
+
+          {/* Row 2: Clean segmented view switcher + Copy / Download utility actions. */}
+          <div className="flex items-center justify-between gap-2">
+            <SegmentedTabs
+              value={mode}
+              onValueChange={(next) => setMode(next as typeof mode)}
+              ariaLabel="Document view mode"
+              className="w-auto min-w-[180px]"
+              options={[
+                { value: "preview", label: "Preview" },
+                { value: "source", label: "Source" },
+                ...(editable ? [{ value: "edit", label: "Edit" }] : []),
+              ]}
+            />
+
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-touch"
+                aria-label={copied ? "Copied" : "Copy markdown"}
+                onClick={() => void handleCopy()}
+                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+              >
+                {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-touch"
+                aria-label={`Download ${filenameForDownload}`}
+                onClick={handleDownload}
+                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+              >
+                <Download className="size-4" />
+              </Button>
+            </div>
+          </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
           {mode === "preview" ? (
             <div className="space-y-4">
+              {(() => {
+                const tldrText =
+                  target.kind === "wiki"
+                    ? extractLeadingTldr(draftSummary, draftBody)
+                    : null;
+                return tldrText && !isSummaryDuplicateOfBody(tldrText, draftBody) ? (
+                  <div
+                    data-testid="files-md-tldr-card"
+                    className="rounded-2xl border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)]/55 px-3.5 py-2.5 text-[13px] leading-[1.5] text-foreground"
+                  >
+                    <span className="mr-1.5 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+                      TLDR
+                    </span>
+                    <span>{tldrText}</span>
+                  </div>
+                ) : null;
+              })()}
               {isFileNonMarkdown ? (
                 <pre className="whitespace-pre-wrap break-words rounded-xl bg-[color:var(--agent-md-well)] p-4 font-mono text-xs leading-relaxed">
                   {draftBody}
                 </pre>
               ) : fullMarkdownForPreview.trim() ? (
-                <AgentMarkdown text={fullMarkdownForPreview} className="text-sm leading-relaxed" />
+                <AgentMarkdown text={fullMarkdownForPreview} className="text-[14.5px] leading-[1.65]" />
               ) : (
                 <p className="text-sm text-muted-foreground">This document is empty.</p>
               )}
 
-              {target.kind === "wiki" && activeClaims.length > 0 ? (
-                <SettingsGroup title="Saved facts" embedded>
-                  {activeClaims.map((claim) => (
-                    <SettingsRow
-                      key={claim.claimId}
-                      title={claim.statement}
-                      description={
-                        claim.origins.length > 0
-                          ? `From ${claim.origins.join(", ")}`
-                          : `Recorded ${claim.observedAt}`
-                      }
-                      trailing={
-                        onForgetWikiClaim ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="compact"
-                            disabled={saving || busy}
-                            aria-label={`Forget ${claim.statement}`}
-                            onClick={() =>
-                              setForgetTarget({
-                                pageId: target.page.pageId,
-                                claimId: claim.claimId,
-                                statement: claim.statement,
-                              })
-                            }
-                          >
-                            Forget
-                          </Button>
-                        ) : undefined
-                      }
+              {(() => {
+                if (target.kind !== "wiki" || activeClaims.length === 0) {
+                  return null;
+                }
+                const distinctIds = new Set(
+                  filterNonDuplicateWikiClaims(
+                    activeClaims,
+                    draftBody,
+                    formatPlainFactText,
+                  ).map((claim) => claim.claimId),
+                );
+                return (
+                <details
+                  data-testid="wiki-saved-facts-disclosure"
+                  className="group rounded-2xl border border-[color:var(--app-card-border-standard)] bg-foreground/[0.02] transition-colors"
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-2.5 text-[12.5px] font-medium text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
+                    <span className="flex items-center gap-2">
+                      <span>Sources &amp; memory controls</span>
+                      <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-foreground/80">
+                        {activeClaims.length}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-180"
+                      aria-hidden="true"
                     />
-                  ))}
-                </SettingsGroup>
-              ) : null}
+                  </summary>
+                  <div className="divide-y divide-[color:var(--app-separator)] border-t border-[color:var(--app-separator)]">
+                    {activeClaims.map((claim) => {
+                      const cleanStatement = formatPlainFactText(claim.statement);
+                      const showStatement = distinctIds.has(claim.claimId);
+                      return (
+                        <div
+                          key={claim.claimId}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            {showStatement ? (
+                              <p className="line-clamp-2 text-[13px] font-medium leading-[18px] text-foreground">
+                                {cleanStatement}
+                              </p>
+                            ) : null}
+                            <p className={cn("truncate text-[11.5px] leading-4 text-muted-foreground", showStatement && "mt-0.5")}>
+                              {claim.origins.length > 0
+                                ? `From ${claim.origins.join(", ")}`
+                                : `Recorded ${claim.observedAt}`}
+                            </p>
+                          </div>
+                          {onForgetWikiClaim ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="compact"
+                              disabled={saving || busy}
+                              aria-label={`Forget ${claim.statement}`}
+                              className="h-7 shrink-0 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground hover:text-destructive"
+                              onClick={() =>
+                                setForgetTarget({
+                                  pageId: target.page.pageId,
+                                  claimId: claim.claimId,
+                                  statement: cleanStatement,
+                                })
+                              }
+                            >
+                              Forget
+                            </Button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+                );
+              })()}
             </div>
           ) : mode === "source" ? (
             <div className="space-y-3">
@@ -532,11 +614,12 @@ export function FilesMarkdownDocumentSheet({
                   </div>
                   <div className="space-y-1">
                     <label htmlFor="wiki-note-summary" className="text-xs font-medium">
-                      Summary
+                      TLDR
                     </label>
                     <Input
                       id="wiki-note-summary"
                       aria-label="Summary"
+                      placeholder="One-line TLDR shown at the top of this note"
                       value={draftSummary}
                       disabled={saving || busy}
                       onChange={(event) => setDraftSummary(event.target.value)}
@@ -603,16 +686,28 @@ export function FilesMarkdownDocumentSheet({
                 className="min-h-[18rem] flex-1 font-mono text-xs leading-relaxed"
               />
 
-              {target.kind === "wiki" && activeClaims.length > 0 ? (
+              {(() => {
+                const distinctClaims =
+                  target.kind === "wiki"
+                    ? filterNonDuplicateWikiClaims(
+                        activeClaims,
+                        draftBody,
+                        formatPlainFactText,
+                      )
+                    : [];
+                if (target.kind !== "wiki" || distinctClaims.length === 0) return null;
+                return (
                 <details className="rounded-xl border px-3 py-2 text-xs">
                   <summary className="cursor-pointer font-medium">
-                    Saved facts ({activeClaims.length})
+                    Additional tracked facts ({distinctClaims.length})
                   </summary>
                   <div className="mt-2 space-y-2">
-                    {activeClaims.map((claim) => (
+                    {distinctClaims.map((claim) => {
+                      const cleanStatement = formatPlainFactText(claim.statement);
+                      return (
                       <div key={claim.claimId} className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="truncate font-medium">{claim.statement}</p>
+                          <p className="truncate font-medium">{cleanStatement}</p>
                           <p className="truncate text-muted-foreground">
                             {claim.origins.length > 0
                               ? `From ${claim.origins.join(", ")}`
@@ -630,7 +725,7 @@ export function FilesMarkdownDocumentSheet({
                               setForgetTarget({
                                 pageId: target.page.pageId,
                                 claimId: claim.claimId,
-                                statement: claim.statement,
+                                statement: cleanStatement,
                               })
                             }
                           >
@@ -638,10 +733,12 @@ export function FilesMarkdownDocumentSheet({
                           </Button>
                         ) : null}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </details>
-              ) : null}
+                );
+              })()}
 
               <div className="flex items-center justify-between gap-2 border-t pt-3">
                 <Button
@@ -762,6 +859,7 @@ export function FilesMarkdownDocumentSheet({
       <SheetContent
         side={isMobile ? "bottom" : "right"}
         showOverlay={isMobile}
+        showCloseButton={false}
         contentDragDismiss={false}
         data-testid="files-markdown-document-sheet"
         className={cn(

@@ -67,7 +67,8 @@ def local_read_result(result: dict[str, Any], time_zone: str) -> dict[str, Any]:
     def event_projection(event):
         if not isinstance(event, dict):
             return event
-        local = {}
+        local: dict[str, Any] = {}
+        parsed_times: dict[str, datetime] = {}
         for field in ("start", "end"):
             value = event.get(field)
             if not isinstance(value, dict):
@@ -78,7 +79,23 @@ def local_read_result(result: dict[str, Any], time_zone: str) -> dict[str, Any]:
                 parsed = datetime.fromisoformat(value["dateTime"].replace("Z", "+00:00"))
                 if parsed.tzinfo is None:
                     raise ValueError("Provider event time requires an offset")
-                local[f"local_{field}_at"] = parsed.astimezone(zone).isoformat()
+                converted = parsed.astimezone(zone)
+                parsed_times[field] = converted
+                local[f"local_{field}_at"] = converted.isoformat()
+        if "start" in parsed_times and "end" in parsed_times:
+            delta_minutes = int(
+                round((parsed_times["end"] - parsed_times["start"]).total_seconds() / 60)
+            )
+            if delta_minutes >= 0:
+                local["duration_minutes"] = delta_minutes
+            local["crosses_midnight"] = parsed_times["end"].date() > parsed_times[
+                "start"
+            ].date() and not (
+                parsed_times["end"].hour == 0
+                and parsed_times["end"].minute == 0
+                and parsed_times["end"].second == 0
+                and (parsed_times["end"].date() - parsed_times["start"].date()).days == 1
+            )
         return {**event, **local}
 
     projected = {**result, "display_time_zone": zone.key}

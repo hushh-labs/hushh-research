@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from .consent import BrowserConsentPort, Purpose
 from .contracts import (
@@ -14,13 +14,16 @@ from .contracts import (
     BrowserBinding,
     BrowserExecutionPort,
     BrowserReadiness,
+    BrowserTabInfo,
     BrowserViewport,
     StrictContract,
 )
 from .control import BrowserControl
 from .downloads import BrowserDownloadOffer
 from .information import BrowserModelProcessing, InformationField
+from .login_capture import BrowserLoginCaptureOffer
 from .origin import public_origin
+from .pause_classifier import PauseReason
 from .review_contracts import BrowserHubReview
 
 Phase = Literal[
@@ -31,8 +34,10 @@ Phase = Literal[
 class BrowserTaskRequest(StrictContract):
     request_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{8,128}$")
     goal: str = Field(min_length=1, max_length=4096, repr=False)
-    allowed_origins: tuple[str, ...] = Field(min_length=1, max_length=20, repr=False)
+    allowed_origins: tuple[str, ...] = Field(default=(), max_length=20, repr=False)
     fields: tuple[InformationField, ...] = Field(default=(), max_length=16)
+    start_paused: bool = False
+    linked_request_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{8,128}$")
 
     @model_validator(mode="after")
     def exact_selection(self):
@@ -50,6 +55,7 @@ class BrowserCapability(StrictContract):
     code: str = Field(max_length=128)
     public_research_only: bool = False
     remembered_sessions_available: bool = False
+    saved_logins_available: bool = False
     owner_id: str | None = Field(default=None, max_length=256)
     pod_id: str | None = Field(default=None, max_length=256)
     incarnation: str | None = Field(default=None, max_length=256)
@@ -78,9 +84,25 @@ class BrowserTaskSnapshot(StrictContract):
     review: BrowserReviewOffer | None = Field(default=None, repr=False)
     approved_origins: tuple[str, ...] = Field(default=(), max_length=20, repr=False)
     viewport: BrowserViewport | None = None
+    tabs: tuple[BrowserTabInfo, ...] = Field(default=(), max_length=6, repr=False)
     input_pending: bool = False
     downloads: tuple[BrowserDownloadOffer, ...] = Field(default=(), max_length=1, repr=False)
     goal_completed: bool = False
+    activity_receipt: dict | None = None
+    credential_entry_active: bool = False
+    credential_request: dict | None = Field(default=None, repr=False)
+    login_capture: BrowserLoginCaptureOffer | None = Field(default=None, repr=False)
+    pause_reason: PauseReason | None = None
+    linked_request_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("activity_receipt")
+    @classmethod
+    def closed_activity_receipt(cls, value):
+        from .activity_receipt import parse_activity_receipt
+
+        if value is not None and parse_activity_receipt(value) is None:
+            raise ValueError("Invalid Browser activity receipt")
+        return value
 
 
 class BrowserTaskReceipt(StrictContract):

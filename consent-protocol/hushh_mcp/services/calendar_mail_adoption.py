@@ -72,6 +72,35 @@ def _text(value: object | None) -> str:
     return str(value or "").strip()
 
 
+async def mail_scopes_missing(
+    gmail: Any, *, user_id: str, subject: str, email: str, same_client: bool
+) -> tuple[str, ...]:
+    """The Mail scopes this owner's Mail does not yet hold for the identified account.
+
+    Only the same verified Google identity counts: its subject, else the address it was
+    connected with. Another account, an expired connection or a different OAuth client
+    holds nothing reusable, so every Mail scope is still missing. This only ever lets
+    Calendar request less; it never grants, copies or widens a permission.
+    """
+    everything = (CALENDAR_MAIL_READ_SCOPE, CALENDAR_MAIL_SEND_SCOPE)
+    if not same_client or not gmail.is_configured() or not (subject or email):
+        return everything
+    row = await asyncio.to_thread(gmail._fetch_connection_row, user_id=user_id)
+    if not row or gmail._derive_connection_state(row) != "connected":
+        return everything
+    held_subject = _text(row.get("google_sub"))
+    if subject and held_subject:
+        same_identity = held_subject == subject
+    else:
+        same_identity = (
+            bool(email) and _text(row.get("google_email")).casefold() == email.casefold()
+        )
+    if not same_identity:
+        return everything
+    held = gmail._granted_scopes(row)
+    return tuple(scope for scope in everything if scope not in held)
+
+
 async def adopt_primary_mail_grant(
     gmail: Any,
     *,

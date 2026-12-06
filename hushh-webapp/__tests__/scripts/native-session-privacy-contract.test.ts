@@ -284,8 +284,11 @@ describe("native resumed-session privacy shield contract", () => {
     expect(activity).toContain('sessionPrivacyCause = "background"');
     expect(activity).toContain('sessionPrivacyCause = "restart"');
     expect(activity).toContain("nativeTestHandler.postDelayed(work, 8_000)");
-    expect(activity).toContain("sessionPrivacyProgress?.visibility = View.GONE");
-    expect(activity).toContain('sessionPrivacyTitle?.text = "Unable to restore the private view"');
+    expect(activity).toContain("setBackgroundResource(R.drawable.splash)");
+    expect(activity).not.toContain("ProgressBar");
+    expect(activity).not.toContain("Protecting private information");
+    expect(activity).toContain("sessionPrivacyRecoveryPanel?.visibility = View.VISIBLE");
+    expect(activity).toContain('text = "Unable to restore the private view"');
     expect(activity).toContain("bridge?.webView?.reload()");
   });
 });

@@ -5,6 +5,7 @@ import { formatCurrency } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { MoreHorizontal } from "@/components/icons";
 import { toHoldingViewModel, type HoldingsListItem } from "./holding-view-model";
 import { HoldingGainLoss } from "./holding-gain-loss";
 
@@ -41,10 +42,10 @@ export function holdingTableColumns(total: number, onEntries?: (id: string) => v
     { id: "gain_loss", header: () => <span className={numeric}>Gain / loss</span>, cell: ({ row }) =>
       <HoldingGainLoss className={numeric} holding={toHoldingViewModel(row.original, total)} /> },
   ];
-  if (onEntries) columns.unshift({ id: "entries", header: "Entries", cell: ({ row }) =>
-    <ShellActionSurface variant="pill" className="h-11 whitespace-nowrap text-sm sm:text-sm"
-      aria-label={`Manage entries for ${row.original.symbol || "holding"}`} onClick={event => {
+  if (onEntries) columns.push({ id: "entries", header: "Entries", cell: ({ row }) =>
+    <ShellActionSurface variant="icon" className="size-11 border-transparent bg-transparent shadow-none"
+      aria-label={`Manage entries for ${row.original.symbol || "holding"}`} aria-haspopup="dialog" onClick={event => {
       event.stopPropagation(); onEntries(row.original.client_id);
-    }}>Manage</ShellActionSurface> });
+    }}><MoreHorizontal className="size-4" aria-hidden="true" /></ShellActionSurface> });
   return columns;
 }

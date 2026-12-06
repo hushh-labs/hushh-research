@@ -41,6 +41,8 @@ from hushh_mcp.services.pod_commit_log import PodLogConflict, PodLogFenced
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
+router.include_router(mail_accounts_router)
+router.include_router(mail_receipts_router)
 
 router.include_router(mail_accounts_router)
 router.include_router(mail_receipts_router)
@@ -237,6 +239,16 @@ async def run_connector_put(
             )
     except TransitionRefused as exc:
         return JSONResponse(status_code=exc.status, content={"code": exc.code})
+    except store.MailAccountAlreadyConnected as exc:
+        # The slot was matched against Google's verified subject in the owner's sealed log.
+        duplicate: dict[str, Any] = {"code": exc.code, "accountId": exc.account_id}
+        if getattr(exc, "provider_revoked", None) is False:
+            duplicate["providerRevoked"] = False
+        return JSONResponse(
+            status_code=422,
+            content=duplicate,
+            headers={"Cache-Control": "no-store"},
+        )
     except (ConnectorCredentialRefused, connect.ConnectRefused) as exc:
         logger.info("pod_connectors.refused code=%s", exc.code)
         return _refused(exc.code, provider_revoked=getattr(exc, "provider_revoked", None))
@@ -284,12 +296,19 @@ async def run_connector_delete(
     log = log if log is not None else _log()
     if log is None:
         raise _no_store()
+    leaving = store.active_connector_credential(connector_id)
     try:
         revoked = await connect.disconnect(
             log, hushh_id=_hushh_id(), connector_id=connector_id, post=post
         )
     except (PodLogConflict, PodLogFenced):
         raise HTTPException(status_code=409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
+    if connector_id == "gmail" and leaving is not None:
+        # A disconnected mailbox keeps no saved conversations or checkpoint.
+        from hushh_mcp.services.pod_mail_sync_state import forget_mailbox  # noqa: PLC0415
+        from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id  # noqa: PLC0415
+
+        await forget_mailbox(pod_owner_user_id(), leaving.credential_id)
     logger.info("pod_connectors.cleared connector=%s provider_revoked=%s", connector_id, revoked)
     # Provider revocation yielded: a concurrently approved new login must remain
     # visible rather than reporting the old disconnected credential as current.
@@ -336,9 +355,20 @@ async def run_connector_get(
         if client_id is None and connector_id == "gmail" and os.getenv("HUSHH_DEPLOY_ENV") == "uat":
             client_id = await google.ready_mail_web_client()
         browser["browserClientId"] = client_id
+    # The owner's own Google address, so Calendar can name the connected account.
+    # Calendar only: the owner session already reads this account's events.
+    account = (
+        {"accountEmail": held.account_email}
+        if connector_id == "calendar"
+        and held is not None
+        and held.status == store.STATUS_CONNECTED
+        and held.account_email
+        else {}
+    )
     return {
         "connectorId": connector_id,
         "status": held.status if held else store.STATUS_ABSENT,
+        **account,
         **browser,
         **store.connector_permissions(held, connector_id=connector_id),
     }

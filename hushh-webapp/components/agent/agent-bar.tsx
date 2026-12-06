@@ -15,8 +15,8 @@ import { OneVoiceControl } from "@/components/one-voice/one-voice-control";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { useOneVoiceLiveEnabled, useOneVoiceReadiness, useOneVoiceCommandsEnabled } from "@/lib/one-voice/readiness";
 
-const VOICE_HOSTING_UNAVAILABLE_LABEL = "Voice unavailable. Check Hosting settings";
-const VOICE_AZURE_UNAVAILABLE_LABEL = "Voice unavailable on Azure hosting";
+const VOICE_HOSTING_UNAVAILABLE_LABEL = "Live voice unavailable. Type or check Hosting";
+const VOICE_AZURE_UNAVAILABLE_LABEL = "Live voice unavailable on Azure hosting";
 
 /**
  * The persistent agent launcher. One stable entry point, two owners: the

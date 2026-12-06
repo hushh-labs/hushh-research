@@ -1,5 +1,9 @@
-import { Sparkle } from "@/components/icons";
+import { GeminiLogo } from "@/components/brand/gemini-logo";
+import { MicrosoftAzureLogo } from "@/components/brand/microsoft-azure-logo";
+import { OpenAiLogo } from "@/components/brand/openai-logo";
+import { Cpu } from "@/components/icons";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
+import { cn } from "@/lib/utils";
 
 const INTERNAL_DEPLOYMENT_SLUGS = new Set([
   "one-chat",
@@ -27,7 +31,7 @@ export function formatOwnerModelDisplayLabel(
   ) {
     return provider;
   }
-  const geminiMatch = /^gemini[-_ ]+(\d+(?:\.\d+)?)(?:[-_ ]+(pro|flash(?:[-_ ]+lite)?|ultra|nano))?/i.exec(
+  const geminiMatch = /^gemini[-_ ]+(\d+(?:\.\d+)?)(?:[-_ ]+(hydrogen|pro|flash(?:[-_ ]+lite)?|ultra|nano))?/i.exec(
     trimmed,
   );
   if (geminiMatch && providerKey === "gemini") {
@@ -38,7 +42,9 @@ export function formatOwnerModelDisplayLabel(
           .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
           .join(" ")
       : "";
-    return tier ? `${provider} · ${version} ${tier}` : `${provider} ${version}`;
+    if (!tier) return `${provider} ${version}`;
+    if (tier === "Hydrogen") return `${provider} ${version} ${tier}`;
+    return `${provider} · ${version} ${tier}`;
   }
   const gptMatch = /^(gpt[-_ ]*[0-9][a-z0-9.-]*)/i.exec(trimmed);
   if (gptMatch) {
@@ -48,6 +54,60 @@ export function formatOwnerModelDisplayLabel(
     return `${provider} · ${normalizedGpt}`;
   }
   return `${provider} · ${trimmed}`;
+}
+
+/** Official theme-adaptive monochrome provider emblem for header model controls. */
+export function OneModelProviderIcon({
+  providerKey,
+  modelId,
+  className,
+}: {
+  providerKey?: string;
+  modelId?: string;
+  className?: string;
+}) {
+  const provider = String(providerKey ?? "").trim().toLowerCase();
+  const model = String(modelId ?? "").trim().toLowerCase();
+  const markClass = cn(
+    "size-3.5 shrink-0 text-foreground/80 dark:text-foreground/85",
+    className,
+  );
+
+  if (provider === "gemini" || /^gemini(?:[-_ ]|$)/.test(model)) {
+    return <GeminiLogo tone="brand" decorative className={markClass} />;
+  }
+  if (provider === "azure_openai" || provider === "azure") {
+    return <MicrosoftAzureLogo tone="brand" decorative className={markClass} />;
+  }
+  if (provider === "openai" || /^(?:gpt|o1|o3|o4)(?:[-_ ]|$)/.test(model)) {
+    return <OpenAiLogo decorative className={markClass} />;
+  }
+  return (
+    <Cpu
+      aria-hidden="true"
+      className={cn(
+        "size-3.5 shrink-0 text-foreground/65 dark:text-foreground/75",
+        className,
+      )}
+    />
+  );
+}
+
+/** Short responsive denotation for narrow header viewports without awkward ellipsis clipping. */
+export function formatOwnerModelCompactLabel(
+  providerKey?: string,
+  rawModel?: string,
+): string {
+  const full = formatOwnerModelDisplayLabel(providerKey, rawModel);
+  const hydrogenMatch = /^Gemini\s+(\d+(?:\.\d+)?)\s+Hydrogen$/i.exec(full);
+  if (hydrogenMatch) {
+    return `Gemini ${hydrogenMatch[1]} · H`;
+  }
+  const geminiTierMatch = /^Gemini\s*·\s*(\d+(?:\.\d+)?)\s+(Pro|Flash(?:\s+Lite)?|Ultra|Nano)$/i.exec(full);
+  if (geminiTierMatch) {
+    return `Gemini ${geminiTierMatch[2]}`;
+  }
+  return full;
 }
 
 /** A configured connection is a calm consumer label; only an admitted catalog is a picker. */
@@ -62,18 +122,44 @@ export function OneModelConnection({
     connection.effective_provider,
     connection.effective_model,
   );
+  const compactLabel = formatOwnerModelCompactLabel(
+    connection.effective_provider,
+    connection.effective_model,
+  );
+  const hasResponsiveCompact = !fullWidth && compactLabel !== displayLabel;
   return (
     <span
       data-testid="agent-chat-model-connection"
       role="group"
       aria-label={`One's AI: ${displayLabel}`}
       title={displayLabel}
-      className={`flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)]/85 px-3 text-[12px] font-medium tracking-[-0.01em] text-foreground/85 shadow-[0_1px_2px_rgba(0,0,0,0.03)] backdrop-blur-md dark:border-white/[0.11] dark:bg-white/[0.06] dark:text-foreground/90 dark:shadow-none ${fullWidth ? "min-h-10 w-full py-2" : "h-9 max-w-[7.5rem] shrink-0 sm:max-w-[9.5rem]"}`}
+      className={`flex items-center gap-1.5 rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-2.5 text-[12px] font-medium tracking-[-0.01em] text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:text-foreground/90 ${fullWidth ? "min-h-11 w-full px-3 py-2" : "agent-chat-model-connection h-9 max-w-[9.5rem] shrink-0 xl:max-w-[13.5rem]"}`}
     >
-      <Sparkle aria-hidden="true" className="size-3.5 shrink-0 text-foreground/60 dark:text-foreground/70" />
-      <span className={`min-w-0 leading-4 ${fullWidth ? "break-all" : "truncate"}`}>
-        {displayLabel}
-      </span>
+      <OneModelProviderIcon
+        providerKey={connection.effective_provider}
+        modelId={connection.effective_model}
+      />
+      {hasResponsiveCompact ? (
+        <>
+          <span
+            data-testid="agent-chat-model-label-compact"
+            aria-hidden="true"
+            className="min-w-0 truncate leading-4 xl:hidden"
+          >
+            {compactLabel}
+          </span>
+          <span
+            data-testid="agent-chat-model-label-full"
+            className="hidden min-w-0 truncate leading-4 xl:inline"
+          >
+            {displayLabel}
+          </span>
+        </>
+      ) : (
+        <span className={`min-w-0 leading-4 ${fullWidth ? "break-all" : "truncate"}`}>
+          {displayLabel}
+        </span>
+      )}
     </span>
   );
 }

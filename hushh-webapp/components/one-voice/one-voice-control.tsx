@@ -30,10 +30,18 @@ import {
   type FormEvent,
 } from "react";
 import { usePathname } from "next/navigation";
-import { AudioLines, Keyboard, Send, X } from "@/components/icons";
+import { AudioLines, Keyboard, Maximize2, Send, X } from "@/components/icons";
 
 import { useVoiceSession } from "@/components/one-voice/voice-session-provider";
-import { AgentBarSurface, useRetainedAgentBarFrame } from "@/components/agent/agent-bar-surface";
+import {
+  AGENT_DOCK_ORB_ACCENT_CLASSNAME,
+  AGENT_DOCK_ORB_MUTED_CLASSNAME,
+  AGENT_DOCK_ORB_NEUTRAL_CLASSNAME,
+  AGENT_DOCK_ROW_CLASSNAME,
+  AGENT_DOCK_TARGET_CLASSNAME,
+  AgentBarSurface,
+  useRetainedAgentBarFrame,
+} from "@/components/agent/agent-bar-surface";
 import { useAgentDockSurface } from "@/components/agent/agent-dock";
 import { useNativeDockPort } from "@/components/agent/native-dock-port";
 import { useAuth } from "@/hooks/use-auth";
@@ -93,12 +101,16 @@ export function OneVoiceControl({
   const [collapsed, setCollapsed] = useState(false);
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState("");
+  const [pendingTypedPrompt, setPendingTypedPrompt] = useState<string | null>(
+    null,
+  );
 
   const active = state.phase !== "idle";
   // A start that failed before the socket opened leaves the phase idle with
   // an error; the card still has to be seen.
-  const engaged = active || state.error !== null;
-  const hasPanel = engaged && panelHasContent(state);
+  const engaged = active || state.error !== null || pendingTypedPrompt !== null;
+  const hasPanel =
+    engaged && (panelHasContent(state) || pendingTypedPrompt !== null);
   const panelOpen = hasPanel && !collapsed;
   const noNavbar =
     !user ||
@@ -127,8 +139,21 @@ export function OneVoiceControl({
     if (!active) {
       setTyping(false);
       setDraft("");
+      setPendingTypedPrompt(null);
     }
   }, [active]);
+  useEffect(() => {
+    if (!pendingTypedPrompt) return;
+    if (
+      state.error !== null ||
+      state.transcript.some(
+        (item) =>
+          item.role === "you" && item.text.trim() === pendingTypedPrompt,
+      )
+    ) {
+      setPendingTypedPrompt(null);
+    }
+  }, [pendingTypedPrompt, state.error, state.transcript]);
 
   const focusPendingCard = useCallback(() => {
     const card = stackRef.current?.querySelector<HTMLElement>(
@@ -164,19 +189,35 @@ export function OneVoiceControl({
     session.stop("dismiss");
   }, [session, state.phase]);
 
+  const closeConversation = useCallback(() => {
+    setPendingTypedPrompt(null);
+    setTyping(false);
+    setDraft("");
+    setCollapsed(false);
+    if (state.phase === "idle") {
+      useVoiceSessionStore.getState().dispatch({ type: "reset" });
+      return;
+    }
+    session.stop("tap");
+  }, [session, state.phase]);
+
   const submitTyped = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = draft.trim();
     if (!text) return;
     setDraft("");
+    setCollapsed(false);
     if (active) {
       session.sendText(text);
       return;
     }
+    setPendingTypedPrompt(text);
     void session
       .start({ source: "typed" })
       .then(() => session.sendText(text))
-      .catch(() => undefined);
+      .catch(() => {
+        setPendingTypedPrompt(null);
+      });
   };
 
   const statusLine =
@@ -223,7 +264,7 @@ export function OneVoiceControl({
       <div
         data-agent-bar-extras
         className={cn(
-          "pointer-events-none flex flex-col gap-2",
+          "pointer-events-none flex flex-col gap-2 empty:hidden",
           BOTTOM_CHROME_COLUMN_CLASSNAME,
         )}
       >
@@ -231,16 +272,59 @@ export function OneVoiceControl({
           <OneVoicePanel
             state={state}
             controller={session}
+            pendingUserText={pendingTypedPrompt}
+            onCollapse={() => setCollapsed(true)}
+            onClose={closeConversation}
             onOpenSettings={isNative() ? openMicrophoneSettings : undefined}
             onDismissError={dismissError}
           />
         ) : null}
+      </div>
+      <AgentBarSurface
+        data-testid="one-voice-agent-bar"
+        data-agent-dock="one-agent-dock"
+        data-voice-phase={state.phase}
+        data-voice-mode={typing ? "typing" : active ? "live" : "idle"}
+        data-voice-panel={
+          hasPanel ? (panelOpen ? "open" : "collapsed") : undefined
+        }
+        role="group"
+        aria-label="Agent One"
+        className="transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none"
+        onPointerDown={(event) => {
+          // A launch replaces the idle button during the press. Its release
+          // click may target this ancestor; only a fresh press cancels.
+          const control = event.target instanceof Element && event.target.closest("button, input, textarea, a");
+          if (active && !typing && !control && event.button === 0 && (event.isPrimary || !event.pointerType)) session.stop("tap");
+        }}
+      >
         {typing && voiceExtrasVisible ? (
           <form
             data-testid="one-voice-type-form"
             onSubmit={submitTyped}
-            className="bottom-chrome-surface pointer-events-auto flex w-full items-center gap-1 overflow-hidden rounded-full pl-4"
+            className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center gap-2 px-[7px]"
           >
+            <button
+              type="button"
+              data-testid={active ? "one-voice-type-close" : "one-voice-type-dismiss"}
+              aria-label={active ? "Close conversation" : "Close typing"}
+              title={active ? "Close conversation" : "Close typing"}
+              onClick={() => {
+                if (active || pendingTypedPrompt !== null || state.error !== null) {
+                  closeConversation();
+                } else {
+                  setTyping(false);
+                }
+              }}
+              className={cn(
+                AGENT_DOCK_TARGET_CLASSNAME,
+                "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+              )}
+            >
+              <span aria-hidden="true" className={AGENT_DOCK_ORB_NEUTRAL_CLASSNAME}>
+                <X className="size-4" aria-hidden />
+              </span>
+            </button>
             <label htmlFor={inputId} className="sr-only">
               Type to One
             </label>
@@ -249,101 +333,160 @@ export function OneVoiceControl({
               data-testid="one-voice-type-input"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder="Type to One"
+              placeholder="Ask One…"
               autoComplete="off"
               autoFocus
               enterKeyHint="send"
-              className="h-11 min-w-0 flex-1 bg-transparent text-[15px] text-[color:var(--app-label)] outline-none placeholder:text-[color:var(--app-tertiary-label)]"
+              className="h-11 min-w-0 flex-1 bg-transparent px-1 text-[15.5px] text-[color:var(--app-label)] outline-none placeholder:text-[color:var(--app-tertiary-label)]"
             />
+            <div className="flex shrink-0 items-center gap-0.5">
+              {hasPanel && collapsed ? (
+                <button
+                  type="button"
+                  data-testid="one-voice-type-expand"
+                  aria-label="Expand conversation"
+                  title="Expand conversation"
+                  onClick={() => setCollapsed(false)}
+                  className={cn(
+                    AGENT_DOCK_TARGET_CLASSNAME,
+                    "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color] duration-150 group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]"
+                  >
+                    <Maximize2 className="size-4" aria-hidden />
+                  </span>
+                </button>
+              ) : null}
+              {active ? (
+                <button
+                  type="button"
+                  aria-label="Switch to voice"
+                  title="Switch to voice"
+                  onClick={() => {
+                    setTyping(false);
+                    if (state.muted) session.setMuted(false);
+                  }}
+                  className={cn(AGENT_DOCK_TARGET_CLASSNAME, "text-[color:var(--app-accent)]")}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent)]/12 transition-[background-color] duration-150 group-hover:bg-[color:var(--app-accent)]/18"
+                  >
+                    <AudioLines className="size-4" aria-hidden />
+                  </span>
+                </button>
+              ) : null}
+              <button
+                type="submit"
+                data-testid="one-voice-type-send"
+                aria-label="Send"
+                disabled={!draft.trim()}
+                className={cn(AGENT_DOCK_TARGET_CLASSNAME, "disabled:pointer-events-none")}
+              >
+                <span
+                  aria-hidden="true"
+                  className={
+                    draft.trim()
+                      ? AGENT_DOCK_ORB_ACCENT_CLASSNAME
+                      : AGENT_DOCK_ORB_MUTED_CLASSNAME
+                  }
+                >
+                  <Send className="size-4" aria-hidden />
+                </span>
+              </button>
+            </div>
+          </form>
+        ) : active ? (
+          <div className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center px-[7px]">
+            <VoiceStatePill
+              phase={state.phase}
+              speaking={state.speaking}
+              muted={state.muted}
+              degraded={state.degraded}
+              level={state.level}
+              halfDuplex={state.halfDuplex}
+              statusLine={statusLine}
+              expanded={hasPanel ? panelOpen : undefined}
+              onToggleExpanded={
+                hasPanel ? () => setCollapsed((value) => !value) : undefined
+              }
+              onMute={(muted) => session.setMuted(muted)}
+              onStop={() => session.stop("tap")}
+              onInterrupt={() => session.interrupt()}
+              onResume={() => { void session.start(); }}
+              beforeStop={
+                <button
+                  type="button"
+                  data-testid="one-voice-type-instead"
+                  aria-label="Type instead"
+                  aria-expanded={typing}
+                  onClick={() => setTyping(true)}
+                  className={cn(
+                    AGENT_DOCK_TARGET_CLASSNAME,
+                    "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color] duration-150 group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]"
+                  >
+                    <Keyboard className="h-4 w-4" aria-hidden />
+                  </span>
+                </button>
+              }
+            />
+          </div>
+        ) : (
+          <div className={AGENT_DOCK_ROW_CLASSNAME} data-agent-dock-slots="left-voice">
             <button
-              type="submit"
-              data-testid="one-voice-type-send"
-              aria-label="Send"
-              disabled={!draft.trim()}
-              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center text-[color:var(--app-accent)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+              type="button"
+              data-native-voice-control-id="one_voice_agent_bar_start"
+              data-testid="one-voice-agent-bar-start-icon"
+              data-agent-action="voice"
+              data-voice-phase={state.phase}
+              aria-label="Talk to One"
+              disabled={!session.enabled}
+              onPointerDown={(event) => {
+                if (event.button === 0 && (event.isPrimary || !event.pointerType)) start("agent_bar");
+              }}
+              onClick={(event) => {
+                // Pointer starts on press, never again on the following click.
+                if (event.detail === 0) start("agent_bar");
+              }}
+              className="agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2.5 rounded-l-full pl-0 pr-1 text-left text-[15.5px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60"
             >
-              <Send className="h-4 w-4" aria-hidden />
+              <span
+                aria-hidden="true"
+                className="flex h-11 w-11 shrink-0 items-center justify-center"
+              >
+                <span className={AGENT_DOCK_ORB_ACCENT_CLASSNAME}>
+                  <AudioLines className="size-4 shrink-0" aria-hidden />
+                </span>
+              </span>
+              <span className="min-w-0 truncate" role="status" aria-live="polite">
+                {state.error ? "Try again" : "Talk to One"}
+              </span>
             </button>
             <button
               type="button"
-              aria-label="Close typing"
-              onClick={() => setTyping(false)}
-              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-r-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+              data-testid="one-voice-type-instead"
+              aria-label="Type instead"
+              aria-expanded={typing}
+              onClick={() => setTyping(true)}
+              className={cn(
+                AGENT_DOCK_TARGET_CLASSNAME,
+                "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+              )}
             >
-              <X className="h-4 w-4" aria-hidden />
+              <span aria-hidden="true" className={AGENT_DOCK_ORB_NEUTRAL_CLASSNAME}>
+                <Keyboard className="size-4" aria-hidden />
+              </span>
             </button>
-          </form>
-        ) : null}
-      </div>
-      <AgentBarSurface
-        data-testid="one-voice-agent-bar"
-        data-agent-dock="one-agent-dock"
-        data-voice-phase={state.phase}
-        data-voice-panel={
-          hasPanel ? (panelOpen ? "open" : "collapsed") : undefined
-        }
-        role="group"
-        aria-label="Agent One"
-        className="transition-opacity motion-reduce:transition-none"
-        onPointerDown={(event) => {
-          // A launch replaces the idle button during the press. Its release
-          // click may target this ancestor; only a fresh press cancels.
-          const control = event.target instanceof Element && event.target.closest("button, input, textarea, a");
-          if (active && !control && event.button === 0 && (event.isPrimary || !event.pointerType)) session.stop("tap");
-        }}
-      >
-        {active ? (
-          <VoiceStatePill
-            phase={state.phase}
-            speaking={state.speaking}
-            muted={state.muted}
-            degraded={state.degraded}
-            level={state.level}
-            halfDuplex={state.halfDuplex}
-            statusLine={statusLine}
-            expanded={hasPanel ? panelOpen : undefined}
-            onToggleExpanded={
-              hasPanel ? () => setCollapsed((value) => !value) : undefined
-            }
-            onMute={(muted) => session.setMuted(muted)}
-            onStop={() => session.stop("tap")}
-            onInterrupt={() => session.interrupt()}
-            onResume={() => { void session.start(); }}
-          />
-        ) : (
-          <button
-            type="button"
-            data-native-voice-control-id="one_voice_agent_bar_start"
-            data-testid="one-voice-agent-bar-start-icon"
-            data-agent-action="voice"
-            data-voice-phase={state.phase}
-            aria-label="Talk to One"
-            disabled={!session.enabled}
-            onPointerDown={(event) => {
-              if (event.button === 0 && (event.isPrimary || !event.pointerType)) start("agent_bar");
-            }}
-            onClick={(event) => {
-              // Pointer starts on press, never again on the following click.
-              if (event.detail === 0) start("agent_bar");
-            }}
-            className="agent-bar-voice-launcher relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2 rounded-l-full px-3 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60"
-          >
-            <AudioLines className="h-5 w-5 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate" role="status" aria-live="polite">
-              {state.error ? "Try again" : "Talk to One"}
-            </span>
-          </button>
+          </div>
         )}
-        <button
-          type="button"
-          data-testid="one-voice-type-instead"
-          aria-label="Type instead"
-          aria-expanded={typing}
-          onClick={() => setTyping((value) => !value)}
-          className="sr-only shrink-0 touch-manipulation items-center justify-center focus:not-sr-only focus:flex focus:h-11 focus:w-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
-        >
-          <Keyboard className="h-4 w-4" aria-hidden />
-        </button>
       </AgentBarSurface>
     </div>
   );

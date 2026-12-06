@@ -1,4 +1,5 @@
 "use client";
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 
@@ -35,7 +36,7 @@ function excludedTarget(target: EventTarget | null, surface: HTMLElement, closin
 
 function domBlocked() {
   return Boolean(document.querySelector(
-    'html.kb-open, [data-slot="dialog-content"][data-state="open"], [data-slot="sheet-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"], [data-slot="command"]',
+    'html.kb-open, [data-slot="dialog-content"][data-state="open"], [data-slot="sheet-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"], [data-slot="command"], [data-profile-preview]:not([hidden]), [data-testid="profile-pane"]:not([aria-hidden="true"])',
   ));
 }
 
@@ -53,6 +54,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
   onOpen: () => void;
   onClose: () => void;
 }) {
+  const interfaceRevision = useInterfaceRevision();
   const action = useRef({ onOpen, onClose });
   useLayoutEffect(() => { action.current = { onOpen, onClose }; }, [onOpen, onClose]);
   const [dragging, setDragging] = useState(false);
@@ -86,6 +88,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     ) || 0);
 
     const clear = (current: Gesture) => {
+      delete current.panel.dataset.agentHistoryPreview;
       for (const property of ["transition", "transform", "translate", "visibility", "will-change"]) current.panel.style.removeProperty(property);
       for (const property of ["transition", "opacity", "visibility", "will-change"]) current.scrim.style.removeProperty(property);
       if (current.semantic !== current.panel) {
@@ -117,6 +120,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       current.panel.style.translate = "none";
       // The real closed drawer is invisible. Moving it does not override that
       // visibility; reveal this owned preview without admitting its actions.
+      current.panel.dataset.agentHistoryPreview = "true";
       current.panel.style.visibility = "visible";
       current.scrim.style.transition = phase === "drag" || reduced ? "none"
         : `opacity ${durationMs}ms ${curve}`;
@@ -277,6 +281,6 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       window.removeEventListener("resize", resized);
       window.removeEventListener("blur", cancel);
     };
-  }, [enabled, presentationKey, surfaceRef, drawerRef, motionRef, scrimRef]);
+  }, [enabled, presentationKey, surfaceRef, drawerRef, motionRef, scrimRef, interfaceRevision]);
   return null;
 }

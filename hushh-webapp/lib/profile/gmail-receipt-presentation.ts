@@ -1,11 +1,26 @@
 import type {
+  ReceiptAmountProvenance,
   ReceiptCategory,
   ReceiptAttentionReason,
   ReceiptAttentionState,
+  ReceiptEnrichmentState,
+  ReceiptExtractionTier,
   ReceiptLifecycleStatus,
+  ReceiptLineItem,
   ReceiptRecurrence,
+  ReceiptResolvableSignal,
   ReceiptListItem,
 } from "@/lib/services/gmail-receipts-service";
+import {
+  currencyExponent,
+  DECIMAL_AMOUNT_PATTERN,
+  parseDecimalToMinorBigInt,
+} from "@/lib/mail/receipt-money";
+import {
+  isValidDynamicCategory,
+  resolveReceiptIconHint,
+  type ReceiptIconHint,
+} from "@/lib/mail/receipt-category-contract";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import {
   extractReceiptSenderDomain,
@@ -38,11 +53,22 @@ export type RecentReceiptRow = {
   primaryReceiptKey: string;
   merchantName: string;
   category: ReceiptCategory | null;
+  iconHint?: ReceiptIconHint | null;
   displayKind: "merchant" | "category" | "generic";
   logoDomain: string | null;
   brandKey?: VerifiedReceiptMerchantKey | null;
   amount: number | null;
+  amountDecimal?: string | null;
   currency: string | null;
+  lineItems?: readonly ReceiptLineItem[];
+  extractionTier?: ReceiptExtractionTier | null;
+  amountProvenance?: ReceiptAmountProvenance | null;
+  resolvableSignals?: readonly ReceiptResolvableSignal[];
+  enrichmentState?: ReceiptEnrichmentState;
+  /** The source the amount was read from, when that amount and its currency are both verified. */
+  amountSourceKey: string | null;
+  /** A source in this group states that it was paid. Nothing else counts toward what the owner paid. */
+  paymentConfirmed: boolean;
   searchText: string;
   secondaryText: string;
   secondaryDetail: string | null;
@@ -86,9 +112,17 @@ export type ReceiptSummary = {
 type ReceiptEventKind =
   "purchase" | "fulfillment" | "refund" | "cancellation" | "unknown";
 
+const RECEIPT_BIDI_CONTROL_RE =
+  /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C\u200B-\u200D\uFEFF]/g;
+
+/** Strip invisible Unicode BiDi spoofing and zero-width control characters. */
+export function stripReceiptBidiControls(value: string): string {
+  return value.replace(RECEIPT_BIDI_CONTROL_RE, "");
+}
+
 /** Remove emphasis delimiters from plain-text backend quotes, not their facts. */
 export function formatReceiptPassage(value: string): string {
-  return value.replace(/\*\*([^*]+)\*\*/g, "$1");
+  return stripReceiptBidiControls(value).replace(/\*\*([^*]+)\*\*/g, "$1");
 }
 
 export function receiptStatusLabel(
@@ -147,6 +181,26 @@ export function receiptIdentifierLabel(
   }[kind] || "Identifier";
 }
 
+export function receiptAmountProvenanceLabel(
+  provenance: ReceiptAmountProvenance | null | undefined,
+  extractionTier?: ReceiptExtractionTier | null,
+): string | null {
+  if (extractionTier === "tier0_structured" || provenance === "structured_jsonld") {
+    return "Structured receipt";
+  }
+  if (!provenance) return null;
+  return (
+    {
+      pdf_attachment: "PDF attachment",
+      thread: "Order thread",
+      attachment_ocr: "Scanned attachment",
+      structured_jsonld: "Structured receipt",
+      email_body: null,
+      subject: null,
+    }[provenance] ?? null
+  );
+}
+
 /** Presentation of backend facts only; no inference from email text. */
 function receiptSecondaryParts(
   receipt: ReceiptListItem,
@@ -201,23 +255,12 @@ export function resolveReceiptMerchant(
     | "category_confidence"
   >,
 ): ResolvedReceiptMerchant {
-  const merchantName = String(receipt.merchant_name || "").trim();
+  const merchantName = stripReceiptBidiControls(String(receipt.merchant_name || "")).trim();
   const category =
     receipt.category &&
-    [
-      "Shopping",
-      "Food",
-      "Travel",
-      "Transport",
-      "Subscription",
-      "Software & Subscriptions",
-      "Cloud & Infra",
-      "Bills",
-      "Uncategorized",
-      "Other",
-    ].includes(receipt.category) &&
+    isValidDynamicCategory(receipt.category) &&
     typeof receipt.category_confidence === "number" &&
-    receipt.category_confidence >= 0.85 &&
+    receipt.category_confidence >= 0.70 &&
     receipt.category_confidence <= 1
       ? receipt.category
       : null;
@@ -294,29 +337,37 @@ export function buildReceiptLogoUrl(
 export function formatReceiptAmount(
   currency: string | null | undefined,
   amount: number | null | undefined,
+  amountDecimal?: string | null,
 ): string {
   const normalizedCurrency = String(currency || "")
     .trim()
     .toUpperCase();
+  const numericAmount =
+    typeof amountDecimal === "string" && DECIMAL_AMOUNT_PATTERN.test(amountDecimal)
+      ? Number(amountDecimal)
+      : amount;
   if (
-    typeof amount !== "number" ||
-    !Number.isFinite(amount) ||
+    typeof numericAmount !== "number" ||
+    !Number.isFinite(numericAmount) ||
     !normalizedCurrency
   ) {
     return UNAVAILABLE_RECEIPT_AMOUNT;
   }
 
-  if (normalizedCurrency === "$") return `$${amount.toFixed(2)}`;
+  if (normalizedCurrency === "$") return `$${numericAmount.toFixed(2)}`;
+
+  const exponent = currencyExponent(normalizedCurrency) ?? 2;
+  const locale = normalizedCurrency === "INR" ? "en-IN" : undefined;
 
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(locale, {
       style: "currency",
       currency: normalizedCurrency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(amount);
+      minimumFractionDigits: exponent,
+      maximumFractionDigits: exponent,
+    }).format(numericAmount);
   } catch {
-    return `${amount.toFixed(2)} ${normalizedCurrency}`;
+    return `${numericAmount.toFixed(exponent)} ${normalizedCurrency}`;
   }
 }
 
@@ -343,11 +394,15 @@ function normalizeOrderId(orderId: string | null | undefined): string | null {
 }
 
 function hasDisplayAmount(receipt: ReceiptListItem): boolean {
-  return (
-    typeof receipt.amount === "number" &&
-    Number.isFinite(receipt.amount) &&
-    Boolean(String(receipt.currency || "").trim())
-  );
+  const currency = String(receipt.currency || "").trim();
+  if (!currency) return false;
+  if (
+    typeof receipt.amount_decimal === "string" &&
+    parseDecimalToMinorBigInt(receipt.amount_decimal, currency) !== null
+  ) {
+    return true;
+  }
+  return typeof receipt.amount === "number" && Number.isFinite(receipt.amount);
 }
 
 function representativeScore(candidate: ReceiptCandidate): number {
@@ -358,6 +413,61 @@ function representativeScore(candidate: ReceiptCandidate): number {
   const primaryReceipt = candidate.eventKind === "purchase";
   const hasAmount = hasDisplayAmount(candidate.receipt);
   return documentRank * 10 + (primaryReceipt ? 2 : 0) + (hasAmount ? 1 : 0);
+}
+
+/**
+ * The amount a grouped row shows. One transaction can reach Mail as an invoice that states no
+ * amount and a payment receipt that does, and the representative (the invoice) must not hide it.
+ * An amount is only ever used together with the currency of the same source, and the source is kept
+ * so the figure can be traced. What was paid wins over what was asked for; then the representative's
+ * own amount; then the newest verified amount of any source.
+ */
+function groupAmount(
+  candidates: readonly ReceiptCandidate[],
+  representative: ReceiptCandidate,
+): {
+  amount: number | null;
+  amountDecimal: string | null;
+  currency: string | null;
+  sourceKey: string | null;
+  extractionTier: ReceiptExtractionTier | null;
+  amountProvenance: ReceiptAmountProvenance | null;
+} {
+  const verified = candidates
+    .filter(({ receipt }) => hasDisplayAmount(receipt))
+    .sort((left, right) =>
+      receiptEventTimestamp(right.receipt) - receiptEventTimestamp(left.receipt) ||
+      left.sourceIndex - right.sourceIndex,
+    );
+  const chosen =
+    verified.find(({ receipt }) => receipt.status === "paid") ??
+    (hasDisplayAmount(representative.receipt) ? representative : undefined) ??
+    verified[0];
+  if (chosen) {
+    const resolvedAmount =
+      typeof chosen.receipt.amount === "number" && Number.isFinite(chosen.receipt.amount)
+        ? chosen.receipt.amount
+        : chosen.receipt.amount_decimal && DECIMAL_AMOUNT_PATTERN.test(chosen.receipt.amount_decimal)
+          ? Number(chosen.receipt.amount_decimal)
+          : null;
+    return {
+      amount: resolvedAmount,
+      amountDecimal: chosen.receipt.amount_decimal ?? null,
+      currency: String(chosen.receipt.currency).trim(),
+      sourceKey: receiptSelectionKey(chosen.receipt),
+      extractionTier: chosen.receipt.extraction_tier ?? representative.receipt.extraction_tier ?? null,
+      amountProvenance: chosen.receipt.amount_provenance ?? representative.receipt.amount_provenance ?? null,
+    };
+  }
+  const own = representative.receipt;
+  return {
+    amount: typeof own.amount === "number" && Number.isFinite(own.amount) ? own.amount : null,
+    amountDecimal: own.amount_decimal ?? null,
+    currency: own.currency || null,
+    sourceKey: null,
+    extractionTier: own.extraction_tier ?? null,
+    amountProvenance: own.amount_provenance ?? null,
+  };
 }
 
 function lifecycleStatus(candidates: readonly ReceiptCandidate[]): ReceiptLifecycleStatus | null {
@@ -435,6 +545,33 @@ function canonicalRecurrence(candidates: readonly ReceiptCandidate[]): ReceiptRe
   if (candidates.some(({ receipt }) => receipt.recurrence === "recurring")) return "recurring";
   if (candidates.some(({ receipt }) => receipt.recurrence === "one_time")) return "one_time";
   return "unknown";
+}
+
+function canonicalEnrichmentState(
+  candidates: readonly ReceiptCandidate[],
+): ReceiptEnrichmentState {
+  if (candidates.some(({ receipt }) => receipt.enrichment_state === "resolved")) {
+    return "resolved";
+  }
+  if (candidates.some(({ receipt }) => receipt.enrichment_state === "unavailable")) {
+    return "unavailable";
+  }
+  return "none";
+}
+
+function canonicalResolvableSignals(
+  candidates: readonly ReceiptCandidate[],
+  enrichmentState: ReceiptEnrichmentState,
+): ReceiptResolvableSignal[] {
+  if (enrichmentState === "resolved") return [];
+  const seen = new Set<ReceiptResolvableSignal>();
+  for (const { receipt } of candidates) {
+    for (const signal of receipt.resolvable_signals ?? []) {
+      seen.add(signal);
+      if (seen.size >= 3) return [...seen];
+    }
+  }
+  return [...seen];
 }
 
 function receiptSortTimestamp(value: string | null | undefined): number {
@@ -553,8 +690,11 @@ function toRecentReceiptRow(
   }
 
   const secondary = receiptSecondaryParts(representative.receipt, representative.merchant);
+  const money = groupAmount(candidates, representative);
   const status = lifecycleStatus(candidates);
   const attention = canonicalAttention(candidates);
+  const enrichmentState = canonicalEnrichmentState(candidates);
+  const resolvableSignals = canonicalResolvableSignals(candidates, enrichmentState);
   const receiptDate = representative.receipt.transaction_date ||
     representative.receipt.receipt_date ||
     representative.receipt.gmail_internal_date ||
@@ -583,15 +723,27 @@ function toRecentReceiptRow(
     primaryReceiptKey: receiptSelectionKey(representative.receipt),
     merchantName: representative.merchant.displayName,
     category,
+    iconHint: resolveReceiptIconHint(
+      representative.receipt.icon_hint ??
+        candidates.find(({ receipt }) => receipt.icon_hint)?.receipt.icon_hint,
+      category,
+    ),
     displayKind: representative.merchant.displayKind,
     logoDomain: representative.merchant.logoDomain,
     brandKey: representative.merchant.brandKey,
-    amount:
-      typeof representative.receipt.amount === "number" &&
-      Number.isFinite(representative.receipt.amount)
-        ? representative.receipt.amount
-        : null,
-    currency: representative.receipt.currency || null,
+    amount: money.amount,
+    amountDecimal: money.amountDecimal,
+    currency: money.currency,
+    lineItems:
+      (representative.receipt.line_items?.length
+        ? representative.receipt.line_items
+        : candidates.find(({ receipt }) => receipt.line_items?.length)?.receipt.line_items) ?? [],
+    extractionTier: money.extractionTier,
+    amountProvenance: money.amountProvenance,
+    resolvableSignals,
+    enrichmentState,
+    amountSourceKey: money.sourceKey,
+    paymentConfirmed: candidates.some(({ receipt }) => receipt.status === "paid"),
     searchText: buildSearchText(candidates),
     secondaryText,
     secondaryDetail: secondary.detail,
@@ -790,6 +942,7 @@ function recurringLifecycleFallbackMatch(
     candidate.receipt.recurrence || "unknown",
     ...group.map(({ receipt }) => receipt.recurrence || "unknown"),
   ];
+  const candidateCategory = specificCategory(candidate);
   if (
     recurringLifecycleHasTransactionConflict([...group, candidate]) ||
     recurrenceValues.includes("one_time") ||
@@ -798,11 +951,11 @@ function recurringLifecycleFallbackMatch(
     !lifecycleStatuses.has(status) ||
     (!detailAgrees && !amountAgrees) ||
     (hasConflictingDetail && !amountAgrees) ||
-    specificCategory(candidate) !== "Software & Subscriptions"
+    !candidateCategory
   ) return false;
   return group.every((member) =>
     Boolean(member.receipt.status && lifecycleStatuses.has(member.receipt.status)) &&
-    specificCategory(member) === "Software & Subscriptions" &&
+    specificCategory(member) === candidateCategory &&
     merchantsAgree(member, candidate)
   ) && datesAreNear(candidate, group, 45);
 }

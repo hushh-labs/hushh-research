@@ -149,5 +149,5 @@ export const ACTIVITY_FILTER_LABELS = {
   redemption: "Redemptions",
   deposit: "Deposits",
   adjustment: "Adjustments",
-  coins: "Hussh Coins",
+  coins: "hussh Coins",
 } as const;

@@ -11,12 +11,12 @@ import asyncio
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from hushh_mcp.hushh_adk.manifest import AgentSubagentConfig, ManifestLoader
-from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+from hushh_mcp.hushh_adk.single_turn import FREE_JSON, build_single_turn_agent, run_single_turn
 from hushh_mcp.runtime_providers.vertex_failover import is_retryable_vertex_error
 
 _MANIFEST_PATH = Path(__file__).with_name("agent.yaml")
@@ -174,20 +174,48 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
         "order_id": {"type": "STRING", "nullable": True},
         "order_evidence_id": {"type": "STRING", "nullable": True},
         "amount_evidence_id": {"type": "STRING", "nullable": True},
+        "amount_value": {"type": "STRING", "nullable": True},
+        "currency_code": {"type": "STRING", "nullable": True},
+        "amount_quote": {"type": "STRING", "nullable": True},
+        "subtotal_quote": {"type": "STRING", "nullable": True},
+        "tax_quote": {"type": "STRING", "nullable": True},
+        "discount_quote": {"type": "STRING", "nullable": True},
+        "line_items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "description": {"type": "STRING"},
+                    "quantity": {"type": "NUMBER", "nullable": True},
+                    "amount_decimal": {"type": "STRING", "nullable": True},
+                },
+                "required": ["description"],
+            },
+        },
         "category": {
             "type": "STRING",
             "nullable": True,
+        },
+        "icon_hint": {
+            "type": "STRING",
+            "nullable": True,
             "enum": [
-                "Shopping",
-                "Food",
-                "Travel",
-                "Transport",
-                "Software & Subscriptions",
-                "Cloud & Infra",
-                "Bills",
-                "Uncategorized",
-                "Subscription",
-                "Other",
+                "shopping",
+                "food",
+                "travel",
+                "transport",
+                "software",
+                "cloud",
+                "bills",
+                "health",
+                "entertainment",
+                "education",
+                "finance",
+                "home",
+                "donations",
+                "taxes",
+                "services",
+                "general",
             ],
         },
         "category_confidence": {"type": "NUMBER", "nullable": True},
@@ -257,6 +285,9 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
         "order_id",
         "order_evidence_id",
         "amount_evidence_id",
+        "amount_value",
+        "currency_code",
+        "amount_quote",
         "category",
         "category_confidence",
         "category_evidence",
@@ -275,6 +306,68 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
         "short_detail",
         "cleaned_preview",
     ],
+}
+
+EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "results": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "email_ref": {"type": "STRING"},
+                    **EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA["properties"],
+                },
+                "required": [
+                    "email_ref",
+                    *EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA["required"],
+                ],
+            },
+        },
+    },
+    "required": ["results"],
+}
+
+EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "ref": {"type": "STRING"},
+                    "merchant_name": {"type": "STRING", "nullable": True},
+                    "category": {"type": "STRING", "nullable": True},
+                    "icon_hint": {
+                        "type": "STRING",
+                        "nullable": True,
+                        "enum": [
+                            "shopping",
+                            "food",
+                            "travel",
+                            "transport",
+                            "software",
+                            "cloud",
+                            "bills",
+                            "health",
+                            "entertainment",
+                            "education",
+                            "finance",
+                            "home",
+                            "donations",
+                            "taxes",
+                            "services",
+                            "general",
+                        ],
+                    },
+                },
+                "required": ["ref"],
+            },
+        },
+    },
+    "required": ["items"],
 }
 
 
@@ -410,6 +503,17 @@ _BRIEF_QUOTE: dict[str, Any] = {
     "required": ["ref", "quote"],
 }
 
+# How much a conversation matters to the owner, as the model reads it from the whole conversation and
+# the context around it. The reason is plain words the service checks; code orders the list from it.
+_BRIEF_PRIORITY: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "level": {"type": "STRING", "enum": ["urgent", "important", "routine", "low"]},
+        "why": _NS,
+    },
+    "required": ["level", "why"],
+}
+
 EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
     "properties": {
@@ -439,6 +543,14 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     },
                     "term": _NS,
                     "draft": _NS,
+                    "priority": _BRIEF_PRIORITY,
+                    "status": {"type": "STRING", "enum": ["open", "resolved"]},
+                    "resolution": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {"ref": _S, "quote": _S},
+                        "required": ["ref", "quote"],
+                    },
                 },
                 "required": [
                     "kind",
@@ -450,7 +562,24 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "due",
                     "term",
                     "draft",
+                    "priority",
+                    "status",
+                    "resolution",
                 ],
+            },
+        },
+        "threads": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "thread": _S,
+                    "verdict": {
+                        "type": "STRING",
+                        "enum": ["needs_owner", "update", "nothing", "need_earlier_messages"],
+                    },
+                },
+                "required": ["thread", "verdict"],
             },
         },
         "updates": {
@@ -472,8 +601,10 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                         "required": ["ref", "quote"],
                     },
                     "after": _BRIEF_QUOTE,
+                    "also": {"type": "ARRAY", "items": _BRIEF_QUOTE},
                     "action": {"type": "STRING", "enum": ["thank", "none"]},
                     "draft": _NS,
+                    "priority": _BRIEF_PRIORITY,
                 },
                 "required": [
                     "kind",
@@ -482,30 +613,104 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "line",
                     "before",
                     "after",
+                    "also",
                     "action",
                     "draft",
+                    "priority",
                 ],
+            },
+        },
+        "reminders": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "kind": {
+                        "type": "STRING",
+                        "enum": ["deadline", "expiry", "event", "expected", "delivery"],
+                    },
+                    "thread": _S,
+                    "title": _S,
+                    "reason": _S,
+                    "date": _S,
+                    "date_text": _S,
+                    "evidence": {"type": "ARRAY", "items": _BRIEF_QUOTE},
+                },
+                "required": ["kind", "thread", "title", "reason", "date", "date_text", "evidence"],
             },
         },
         "none_reason": _S,
     },
-    "required": ["attention", "updates", "none_reason"],
+    "required": ["attention", "updates", "reminders", "threads", "none_reason"],
 }
 
 
-@lru_cache(maxsize=8)
-def load_email_gene(gene_id: str) -> AgentSubagentConfig:
-    """Load one bounded Email child from the authored manifest."""
+class ReceiptOcrLineItem(BaseModel):
+    description: str
+    quantity: int | float | None = None
+    amount_decimal: str | None = None
+
+
+class ReceiptOcrOutput(BaseModel):
+    extracted_text: str = ""
+    merchant_name: str | None = None
+    amount_value: str | None = None
+    currency_code: str | None = None
+    amount_quote: str | None = None
+    transaction_date: str | None = None
+    line_items: list[ReceiptOcrLineItem] = Field(default_factory=list)
+
+
+class ReceiptDeepResolutionOutput(BaseModel):
+    resolved: bool = False
+    merchant_name: str | None = None
+    merchant_evidence: str | None = None
+    category: str | None = None
+    icon_hint: str | None = None
+    category_confidence: float | None = None
+    category_evidence: str | None = None
+    amount_value: str | None = None
+    currency_code: str | None = None
+    amount_quote: str | None = None
+    amount_source: Literal["thread", "attachment_ocr", "pdf_attachment", "email_body"] | None = None
+    subtotal_quote: str | None = None
+    tax_quote: str | None = None
+    discount_quote: str | None = None
+    line_items: list[ReceiptOcrLineItem] = Field(default_factory=list)
+    status: str | None = None
+    status_evidence: str | None = None
+    short_detail: str | None = None
+
+
+EMAIL_RECEIPT_OCR_SCHEMA = ReceiptOcrOutput
+EMAIL_RECEIPT_DEEP_RESOLVER_SCHEMA = ReceiptDeepResolutionOutput
+
+
+@lru_cache(maxsize=16)
+def load_email_subagent(subagent_id: str) -> AgentSubagentConfig:
+    """Load one bounded Email child (single_turn or task) from the authored manifest."""
 
     manifest = ManifestLoader.load(str(_MANIFEST_PATH))
     try:
-        gene = next(child for child in manifest.subagents if child.id == gene_id)
+        child = next(item for item in manifest.subagents if item.id == subagent_id)
     except StopIteration as exc:
-        raise RuntimeError(f"Email manifest is missing gene: {gene_id}") from exc
-    if gene.runtime.adk_mode != "single_turn" or gene.runtime.transport != ["in_process"]:
+        raise RuntimeError(f"Email manifest is missing subagent: {subagent_id}") from exc
+    if child.runtime.adk_mode not in {"single_turn", "task"} or child.runtime.transport != [
+        "in_process"
+    ]:
+        raise RuntimeError(f"Email subagent has an invalid runtime boundary: {subagent_id}")
+    if child.privacy.plaintext_telemetry:
+        raise RuntimeError(f"Email subagent permits plaintext telemetry: {subagent_id}")
+    return child
+
+
+@lru_cache(maxsize=16)
+def load_email_gene(gene_id: str) -> AgentSubagentConfig:
+    """Load one bounded single-turn Email child from the authored manifest."""
+
+    gene = load_email_subagent(gene_id)
+    if gene.runtime.adk_mode != "single_turn":
         raise RuntimeError(f"Email gene has an invalid runtime boundary: {gene_id}")
-    if gene.privacy.plaintext_telemetry:
-        raise RuntimeError(f"Email gene permits plaintext telemetry: {gene_id}")
     return gene
 
 
@@ -528,6 +733,7 @@ async def run_email_gene(
         raise ValueError("Email gene authority is required")
 
     gene = load_email_gene(gene_id)
+    free_json = output_schema is FREE_JSON
     agent = build_single_turn_agent(
         gene,
         output_schema=output_schema,
@@ -547,6 +753,7 @@ async def run_email_gene(
                 user_id=str(user_id),
                 consent_token=str(consent_token),
                 timeout_seconds=request_timeout_seconds,
+                free_json=free_json,
             )
             break
         except Exception as exc:
@@ -562,13 +769,22 @@ async def run_email_gene(
 
 
 __all__ = [
+    "FREE_JSON",
     "EMAIL_DRAFT_SCHEMA",
+    "EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA",
     "EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA",
+    "EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA",
+    "EMAIL_RECEIPT_DEEP_RESOLVER_SCHEMA",
+    "EMAIL_RECEIPT_OCR_SCHEMA",
     "EMAIL_REQUEST_CLASSIFIER_SCHEMA",
     "EMAIL_RECEIPT_EXTRACTOR_SCHEMA",
     "EMAIL_RECEIPT_MEMORY_SCHEMA",
     "EMAIL_OVERVIEW_BRIEF_SCHEMA",
     "EMAIL_RECEIPT_NOTICE_SCHEMA",
+    "ReceiptDeepResolutionOutput",
+    "ReceiptOcrLineItem",
+    "ReceiptOcrOutput",
     "load_email_gene",
+    "load_email_subagent",
     "run_email_gene",
 ]

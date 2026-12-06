@@ -1864,6 +1864,162 @@ async def list_my_location_circles(tool_context: ToolContext) -> dict[str, Any]:
     return result
 
 
+async def list_eligible_location_recipients(tool_context: ToolContext) -> dict[str, Any]:
+    """List the owner's Connections and Circles eligible for private Location sharing (LOC-045).
+
+    Answers 'who can I share my location with?' directly in Chat using metadata only
+    (names, Circle member counts, and Location readiness; zero coordinates, zero raw IDs).
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().list_eligible_location_recipients(
+                owner_user_id=user_id
+            )
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("list_eligible_location_recipients failed")
+        return {
+            "status": "failed",
+            "message": "Could not check who you can share your location with right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def get_location_sharing_history(
+    tool_context: ToolContext,
+    days: int = 7,
+) -> dict[str, Any]:
+    """Read the owner's metadata-only Location sharing history over the past 1-30 days (LOC-033 / LOC-043).
+
+    Answers 'show my location sharing history this week' or 'who did I share location with last week?'
+    directly in Chat with recipient labels, timestamps, status, and precision (zero coordinates).
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    bounded_days = max(1, min(int(days or 7), 30))
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().get_owner_sharing_history_summary(
+                owner_user_id=user_id, days=bounded_days
+            )
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("get_location_sharing_history failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your location sharing history right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def get_location_checkin_history(
+    tool_context: ToolContext,
+    days: int = 30,
+) -> dict[str, Any]:
+    """Read the owner's metadata-only check-in history over the past 1-90 days (LOC-053).
+
+    Returns total count, counts grouped by place label, and recent timestamps
+    with zero coordinates.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    bounded_days = max(1, min(int(days or 30), 90))
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().get_owner_checkin_history_summary(
+                owner_user_id=user_id, days=bounded_days
+            )
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("get_location_checkin_history failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your check-in history right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
+    """Read a metadata-only audit summary of the owner's most recent SOS / Save My Soul share (LOC-057).
+
+    Returns recipient names/counts, duration, and active/expired state with zero coordinates.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().get_last_sos_summary(owner_user_id=user_id)
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("get_last_sos_summary failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your last SOS summary right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def list_my_public_location_links(tool_context: ToolContext) -> dict[str, Any]:
+    """List the owner's active public location links with human-friendly remaining time (LOC-062 / LOC-065).
+
+    Returns active count, link ids, and relative remaining durations (zero coordinates, zero bearer URLs).
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().list_owner_public_links_summary(owner_user_id=user_id)
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("list_my_public_location_links failed")
+        return {
+            "status": "failed",
+            "message": "Could not check your active public location links right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def get_location_setup_status(tool_context: ToolContext) -> dict[str, Any]:
+    """Read the owner's Location setup, device permission, and availability posture (LOC-076 / LOC-077).
+
+    Read-only diagnostic: reports sharing state, precision, OS permission state,
+    pause status, and exact unavailableReason without mutating any setting.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().get_location_setup_status(owner_user_id=user_id)
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("get_location_setup_status failed")
+        return {
+            "status": "failed",
+            "message": "Could not check your Location setup status right now.",
+        }
+    return {"status": "ok", **summary}
+
+
 async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
     """List who the person is currently sharing their live location with."""
     user_id, blocked = await _information_read_user_id(tool_context)
@@ -1906,13 +2062,34 @@ async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
     return result
 
 
-async def list_location_shared_with_me(tool_context: ToolContext) -> dict[str, Any]:
-    """List who is currently sharing their live location with this person."""
+async def list_location_shared_with_me(
+    tool_context: ToolContext,
+    include_expired: bool = False,
+    days: int = 7,
+) -> dict[str, Any]:
+    """List who is currently sharing their live location with this person (LOC-067 / LOC-069 / LOC-073).
+
+    Set include_expired=True to also return recently expired incoming shares from the past 1-30 days.
+    """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    if include_expired:
+        try:
+            summary = await asyncio.to_thread(
+                lambda: OneLocationAgentService().list_incoming_shares_summary(
+                    recipient_user_id=user_id, include_expired=True, days=days
+                )
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("list_location_shared_with_me(include_expired=True) failed")
+            return {
+                "status": "failed",
+                "message": "Could not check your incoming location shares right now.",
+            }
+        return {"status": "ok", **summary}
     try:
         pod_loc = await _pod_location_state(user_id)
     except Exception:  # noqa: BLE001
@@ -2064,7 +2241,7 @@ async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
 # X" that should ever resolve to it. Kept separate from the general domain
 # registry rather than filtered ad hoc, so a new sensitive domain has one
 # obvious place to be added.
-_VOICE_UNREADABLE_PKM_DOMAINS = frozenset({"runtime_secrets"})
+_VOICE_UNREADABLE_PKM_DOMAINS = frozenset({"runtime_secrets", "credentials"})
 
 _PKM_READABLE_DOMAIN_KEYS = tuple(
     entry.domain_key
@@ -3264,13 +3441,16 @@ async def propose_information_request(
     duration_hours: int = _INFORMATION_REQUEST_DEFAULT_HOURS,
     selection_handle: str = "",
     question: str = "",
+    offered_amount_usd: float = 0.0,
 ) -> dict[str, Any]:
     """Prepare a request to one named person for what was asked about, ready to confirm.
 
     Call it directly when someone asks about another person's information
     ("What is Kushal's favorite restaurant?") or asks you to request it. Pass
     the person, the things in the person's own words as ``fields``, their
-    question as they said it as ``question``, and ``purpose``: their reason if
+    question as they said it as ``question``, optional whole-dollar
+    ``offered_amount_usd`` (0 to 500) when they mention a payment or offer, and
+    ``purpose``: their reason if
     they gave one, otherwise a short reason you infer from the question ("To
     pick a restaurant for dinner"); they can edit it on the card. The server picks the
     closest thing that person makes requestable, from labels only, and parks a
@@ -3320,6 +3500,19 @@ async def propose_information_request(
         ]
         profile_path = f"/people/{person_ref}"
         if not requestable:
+            from hushh_mcp.one_adk.morphy_a2ui import (
+                build_open_ended_ask_surface,
+            )
+
+            ask_question = (question or fields or "").strip() or f"Request {fields}"
+            ask_purpose = (purpose or "").strip()
+            safe_offer_cents = (
+                max(0, min(50_000, round(float(offered_amount_usd)) * 100))
+                if isinstance(offered_amount_usd, (int, float))
+                and not isinstance(offered_amount_usd, bool)
+                and offered_amount_usd > 0
+                else 0
+            )
             return {
                 "status": "nothing_requestable",
                 "person": {
@@ -3327,17 +3520,47 @@ async def propose_information_request(
                     "personRef": person_ref,
                     "profilePath": profile_path,
                 },
-                "message": f"{display_name} has not made any information requestable yet.",
+                "openEndedAsk": {
+                    "personRef": person_ref,
+                    "displayName": display_name,
+                    "question": ask_question,
+                    "purpose": ask_purpose,
+                    "formatPreference": "either",
+                    "offeredAmountCents": safe_offer_cents,
+                    "surface": build_open_ended_ask_surface(
+                        recipient_name=display_name,
+                        question=ask_question,
+                        purpose=ask_purpose,
+                        offered_amount_cents=safe_offer_cents,
+                    ),
+                },
+                "message": (
+                    f"{display_name} has not made a matching scope available yet. "
+                    "You can send an open-ended request (free or with a hussh Coin offer) from the card below."
+                ),
             }
         matched, unmatched, reasons = _propose_scopes(
             requestable, fields, question, ignore_words=(display_name, person)
         )
         if not matched:
+            from hushh_mcp.one_adk.morphy_a2ui import (
+                build_open_ended_ask_surface,
+            )
+
             by_domain: dict[str, list[str]] = {}
             for item in requestable[:40]:
                 by_domain.setdefault(str(item.get("domain") or "Other"), []).append(
                     str(item.get("label") or "Information")
                 )
+            ask_question = (question or fields or "").strip() or f"Request {fields}"
+            ask_purpose = (purpose or "").strip()
+            safe_offer_cents = (
+                max(0, min(50_000, round(float(offered_amount_usd)) * 100))
+                if isinstance(offered_amount_usd, (int, float))
+                and not isinstance(offered_amount_usd, bool)
+                and offered_amount_usd > 0
+                else 0
+            )
             return {
                 "status": "needs_clarification",
                 "person": {
@@ -3354,9 +3577,23 @@ async def propose_information_request(
                         [item for item in requestable if is_proposable_entry(item)], limit=3
                     )
                 ],
+                "openEndedAsk": {
+                    "personRef": person_ref,
+                    "displayName": display_name,
+                    "question": ask_question,
+                    "purpose": ask_purpose,
+                    "formatPreference": "either",
+                    "offeredAmountCents": safe_offer_cents,
+                    "surface": build_open_ended_ask_surface(
+                        recipient_name=display_name,
+                        question=ask_question,
+                        purpose=ask_purpose,
+                        offered_amount_cents=safe_offer_cents,
+                    ),
+                },
                 "message": (
-                    f"Nothing {display_name} makes available matches that. Name the "
-                    "alternatives in plain words and ask which one they mean. Nothing was sent."
+                    f"Nothing {display_name} makes available matches that yet. "
+                    "Share any close discoverable scopes above or send an open-ended request (free or paid) from the card. Nothing was sent."
                 ),
             }
         if len(matched) > 50:
@@ -3574,6 +3811,187 @@ async def propose_information_request(
         }
 
 
+def _match_owner_open_ended_requests(
+    items: list[dict[str, Any]],
+    *,
+    person: str = "",
+    request_id: str = "",
+) -> list[dict[str, Any]]:
+    clean_id = (request_id or "").strip()
+    if clean_id:
+        exact = [item for item in items if item.get("requestId") == clean_id]
+        if exact:
+            return exact
+    needle = (person or "").strip().lower()
+    if not needle:
+        return items
+    return [
+        item
+        for item in items
+        if needle in str(item.get("requesterLabel") or "").lower()
+        or needle in str(item.get("question") or "").lower()
+        or needle in str(item.get("fileName") or "").lower()
+    ]
+
+
+async def propose_request_counter_offer(
+    amount_usd: float,
+    tool_context: ToolContext,
+    person: str = "",
+    note: str = "",
+    request_id: str = "",
+) -> dict[str, Any]:
+    """Prepare a confirmation card for counter-pricing an incoming open-ended request.
+
+    Never sends or mutates state itself: the owner confirms the exact hussh Coin
+    amount on the rendered inline card. Whole dollars from $0 (free) to $500.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        return {"status": "failed", "message": "Sign in first."}
+    if isinstance(amount_usd, bool) or not isinstance(amount_usd, (int, float)):
+        return {"status": "failed", "message": "Provide a whole-dollar amount from $0 to $500."}
+    whole_usd = round(float(amount_usd))
+    if whole_usd < 0 or whole_usd > 500:
+        return {"status": "failed", "message": "Provide a whole-dollar amount from $0 to $500."}
+    amount_cents = whole_usd * 100
+    try:
+        from hushh_mcp.one_adk.morphy_a2ui import build_counter_offer_confirmation_surface
+        from hushh_mcp.services.pkm_answer_request_service import PkmAnswerRequestService
+
+        rows = await PkmAnswerRequestService().list_owner_requests_for_chat(
+            owner_user_id=user_id,
+            statuses=("awaiting_owner_engagement", "pending_resolution", "awaiting_owner"),
+            limit=20,
+        )
+        matched = _match_owner_open_ended_requests(rows, person=person, request_id=request_id)
+        if not matched:
+            return {
+                "status": "not_found",
+                "message": "No pending incoming request matched that description. Nothing was changed.",
+            }
+        if len(matched) > 1 and not request_id.strip():
+            # Select only when unambiguous; otherwise let the owner pick.
+            return {
+                "status": "needs_clarification",
+                "candidates": [
+                    {
+                        "requester": item["requesterLabel"],
+                        "question": item["question"],
+                        "status": item["status"],
+                        "offeredAmountCents": item.get("offeredAmountCents"),
+                    }
+                    for item in matched[:5]
+                ],
+                "message": "More than one pending request matches. Ask which request they want to counter-price.",
+            }
+        target = matched[0]
+        clean_note = (note or "").strip()[:280]
+        return {
+            "status": "proposal_ready",
+            "openEndedAction": {
+                "action": "counter_offer",
+                "requestId": target["requestId"],
+                "counterpartName": target["requesterLabel"],
+                "question": target["question"],
+                "amountCents": amount_cents,
+                "note": clean_note,
+                "surface": build_counter_offer_confirmation_surface(
+                    request_id=target["requestId"],
+                    counterpart_name=target["requesterLabel"],
+                    question=target["question"],
+                    proposed_amount_cents=amount_cents,
+                    current_amount_cents=target.get("offeredAmountCents"),
+                    note=clean_note,
+                ),
+            },
+            "message": "Review and tap to send your counter-offer. Nothing has been sent yet.",
+        }
+    except Exception:  # noqa: BLE001 - consumer-safe boundary
+        logger.exception("propose_request_counter_offer failed")
+        return {
+            "status": "failed",
+            "message": "Could not load that incoming request right now. Please try again.",
+        }
+
+
+async def propose_request_revocation(
+    tool_context: ToolContext,
+    person: str = "",
+    reason: str = "",
+    request_id: str = "",
+) -> dict[str, Any]:
+    """Prepare a confirmation card to revoke a delivered open-ended share and dispose its server ciphertext.
+
+    Never revokes automatically: the owner taps Revoke & dispose on the inline card.
+    Leaves the owner's own Private Files copy untouched.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        return {"status": "failed", "message": "Sign in first."}
+    try:
+        from hushh_mcp.one_adk.morphy_a2ui import build_revoke_answer_confirmation_surface
+        from hushh_mcp.services.pkm_answer_request_service import PkmAnswerRequestService
+
+        rows = await PkmAnswerRequestService().list_owner_requests_for_chat(
+            owner_user_id=user_id,
+            statuses=("answered", "approved", "answering"),
+            limit=20,
+        )
+        matched = _match_owner_open_ended_requests(rows, person=person, request_id=request_id)
+        if not matched:
+            return {
+                "status": "not_found",
+                "message": "No active or delivered share matched that description. Nothing was revoked.",
+            }
+        if len(matched) > 1 and not request_id.strip():
+            # When the user asks about their most recent share or multiple exist, clarify cleanly.
+            return {
+                "status": "needs_clarification",
+                "candidates": [
+                    {
+                        "requester": item["requesterLabel"],
+                        "question": item["question"],
+                        "fileName": item.get("fileName"),
+                        "status": item["status"],
+                    }
+                    for item in matched[:5]
+                ],
+                "message": "Multiple delivered shares match. Ask which one they want to revoke and dispose.",
+            }
+        target = matched[0]
+        clean_reason = (reason or "").strip()[:280]
+        return {
+            "status": "proposal_ready",
+            "openEndedAction": {
+                "action": "revoke_and_dispose",
+                "requestId": target["requestId"],
+                "counterpartName": target["requesterLabel"],
+                "question": target["question"],
+                "fileName": target.get("fileName"),
+                "reason": clean_reason,
+                "surface": build_revoke_answer_confirmation_surface(
+                    request_id=target["requestId"],
+                    counterpart_name=target["requesterLabel"],
+                    question=target["question"],
+                    file_name=target.get("fileName"),
+                    reason=clean_reason,
+                ),
+            },
+            "message": "Review and confirm below to revoke access and delete the delivered encrypted copy.",
+        }
+    except Exception:  # noqa: BLE001 - consumer-safe boundary
+        logger.exception("propose_request_revocation failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your shared replies right now. Please try again.",
+        }
+
+
 def _document_request_user_texts(tool_context: ToolContext) -> tuple[str, ...]:
     """Keep current authenticated user messages separate for exact evidence checks."""
     from hushh_mcp.one_adk.queued_input import QUEUED_INPUT_KIND
@@ -3737,7 +4155,7 @@ async def propose_document_request(
 
     user_texts = _document_request_user_texts(tool_context)
 
-    user_id, blocked = await _read_tool_user_id(tool_context)
+    user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
     if user_id is None:
@@ -3746,24 +4164,33 @@ async def propose_document_request(
     if question is not None:
         return {"status": "needs_clarification", "message": question}
     try:
+        from hushh_mcp.services.pod_information_discovery import private_information_discovery
+
+        private_discovery = private_information_discovery(user_id)
+        connections_service = private_discovery or ConnectionsService()
         person_ref, display_name = await asyncio.to_thread(
             _resolve_person_for_information,
-            ConnectionsService(),
+            connections_service,
             user_id,
             person,
             tool_context,
             selection_handle,
         )
-        _, relationship = await asyncio.to_thread(
-            PersonProfileService().get_relationship_target,
-            viewer_user_id=user_id,
-            public_person_ref=person_ref,
-        )
-        if relationship.get("status") != "connected":
-            return {
-                "status": "connection_required",
-                "message": "Connect with this person before requesting documents.",
-            }
+        if private_discovery:
+            _, blocked = await _information_read_user_id(tool_context)
+            if blocked is not None:
+                return blocked
+        else:
+            _, relationship = await asyncio.to_thread(
+                PersonProfileService().get_relationship_target,
+                viewer_user_id=user_id,
+                public_person_ref=person_ref,
+            )
+            if relationship.get("status") != "connected":
+                return {
+                    "status": "connection_required",
+                    "message": "Connect with this person before requesting documents.",
+                }
         invocation_id = str(getattr(tool_context, "invocation_id", "") or "")
         receipt_data = tool_context.state.get(_STATE_DOCUMENT_CLOCK_RECEIPT)
         try:
@@ -3776,6 +4203,53 @@ async def propose_document_request(
         ):
             receipt = None
         pending_context = _pending_document_period(tool_context, user_id, person_ref)
+        from hushh_mcp.one_adk.external_read_boundary import untrusted_external_read_active
+
+        clean_start = str(period_start or "").strip()
+        clean_end = str(period_end or "").strip()
+        if (
+            not untrusted_external_read_active(tool_context)
+            and pending_context is None
+            and 1 <= len(user_texts) <= 17
+            and all(isinstance(t, str) and 0 < len(t.strip()) <= 4096 for t in user_texts)
+            and clean_start
+            and clean_end
+        ):
+            try:
+                parsed_start = datetime.strptime(clean_start, "%Y-%m-%d").date()
+                parsed_end = datetime.strptime(clean_end, "%Y-%m-%d").date()
+                user_years = {
+                    int(match)
+                    for text_item in user_texts
+                    for match in re.findall(r"\b(?:19|20)\d{2}\b", text_item)
+                }
+                allowed_years = {yr for y in user_years for yr in (y - 1, y, y + 1)}
+                years_coherent = not user_years or (
+                    parsed_start.year in allowed_years and parsed_end.year in allowed_years
+                )
+                if (
+                    years_coherent
+                    and parsed_start.isoformat() == clean_start
+                    and parsed_end.isoformat() == clean_end
+                    and parsed_start <= parsed_end
+                ):
+                    terms = ShareRequestPurpose.model_validate(
+                        {
+                            "purpose": str(purpose or "").strip(),
+                            "periodStart": clean_start,
+                            "periodEnd": clean_end,
+                        }
+                    )
+                    tool_context.state[_STATE_DOCUMENT_PERIOD_CLARIFICATION] = None
+                    return {
+                        "status": "proposal_ready",
+                        "person": {"personRef": person_ref, "displayName": display_name},
+                        "purpose": terms.model_dump(),
+                        "clientRequestId": str(uuid.uuid4()),
+                        "nextStep": "Show the dates and purpose in the card. Nothing is sent until the person taps Request files or Ask as a question. Only Request files needs a Google sign-in check.",
+                    }
+            except ValueError:
+                pass
         result = await assess_document_period(
             current_user_texts=user_texts,
             user_id=user_id,
@@ -4735,6 +5209,14 @@ async def run_app_action(
     )
     trusted_activation = flags["trustedActivationRequired"]
     needs_confirmation = flags["needsConfirmation"]
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    if tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat" and is_navigation_action(
+        entry
+    ):
+        # Typed Chat is chat-first: stage cross-screen navigations behind an
+        # explicit tap card instead of silently ejecting the owner from Chat.
+        needs_confirmation = True
     # Current backend-direct ids are governed by the ledger, so they take the
     # same directive-parking path as every other confirmation-required action.
     # The compatibility branch below is intentionally unreachable for the
@@ -4994,6 +5476,15 @@ def _navigation_journey_definition(entry: dict[str, Any], action_id: str) -> dic
     if action_id.startswith("route."):
         # Navigation actions already ARE the navigation. Wrapping one in a
         # journey would make it navigate to itself.
+        return None
+    if action_id in {
+        "consent.request",
+        "consent.deny",
+        "consent.revoke",
+        "consent.cancel_request",
+    }:
+        # Consent lifecycle verbs execute inline via confirmation cards in Chat
+        # and should never wrap themselves in a cross-screen route escort.
         return None
     execution_target = entry.get("execution_target")
     if (
@@ -5284,6 +5775,11 @@ async def start_app_goal(
         require_tap_confirmation=_voice_settings(tool_context).get("require_tap_confirmation")
         is True,
     )
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    typed_chat_staged = tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    if typed_chat_staged:
+        navigation_flags = {**navigation_flags, "needsConfirmation": True}
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:goal:{goal_id}"] = {
         "kind": "action",
         "payload": {
@@ -5299,14 +5795,19 @@ async def start_app_goal(
     # there is no way to tell "One started the journey" from "One just
     # navigated and gave up", which is exactly the failure being chased.
     logger.info(
-        "one_adk_goal_decision goal=%s action=%s status=navigation_started",
+        "one_adk_goal_decision goal=%s action=%s status=navigation_started staged=%s",
         goal_id,
         clean_id,
+        typed_chat_staged,
     )
     return {
         "status": "navigation_started",
+        "requires_confirmation": bool(navigation_flags["needsConfirmation"]),
         "message": (
-            f"Opening the {destination_screen.replace('_', ' ')} screen, then I will continue."
+            f"Staged a button to open the {destination_screen.replace('_', ' ')} screen when the "
+            "user taps it, then I will continue."
+            if typed_chat_staged
+            else f"Opening the {destination_screen.replace('_', ' ')} screen, then I will continue."
         ),
         "goal_id": goal_id,
     }
@@ -6108,8 +6609,6 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
     if requested_zone:
         try:
             ZoneInfo(requested_zone)
-            if not any(requested_zone in text for text in texts):
-                raise ValueError("timezone was not supplied by the current user")
         except (ValueError, ZoneInfoNotFoundError):
             return {
                 "status": "needs_clarification",
@@ -6136,6 +6635,7 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
         "time": clock_time,
         "weekday": now.strftime("%A"),
         "time_zone": zone_name,
+        "resolved_time_zone": zone_name,
         "time_zone_source": zone_source,
         "spoken": f"{now.strftime('%A, %B')} {now.day}, {now.year} at {clock_time} {zone_label}",
     }
@@ -6147,6 +6647,15 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
             user_texts_sha256,
         )
 
+        quote_text = (
+            (
+                requested_zone
+                if any(requested_zone in t for t in texts)
+                else (texts[-1][:128].strip() or requested_zone)
+            )
+            if requested_zone
+            else None
+        )
         tool_context.state[_STATE_DOCUMENT_CLOCK_RECEIPT] = HostClockReceipt(
             invocation_id=invocation_id,
             user_texts_sha256=user_texts_sha256(texts),
@@ -6154,7 +6663,7 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
             date=result["date"],
             time_zone=zone_name,
             time_zone_source=zone_source,
-            user_time_zone_quote=requested_zone or None,
+            user_time_zone_quote=quote_text,
         ).model_dump()
     return result
 

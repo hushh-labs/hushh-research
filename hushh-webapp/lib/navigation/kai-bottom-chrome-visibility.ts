@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 const MIN_SCROLL_Y_FOR_SHOW = 10;
-const JITTER_DELTA_PX = 1.5;
+const JITTER_DELTA_PX = 0.2;
 // Cumulative displacement (px) the gesture must travel in a single direction
 // before the bottom chrome starts hiding/revealing. Per-frame deltas above the
 // jitter floor but below this threshold (slow "micro-scroll" gestures on iOS)
@@ -9,7 +9,7 @@ const JITTER_DELTA_PX = 1.5;
 // prematurely while barely scrolling. We accumulate directional distance and only
 // begin moving once it clears this commit threshold; direction reversals reset it.
 const MIN_SCROLL_THRESHOLD_PX = 15;
-const PROGRESS_EPSILON = 0.001;
+const PROGRESS_EPSILON = 0.0005;
 const SCROLL_TRAVEL_PX = 84;
 
 const APP_SCROLL_ROOT_SELECTOR = '[data-app-scroll-root="true"]';
@@ -45,6 +45,44 @@ const USER_SCROLL_INPUT_WINDOW_MS = 2500;
 const USER_SCROLL_INPUT_EVENTS = ["touchmove", "wheel", "keydown", "pointermove"] as const;
 let lastUserScrollInputAt = Number.NEGATIVE_INFINITY;
 let userInputListenersAttached = false;
+let pointerPressLocked = false;
+let activeTouchCount = 0;
+const touchEndListeners = new Set<() => void>();
+
+export function setKaiBottomChromePointerLock(locked: boolean): void {
+  pointerPressLocked = locked;
+}
+
+/** True while one or more fingers are actively touching the glass (prevents mid-drag snap jitter on iOS). */
+export function isBottomChromeTouchActive(): boolean {
+  return activeTouchCount > 0;
+}
+
+export function getKaiBottomChromeProgress(): number {
+  return state.progress;
+}
+
+export function subscribeBottomChromeTouchEnd(listener: () => void): () => void {
+  touchEndListeners.add(listener);
+  return () => {
+    touchEndListeners.delete(listener);
+  };
+}
+
+const handleGlobalTouchStart = (event: Event) => {
+  const touchEvent = event as TouchEvent;
+  activeTouchCount = Math.max(1, touchEvent.touches?.length ?? activeTouchCount + 1);
+};
+
+const handleGlobalTouchEnd = (event: Event) => {
+  const touchEvent = event as TouchEvent;
+  const remaining = touchEvent.touches?.length ?? 0;
+  activeTouchCount = Math.max(0, remaining);
+  if (activeTouchCount === 0) {
+    touchEndListeners.forEach((listener) => listener());
+  }
+};
+
 const markUserScrollInput = (event: Event) => {
   // A pointer counts only while dragging (a desktop scrollbar, a trackpad).
   if (event.type === "pointermove" && (event as PointerEvent).buttons === 0) return;
@@ -55,26 +93,34 @@ const markUserScrollInput = (event: Event) => {
  * The scroll entry point for every consumer, the app scroll root's listener
  * and any surface with its own scroller (Chat's transcript). The chrome moves
  * only for a person's scroll; the app's own scrolling follows along silently.
+ * Passing `maxScrollY` clamps iOS WKWebView elastic bottom rubber-band bounce.
  */
-export function onContentScroll(y: number): void {
+export function onContentScroll(y: number, maxScrollY?: number): void {
+  const clampedY = clampScrollToBounds(y, maxScrollY);
   const fromPerson =
     performance.now() - lastUserScrollInputAt <= USER_SCROLL_INPUT_WINDOW_MS;
   // Reaching the top always brings the chrome back, whoever scrolled.
-  if (!fromPerson && y > MIN_SCROLL_Y_FOR_SHOW) {
+  if (!fromPerson && clampedY > MIN_SCROLL_Y_FOR_SHOW) {
     // Follow the position so the next real gesture measures from here.
-    if (state.initialized) state.lastY = Math.max(0, y);
+    if (state.initialized) state.lastY = clampedY;
     return;
   }
-  onScroll(y);
+  onScroll(clampedY, maxScrollY);
 }
 
-const handleScroll = () => onContentScroll(readActiveScrollY());
+const handleScroll = () => {
+  const metrics = readActiveScrollMetrics();
+  onContentScroll(metrics.y, metrics.maxScrollY);
+};
 
 function attachUserInputListeners() {
   if (userInputListenersAttached || typeof window === "undefined") return;
   for (const type of USER_SCROLL_INPUT_EVENTS) {
     window.addEventListener(type, markUserScrollInput, { capture: true, passive: true });
   }
+  window.addEventListener("touchstart", handleGlobalTouchStart, { capture: true, passive: true });
+  window.addEventListener("touchend", handleGlobalTouchEnd, { capture: true, passive: true });
+  window.addEventListener("touchcancel", handleGlobalTouchEnd, { capture: true, passive: true });
   userInputListenersAttached = true;
 }
 
@@ -83,6 +129,10 @@ function detachUserInputListeners() {
   for (const type of USER_SCROLL_INPUT_EVENTS) {
     window.removeEventListener(type, markUserScrollInput, { capture: true });
   }
+  window.removeEventListener("touchstart", handleGlobalTouchStart, { capture: true });
+  window.removeEventListener("touchend", handleGlobalTouchEnd, { capture: true });
+  window.removeEventListener("touchcancel", handleGlobalTouchEnd, { capture: true });
+  activeTouchCount = 0;
   userInputListenersAttached = false;
 }
 
@@ -129,13 +179,45 @@ function setTargetProgress(nextTarget: number) {
   emit();
 }
 
-function readWindowY(): number {
-  if (typeof window === "undefined") return 0;
-  return Math.max(0, window.scrollY || window.pageYOffset || 0);
+const MIN_SCROLLABLE_RANGE_PX = 48;
+
+function clampScrollToBounds(y: number, maxScrollY?: number): number {
+  const nonNegative = Math.max(0, Number.isFinite(y) ? y : 0);
+  if (typeof maxScrollY === "number" && Number.isFinite(maxScrollY) && maxScrollY >= 0) {
+    return Math.min(nonNegative, maxScrollY);
+  }
+  return nonNegative;
 }
 
-function readElementY(target: HTMLElement): number {
-  return Math.max(0, target.scrollTop || 0);
+function readWindowMetrics(): { y: number; maxScrollY?: number } {
+  if (typeof window === "undefined") return { y: 0 };
+  const docEl = document.documentElement;
+  const hasBounds = docEl && docEl.scrollHeight > 0 && window.innerHeight > 0;
+  const maxScrollY = hasBounds ? Math.max(0, docEl.scrollHeight - window.innerHeight) : undefined;
+  return {
+    y: clampScrollToBounds(window.scrollY || window.pageYOffset || 0, maxScrollY),
+    maxScrollY,
+  };
+}
+
+function readElementMetrics(target: HTMLElement): { y: number; maxScrollY?: number } {
+  const hasBounds = target.scrollHeight > 0 && target.clientHeight > 0;
+  const maxScrollY = hasBounds ? Math.max(0, target.scrollHeight - target.clientHeight) : undefined;
+  return {
+    y: clampScrollToBounds(target.scrollTop || 0, maxScrollY),
+    maxScrollY,
+  };
+}
+
+function readActiveScrollMetrics(): { y: number; maxScrollY?: number } {
+  if (!activeScrollTarget || isWindowTarget(activeScrollTarget)) {
+    return readWindowMetrics();
+  }
+  return readElementMetrics(activeScrollTarget);
+}
+
+function readActiveScrollY(): number {
+  return readActiveScrollMetrics().y;
 }
 
 function isWindowTarget(target: Window | HTMLElement | null): target is Window {
@@ -160,15 +242,23 @@ function resolveScrollTarget(): Window | HTMLElement | null {
   return window;
 }
 
-function readActiveScrollY(): number {
-  if (!activeScrollTarget || isWindowTarget(activeScrollTarget)) {
-    return readWindowY();
+export function onScroll(y: number, maxScrollY?: number): void {
+  // Short non-scrollable views bounce elastically on iOS WKWebView; keep chrome pinned.
+  if (
+    typeof maxScrollY === "number" &&
+    Number.isFinite(maxScrollY) &&
+    maxScrollY >= 0 &&
+    maxScrollY < MIN_SCROLLABLE_RANGE_PX
+  ) {
+    state.initialized = true;
+    state.lastY = 0;
+    state.direction = 0;
+    state.directionalDistance = 0;
+    setTargetProgress(0);
+    return;
   }
-  return readElementY(activeScrollTarget);
-}
 
-export function onScroll(y: number): void {
-  const nextY = Math.max(0, Number.isFinite(y) ? y : 0);
+  const nextY = clampScrollToBounds(y, maxScrollY);
 
   if (!state.initialized) {
     state.initialized = true;
@@ -178,12 +268,19 @@ export function onScroll(y: number): void {
     return;
   }
 
-  const delta = nextY - state.lastY;
-  state.lastY = nextY;
+  if (pointerPressLocked) {
+    state.lastY = nextY;
+    state.directionalDistance = 0;
+    return;
+  }
 
+  const delta = nextY - state.lastY;
+
+  // Preserve sub-pixel 120Hz deltas instead of discarding them by advancing lastY early.
   if (Math.abs(delta) < JITTER_DELTA_PX) {
     return;
   }
+  state.lastY = nextY;
 
   if (nextY <= MIN_SCROLL_Y_FOR_SHOW) {
     state.direction = -1;
@@ -309,6 +406,7 @@ function detachScrollListener() {
 
 export function resetKaiBottomChromeVisibility(): void {
   cancelAnimation();
+  pointerPressLocked = false;
   state.progress = 0;
   state.targetProgress = 0;
   state.initialized = false;
@@ -321,15 +419,7 @@ export function resetKaiBottomChromeVisibility(): void {
   emit();
 }
 
-/**
- * Snap the bottom chrome fully visible with NO animation. Called on
- * pointerdown inside the bottom nav: when a tap lands while the hide/reveal
- * animation is mid-flight, the buttons translate away between pointerdown and
- * pointerup and the browser registers no click, which surfaced on iOS as
- * "sometimes I have to tap the bottom bar twice". Freezing the chrome at its
- * mean position for the press guarantees the target is stationary at
- * pointerup.
- */
+/** Reveal the shell after a control activates or a voice action requires it. */
 export function snapKaiBottomChromeVisible(): void {
   cancelAnimation();
   state.progress = 0;
@@ -464,11 +554,19 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
     // most every COMPOSER_LOOKUP_MS on a write; a hit recollects the set.
     const COMPOSER_SELECTOR = '[data-agent-chat-composer-form="root"]';
     const COMPOSER_LOOKUP_MS = 250;
+    // Wait until fingers leave the glass and momentum pauses before snapping so
+    // slow iOS touch scrolling never fights a mid-drag CSS settle transition.
+    const SETTLE_IDLE_MS = 220;
+    const SETTLE_TRANSITION_MS = 220;
     let consumers: HTMLElement[] = [];
     let composer: HTMLElement | null = null;
     let composerLookedUpAt = Number.NEGATIVE_INFINITY;
     let rootWriteTimer = 0;
+    let settleTimer = 0;
+    let settleClearTimer = 0;
+    let pendingWriteRaf = 0;
     let lastWritten = "";
+    let lastHiddenAttr: boolean | null = null;
     const collectConsumers = () => {
       consumers = Array.from(
         document.querySelectorAll<HTMLElement>(
@@ -484,44 +582,134 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
       composerLookedUpAt = now;
       return document.querySelector(COMPOSER_SELECTOR) !== null;
     };
-    const writeVar = () => {
-      const next = String(getSnapshot());
-      if (next === lastWritten) return;
-      lastWritten = next;
-      if (
+    const setSettlingAttr = (settling: boolean) => {
+      for (const element of consumers) {
+        if (!element.isConnected) continue;
+        if (settling) {
+          if (element.getAttribute("data-bottom-chrome-settling") !== "true") {
+            element.setAttribute("data-bottom-chrome-settling", "true");
+          }
+        } else if (element.hasAttribute("data-bottom-chrome-settling")) {
+          element.removeAttribute("data-bottom-chrome-settling");
+        }
+      }
+    };
+    const flushVar = (settling = false) => {
+      pendingWriteRaf = 0;
+      const raw = getSnapshot();
+      const next = raw <= 0.0005 ? "0" : raw >= 0.9995 ? "1" : raw.toFixed(4);
+      const isHidden = raw >= 0.98;
+      const consumersStale =
         consumers.length === 0 ||
         consumers.some((element) => !element.isConnected) ||
-        composerJoined()
-      ) {
+        composerJoined();
+      if (next === lastWritten && isHidden === lastHiddenAttr && !consumersStale && !settling) return;
+      lastWritten = next;
+      lastHiddenAttr = isHidden;
+      if (consumersStale) {
         collectConsumers();
       }
+      setSettlingAttr(settling);
       for (const element of consumers) {
         element.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, next);
+        if (isHidden) {
+          if (element.getAttribute("data-bottom-chrome-hidden") !== "true") {
+            element.setAttribute("data-bottom-chrome-hidden", "true");
+          }
+        } else if (element.hasAttribute("data-bottom-chrome-hidden")) {
+          element.removeAttribute("data-bottom-chrome-hidden");
+        }
+      }
+      window.clearTimeout(settleClearTimer);
+      if (settling) {
+        settleClearTimer = window.setTimeout(() => {
+          settleClearTimer = 0;
+          setSettlingAttr(false);
+        }, SETTLE_TRANSITION_MS);
+      }
+      window.clearTimeout(settleTimer);
+      if (!settling && !pointerPressLocked && activeTouchCount === 0 && raw > 0.02 && raw < 0.98) {
+        settleTimer = window.setTimeout(() => {
+          settleTimer = 0;
+          if (pointerPressLocked || activeTouchCount > 0) return;
+          const current = getSnapshot();
+          if (current <= 0.02 || current >= 0.98) return;
+          const snapTo = state.direction > 0 ? (current >= 0.25 ? 1 : 0) : (current <= 0.75 ? 0 : 1);
+          state.targetProgress = snapTo;
+          state.progress = snapTo;
+          flushVar(true);
+        }, SETTLE_IDLE_MS);
       }
       window.clearTimeout(rootWriteTimer);
-      rootWriteTimer = window.setTimeout(() => {
-        rootWriteTimer = 0;
-        root.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, lastWritten);
-      }, ROOT_SETTLE_MS);
+      if (!consumers.some((element) => element.isConnected)) {
+        rootWriteTimer = window.setTimeout(() => {
+          rootWriteTimer = 0;
+          if (!consumers.some((element) => element.isConnected)) {
+            root.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, lastWritten);
+          }
+        }, ROOT_SETTLE_MS);
+      }
+    };
+    let dirtyDuringFrame = false;
+    const writeVar = () => {
+      if (pendingWriteRaf !== 0) {
+        dirtyDuringFrame = true;
+        return;
+      }
+      flushVar(false);
+      dirtyDuringFrame = false;
+      pendingWriteRaf = window.requestAnimationFrame(() => {
+        pendingWriteRaf = 0;
+        if (dirtyDuringFrame) {
+          dirtyDuringFrame = false;
+          flushVar(false);
+        }
+      });
     };
 
     listenerRefCount += 1;
     attachScrollListener();
     observeScrollRoot();
     syncKaiBottomChromeVisibilityToScroll();
-    writeVar();
+    flushVar(false);
     const unsubscribe = subscribe(writeVar);
+    const unsubscribeTouchEnd = subscribeBottomChromeTouchEnd(() => {
+      const current = getSnapshot();
+      if (pointerPressLocked || current <= 0.02 || current >= 0.98) return;
+      window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = 0;
+        if (pointerPressLocked || activeTouchCount > 0) return;
+        const latest = getSnapshot();
+        if (latest <= 0.02 || latest >= 0.98) return;
+        const snapTo = state.direction > 0 ? (latest >= 0.25 ? 1 : 0) : (latest <= 0.75 ? 0 : 1);
+        state.targetProgress = snapTo;
+        state.progress = snapTo;
+        flushVar(true);
+      }, SETTLE_IDLE_MS);
+    });
 
     return () => {
       unsubscribe();
+      unsubscribeTouchEnd();
+      if (pendingWriteRaf !== 0) {
+        window.cancelAnimationFrame(pendingWriteRaf);
+        pendingWriteRaf = 0;
+      }
       window.clearTimeout(rootWriteTimer);
+      window.clearTimeout(settleTimer);
+      window.clearTimeout(settleClearTimer);
       listenerRefCount = Math.max(0, listenerRefCount - 1);
       if (listenerRefCount === 0) {
         resetKaiBottomChromeVisibility();
         detachScrollListener();
       }
       for (const element of consumers) {
-        if (element.isConnected) element.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, "0");
+        if (element.isConnected) {
+          element.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, "0");
+          element.removeAttribute("data-bottom-chrome-hidden");
+          element.removeAttribute("data-bottom-chrome-settling");
+        }
       }
       root.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, "0");
     };

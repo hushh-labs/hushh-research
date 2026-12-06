@@ -93,7 +93,6 @@ def test_model_quotes_get_exact_host_locations_without_changing_date_meaning():
 @pytest.mark.parametrize(
     "texts,reference",
     [
-        (("2026 2026",), {"message_index": 0, "quote": "2026"}),
         (("2026", "2025"), {"message_index": 1, "quote": "2026"}),
         (("2026",), {"message_index": 0, "quote": "2025"}),
         (("2026",), {"source": "pending", "message_index": 0, "quote": "2026"}),
@@ -101,11 +100,19 @@ def test_model_quotes_get_exact_host_locations_without_changing_date_meaning():
         (("2026",), {"message_index": 0, "quote": "2026", "start": 0, "end": 4}),
     ],
 )
-def test_quote_location_rejects_ambiguous_wrong_source_or_model_offsets(texts, reference):
+def test_quote_location_rejects_wrong_source_or_model_offsets(texts, reference):
     value = model_assessment()
     value["source_refs"] = [reference]
     with pytest.raises(ValueError):
         periods.locate_period_assessment(value, current_user_texts=texts)
+
+
+def test_quote_location_allows_repeated_substrings_in_same_sentence():
+    text = "Send my 2025 W-2 and 2025 tax summary"
+    value = model_assessment(period_start="2025-01-01", period_end="2025-12-31")
+    value["source_refs"] = [{"message_index": 0, "quote": "2025"}]
+    located = periods.locate_period_assessment(value, current_user_texts=(text,))
+    assert located.source_spans[0].quote == "2025"
 
 
 def test_quote_based_continuation_retains_pending_and_current_evidence():
@@ -249,10 +256,16 @@ def test_requested_timezone_receipt_requires_exact_current_user_quote():
         validate(assessment(basis="relative"), clock_receipt=unsupported)
 
 
-@pytest.mark.parametrize("quote", [None, "America/Los_Angeles"])
-def test_request_clock_cannot_claim_a_different_or_absent_zone_quote(quote):
-    with pytest.raises(ValueError, match="exact timezone evidence"):
-        clock(time_zone_source="request", user_time_zone_quote=quote)
+def test_request_clock_rejects_absent_zone_quote_and_accepts_natural_location_quote():
+    with pytest.raises(ValueError, match="timezone evidence"):
+        clock(time_zone_source="request", user_time_zone_quote=None)
+    receipt = clock(
+        time_zone="Asia/Tokyo",
+        time_zone_source="request",
+        user_time_zone_quote="What time is it in Tokyo?",
+        user_texts_sha256=periods.user_texts_sha256(("What time is it in Tokyo?",)),
+    )
+    assert receipt.time_zone == "Asia/Tokyo"
 
 
 def test_owner_receipt_cannot_smuggle_request_zone_evidence():
@@ -558,3 +571,54 @@ async def test_pending_input_is_separately_labeled_and_clock_stays_current_bound
         ],
     }
     assert payload["current_user_messages"][0]["text"] == TEXT
+
+
+def test_unbounded_period_supports_undated_requests_and_any_replies():
+    undated = "Request Kushal's latest brokerage PDF"
+    located = periods.locate_period_assessment(
+        {
+            "decision": "supported",
+            "basis": "unbounded",
+            "period_start": None,
+            "period_end": None,
+            "missing_dimension": None,
+            "source_refs": [{"source": "current", "message_index": 0, "quote": undated}],
+        },
+        current_user_texts=(undated,),
+    )
+    validated = periods.validate_period_assessment(
+        located, current_user_texts=(undated,), invocation_id="turn-undated"
+    )
+    assert validated.basis == "unbounded"
+    assert validated.period_start is None and validated.period_end is None
+
+    pending = periods.PendingPeriodContext(
+        original_user_texts=[undated], asked_missing_dimension="requested_period"
+    )
+    any_reply = "any"
+    any_located = periods.locate_period_assessment(
+        {
+            "decision": "supported",
+            "basis": "unbounded",
+            "period_start": None,
+            "period_end": None,
+            "missing_dimension": None,
+            "source_refs": [
+                {"source": "pending", "message_index": 0, "quote": undated},
+                {"source": "current", "message_index": 0, "quote": any_reply},
+            ],
+        },
+        current_user_texts=(any_reply,),
+        pending_context=pending,
+    )
+    any_validated = periods.validate_period_assessment(
+        any_located,
+        current_user_texts=(any_reply,),
+        invocation_id="turn-any",
+        pending_context=pending,
+    )
+    assert any_validated.basis == "unbounded"
+    assert any_validated.period_start is None and any_validated.period_end is None
+
+    with pytest.raises(ValueError, match="unbounded period cannot assert period bounds"):
+        validate(assessment(basis="unbounded", period_start="2026-01-01", period_end=None))

@@ -20,6 +20,10 @@ from datetime import UTC, datetime
 from typing import Any, Literal, Optional
 
 from hushh_mcp.services import pod_connector_credentials as credentials
+from hushh_mcp.services.google_calendar_account_status import (
+    CALENDAR_ACCOUNT_LIMIT,
+    calendar_account_capacity,
+)
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     _SERVICE_SCOPES,
@@ -98,7 +102,7 @@ class PodGoogleConnections:
     ) -> dict[str, Any]:
         del include_pictures
         if not user_id or user_id != (self._owner or _pod_owner()):
-            return {"accounts": [], "account_limit": 5}
+            return {"accounts": [], "account_limit": CALENDAR_ACCOUNT_LIMIT}
         if not self._hosted_ace_brokered():
             st = await self.status(user_id=user_id, service="calendar")
             accounts = (
@@ -139,7 +143,7 @@ class PodGoogleConnections:
             "status": str((default_acc or {}).get("status") or "disconnected"),
             "google_email": (default_acc or {}).get("google_email"),
             "accounts": accounts,
-            "account_limit": int(body.get("accountLimit") or 5),
+            "account_limit": calendar_account_capacity({"account_limit": body.get("accountLimit")}),
         }
 
     def _brokered_additional_grant(self, service: str) -> credentials.ConnectorCredential | None:
@@ -256,6 +260,23 @@ class PodGoogleConnections:
             *sorted(held.granted_scopes),
         )
 
+    async def read_calendar_grant_identity(
+        self, *, user_id: str, account_id: str = "default"
+    ) -> Any:
+        """The agent's own Calendar login as the one grant a meeting read is checked against."""
+        from hushh_mcp.services.google_calendar_meeting_grant import (  # noqa: PLC0415
+            CalendarGrantIdentity,
+        )
+
+        if account_id != self._account_id:
+            return None
+        binding = await self.read_grant_binding(user_id=user_id, service="calendar")
+        held = self._owner_credential(user_id, "calendar")
+        subject = held.account_subject if held else None
+        if not binding or not subject:
+            return None
+        return CalendarGrantIdentity(user_id, account_id, str(subject), binding)
+
     async def has_service_scope(self, *, user_id: str, service: str, scope: str) -> bool:
         held = self._owner_credential(user_id, service)
         return bool(
@@ -267,7 +288,15 @@ class PodGoogleConnections:
     async def status(self, *, user_id: str, service: str) -> dict[str, Any]:
         held = self._owner_credential(user_id, service)
         connected = bool(held and held.status == credentials.STATUS_CONNECTED)
-        return {"connected": connected, "status": held.status if held else "disconnected"}
+        # The hub's service names the connected account in this answer, and Invitations and RSVPs
+        # refuse to read or answer for an account they cannot name. The login already records it
+        # (it is what the owner sees on the Calendar account chip); a login with none stays unnamed.
+        email = held.account_email if connected and held and held.account_email else None
+        return {
+            "connected": connected,
+            "status": held.status if held else "disconnected",
+            **({"google_email": email} if email else {}),
+        }
 
     async def access_token(
         self,

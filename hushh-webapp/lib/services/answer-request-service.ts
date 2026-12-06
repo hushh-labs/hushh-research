@@ -52,14 +52,99 @@ function processingRuntime(value: unknown): AnswerProcessingRuntime {
 }
 
 export type AnswerRequestStatus =
+  | "awaiting_owner_engagement"
   | "pending_resolution"
   | "awaiting_owner"
   | "approved"
   | "declined"
   | "answering"
   | "answered"
+  | "not_found"
+  | "revoked"
   | "expired"
   | "cancelled";
+
+export type AnswerNegotiationState =
+  | "none"
+  | "proposed"
+  | "countered_by_owner"
+  | "countered_by_requester"
+  | "accepted"
+  | "declined";
+
+export interface AnswerNegotiationTurn {
+  round: number;
+  actor: "owner" | "requester";
+  action?: "accepted";
+  amountCents: number;
+  note?: string | null;
+  at: string;
+}
+
+export interface AnswerEscrowQuote {
+  requestId: string;
+  requestStatus: AnswerRequestStatus;
+  currencyLabel: string;
+  amountCoins: number;
+  amountUsd: string;
+  availableWalletCoins: number;
+  walletFundedCoins: number;
+  stripeShortfallCents: number;
+  stripeShortfallUsd: string;
+  fullyCoveredByWallet: boolean;
+  requiresStripeCheckout: boolean;
+  stripeMode?: "test" | "live";
+}
+
+export interface AnswerEscrowPayResult {
+  requestId: string;
+  status: AnswerRequestStatus;
+  paid: boolean;
+  currencyLabel: string;
+  amountCoins: number;
+  escrowId: string;
+  escrowStatus: string;
+}
+
+export const HUSSH_COIN_LABEL = "hussh Coin";
+export const HUSSH_COIN_PLURAL_LABEL = "hussh Coins";
+
+export function formatHusshCoinAmount(coins: number): string {
+  const safe = Math.max(0, Math.round(Number(coins || 0)));
+  const unit = safe === 1 ? HUSSH_COIN_LABEL : HUSSH_COIN_PLURAL_LABEL;
+  return `${safe.toLocaleString()} ${unit} ($${(safe / 100).toFixed(2)})`;
+}
+
+export type AnswerEngagementMode = "immediate" | "owner_deferred";
+export type AnswerFormatPreference = "pdf" | "structured" | "either";
+export type AnswerDeliverySourceKind = "pkm_answer" | "vault_blob" | "unified_reply";
+
+export interface OpenEndedVaultBlobRef {
+  fileId: string;
+  fileName: string;
+  sha256: string;
+  bytes: number;
+  institution?: string | null;
+  scopeLabel?: string;
+}
+
+export interface RecipientPublicKeyInfo {
+  keyId: string;
+  publicKeyJwk: JsonWebKey;
+  algorithm?: string | null;
+}
+
+export interface DeliveredAnswerEnvelope {
+  recipientKeyId: string;
+  ciphertext: string;
+  iv: string;
+  senderEphemeralPublicKeyJwk: JsonWebKey;
+  algorithm: string;
+  sourceRevisions?: Record<string, unknown>;
+  hasContent?: boolean;
+  sourceKind?: AnswerDeliverySourceKind;
+  vaultBlobRef?: OpenEndedVaultBlobRef | null;
+}
 
 export type AnswerOrderStatus =
   "awaiting_payment" | "checkout_open" | "paid" | "refunded" | "expired";
@@ -69,6 +154,11 @@ export interface AnswerRequestTerms {
   /** Optional ISO dates; a supplied range must be complete. */
   periodStart?: string | null;
   periodEnd?: string | null;
+  /** owner_deferred holds arrival at 0 LLM tokens until the owner taps Check with One. */
+  engagementMode?: AnswerEngagementMode;
+  formatPreference?: AnswerFormatPreference;
+  offeredAmountCents?: number;
+  remindMonthly?: boolean;
 }
 
 /**
@@ -112,10 +202,32 @@ export interface AnswerRequestState {
   question: string;
   /** Present only after the owner fixes the priced scope set. No values or absence claim. */
   coverage?: AnswerRequestCoverage;
+  answerSourceKind?: AnswerDeliverySourceKind;
+  engagementMode?: AnswerEngagementMode;
+  formatPreference?: AnswerFormatPreference;
+  remindMonthly?: boolean;
+  amountCents?: number | null;
+  offeredAmountCents?: number | null;
+  agreedAmountCents?: number | null;
+  negotiationState?: AnswerNegotiationState;
+  negotiationRound?: number;
+  negotiationHistory?: AnswerNegotiationTurn[];
+  escrowId?: string | null;
+  steeringPrompt?: string | null;
+  linkedBrowserTaskId?: string | null;
+  notFoundReason?: string | null;
+  revokedAt?: string | null;
+  disposedAt?: string | null;
+  disposed?: boolean;
+  revocationReason?: string | null;
+  createdAt?: string | null;
+  answeredAt?: string | null;
+  currencyLabel?: string;
   /** Participant-scoped receiving readiness; never contains a key or PKM value. */
   requesterKeyReady?: boolean;
   deliveryRecipientKeyId?: string | null;
   deliveryRecipientKeyActive?: boolean;
+  fileGrant?: FileGrantSummary | null;
 }
 
 const CHECKOUT_HOSTS = new Set(["checkout.stripe.com", "checkout.stripe.dev"]);
@@ -173,13 +285,109 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 export interface PendingAnswerRequest {
   requestId: string;
   requesterUserId: string;
+  requesterDisplayName?: string;
   question: string;
+  status?: AnswerRequestStatus;
+  engagementMode?: AnswerEngagementMode;
+  formatPreference?: AnswerFormatPreference;
+  offeredAmountCents?: number | null;
+  agreedAmountCents?: number | null;
+  negotiationState?: AnswerNegotiationState;
+  negotiationRound?: number;
+  negotiationHistory?: AnswerNegotiationTurn[];
+  escrowId?: string | null;
+  steeringPrompt?: string | null;
+  linkedBrowserTaskId?: string | null;
+  notFoundReason?: string | null;
+  revokedAt?: string | null;
+  disposedAt?: string | null;
+  disposed?: boolean;
+  revocationReason?: string | null;
+  createdAt?: string | null;
+  answeredAt?: string | null;
+  currencyLabel?: string;
+  remindMonthly?: boolean;
+  vaultBlobRef?: OpenEndedVaultBlobRef | null;
+  fileGrant?: FileGrantSummary | null;
+  institutionName?: string;
+  recipientKey?: RecipientPublicKeyInfo | null;
+  arrivalSurface?: unknown;
   periodStart: string | null;
   periodEnd: string | null;
   /** 'skipped' means the semantic resolver did not run; the owner picks by hand. */
   resolutionMode: "agent" | "skipped" | null;
   resolutionSkippedReason: string | null;
   proposedScopes: { scope: string; label: string | null }[];
+}
+
+export interface EngageAnswerRequestResult {
+  accepted: boolean;
+  requestId: string;
+  status: AnswerRequestStatus;
+  institutionName?: string;
+  recipientKey?: RecipientPublicKeyInfo | null;
+  fulfillmentSurface?: unknown;
+}
+
+export type FileGrantMode = "snapshot" | "live";
+
+export interface FileGrantSummary {
+  grantId: string;
+  requestId: string;
+  ownerUserId: string;
+  recipientUserId: string;
+  sourceFileId?: string | null;
+  mode: FileGrantMode;
+  currentRevision: number;
+  currentObjectId?: string | null;
+  currentSha256?: string | null;
+  currentFileName?: string | null;
+  currentBytes?: number | null;
+  dekEpoch: number;
+  needsDekRotation: boolean;
+  status: "active" | "revoked" | "expired";
+  expiresAt?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  revokedAt?: string | null;
+}
+
+export interface OwnerLiveFileGrant extends FileGrantSummary {
+  recipientKey?: RecipientPublicKeyInfo | null;
+}
+
+export interface SharedCipherCapabilities {
+  sharedCipherEnabled: boolean;
+  liveFileGrantsEnabled: boolean;
+  maxFileBytes: number;
+  ownerQuotaBytes: number;
+  maxRecipientsPerObject: number;
+}
+
+export interface UploadedSharedCipherObject {
+  objectId: string;
+  sha256: string;
+  plaintextBytes: number;
+  ciphertextBytes: number;
+  mimeType: string;
+  state: string;
+  stagingExpiresAt: string;
+  expiresAt: string;
+  quotaUsedBytes: number;
+  quotaLimitBytes: number;
+}
+
+export interface VaultBlobReleaseResult {
+  requestId: string;
+  status: AnswerRequestStatus;
+  amountCents: number;
+  termsDigest: string;
+  vaultBlobRef: OpenEndedVaultBlobRef;
+  sharedObjectId?: string | null;
+  sharedObjectRefCount?: number | null;
+  fileGrant?: FileGrantSummary | null;
+  remindMonthly: boolean;
+  monthlyReminderPrompt: string | null;
 }
 
 /** One approved preparation or historical paid recovery for the owner's device. */
@@ -250,11 +458,22 @@ export class AnswerRequestService {
   static payoutLink = AnswerPayoutService.link;
   static payoutOnboarding = AnswerPayoutService.onboarding;
 
-  /** Questions this owner has been asked and has not yet answered or refused. */
-  static async inbox(firebaseIdToken: string): Promise<PendingAnswerRequest[]> {
+  /** Questions awaiting owner review (plus recent settled owner-deferred items when `includeSettled` is true). */
+  static async inbox(
+    firebaseIdToken: string,
+    options?: { includeSettled?: boolean; settledLimit?: number },
+  ): Promise<PendingAnswerRequest[]> {
     if (!firebaseIdToken) return [];
+    const params = new URLSearchParams();
+    if (options?.includeSettled) {
+      params.set("include_settled", "true");
+      if (typeof options.settledLimit === "number" && options.settledLimit > 0) {
+        params.set("settled_limit", String(Math.min(50, Math.round(options.settledLimit))));
+      }
+    }
+    const qs = params.toString();
     const response = await ApiService.apiFetch(
-      "/api/one/answer-requests/inbox",
+      qs ? `/api/one/answer-requests/inbox?${qs}` : "/api/one/answer-requests/inbox",
       {
         method: "GET",
         cache: "no-store",
@@ -534,6 +753,14 @@ export class AnswerRequestService {
         question: terms.question.trim(),
         periodStart: terms.periodStart,
         periodEnd: terms.periodEnd,
+        ...(terms.engagementMode ? { engagementMode: terms.engagementMode } : {}),
+        ...(terms.formatPreference ? { formatPreference: terms.formatPreference } : {}),
+        ...(typeof terms.offeredAmountCents === "number"
+          ? { offeredAmountCents: Math.max(0, Math.round(terms.offeredAmountCents)) }
+          : {}),
+        ...(typeof terms.remindMonthly === "boolean"
+          ? { remindMonthly: terms.remindMonthly }
+          : {}),
       }),
     });
     if (!response.ok) {
@@ -548,6 +775,518 @@ export class AnswerRequestService {
     if (!REQUEST_UUID.test(requestId)) throw new Error("Invalid response");
     dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
     return { requestId };
+  }
+
+  /** Owner explicitly taps Check with One to unlock intelligence on a 0-token arrival. */
+  static async engage(
+    firebaseIdToken: string,
+    requestId: string,
+    options?: {
+      requesterName?: string;
+      institutionName?: string;
+      steeringPrompt?: string;
+    },
+  ): Promise<EngageAnswerRequestResult> {
+    if (!firebaseIdToken) throw new Error("Sign in to review this request");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/engage`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        ...(options?.requesterName ? { requesterName: options.requesterName } : {}),
+        ...(options?.institutionName ? { institutionName: options.institutionName } : {}),
+        ...(options?.steeringPrompt?.trim()
+          ? { steeringPrompt: options.steeringPrompt.trim().slice(0, 1000) }
+          : {}),
+      }),
+    });
+    if (!response.ok) {
+      throw new Error("Could not start fulfillment review. Please retry.");
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return {
+      accepted: value.accepted === true,
+      requestId: String(value.requestId || requestId),
+      status: String(value.status || "pending_resolution") as AnswerRequestStatus,
+      institutionName:
+        typeof value.institutionName === "string" ? value.institutionName : undefined,
+      recipientKey:
+        value.recipientKey && typeof value.recipientKey === "object"
+          ? (value.recipientKey as RecipientPublicKeyInfo)
+          : null,
+      fulfillmentSurface: value.fulfillmentSurface,
+    };
+  }
+
+  /** Read unified Shared Ciphertext Object Store availability & size limits (fails closed). */
+  static async sharedCipherCapabilities(
+    firebaseIdToken: string,
+  ): Promise<SharedCipherCapabilities> {
+    const fallback: SharedCipherCapabilities = {
+      sharedCipherEnabled: false,
+      liveFileGrantsEnabled: false,
+      maxFileBytes: 12 * 1024 * 1024,
+      ownerQuotaBytes: 250 * 1024 * 1024,
+      maxRecipientsPerObject: 50,
+    };
+    if (!firebaseIdToken) return fallback;
+    try {
+      const response = await ApiService.apiFetch("/api/one/answer-requests/availability", {
+        method: "GET",
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      });
+      if (!response.ok) return fallback;
+      const value = await readJson(response);
+      const enabled = value.sharedCipherEnabled === true;
+      const liveGrants = value.liveFileGrantsEnabled === true;
+      const maxFileBytes =
+        typeof value.maxFileBytes === "number" && value.maxFileBytes > 0
+          ? value.maxFileBytes
+          : enabled
+            ? 25 * 1024 * 1024
+            : fallback.maxFileBytes;
+      return {
+        sharedCipherEnabled: enabled,
+        liveFileGrantsEnabled: liveGrants,
+        maxFileBytes,
+        ownerQuotaBytes:
+          typeof value.ownerQuotaBytes === "number" && value.ownerQuotaBytes > 0
+            ? value.ownerQuotaBytes
+            : fallback.ownerQuotaBytes,
+        maxRecipientsPerObject:
+          typeof value.maxRecipientsPerObject === "number" && value.maxRecipientsPerObject > 0
+            ? value.maxRecipientsPerObject
+            : fallback.maxRecipientsPerObject,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  /** Upload raw client-encrypted binary ciphertext (`AES-256-GCM`) into the staging object store. */
+  static async uploadSharedCipherObject(
+    firebaseIdToken: string,
+    params: {
+      ciphertext: Uint8Array;
+      sha256: string;
+      plaintextBytes: number;
+      mimeType?: string | null;
+      ttlSeconds?: number;
+    },
+  ): Promise<UploadedSharedCipherObject> {
+    if (!firebaseIdToken) throw new Error("Sign in to upload an encrypted file.");
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${firebaseIdToken}`,
+      "Content-Type": "application/octet-stream",
+      "X-Cipher-Sha256": params.sha256,
+      "X-Cipher-Plaintext-Bytes": String(params.plaintextBytes),
+    };
+    if (params.mimeType) headers["X-Cipher-Mime-Type"] = params.mimeType;
+    if (typeof params.ttlSeconds === "number" && params.ttlSeconds > 0) {
+      headers["X-Cipher-Ttl-Seconds"] = String(Math.round(params.ttlSeconds));
+    }
+    const rawBody = params.ciphertext.buffer.slice(
+      params.ciphertext.byteOffset,
+      params.ciphertext.byteOffset + params.ciphertext.byteLength,
+    ) as ArrayBuffer;
+    const response = await ApiService.apiFetch("/api/one/answer-requests/shared-objects", {
+      method: "POST",
+      cache: "no-store",
+      headers,
+      body: rawBody,
+    });
+    if (!response.ok) {
+      if (response.status === 413) {
+        throw new Error("File exceeds the 25 MB maximum encrypted share size.");
+      }
+      if (response.status === 429) {
+        throw new Error(
+          "Active encrypted share quota reached. Revoke an older share and try again.",
+        );
+      }
+      throw new Error("Could not upload encrypted file. Please try again.");
+    }
+    const value = await readJson(response);
+    return {
+      objectId: String(value.objectId || ""),
+      sha256: String(value.sha256 || params.sha256),
+      plaintextBytes: Number(value.plaintextBytes ?? params.plaintextBytes),
+      ciphertextBytes: Number(value.ciphertextBytes ?? params.ciphertext.byteLength),
+      mimeType: String(value.mimeType || params.mimeType || "application/octet-stream"),
+      state: String(value.state || "staging"),
+      stagingExpiresAt: String(value.stagingExpiresAt || ""),
+      expiresAt: String(value.expiresAt || ""),
+      quotaUsedBytes: Number(value.quotaUsedBytes ?? 0),
+      quotaLimitBytes: Number(value.quotaLimitBytes ?? 250 * 1024 * 1024),
+    };
+  }
+
+  /** Download opaque raw binary ciphertext for an already-delivered shared-object request. */
+  static async downloadSharedCipherObject(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<Uint8Array<ArrayBuffer>> {
+    if (!firebaseIdToken) throw new Error("Sign in to read your shared file.");
+    const response = await ApiService.apiFetch(
+      `${requestPath(requestId)}/shared-object`,
+      {
+        method: "GET",
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      },
+    );
+    if (!response.ok) {
+      if (response.status === 410) {
+        throw new Error("This shared file has expired.");
+      }
+      if (response.status === 404) {
+        throw new Error("This shared file is no longer available or has been revoked.");
+      }
+      throw new Error("Could not download the encrypted file. Please try again.");
+    }
+    const buf = await response.arrayBuffer();
+    const copy = new ArrayBuffer(buf.byteLength);
+    const out = new Uint8Array(copy);
+    out.set(new Uint8Array(buf));
+    return out;
+  }
+
+  /** Stage or release an encrypted artifact or unified reply ($0 free or priced). */
+  static async releaseVaultBlob(
+    firebaseIdToken: string,
+    requestId: string,
+    body: {
+      vaultBlobRef: OpenEndedVaultBlobRef;
+      releasePriceCents: number;
+      remindMonthly?: boolean;
+      sourceKind?: "vault_blob" | "unified_reply";
+      linkedBrowserTaskId?: string | null;
+      sharedObjectId?: string | null;
+      shareMode?: FileGrantMode;
+      sourceFileId?: string | null;
+      envelope?: Record<string, unknown>;
+    },
+  ): Promise<VaultBlobReleaseResult> {
+    if (!firebaseIdToken) throw new Error("Sign in to release this reply");
+    const response = await ApiService.apiFetch(
+      `${requestPath(requestId)}/vault-blob-release`,
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${firebaseIdToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!response.ok) {
+      if (response.status === 413) {
+        throw new Error("File exceeds the maximum encrypted share size.");
+      }
+      if (response.status === 429) {
+        throw new Error("Maximum recipient limit reached for this shared object.");
+      }
+      throw new Error("Could not release this reply. Check the terms and try again.");
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return {
+      requestId: String(value.requestId || requestId),
+      status: String(value.status || "approved") as AnswerRequestStatus,
+      amountCents: Number(value.amountCents ?? body.releasePriceCents),
+      termsDigest: String(value.termsDigest || ""),
+      vaultBlobRef: (value.vaultBlobRef as OpenEndedVaultBlobRef) ?? body.vaultBlobRef,
+      sharedObjectId:
+        typeof value.sharedObjectId === "string" ? value.sharedObjectId : body.sharedObjectId ?? null,
+      sharedObjectRefCount:
+        typeof value.sharedObjectRefCount === "number" ? value.sharedObjectRefCount : null,
+      fileGrant:
+        value.fileGrant && typeof value.fileGrant === "object"
+          ? (value.fileGrant as FileGrantSummary)
+          : null,
+      remindMonthly: Boolean(value.remindMonthly),
+      monthlyReminderPrompt:
+        typeof value.monthlyReminderPrompt === "string" ? value.monthlyReminderPrompt : null,
+    };
+  }
+
+  /** List active `live` file grants owned by this user (optionally for one Private File ID). */
+  static async listLiveFileGrants(
+    firebaseIdToken: string,
+    sourceFileId?: string | null,
+  ): Promise<OwnerLiveFileGrant[]> {
+    if (!firebaseIdToken) return [];
+    const qs = sourceFileId?.trim()
+      ? `?source_file_id=${encodeURIComponent(sourceFileId.trim())}`
+      : "";
+    const response = await ApiService.apiFetch(`/api/one/file-grants${qs}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) return [];
+    const value = await readJson(response);
+    return Array.isArray(value.grants) ? (value.grants as OwnerLiveFileGrant[]) : [];
+  }
+
+  /** Publish a monotonic CAS revision (`Rev N -> Rev N+1`) for an active `live` file grant. */
+  static async publishFileGrantRevision(
+    firebaseIdToken: string,
+    grantId: string,
+    body: {
+      expectedRevision: number;
+      dekEpoch: number;
+      vaultBlobRef: OpenEndedVaultBlobRef;
+      sharedObjectId?: string | null;
+      envelope: Record<string, unknown>;
+    },
+  ): Promise<FileGrantSummary> {
+    if (!firebaseIdToken) throw new Error("Sign in to publish an updated revision.");
+    if (!REQUEST_UUID.test(grantId)) throw new Error("Invalid file grant identifier.");
+    const response = await ApiService.apiFetch(
+      `/api/one/file-grants/${encodeURIComponent(grantId)}/revisions`,
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${firebaseIdToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!response.ok) {
+      if (response.status === 409) {
+        const errBody = await response.json().catch(() => ({}));
+        const msg =
+          typeof errBody?.detail === "string" && errBody.detail
+            ? errBody.detail
+            : "Revision conflict. Refresh before publishing.";
+        const conflictErr = new Error(msg) as Error & { status?: number };
+        conflictErr.status = 409;
+        throw conflictErr;
+      }
+      if (response.status === 413) {
+        throw new Error("Updated file exceeds the 25 MB maximum encrypted share size.");
+      }
+      throw new Error("Could not publish the updated file revision.");
+    }
+    const value = await readJson(response);
+    const summary = value as unknown as FileGrantSummary;
+    if (summary.requestId) {
+      dispatchConsentStateChanged({ requestId: `answer_request:${summary.requestId}` });
+    }
+    return summary;
+  }
+
+  /** Propose a counter-offer (0 or $1..$500 whole USD / hussh Coins). */
+  static async counterOffer(
+    firebaseIdToken: string,
+    requestId: string,
+    body: { amountCents: number; note?: string },
+  ): Promise<{
+    requestId: string;
+    negotiationState: AnswerNegotiationState;
+    negotiationRound: number;
+    offeredAmountCents: number;
+    negotiationHistory: AnswerNegotiationTurn[];
+  }> {
+    if (!firebaseIdToken) throw new Error("Sign in to counter-offer");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/counter-offer`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 409
+          ? "Waiting for the other person to respond to your last offer."
+          : "Enter $0 or a whole-dollar offer up to $500.",
+      );
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      requestId: string;
+      negotiationState: AnswerNegotiationState;
+      negotiationRound: number;
+      offeredAmountCents: number;
+      negotiationHistory: AnswerNegotiationTurn[];
+    };
+  }
+
+  /** Accept the counterpart's latest hussh Coin offer. */
+  static async acceptOffer(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<{
+    requestId: string;
+    negotiationState: AnswerNegotiationState;
+    negotiationRound: number;
+    agreedAmountCents: number;
+    negotiationHistory: AnswerNegotiationTurn[];
+  }> {
+    if (!firebaseIdToken) throw new Error("Sign in to accept this offer");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/accept-offer`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) throw new Error("Could not accept this offer right now.");
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      requestId: string;
+      negotiationState: AnswerNegotiationState;
+      negotiationRound: number;
+      agreedAmountCents: number;
+      negotiationHistory: AnswerNegotiationTurn[];
+    };
+  }
+
+  /** Read requester's live hussh Coin balance split versus Stripe shortfall. */
+  static async quoteEscrow(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<AnswerEscrowQuote> {
+    if (!firebaseIdToken) throw new Error("Sign in to view your hussh Coin balance");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/escrow/quote`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) throw new Error("Could not check hussh Coin balance.");
+    return (await readJson(response)) as unknown as AnswerEscrowQuote;
+  }
+
+  /** Settle an approved staged reply directly with hussh Coin wallet escrow. */
+  static async payWithEscrow(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<AnswerEscrowPayResult> {
+    if (!firebaseIdToken) throw new Error("Sign in to pay with hussh Coins");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/escrow/pay`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 402
+          ? "Not enough hussh Coins. Continue with card checkout instead."
+          : "Could not settle with hussh Coins. Try again.",
+      );
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return value as unknown as AnswerEscrowPayResult;
+  }
+
+  /** Close a request honestly as not_found with zero charge and full escrow refund. */
+  static async markNotFound(
+    firebaseIdToken: string,
+    requestId: string,
+    reason?: string,
+  ): Promise<{ requestId: string; status: "not_found"; notFoundReason: string; charged: boolean }> {
+    if (!firebaseIdToken) throw new Error("Sign in to update this request");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/not-found`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(reason?.trim() ? { reason: reason.trim().slice(0, 280) } : {}),
+    });
+    if (!response.ok) throw new Error("Could not mark this request as not found.");
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      requestId: string;
+      status: "not_found";
+      notFoundReason: string;
+      charged: boolean;
+    };
+  }
+
+  /** Revoke an approved or delivered answer and purge server-side ciphertext (owner copy stays intact). */
+  static async revoke(
+    firebaseIdToken: string,
+    requestId: string,
+    reason?: string,
+  ): Promise<{
+    revoked: boolean;
+    disposed: boolean;
+    alreadyRevoked?: boolean;
+    requestId: string;
+    status: "revoked";
+    revokedAt: string | null;
+    disposedAt: string | null;
+    ownerFilePreserved: boolean;
+  }> {
+    if (!firebaseIdToken) throw new Error("Sign in to revoke this share");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/revoke`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(reason?.trim() ? { reason: reason.trim().slice(0, 280) } : {}),
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 404
+          ? "This shared item is unavailable."
+          : "Could not revoke access right now.",
+      );
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ action: "revoke", requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      revoked: boolean;
+      disposed: boolean;
+      alreadyRevoked?: boolean;
+      requestId: string;
+      status: "revoked";
+      revokedAt: string | null;
+      disposedAt: string | null;
+      ownerFilePreserved: boolean;
+    };
+  }
+
+  /** Link an owner's Sandbox Browser task to a pending open-ended request. */
+  static async linkBrowserTask(
+    firebaseIdToken: string,
+    requestId: string,
+    browserTaskId: string,
+  ): Promise<{ requestId: string; linkedBrowserTaskId: string; status: string }> {
+    if (!firebaseIdToken) throw new Error("Sign in to link a browser task");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/link-browser-task`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ browserTaskId }),
+    });
+    if (!response.ok) throw new Error("Could not link browser task.");
+    return (await readJson(response)) as unknown as {
+      requestId: string;
+      linkedBrowserTaskId: string;
+      status: string;
+    };
   }
 
   /** Payment and fulfilment state, including the wait the requester is accepting. */
@@ -571,11 +1310,24 @@ export class AnswerRequestService {
     }
     if (
       value.amountCents !== null &&
+      value.amountCents !== 0 &&
       !isValidAnswerPriceCents(value.amountCents)
     ) {
       throw new Error("Invalid payment response");
     }
-    const statuses = new Set(["pending_resolution", "awaiting_owner", "approved", "declined", "answering", "answered", "expired", "cancelled"]);
+    const statuses = new Set([
+      "awaiting_owner_engagement",
+      "pending_resolution",
+      "awaiting_owner",
+      "approved",
+      "declined",
+      "answering",
+      "answered",
+      "not_found",
+      "revoked",
+      "expired",
+      "cancelled",
+    ]);
     const orders = new Set(["awaiting_payment", "checkout_open", "paid", "refunded", "expired"]);
     if (!statuses.has(String(value.requestStatus)) ||
         (value.orderStatus !== null && !orders.has(String(value.orderStatus)))) {
@@ -596,7 +1348,7 @@ export class AnswerRequestService {
   static async answer(
     firebaseIdToken: string,
     requestId: string,
-  ): Promise<unknown> {
+  ): Promise<DeliveredAnswerEnvelope> {
     if (!firebaseIdToken) throw new Error("Sign in to open this answer");
     const response = await ApiService.apiFetch(
       `${requestPath(requestId)}/answer`,
@@ -611,7 +1363,7 @@ export class AnswerRequestService {
     if (!value.ciphertext || !value.iv || !value.recipientKeyId) {
       throw new Error("Invalid answer envelope");
     }
-    return value;
+    return value as unknown as DeliveredAnswerEnvelope;
   }
 
   /** Open hosted Checkout. Only ever returns a Stripe-hosted URL. */

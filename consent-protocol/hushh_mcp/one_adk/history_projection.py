@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from hushh_mcp.one_adk.browser_activity_history import restored_browser_activity
 from hushh_mcp.one_adk.consent_continuation import CONSENT_OUTCOME_LABELS, continued_outcomes
 from hushh_mcp.one_adk.consent_redaction import shared_record_for_history
 from hushh_mcp.one_adk.drive_result_privacy import _safe_result as safe_connector_result
@@ -219,6 +220,8 @@ _ACTIVITY_TOOLS = frozenset(
         "discover_person_information",
         "list_pending_information_requests",
         "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
         "suggest_follow_ups",
         "list_my_connections",
         "inspect_selected_drive_files",
@@ -255,6 +258,12 @@ _ACTIVITY_TOOLS = frozenset(
         "list_location_shared_with_me",
         "list_pending_location_requests",
         "list_my_outgoing_location_requests",
+        "list_eligible_location_recipients",
+        "get_location_sharing_history",
+        "get_location_checkin_history",
+        "get_last_sos_summary",
+        "list_my_public_location_links",
+        "get_location_setup_status",
         "list_information_shared_with_me",
         "list_active_grants",
         "list_my_outgoing_information_requests",
@@ -263,6 +272,8 @@ _ACTIVITY_TOOLS = frozenset(
         "set_preferred_model",
         "propose_style_settings",
         "calendar_summary",
+        "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "open_calendar_invitation",
         "calendar_calendars",
@@ -272,6 +283,8 @@ _ACTIVITY_TOOLS = frozenset(
         "calendar_free_slots",
         "calendar_shared_free_slots",
         "calendar_opening_detail",
+        "calendar_meeting_notes",
+        "calendar_evidence_check",
         "propose_calendar_event",
         "propose_calendar_reschedule",
         "propose_calendar_cancellation",
@@ -318,6 +331,9 @@ _ACTIVITY_TOOLS = frozenset(
         "get_my_location",
         "sync_plaid_connector",
         "read_plaid_mirror",
+        "list_skills",
+        "load_skill",
+        "load_skill_resource",
     }
 )
 _MCP_ACTIVITY_TOOL = re.compile(r"^mcp_[0-9a-f]{40}$")
@@ -338,7 +354,7 @@ _READ_STATUSES = frozenset(
         "receipt_functions_required",
     }
 )
-_MAX_ACTIVITY_STEPS = 10
+_MAX_ACTIVITY_STEPS = 32
 
 
 def _activity_step_from_response(name: str, response: Any) -> dict[str, Any]:
@@ -460,6 +476,7 @@ def project_conversation_history(
     consent_by_invocation: dict[str, str] | None = None,
     consent_ended: dict[str, str] | None = None,
     before_id: str | None = None,
+    browser_activity_snapshots: tuple[Any, ...] = (),
 ) -> dict[str, Any]:
     messages: list[dict[str, object]] = []
     state = session_state or {}
@@ -470,6 +487,9 @@ def project_conversation_history(
     by_invocation = consent_by_invocation or {}
     ended = consent_ended or {}
     projected, turn_events, last_answer, last_card, receipts = _index_turns(events, project_event)
+    browser_receipts, browser_anchors = restored_browser_activity(
+        events, browser_activity_snapshots
+    )
     # A turn's cards and Activity belong with its answer, as they were shown
     # live. Card-only tool events fold into the answer; a turn without an
     # answer keeps its last card message as the anchor.
@@ -477,6 +497,10 @@ def project_conversation_history(
     held_location_proposals: dict[str, dict[str, Any]] = {}
     for index, event in enumerate(events):
         text, metadata = projected[index]
+        turn = event.invocation_id
+        browser_anchor = last_answer.get(turn, last_card.get(turn, browser_anchors.get(turn)))
+        if turn in browser_receipts and index == browser_anchor:
+            metadata = {**(metadata or {}), "compactActivityReceipts": browser_receipts[turn]}
         attachments = history_text_attachments(event)
         if attachments:
             metadata = {**(metadata or {}), "attachments": attachments}
@@ -484,7 +508,6 @@ def project_conversation_history(
             continue
         if event.author not in {"user", "one"}:
             text = ""  # Tool events restore only allowlisted safe descriptors.
-        turn = event.invocation_id
         answer_index = last_answer.get(turn) if turn else None
         if metadata and not text and answer_index is not None and answer_index > index:
             cards = metadata.get("structuredExperiences")

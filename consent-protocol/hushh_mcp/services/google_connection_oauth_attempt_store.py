@@ -10,6 +10,7 @@ from typing import Any, Literal, Protocol
 
 from sqlalchemy import text
 
+from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
 from hushh_mcp.services.google_calendar_authorization import optional_scopes
 from hushh_mcp.services.google_connection_contract import (
     CALENDAR_GUEST_PHOTO_SCOPE,
@@ -100,7 +101,7 @@ def _include_guest_photos(
             + int(
                 bool(provider_row and provider_row["status"] != "disconnected" and default_calendar)
             )
-            >= 5
+            >= CALENDAR_ACCOUNT_LIMIT
         ):
             raise GoogleConnectionError(
                 "Calendar supports up to five connected accounts.", status_code=409
@@ -126,6 +127,7 @@ def _requested_scopes(
     include_meeting_files: bool,
     include_mail_access: bool,
     include_guest_photos: bool,
+    mail_scopes: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
     return (
         "openid",
@@ -142,6 +144,7 @@ def _requested_scopes(
             optional_scopes(
                 include_meeting_files=include_meeting_files,
                 include_mail_access=include_mail_access,
+                mail_scopes=mail_scopes,
             )
             if service == "calendar"
             else ()
@@ -166,6 +169,7 @@ def _persist_attempt(
     attempt_id: str,
     verifier: str,
     state: str,
+    mail_scopes: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
     with port.db.engine.begin() as connection:
         port._lock_google_owner(connection, user_id)
@@ -217,6 +221,7 @@ def _persist_attempt(
             include_meeting_files=include_meeting_files,
             include_mail_access=include_mail_access,
             include_guest_photos=include_photos,
+            mail_scopes=mail_scopes,
         )
         connection.execute(
             text("""INSERT INTO google_oauth_attempts (
@@ -260,6 +265,7 @@ async def create_oauth_attempt(
     include_mail_access: bool = False,
     calendar_additional: bool = False,
     calendar_account_id: str | None = None,
+    mail_scopes: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     attempt_id = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
@@ -281,6 +287,7 @@ async def create_oauth_attempt(
             attempt_id=attempt_id,
             verifier=verifier,
             state=state,
+            mail_scopes=mail_scopes,
         )
     except GoogleConnectionError:
         raise

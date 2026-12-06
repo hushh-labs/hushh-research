@@ -1,9 +1,10 @@
 "use client";
 
-import mailStyles from "./mail-workspace.module.css";
 import type { ReactNode } from "react";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
+import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { ROUTES } from "@/lib/navigation/routes";
 
 /**
  * Overview, Follow-ups and Receipts are the three Mail tabs. `kyc` is not one of
@@ -14,9 +15,9 @@ export type GmailWorkspace = "overview" | "followups" | "receipts" | "kyc";
 export type GmailWorkspaceTab = Exclude<GmailWorkspace, "kyc">;
 
 const OPTIONS = [
-  { value: "overview", label: "Overview" },
-  { value: "followups", label: "Follow-ups" },
-  { value: "receipts", label: "Receipts" },
+  { value: "overview", label: "Overview", href: ROUTES.GMAIL },
+  { value: "followups", label: "Follow-ups", href: ROUTES.GMAIL },
+  { value: "receipts", label: "Receipts", href: ROUTES.GMAIL },
 ] as const;
 const TAB_SET_ID = "gmail-workspace";
 
@@ -33,18 +34,21 @@ export function GmailWorkspaceNavigation({
   onValueChange: (workspace: GmailWorkspace) => void;
 }) {
   return (
-    <div className="flex h-[var(--top-tabs-h)] w-full items-center">
-      <SegmentedTabs
-        value={gmailWorkspaceTab(value)}
-        onValueChange={(next) => onValueChange(next as GmailWorkspace)}
-        options={[...OPTIONS]}
-        mobileColumns={3}
-        ariaLabel="Gmail workspace"
-        tabSetId={TAB_SET_ID}
-        variant="agent-top"
-        className={`${mailStyles.track} bg-[color:var(--app-neutral-fill)] p-0.5 [&>button]:mx-0`}
-      />
-    </div>
+    <TopBarRouteExtension width="agent">
+      <div data-top-chrome-collapse-consumer="">
+        <TopShellTabs
+          ariaLabel="Gmail workspace"
+          tabSet={{
+            id: TAB_SET_ID,
+            label: "Gmail workspace",
+            queryParam: null,
+            activeValue: gmailWorkspaceTab(value),
+            tabs: OPTIONS,
+          }}
+          onValueChange={(next) => onValueChange(next as GmailWorkspace)}
+        />
+      </div>
+    </TopBarRouteExtension>
   );
 }
 
@@ -70,7 +74,9 @@ export function GmailWorkspacePanels({
       heightMode="active"
     >
       {OPTIONS.map((option) => (
-        <div key={option.value} className="space-y-4">
+        // Tabs sit side by side in the pager. Each one is cut off at its own edge, so the soft shadow of a
+        // card that reaches the edge never shows as a grey strip inside the tab next to it.
+        <div key={option.value} className="space-y-4 overflow-x-clip">
           {panels[option.value]}
         </div>
       ))}

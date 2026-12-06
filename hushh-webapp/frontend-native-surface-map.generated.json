@@ -155,6 +155,10 @@
       "file": "app/api/consent/logout/route.ts"
     },
     {
+      "template": "/api/consent/owner-items/requests",
+      "file": "app/api/consent/owner-items/requests/route.ts"
+    },
+    {
       "template": "/api/consent/pending",
       "file": "app/api/consent/pending/route.ts"
     },
@@ -1373,8 +1377,8 @@
         "route": "/getting-started",
         "classification": "native-required-functional",
         "initialRoute": "/getting-started",
-        "expectedMarker": "native-route-getting-started",
-        "expectedRoute": "/getting-started",
+        "expectedMarker": "native-route-login",
+        "expectedRoute": "/login",
         "autoReviewerLogin": false,
         "expectedAuth": "anonymous",
         "allowedDataStates": [
@@ -2726,7 +2730,7 @@
         },
         "voice_playbook": {
           "playbook_id": "route.one.calendar",
-          "purpose": "Connect Google Calendar; use the account Board, Invitations and Insights tabs. Board Free time opens an account-bound booking form whose Schedule meeting action confirms the displayed details; the legacy single-account Schedule view keeps its chat handoff. Invitations lists real upcoming received invitations and supports reviewed RSVP and same-conversation alternate-time Mail. Insights shows live weekly totals and a permission-checked Recordings & Notes library. Meeting context continues the existing conversation without Memory capture.",
+          "purpose": "Connect Google Calendar; use the Schedule, Invitations and Insights tabs. Schedule shows the selected day, week, month or free time across every connected account, with From One suggestions for focus time, overlaps and meeting prep. A free-time opening or a focus suggestion opens an account-bound booking review whose Schedule meeting action confirms the displayed details after availability is rechecked; the single-account fallback keeps its chat handoff. Invitations lists real upcoming received invitations and supports reviewed RSVP and same-conversation alternate-time Mail. Insights shows live weekly totals and a permission-checked Recordings & Notes library. Meeting context continues the existing conversation without Memory capture.",
           "screen": "calendar",
           "entry_cue": "Connect Calendar when you want schedule help from One.",
           "proactivity": "ambient",
@@ -2743,7 +2747,7 @@
             "callback_error": "Return to the verified callback recovery path without claiming success.",
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
-          "completion_boundary": "Board booking creates one event only after owner confirmation and rechecking the selected account, writable destination and every checked account's availability. A Google Meet Join reminder names the event account but cannot switch the external app's identity. RSVP changes only the connected attendee on the selected event occurrence after exact confirmation. Alternate-time proposals continue in the existing chat; Mail delivery has a separate outcome, and the organizer must update their meeting. Back closes the deepest Calendar dialog before leaving the route, and waits while a confirmed response settles. In Insights, Back unwinds meeting detail to the filtered library, then the overview, before the route parent. Recording and notes content requires independent live provider authorization.",
+          "completion_boundary": "A Schedule booking creates one event only after owner confirmation and rechecking the selected account, writable destination and every checked account's availability, for a shared owner and for a private agent alike. A Google Meet Join reminder names the event account but cannot switch the external app's identity. RSVP changes only the connected attendee on the selected event occurrence after exact confirmation. Alternate-time proposals continue in the existing chat; Mail delivery has a separate outcome, and the organizer must update their meeting. Back closes the deepest Calendar dialog before leaving the route, and waits while a confirmed response settles. In Insights, Back unwinds meeting detail to the filtered library, then the overview, before the route parent. Recording and notes content requires independent live provider authorization.",
           "next_route": null,
           "return_policy": "stay",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
@@ -2913,7 +2917,7 @@
       "native": {
         "route": "/one/connect",
         "classification": "native-required-functional",
-        "initialRoute": "/login?redirect=%2Fconnect",
+        "initialRoute": "/login?redirect=%2Fone%2Fconnect",
         "expectedMarker": "native-route-connect",
         "expectedRoute": "/one/connect",
         "autoReviewerLogin": true,
@@ -3457,8 +3461,8 @@
       },
       "native": {
         "route": "/one/files",
-        "classification": "excluded-web-only",
-        "reason": "GAP: encrypted BYOC Files uses browser streaming and file-picker controls. Native transfer, key continuity, and direct-pod admission require device acceptance before enabling this route."
+        "classification": "excluded-conditional-handoff",
+        "reason": "Eligible nonproduction accounts can open the existing Files workspace from One on iPhone. Verify its controls and authored return in the iOS journey. Cross-platform native encrypted transfer, owner key continuity, and direct-pod admission require separate device evidence."
       },
       "shell": {
         "app_page_shell": false,
@@ -5686,6 +5690,68 @@
         "initialRoute": "/login?redirect=%2Fone%2Fpkm%2Flocation%2Fdetail",
         "expectedMarker": "native-route-pkm-location-detail",
         "expectedRoute": "/one/pkm/location/detail",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded",
+          "empty-valid",
+          "unavailable-valid"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/pkm/logins",
+      "page_file": "app/one/pkm/logins/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "redirect",
+        "exemption_reason": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+        "shell_verification_file": null,
+        "shell_verification_includes": [],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.pkm.logins.compatibility",
+          "purpose": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+          "screen": "pkm",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the redirect failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified root Chat route without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "The redirect completes after Memory opens; secret use still requires the unlocked owner and explicit Allow.",
+          "next_route": "/one/pkm",
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Use the canonical Memory Secrets controls."
+        }
+      },
+      "native": {
+        "route": "/one/pkm/logins",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fpkm%2Flogins",
+        "expectedMarker": "native-route-pkm-logins",
+        "expectedRoute": "/one/pkm/logins",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -9638,7 +9704,7 @@
             "callback_error": "Return to the verified callback recovery path without claiming success.",
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
-          "completion_boundary": "Ordinary task saves require owner confirmation. Scheduled results reflect the current Pod's last-run receipt, including uncertain outcomes. Back closes the scheduled-runs view before leaving Tasks.",
+          "completion_boundary": "Ordinary task saves require owner confirmation. Scheduled runs appear on the Tasks page and results reflect the current Pod's last-run receipt, including uncertain outcomes. When a native workspace opens scheduled runs as a dialog, Back closes that dialog before leaving Tasks.",
           "next_route": null,
           "return_policy": "stay",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
@@ -11644,5 +11710,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "e8a4c42cb06654bf55f5ade8574dbbbc80af4628e5e63c250bd3e628b9013c84"
+  "content_sha256": "07dbddcdff2a1538a62de774f6a0713f3943c8372e8f51a162e6ab26fe290a22"
 }

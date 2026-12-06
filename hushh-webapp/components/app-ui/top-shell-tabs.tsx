@@ -41,21 +41,38 @@ function topShellTabDomId(
  * pages. Route ownership stays with each caller; this component owns only
  * the visual, keyboard, and selected-tab contract.
  */
-export function TopShellTabs({
-  tabSet,
-  navigationMode = "replace",
-  onValueChange,
-  disabled = false,
-  selectionRef,
-}: {
+type TopShellTabsProps = {
   tabSet: TopShellTabSet;
   navigationMode?: "push" | "replace";
   /** Local workspaces keep their state in the mounted pager. */
   onValueChange?: (value: string) => void;
   disabled?: boolean;
   selectionRef?: Ref<(value: string) => void>;
-}) {
+  /** Optional explicit accessible name for the tablist (defaults to `${tabSet.label} navigation`). */
+  ariaLabel?: string;
+};
+
+export function TopShellTabs(props: TopShellTabsProps) {
+  if (props.onValueChange) {
+    return <TopShellTabsBody {...props} router={null} />;
+  }
+  return <RoutedTopShellTabs {...props} />;
+}
+
+function RoutedTopShellTabs(props: TopShellTabsProps) {
   const router = useRouter();
+  return <TopShellTabsBody {...props} router={router} />;
+}
+
+function TopShellTabsBody({
+  tabSet,
+  navigationMode = "replace",
+  onValueChange,
+  disabled = false,
+  selectionRef,
+  ariaLabel,
+  router,
+}: TopShellTabsProps & { router: ReturnType<typeof useRouter> | null }) {
   const interactionIntents = useInteractionIntents();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   // Query tabs swap content inside one route. RIA retains durable pathname
@@ -108,11 +125,14 @@ export function TopShellTabs({
     tabSet.id === "connect-views" ||
     tabSet.id === "consent" ||
     tabSet.id === "finance" ||
-    tabSet.id === "ria";
+    tabSet.id === "ria" ||
+    tabSet.id === "files" ||
+    tabSet.id === "gmail-workspace";
   const usesCompactLabels = usesModuleSegmentedTabs && tabSet.tabs.length > 3 && tabSet.id !== "consent";
   const shouldResetScrollOnSelection = tabSet.id === "finance";
 
   const textRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const lastPointerActivateAtRef = useRef(0);
   // The underline arm is a full-cell bar scaled on X to the label's width, so
   // a tab change animates on the compositor instead of relayouting the strip
   // through a width transition. Measured before paint so the first frame
@@ -185,6 +205,7 @@ export function TopShellTabs({
             scrollAppToTop();
             resetKaiBottomChromeVisibility();
           }
+          if (!router) return;
           if (navigationMode === "push") {
             router.push(
               tab.href,
@@ -233,7 +254,8 @@ export function TopShellTabs({
       }
     >
       <div
-        aria-label={`${tabSet.label} navigation`}
+        aria-label={ariaLabel ?? `${tabSet.label} navigation`}
+        data-top-shell-tab-set={ariaLabel ? tabSet.id : undefined}
         className={cn(
           "relative flex",
           usesModuleSegmentedTabs
@@ -261,9 +283,10 @@ export function TopShellTabs({
               // (no authenticated route reachable locally without reviewer
               // credentials) at desktop and mobile widths against Location
               // side by side.
-              "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              tabSet.id === "wallet"
+                ? "h-9 w-full max-w-[1080px] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+                : "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
-          tabSet.id === "consent" && "h-12",
         )}
         role="tablist"
       >
@@ -289,12 +312,31 @@ export function TopShellTabs({
               aria-current={isActive ? "page" : undefined}
               tabIndex={isActive ? 0 : -1}
               className={cn(
-                "relative z-10 flex h-full flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
-                usesCompactLabels && "min-w-0 px-0.5 sm:px-3",
-                tabSet.id === "consent" && "min-w-0 px-0.5 sm:px-3",
-                tabSet.id === "calendar" && "min-w-0 px-1 sm:px-3",
+                "relative z-10 flex h-full min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
+                usesCompactLabels && "px-0.5 sm:px-3",
+                tabSet.id === "consent" && "px-0.5 sm:px-3",
+                tabSet.id === "calendar" && "px-1 sm:px-3",
+                tabSet.id === "connect-views" && "px-1 text-[11.5px] tracking-[-0.015em] sm:px-3 sm:text-[13px] sm:tracking-normal",
               )}
-              onClick={() => selectIndex(index, false)}
+              onPointerDown={(event) => {
+                if (disabled || event.button !== 0 || (event.pointerType && !event.isPrimary)) {
+                  return;
+                }
+                lastPointerActivateAtRef.current =
+                  typeof performance !== "undefined" ? performance.now() : Date.now();
+                selectIndex(index, false);
+              }}
+              onClick={(event) => {
+                const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+                if (
+                  event.detail > 0 &&
+                  lastPointerActivateAtRef.current > 0 &&
+                  now - lastPointerActivateAtRef.current < 450
+                ) {
+                  return;
+                }
+                selectIndex(index, false);
+              }}
               onKeyDown={(event) => {
                 let nextIndex: number | null = null;
                 if (event.key === "ArrowRight") {
@@ -331,7 +373,18 @@ export function TopShellTabs({
                       : "text-[color:var(--app-label)] hover:text-current",
                 )}
               >
-                {tabSet.id === "consent" && tab.label === "Connections" ? <>Connec<wbr />tions</> : tab.label}
+                {tabSet.id === "consent" && tab.label === "Connections" ? (
+                  <>Connec<wbr />tions</>
+                ) : tab.compactLabel ? (
+                  <>
+                    <span className="sm:hidden" aria-hidden="true">
+                      {tab.compactLabel}
+                    </span>
+                    <span className="sr-only sm:not-sr-only">{tab.label}</span>
+                  </>
+                ) : (
+                  tab.label
+                )}
               </span>
             </button>
           );
@@ -351,7 +404,7 @@ export function TopShellTabs({
               // second animation chasing the first, retargeted every frame.
               tabSwipeState.pagerOwned
                 ? "transition-none"
-                : "transition-transform duration-[150ms] ease-[cubic-bezier(0.32,0.72,0,1)]",
+                : "transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))]",
             )}
             style={{
               transform: indicatorTransform,
@@ -362,7 +415,7 @@ export function TopShellTabs({
               className={cn(
                 "transition-transform duration-150 motion-reduce:transition-none",
                 usesModuleSegmentedTabs
-                  ? "h-full w-[calc(100%-4px)] rounded-[8px] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(0,0,0,0.10)]"
+                  ? "h-full w-[calc(100%-4px)] rounded-[8px] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-white/[0.13] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.12)]"
                   : "h-[3px] w-full origin-center rounded-full bg-[var(--app-accent)]",
               )}
               style={

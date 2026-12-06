@@ -3,7 +3,7 @@ import { warmCustomConnectorsSnapshot } from "@/components/agent/custom-connecto
 import { rememberConnectorPlacement } from "@/components/agent/use-connector-placement";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { seedCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
-import { ownerRequiresByocIsolation } from "@/lib/one/byoc-isolation";
+import { ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { primeConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
@@ -53,7 +53,7 @@ export function warmConnectorsForOwner(input: {
 
   void (async () => {
     try {
-      const privateAgent = await ownerRequiresByocIsolation();
+      const privateAgent = await ownerUsesPrivateConnectorCustody(ownerId);
       if (!isCurrent()) return;
       const placement = privateAgent ? "private" : "shared";
       rememberConnectorPlacement(firebaseUid, ownerId, placement);

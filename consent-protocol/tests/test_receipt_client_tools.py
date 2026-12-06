@@ -35,10 +35,10 @@ from hushh_mcp.one_adk.account_context_contract import (
 from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_DESCRIPTION,
-    PORTFOLIO_CONTEXT_PARAMETERS,
     PORTFOLIO_CONTEXT_TOOL,
     PRIVATE_PORTFOLIO_ANSWER,
     STATE_PORTFOLIO_CONTEXT_ENABLED,
+    portfolio_context_parameters,
 )
 from hushh_mcp.one_adk.receipt_client_tools import (
     PRIVATE_RECEIPT_ANSWER,
@@ -275,6 +275,9 @@ class StubReceiptModel(BaseLlm):
                 if self.operation == ACCOUNT_CONTEXT_TOOL
                 else "market_value"
             ) in prompt
+            if self.query.get("detail") == "expanded":
+                result_text = llm_request.contents[-1].parts[0].text
+                assert "HOLD52" in result_text and '"investment_rows": 52' in result_text
             config = llm_request.config.tool_config.function_calling_config
             assert str(config.mode).endswith("NONE")
             yield LlmResponse(
@@ -283,6 +286,7 @@ class StubReceiptModel(BaseLlm):
                 turn_complete=True,
             )
         else:
+            assert "HOLD52" not in prompt
             assert PRIVATE_LABEL not in prompt and PRIVATE_ANSWER not in prompt, (
                 "Later ordinary turn must not replay receipt detail"
             )
@@ -306,14 +310,14 @@ def state(**extra):
 def run_input(run_id, messages, *, operation=NAME, **extra_state):
     tools = [Tool(**receipt_tool_declaration(NAME))]
     if operation == PORTFOLIO_CONTEXT_TOOL:
+        version = extra_state.setdefault(STATE_PORTFOLIO_CONTEXT_ENABLED, 1)
         tools = [
             Tool(
                 name=operation,
                 description=PORTFOLIO_CONTEXT_DESCRIPTION,
-                parameters=PORTFOLIO_CONTEXT_PARAMETERS,
+                parameters=portfolio_context_parameters(version),
             )
         ]
-        extra_state[STATE_PORTFOLIO_CONTEXT_ENABLED] = True
     if operation == ACCOUNT_CONTEXT_TOOL:
         tools = [
             Tool(
@@ -336,19 +340,20 @@ def run_input(run_id, messages, *, operation=NAME, **extra_state):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("operation", "streamed_function_call", "same_worker"),
+    ("operation", "streamed_function_call", "same_worker", "expanded"),
     [
-        (NAME, False, False),
-        (NAME, True, False),
-        (NAME, False, True),
-        (NAME, True, True),
-        (PORTFOLIO_CONTEXT_TOOL, True, False),
-        (ACCOUNT_CONTEXT_TOOL, True, False),
-        (ACCOUNT_CONTEXT_TOOL, False, True),
+        (NAME, False, False, False),
+        (NAME, True, False, False),
+        (NAME, False, True, False),
+        (NAME, True, True, False),
+        (PORTFOLIO_CONTEXT_TOOL, True, False, False),
+        (PORTFOLIO_CONTEXT_TOOL, True, False, True),
+        (ACCOUNT_CONTEXT_TOOL, True, False, False),
+        (ACCOUNT_CONTEXT_TOOL, False, True, False),
     ],
 )
 async def test_native_receipt_result_current_turn_only_and_encrypted_reload(
-    operation, streamed_function_call, same_worker
+    operation, streamed_function_call, same_worker, expanded
 ):
     portfolio = operation == PORTFOLIO_CONTEXT_TOOL
     account = operation == ACCOUNT_CONTEXT_TOOL
@@ -359,6 +364,22 @@ async def test_native_receipt_result_current_turn_only_and_encrypted_reload(
         if portfolio
         else (QUERY, RESULT)
     )
+    portfolio_state = {STATE_PORTFOLIO_CONTEXT_ENABLED: 2} if expanded else {}
+    if expanded:
+        query = {"section": "holdings", "source": "active", "detail": "expanded"}
+        base_position = PORTFOLIO_RESULT["holdings"]["positions"][0]
+        result = {
+            **PORTFOLIO_RESULT,
+            "selection": "active",
+            "holdings": {
+                "positions": [base_position]
+                + [{**base_position, "ticker": f"HOLD{index}"} for index in range(2, 53)],
+                "total_count": 52,
+                "matched_count": 52,
+                "investment_rows": 52,
+                "unique_tickers": 52,
+            },
+        }
     store = SealedReadbackService()
     model = StubReceiptModel(
         model="synthetic-receipt-probe",
@@ -397,7 +418,9 @@ async def test_native_receipt_result_current_turn_only_and_encrypted_reload(
     )
     initial_events = [
         event
-        async for event in agent.run(run_input("synthetic-run-1", [user], operation=operation))
+        async for event in agent.run(
+            run_input("synthetic-run-1", [user], operation=operation, **portfolio_state)
+        )
     ]
     assert not any(str(event.type).endswith("RUN_ERROR") for event in initial_events)
     calls = [event for event in initial_events if str(event.type).endswith("TOOL_CALL_END")]
@@ -475,6 +498,7 @@ async def test_native_receipt_result_current_turn_only_and_encrypted_reload(
                 "synthetic-run-2",
                 [user, assistant, wire],
                 operation=operation,
+                **portfolio_state,
                 **{STATE_RECEIPT_RESULT: reference},
             )
         )
@@ -516,6 +540,7 @@ async def test_native_receipt_result_current_turn_only_and_encrypted_reload(
     ) in restored_json
     assert restored.state[STATE_RECEIPT_PRIVATE]
     assert STATE_RECEIPT_RESULT not in restored_json and reference not in restored_json
+    assert "HOLD52" not in restored_json
 
     ordinary = UserMessage(id="synthetic-user-ordinary", role="user", content="Say hello")
     ordinary_events = [event async for event in agent.run(run_input("synthetic-run-3", [ordinary]))]
@@ -657,3 +682,203 @@ def test_private_receipt_result_cannot_escape_through_another_tool():
     projected = durable_external_read_projection(session).model_dump_json()
     assert PRIVATE_LABEL not in projected
     assert ORDINARY_ANSWER in projected, "Earlier governed tool history remains intact"
+
+
+def test_validate_result_admits_iso4217_and_three_decimal_and_rejects_bogus_currencies():
+    import copy
+
+    from hushh_mcp.one_adk.receipt_client_tools import validate_result
+
+    multi = copy.deepcopy(RESULT)
+    multi["canonical_transaction_count"] = 3
+    multi["matched_count"] = 3
+    multi["included_count"] = 3
+    multi["currency_totals"] = [
+        {
+            "currency": "AED",
+            "paid_amount": "1450.00",
+            "paid_transaction_count": 1,
+            "refund_amount": None,
+            "net_amount": "1450.00",
+        },
+        {
+            "currency": "JPY",
+            "paid_amount": "12800",
+            "paid_transaction_count": 1,
+            "refund_amount": None,
+            "net_amount": "12800",
+        },
+        {
+            "currency": "KWD",
+            "paid_amount": "12.500",
+            "paid_transaction_count": 1,
+            "refund_amount": None,
+            "net_amount": "12.500",
+        },
+    ]
+    multi["results"] = [
+        {
+            "label": "Emirates",
+            "currency": "AED",
+            "paid_amount": "1450.00",
+            "paid_transaction_count": 1,
+            "rank": 1,
+            "refund_amount": None,
+            "net_amount": "1450.00",
+        },
+        {
+            "label": "Tokyo Rail",
+            "currency": "JPY",
+            "paid_amount": "12800",
+            "paid_transaction_count": 1,
+            "rank": 1,
+            "refund_amount": None,
+            "net_amount": "12800",
+        },
+        {
+            "label": "Kuwait Roasters",
+            "currency": "KWD",
+            "paid_amount": "12.500",
+            "paid_transaction_count": 1,
+            "rank": 1,
+            "refund_amount": None,
+            "net_amount": "12.500",
+        },
+    ]
+    assert validate_result(NAME, QUERY, multi)["currency_totals"][2]["paid_amount"] == "12.500"
+
+    # Negative controls: bogus currency code "XYZ" and 4-decimal money rejected.
+    bad_currency = copy.deepcopy(multi)
+    bad_currency["currency_totals"][0]["currency"] = "XYZ"
+    with pytest.raises(ValueError, match="Invalid currency total"):
+        validate_result(NAME, QUERY, bad_currency)
+
+    bad_decimals = copy.deepcopy(multi)
+    bad_decimals["currency_totals"][2]["paid_amount"] = "12.5000"
+    bad_decimals["currency_totals"][2]["net_amount"] = "12.5000"
+    with pytest.raises(ValueError, match="Invalid currency total"):
+        validate_result(NAME, QUERY, bad_decimals)
+
+
+def test_receipt_client_tools_accepts_dynamic_categories_and_rejects_malformed():
+    import copy
+
+    from hushh_mcp.one_adk.receipt_client_tools import validate_result
+
+    list_query = {
+        "from_date": "2026-01-01",
+        "to_date": "2027-01-01",
+        "timezone": "UTC",
+        "limit": 5,
+    }
+    valid_list = {
+        **copy.deepcopy(RESULT),
+        "operation": "receipt_list",
+        "results": [
+            {
+                "ref": "a" * 64,
+                "merchant": "LetsAimIt",
+                "category": "AI Tools",
+                "amount": "999.00",
+                "currency": "INR",
+                "status": "paid",
+                "transaction_date": "2026-12-01",
+                "identifiers": [],
+            }
+        ],
+    }
+    valid_list.pop("group_by", None)
+    valid_list.pop("currency_totals", None)
+    assert (
+        validate_result("receipt_list", list_query, valid_list)["results"][0]["category"]
+        == "AI Tools"
+    )
+
+    # Negative controls: URL category and >40-char category rejected.
+    bad_url = copy.deepcopy(valid_list)
+    bad_url["results"][0]["category"] = "https://evil.example"
+    with pytest.raises(ValueError, match="Invalid receipt identity"):
+        validate_result("receipt_list", list_query, bad_url)
+
+    too_long = copy.deepcopy(valid_list)
+    too_long["results"][0]["category"] = "A" * 41
+    with pytest.raises(ValueError, match="Invalid receipt identity"):
+        validate_result("receipt_list", list_query, too_long)
+
+
+def test_receipt_client_tools_enforces_currency_exponent_and_rejects_bidi():
+    import copy
+
+    from hushh_mcp.one_adk.receipt_client_tools import validate_result
+
+    list_query = {
+        "from_date": "2026-01-01",
+        "to_date": "2027-01-01",
+        "timezone": "UTC",
+        "limit": 5,
+    }
+    base_list = {
+        **copy.deepcopy(RESULT),
+        "operation": "list_recent_receipts",
+        "results": [
+            {
+                "ref": "b" * 64,
+                "merchant": "Free Trial Co",
+                "category": "Software",
+                "amount": "0.00",
+                "currency": "USD",
+                "status": "trial",
+                "transaction_date": "2026-12-01",
+                "identifiers": [],
+            }
+        ],
+    }
+    base_list.pop("group_by", None)
+    base_list.pop("currency_totals", None)
+    assert (
+        validate_result("list_recent_receipts", list_query, base_list)["results"][0]["amount"]
+        == "0.00"
+    )
+
+    # KWD 3-decimal and JPY integer accepted.
+    kwd_list = copy.deepcopy(base_list)
+    kwd_list["results"][0].update({"currency": "KWD", "amount": "12.500"})
+    assert (
+        validate_result("list_recent_receipts", list_query, kwd_list)["results"][0]["amount"]
+        == "12.500"
+    )
+
+    jpy_list = copy.deepcopy(base_list)
+    jpy_list["results"][0].update({"currency": "JPY", "amount": "12800"})
+    assert (
+        validate_result("list_recent_receipts", list_query, jpy_list)["results"][0]["amount"]
+        == "12800"
+    )
+
+    # Negative controls: JPY fractional rejected, USD 3-decimal rejected, BiDi rejected.
+    bad_jpy = copy.deepcopy(base_list)
+    bad_jpy["results"][0].update({"currency": "JPY", "amount": "12800.50"})
+    with pytest.raises(ValueError, match="Invalid decimal money"):
+        validate_result("list_recent_receipts", list_query, bad_jpy)
+
+    bad_usd = copy.deepcopy(base_list)
+    bad_usd["results"][0].update({"currency": "USD", "amount": "10.125"})
+    with pytest.raises(ValueError, match="Invalid decimal money"):
+        validate_result("list_recent_receipts", list_query, bad_usd)
+
+    bad_grouped_jpy = copy.deepcopy(RESULT)
+    bad_grouped_jpy["currency_totals"][0].update(
+        {"currency": "JPY", "paid_amount": "12800.50", "net_amount": "12800.50"}
+    )
+    with pytest.raises(ValueError, match="Invalid currency total"):
+        validate_result(NAME, QUERY, bad_grouped_jpy)
+
+    bidi_merchant = copy.deepcopy(base_list)
+    bidi_merchant["results"][0]["merchant"] = "Acme\u202eSpoof"
+    with pytest.raises(ValueError, match="Invalid receipt identity"):
+        validate_result("list_recent_receipts", list_query, bidi_merchant)
+
+    bidi_limit = copy.deepcopy(base_list)
+    bidi_limit["limitations"] = ["Observed\u202eMail"]
+    with pytest.raises(ValueError, match="Invalid receipt provenance"):
+        validate_result("list_recent_receipts", list_query, bidi_limit)

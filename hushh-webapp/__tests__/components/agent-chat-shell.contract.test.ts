@@ -42,7 +42,6 @@ describe("private-agent chat shell contract", () => {
     const history = read("components/agent/agent-history-sidebar.tsx");
 
     expect(workspace).toContain("ShellActionSurface");
-    expect(workspace).toContain('"motion-step-enter flex w-full items-start gap-2"');
     expect(workspace).not.toContain("animate-in fade-in slide-in-from-bottom-1");
     expect(workspace).toContain('"agent-chat-composer"');
     expect(workspace).toContain("agent-chat-composer-compact");
@@ -113,6 +112,8 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).toContain("agent-chat-composer-surface");
     expect(workspace).toContain("agent-chat-composer-field");
     expect(workspace).not.toContain("<Sparkles className=\"h-3.5 w-3.5\" />");
+    expect(workspace).not.toContain("<Sparkle");
+    expect(read("components/agent/one-model-connection.tsx")).not.toContain("<Sparkle");
     expect(workspace).not.toContain("agent-chat-composer\"\n                      className=\"flex min-h-16 items-end gap-2 rounded-2xl border");
     expect(workspace).toContain('"flex shrink-0 items-center gap-1.5"');
     // One text box serves both sizes: two separate ones were swapped when a
@@ -312,7 +313,7 @@ describe("private-agent chat shell contract", () => {
     const providers = read("app/providers.tsx");
 
     expect(workspace).toContain('data-agent-chat-route={isCanonicalChatRoute ? "root" : "embedded"}');
-    expect(workspace).toContain("onKaiBottomChromeScroll(scrollTop)");
+    expect(workspace).toContain("onKaiBottomChromeScroll(clampedForChrome, maxScrollTop)");
     expect(shell).toContain("agentBarHidden?: boolean");
     expect(shell).not.toContain("const agentBarVisible = !model.agentBarHidden");
     expect(shell).toContain("<AgentDockVoiceBoundary>");

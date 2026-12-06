@@ -675,3 +675,82 @@ async def test_a_continuation_record_replayed_into_a_later_turn_is_refused(monke
     assert "BEGIN SHARED-" not in live and "BEGIN SHARED-" not in ended
     assert model._requests[1].config.tool_config is None
     assert "Nopa" not in _everything_the_model_read(model._requests[2])
+
+
+def test_fail_closed_redaction_preserves_current_user_prompt_with_appended_attachments() -> None:
+    """Appending attachment manifests or inline bytes via a before-model plugin must not
+    cause fail-closed consent redaction to misclassify and overwrite the owner's prompt."""
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.consent_redaction import (
+        STATE_ENDED_CONSENT,
+        consent_invocations_state_key,
+        redact_ended_consent_context,
+    )
+
+    ended_turn_id = "inv-old-shared"
+    prior_turn_id = "inv-prior"
+    current_turn_id = "inv-current"
+    events = [
+        SimpleNamespace(
+            author="user",
+            invocation_id=ended_turn_id,
+            content=types.Content(role="user", parts=[types.Part(text="Older truncated turn")]),
+        ),
+        SimpleNamespace(
+            author="one",
+            invocation_id=ended_turn_id,
+            content=types.Content(role="model", parts=[types.Part(text="Secret: Nopa")]),
+        ),
+        SimpleNamespace(
+            author="user",
+            invocation_id=prior_turn_id,
+            content=types.Content(role="user", parts=[types.Part(text="Ask about degree")]),
+        ),
+        SimpleNamespace(
+            author="one",
+            invocation_id=prior_turn_id,
+            content=types.Content(role="model", parts=[types.Part(text="Prepared ask card.")]),
+        ),
+        SimpleNamespace(
+            author="user",
+            invocation_id=current_turn_id,
+            content=types.Content(role="user", parts=[types.Part(text="Read attached memory.md")]),
+        ),
+    ]
+    # Simulate rolling-horizon trimming removing ended_turn_id (triggering fail_closed)
+    # plus PodMultimodalAttachmentPlugin appending a manifest + inline bytes to current user msg.
+    request_contents = [
+        types.Content(role="user", parts=[types.Part(text="Ask about degree")]),
+        types.Content(role="model", parts=[types.Part(text="Prepared ask card.")]),
+        types.Content(
+            role="user",
+            parts=[
+                types.Part(text="Read attached memory.md"),
+                types.Part(text="[Workspace Attachment Mounted] name=memory.md\nLast line: hello"),
+                types.Part.from_bytes(data=b"\x89PNG", mime_type="image/png"),
+            ],
+        ),
+    ]
+    state = {
+        consent_invocations_state_key(BUNDLE): [ended_turn_id],
+        STATE_ENDED_CONSENT: {BUNDLE: "Access to Food from Kushal ended; do not use or repeat it."},
+    }
+    ctx = SimpleNamespace(
+        state=state,
+        invocation_id=current_turn_id,
+        session=SimpleNamespace(events=events),
+    )
+    llm_request = SimpleNamespace(
+        contents=request_contents, config=SimpleNamespace(system_instruction="")
+    )
+    replaced = redact_ended_consent_context(ctx, llm_request)
+    assert replaced == 1
+    assert llm_request.contents[-1].role == "user"
+    last_texts = [p.text for p in llm_request.contents[-1].parts if getattr(p, "text", None)]
+    assert "Read attached memory.md" in last_texts
+    assert any("Last line: hello" in t for t in last_texts)
+    assert any(getattr(p, "inline_data", None) is not None for p in llm_request.contents[-1].parts)
+    # Prior agent turn stays fail-closed redacted.
+    assert llm_request.contents[1].role == "model"
+    assert "Access to Food from Kushal ended" in (llm_request.contents[1].parts[0].text or "")

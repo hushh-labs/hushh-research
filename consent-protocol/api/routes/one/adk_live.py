@@ -93,6 +93,14 @@ from hushh_mcp.one_adk.agent_tree import (
     STATE_USER_ID,
     STATE_VOICE_CONTEXT,
     build_one_live_runner,
+    resolve_active_live_model,
+)
+from hushh_mcp.operons.voice import (
+    LiveActionSettlementPlugin,
+    LiveCaMeLTaintPlugin,
+    LiveRunConfigOptions,
+    LiveTelemetryPlugin,
+    build_live_run_config,
 )
 from hushh_mcp.runtime_providers.capability_health import record_capability_failure
 from hushh_mcp.runtime_providers.dependency_health import (
@@ -520,7 +528,7 @@ async def create_one_adk_relay_session(
     return OneAdkRelaySessionResponse(
         relay_ticket=ticket,
         expires_at=expires_at,
-        model=ONE_LIVE_MODEL,
+        model=resolve_active_live_model(),
         tier="full" if uid else "intro",
         cell="pod" if uid else "hub",
         cell_reason="Your private agent runs in your own pod." if uid else VOICE_CELL_HUB_REASON,
@@ -619,10 +627,17 @@ async def run_one_live_session(
     authority = directive_store if directive_store is not None else get_action_directive_store()
 
     from google.adk.agents.live_request_queue import LiveRequestQueue
-    from google.adk.agents.run_config import RunConfig, StreamingMode
     from google.adk.events import Event as AdkEvent
     from google.adk.events import EventActions
     from google.genai import types as genai_types
+
+    active_live_model = resolve_active_live_model()
+    camel_taint_plugin = LiveCaMeLTaintPlugin()
+    settlement_plugin = LiveActionSettlementPlugin()
+    telemetry_plugin = LiveTelemetryPlugin(
+        model_id=active_live_model,
+        placement="pod" if private is not None else "hub",
+    )
 
     specialist_runtime = None
     try:
@@ -661,6 +676,7 @@ async def run_one_live_session(
             runtime_vertex_location=runtime_vertex_location,
             public_intro_only=private is None,
             require_access=private.require_access if private is not None else None,
+            extra_plugins=(camel_taint_plugin, settlement_plugin, telemetry_plugin),
         )
     except (ValueError, RuntimeError) as exc:
         # Safe class-only close reasons. Never reflect the credential or a raw
@@ -705,8 +721,22 @@ async def run_one_live_session(
     # Ephemeral per-connection session; durable records live in app stores.
     session_user = private.hushh_id if private else uid or f"anon_{secrets.token_hex(8)}"
     session_id = private.session_id if private else f"voice_{uuid.uuid4().hex}"
-    if private:
-        resumption_handle = None
+    resumption_store = private.resumption_store() if private is not None else None
+    resumption_authority = (
+        private.resumption_authority(model_id=active_live_model) if private is not None else None
+    )
+    active_resume_ref: str | None = None
+    resolved_provider_handle: str | None = None
+    if private is not None:
+        if resumption_store is not None and resumption_authority is not None and resumption_handle:
+            resolved_provider_handle = await resumption_store.load_handle(
+                authority=resumption_authority,
+                resume_ref=resumption_handle,
+            )
+            if resolved_provider_handle is not None:
+                active_resume_ref = resumption_handle
+    else:
+        resolved_provider_handle = resumption_handle
     session = await runner.session_service.create_session(
         app_name=ONE_APP_NAME,
         user_id=session_user,
@@ -728,37 +758,13 @@ async def run_one_live_session(
     )
 
     queue = LiveRequestQueue()
-    run_config = RunConfig(
-        streaming_mode=StreamingMode.BIDI,
-        response_modalities=[genai_types.Modality.AUDIO],
-        # Pinned explicitly: unset, each live model plays its own default
-        # voice, and the two models this relay supports sound audibly
-        # different from each other with nothing set here. A person's Voice
-        # Settings pick (already validated against ONE_LIVE_VOICE_OPTIONS in
-        # _receive_runtime_bootstrap) wins when present; otherwise the
-        # deployment default.
-        speech_config=genai_types.SpeechConfig(
-            voice_config=genai_types.VoiceConfig(
-                prebuilt_voice_config=genai_types.PrebuiltVoiceConfig(
-                    voice_name=voice_name or ONE_LIVE_VOICE_NAME
-                )
-            )
-        ),
-        input_audio_transcription=genai_types.AudioTranscriptionConfig(),
-        output_audio_transcription=genai_types.AudioTranscriptionConfig(),
-        # No explicit trigger/target tokens: leaving both unset uses the
-        # provider's own defaults for when/how much to compress, per the
-        # documented "if not set" fallback on SlidingWindow.target_tokens.
-        context_window_compression=genai_types.ContextWindowCompressionConfig(
-            sliding_window=genai_types.SlidingWindow(),
-        ),
-        # Private continuations stay disabled until provider handles can be
-        # bound to current owner authority across connections.
-        session_resumption=(
-            None
-            if private
-            else genai_types.SessionResumptionConfig(handle=resumption_handle or None)
-        ),
+    run_config = build_live_run_config(
+        LiveRunConfigOptions(
+            model_id=active_live_model,
+            voice_name=voice_name or ONE_LIVE_VOICE_NAME,
+            resumption_handle=resolved_provider_handle,
+            enable_session_resumption=(private is None or resumption_store is not None),
+        )
     )
 
     await websocket.send_text(_safe_json_dumps({"setupComplete": {}}))
@@ -1410,6 +1416,7 @@ async def run_one_live_session(
                 # unconsumed proposal from the prior turn before the model
                 # receives the replacement intent.
                 await _disarm_open_directives()
+                camel_taint_plugin.begin_user_turn()
                 # New speech is a new request. Saying "share with Sarah" twice
                 # on purpose must work the second time -- the already-done
                 # guard exists only to stop One repeating ITSELF inside one
@@ -1847,6 +1854,7 @@ async def run_one_live_session(
                 text = message.get("text")
                 if isinstance(text, str) and text.strip():
                     await _disarm_open_directives()
+                    camel_taint_plugin.begin_user_turn()
                     clear_completed_actions(session_id)
                     clear_pending_specialist_directives(session_id)
                     greeting_gate.cancel_for_visitor_activity()
@@ -1953,30 +1961,41 @@ async def run_one_live_session(
             return
 
     async def _pump_live_events() -> None:
-        nonlocal turn_count
+        nonlocal turn_count, active_resume_ref
         async for event in runner.run_live(
             user_id=session_user,
             session_id=session_id,
             live_request_queue=queue,
             run_config=run_config,
         ):
-            # The provider hands out a token it will accept back on a new
-            # socket. Forward it so the browser can resume THIS conversation
-            # after a drop rather than starting a new one. It is opaque, and
-            # never becomes model context.
+            telemetry_plugin.mark_first_event()
+            # Provider session resumption handles:
+            # - Public intro sessions forward the opaque handle directly.
+            # - Private pod sessions seal the handle inside the pod's encrypted
+            #   object store (AEAD bound to user_id, hushh_id, vault_epoch,
+            #   consent_generation, model_id) and forward only the signed
+            #   opaque reference token, never the raw provider handle.
             resumption_update = getattr(event, "live_session_resumption_update", None)
-            if (
-                private is None
-                and resumption_update is not None
-                and getattr(resumption_update, "resumable", False)
-            ):
+            if resumption_update is not None and getattr(resumption_update, "resumable", False):
                 new_handle = _bounded_text(
                     getattr(resumption_update, "new_handle", None), _RESUMPTION_HANDLE_CAP
                 )
                 if new_handle:
-                    await websocket.send_text(
-                        _safe_json_dumps({"sessionResumption": {"handle": new_handle}})
-                    )
+                    if private is None:
+                        await websocket.send_text(
+                            _safe_json_dumps({"sessionResumption": {"handle": new_handle}})
+                        )
+                    elif resumption_store is not None and resumption_authority is not None:
+                        sealed_ref = await resumption_store.save_handle(
+                            authority=resumption_authority,
+                            provider_handle=new_handle,
+                            existing_ref=active_resume_ref,
+                        )
+                        if sealed_ref:
+                            active_resume_ref = sealed_ref
+                            await websocket.send_text(
+                                _safe_json_dumps({"sessionResumption": {"handle": sealed_ref}})
+                            )
             # Advance warning that the provider is about to close. Telling the
             # browser lets it reconnect on its own terms rather than
             # discovering mid-sentence that the socket is gone.
@@ -2314,13 +2333,21 @@ async def run_one_live_session(
         # The one line answering "how long did this session live, and why did
         # it end" -- previously absent entirely, so reconstructing session
         # health meant correlating scattered per-event log lines by hand.
+        telemetry = telemetry_plugin.snapshot()
         logger.info(
-            "one_adk_live_session_summary session_id=%s duration_ms=%s "
-            "close_reason=%s turn_count=%s pump_error_count=%s",
+            "one_adk_live_session_summary session_id=%s model=%s placement=%s duration_ms=%s "
+            "first_event_ms=%s close_reason=%s turn_count=%s tool_calls=%s tool_errors=%s "
+            "camel_blocked=%s pump_error_count=%s",
             session_id,
+            telemetry.model_id,
+            telemetry.placement,
             round((time.monotonic() - session_started_at) * 1000),
+            telemetry.first_event_ms,
             close_reason,
             turn_count,
+            telemetry.tool_calls,
+            telemetry.tool_errors,
+            camel_taint_plugin.blocked_calls,
             pump_error_count,
         )
         up.cancel()

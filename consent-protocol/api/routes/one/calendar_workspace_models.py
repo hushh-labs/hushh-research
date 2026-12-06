@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
+
 
 class CalendarDay(BaseModel):
     date: str = Field(min_length=10, max_length=10)
@@ -56,6 +58,29 @@ class CalendarMeetingRequiredSelection(CalendarMeetingSelection):
     time_zone: str = Field(min_length=1, max_length=128)
 
 
+class CalendarKnownObligation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=300)
+
+
+class CalendarEarlierOccurrence(CalendarMeetingSelection):
+    """An earlier occurrence of the same series: its own event, read live, never matched by title."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: str = Field(min_length=10, max_length=10)
+    time_zone: str = Field(min_length=1, max_length=128)
+
+
+class CalendarMeetingWorkspace(CalendarMeetingRequiredSelection):
+    """One exact occurrence, and at most two earlier occurrences of the same series."""
+
+    earlier: list[CalendarEarlierOccurrence] = Field(default_factory=list, max_length=2)
+    known: list[CalendarKnownObligation] = Field(default_factory=list, max_length=20)
+
+
 class CalendarMeetingStatusBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -91,6 +116,8 @@ class CalendarAttendanceReview(CalendarDay):
     message: str = Field(default="", max_length=8000)
     decline_reason: str = Field(default="", max_length=8000)
     compose_message: StrictBool = False
+    # Reserve the exactly proposed time with a private busy hold until the organizer answers.
+    hold: StrictBool = False
 
 
 class CalendarInvitationsWindow(BaseModel):
@@ -100,6 +127,20 @@ class CalendarInvitationsWindow(BaseModel):
     start_at: str | None = Field(default=None, max_length=64)
     end_at: str | None = Field(default=None, max_length=64)
     time_zone: str = Field(default="UTC", min_length=1, max_length=128)
+
+
+class CalendarInvitationDecision(BaseModel):
+    """One invitation, checked on every connected calendar, with nothing written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    event_id: str = Field(min_length=1, max_length=2048)
+    calendar_id: str = Field(default="primary", min_length=1, max_length=1024)
+    time_zone: str = Field(default="UTC", min_length=1, max_length=128)
+    expected_account_email: str | None = Field(default=None, max_length=512)
+    # A local day (YYYY-MM-DD): answer with the openings on that day instead of the next ones.
+    opening_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class CalendarAttendanceConfirm(BaseModel):
@@ -143,8 +184,16 @@ class CalendarPublicOptions(BaseModel):
 class CalendarBoardDay(CalendarDay):
     duration_minutes: Literal[15, 30, 60] = 30
     calendar_overrides_by_account: dict[str, dict[str, StrictBool]] | None = Field(
-        default=None, max_length=3
+        default=None, max_length=CALENDAR_ACCOUNT_LIMIT
     )
+
+
+class CalendarBoardRange(BaseModel):
+    """Inclusive civil dates for the Week and Month views (at most six weeks)."""
+
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str = Field(min_length=10, max_length=10)
+    time_zone: str = Field(min_length=1, max_length=128)
 
 
 class CalendarEventRef(BaseModel):
@@ -174,3 +223,23 @@ class CalendarWorkspaceConflictReview(CalendarConflictReviewRequest):
 
 class CalendarWorkspaceConflictConfirm(CalendarConflictConfirmRequest):
     model_config = ConfigDict(extra="forbid")
+
+
+class CalendarHolds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+
+
+class CalendarHoldRelease(CalendarHolds):
+    hold_id: str = Field(min_length=20, max_length=64, pattern="^[a-v0-9]+$")
+
+
+class CalendarSync(BaseModel):
+    """Bring the account's index up to date, then name what changed after ``since_seq``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    since_seq: int = Field(default=0, ge=0)
+    run: StrictBool = True

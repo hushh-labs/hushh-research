@@ -18,6 +18,7 @@ import {
   type TodoWriteParams,
 } from "@/lib/services/todo-list-pkm-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import styles from "./mail-track-dialog.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
@@ -28,6 +29,9 @@ type Row = Rows[number];
 export const TRACK_SEARCH_DELAY_MS = 250;
 
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
+
+/** The first read asks for nothing extra: One finds what the email asks for or promises. */
+const OPEN_EXPECTATION = "Whatever this email asks for or promises.";
 
 /**
  * Track a conversation: pick one email from this mailbox, say what is expected,
@@ -130,6 +134,12 @@ export function MailTrackDialog({
         : [],
     [existing, picked, connection],
   );
+  const quotesFor = (source: string) =>
+    existing.flatMap((task) =>
+      task.mailFollowup?.source === source && task.mailFollowup.connection === connection
+        ? [task.mailFollowup.quote]
+        : [],
+    );
 
   async function run<T>(read: (signal: AbortSignal) => Promise<T>, accept: (value: T) => void) {
     flight.current?.abort();
@@ -141,11 +151,27 @@ export function MailTrackDialog({
       const value = await read(controller.signal);
       if (!controller.signal.aborted && isVaultSessionEpochCurrent(epoch.current)) accept(value);
     } catch (failure) {
-      if (!controller.signal.aborted && !aborted(failure))
-        setError(failure instanceof Error ? failure.message : "Mail could not complete this request.");
+      if (!controller.signal.aborted && !aborted(failure)) {
+        setError(
+          (failure instanceof DOMException || failure instanceof Error) && failure.name === "TimeoutError" && !promise
+            ? "Mail took too long to check this email. Try the check again."
+            : failure instanceof Error ? failure.message : "Mail could not complete this request.",
+        );
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
+  }
+
+  /** Read the email as soon as it is chosen; the owner only types when One needs more. */
+  function analyze(row: Row, note: string, quotes: string[]) {
+    void run(
+      (signal) => mail.track(box, row.source, note || OPEN_EXPECTATION, signal, quotes),
+      (finding) => {
+        if (finding.account === account && finding.connection === connection && finding.source === row.source) setPromise(finding);
+        else setError("The mailbox changed. Search again.");
+      },
+    );
   }
 
   const step = promise ? "review" : picked ? "expect" : "pick";
@@ -159,7 +185,7 @@ export function MailTrackDialog({
       title="Track a conversation"
       mobilePresentation="sheet"
       desktopMaxWidthClassName="sm:!max-w-[560px]"
-      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
+      surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       bodyClassName={styles.body}
     >
       <div className={styles.mailbox} data-testid="track-mailbox">
@@ -210,6 +236,7 @@ export function MailTrackDialog({
                         setPicked(row);
                         setExpectation("");
                         setError("");
+                        analyze(row, "", quotesFor(row.source));
                       }}
                     >
                       <span className={styles.subject}>{row.subject || "(No subject)"}</span>
@@ -228,38 +255,41 @@ export function MailTrackDialog({
           className={styles.form}
           onSubmit={(event) => {
             event.preventDefault();
-            void run(
-              (signal) => mail.track(box, picked.source, expectation.trim(), signal, priorQuotes),
-              (finding) => {
-                if (finding.account === account && finding.connection === connection && finding.source === picked.source) setPromise(finding);
-                else setError("The mailbox changed. Search again.");
-              },
-            );
+            analyze(picked, expectation.trim(), priorQuotes);
           }}
         >
           <div className={styles.chosen}>
             <span className={styles.subject}>{picked.subject || "(No subject)"}</span>
             <span className={styles.sender}>{picked.sender}</span>
           </div>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>What are you waiting for?</span>
-            <textarea
-              className={styles.textarea}
-              required
-              maxLength={500}
-              rows={3}
-              value={expectation}
-              onChange={(event) => setExpectation(event.target.value)}
-            />
-          </label>
-          <div className={styles.actions}>
-            <button type="button" className={styles.secondary} disabled={busy} onClick={() => setPicked(undefined)}>
-              Choose another
-            </button>
-            <button type="submit" className={styles.primary} disabled={!expectation.trim() || busy}>
-              {busy ? "Checking…" : "Check with Mail AI"}
-            </button>
-          </div>
+          {busy && !error ? (
+            <p className={styles.state} role="status">
+              Reading this email…
+            </p>
+          ) : (
+            <>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>What are you waiting for?</span>
+                <textarea
+                  className={styles.textarea}
+                  required
+                  disabled={busy}
+                  maxLength={500}
+                  rows={3}
+                  value={expectation}
+                  onChange={(event) => setExpectation(event.target.value)}
+                />
+              </label>
+              <div className={styles.actions}>
+                <button type="button" className={styles.secondary} disabled={busy} onClick={() => { setPicked(undefined); setError(""); }}>
+                  Choose another
+                </button>
+                <button type="submit" className={styles.primary} disabled={!expectation.trim() || busy}>
+                  Check email
+                </button>
+              </div>
+            </>
+          )}
         </form>
       ) : null}
 
@@ -298,7 +328,7 @@ export function MailTrackDialog({
                 )
               }
             >
-              {busy ? "Saving…" : "Track in Tasks"}
+              {busy ? "Saving…" : "Track"}
             </button>
           </div>
         </div>

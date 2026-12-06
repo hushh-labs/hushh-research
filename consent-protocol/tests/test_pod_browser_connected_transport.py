@@ -313,3 +313,431 @@ async def test_broker_supplies_authoritative_http_framing(method, body):
         assert response.status == 200 and response.body == b"ok"
     finally:
         await broker.close()
+
+
+@pytest.mark.parametrize("revoke_before_network", [False, True])
+async def test_private_entry_bridge_scrubs_worker_buffers_and_rechecks_before_network(
+    revoke_before_network,
+):
+    import time
+
+    import httpcore
+
+    from hushh_mcp.services.pod_browser.connected_executor import (
+        ConnectedBrowserExecutor,
+        ConnectedBrowserWorker,
+    )
+    from hushh_mcp.services.pod_browser.contracts import (
+        BrowserAction,
+        BrowserExecutionScope,
+        BrowserRequest,
+    )
+    from hushh_mcp.services.pod_browser.credential_contracts import (
+        CredentialLease,
+        CredentialUseRequest,
+    )
+    from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker
+    from tests.helpers.pod_browser import Authority, Executor, binding
+
+    bound = binding(expires_at=int(time.time()) + 600)
+    left, right = socket.socketpair()
+    broker = BrowserNetworkBroker(
+        binding=bound,
+        allowed_origins=frozenset({"https://example.com"}),
+        authority=Authority(approved=True),
+    )
+
+    class Pool:
+        calls = 0
+
+        async def handle_async_request(self, request):
+            self.calls += 1
+            return httpcore.Response(200, content=b"ok")
+
+        async def aclose(self):
+            pass
+
+    await broker._pool.aclose()
+    pool = broker._pool = Pool()
+    worker = ConnectedBrowserWorker(bound)
+    worker_leases = []
+
+    class Driver(Executor):
+        refuse_target = True
+
+        async def verify_credential_targets(self, request):
+            if self.refuse_target:
+                raise BrowserRefused("BROWSER_CREDENTIAL_TARGET_REFUSED")
+
+        async def fill_credentials(self, request, lease, *, scope, check):
+            worker_leases.append(lease)
+            await check()
+            assert lease.password == bytearray(b"synthetic-private-password")
+            await worker.fetch(
+                BrowserRequest(
+                    url="https://example.com/session",
+                    method="POST",
+                    body=b"synthetic-form",
+                    scope=scope,
+                )
+            )
+            return {"submitted": True, "cleared": True}
+
+    driver = Driver()
+    serving = asyncio.create_task(worker.serve(right, driver))
+
+    async def terminate():
+        pass
+
+    host = await ConnectedBrowserExecutor.connect(
+        left, binding=bound, broker=broker, terminate=terminate
+    )
+    scope = BrowserExecutionScope(
+        sequence=1, control_epoch=2, actor="agent", deadline_at=time.time() + 20
+    )
+    host.bind_scope_validator(
+        lambda candidate: candidate.require_action(
+            BrowserAction(
+                operation="click",
+                sequence=scope.sequence,
+                control_epoch=scope.control_epoch,
+                x=10,
+                y=70,
+            ),
+            bound,
+        )
+    )
+    request = CredentialUseRequest(
+        operation_id="credential_bridge",
+        handle="sec_" + "a" * 16,
+        origin="https://example.com",
+        control_epoch=1,
+        targets={
+            "username": {"x": 10, "y": 10},
+            "password": {"x": 10, "y": 40},
+            "submit": {"x": 10, "y": 70},
+        },
+    )
+    checks = 0
+
+    async def current():
+        nonlocal checks
+        checks += 1
+        if revoke_before_network and checks > 1:
+            raise BrowserRefused("BROWSER_CREDENTIAL_REVISION_STALE")
+
+    lease = CredentialLease(
+        bytearray(b"synthetic-user"), bytearray(b"synthetic-private-password"), current
+    )
+    try:
+        await host.initialize()
+        with pytest.raises(BrowserRefused, match="CREDENTIAL_TARGET_REFUSED"):
+            await host.verify_credential_targets(request)
+        with pytest.raises(BrowserRefused, match="CREDENTIAL_TARGET_REFUSED"):
+            await host.prepare_credential_lease(request)
+        assert "close" not in driver.calls  # pre-effect refusal preserves manual fallback
+        driver.refuse_target = False
+        await host.verify_credential_targets(request)
+        public = await host.prepare_credential_lease(request)
+        from uuid import uuid4
+
+        from hushh_mcp.services import pod_sealed_envelope as sealed
+        from hushh_mcp.services.pod_browser.credential_transient import PURPOSE
+
+        lease.username.clear()
+        lease.password.clear()
+        lease.envelope = sealed.seal(
+            {"username": "synthetic-user", "password": "synthetic-private-password"},
+            purpose=PURPOSE,
+            pod_public_key_raw=sealed.b64url_decode(public["public_key"], length=32),
+            aad={
+                "purpose": PURPOSE.name,
+                "ownerId": bound.owner_id,
+                "credentialId": request.handle,
+                "recordRevision": 1,
+                "sourceContentRevision": 1,
+                "sourceManifestRevision": 1,
+                "podId": bound.pod_id,
+                "leaseKeyId": public["id"],
+                "taskId": bound.task_id,
+                "incarnation": bound.incarnation,
+                "controlEpoch": request.control_epoch,
+                "origin": request.origin,
+                "operationId": request.operation_id,
+                "expiresAt": min(int(time.time()) + 60, public["expires_at"]),
+                "nonce": str(uuid4()),
+            },
+        )
+        if revoke_before_network:
+            with pytest.raises(BrowserRefused):
+                await host.fill_credentials(request, lease, scope=scope, check=current)
+        else:
+            assert await host.fill_credentials(request, lease, scope=scope, check=current) == {
+                "submitted": True,
+                "cleared": True,
+            }
+        assert pool.calls == (0 if revoke_before_network else 1)
+        assert worker_leases
+        assert all(not any(item.password) and not any(item.username) for item in worker_leases)
+        assert broker._credential_check is None and host._scope is None
+        assert "type" not in driver.calls and "observe" not in driver.calls
+    finally:
+        lease.clear()
+        await host.close()
+        await asyncio.wait_for(serving, 1)
+
+
+@pytest.mark.parametrize(
+    "shadow_kind",
+    ["open", "user-agent", "closed", "unknown", "missing", "iframe", "embedded_document"],
+)
+async def test_private_entry_observation_refuses_unverifiable_shadow_roots(shadow_kind):
+    from hushh_mcp.services.pod_browser.playwright_credentials import require_clear_inputs
+
+    class CDP:
+        async def send(self, method, params):
+            if method == "DOM.getDocument":
+                assert params == {"depth": -1, "pierce": True}
+                if shadow_kind == "missing":
+                    return {}
+                if shadow_kind == "iframe":
+                    return {"root": {"nodeType": 9, "children": [{"nodeName": "IFRAME"}]}}
+                if shadow_kind == "embedded_document":
+                    return {
+                        "root": {"nodeType": 9, "children": [{"contentDocument": {"nodeType": 9}}]}
+                    }
+                return {
+                    "root": {
+                        "nodeType": 9,
+                        "children": [{"shadowRoots": [{"shadowRootType": shadow_kind}]}],
+                    }
+                }
+            if method == "Page.createIsolatedWorld":
+                return {"executionContextId": 1}
+            assert method == "Runtime.evaluate"
+            return {"result": {"value": True}}
+
+    if shadow_kind in ("open", "user-agent"):
+        await require_clear_inputs(None, cdp=CDP(), frame_id="top", private_entry=True)
+    else:
+        # A page-world traversal returning true cannot attest closed/unknown roots.
+        with pytest.raises(BrowserRefused, match="SECRET_OBSERVATION_UNVERIFIABLE"):
+            await require_clear_inputs(None, cdp=CDP(), frame_id="top", private_entry=True)
+    # The same clear-field page remains eligible for explicit owner handback.
+    await require_clear_inputs(None, cdp=CDP(), frame_id="top")
+
+
+async def test_credential_fill_skips_hub_recheck_on_static_subresources_and_passes_no_wait_after():
+    import hashlib
+    import time
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.pod_browser.contracts import (
+        BrowserBinding,
+        BrowserExecutionScope,
+        BrowserNetworkPermit,
+        BrowserRequest,
+    )
+    from hushh_mcp.services.pod_browser.credential_contracts import (
+        CredentialDescriptor,
+        CredentialLease,
+        CredentialUseRequest,
+    )
+    from hushh_mcp.services.pod_browser.credential_network import CredentialSubmission
+    from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker
+    from hushh_mcp.services.pod_browser.playwright_credentials import PrivateEntryTargets
+
+    binding = BrowserBinding(
+        owner_id="owner",
+        pod_id="pod",
+        incarnation="inc",
+        task_id="browser_" + "d" * 32,
+        environment="development",
+        expires_at=int(time.time()) + 600,
+    )
+    scope = BrowserExecutionScope(
+        sequence=2, control_epoch=2, actor="agent", deadline_at=int(time.time()) + 60
+    )
+
+    class Authority:
+        async def check_binding(self, _binding):
+            return None
+
+        async def check_no_pending_dispatch(self, _binding):
+            return None
+
+        async def authorize_request(self, _binding, _request, _commitment):
+            return BrowserNetworkPermit(effect_receipt_required=False)
+
+        async def authorize_credential_request(self, _binding, _request, _commitment, _cred):
+            return BrowserNetworkPermit(effect_receipt_required=True)
+
+        async def journal_dispatch(self, _binding, _request, _commitment):
+            return None
+
+        async def settle_dispatch(self, _binding, _request, _commitment, *, uncertain):
+            return None
+
+    class FakeResponse:
+        status = 200
+        headers = [(b"content-type", b"text/css")]
+
+        async def aiter_stream(self):
+            yield b"body {}"
+
+        async def aclose(self):
+            return None
+
+    class FakePool:
+        async def handle_async_request(self, _req):
+            return FakeResponse()
+
+        async def aclose(self):
+            return None
+
+    broker = BrowserNetworkBroker(
+        binding=binding,
+        allowed_origins=frozenset({"https://example.com"}),
+        authority=Authority(),
+    )
+    broker._pool = FakePool()
+    broker.bind_scope_validator(lambda _s: None)
+
+    rechecks = 0
+
+    async def count_recheck():
+        nonlocal rechecks
+        rechecks += 1
+
+    request = CredentialUseRequest(
+        operation_id="credential_" + "e" * 32,
+        handle="sec_" + "1" * 16,
+        origin="https://example.com",
+        control_epoch=1,
+        targets={
+            "username": {"x": 10, "y": 10},
+            "password": {"x": 10, "y": 40},
+            "submit": {"x": 10, "y": 70},
+        },
+    )
+    submission = CredentialSubmission(
+        binding,
+        CredentialDescriptor(handle=request.handle, origin=request.origin, record_revision=1),
+        request,
+        scope,
+        {
+            "action_url": "https://example.com/authenticate",
+            "encoding": "application/x-www-form-urlencoded",
+        },
+        count_recheck,
+    )
+    broker.bind_credential_authority(submission)
+    broker.bind_credential_check(count_recheck)
+    try:
+        # Pre-completion GETs still recheck live credential authority before IO.
+        await broker.fetch(
+            BrowserRequest(
+                url="https://example.com/css/login.css",
+                method="GET",
+                body=b"",
+                headers=(),
+                scope=scope,
+            )
+        )
+        assert rechecks == 1
+
+        body = b"username=tomsmith&password=pw"
+        await broker.fetch(
+            BrowserRequest(
+                url="https://example.com/authenticate",
+                method="POST",
+                body=body,
+                headers=(("Content-Type", "application/x-www-form-urlencoded"),),
+                scope=scope,
+            ),
+            credential_proof={
+                "kind": "submit",
+                "operation_id": request.operation_id,
+                "request_id": "req-1",
+                "action_url": "https://example.com/authenticate",
+                "body_sha256": hashlib.sha256(body).hexdigest(),
+            },
+        )
+        assert submission.completed is True
+        assert rechecks == 3
+
+        # Once the credential POST + redirects have completed, static GET subresources
+        # on the landing page do not repeat remote hub rechecks per asset.
+        await broker.fetch(
+            BrowserRequest(
+                url="https://example.com/css/app.css",
+                method="GET",
+                body=b"",
+                headers=(),
+                scope=scope,
+            )
+        )
+        assert rechecks == 3
+    finally:
+        await broker.close()
+
+    click_kwargs: list[dict] = []
+
+    class FakeElement:
+        def __init__(self):
+            self.filled: list[str] = []
+
+        async def fill(self, value: str):
+            self.filled.append(value)
+
+        async def click(self, **kwargs):
+            click_kwargs.append(kwargs)
+
+    targets = PrivateEntryTargets(
+        SimpleNamespace(url="https://example.com/login"),
+        request,
+        navigation_cleanup=SimpleNamespace(arm=lambda _req: asyncio.sleep(0)),
+    )
+    targets.elements = {
+        "username": FakeElement(),
+        "password": FakeElement(),
+        "submit": FakeElement(),
+    }
+    targets.recheck = lambda: asyncio.sleep(0)  # type: ignore[method-assign]
+    lease = CredentialLease(bytearray(b"tomsmith"), bytearray(b"secret"), lambda: asyncio.sleep(0))
+    try:
+        await targets.fill_submit(lease, check=lambda: asyncio.sleep(0))
+    finally:
+        lease.clear()
+    assert click_kwargs == [{"no_wait_after": True}]
+
+
+async def test_trusted_value_retries_once_with_refreshed_main_frame_id_after_navigation():
+    from hushh_mcp.services.pod_browser.playwright_secret_cleanup import trusted_value
+
+    worlds: list[str] = []
+
+    class SwappingCdp:
+        def __init__(self, *, fail_twice: bool = False) -> None:
+            self.fail_twice = fail_twice
+            self.attempts = 0
+
+        async def send(self, method: str, params: dict | None = None):
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": "frame-after-redirect"}}}
+            if method == "Page.createIsolatedWorld":
+                assert params is not None
+                worlds.append(params["frameId"])
+                self.attempts += 1
+                if self.attempts == 1 or self.fail_twice:
+                    raise RuntimeError("Execution context was destroyed")
+                return {"executionContextId": 77}
+            if method == "Runtime.evaluate":
+                return {"result": {"value": True}}
+            raise AssertionError(method)
+
+    assert await trusted_value(SwappingCdp(), "frame-before-redirect", "x => x", True) is True
+    assert worlds == ["frame-before-redirect", "frame-after-redirect"]
+
+    with pytest.raises(RuntimeError, match="Execution context was destroyed"):
+        await trusted_value(SwappingCdp(fail_twice=True), "frame-before-redirect", "x => x", True)

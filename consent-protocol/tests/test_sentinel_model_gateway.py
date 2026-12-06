@@ -29,6 +29,7 @@ from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
     MODEL_GATEWAY_PATH_FORBIDDEN,
     MODEL_SURROGATE_IP_MISMATCH,
     SentinelProxyRuntime,
+    build_base_lease_rules_from_env,
 )
 
 
@@ -356,6 +357,94 @@ def test_sentinel_stateless_model_surrogate_survives_proxy_restart_and_ha_replic
         sentinel_b.stop()
 
 
+def _discard(*replicas: SentinelProxyRuntime) -> None:
+    """These replicas never serve, so their sockets are closed without waiting on a serve loop."""
+    for replica in replicas:
+        for server in (replica.proxy_server, replica.control_server, replica.model_gateway_server):
+            server.server_close()
+
+
+def _replica(clock: dict[str, int]) -> SentinelProxyRuntime:
+    ctrl_token = "ctrl-sentinel-ha-ip-reuse-01234567"
+    return SentinelProxyRuntime(
+        hmac_key=b"S" * 32,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        vertex_token_provider=lambda: "ya29.ha_token",
+        clock_s=lambda: clock["ts"],
+    )
+
+
+def test_a_reused_pod_ip_never_fails_the_new_lease_on_a_replica_that_missed_the_release() -> None:
+    """Control calls reach one replica, so the other keeps its old IP record when a pod IP is reused."""
+    clock = {"ts": 1_700_000_000}
+    replica_a, replica_b = _replica(clock), _replica(clock)
+    ip = "10.111.128.130"
+    try:
+        # The first owner's lease was announced to both replicas; its release reached only A.
+        for replica in (replica_a, replica_b):
+            replica.set_lease_policy("lease_old", {}, owner_id="owner_old", pod_ip=ip)
+        replica_a.delete_lease("lease_old")
+
+        # Hours later the pod IP is reused by a new owner. The policy and the token both go to A.
+        clock["ts"] += 3 * 3600
+        replica_a.set_lease_policy("lease_new", {}, owner_id="owner_new", pod_ip=ip)
+        token, _ = replica_a.mint_model_surrogate(
+            lease_id="lease_new", owner_id="owner_new", ttl_seconds=3600
+        )
+
+        # The pod's calls land on either replica. Both must accept it, every time.
+        for _ in range(3):
+            assert replica_a.authorize_model_surrogate(token, client_ip=ip).lease_id == "lease_new"
+            assert replica_b.authorize_model_surrogate(token, client_ip=ip).lease_id == "lease_new"
+    finally:
+        _discard(replica_a, replica_b)
+
+
+def test_a_token_minted_on_a_replica_that_never_saw_the_pod_is_bound_to_the_pod_by_the_gateway() -> (
+    None
+):
+    """Policy and token are requested together and may land on different replicas."""
+    clock = {"ts": 1_700_000_000}
+    replica_a, replica_b = _replica(clock), _replica(clock)
+    ip = "10.111.128.131"
+    try:
+        replica_a.set_lease_policy("lease_split", {}, owner_id="owner_split", pod_ip=ip)
+        token, _ = replica_b.mint_model_surrogate(
+            lease_id="lease_split", owner_id="owner_split", ttl_seconds=3600, pod_ip=ip
+        )
+        assert replica_a.authorize_model_surrogate(token, client_ip=ip).lease_id == "lease_split"
+        assert replica_b.authorize_model_surrogate(token, client_ip=ip).lease_id == "lease_split"
+        # Bound to the pod: any other address is refused on both replicas.
+        for replica in (replica_a, replica_b):
+            with pytest.raises(SentinelEgressError) as other:
+                replica.authorize_model_surrogate(token, client_ip="10.111.128.200")
+            assert other.value.code == MODEL_SURROGATE_IP_MISMATCH
+    finally:
+        _discard(replica_a, replica_b)
+
+
+def test_an_older_lease_token_is_still_refused_once_a_newer_lease_owns_the_ip() -> None:
+    """The newest lease owns an address. An older token presented from it is a mismatch."""
+    clock = {"ts": 1_700_000_000}
+    replica = _replica(clock)
+    ip = "10.111.128.132"
+    try:
+        replica.set_lease_policy("lease_first", {}, owner_id="owner_first", pod_ip=ip)
+        old_token, _ = replica.mint_model_surrogate(
+            lease_id="lease_first", owner_id="owner_first", ttl_seconds=3600
+        )
+        clock["ts"] += 600
+        replica.set_lease_policy("lease_second", {}, owner_id="owner_second", pod_ip=ip)
+        with pytest.raises(SentinelEgressError) as stale:
+            replica.authorize_model_surrogate(old_token, client_ip=ip)
+        assert stale.value.code == MODEL_SURROGATE_IP_MISMATCH
+    finally:
+        _discard(replica)
+
+
 def test_sentinel_model_gateway_aborts_upstream_when_client_disconnects() -> None:
     """Client disconnect immediately aborts upstream consumption and logs an abort audit."""
     started = threading.Event()
@@ -448,3 +537,375 @@ def test_sentinel_disconnect_watcher_invokes_registered_upstream_closer() -> Non
         server_sock.close()
         if watcher is not None:
             watcher.join(timeout=1.0)
+
+
+def test_single_turn_gene_routes_through_sentinel_gateway_in_pod_mode(monkeypatch) -> None:
+    """Single-turn ADK genes (such as one_document_period) route via Sentinel :8082 in pod mode."""
+    from pathlib import Path
+
+    from hushh_mcp.hushh_adk.manifest import ManifestLoader
+    from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent
+    from hushh_mcp.one_adk.document_period_assessment import (
+        GENE_ID,
+        DocumentPeriodAssessmentOutput,
+    )
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_URL", "http://sentinel.internal:8082")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", "hsur_" + "a" * 48)
+    monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda-dev")
+    monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_LOCATION", "global")
+
+    manifest = ManifestLoader.load(
+        str(Path(__file__).resolve().parents[1] / "hushh_mcp/agents/one/agent.yaml")
+    )
+    gene = next(child for child in manifest.subagents if child.id == GENE_ID)
+    agent = build_single_turn_agent(gene, output_schema=DocumentPeriodAssessmentOutput)
+    assert isinstance(agent.model, Gemini)
+    assert agent.model.client is not None
+
+
+def test_multi_replica_sentinel_extends_stateless_surrogate_across_replicas() -> None:
+    """Policy sync propagates lease surrogate TTL across independent Sentinel replicas past initial token expiry."""
+    now = {"ts": 1_700_000_000}
+    hmac_key = b"H" * 32
+    ctrl_token = "ctrl-sentinel-multi-replica-012345"
+    sentinel_a = SentinelProxyRuntime(
+        hmac_key=hmac_key,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        clock_s=lambda: now["ts"],
+    )
+    sentinel_b = SentinelProxyRuntime(
+        hmac_key=hmac_key,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        clock_s=lambda: now["ts"],
+    )
+    sentinel_a.start_background()
+    sentinel_b.start_background()
+    try:
+        ctrl_a = SentinelControlClient(
+            base_url=f"http://127.0.0.1:{sentinel_a.control_port}",
+            control_token=ctrl_token,
+        )
+        ctrl_b = SentinelControlClient(
+            base_url=f"http://127.0.0.1:{sentinel_b.control_port}",
+            control_token=ctrl_token,
+        )
+        surrogate = ctrl_a.mint_model_surrogate(
+            lease_id="lease_multi",
+            owner_id="ha1_multi",
+            ttl_seconds=3600,
+            pod_ip="10.42.0.9",
+        )
+        # Advance 65 minutes past the initial 3600s token payload timestamp.
+        now["ts"] += 3900
+        with pytest.raises(SentinelEgressError):
+            sentinel_b.authorize_model_surrogate(surrogate, client_ip="10.42.0.9")
+
+        # Syncing active lease policy with surrogate_ttl_seconds to replica B extends lease validity.
+        assert ctrl_b.set_lease_policy_with_ip(
+            lease_id="lease_multi",
+            owner_id="ha1_multi",
+            pod_ip="10.42.0.9",
+            surrogate_ttl_seconds=14400,
+        )
+        grant = sentinel_b.authorize_model_surrogate(surrogate, client_ip="10.42.0.9")
+        assert grant.lease_id == "lease_multi"
+        assert grant.owner_id == "ha1_multi"
+
+        # Deleting the lease revokes the extended surrogate immediately.
+        assert ctrl_b.delete_lease("lease_multi")
+        with pytest.raises(SentinelEgressError):
+            sentinel_b.authorize_model_surrogate(surrogate, client_ip="10.42.0.9")
+    finally:
+        sentinel_a.stop()
+        sentinel_b.stop()
+
+
+def test_multi_replica_sentinel_base_lease_rules_prevent_connect_split_brain(monkeypatch) -> None:
+    """Replica B admits claimed X-Hussh-Lease-Id CONNECT tunnels even when PUT /policy hit Replica A."""
+    dev_rules = build_base_lease_rules_from_env({"HUSHH_DEPLOY_ENV": "dev"})
+    prod_rules = build_base_lease_rules_from_env({"HUSHH_DEPLOY_ENV": "production"})
+    assert dev_rules.get("*") == "allow"
+    assert prod_rules.get("*") is None
+    assert prod_rules.get("gmail.googleapis.com") == "allow"
+
+    sink_sock, sink_port, accepted = _start_connect_sink()
+    real_create_connection = socket.create_connection
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda addr, *args, **kwargs: (
+            _connect_local_sink(sink_port)
+            if addr[0] == "93.184.216.34"
+            else real_create_connection(addr, *args, **kwargs)
+        ),
+    )
+
+    ctrl_token = "ctrl-sentinel-connect-ha-01234567"
+    sentinel_b = SentinelProxyRuntime(
+        hmac_key=b"B" * 32,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        default_mode="deny",
+        base_lease_rules=dev_rules,
+        dns_resolver=lambda _host, _port: ["93.184.216.34"],
+    )
+    sentinel_b.start_background()
+    try:
+        # Unclaimed CONNECT without X-Hussh-Lease-Id is still denied 403.
+        conn_unclaimed = http.client.HTTPConnection("127.0.0.1", sentinel_b.proxy_port, timeout=5)
+        try:
+            conn_unclaimed.request("CONNECT", "practicetestautomation.com:443")
+            resp_unclaimed = conn_unclaimed.getresponse()
+        finally:
+            conn_unclaimed.close()
+        assert resp_unclaimed.status == 403
+
+        # Claimed CONNECT with X-Hussh-Lease-Id succeeds on Replica B even before PUT /policy arrives.
+        conn_claimed = http.client.HTTPConnection("127.0.0.1", sentinel_b.proxy_port, timeout=5)
+        try:
+            conn_claimed.request(
+                "CONNECT",
+                "practicetestautomation.com:443",
+                headers={"X-Hussh-Lease-Id": "lease_ha_1", "X-Hussh-Owner-Id": "ha1_owner_1"},
+            )
+            resp_claimed = conn_claimed.getresponse()
+        finally:
+            conn_claimed.close()
+        assert resp_claimed.status == 200
+        assert accepted.wait(timeout=1.5)
+
+        # Revoking the lease immediately blocks further CONNECT tunnels on Replica B.
+        sentinel_b.delete_lease("lease_ha_1")
+        conn_revoked = http.client.HTTPConnection("127.0.0.1", sentinel_b.proxy_port, timeout=5)
+        try:
+            conn_revoked.request(
+                "CONNECT",
+                "practicetestautomation.com:443",
+                headers={"X-Hussh-Lease-Id": "lease_ha_1", "X-Hussh-Owner-Id": "ha1_owner_1"},
+            )
+            resp_revoked = conn_revoked.getresponse()
+        finally:
+            conn_revoked.close()
+        assert resp_revoked.status == 403
+    finally:
+        sink_sock.close()
+        sentinel_b.stop()
+
+
+def _connect_local_sink(port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(5.0)
+    sock.connect(("127.0.0.1", port))
+    return sock
+
+
+def test_sentinel_live_websocket_upgrade_auth_location_and_bidirectional_tunnel(
+    monkeypatch,
+) -> None:
+    import base64
+    import hashlib
+
+    from api.routes.one import pod_capabilities
+    from hushh_mcp.runtime_providers import live_compatibility, sentinel_gemini
+
+    captured_dial: list[tuple[str, int]] = []
+    captured_upgrade: list[bytes] = []
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    upstream_port = int(srv.getsockname()[1])
+
+    def _fake_vertex_ws() -> None:
+        conn, _ = srv.accept()
+        try:
+            conn.settimeout(5.0)
+            req = bytearray()
+            while b"\r\n\r\n" not in req:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                req.extend(chunk)
+            captured_upgrade.append(bytes(req))
+            ws_key = ""
+            for line in req.decode("ascii").split("\r\n"):
+                if line.lower().startswith("sec-websocket-key:"):
+                    ws_key = line.split(":", 1)[1].strip()
+            accept = base64.b64encode(
+                hashlib.sha1(
+                    (ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii"),
+                    usedforsecurity=False,
+                ).digest()
+            ).decode("ascii")
+            conn.sendall(
+                (
+                    "HTTP/1.1 101 Switching Protocols\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    "SETUP_COMPLETE_FRAME"
+                ).encode("ascii")
+            )
+            echoed = conn.recv(1024)
+            if echoed:
+                conn.sendall(b"ECHO:" + echoed)
+        finally:
+            conn.close()
+
+    def _dial(host: str, port: int) -> socket.socket:
+        captured_dial.append((host, port))
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(5.0)
+        s.connect(("127.0.0.1", upstream_port))
+        return s
+
+    ctrl_token = "test-control-value-aaaa"
+    stub_upstream_bearer = "stub-upstream-value"
+    runtime = SentinelProxyRuntime(
+        hmac_key=b"V" * 32,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        vertex_token_provider=lambda: stub_upstream_bearer,
+        live_ws_dialer=_dial,
+    )
+    runtime.start_background()
+    try:
+        ctrl = SentinelControlClient(
+            base_url=f"http://127.0.0.1:{runtime.control_port}", control_token=ctrl_token
+        )
+        assert ctrl.set_lease_policy_with_ip(
+            lease_id="lease_live_1", owner_id="ha1_voice_owner", pod_ip="127.0.0.1"
+        )
+        surrogate = ctrl.mint_model_surrogate(
+            lease_id="lease_live_1", owner_id="ha1_voice_owner", ttl_seconds=3600
+        )
+
+        ws_path = "/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent"
+
+        # 1. Unauthenticated upgrade rejected with 401 before dialing upstream.
+        conn = http.client.HTTPConnection("127.0.0.1", runtime.model_gateway_port, timeout=5)
+        conn.request(
+            "GET",
+            ws_path,
+            headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "abc=="},
+        )
+        assert conn.getresponse().status == 401
+        conn.close()
+        assert captured_dial == []
+
+        # 2. Invalid/global location rejected with 400 (SSRF / non-regional guard).
+        conn = http.client.HTTPConnection("127.0.0.1", runtime.model_gateway_port, timeout=5)
+        conn.request(
+            "GET",
+            ws_path,
+            headers={
+                "Authorization": f"Bearer {surrogate}",
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Sec-WebSocket-Key": "abc==",
+                "X-Hussh-Vertex-Location": "evil.example.com",
+            },
+        )
+        assert conn.getresponse().status == 400
+        conn.close()
+        assert captured_dial == []
+
+        # 3. Non-allowlisted /ws/ path fails closed with 403.
+        conn = http.client.HTTPConnection("127.0.0.1", runtime.model_gateway_port, timeout=5)
+        conn.request(
+            "GET",
+            "/ws/google.cloud.aiplatform.v1beta1.OtherService/OtherMethod",
+            headers={
+                "Authorization": f"Bearer {surrogate}",
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Sec-WebSocket-Key": "abc==",
+            },
+        )
+        assert conn.getresponse().status == 403
+        conn.close()
+
+        # 4. Valid surrogate swaps Authorization outside sandbox and tunnels bidirectionally.
+        t = threading.Thread(target=_fake_vertex_ws, daemon=True)
+        t.start()
+        raw_sock = socket.create_connection(("127.0.0.1", runtime.model_gateway_port), timeout=5.0)
+        try:
+            sample_ws_key = base64.b64encode(b"the sample nonce").decode("ascii")
+            raw_sock.sendall(
+                (
+                    f"GET {ws_path} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{runtime.model_gateway_port}\r\n"
+                    f"Authorization: Bearer {surrogate}\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Key: {sample_ws_key}\r\n"
+                    "Sec-WebSocket-Version: 13\r\n"
+                    "X-Hussh-Vertex-Location: us-central1\r\n\r\n"
+                ).encode("ascii")
+            )
+            resp = b""
+            while b"SETUP_COMPLETE_FRAME" not in resp:
+                resp += raw_sock.recv(4096)
+            assert resp.startswith(b"HTTP/1.1 101 Switching Protocols\r\n")
+            raw_sock.sendall(b"CLIENT_AUDIO_PING")
+            assert raw_sock.recv(4096) == b"ECHO:CLIENT_AUDIO_PING"
+        finally:
+            raw_sock.close()
+        t.join(timeout=3.0)
+
+        assert captured_dial == [("us-central1-aiplatform.googleapis.com", 443)]
+        upstream_text = captured_upgrade[0].decode("ascii")
+        assert f"Authorization: Bearer {stub_upstream_bearer}" in upstream_text
+        assert surrogate not in upstream_text
+
+        events = [entry.event_type for entry in runtime.audit_sink.entries()]
+        assert "MODEL_GATEWAY_LIVE_OPEN" in events
+        assert "MODEL_GATEWAY_LIVE_CLOSE" in events
+
+        # 5. Client WS base URL preserves ws://, disables proxy, and forwards regional header.
+        monkeypatch.setenv("HUSSH_POD_MODE", "1")
+        monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+        monkeypatch.delenv("GENAI_GOOGLE_CLOUD_PROJECT", raising=False)
+        monkeypatch.setenv(
+            "HUSSH_MODEL_GATEWAY_URL", f"http://127.0.0.1:{runtime.model_gateway_port}"
+        )
+        monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", surrogate)
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+        monkeypatch.delenv("HUSSH_SENTINEL_VERTEX_PROJECT", raising=False)
+
+        assert pod_capabilities.vertex_model_configured() is True
+        assert sentinel_gemini.sentinel_vertex_project() == "hushh-pda"
+
+        client = build_sentinel_genai_client(location="us-central1")
+        assert (
+            client._api_client._websocket_base_url(client._api_client._http_options)
+            == f"ws://127.0.0.1:{runtime.model_gateway_port}"
+        )
+        assert client._api_client._websocket_ssl_ctx == {"proxy": None}
+        assert client._api_client._http_options.headers["X-Hussh-Vertex-Location"] == "us-central1"
+
+        # 6. Hosted managed AI profile and explicit local pin participate in precedence.
+        monkeypatch.delenv("ONE_LIVE_MODEL_OVERRIDE", raising=False)
+        monkeypatch.delenv("AGENT_ONE_ADK_MODEL", raising=False)
+        monkeypatch.delenv("VERTEX_LIVE_MODEL_ID", raising=False)
+        assert live_compatibility.configured_one_live_model() == "gemini-3.8-live"
+        monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
+        monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", "gemini-live-2.5-flash-native-audio")
+        assert (
+            live_compatibility.configured_one_live_model() == "gemini-live-2.5-flash-native-audio"
+        )
+    finally:
+        runtime.stop()
+        srv.close()

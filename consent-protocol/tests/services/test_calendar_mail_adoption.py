@@ -8,7 +8,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hushh_mcp.services.calendar_mail_adoption import adopt_primary_mail_grant
+from hushh_mcp.services.calendar_mail_adoption import (
+    adopt_primary_mail_grant,
+    mail_scopes_missing,
+)
 from hushh_mcp.services.google_calendar_authorization import (
     CALENDAR_MAIL_READ_SCOPE,
     CALENDAR_MAIL_SEND_SCOPE,
@@ -115,3 +118,156 @@ async def test_every_other_refusal_leaves_calendar_connected_and_mail_unavailabl
         gmail, same_client=case != "client", refresh="" if case == "no_refresh" else "r"
     )
     assert outcome == "unavailable"
+
+
+_EVERYTHING = (CALENDAR_MAIL_READ_SCOPE, CALENDAR_MAIL_SEND_SCOPE)
+_FULL = f"{CALENDAR_MAIL_READ_SCOPE} {CALENDAR_MAIL_SEND_SCOPE}"
+
+
+def _missing(existing, **overrides):
+    options = {"user_id": "o", "subject": "sub-a", "email": "a@example.com", "same_client": True}
+    return mail_scopes_missing(_gmail(existing), **{**options, **overrides})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "existing,overrides,missing",
+    [
+        ({"status": "connected", "google_sub": "sub-a", "scope_csv": _FULL}, {}, ()),
+        # Read-only Mail: only the send permission is requested.
+        (
+            {"status": "connected", "google_sub": "sub-a", "scope_csv": CALENDAR_MAIL_READ_SCOPE},
+            {},
+            (CALENDAR_MAIL_SEND_SCOPE,),
+        ),
+        (
+            {"status": "connected", "google_sub": "sub-a", "scope_csv": CALENDAR_MAIL_SEND_SCOPE},
+            {},
+            (CALENDAR_MAIL_READ_SCOPE,),
+        ),
+        # The address stands in only when no verified subject is known on either side.
+        (
+            {"status": "connected", "google_email": "A@Example.com", "scope_csv": _FULL},
+            {"subject": ""},
+            (),
+        ),
+        # Another account, an expired grant, no Mail, another OAuth client or an unknown
+        # identity hold nothing reusable, so every Mail scope is still requested.
+        ({"status": "connected", "google_sub": "sub-b", "scope_csv": _FULL}, {}, _EVERYTHING),
+        (
+            {"status": "connected", "google_email": "b@example.com", "scope_csv": _FULL},
+            {"subject": ""},
+            _EVERYTHING,
+        ),
+        (
+            {"status": "connected", "revoked": True, "google_sub": "sub-a", "scope_csv": _FULL},
+            {},
+            _EVERYTHING,
+        ),
+        (None, {}, _EVERYTHING),
+        (
+            {"status": "connected", "google_sub": "sub-a", "scope_csv": _FULL},
+            {"same_client": False},
+            _EVERYTHING,
+        ),
+        (
+            {"status": "connected", "google_sub": "sub-a", "scope_csv": _FULL},
+            {"subject": "", "email": ""},
+            _EVERYTHING,
+        ),
+    ],
+    ids=[
+        "holds-both",
+        "needs-send",
+        "needs-read",
+        "same-email",
+        "other-sub",
+        "other-email",
+        "revoked",
+        "none",
+        "other-client",
+        "unknown-identity",
+    ],
+)
+async def test_calendar_asks_only_for_the_mail_scopes_this_identity_lacks(
+    existing, overrides, missing
+):
+    assert await _missing(existing, **overrides) == missing
+
+
+def _consent_service(monkeypatch, *, primary, mail_row, client="client"):
+    from hushh_mcp.services import gmail_receipts_service
+    from hushh_mcp.services.google_connection_service import GoogleConnectionService
+
+    gmail = _gmail(mail_row)
+    gmail._oauth_client_id.return_value = client
+    monkeypatch.setattr(gmail_receipts_service, "get_gmail_receipts_service", lambda: gmail)
+    service = GoogleConnectionService(db=object())
+    monkeypatch.setattr(service, "_client_id", lambda: "client")
+    service._connection = AsyncMock(return_value=primary)
+    return service
+
+
+async def _mail_scopes(service, **overrides):
+    options = {
+        "user_id": "o",
+        "service": "calendar",
+        "calendar_additional": False,
+        "login_hint": None,
+        "include_mail_access": True,
+    }
+    return await service._calendar_mail_scopes(**{**options, **overrides})
+
+
+@pytest.mark.asyncio
+async def test_calendar_consent_requests_only_what_mail_does_not_already_hold(monkeypatch):
+    primary = {
+        "status": "connected",
+        "provider_subject": "sub-a",
+        "provider_email": "a@example.com",
+    }
+    held = {"status": "connected", "google_sub": "sub-a", "scope_csv": _FULL}
+    read_only = {**held, "scope_csv": CALENDAR_MAIL_READ_SCOPE}
+    assert await _mail_scopes(_consent_service(monkeypatch, primary=primary, mail_row=held)) == ()
+    assert await _mail_scopes(
+        _consent_service(monkeypatch, primary=primary, mail_row=read_only)
+    ) == (CALENDAR_MAIL_SEND_SCOPE,)
+    # Another account on Calendar, a revoked grant, another OAuth client, or an account added
+    # beside the primary one ask for everything; a consent that never asked for Mail adds none.
+    other = {**primary, "provider_subject": "sub-b"}
+    assert (
+        await _mail_scopes(_consent_service(monkeypatch, primary=other, mail_row=held))
+        == _EVERYTHING
+    )
+    revoked = {**held, "revoked": True}
+    assert (
+        await _mail_scopes(_consent_service(monkeypatch, primary=primary, mail_row=revoked))
+        == _EVERYTHING
+    )
+    foreign = _consent_service(monkeypatch, primary=primary, mail_row=held, client="other-client")
+    assert await _mail_scopes(foreign) == _EVERYTHING
+    added = _consent_service(monkeypatch, primary=primary, mail_row=held)
+    assert await _mail_scopes(added, calendar_additional=True) == _EVERYTHING
+    assert await _mail_scopes(added, include_mail_access=False) == ()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reuse_probe_never_blocks_the_calendar_consent(monkeypatch):
+    service = _consent_service(monkeypatch, primary=None, mail_row=None)
+    service._connection = AsyncMock(side_effect=RuntimeError("database unavailable"))
+    assert await _mail_scopes(service) == _EVERYTHING
+
+
+def test_a_send_only_request_is_adopted_onto_the_read_grant_google_returns():
+    from hushh_mcp.services.google_calendar_authorization import optional_scopes
+
+    narrowed = optional_scopes(
+        include_meeting_files=False,
+        include_mail_access=True,
+        mail_scopes=(CALENDAR_MAIL_SEND_SCOPE,),
+    )
+    assert narrowed == (CALENDAR_MAIL_SEND_SCOPE,)
+    # include_granted_scopes returns the earlier read grant alongside the new send grant.
+    grant = mail_grant(narrowed, _FULL)
+    assert grant.requested and grant.read and grant.send
+    assert mail_grant(narrowed, CALENDAR_MAIL_SEND_SCOPE).read is False

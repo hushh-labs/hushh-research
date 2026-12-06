@@ -30,6 +30,7 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
 FOLLOW_UP_TOOL_NAME = "suggest_follow_ups"
+SIDECAR_PRESENTATION_TOOL_NAMES = frozenset({"react_to_message", FOLLOW_UP_TOOL_NAME})
 MIN_SUGGESTIONS = 2
 MAX_SUGGESTIONS = 3
 # The instruction asks for about 60 characters; a chip longer than this is a
@@ -95,16 +96,26 @@ def model_step_has_answer_text(tool_context: Any) -> bool:
 
 
 def ends_turn_after_answer_and_only_call(tool_context: ToolContext, tool_name: str) -> bool:
-    """Only a presentation call after visible answer text may close the model step.
+    """Only pure sidecar presentation calls after visible answer text may close the model step.
 
-    A real tool in the same response still needs its result summarized. Matching
+    A real tool in the same response still needs its result summarized. Pure
+    presentation sidecars (``react_to_message`` and ``suggest_follow_ups``)
+    carry no model-facing state to summarize, so they may run alone or paired
+    together (at most once each) without forcing an extra model call. Matching
     the call ID also prevents a parallel callback from closing another call's
     step when ADK merges their actions.
     """
     step = _current_model_step(tool_context)
     calls = [call for event in step for call in event.get_function_calls()]
     call_id = getattr(tool_context, "function_call_id", None)
-    if len(calls) != 1 or calls[0].name != tool_name or calls[0].id != call_id:
+    if not calls or tool_name not in SIDECAR_PRESENTATION_TOOL_NAMES:
+        return False
+    names = [call.name for call in calls]
+    if len(set(names)) != len(names):
+        return False
+    if any(name not in SIDECAR_PRESENTATION_TOOL_NAMES for name in names):
+        return False
+    if not any(call.name == tool_name and call.id == call_id for call in calls):
         return False
     return _has_answer_text(step)
 
@@ -113,10 +124,11 @@ async def suggest_follow_ups(suggestions: list[str], tool_context: ToolContext) 
     """Offer the person 2-3 short next questions, specific to what you just answered.
 
     Call this only in typed chat, only after a substantive answer where a natural
-    next step exists, and only as the LAST part of the same response that holds
-    your answer, alone, never together with another tool call. Each suggestion is
-    something the person could send you next, in their own voice, at most about
-    60 characters, and something your own tools can actually do.
+    next step exists, and only at the end of the same response that holds your
+    answer (alone or paired with react_to_message, never alongside any other tool
+    call). Each suggestion is something the person could send you next, in their
+    own voice, at most about 60 characters, and something your own tools can
+    actually do.
     """
     if tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return {"status": "unavailable"}
@@ -136,7 +148,8 @@ FOLLOW_UP_INSTRUCTION = (
     "60 characters) that the person could send you next, written in their voice and "
     "specific to what you just discussed -- for example, after listing tomorrow's "
     "meetings, 'Find a free hour after my 2pm'. Write your full answer first, then "
-    "make this the only tool call in that response. Do not call it on most turns: "
+    "emit this (alone or alongside react_to_message, never with any other tool call) "
+    "at the end of that response. Do not call it on most turns: "
     "skip it after greetings, thanks, small talk, errors or anything you could not "
     "do, clarifying questions, consent, approval or review cards, drafts waiting for "
     "a Send or confirm tap, and onboarding or setup steps, which have their own "

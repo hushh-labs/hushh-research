@@ -1,6 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 470,
+  "expected_migration_version": 478,
+  "expected_schema_head": 478,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -771,6 +772,63 @@
       "processed_at",
       "assessment_version",
       "outcome"
+    ],
+    "calendar_event_index": [
+      "account_id",
+      "all_day",
+      "calendar_id",
+      "change_seq",
+      "end_at",
+      "etag",
+      "event_id",
+      "generation",
+      "ical_uid_digest",
+      "is_recurring_master",
+      "original_start",
+      "provider_updated",
+      "recurring_event_id",
+      "start_at",
+      "status",
+      "time_zone",
+      "transparency",
+      "user_id"
+    ],
+    "calendar_holds": [
+      "account_id",
+      "calendar_id",
+      "confirmed_event_id",
+      "created_at",
+      "end_at",
+      "expires_at",
+      "hold_id",
+      "organizer_hash",
+      "provider_event_id",
+      "review_id",
+      "settled_at",
+      "source_calendar_id",
+      "source_event_id",
+      "start_at",
+      "state",
+      "state_reason",
+      "updated_at",
+      "user_id"
+    ],
+    "calendar_sync_cursors": [
+      "account_id",
+      "calendar_id",
+      "change_seq",
+      "created_at",
+      "failure_reason",
+      "generation",
+      "grant_digest",
+      "last_attempt_at",
+      "last_full_sync_at",
+      "last_success_at",
+      "lease_until",
+      "state",
+      "sync_token",
+      "updated_at",
+      "user_id"
     ],
     "chat_push_device_deliveries": [
       "accepted_at",
@@ -2489,6 +2547,22 @@
       "user_id",
       "wallet_id"
     ],
+    "hussh_coin_escrows": [
+      "amount_coins",
+      "created_at",
+      "escrow_id",
+      "owner_user_id",
+      "request_id",
+      "requester_user_id",
+      "settled_at",
+      "status",
+      "stripe_funded_coins",
+      "stripe_mode",
+      "stripe_payment_intent_id",
+      "terms_digest",
+      "updated_at",
+      "wallet_funded_coins"
+    ],
     "information_exchange_envelopes": [
       "amount_cents",
       "artifacts_json",
@@ -2913,6 +2987,7 @@
       "created_at",
       "enabled",
       "enabled_at",
+      "expires_at",
       "rule_version",
       "scope_kind",
       "updated_at",
@@ -2948,6 +3023,26 @@
     ],
     "one_location_circles": [
       "photo_url"
+    ],
+    "one_location_geofence_rules": [
+      "created_at",
+      "expires_at",
+      "id",
+      "metadata",
+      "owner_user_id",
+      "place_kind",
+      "place_label",
+      "precision",
+      "public_lat",
+      "public_lng",
+      "public_place_id",
+      "radius_meters",
+      "recipient_user_ids",
+      "share_duration_hours",
+      "status",
+      "trigger_type",
+      "triggered_at",
+      "updated_at"
     ],
     "one_location_nearby_check_in_preferences": [
       "allow_connection_requests",
@@ -3042,6 +3137,12 @@
       "result_content_revision",
       "result_manifest_revision",
       "result_archived_revision_id"
+    ],
+    "one_location_request_blocks": [
+      "blocked_user_id",
+      "created_at",
+      "owner_user_id",
+      "reason"
     ],
     "one_location_sos_voice_preferences": [
       "created_at",
@@ -3406,6 +3507,7 @@
       "recipient_key_id",
       "request_id",
       "sender_ephemeral_public_key_jwk",
+      "shared_object_id",
       "source_revisions"
     ],
     "pkm_answer_owner_payouts": [
@@ -3502,6 +3604,7 @@
       "scope"
     ],
     "pkm_answer_requests": [
+      "agreed_amount_cents",
       "amount_cents",
       "answer_deadline_at",
       "answered_at",
@@ -3513,7 +3616,15 @@
       "created_at",
       "currency",
       "declined_at",
+      "disposed_at",
+      "escrow_id",
       "expires_at",
+      "linked_browser_task_id",
+      "negotiation_history",
+      "negotiation_round",
+      "negotiation_state",
+      "not_found_reason",
+      "owner_steering_prompt",
       "owner_user_id",
       "period_end",
       "period_start",
@@ -3524,6 +3635,8 @@
       "resolution_lease_until",
       "resolution_mode",
       "resolution_skipped_reason",
+      "revocation_reason",
+      "revoked_at",
       "status",
       "terms_digest",
       "updated_at"
@@ -4213,6 +4326,61 @@
       "created_at",
       "updated_at"
     ],
+    "shared_cipher_envelopes": [
+      "created_at",
+      "dek_epoch",
+      "envelope_id",
+      "object_id",
+      "owner_user_id",
+      "recipient_key_id",
+      "recipient_user_id",
+      "request_id",
+      "updated_at",
+      "wrapped_dek_envelope"
+    ],
+    "shared_cipher_objects": [
+      "active_ref_count",
+      "bucket",
+      "bucket_identity",
+      "ciphertext_bytes",
+      "committed_at",
+      "created_at",
+      "delete_attempts",
+      "deleted_at",
+      "expires_at",
+      "generation",
+      "last_delete_error",
+      "mime_type",
+      "next_retry_at",
+      "object_id",
+      "object_key",
+      "owner_user_id",
+      "plaintext_bytes",
+      "sha256",
+      "staging_expires_at",
+      "state",
+      "updated_at"
+    ],
+    "shared_file_grants": [
+      "created_at",
+      "current_bytes",
+      "current_file_name",
+      "current_object_id",
+      "current_revision",
+      "current_sha256",
+      "dek_epoch",
+      "expires_at",
+      "grant_id",
+      "mode",
+      "needs_dek_rotation",
+      "owner_user_id",
+      "recipient_user_id",
+      "request_id",
+      "revoked_at",
+      "source_file_id",
+      "status",
+      "updated_at"
+    ],
     "shared_files_storage": [
       "bucket",
       "bucket_admission",
@@ -4547,6 +4715,5 @@
       "sign_count",
       "user_id"
     ]
-  },
-  "expected_schema_head": 470
+  }
 }

@@ -342,7 +342,17 @@ class CalendarMeetingArtifacts:
                     facts, ref, scopes, approved=approved, resource_key=file_resource_key
                 )
             )
-            if content and not approved and ref["kind"] == "notes" and result["can_download"]:
+            # Which exact file content a later finding was read from: Drive's own version
+            # and modification time, so a changed file can never be mistaken for the same one.
+            stamp = [str(facts.get(key)) for key in ("version", "modifiedTime") if facts.get(key)]
+            if stamp:
+                result["revision"] = ":".join(stamp)[:96]
+            if (
+                content
+                and not approved
+                and ref["kind"] in {"notes", "transcript"}
+                and result["can_download"]
+            ):
                 await self._preview_browse_note(ref, token, check, result, shortcut_source)
             # A file can stay viewable when download or text extraction is prohibited.
             if await self.drive.get_file_facts(**target_kwargs) != facts or (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -13,9 +14,16 @@ from .task_contracts import BrowserTaskLogPort, BrowserTaskSnapshot
 if TYPE_CHECKING:
     from .task_state import BrowserTaskState
 
+logger = logging.getLogger(__name__)
+
 KIND = "browser_task_v1"
 CLOSED_KIND = "browser_task_closed_v1"
 _TERMINAL = {"completed", "unavailable", "outcome_uncertain", "cancelled"}
+
+
+def _refuse_invalid(reason: str) -> None:
+    logger.warning("pod_browser.task_log_invalid reason=%s", reason)
+    raise BrowserRefused("BROWSER_TASK_LOG_INVALID")
 
 
 async def checkpoint_browser_task(
@@ -27,13 +35,23 @@ async def checkpoint_browser_task(
         await settle_closed_checkpoint(log, task.close_payload)
         return
     task.revision += 1
-    completed = task.closed and task.phase == "completed"
-    value = snapshot(task).model_copy(
+    raw = snapshot(task)
+    monotonic_rev = max(raw.revision, task.last_checkpoint_revision + 1)
+    task.last_checkpoint_revision = monotonic_rev
+    closed_phase = raw.phase if (not task.closed or raw.phase in _TERMINAL) else "outcome_uncertain"
+    completed = task.closed and closed_phase == "completed"
+    value = raw.model_copy(
         update={
+            "revision": monotonic_rev,
+            "phase": closed_phase,
+            "control_owner": "stopped" if task.closed else raw.control_owner,
             "summary": task.summary if completed else None,
             "review": None,
             "approved_origins": (),
             "downloads": (),
+            "credential_request": None,
+            "credential_entry_active": False,
+            "login_capture": None,
         }
     )
     payload = {"request_id": task.request_id, "snapshot": value.model_dump(mode="json")}
@@ -56,19 +74,21 @@ def _checkpoint(record: dict, owner_id: str, pod_id: str) -> tuple[str, BrowserT
         snapshot = BrowserTaskSnapshot.model_validate_json(json.dumps(payload["snapshot"]))
         request_id = payload["request_id"]
         closed = record["kind"] == CLOSED_KIND
-        if (
-            (snapshot.binding.owner_id, snapshot.binding.pod_id) != (owner_id, pod_id)
-            or not isinstance(request_id, str)
-            or not 8 <= len(request_id) <= 128
-            or snapshot.review is not None
-            or snapshot.approved_origins
-            or snapshot.downloads
-            or (snapshot.summary is not None and (not closed or snapshot.phase != "completed"))
-            or (closed and (snapshot.phase not in _TERMINAL or snapshot.control_owner != "stopped"))
-        ):
-            raise ValueError
+        if (snapshot.binding.owner_id, snapshot.binding.pod_id) != (owner_id, pod_id):
+            _refuse_invalid("owner_pod_mismatch")
+        if not isinstance(request_id, str) or not 8 <= len(request_id) <= 128:
+            _refuse_invalid("request_id_bounds")
+        if snapshot.review is not None or snapshot.approved_origins or snapshot.downloads:
+            _refuse_invalid("ephemeral_fields_present")
+        if snapshot.summary is not None and (not closed or snapshot.phase != "completed"):
+            _refuse_invalid("summary_on_non_completed")
+        if closed and (snapshot.phase not in _TERMINAL or snapshot.control_owner != "stopped"):
+            _refuse_invalid("closed_not_terminal_stopped")
         return request_id, snapshot
+    except BrowserRefused:
+        raise
     except (ValueError, KeyError, TypeError):
+        logger.warning("pod_browser.task_log_invalid reason=schema_validation")
         raise BrowserRefused("BROWSER_TASK_LOG_INVALID") from None
 
 
@@ -112,7 +132,12 @@ async def settle_closed_checkpoint(log: BrowserTaskLogPort, payload: dict) -> No
 async def recover_browser_tasks(
     log: BrowserTaskLogPort, owner_id: str, pod_id: str, *, incarnation: str
 ) -> tuple[dict[str, BrowserTaskSnapshot], dict[str, str]]:
-    records = await log.replay()
+    from hushh_mcp.services.pod_commit_log import PodCommitLog
+    from hushh_mcp.services.pod_recovery_projection import replay_owner_records
+
+    records = (
+        await replay_owner_records(log) if isinstance(log, PodCommitLog) else await log.replay()
+    )
     if len(records) > 30000:
         raise BrowserRefused("BROWSER_TASK_HISTORY_LIMIT")
     recovered: dict[str, BrowserTaskSnapshot] = {}
@@ -124,16 +149,18 @@ async def recover_browser_tasks(
             continue
         request_id, snapshot = _checkpoint(record, owner_id, pod_id)
         prior = recovered.get(snapshot.binding.task_id)
-        if prior and (snapshot.revision <= prior.revision or snapshot.binding != prior.binding):
-            raise BrowserRefused("BROWSER_TASK_LOG_INVALID")
+        if prior and snapshot.revision <= prior.revision:
+            _refuse_invalid("revision_non_monotonic")
+        if prior and snapshot.binding != prior.binding:
+            _refuse_invalid("binding_changed")
         if kind == CLOSED_KIND and prior is None:
-            raise BrowserRefused("BROWSER_TASK_LOG_INVALID")
+            _refuse_invalid("closed_without_prior")
         if request_id in requests and requests[request_id] != snapshot.binding.task_id:
-            raise BrowserRefused("BROWSER_TASK_LOG_INVALID")
+            _refuse_invalid("request_id_rebound")
         if kind == CLOSED_KIND:
             closed_tasks.add(snapshot.binding.task_id)
         elif snapshot.binding.task_id in closed_tasks:
-            raise BrowserRefused("BROWSER_TASK_LOG_INVALID")
+            _refuse_invalid("append_after_close")
         if kind == KIND and snapshot.phase == "completed" and snapshot.control_owner != "stopped":
             snapshot = snapshot.model_copy(update={"phase": "outcome_uncertain"})
         if snapshot.binding.incarnation != incarnation:

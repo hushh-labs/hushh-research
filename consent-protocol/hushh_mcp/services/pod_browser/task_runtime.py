@@ -10,10 +10,12 @@ an automatic effect replay or returns private output to One's model.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
+import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Literal
 from uuid import uuid4
 
@@ -32,6 +34,8 @@ from .contracts import (
 )
 from .delivery import BrowserDelivery, BrowserDeliveryPort
 from .information import ConsentedProjectionPort
+from .pause_classifier import classify_pause_reason
+from .session_erasure import SessionMutationState
 from .sessions import BrowserSessions
 from .task_authority import owner_review, prepare_task
 from .task_contracts import (
@@ -70,8 +74,12 @@ class BrowserTaskRuntime:
         clock: Callable[[], float] = time.time,
         availability_check: Callable[[], None] | None = None,
         public_research_only: bool = False,
+        open_public_web: bool = False,
         delivery: BrowserDeliveryPort | None = None,
         environment: Literal["development", "uat"] = "development",
+        credential_source=None,
+        session_context_check: Callable[[], Awaitable[None]] | None = None,
+        session_mutations: SessionMutationState | None = None,
     ) -> None:
         self._owner, self._pod, self._incarnation = owner_id, pod_id, incarnation
         self._environment: Literal["development", "uat"] = (
@@ -84,7 +92,11 @@ class BrowserTaskRuntime:
             availability_check,
             public_research_only,
         )
+        self._open_public_web = bool(open_public_web)
         self._delivery = delivery
+        self._credential_source = credential_source
+        self._session_context_check = session_context_check
+        self._session_mutations = session_mutations
         self._tasks: dict[str, _Task] = {}
         self._request_key = os.urandom(32)
         self._requests: dict[str, str] = {}
@@ -100,6 +112,7 @@ class BrowserTaskRuntime:
             draining=lambda: self._draining,
             checkpoint=self._checkpoint,
             snapshot=self._snapshot,
+            credentials_factory=self._credentials,
         )
         admission.register_drain(incarnation=incarnation, name="pod_browser", callback=self.drain)
 
@@ -135,7 +148,40 @@ class BrowserTaskRuntime:
                 self._sessions_factory is not None and not self._public_research_only
             ),
             public_research_only=self._public_research_only,
+            saved_logins_available=self._credentials_available(),
             **identity,
+        )
+
+    def _credentials_available(self) -> bool:
+        if self._credential_source is None or self._public_research_only:
+            return False
+        from .credential_contracts import require_credential_execution
+
+        try:
+            require_credential_execution(self._launcher.readiness)
+            return True
+        except BrowserRefused:
+            return False
+
+    def _credentials(self, task):
+        if not self._credentials_available():
+            return None
+        from .credential_use import BrowserCredentialUse
+
+        def pending(request):
+            task.private_context = True
+            self._check_private_context(task)
+            task.phase, task.code = "needs_owner", "BROWSER_CREDENTIAL_OWNER_REQUIRED"
+            task.revision += 1
+            task.notify_observers()
+
+        return BrowserCredentialUse(
+            task.control,
+            self._credential_source,
+            task.consent,
+            allowed_origins=task.request.allowed_origins,
+            pending=pending,
+            open_public_web=self._open_public_web,
         )
 
     async def require_owner(self, access: BrowserOwnerAccess) -> None:
@@ -182,7 +228,24 @@ class BrowserTaskRuntime:
         )
         self._hydrated = True
 
+    async def _harvest_owner_login(self, task: _Task, *, promote_pending: bool = False) -> None:
+        if self._public_research_only or task.control is None:
+            return
+        executor = getattr(task.control, "_executor", None)
+        harvest = getattr(executor, "harvest_owner_login", None)
+        if callable(harvest):
+            captured = await harvest(promote_pending=promote_pending)
+            if captured is not None:
+                task.set_captured_login(captured)
+            return
+        take = getattr(executor, "take_ready_owner_login", None)
+        if callable(take):
+            captured = take(promote_pending=promote_pending)
+            if captured is not None:
+                task.set_captured_login(captured)
+
     def _snapshot(self, task: _Task) -> BrowserTaskSnapshot:
+        login_offer = None if self._public_research_only else task.login_capture_offer()
         if task.terminal is not None:
             return task.terminal.model_copy(
                 update={
@@ -190,35 +253,110 @@ class BrowserTaskRuntime:
                     "code": task.code,
                     "revision": task.revision,
                     "capability": self.capability(),
+                    "login_capture": login_offer,
                 }
             )
         control = task.control
+        resolved_control_owner: Literal["agent", "owner", "stopped", "uncertain"] = (
+            "stopped" if task.closed else (control.control_owner if control else "agent")
+        )
         return BrowserTaskSnapshot(
             binding=task.binding,
             phase=task.phase,
-            control_owner=control.control_owner
-            if control
-            else ("stopped" if task.closed else "agent"),
+            control_owner=resolved_control_owner,
             control_epoch=control.control_epoch if control else 1,
             next_sequence=control.next_sequence if control else 1,
             revision=task.revision + (control.revision if control else 0),
             capability=self.capability(),
             code=task.code,
+            pause_reason=classify_pause_reason(
+                phase=task.phase,
+                code=task.code,
+                summary=task.summary,
+                review_purpose=task.review.purpose if task.review else None,
+                control_owner=resolved_control_owner,
+            ),
+            linked_request_id=task.request.linked_request_id if task.request is not None else None,
             downloads=control.downloads.offers if control and control.downloads else (),
             goal_completed=task.model_completed,
+            credential_entry_active=bool(control and control._secret_entry),
+            credential_request=(
+                {
+                    **{
+                        name: getattr(control.credentials.selection, name)
+                        for name in ("operation_id", "origin")
+                    },
+                    # The owner picker keeps its selected sec_id separately.
+                    # Preserve the v1 request wire enum after preparation too.
+                    "handle": "owner_selection",
+                    "lease_key": control.credentials.lease_key,
+                }
+                if control and control.credentials and control.credentials.selection
+                else None
+            ),
+            login_capture=login_offer,
             summary=task.summary,
+            activity_receipt=task.activity_receipt,
             review=task.review,
-            approved_origins=task.request.allowed_origins
+            approved_origins=self._effective_origins(task)
             if task.processing_approved and task.request is not None
             else (),
             viewport=control.viewport if control else None,
+            tabs=control.tabs if control else (),
             input_pending=not task.closed
-            and task.input_worker is not None
-            and not task.input_worker.done(),
+            and any(
+                worker is not None and not worker.done()
+                for worker in (task.input_worker, task.credential_worker)
+            ),
         )
 
+    def _effective_origins(self, task: _Task) -> tuple[str, ...]:
+        if task.request is None:
+            return ()
+        if not self._open_public_web:
+            return task.request.allowed_origins
+        visited = task.control.visited_origins if task.control is not None else ()
+        ordered: list[str] = []
+        for origin in (*visited, *task.request.allowed_origins):
+            if origin not in ordered:
+                ordered.append(origin)
+            if len(ordered) >= 20:
+                break
+        return tuple(ordered)
+
     async def _checkpoint(self, task: _Task) -> None:
+        if (
+            task.closed
+            and task.control
+            and task.control.credentials
+            and task.control.credentials.selection
+        ):
+            from .activity_receipt import activity_receipt
+
+            task.activity_receipt = activity_receipt(
+                kind="browser_sign_in",
+                state="cancelled",
+                task_id=task.binding.task_id,
+                operation_id=task.control.credentials.selection.operation_id,
+            )
+        elif (
+            task.closed
+            and (
+                task.activity_receipt is None
+                or task.activity_receipt.get("kind") == "browser_review"
+            )
+            and task.phase in {"cancelled", "completed"}
+        ):
+            from .activity_receipt import activity_receipt
+
+            task.activity_receipt = activity_receipt(
+                kind="browser_task",
+                state="cancelled" if task.phase == "cancelled" else "completed",
+                task_id=task.binding.task_id,
+                operation_id="task_" + task.binding.task_id[-24:],
+            )
         await checkpoint_browser_task(self._log, task, self._snapshot)
+        task.notify_observers()
 
     def _owner_snapshot(self, task: _Task) -> BrowserTaskSnapshot:
         snapshot = self._snapshot(task)
@@ -251,6 +389,86 @@ class BrowserTaskRuntime:
         await self._reviews.check_binding(task.binding)
         return task
 
+    @staticmethod
+    def _can_continue_in_place(task: _Task) -> bool:
+        control = task.control
+        if (
+            task.closed
+            or task.closing is not None
+            or task.access is None
+            or task.consent is None
+            or control is None
+            or control.control_owner != "owner"
+            or control._secret_entry
+            or task.review is not None
+            or task.review_waiting is not None
+        ):
+            return False
+        for worker in (task.worker, task.input_worker, task.credential_worker, task.save_worker):
+            if worker is not None and not worker.done():
+                return False
+        return True
+
+    async def _continue_paused_task(
+        self, task: _Task, access: BrowserOwnerAccess, request: BrowserTaskRequest
+    ) -> BrowserTaskSnapshot:
+        """Seamlessly steer an open owner-paused browser session with a new chat goal."""
+        from .information import BrowserInformation, BrowserModelProcessing
+
+        async with task.operation:
+            if not self._can_continue_in_place(task):
+                raise BrowserRefused("BROWSER_TASK_ACTIVE")
+            await access.check()
+            if task.access is None or task.consent is None or task.control is None:
+                raise BrowserRefused("BROWSER_TASK_ACTIVE")
+            await task.access.check()
+            await self._reviews.check_binding(task.binding)
+            await self._check_private_context_current(task)
+            task.access = access
+            task.interactive_session = True
+            commitment = private_commitment(self._request_key, request.model_dump(mode="json"))
+            self._requests[request.request_id] = task.binding.task_id
+            task.request_id = request.request_id
+            task.request_commitment = commitment
+            if request.start_paused:
+                task.revision += 1
+                await self._checkpoint(task)
+                return self._owner_snapshot(task)
+            prior_goal = task.request.goal if task.request is not None else None
+            prior_origins = task.request.allowed_origins if task.request is not None else ()
+            merged_origins = tuple(dict.fromkeys((*prior_origins, *request.allowed_origins)))[:20]
+            next_request = request.model_copy(
+                update={"allowed_origins": merged_origins, "start_paused": False}
+            )
+            if prior_goal is not None and prior_goal != next_request.goal:
+                # Owner explicitly steered the live session with a new chat goal;
+                # release the previous cached ADK model goal context so follow-up
+                # turns never trip BROWSER_PROCESSING_TERMS_MISMATCH.
+                release_fn = getattr(self._model, "release_task", None)
+                if callable(release_fn):
+                    await release_fn(task.binding)
+            task.request = next_request
+            task.processing = BrowserModelProcessing(
+                information=BrowserInformation(self._source, task.consent),
+                binding=task.binding,
+                fields=next_request.fields,
+                model_name=self._model.model_name,
+                transport=self._model.transport,
+                allowed_origins=next_request.allowed_origins,
+                task_goal=next_request.goal,
+                open_public_web=self._open_public_web,
+            )
+            task.model_completed = False
+            task.summary = None
+            task.review = None
+            task.resume_on_run = True
+            await self._harvest_owner_login(task, promote_pending=True)
+            task.phase, task.code = "running", None
+            task.revision += 1
+            task.worker = asyncio.create_task(self._lifecycle.run(task), name="owner-browser-task")
+            await self._checkpoint(task)
+            return self._owner_snapshot(task)
+
     async def start(
         self, access: BrowserOwnerAccess, request: BrowserTaskRequest
     ) -> BrowserTaskSnapshot:
@@ -258,6 +476,9 @@ class BrowserTaskRuntime:
         capability = self.capability()
         if not capability.available:
             raise BrowserRefused(capability.code)
+        if not self._open_public_web and not request.allowed_origins:
+            raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
+        continue_target: _Task | None = None
         async with self._lock:
             await self._hydrate()
             if self._draining:
@@ -275,39 +496,46 @@ class BrowserTaskRuntime:
             else:
                 if len(self._tasks) >= 128 or len(self._requests) >= 10000:
                     raise BrowserRefused("BROWSER_TASK_LIMIT")
-                if any(not task.closed for task in self._tasks.values()):
-                    raise BrowserRefused("BROWSER_TASK_ACTIVE")
-                binding = BrowserBinding(
-                    owner_id=self._owner,
-                    pod_id=self._pod,
-                    incarnation=self._incarnation,
-                    task_id="browser_" + uuid4().hex,
-                    environment=self._environment,
-                    expires_at=min(access.expires_at, int(self._clock()) + 900),
-                )
-                try:
-                    permit = await self._admission.acquire_turn(incarnation=self._incarnation)
-                except PodUpgradeAdmissionRefused:
-                    raise BrowserRefused("BROWSER_DRAINING") from None
-                task = _Task(
-                    binding=binding,
-                    request=request,
-                    access=access,
-                    permit=permit,
-                    request_id=request.request_id,
-                    request_commitment=private_commitment(
-                        self._request_key, request.model_dump(mode="json")
-                    ),
-                    delivery_id=uuid4().hex if self._delivery is not None else None,
-                )
-                await self._prepare_task(task, access, request)
-                self._tasks[binding.task_id], self._requests[request.request_id] = (
-                    task,
-                    binding.task_id,
-                )
-                task.starting = asyncio.create_task(
-                    self._start_delivered(task), name="owner-browser-delivery"
-                )
+                existing = next((item for item in self._tasks.values() if not item.closed), None)
+                if existing is not None:
+                    if self._can_continue_in_place(existing):
+                        continue_target = existing
+                    else:
+                        raise BrowserRefused("BROWSER_TASK_ACTIVE")
+                if continue_target is None:
+                    binding = BrowserBinding(
+                        owner_id=self._owner,
+                        pod_id=self._pod,
+                        incarnation=self._incarnation,
+                        task_id="browser_" + uuid4().hex,
+                        environment=self._environment,
+                        expires_at=min(access.expires_at, int(self._clock()) + 900),
+                    )
+                    try:
+                        permit = await self._admission.acquire_turn(incarnation=self._incarnation)
+                    except PodUpgradeAdmissionRefused:
+                        raise BrowserRefused("BROWSER_DRAINING") from None
+                    task = _Task(
+                        binding=binding,
+                        request=request,
+                        access=access,
+                        permit=permit,
+                        request_id=request.request_id,
+                        request_commitment=private_commitment(
+                            self._request_key, request.model_dump(mode="json")
+                        ),
+                        delivery_id=uuid4().hex if self._delivery is not None else None,
+                    )
+                    await self._prepare_task(task, access, request)
+                    self._tasks[binding.task_id], self._requests[request.request_id] = (
+                        task,
+                        binding.task_id,
+                    )
+                    task.starting = asyncio.create_task(
+                        self._start_delivered(task), name="owner-browser-delivery"
+                    )
+        if continue_target is not None:
+            return await self._continue_paused_task(continue_target, access, request)
         # Delivery attaches without this lock. Repeated Start joins the same
         # publication/attachment rather than submitting another goal.
         starting = task.starting
@@ -323,7 +551,9 @@ class BrowserTaskRuntime:
                     task, phase="unavailable", code="BROWSER_TASK_DELIVERY_UNCONFIRMED"
                 )
         if starting is not None:
-            await asyncio.wait({starting}, timeout=0.15)
+            # Wait briefly for initial browser boot and first page settlement
+            # rather than returning prematurely at 150ms before the page loads.
+            await asyncio.wait({starting}, timeout=2.5)
             if starting.done():
                 await starting
         return self._owner_snapshot(task)
@@ -366,6 +596,78 @@ class BrowserTaskRuntime:
         self, task: _Task, access: BrowserOwnerAccess, request: BrowserTaskRequest
     ) -> None:
         await prepare_task(self, task, access, request)
+
+    @staticmethod
+    def _has_private_context(task: _Task) -> bool:
+        control = task.control
+        credentials = control.credentials if control is not None else None
+        return bool(
+            task.private_context
+            or (control is not None and control._secret_entry)
+            or (credentials is not None and credentials.selection is not None)
+        )
+
+    def _check_private_context(self, task: _Task) -> None:
+        from hushh_mcp.services.pod_config import active_pod_config
+
+        # This is the canonical config's active projection, updated only after
+        # its durable write. Public tasks do not acquire session restrictions.
+        if self._has_private_context(task):
+            if self._session_mutations is not None:
+                self._session_mutations.require_available()
+            if active_pod_config().session_only_lockdown:
+                raise BrowserRefused("BROWSER_SESSION_ONLY")
+
+    async def _check_private_context_current(self, task: _Task) -> None:
+        self._check_private_context(task)
+        if self._has_private_context(task) and self._session_context_check is not None:
+            await self._session_context_check()
+        self._check_private_context(task)
+
+    async def suspend_private_contexts(self, *, pod_id: str) -> None:
+        """Retire live sign-in contexts without erasing remembered ciphertext.
+
+        Unlike update drain this does not disable future public Browser tasks.
+        A repeated lockdown write joins/retries the same lifecycle cleanup.
+        """
+        if pod_id != self._pod:
+            raise BrowserRefused("BROWSER_OWNER_REFUSED")
+        for task in tuple(self._tasks.values()):
+            task.clear_captured_login()
+            if not task.closed and self._has_private_context(task):
+                await self._lifecycle.close(task, phase="cancelled", code="BROWSER_SESSION_ONLY")
+
+    async def read_activity_receipts(self, access, task_ids):
+        import re
+
+        from .activity_receipt import parse_activity_receipt
+
+        if (
+            not isinstance(task_ids, (list, tuple))
+            or len(task_ids) > 20
+            or any(
+                not isinstance(task_id, str) or not re.fullmatch(r"browser_[a-f0-9]{32}", task_id)
+                for task_id in task_ids
+            )
+            or len(set(task_ids)) != len(task_ids)
+        ):
+            raise BrowserRefused("BROWSER_ACTIVITY_RECEIPTS_REFUSED")
+        await self._access(access)
+        async with self._lock:
+            await self._hydrate()
+        result = {}
+        for task_id in task_ids:
+            task = self._tasks.get(task_id)
+            snapshot = self._snapshot(task) if task is not None else self._recovered.get(task_id)
+            if (
+                snapshot is not None
+                and (snapshot.binding.owner_id, snapshot.binding.pod_id)
+                == (access.owner_id, access.pod_id)
+                and parse_activity_receipt(snapshot.activity_receipt) is not None
+            ):
+                result[task_id] = snapshot
+        await self._access(access)
+        return result
 
     async def read(self, access: BrowserOwnerAccess, task_id: str) -> BrowserTaskSnapshot:
         await self._access(access)
@@ -416,18 +718,78 @@ class BrowserTaskRuntime:
     ) -> tuple[BrowserTaskSnapshot, BrowserFrame]:
         task = await self._task(access, task_id, closed_code="BROWSER_FRAME_UNAVAILABLE")
         control = task.control
-        if task.closed or control is None or control.control_owner in {"stopped", "uncertain"}:
+        if task.closed or (
+            control is not None and control.control_owner in {"stopped", "uncertain"}
+        ):
             raise BrowserRefused("BROWSER_FRAME_UNAVAILABLE")
+        if control is None:
+            raise BrowserRefused("BROWSER_FRAME_NOT_READY")
         frame = control.latest_frame
         if frame is None:
             raise BrowserRefused("BROWSER_FRAME_NOT_READY")
         return self._snapshot(task), frame
 
+    async def watch_events(
+        self, access: BrowserOwnerAccess, task_id: str, *, heartbeat_seconds: float = 15.0
+    ) -> AsyncIterator[BrowserTaskSnapshot | None]:
+        snapshot = await self.read(access, task_id)
+        yield snapshot
+        if (
+            snapshot.phase in {"completed", "unavailable", "outcome_uncertain", "cancelled"}
+            or task_id in self._recovered
+        ):
+            return
+        task = await self._metadata_task(access, task_id)
+        observer = asyncio.Event()
+        task.observers.add(observer)
+        last_sig = self._event_signature(snapshot)
+        try:
+            while True:
+                if snapshot.phase in {"completed", "unavailable", "outcome_uncertain", "cancelled"}:
+                    return
+                try:
+                    await asyncio.wait_for(observer.wait(), timeout=heartbeat_seconds)
+                except TimeoutError:
+                    await self._access(access)
+                    yield None
+                    continue
+                observer.clear()
+                snapshot = await self.read(access, task_id)
+                sig = self._event_signature(snapshot)
+                if sig != last_sig:
+                    last_sig = sig
+                    yield snapshot
+        finally:
+            task.observers.discard(observer)
+
+    @staticmethod
+    def _event_signature(snapshot: BrowserTaskSnapshot) -> tuple:
+        return (
+            snapshot.revision,
+            snapshot.phase,
+            snapshot.control_owner,
+            snapshot.control_epoch,
+            snapshot.next_sequence,
+            snapshot.code,
+            snapshot.approved_origins,
+            snapshot.input_pending,
+            snapshot.credential_entry_active,
+            snapshot.review.review_id if snapshot.review else None,
+            (snapshot.credential_request or {}).get("operation_id")
+            if snapshot.credential_request
+            else None,
+            snapshot.login_capture.model_dump() if snapshot.login_capture else None,
+            snapshot.activity_receipt,
+            snapshot.goal_completed,
+            snapshot.summary,
+            snapshot.tabs,
+        )
+
     async def control(
         self,
         access: BrowserOwnerAccess,
         task_id: str,
-        operation: Literal["takeover", "resume", "cancel"],
+        operation: Literal["takeover", "halt", "resume", "cancel"],
         control_epoch: int,
     ) -> BrowserTaskSnapshot:
         # Current owner control may stop old work after its original processing
@@ -443,6 +805,7 @@ class BrowserTaskRuntime:
             # interrupt. The same close task retains admission until teardown.
             if control_epoch != self._snapshot(task).control_epoch:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+            task.clear_captured_login()
             await self._lifecycle.close(task, phase="cancelled", code="BROWSER_OWNER_CANCELLED")
             return self._snapshot(task)
         async with task.operation:
@@ -451,16 +814,54 @@ class BrowserTaskRuntime:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
             if task.closed or task.closing is not None or control is None:
                 raise BrowserRefused("BROWSER_CONTROL_UNAVAILABLE")
-            elif operation == "takeover":
-                await control.take_control(interrupt=lambda: self._lifecycle.cancel_worker(task))
-                task.phase, task.code = "needs_owner", None
+            elif operation in {"takeover", "halt"}:
+                if (
+                    operation == "takeover"
+                    and control.credentials is not None
+                    and control.credentials.selection is not None
+                ):
+                    task.private_context = True  # explicit Type myself handoff
+                try:
+                    await control.take_control(
+                        interrupt=lambda: self._lifecycle.cancel_worker(task)
+                    )
+                except BrowserRefused:
+                    if control.outcome_uncertain:
+                        task.phase, task.code = "outcome_uncertain", "BROWSER_OUTCOME_UNCERTAIN"
+                        task.review = None
+                        await self._checkpoint(task)
+                    raise
+                credentials = control.credentials
+                if credentials is not None and credentials.selection is not None:
+                    from .activity_receipt import activity_receipt
+
+                    task.activity_receipt = activity_receipt(
+                        kind="browser_sign_in",
+                        state="superseded",
+                        task_id=task.binding.task_id,
+                        operation_id=credentials.selection.operation_id,
+                    )
+                    credentials.selection = credentials.lease_key = credentials.prepared = None
+                    credentials.owner_pending = False
+                    if task.review is not None and task.review.purpose == "credential_fill":
+                        task.review = None
+                if control.outcome_uncertain:
+                    task.phase, task.code = "outcome_uncertain", "BROWSER_OUTCOME_UNCERTAIN"
+                elif operation == "halt":
+                    task.phase, task.code = "needs_owner", "BROWSER_AGENT_HALTED"
+                else:
+                    task.phase, task.code = "needs_owner", None
             elif operation == "resume":
                 if task.model_completed:
-                    raise BrowserRefused("BROWSER_DOWNLOAD_PENDING")
+                    if control.downloads and control.downloads.offers:
+                        raise BrowserRefused("BROWSER_DOWNLOAD_PENDING")
+                    raise BrowserRefused("BROWSER_GOAL_COMPLETED")
                 if task.processing is None:
                     raise BrowserRefused("BROWSER_TASK_COMPOSITION_UNAVAILABLE")
                 await task.processing.require()
+                control.extend_action_budget(60)
                 await control.resume_agent()
+                await self._harvest_owner_login(task, promote_pending=True)
                 task.review, task.phase, task.code = None, "running", None
                 task.worker = asyncio.create_task(
                     self._lifecycle.run(task), name="owner-browser-task"
@@ -474,6 +875,39 @@ class BrowserTaskRuntime:
         self, access: BrowserOwnerAccess, task_id: str, action: BrowserAction
     ) -> BrowserTaskSnapshot:
         return await submit_owner_input(self, access, task_id, action)
+
+    async def refresh_tabs(self, access: BrowserOwnerAccess, task_id: str):
+        task = await self._task(access, task_id)
+        control = task.control
+        if task.closed or control is None:
+            return ()
+        return await control.refresh_tabs()
+
+    async def export_site_session_summary(
+        self, access: BrowserOwnerAccess, task_id: str, *, site_domain: str
+    ) -> dict[str, object]:
+        """Export zero-value metadata or store encrypted per-site cookies for an approved domain."""
+        from .session_state import normalize_site_domain
+
+        task = await self._task(access, task_id)
+        control = task.control
+        if task.closed or control is None or task.request is None:
+            raise BrowserRefused("BROWSER_SESSION_UNAVAILABLE")
+        clean_domain = normalize_site_domain(site_domain)
+        approved = frozenset(self._effective_origins(task))
+        if not approved:
+            raise BrowserRefused("BROWSER_SESSION_ORIGINS_REFUSED")
+        export_fn = getattr(control._executor, "export_session", None)
+        if not callable(export_fn):
+            raise BrowserRefused("BROWSER_SESSION_UNAVAILABLE")
+        state = (await export_fn(approved)).for_site_domain(clean_domain, approved)
+        return {
+            "siteDomain": clean_domain,
+            "cookieCount": len(state.cookies),
+            "originCount": len(state.origins),
+            "approvedOrigins": sorted(approved),
+            "remembered": False,
+        }
 
     async def input(
         self, access: BrowserOwnerAccess, task_id: str, action: BrowserAction
@@ -528,7 +962,30 @@ class BrowserTaskRuntime:
                 # No surviving request means there is nothing safe to resume.
                 # Never start another interpretation of a submission goal.
                 raise BrowserRefused("BROWSER_REVIEW_REQUEST_INTERRUPTED")
+            from .activity_receipt import activity_receipt
+
+            credential_review = task.review.purpose == "credential_fill"
+            operation_id = (
+                task.control.credentials.selection.operation_id
+                if credential_review
+                and task.control
+                and task.control.credentials
+                and task.control.credentials.selection
+                else "review_" + hashlib.sha256(review_id.encode()).hexdigest()[:32]
+            )
+            task.activity_receipt = activity_receipt(
+                kind="browser_sign_in" if credential_review else "browser_review",
+                state="allowed" if credential_review else "completed",
+                task_id=task.binding.task_id,
+                operation_id=operation_id,
+            )
             task.review, task.code = None, None
+            if credential_review:
+                # Approval never restarts a model or fills; the unlocked device
+                # must still deliver the exact one-use ciphertext to this key.
+                task.phase = "needs_owner"
+                await self._checkpoint(task)
+                return self._snapshot(task)
             # Owner takeover/login remains paused until explicit Resume. Only
             # the initial model-processing review may awaken an agent task here.
             if resume_exact:
@@ -562,7 +1019,7 @@ class BrowserTaskRuntime:
             if (
                 task.sessions is None
                 or task.request is None
-                or origin not in task.request.allowed_origins
+                or origin not in self._effective_origins(task)
             ):
                 raise BrowserRefused("BROWSER_SESSION_UNAVAILABLE")
             site = task.sessions.site_id(origin, account_id)
@@ -580,6 +1037,8 @@ class BrowserTaskRuntime:
             if task.closed or task.control is None or task.control.control_owner != "owner":
                 raise BrowserRefused("BROWSER_OWNER_CONTROL_REQUIRED")
             if operation == "remember":
+                task.private_context = True
+                self._check_private_context(task)
                 state = await task.control.export_session(origins)
                 revision = await task.sessions.remember(
                     task.binding, site, state, approved_origins=origins
@@ -588,6 +1047,8 @@ class BrowserTaskRuntime:
             if operation == "restore":
 
                 async def install(state):
+                    task.private_context = True  # before even an uncertain import
+                    self._check_private_context(task)
                     await task.control.import_session(state, origins)
 
                 restored = await task.sessions.restore_for_task(
@@ -596,10 +1057,171 @@ class BrowserTaskRuntime:
                 return {"restored": restored, "authenticated": False}
             raise BrowserRefused("BROWSER_SESSION_OPERATION_INVALID")
 
+    async def credential_catalog(self, access, task_id: str, origin: str) -> list[dict]:
+        task = await self._task(access, task_id)
+        if task.closed or task.control is None or task.control.credentials is None:
+            raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")
+        return [
+            item.model_dump(mode="json") for item in await task.control.credentials.catalog(origin)
+        ]
+
+    async def prepare_credential(self, access, task_id, **metadata):
+        task = await self._task(access, task_id)
+        if task.closed or task.control is None or task.control.credentials is None:
+            raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")
+        async with task.review_operation:
+            if task.review_waiting is not None or (
+                task.review is not None and task.review.purpose != "credential_fill"
+            ):
+                raise BrowserRefused("BROWSER_REVIEW_CHANGED")
+            terms = await task.control.credentials.prepare_owner(**metadata)
+            task.review = owner_review(
+                await self._reviews.offer_review(task.binding, "credential_fill", terms)
+            )
+            task.phase, task.code = "needs_owner", "BROWSER_CREDENTIAL_OWNER_REQUIRED"
+            task.revision += 1
+            await self._checkpoint(task)
+            return self._snapshot(task)
+
+    async def use_credential(
+        self,
+        access,
+        task_id: str,
+        *,
+        handle: str,
+        operation_id: str,
+        control_epoch: int,
+        transient: tuple[dict, dict] | None = None,
+    ):
+        task = await self._task(access, task_id)
+        control = task.control
+        if task.closed or control is None or control.credentials is None:
+            raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")
+        selection = control.credentials.selection
+        if (
+            selection is None
+            or selection.operation_id != operation_id
+            or control_epoch != control.control_epoch
+        ):
+            raise BrowserRefused("BROWSER_CREDENTIAL_SELECTION_CHANGED")
+        request = selection.model_copy(update={"handle": handle, "control_epoch": control_epoch})
+        if task.credential_worker is not None and not task.credential_worker.done():
+            raise BrowserRefused("BROWSER_CREDENTIAL_ENTRY_ACTIVE")
+        task.private_context = True
+        self._check_private_context(task)
+
+        async def run():
+            try:
+                await control.credentials.use(
+                    request,
+                    owner_selected=True,
+                    interrupt=lambda: self._lifecycle.cancel_worker(task),
+                    transient=transient,
+                )
+                await access.check()
+                await self._remember_credential_session(task)
+                from .activity_receipt import activity_receipt
+
+                task.activity_receipt = activity_receipt(
+                    kind="browser_sign_in",
+                    state="completed",
+                    task_id=task.binding.task_id,
+                    operation_id=operation_id,
+                )
+                task.code = "BROWSER_CREDENTIAL_SUBMITTED"
+                if control.control_owner == "agent":
+                    task.phase = "running"
+                    task.worker = asyncio.create_task(
+                        self._lifecycle.run(task), name="owner-browser-task"
+                    )
+                await self._checkpoint(task)
+            except BrowserRefused as exc:
+                logging.getLogger(__name__).warning(
+                    "pod_browser.credential.refused code=%s uncertain=%s",
+                    exc.code,
+                    control.outcome_uncertain,
+                )
+                if control.outcome_uncertain:
+                    await self._lifecycle.close(
+                        task, phase="outcome_uncertain", code="BROWSER_OUTCOME_UNCERTAIN"
+                    )
+                elif control.control_owner == "stopped":
+                    await self._lifecycle.close(task, phase="cancelled", code=exc.code)
+                elif not task.closed and task.closing is None:
+                    task.phase, task.code = "needs_owner", exc.code
+                    await self._checkpoint(task)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                await self._lifecycle.close(
+                    task, phase="outcome_uncertain", code="BROWSER_OUTCOME_UNCERTAIN"
+                )
+            finally:
+                if transient is not None:
+                    transient[0].clear()
+                    transient[1].clear()
+
+        task.phase, task.code = "running", "BROWSER_CREDENTIAL_ENTRY_PENDING"
+        task.revision += 1
+        task.credential_worker = asyncio.create_task(run(), name="owner-browser-credential")
+        return self._snapshot(task)
+
+    async def _remember_credential_session(self, task):
+        credentials = task.control.credentials
+        permit, credentials.retention = credentials.retention, None
+        if permit is None or not permit[1]:
+            return
+        request, _, aad = permit
+        if task.sessions is None:
+            raise BrowserRefused("BROWSER_SESSION_UNAVAILABLE")
+        origins = frozenset({request.origin})
+
+        async def authorized():
+            await task.consent.check_binding(task.binding)
+            await credentials.source.validate_transient(task.binding, aad)
+
+        await authorized()
+        state = await task.control._executor.export_session(origins)
+        state = state.model_copy(
+            update={"origins": ()}
+        )  # never persist localStorage or raw login values
+        await task.sessions.remember(
+            task.binding,
+            task.sessions.site_id(request.origin, request.handle),
+            state,
+            approved_origins=origins,
+            credential_authorization=authorized,
+        )
+
+    async def claim_captured_login(
+        self, access: BrowserOwnerAccess, task_id: str
+    ) -> dict[str, str]:
+        task = await self._metadata_task(access, task_id)
+        await access.check()
+        if self._public_research_only:
+            raise BrowserRefused("BROWSER_LOGIN_CAPTURE_UNAVAILABLE")
+        captured = task.pop_captured_login()
+        if captured is None:
+            raise BrowserRefused("BROWSER_LOGIN_CAPTURE_UNAVAILABLE")
+        task.revision += 1
+        task.notify_observers()
+        return captured.claim_once()
+
+    async def dismiss_captured_login(
+        self, access: BrowserOwnerAccess, task_id: str
+    ) -> BrowserTaskSnapshot:
+        task = await self._metadata_task(access, task_id)
+        await access.check()
+        task.clear_captured_login()
+        task.revision += 1
+        task.notify_observers()
+        return self._owner_snapshot(task)
+
     async def fence_live_contexts(self, site: str) -> None:
         # Pilot runs at most one live browser. Forget closes it regardless of
         # whether the opaque site was imported, preventing retained live login.
         for task in self._tasks.values():
+            task.clear_captured_login()
             if not task.closed:
                 await self._lifecycle.close(
                     task, phase="cancelled", code="BROWSER_SESSION_FORGOTTEN"
@@ -609,5 +1231,6 @@ class BrowserTaskRuntime:
         async with self._lock:
             self._draining = True
         for task in self._tasks.values():
+            task.clear_captured_login()
             if not task.closed:
                 await self._lifecycle.close(task, phase="cancelled", code="BROWSER_DRAINING")

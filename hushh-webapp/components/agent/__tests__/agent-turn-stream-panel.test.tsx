@@ -91,7 +91,26 @@ import {
   driveBatchProgressToVisibleStreamEvent,
 } from "@/components/agent/agent-turn-stream-panel";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { HoldingsSurfaceSpecimen } from "@/components/design-system/holdings-surface-specimen";
 import { driveOwnerCompileKey } from "@/lib/agent/connector-read-receipt";
+
+it("opens a native statement picker only for a live owner action message", async () => {
+  const nativeSurfaces = applyA2uiMessage(new Map(), {
+    version: "1.0", createSurface: {
+      catalogId: ONE_A2UI_CATALOG, surfaceId: "upload",
+      components: [{ id: "root", component: "FinancePortfolioUpload" }],
+    },
+  });
+  const props = { streamEvents: [], responseText: "", isStreaming: false, nativeSurfaces };
+  const view = render(<AgentTurnStreamPanel {...props} />);
+  expect(screen.getByText("Portfolio upload offered.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Upload your portfolio" })).toBeNull();
+  view.rerender(<AgentTurnStreamPanel {...props} nativeFinanceActionMessageId="owner-message" />);
+  expect(await screen.findByRole("button", { name: "Upload your portfolio" })).toBeEnabled();
+  view.rerender(<AgentTurnStreamPanel {...props} />);
+  expect(screen.queryByRole("button", { name: "Upload your portfolio" })).toBeNull();
+});
 import type { AgentChatToolEvent } from "@/lib/services/agent-chat-client";
 
 function makeToolEvent(overrides: Partial<AgentChatToolEvent> = {}): AgentChatToolEvent {
@@ -108,6 +127,16 @@ function makeToolEvent(overrides: Partial<AgentChatToolEvent> = {}): AgentChatTo
 }
 
 describe("AgentTurnStreamPanel", () => {
+  it("shows an A2UI surface when the native tool completes without an answer string", () => {
+    render(<HoldingsSurfaceSpecimen />);
+    const table = screen.getByRole("table", { name: "Sample portfolio holdings" });
+    expect(within(table).getAllByRole("row")).toHaveLength(6);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 52 rows" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(53);
+    expect(within(table).getByText("DEMO52")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer rows" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(6);
+  });
   it("renders a completed turn the same live and reopened, with its markdown and no thinking", () => {
     // Founder report 2026-09-27: a live answer sat in a tinted card with a
     // timing line and Activity; reopened, the same answer came back as a bare
@@ -160,30 +189,36 @@ describe("AgentTurnStreamPanel", () => {
     expect(onOpenConnections).toHaveBeenCalledWith("gmail", expect.any(HTMLButtonElement));
     expect(screen.queryByText("Mail 1")).not.toBeInTheDocument();
   });
-  it("shows one human Mail status while reading and hides successful Mail telemetry afterward", () => {
+  it("shows live Gmail ADK tool activity and Email specialist provenance alongside the persistent tool summary", () => {
     const tool = makeToolEvent({
       callId: "mail-read",
       label: "Gmail",
-      message: "Mail read finished · 5 mails fetched",
-      raw: { toolName: "ask_email_agent" },
+      message: "4 threads found.",
+      raw: { toolName: "gmail_search_mail" },
+      adkTrace: { tool: "gmail_search_mail", provider: "gmail", status: "ok", item_count: 4 },
     });
     const running = agentToolEventToVisibleStreamEvent("start", tool, 1_700_000);
-    const finished = agentToolEventToVisibleStreamEvent("result", tool, 1_700_000);
+    const finished = { ...agentToolEventToVisibleStreamEvent("result", tool, 1_700_000), durationMs: 420 };
     const { rerender } = render(<AgentTurnStreamPanel
       streamEvents={[running]} responseText="" isStreaming />);
     expect(screen.getByText("Checking your email…")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Activity/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/mails fetched/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Activity/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("gmail_search_mail")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
 
-    rerender(<AgentTurnStreamPanel streamEvents={[finished]} responseText="Five messages found."
+    rerender(<AgentTurnStreamPanel streamEvents={[finished]} responseText="Four threads found."
       sources={[{ agentId: "agent_email", label: "Mail", reason: "read" }]}
       structuredExperience={{ type: "one.connector_read.v1", connector: "mail",
         status: "ok", sourceRefs: ["mail:1"], metadataOnly: true, truncated: false }}
       isStreaming={false} />);
     expect(screen.queryByText("Checking your email…")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Activity/ })).not.toBeInTheDocument();
+    const summaryButton = screen.getByRole("button", { name: /Used 2 tools · 0\.4s/i });
+    expect(summaryButton).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(summaryButton);
+    expect(screen.getByText("gmail_search_mail")).toBeInTheDocument();
+    expect(screen.getByText("4 threads found.")).toBeInTheDocument();
+    expect(screen.getByText("Mail assistant consulted.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Mail read details" })).not.toBeInTheDocument();
-    expect(screen.getByText("Five messages found.")).toBeInTheDocument();
+    expect(screen.getByText("Four threads found.")).toBeInTheDocument();
   });
   it("renders tool progress without leaking raw action payloads", () => {
     const event = {
@@ -305,7 +340,7 @@ describe("AgentTurnStreamPanel", () => {
     if (activity.getAttribute("aria-expanded") === "false") fireEvent.click(activity);
     expect(screen.getByText("Private memory could not load.")).toBeInTheDocument();
     expect(screen.getAllByText("Connector access checked.")).toHaveLength(1);
-    expect(screen.queryByText("Mail read finished.")).not.toBeInTheDocument();
+    expect(screen.getByText("Mail read finished.")).toBeInTheDocument();
   });
 
   it("shows a still-running memory preparation only once it is slow", () => {
@@ -520,13 +555,146 @@ describe("AgentTurnStreamPanel", () => {
       />
     );
 
-    // A finished turn keeps Activity one tap away.
-    fireEvent.click(screen.getByRole("button", { name: /Activity 1/i }));
+    // A finished turn keeps Activity one tap away under the persistent tool count pill.
+    fireEvent.click(screen.getByRole("button", { name: /Used 1 tool/i }));
     expect(screen.getByText("Finance")).toBeInTheDocument();
     expect(screen.getByText("Finance specialist consulted.")).toBeInTheDocument();
     expect(screen.queryByText("agent_kai")).not.toBeInTheDocument();
     expect(screen.queryByText("Review the portfolio question.")).not.toBeInTheDocument();
     expect(screen.queryByText("Duplicate source.")).not.toBeInTheDocument();
+  });
+
+  it("collapses finished single-domain traces cleanly without an Always expand toggle and expands flat step rows on click", () => {
+    const slotsStep = {
+      ...agentToolEventToVisibleStreamEvent(
+        "result",
+        makeToolEvent({
+          callId: "cal-slots",
+          actionId: null,
+          label: "Google Calendar",
+          execution: "server",
+          message: "3 slots found.",
+          raw: { protocol: "ag-ui", toolName: "calendar_free_slots" },
+          adkTrace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+        }),
+        10,
+      ),
+      durationMs: 800,
+    };
+    const proposeStep = {
+      ...agentToolEventToVisibleStreamEvent(
+        "result",
+        makeToolEvent({
+          callId: "cal-propose",
+          actionId: null,
+          label: "Google Calendar",
+          execution: "server",
+          message: "Ready for your confirmation.",
+          raw: { protocol: "ag-ui", toolName: "propose_calendar_event" },
+          adkTrace: { tool: "propose_calendar_event", provider: "calendar", status: "proposal_ready" },
+        }),
+        20,
+      ),
+      durationMs: 400,
+    };
+
+    render(
+      <AgentTurnStreamPanel
+        streamEvents={[slotsStep, proposeStep]}
+        responseText="Prepared your 2pm event."
+        isStreaming={false}
+      />,
+    );
+
+    const summary = screen.getByRole("button", { name: /Used 2 tools · 1\.2s/i });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Always expand/i })).not.toBeInTheDocument();
+
+    fireEvent.click(summary);
+    expect(summary).toHaveAttribute("aria-expanded", "true");
+    // Single-domain finished trace renders flat 1-line steps without a redundant nested domain disclosure.
+    expect(screen.queryByRole("button", { name: /Google Calendar.*2 steps/i })).not.toBeInTheDocument();
+    expect(screen.getByText("calendar_free_slots")).toHaveAttribute("data-adk-tool-badge", "calendar_free_slots");
+    expect(screen.getByText("propose_calendar_event")).toHaveAttribute("data-adk-tool-badge", "propose_calendar_event");
+    expect(screen.getByText("3 slots found.")).toBeInTheDocument();
+    expect(screen.getByText("0.8s")).toBeInTheDocument();
+    expect(screen.getByText("0.4s")).toBeInTheDocument();
+  });
+
+  it("collapses finished connector-blocked turns cleanly until the person expands them", () => {
+    const blockedStep = {
+      ...agentToolEventToVisibleStreamEvent(
+        "result",
+        makeToolEvent({
+          callId: "cal-blocked",
+          actionId: null,
+          label: "Google Calendar",
+          execution: "blocked",
+          message: "Needs Google Calendar access.",
+          raw: { protocol: "ag-ui", toolName: "calendar_invitations" },
+          adkTrace: { tool: "calendar_invitations", provider: "calendar", status: "blocked" },
+        }),
+        10,
+      ),
+      durationMs: 600,
+    };
+
+    render(
+      <AgentTurnStreamPanel
+        streamEvents={[blockedStep]}
+        responseText="Connect Google Calendar to check invitations."
+        isStreaming={false}
+      />,
+    );
+
+    const summary = screen.getByRole("button", { name: /Used 1 tool · 0\.6s/i });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(summary);
+    expect(screen.getByText("Needs Google Calendar access.")).toBeInTheDocument();
+  });
+
+  it("hides completed activity trace when showAgentTrace is false, keeping live shimmer and error rows", () => {
+    const doneStep: AgentVisibleStreamEvent = {
+      id: "step-done",
+      label: "Connections",
+      message: "9 connections found.",
+      toolBadge: "list_my_connections",
+      status: "done",
+      createdAtMs: 1_000,
+      durationMs: 420,
+    };
+    const { rerender } = render(
+      <AgentTurnStreamPanel
+        showAgentTrace={false}
+        streamEvents={[doneStep]}
+        responseText="Here are your connections."
+        isStreaming={false}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Used 1 tool/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Here are your connections.")).toBeInTheDocument();
+
+    rerender(
+      <AgentTurnStreamPanel
+        showAgentTrace={false}
+        streamEvents={[{ ...doneStep, status: "running", message: "Checking connections." }]}
+        responseText=""
+        isStreaming
+      />,
+    );
+    expect(screen.getByTestId("quiet-inline-tool-status")).toHaveTextContent(
+      /Connections · Checking connections\./i,
+    );
+
+    rerender(
+      <AgentTurnStreamPanel
+        showAgentTrace={false}
+        streamEvents={[{ ...doneStep, status: "error", message: "Could not load connections." }]}
+        responseText="Something went wrong."
+        isStreaming={false}
+      />,
+    );
+    expect(screen.getByText("Could not load connections.")).toBeInTheDocument();
   });
 
   it("renders validated AG-UI scope discovery as a Morphy information surface", async () => {

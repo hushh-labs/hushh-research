@@ -112,6 +112,7 @@ import {
 import { requestAgentConversationAfterRoute } from "@/lib/agent/agent-voice-settings";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
@@ -538,6 +539,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     editFocus.current = null;
   }, []);
   const pageRef = useRef<HTMLElement | null>(null);
+  const bindPage = useCallback((node: HTMLElement | null) => {
+    pageRef.current = node;
+    // The mounted palette is also the root-attribute signal consumed by native
+    // appearance. Check after detachment so overlapping route visits share it.
+    if (node) document.documentElement.classList.add("direct-messages-palette");
+    else queueMicrotask(() => document.documentElement.classList.toggle(
+      "direct-messages-palette", document.querySelector("[data-direct-message-page]") !== null));
+  }, []);
   const dockFrame = useAgentDockFrame();
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -1240,6 +1249,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     });
     resize.observe(node);
     for (const child of Array.from(node.children)) resize.observe(child);
+    const mutations = typeof MutationObserver !== "undefined"
+      ? new MutationObserver((records) => {
+          for (const record of records) {
+            for (const removed of Array.from(record.removedNodes)) {
+              if (removed instanceof Element) resize.unobserve(removed);
+            }
+            for (const added of Array.from(record.addedNodes)) {
+              if (added instanceof Element) resize.observe(added);
+            }
+          }
+        })
+      : null;
+    mutations?.observe(node, { childList: true });
     const observer = new IntersectionObserver(([entry]) => {
       visibleBottom.current = Boolean(entry?.isIntersecting);
       if (entry?.isIntersecting) setReadRevision((value) => value + 1);
@@ -1247,8 +1269,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     // The 8px scroll-distance guard below owns the exact read boundary.
     }, { threshold: 0 });
     observer.observe(bottom);
-    return () => { resize.disconnect(); observer.disconnect(); };
-  }, [hasRouteSelection, routeSelection, loadingThread, messages]);
+    return () => {
+      mutations?.disconnect();
+      resize.disconnect();
+      observer.disconnect();
+    };
+  }, [hasRouteSelection, routeSelection, loadingThread]);
 
   useEffect(() => {
     const markRead = async () => {
@@ -1468,8 +1494,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setSending(true);
     const sendLease = {};
     sendingSelections.current.set(draftScope, sendLease);
+    let retiredDraft: Awaited<ReturnType<typeof persistedDraft.retire>> = null;
     try {
-      const retiredDraft = await persistedDraft.retire();
+      retiredDraft = await persistedDraft.retire();
       const idToken = await user.getIdToken();
       if (!isCurrent()) { persistedDraft.preserve(content, retiredDraft ?? undefined); return; }
       attempt.unconfirmed = true;
@@ -1529,9 +1556,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           && ownerRef.current === userId && selectionRef.current === routeSelection) {
         setComposerError(error.message); return;
       }
-      if (!isCurrent()) return;
+      if (!isCurrent()) {
+        if (!definiteRefusal) persistedDraft.preserve(content, retiredDraft ?? undefined);
+        return;
+      }
       if (definiteRefusal && sendAttempts.current.get(draftScope) === attempt) sendAttempts.current.delete(draftScope);
       if (definiteRefusal) persistedDraft.update(content);
+      else persistedDraft.preserve(content, retiredDraft ?? undefined);
       setUnconfirmedDraft(definiteRefusal ? null : content);
       setDraft(content);
       setComposerError(
@@ -1844,12 +1875,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }
 
   const laneSwitcher = (
-    <div className={styles.laneSwitcher} role="tablist" aria-label="Message lanes">
-      <button type="button" role="tab" aria-selected={lane === "people"}
-        onClick={() => chooseLane("people")}>People <span className={styles.laneCount}>{inboxItems.length}</span></button>
-      <button type="button" role="tab" aria-selected={lane === "circles"}
-        onClick={() => chooseLane("circles")}>Circles <span className={styles.laneCount}>{circleCount}</span></button>
-    </div>
+    <SegmentedTabs
+      value={lane}
+      onValueChange={(next) => chooseLane(next as "people" | "circles")}
+      ariaLabel="Message lanes"
+      options={[
+        {
+          value: "people",
+          label: "People",
+          accessibleLabel: `People ${inboxItems.length}`,
+          badge: inboxItems.length,
+        },
+        {
+          value: "circles",
+          label: "Circles",
+          accessibleLabel: `Circles ${circleCount}`,
+          badge: circleCount,
+        },
+      ]}
+    />
   );
   const themeToggle = (
     <button type="button" className={styles.refreshButton}
@@ -1863,7 +1907,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   return (
     <AppPageShell width="expanded" fitContent={false} nativeTest={nativeTest} className={styles.shell}>
       <section
-        ref={pageRef}
+        ref={bindPage}
         className={styles.page}
         data-one-chat-surface
         data-direct-message-page="true"

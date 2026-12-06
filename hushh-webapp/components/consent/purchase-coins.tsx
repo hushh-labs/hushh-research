@@ -23,6 +23,7 @@ export function PurchaseCoins() {
   if (!state.user) return null;
 
   const balance = state.account?.balance;
+  const earnings = state.account?.earnings;
   const canFund = state.account?.readiness?.capabilities.start_funding === true;
   return <SettingsGroup title="Coins to spend" className="consent-presentation-surface">
     <div className="space-y-3 px-4 py-4" data-consent-presentation="profile-payments">
@@ -37,6 +38,8 @@ export function PurchaseCoins() {
       </div>
       {balance?.reserved_cents ? <p data-consent-role="body" className="text-sm tabular-nums">{money(balance.reserved_cents)} reserved for requests.</p> : null}
       {balance?.frozen_cents ? <p data-consent-role="status" className="text-sm tabular-nums">{money(balance.frozen_cents)} under payment review.</p> : null}
+      {earnings?.pending_cents ? <p data-consent-role="body" className="text-sm tabular-nums">Pending sharing earnings: {money(earnings.pending_cents)}.</p> : null}
+      {earnings?.available_cents ? <p data-consent-role="body" className="text-sm tabular-nums">Available sharing earnings: {money(earnings.available_cents)}.</p> : null}
       {state.account?.sandboxVerified === true ? <p data-consent-role="disclosure" className="text-xs text-muted-foreground">{COMMERCE_SANDBOX_COPY}</p> : null}
       {state.message ? <p data-consent-role="status" role="status" className="text-sm">{state.message}</p> : null}
       {!state.loading && state.account && !canFund ? <p data-consent-role="status" role="status" className="text-sm">Adding coins is currently unavailable.</p> : null}

@@ -19,6 +19,7 @@ import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
 import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-suggestion-model";
 
 import { followupSchema, type MailFollowup } from "@/lib/mail/mail-followup-model";
+import { mailItemTaskId, mailReminderSchema, type MailReminder } from "@/lib/mail/mail-reminder-model";
 
 export const TODO_LIST_PKM_DOMAIN = "one_todos" as const;
 
@@ -27,6 +28,8 @@ import {
   normalizeTodoDate as normalizeDate,
   isReminderInstant,
   type PersonalTaskReminder,
+  type FocusBlock,
+  type MeetingFollowup,
   type TodoType,
   type TodoStatus,
   type TodoSourceAgent,
@@ -172,6 +175,27 @@ function readReminder(value: unknown): PersonalTaskReminder | undefined {
   return { id: value.id, dueAt: value.dueAt, state: value.state };
 }
 
+function readFocusBlock(value: unknown): FocusBlock | undefined {
+  if (!isRecord(value) || value.status !== "confirmed") return undefined;
+  const eventRef = text(value.eventRef, 240), account = text(value.account, 128);
+  const start = Date.parse(String(value.start)), end = Date.parse(String(value.end)), bookedAt = text(value.bookedAt, 64);
+  if (!eventRef || !account || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || !bookedAt) return undefined;
+  return { eventRef, account, start: new Date(start).toISOString(), end: new Date(end).toISOString(), status: "confirmed", bookedAt };
+}
+
+function readMeetingFollowup(value: unknown): MeetingFollowup | undefined {
+  if (!isRecord(value)) return undefined;
+  const series = text(value.series, 240), occurrenceRef = text(value.occurrenceRef, 80), artifactRef = text(value.artifactRef, 80);
+  const passageId = text(value.passageId, 80), quote = text(value.quote, 400), ownerQuote = text(value.ownerQuote, 200);
+  const date = normalizeDate(value.date);
+  if (!series || !occurrenceRef || !artifactRef || !passageId || !quote || !ownerQuote || !date) return undefined;
+  if (!Number.isSafeInteger(value.start) || !Number.isSafeInteger(value.end) || Number(value.end) < Number(value.start)) return undefined;
+  return {
+    series, occurrenceRef, artifactRef, passageId, quote, ownerQuote, date, start: Number(value.start), end: Number(value.end),
+    revision: text(value.revision, 96) || null, dueWording: text(value.dueWording, 200) || null,
+  };
+}
+
 function normalizeItem(value: unknown): TodoItem | null {
   if (!isRecord(value)) return null;
   const id = text(value.id, 240);
@@ -187,8 +211,13 @@ function normalizeItem(value: unknown): TodoItem | null {
 
   const personalReminder = readReminder(value.personalReminder);
   const mail = value.mailFollowup ? followupSchema.safeParse(value.mailFollowup) : null;
+  const decision = value.mailReminder ? mailReminderSchema.safeParse(value.mailReminder) : null;
+  const focusBlock = readFocusBlock(value.focusBlock), meetingFollowup = readMeetingFollowup(value.meetingFollowup);
   return {
     ...(mail?.success ? { mailFollowup: mail.data } : {}),
+    ...(decision?.success ? { mailReminder: decision.data } : {}),
+    ...(focusBlock && { focusBlock }),
+    ...(meetingFollowup && { meetingFollowup }),
     ...(personalReminder && { personalReminder }),
     id,
     title,
@@ -477,7 +506,11 @@ async function write(
       const state = readTodoListState(currentDomain);
       const updatedAt = new Date().toISOString();
       const updatedTasks = update(state);
-      if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder")) {
+      // Nothing to write: a reminder already in place, or an email that is already tracked.
+      // Writing again under the same plan id would be refused as a different request.
+      if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder" ||
+        source === "one_todo_list_focus_block" || source === "one_todo_list_meeting_followup" ||
+        (source === "one_todo_list_gmail_follow_up" && selectedCapabilities === undefined))) {
         return { unchanged: true, domainData: currentDomain, summary: {} };
       }
       const tasks = updatedTasks.map((task) => {
@@ -565,36 +598,96 @@ export const TodoListPkmService = {
 
   create: createTodo,
 
+  /**
+   * Remember which confirmed Calendar event a task's Focus time became. Call only after the
+   * provider acknowledged the booking. A task the owner has since completed or removed is left alone.
+   */
+  recordFocusBlock(persistence: TodoWriteParams, taskId: string, block: FocusBlock) {
+    const stored = readFocusBlock(block);
+    if (!stored) throw new Error("Focus block is invalid.");
+    return write(persistence, "one_todo_list_focus_block", `one_todo_list:focus:${taskId}:${stored.eventRef}`, current => {
+      const row = current.tasks.find(task => task.id === taskId);
+      if (!row || row.status !== "pending" || row.focusBlock?.eventRef === stored.eventRef) return current.tasks;
+      return current.tasks.map(task => task.id === taskId ? { ...task, focusBlock: stored, updatedAt: new Date().toISOString() } : task);
+    });
+  },
+
+  /**
+   * Keep a follow-up the notes assigned to the owner as one task. The identity is the obligation's
+   * own, so the same obligation restated by a later meeting is the same task, and a task the owner
+   * already completed is never reopened or recreated.
+   */
+  trackMeetingFollowup(persistence: TodoWriteParams, input: { id: string; title: string; followup: MeetingFollowup }) {
+    const evidence = readMeetingFollowup(input.followup);
+    if (!evidence) throw new Error("Follow-up evidence is invalid.");
+    const task = { ...buildTodo({ id: input.id, title: input.title, type: "automatic", source: "calendar", sourceId: `meeting_followup:${input.id}`, notes: evidence.dueWording ? `Due: ${evidence.dueWording}` : null }), meetingFollowup: evidence };
+    return write(persistence, "one_todo_list_meeting_followup", `one_todo_list:followup:${task.id}`,
+      current => current.tasks.some(existing => existing.id === task.id) ? current.tasks : [task, ...current.tasks]);
+  },
+
   trackMail(persistence: TodoWriteParams, finding: MailFollowup) {
     const item = followupSchema.parse(finding);
     const task = buildTodo({ source: "gmail", type: "automatic", sourceId: `mail_thread:${item.key}`,
       title: item.title, date: item.due_date ?? null, time: item.due_time ?? null, notes: item.fulfilment });
     return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:create:${task.id}`,
       current => current.tasks.some(existing => existing.id === task.id)
-        ? current.tasks : [{ ...task, mailFollowup: item }, ...current.tasks]);
+        ? current.tasks : [{ ...task, mailFollowup: { ...item, watching: item.watching ?? true } }, ...current.tasks]);
   },
 
   updateMail(persistence: TodoWriteParams, task: TodoItem, change:
     | { received: NonNullable<MailFollowup["received"]> }
     | { scheduleId: string; watching: true }
     | { watching: true }
+    | { draftPlan: MailFollowup["draftPlan"] }
     | { reviewed: true }
+    | { arrived: NonNullable<MailFollowup["arrived"]> }
+    | { confirmArrived: true }
+    | { sent: NonNullable<MailFollowup["sent"]>; keepOpen?: boolean }
     | { draft: NonNullable<MailFollowup["draft"]> }, isCurrent?: () => boolean, verifyAuthority?: () => Promise<void>) {
     const expected = task.mailFollowup;
     if (!expected) throw new Error("Missing mail obligation.");
     const now = new Date().toISOString();
-    const autoSettle = "received" in change && expected.watching === true && !!verifyAuthority;
-    return write(persistence, autoSettle ? "one_todo_list_mail_watch" : "one_todo_list_gmail_follow_up", `one_todo_list:mail:${task.id}:${crypto.randomUUID()}`,
+    const autoSettle = "received" in change && (expected.watching === true || !!expected.draftPlan) && !!verifyAuthority;
+    const autoDraft = "draft" in change && !!verifyAuthority;
+    // A file the watch found but could not read is recorded by the watch. Confirming it is the owner's.
+    const autoArrive = "arrived" in change && !!verifyAuthority;
+    return write(persistence, autoSettle || autoDraft || autoArrive ? "one_todo_list_mail_watch" : "one_todo_list_gmail_follow_up", `one_todo_list:mail:${task.id}:${crypto.randomUUID()}`,
       current => {
         if (!current.tasks.some(row => row.id === task.id)) throw new Error("This task no longer exists.");
         return current.tasks.map(row => {
         if (row.id !== task.id) return row;
         const item = row.mailFollowup;
         if (!item || item.key !== expected.key || row.status === "deleted" ||
-          row.revision !== task.revision || (autoSettle && !item.watching)) throw new Error("This task changed. Reopen Follow-ups.");
+          row.revision !== task.revision || ((autoSettle || autoArrive) && !item.watching && !item.draftPlan)) throw new Error("This task changed. Reopen Follow-ups.");
         if ("received" in change && row.status !== "pending") return row;
+        if ("arrived" in change) {
+          // Idempotent: a task already settled, or already holding this file, is left as it is.
+          if (row.status !== "pending" || item.received || item.arrived?.source === change.arrived.source) return row;
+          return { ...row, mailFollowup: followupSchema.parse({ ...item, arrived: change.arrived }), updatedAt: now };
+        }
+        if ("sent" in change) {
+          // Only a send Gmail confirmed gets here. A reply to something the owner owed settles that
+          // obligation: the card goes straight to Done, unless the owner chose to wait for an answer.
+          // A follow-up asking someone for something keeps waiting for them. Idempotent.
+          if (row.status !== "pending" || item.sent) return row;
+          const settles = item.waiting_on === "owner" && !change.keepOpen;
+          return { ...row, mailFollowup: followupSchema.parse({ ...item, sent: change.sent, draft: undefined, draftPlan: undefined,
+            watching: !settles }), ...(settles ? { status: "done" as const, completedAt: now } : {}), updatedAt: now };
+        }
+        if ("confirmArrived" in change) {
+          if (row.status !== "pending" || item.received || !item.arrived) throw new Error("Document unavailable.");
+          return { ...row, mailFollowup: followupSchema.parse({ ...item, arrived: undefined, reviewed: true, watching: false,
+            draft: undefined, draftPlan: undefined, received: { source: item.arrived.source, filename: item.arrived.filename, review: true } }),
+            status: "done" as const, completedAt: now, updatedAt: now };
+        }
+        if (autoDraft && (row.status !== "pending" || item.account !== expected.account || item.connection !== expected.connection ||
+          item.source !== expected.source || item.thread !== expected.thread || !expected.draftPlan || !item.draftPlan ||
+          item.draftPlan.dueAt !== expected.draftPlan.dueAt || item.draftPlan.instruction !== expected.draftPlan.instruction ||
+          Date.parse(item.draftPlan.dueAt) > Date.now() || item.received || item.draft)) throw new Error("The draft plan changed.");
+        if ("draftPlan" in change && (row.status !== "pending" || item.received || item.draft ||
+          (change.draftPlan && !(Date.parse(change.draftPlan.dueAt) > Date.now())))) throw new Error("Choose a future time for an open follow-up.");
         if ("reviewed" in change && !item.received?.filename) throw new Error("Document unavailable.");
-        return { ...row, mailFollowup: followupSchema.parse({ ...item, ...change, ...("received" in change ? { watching: false, draft: undefined } : {}) }),
+        return { ...row, mailFollowup: followupSchema.parse({ ...item, ...change, ...("draft" in change ? { draftPlan: undefined } : {}), ...("received" in change ? { watching: false, draft: undefined, draftPlan: undefined } : {}) }),
           ...("received" in change ? { status: "done" as const, completedAt: now } : {}), updatedAt: now };
       }); }, undefined, isCurrent, verifyAuthority);
   },
@@ -657,6 +750,62 @@ export const TodoListPkmService = {
         });
       }, undefined, isCurrent, verifyAuthority);
     return result.success && !result.idempotentReplay && isCurrent();
+  },
+
+  /**
+   * Record the owner's decision about one Mail Overview item as a Task: a reminder they set or
+   * wrote, a card they snoozed, an item they dismissed. Deciding again about the same item replaces
+   * the earlier decision, so there is never more than one. `remindAt` is the instant the owner is
+   * reminded (the Tasks reminder, delivered by the same machinery as every other); a `deleted`
+   * decision keeps a private tombstone so a dismissal stays dismissed. Nothing here touches the
+   * email it is about.
+   */
+  decideMailItem(
+    persistence: TodoWriteParams,
+    input: {
+      meta: MailReminder;
+      title: string;
+      /** `YYYY-MM-DD` the item is about. */
+      date?: string | null;
+      time?: string | null;
+      notes?: string | null;
+      remindAt?: string | null;
+      status: "pending" | "deleted";
+    },
+    isCurrent?: () => boolean,
+  ) {
+    const meta = mailReminderSchema.parse(input.meta);
+    const title = text(input.title, 240);
+    if (!title) throw new Error("Give the reminder a title.");
+    const remindAt = input.remindAt ?? null;
+    if (remindAt !== null && (!isReminderInstant(remindAt) || Date.parse(remindAt) <= Date.now()))
+      throw new Error("Choose a future reminder time.");
+    const id = mailItemTaskId(meta);
+    const now = new Date().toISOString();
+    return write(persistence, "one_todo_list_owner_confirmed_add", `one_todo_list:mail_item:${id}:${input.status}:${now}`,
+      current => {
+        const existing = current.tasks.find(item => item.id === id);
+        const built = buildTodo({
+          id, title, type: meta.manual ? "manual" : "automatic", source: "gmail",
+          sourceId: `mail_item:${meta.subject}:${meta.item}`.slice(0, 240),
+          date: input.date ?? null, time: input.time ?? null, notes: input.notes ?? null,
+        }, now);
+        // A new time replaces the reminder. Without one the earlier reminder is carried on as it is,
+        // so a dismissal reaches the shared write below, which cancels it; leaving it out would let
+        // the merge with the saved record keep it pending.
+        const reminder = remindAt && input.status === "pending"
+          ? { id: crypto.randomUUID(), dueAt: remindAt, state: "pending" as const }
+          : existing?.personalReminder;
+        const task: TodoItem = {
+          ...built,
+          createdAt: existing?.createdAt ?? now,
+          status: input.status,
+          deletedAt: input.status === "deleted" ? now : null,
+          mailReminder: meta,
+          ...(reminder ? { personalReminder: reminder } : {}),
+        };
+        return existing ? current.tasks.map(item => item.id === id ? task : item) : [task, ...current.tasks];
+      }, undefined, isCurrent);
   },
 
   saveSourceChoices(params: TodoWriteParams & { selectedCapabilities: TaskCapability[] }) {

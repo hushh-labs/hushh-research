@@ -78,6 +78,8 @@ def _clean_pod_env() -> Generator[None, None, None]:
         "HUSSH_POD_TURN_ENABLED",
         "HUSSH_POD_MIGRATION_ENABLED",
         "HUSSH_POD_TICK_AUDIENCE",
+        "ONE_PRIVATE_MEETING_FILES_ENABLED",
+        "HUSHH_DEPLOY_ENV",
         "POD_AGENT_MEMORY_ENABLED",
         "POD_DIRECTIVE_TRANSPORT_ENABLED",
         "HUSSH_POD_BROWSER_ENABLED",
@@ -209,6 +211,7 @@ class _LocalStandbyClaimClient(SandboxClaimPort):
                     "sandbox": sandbox_name,
                     "hushh_id": os.environ.get("HUSSH_ID"),
                     "deploy_env": os.environ.get("HUSHH_DEPLOY_ENV"),
+                    "private_meeting_files": os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED"),
                     **pub_payload,
                 }
 
@@ -421,6 +424,106 @@ async def test_edge_gateway_propagates_deploy_env_to_virgin_standby(
             assert resp.status_code == 200
             assert resp.json()["deploy_env"] == "uat"
             assert os.environ.get("HUSHH_DEPLOY_ENV") == "uat"
+    finally:
+        gw_server.should_exit = True
+        gw_thread.join(timeout=3.0)
+        for cname in list(claim_client.runtimes):
+            claim_client.delete_claim(cname)
+
+
+@pytest.mark.parametrize(
+    ("granted", "reaches_pod"), [(False, None), (True, "true")], ids=["default_off", "enabled"]
+)
+async def test_private_meeting_files_flag_reaches_a_pod_only_when_the_edge_enables_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, granted: bool, reaches_pod: str | None
+) -> None:
+    """The Calendar private meeting-file doors read this flag inside the pod.
+
+    A pod gets it only from the edge gateway's own configuration at activation; absent or false
+    leaves the pod's copy unset, so every ``calendar/meetings/*`` door refuses.
+    """
+    monkeypatch.delenv("APP_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("POD_DURABLE_IDENTITY_ENABLED", raising=False)
+    monkeypatch.delenv("ONE_PRIVATE_MEETING_FILES_ENABLED", raising=False)
+
+    guard = "uat-activation-check-value-02"
+    claim_client = _LocalStandbyClaimClient(tmp_path, activation_guard=guard)
+    manager = SandboxEdgeGatewayManager(
+        claim_client=claim_client,
+        master_seed=b"V" * 32,
+        activation_header_value=guard,
+        admin_header_value="uat-admin-token",
+        deploy_env="uat",
+        private_meeting_files_enabled=granted,
+        claim_timeout_s=15.0,
+        health_poll_timeout_s=10.0,
+    )
+    gw_app = create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    gw_port = _free_port()
+    gw_server = uvicorn.Server(
+        uvicorn.Config(gw_app, host="127.0.0.1", port=gw_port, log_level="error")
+    )
+    gw_thread = threading.Thread(target=gw_server.run, daemon=True)
+    gw_thread.start()
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(f"http://127.0.0.1:{gw_port}/u/owner_flag/health")
+            assert resp.status_code == 200
+            assert resp.json()["private_meeting_files"] == reaches_pod
+            assert os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") == reaches_pod
+    finally:
+        gw_server.should_exit = True
+        gw_thread.join(timeout=3.0)
+        for cname in list(claim_client.runtimes):
+            claim_client.delete_claim(cname)
+
+
+async def test_edge_gateway_refuses_private_meeting_file_doors_for_every_pod_while_the_flag_is_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Disabling the flag at the gateway withdraws access, including for a pod that is already active."""
+    monkeypatch.delenv("APP_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("POD_DURABLE_IDENTITY_ENABLED", raising=False)
+    monkeypatch.delenv("ONE_PRIVATE_MEETING_FILES_ENABLED", raising=False)
+
+    guard = "uat-activation-check-value-03"
+    claim_client = _LocalStandbyClaimClient(tmp_path, activation_guard=guard)
+    manager = SandboxEdgeGatewayManager(
+        claim_client=claim_client,
+        master_seed=b"W" * 32,
+        activation_header_value=guard,
+        admin_header_value="uat-admin-token",
+        deploy_env="uat",
+        private_meeting_files_enabled=True,
+        claim_timeout_s=15.0,
+        health_poll_timeout_s=10.0,
+    )
+    gw_app = create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    gw_port = _free_port()
+    gw_server = uvicorn.Server(
+        uvicorn.Config(gw_app, host="127.0.0.1", port=gw_port, log_level="error")
+    )
+    gw_thread = threading.Thread(target=gw_server.run, daemon=True)
+    gw_thread.start()
+    door = f"http://127.0.0.1:{gw_port}/u/owner_flag/api/one/pod/calendar/meetings/library"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            # On: the request reaches the owner's pod, which is claimed for it.
+            await client.post(door, json={})
+            assert claim_client.counter == 1
+            # Off at the gateway: the same, already active pod is no longer reachable on these doors.
+            manager.private_meeting_files_enabled = False
+            refused = await client.post(
+                door, json={}, headers={"Origin": "https://uat.one.hussh.ai"}
+            )
+            assert refused.status_code == 404
+            assert refused.json()["detail"]["reason_code"] == "calendar_meeting_files_not_enabled"
+            assert refused.headers["cache-control"] == "private, no-store"
+            # Only the file doors: the rest of the Calendar surface is untouched.
+            other = await client.get(f"http://127.0.0.1:{gw_port}/u/owner_flag/health")
+            assert other.status_code == 200
+            assert claim_client.counter == 1
     finally:
         gw_server.should_exit = True
         gw_thread.join(timeout=3.0)
@@ -1099,6 +1202,7 @@ async def test_sentinel_shared_oauth_and_plaid_gate_keeps_pod_single_container(
             assert exch_body["access_token"] == "ya29.test_access"
             assert "internal_debug" not in exch_body
             assert b"test_sentinel_oauth_secret_fixture" in captured_upstreams[-1][2]
+            assert b"redirect_uri=postmessage" in captured_upstreams[-1][2]
 
             # Negative control 2: contacts scope or untrusted origin refused before upstream
             bad_origin = await client.post(

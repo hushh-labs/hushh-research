@@ -712,7 +712,7 @@ function ReadyScreen({
           <button type="button" onClick={onBack} disabled={leaving || completing || joinBusy || contactState.kind === "busy" || addingContactIds.length > 0} className={cn(SHELL_ICON_BUTTON_CLASSNAME, "!h-11 !w-11 shrink-0")} aria-label="Go back">
             <ArrowLeft className="h-5 w-5" aria-hidden />
           </button>
-          <h1 ref={headingRef} tabIndex={-1} data-location-type-role="flow-title" className="ui-text-page-title text-[color:var(--app-label)] outline-none" data-one-ready-title>{LOCATION_ONBOARDING_CIRCLE_TITLE}</h1>
+          <h1 ref={headingRef} tabIndex={-1} data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-[color:var(--app-label)] outline-none" data-one-ready-title>{LOCATION_ONBOARDING_CIRCLE_TITLE}</h1>
         </div>
       </header>
       <OnboardingLiveMap point={mapPoint} emptyLabel={mapEmptyLabel} className={READY_MAP_CLASSNAME} />

@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { A2uiCatalogMatrixSpecimen } from "./a2ui-catalog-matrix-specimen";
+import { CoreLabSpecimens } from "./core-lab-specimens";
+import { HoldingsSurfaceSpecimen } from "./holdings-surface-specimen";
 import {
   ArrowUpRight,
   Cloud,
@@ -28,6 +31,7 @@ import { cn } from "@/lib/utils";
 
 type PreviewFrameWidth = "full" | "drawer" | "mobile";
 type PreviewSurfaceTheme = "system" | "light" | "dark";
+type PreviewAccentMode = "blue" | "gold";
 
 const SAMPLE_HOLDINGS_MARKDOWN = `### Shared Brokerage Holdings · Kushal Trivedi
 
@@ -100,16 +104,39 @@ function SpecimenSection({
 }
 
 export function ReferenceStorybook() {
+  const [hydrated, setHydrated] = useState(false);
   const [frameWidth, setFrameWidth] = useState<PreviewFrameWidth>("full");
   const [surfaceTheme, setSurfaceTheme] = useState<PreviewSurfaceTheme>("system");
+  const [accentMode, setAccentMode] = useState<PreviewAccentMode | null>(null);
   const [autoSave, setAutoSave] = useState(true);
   const [lastAction, setLastAction] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHydrated(true);
+    const current = document.documentElement.getAttribute("data-accent") === "gold" ? "gold" : "blue";
+    setAccentMode((prev) => prev ?? current);
+  }, []);
+
+  useEffect(() => {
+    if (!accentMode) return;
+    const root = document.documentElement;
+    const previous = root.getAttribute("data-accent");
+    if (accentMode === "gold") {
+      root.setAttribute("data-accent", "gold");
+    } else {
+      root.removeAttribute("data-accent");
+    }
+    return () => {
+      if (previous) root.setAttribute("data-accent", previous);
+      else root.removeAttribute("data-accent");
+    };
+  }, [accentMode]);
 
   const frameClass =
     frameWidth === "mobile"
       ? "mx-auto w-full max-w-[360px]"
       : frameWidth === "drawer"
-        ? "mx-auto w-full max-w-[370px]"
+        ? "mx-auto w-full max-w-[430px]"
         : "w-full";
 
   const surfaceThemeClass =
@@ -118,6 +145,24 @@ export function ReferenceStorybook() {
       : surfaceTheme === "light"
         ? "light rounded-2xl border border-black/[0.08] bg-[#f7f7f9] p-4 text-[#111114] sm:p-5"
         : "rounded-2xl border border-black/[0.07] bg-muted/20 p-4 dark:border-white/[0.08] sm:p-5";
+
+  if (!hydrated) {
+    return (
+      <AppPageShell
+        as="main"
+        width="standard"
+        fitContent
+        data-testid="reference-design-storybook-page"
+      >
+        <AppPageHeaderRegion>
+          <PageHeader
+            title="Reference Design System"
+            description="Apple Private Cloud + Linear/Geist craft specimens. Inspect button density, top-bar progressive blur fade, Sandbox telemetry, Chat cards, and financial tables at every breakpoint."
+          />
+        </AppPageHeaderRegion>
+      </AppPageShell>
+    );
+  }
 
   return (
     <AppPageShell
@@ -134,7 +179,11 @@ export function ReferenceStorybook() {
       </AppPageHeaderRegion>
 
       <AppPageContentRegion>
-        <div className="space-y-8 pb-16">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-0 z-[110] h-[calc(var(--top-shell-reserved-height,56px)+14px)] bg-gradient-to-b from-[color:var(--background)] via-[color:color-mix(in_srgb,var(--background)_88%,transparent)] to-transparent"
+        />
+        <div className="space-y-8 pb-20">
           {/* Interactive founder sign-off toolbar */}
           <div
             data-testid="storybook-controls-bar"
@@ -147,7 +196,7 @@ export function ReferenceStorybook() {
               {(
                 [
                   { id: "full", label: "Full width" },
-                  { id: "drawer", label: "370px drawer" },
+                  { id: "drawer", label: "430px pane" },
                   { id: "mobile", label: "360px phone" },
                 ] as const
               ).map((opt) => (
@@ -167,8 +216,8 @@ export function ReferenceStorybook() {
               </span>
               {(
                 [
-                  { id: "system", label: "System" },
                   { id: "light", label: "Light" },
+                  { id: "system", label: "System" },
                   { id: "dark", label: "Dark" },
                 ] as const
               ).map((opt) => (
@@ -177,6 +226,27 @@ export function ReferenceStorybook() {
                   size="xs"
                   variant={surfaceTheme === opt.id ? "default" : "outline"}
                   onClick={() => setSurfaceTheme(opt.id)}
+                >
+                  {opt.label}
+                </Button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11.5px] font-medium text-muted-foreground">
+                Accent
+              </span>
+              {(
+                [
+                  { id: "blue", label: "iOS Blue" },
+                  { id: "gold", label: "Molten Gold" },
+                ] as const
+              ).map((opt) => (
+                <Button
+                  key={opt.id}
+                  size="xs"
+                  data-testid={`storybook-accent-${opt.id}`}
+                  variant={accentMode === opt.id ? "default" : "outline"}
+                  onClick={() => setAccentMode(opt.id)}
                 >
                   {opt.label}
                 </Button>
@@ -195,6 +265,22 @@ export function ReferenceStorybook() {
           ) : null}
 
           <div className={cn("space-y-10", frameClass, surfaceThemeClass)}>
+            <SpecimenSection
+              eyebrow="A2UI · Morphy-One Standard"
+              title="46-Primitive Catalog, Semantic Bridge & 3 Golden Journeys"
+              description="Domain-agnostic Google A2UI v1.0 catalog (hussh.ai:morphy-one/v1) wired directly onto official shadcn/ui + Morphy primitives with closed semantic tokens, client-sealed secretRef custody, and batched snapshot/act bridge."
+            >
+              <A2uiCatalogMatrixSpecimen onActionLog={setLastAction} />
+            </SpecimenSection>
+
+            <SpecimenSection
+              eyebrow="A2UI"
+              title="Holdings"
+              description="A read-only portfolio card with rows updated through the A2UI data model."
+            >
+              <HoldingsSurfaceSpecimen />
+            </SpecimenSection>
+
             {/* Specimen 1: Global Button Density & Hairline Geometry */}
             <SpecimenSection
               eyebrow="01 · Controls & Density"
@@ -290,6 +376,12 @@ export function ReferenceStorybook() {
                   <div
                     aria-hidden
                     className="ambient-chrome-mask ambient-chrome-mask--top pointer-events-none absolute inset-x-0 top-0 -z-10 h-20"
+                    style={
+                      {
+                        "--top-shell-mask-solid-height": "56px",
+                        "--top-fade-active": "20px",
+                      } as CSSProperties
+                    }
                   />
                   <span className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
                     Files · Personal wiki
@@ -452,6 +544,9 @@ export function ReferenceStorybook() {
                 </div>
               </div>
             </SpecimenSection>
+
+            {/* Core Component & Performance Lab Specimens (06 - 11) */}
+            <CoreLabSpecimens onAction={(label) => setLastAction(label)} />
           </div>
         </div>
       </AppPageContentRegion>

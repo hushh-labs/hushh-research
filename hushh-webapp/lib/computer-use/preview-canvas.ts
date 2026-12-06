@@ -14,7 +14,7 @@ export function createComputerUseCanvas(
   canvas: HTMLCanvasElement,
   accepts: (frame: ComputerUseFrame) => boolean,
   onPaint?: (frame: ComputerUseFrame) => void,
-): { paint: (frame: ComputerUseFrame) => Promise<void>; clear: () => void; close: () => void } {
+): { paint: (frame: ComputerUseFrame) => Promise<void>; clear: () => void; stop: () => void; close: () => void } {
   let generation = 0;
   let decoding = false;
   let latest: ComputerUseFrame | null = null;
@@ -47,12 +47,26 @@ export function createComputerUseCanvas(
         const image = await createImageBitmap(new Blob([new Uint8Array(pending.png)], { type: "image/png" }));
         try {
           if (closed || generation !== observed || !accepts(pending)) continue;
-          if (image.width !== pending.width || image.height !== pending.height) continue;
-          canvas.width = pending.width;
-          canvas.height = pending.height;
+          const isPasswordSafePlaceholder = image.width === 1 && image.height === 1;
+          if (
+            !isPasswordSafePlaceholder &&
+            (image.width !== pending.width || image.height !== pending.height)
+          ) {
+            continue;
+          }
+          // Only reallocate GPU canvas backing store when dimensions actually change.
+          if (canvas.width !== pending.width) canvas.width = pending.width;
+          if (canvas.height !== pending.height) canvas.height = pending.height;
           const context = canvas.getContext("2d");
           if (!context) throw new Error("BROWSER_CANVAS_UNAVAILABLE");
-          context.drawImage(image, 0, 0);
+          if (isPasswordSafePlaceholder) {
+            // Preserve interactivity without flashing blank when a password input
+            // triggers SAFE_PAUSED_PNG after a viewport resize.
+            context.fillStyle = "rgba(15, 23, 42, 0.08)";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+          } else {
+            context.drawImage(image, 0, 0);
+          }
           sequence = pending.sequence;
           epoch = pending.controlEpoch;
           onPaint?.(pending);
@@ -65,15 +79,37 @@ export function createComputerUseCanvas(
     }
   };
 
-  return { paint, clear, close: () => { closed = true; clear(); } };
+  return {
+    paint,
+    clear,
+    stop: () => {
+      closed = true;
+      generation += 1;
+      latest = null;
+    },
+    close: () => {
+      closed = true;
+      clear();
+    },
+  };
 }
 
 export function computerUsePoint(
   canvas: HTMLCanvasElement, clientX: number, clientY: number,
 ): { x: number; y: number } | null {
   const bounds = canvas.getBoundingClientRect();
-  if (!bounds.width || !bounds.height || clientX < bounds.left || clientY < bounds.top
-    || clientX >= bounds.right || clientY >= bounds.bottom) return null;
+  if (
+    !bounds.width ||
+    !bounds.height ||
+    canvas.width <= 0 ||
+    canvas.height <= 0 ||
+    clientX < bounds.left ||
+    clientY < bounds.top ||
+    clientX >= bounds.right ||
+    clientY >= bounds.bottom
+  ) {
+    return null;
+  }
   return {
     x: Math.min(canvas.width - 1, Math.floor((clientX - bounds.left) * canvas.width / bounds.width)),
     y: Math.min(canvas.height - 1, Math.floor((clientY - bounds.top) * canvas.height / bounds.height)),

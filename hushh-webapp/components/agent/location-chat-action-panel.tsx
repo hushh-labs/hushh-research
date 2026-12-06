@@ -4,17 +4,20 @@ import { Capacitor } from "@capacitor/core";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { LocationChatActionCard, type LocationChatActionModel } from "@/components/agent/location-chat-action/location-chat-action-card";
+import { LocationChatE2eActions, isE2eLocationAction } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
 import { LocationChatSharePicker, type PrivateLocationSelection } from "@/components/agent/location-chat-action/location-chat-share-picker";
 import { LocationChatPublicShare } from "@/components/agent/location-chat-action/location-chat-public-share";
 import { LocationChatPublicLinks } from "@/components/agent/location-chat-action/location-chat-public-links";
 import { captureChatLocation, chatLocationPermissionIssue, enableChatDeviceLocation, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "@/components/agent/location-chat-action/location-chat-permission";
+import { LocationChatSend } from "./location-chat-action/location-chat-send";
 import { MapRendererAccess } from "@/components/one-location/map-renderer-access";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { flushLocationStops, hasQueuedLocationStop, locationStopQueueRevision, queueLocationStop, subscribeLocationStopQueue } from "@/lib/location/pending-stops";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
-import { coarsenPoint } from "@/lib/location/coarsen";
+import { coarsenPoint, type LocationPublishPrecision } from "@/lib/location/coarsen";
 import { getLocationAccountSettings, LocationAccountSettingsResource, updateLocationAccountSettings } from "@/lib/location/account-settings";
+import { dispatchLocationGeofencesChanged } from "@/lib/location/geofence-monitor";
 import { decryptLocationEnvelope, encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { liveFreshness } from "@/lib/one-location/freshness";
 import { isFixedLocationGrant } from "@/lib/one-location/notifications";
@@ -55,11 +58,15 @@ const titles: Record<MainLocationAction, string> = {
   stop: "Stop sharing", set_duration: "Change end time", extend: "Add time",
   ask_extension: "Request extra time", approve: "Approve request", decline: "Decline request",
   setup_location: "Set up Location", enable_location: "Turn on Location sharing", enable_device_location: "Enable device location",
-  resume_updates: "Resume location updates", sos_review: "Save My Soul", sos_stop: "Stop Save My Soul", sms_contacts: "Emergency contacts",
+  resume_updates: "Resume location updates", pause_updates: "Pause location updates",
+  sos_review: "Save My Soul", sos_stop: "Stop Save My Soul", sos_test: "Test SOS mode", emergency_share: "Emergency location sharing", sms_contacts: "Emergency contacts",
   manage_circles: "Location Circles", manage_places: "Saved places", manage_ratings: "Place ratings", manage_contacts: "Find contacts", manage_settings: "Location settings", manage_links: "Public location links",
   enable_auto_approve: "Turn on automatic approval", disable_auto_approve: "Turn off automatic approval",
   check_in: "Private check-in", nearby_check_in: "Nearby check-in",
   view_self: "Your current location",
+  sharing_history: "Location sharing history", forget_location_history: "Forget location history",
+  set_geofence: "Arrival rule", manage_geofences: "Arrival rules", block_location_peer: "Remove from Location",
+  refer_location_share: "Refer location share", stop_viewing: "Stop viewing location",
 };
 const initialDurations = [15, 60, 480];
 const editDurations = [15, 30, 60, 120, 480];
@@ -80,7 +87,11 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Couldn’t complete this Location action. Try again.";
 }
 
-async function capturePoint(token: string, forSharing = false): Promise<PlainLocationPoint> {
+async function capturePoint(
+  token: string,
+  forSharing = false,
+  requestedPrecision?: LocationPublishPrecision | null,
+): Promise<PlainLocationPoint> {
   const [{ point: position, reducedAccuracy }, settings] = await Promise.all([
     captureChatLocation(),
     getLocationAccountSettings(token),
@@ -90,8 +101,12 @@ async function capturePoint(token: string, forSharing = false): Promise<PlainLoc
       !Number.isFinite(position.longitude) || Math.abs(position.longitude) > 180) {
     throw new Error("Couldn’t get a current position. Try again.");
   }
-  return coarsenPoint(position, settings.precision === "approximate" || reducedAccuracy || (position.accuracyM ?? 0) >= 1000
-    ? "approximate" : "precise");
+  const effectivePrecision: LocationPublishPrecision = requestedPrecision
+    ? requestedPrecision
+    : settings.precision === "approximate" || reducedAccuracy || (position.accuracyM ?? 0) >= 1000
+      ? "approximate"
+      : "precise";
+  return coarsenPoint(position, effectivePrecision);
 }
 
 function freshLocation(capturedAt: string) {
@@ -140,13 +155,18 @@ function snapshotFor(state: OneLocationState | null, plan: MainLocationPlan) {
   return { request, grant, id };
 }
 
+type ExactShareReview = { share: DirectLocationShare; targets: MainLocationTarget[]; expanded: MainLocationTarget[] };
+
 type PanelProps = {
+  sendHost?: HTMLElement | null;
   proposal: MainLocationProposal;
   ownerId: string | null;
   token: string | null;
   vaultKey?: string | null;
   onUnlock: () => void;
   allowReview: boolean;
+  paused?: boolean;
+  onReviewFinished?: (proposalId: string, finished: boolean) => void;
   onContinuationChange?: (proposalId: string, context: MainLocationContinuation | null) => void;
   claimEnable?: (proposalId: string) => boolean;
   claimDirectShare?: (proposal: MainLocationProposal) => DirectLocationShare | null;
@@ -159,10 +179,12 @@ type PanelProps = {
 };
 
 export function LocationChatActionPanel(props: PanelProps) {
-  const { onConversationText, onConversationReply, onNearbyReady, ownerId, token, proposal } = props;
+  const { onConversationText, onConversationReply, onReviewFinished, ownerId, token, proposal } = props;
   const publish = useCallback((text: string) => onConversationText?.(proposal.id, text), [onConversationText, proposal.id]);
   const register = useCallback((handler: LocationConversationReply | null) => onConversationReply?.(proposal.id, handler), [onConversationReply, proposal.id]);
-  const childConversation = onConversationText && props.allowReview ? { onConversationText: publish, onConversationReply: register } : {};
+  const reportSafetyFinished = useCallback((finished: boolean) => onReviewFinished?.(proposal.id, finished),
+    [onReviewFinished, proposal.id]);
+  const childConversation = onConversationText && props.allowReview && !props.paused ? { onConversationText: publish, onConversationReply: register } : {};
   const node = useRef<HTMLDivElement>(null);
   const [activated, setActivated] = useState(props.allowReview);
   const [nearViewport, setNearViewport] = useState(props.allowReview);
@@ -184,30 +206,79 @@ export function LocationChatActionPanel(props: PanelProps) {
     "check_in", "nearby_check_in", "sos_review", "resume_updates",
   ].includes(action) ? props.onFirstUse : undefined;
   const [checkedSetup, setCheckedSetup] = useState<{ proposal: MainLocationProposal; settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null>(null);
+  const [setupRequiredProposal, setSetupRequiredProposal] = useState<MainLocationProposal | null>(null);
+  const [dismissedSetupProposal, setDismissedSetupProposal] = useState<MainLocationProposal | null>(null);
+  const [setupOpening, setSetupOpening] = useState(false);
   const [setupError, setSetupError] = useState("");
   useEffect(() => {
-    if (!firstUse || !token || !ownerId) return;
+    if (!firstUse || props.paused || !token || !ownerId) return;
     let active = true;
-    void getLocationAccountSettings(token).then(async settings => {
+    void getLocationAccountSettings(token).then(settings => {
       if (!active) return;
       if (settings.sharing_state !== "on" && !settings.sharing_consent_accepted_at) {
-        if (!await firstUse(proposal) && active) setSetupError("I couldn’t open Location setup. Please send your request again.");
+        // Chat-first: stage setup behind an explicit tap button instead of
+        // auto-navigating the owner out of Chat on mount.
+        setSetupRequiredProposal(proposal);
         return;
       }
-      if (action === "nearby_check_in") onNearbyReady?.(proposal);
+      setSetupRequiredProposal((current) => (current === proposal ? null : current));
       setCheckedSetup({ proposal, settings, observedAt: Date.now() });
     }).catch(() => { if (active) setSetupError("I couldn’t check your Location setup. Please send your request again."); });
     return () => { active = false; };
-  }, [action, firstUse, proposal, ownerId, token, onNearbyReady]);
+  }, [firstUse, props.paused, proposal, ownerId, token]);
   useEffect(() => { if (setupError) onConversationText?.(proposal.id, setupError); }, [onConversationText, proposal.id, setupError]);
+  if (firstUse && props.token && setupRequiredProposal === proposal) {
+    if (dismissedSetupProposal === proposal) return <div ref={node} hidden={props.paused} />;
+    return (
+      <div ref={node} hidden={props.paused}>
+        <LocationChatActionCard
+          model={{
+            phase: "recovery",
+            title: "Set up Location first",
+            description: "Complete Location setup before running this action.",
+            ...(setupError ? { error: setupError } : {}),
+            actions: [
+              { id: "setup", label: "Open Location setup", variant: "primary" },
+              { id: "cancel", label: "Not now" },
+            ],
+          }}
+          busy={setupOpening}
+          onRecover={(choice) => {
+            if (choice === "cancel") {
+              setDismissedSetupProposal(proposal);
+              onConversationText?.(proposal.id, "Cancelled.");
+              return;
+            }
+            setSetupError("");
+            setSetupOpening(true);
+            void firstUse(proposal)
+              .then((opened) => {
+                if (!opened) {
+                  setSetupError("I couldn’t open Location setup. Please send your request again.");
+                }
+              })
+              .catch(() => {
+                setSetupError("I couldn’t open Location setup. Please send your request again.");
+              })
+              .finally(() => setSetupOpening(false));
+          }}
+        />
+      </div>
+    );
+  }
   if (firstUse && props.token && checkedSetup?.proposal !== proposal)
-    return <div ref={node}>{!onConversationText && setupError ? <p role="status">{setupError}</p> : null}</div>;
+    return <div ref={node} hidden={props.paused}>{!onConversationText && setupError ? <p role="status">{setupError}</p> : null}</div>;
   const safety = action === "sos_review" || action === "sos_stop" || action === "sms_contacts";
-  return <div ref={node}>{activated ? safety
+  const e2e = isE2eLocationAction(proposal);
+  return <div ref={node} hidden={props.paused}>{activated ? e2e
     ? props.ownerId && props.token
-      ? <LocationChatSafety key={props.ownerId} action={action} ownerId={props.ownerId} token={props.token} allowReview={props.allowReview} {...childConversation} />
+      ? <LocationChatE2eActions proposal={proposal} ownerId={props.ownerId} token={props.token} vaultKey={props.vaultKey} allowReview={props.allowReview} onConversationText={onConversationText ? publish : undefined} />
       : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
-    : <LocationChatActionContent {...props} firstObservation={firstUse ? checkedSetup : null} nearViewport={nearViewport} childConversation={childConversation} /> : null}</div>;
+    : safety
+      ? props.ownerId && props.token
+        ? <LocationChatSafety key={props.ownerId} action={action} ownerId={props.ownerId} token={props.token} allowReview={props.allowReview} sendHost={props.sendHost} hidden={props.paused} onFinished={reportSafetyFinished} {...childConversation} />
+        : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
+      : <LocationChatActionContent {...props} firstObservation={firstUse ? checkedSetup : null} nearViewport={nearViewport} childConversation={childConversation} /> : null}</div>;
 }
 
 function UnlockLocationCard({ onUnlock }: { onUnlock: () => void }) {
@@ -218,7 +289,7 @@ function UnlockLocationCard({ onUnlock }: { onUnlock: () => void }) {
   }} onRecover={onUnlock} />;
 }
 
-function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimEnable, claimDirectShare, onFirstUse, onOpenLocation, afterSetup, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
+function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposal, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimEnable, claimDirectShare, onOpenLocation, afterSetup, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
   firstObservation: { settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null;
   nearViewport: boolean;
   childConversation: { onConversationText?: (text: string) => void; onConversationReply?: (handle: LocationConversationReply | null) => void };
@@ -228,7 +299,11 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
   function preparationSettings(currentToken: string) {
     const observed = initialPosture.current;
     initialPosture.current = null;
-    return observed && Date.now() - observed.observedAt < 5_000 ? Promise.resolve(observed.settings) : getLocationAccountSettings(currentToken);
+    const promise = observed && Date.now() - observed.observedAt < 5_000 ? Promise.resolve(observed.settings) : getLocationAccountSettings(currentToken);
+    return promise.then((settings) => {
+      if (alive.current) setAccountPrecision(settings.precision);
+      return settings;
+    });
   }
   const now = useCoarseClock(15_000);
   useSyncExternalStore(subscribeLocationStopQueue, locationStopQueueRevision, () => 0);
@@ -243,6 +318,9 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
   const [settled, setSettled] = useState<MainLocationPlan[]>([]);
   const [retryRevision, setRetryRevision] = useState(0);
   const [stage, setStage] = useState<"loading" | "choose" | "terms" | "review" | "settled" | "cancelled" | "error" | "sharing-off" | "setup-offer" | "setup" | "device-paused" | "device-permission" | "share-menu" | "private-picker" | "public-share" | "workspace" | "links" | "check-in" | "self-location">("loading");
+  useEffect(() => {
+    if (allowReview) onReviewFinished?.(proposal.id, stage === "settled" || stage === "cancelled");
+  }, [allowReview, onReviewFinished, proposal.id, stage]);
   const [error, setError] = useState<string>();
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
   const [standaloneStatus, setStandaloneStatus] = useState<string>();
@@ -253,8 +331,10 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
   const [points, setPoints] = useState<Record<string, PlainLocationPoint>>({});
   const [failedLabels, setFailedLabels] = useState<string[]>([]);
   const [online, setOnline] = useState(true);
+  const [accountPrecision, setAccountPrecision] = useState<"precise" | "approximate">("precise");
   const encryptedAttempts = useRef(new Map<string, OneLocationEncryptedEnvelope>());
   const busyRef = useRef(false);
+  const exactReview = useRef<ExactShareReview | undefined>(undefined);
   const revision = useRef(0);
   const alive = useRef(false);
   const dismiss = () => {
@@ -271,7 +351,7 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     if (intent.action === "ask") { dismiss(); return; }
     setStage(proposal.action === "manage_links" ? "links" : proposal.action === "share_public" ? "cancelled" : "share-menu");
   };
-  useBackLayer(ROUTES.HOME, allowReview && token && [
+  useBackLayer(ROUTES.HOME, allowReview && !paused && token && [
     "choose", "terms", "review", "setup-offer", "setup", "sharing-off", "device-paused", "device-permission",
     "share-menu", "private-picker", "public-share", "workspace", "links", "check-in", "self-location",
   ].includes(stage) ? 1 : 0, () => {
@@ -439,6 +519,17 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
         setChoices(available);
         setSelected([]);
         setIntent(draft);
+        if (draft.action === "stop" && draft.direction === "all" && !draft.people?.length && !draft.circles?.length) {
+          const outgoing = available.flatMap(choice => choice.targets);
+          if (!outgoing.length) {
+            setStandaloneStatus("You have no active outgoing location shares.");
+            setStage("settled");
+          } else {
+            setSelected(outgoing);
+            await withPending(requestVersion => prepare(draft, outgoing, requestVersion));
+          }
+          return;
+        }
         if (direct && direct.current()) {
           const exact = exactDirectShareTargets(direct, available);
           if (exact) {
@@ -446,6 +537,18 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
             await withPending(requestVersion => prepare(draft, exact, requestVersion, false, direct));
             return;
           }
+        }
+        if (
+          draft.action === "share_live" &&
+          draft.shareMode === "task_bound" &&
+          available.length > 0 &&
+          available.every((choice) => choice.targets.length === 0)
+        ) {
+          // Non-connection task recipients (e.g. a pickup/delivery driver) seamlessly
+          // get a task-bound temporary public link instead of a dead-end lookup failure.
+          setIntent({ ...draft, action: "share_public" });
+          setStage("public-share");
+          return;
         }
         setStage(isReadList(proposal.action) ? "settled" : "choose");
         if (isReadList(proposal.action)) refresh();
@@ -581,11 +684,6 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
       if (settings.sharing_state !== "on") {
         setIntent(next);
         setSelected(targets);
-        if (!settings.sharing_consent_accepted_at && onFirstUse) {
-          const people = targets.filter(item => !item.circleId).map(item => item.label);
-          const circles = targets.filter(item => item.circleId).map(item => item.label);
-          if (await onFirstUse({ ...next, ...(targets.length ? { people, circles } : {}) })) return;
-        }
         setStage(settings.sharing_state === "off" ? "sharing-off" : "setup-offer");
         return;
       }
@@ -689,17 +787,28 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     setPlans(prepared);
     setStaleReview(false);
     setPreview(null);
-    setStage("review");
-    if (direct?.current() && exactDirectSharePlans(direct, expanded, prepared) && prepared.length === outcomes.length) {
-      await commit(version, prepared, { share: direct, targets, expanded });
+    exactReview.current = undefined;
+    if (direct && (!direct.current() || !exactDirectSharePlans(direct, expanded, prepared))) {
+      setStaleReview(true);
+      setError("The audience or sharing terms changed. Please send the request again for a fresh review.");
+    } else if (direct) {
+      exactReview.current = { share: direct, targets, expanded };
     }
+    setStage("review");
   }
 
   async function start(next: MainLocationProposal, targets: MainLocationTarget[], version: number) {
     setIntent(next);
     setSelected(targets);
     setFailedLabels([]);
-    if (next.action !== "ask" && needsTime(next.action) && !next.durationHours && next.durationMode !== "until_stopped") {
+    if (
+      next.action !== "ask" &&
+      needsTime(next.action) &&
+      !next.durationHours &&
+      next.durationMode !== "until_stopped" &&
+      next.shareMode !== "static_pin" &&
+      !next.endsAt
+    ) {
       setStage("terms");
     } else {
       await prepare(next, targets, version);
@@ -728,9 +837,7 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage, chosenOrSingle, choices, chooseIndex, allowReview]);
 
-  async function commit(version: number, reviewed = plans, direct?: {
-    share: DirectLocationShare; targets: MainLocationTarget[]; expanded: MainLocationTarget[];
-  }) {
+  async function commit(version: number, reviewed = plans, direct = exactReview.current) {
     if (!reviewed || !token || !ownerId) return;
     const current = () => stillCurrent(version) && document.visibilityState !== "hidden" && (!direct || direct.share.current());
     const pending = reviewed.filter((plan) => plan.status === "pending");
@@ -747,14 +854,19 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
       if (!current()) throw new Error("The chat changed before this action could be sent.");
       if (!plan.recipientKey) throw new Error("The recipient’s secure location key is unavailable.");
       if (cached && state.permission === "denied") throw new Error("Location permission was denied.");
+      const requestedPrecision = (plan.precision ?? intent.precision ?? null) as LocationPublishPrecision | null;
+      const targetPrecision: LocationPublishPrecision = requestedPrecision
+        ? requestedPrecision
+        : state.approximate ? "approximate" : "precise";
       if (cached && state.permission === "granted" && freshLocation(cached.capturedAt) &&
-          cached.recipientKeyId === plan.recipientKey.keyId && (!state.approximate || cached.metadata?.precision === "approximate")) return cached;
+          cached.recipientKeyId === plan.recipientKey.keyId &&
+          (cached.metadata?.precision === targetPrecision || (!requestedPrecision && (!state.approximate || cached.metadata?.precision === "approximate")))) return cached;
       // WebKit can report 'prompt' even immediately after a successful fix.
       // Only a live measurement in this confirmation can prove that permission.
       const validPreview = !cached && state.permission === "granted" && preview && freshLocation(preview.capturedAt) &&
-        (!state.approximate || preview.precision === "approximate");
-      const measured = validPreview ? preview : await (measurement ??= capturePoint(token!, true));
-      const point = state.approximate ? coarsenPoint(measured, "approximate") : measured;
+        (preview.precision === targetPrecision || (!requestedPrecision && (!state.approximate || preview.precision === "approximate")));
+      const measured = validPreview ? preview : await (measurement ??= capturePoint(token!, true, targetPrecision));
+      const point = coarsenPoint(measured, targetPrecision);
       if (!freshLocation(point.capturedAt)) throw new Error("The location measurement expired. Try again for a fresh position.");
       const encrypted = await encryptLocationForRecipient({
         point, recipientKeyId: plan.recipientKey.keyId, recipientPublicKeyJwk: plan.recipientKey.publicKeyJwk,
@@ -763,9 +875,12 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
       if (!validPreview) measuredEnvelopes.add(envelope);
       return envelope;
     }
+    const isFutureScheduled = (plan: MainLocationPlan): boolean =>
+      Boolean(plan.startsAt && Number.isFinite(Date.parse(plan.startsAt)) && Date.parse(plan.startsAt) > Date.now());
     if (direct) {
       // Prepare all encryption locally before the first grant can be created.
-      const envelopes = await settleMainLocationBatch(pending, async plan => prepared.set(plan.planId, await envelopeFor(plan)));
+      const immediatePending = pending.filter((plan) => !isFutureScheduled(plan));
+      const envelopes = await settleMainLocationBatch(immediatePending, async plan => prepared.set(plan.planId, await envelopeFor(plan)));
       const failure = envelopes.find(result => result.status === "rejected");
       if (failure?.status === "rejected") throw failure.reason;
       if (!current()) return;
@@ -788,6 +903,8 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
         return;
       }
     }
+    // Subsequent retries reconcile only the unconfirmed plan receipts.
+    exactReview.current = undefined;
     const results = await settleMainLocationBatch(pending, async (reviewedPlan) => {
       if (!current()) throw new Error("The chat changed before this action could be sent.");
       let plan = reviewedPlan;
@@ -806,7 +923,7 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
         plan = existing;
       }
       let envelope: OneLocationEncryptedEnvelope | undefined;
-      if (isPublish(plan.action)) {
+      if (isPublish(plan.action) && !isFutureScheduled(plan)) {
         envelope = prepared.get(plan.planId) ?? await envelopeFor(plan, cached);
         const state = await posture();
         if (state.permission !== "granted" && !(state.permission === "prompt" && measuredEnvelopes.has(envelope)))
@@ -814,6 +931,9 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
         if (state.approximate && envelope.metadata?.precision !== "approximate" || !freshLocation(envelope.capturedAt))
           throw new Error("The location accuracy or measurement changed. Try again for a fresh position.");
         if (readOneLocationControlState(ownerId).paused) throw new Error("Location updates are paused on this device.");
+        if (plan.expiresAt && !(Date.parse(plan.expiresAt) > Date.now()))
+          throw new LocationReviewChanged("This Location review expired. Please send the request again.");
+      } else if (isPublish(plan.action) && isFutureScheduled(plan)) {
         if (plan.expiresAt && !(Date.parse(plan.expiresAt) > Date.now()))
           throw new LocationReviewChanged("This Location review expired. Please send the request again.");
       }
@@ -826,6 +946,57 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     const delivered = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
     if (delivered.length) {
       for (const outcome of delivered) encryptedAttempts.current.delete(outcome.planId);
+      if (intent.action === "share_live" && intent.autoStopOnArrival && intent.destination?.trim()) {
+        const destLabel = intent.destination.trim();
+        const isHome = /^(?:my\s+)?home$/i.test(destLabel);
+        void (async () => {
+          try {
+            let publicLat: number | null = null;
+            let publicLng: number | null = null;
+            let publicPlaceId: string | null = null;
+            let resolvedLabel = isHome ? "Home" : destLabel;
+            if (!isHome) {
+              const suggestions = await OneLocationService.placesAutocomplete({
+                vaultOwnerToken: token,
+                input: destLabel,
+              });
+              const topMatch = suggestions.find((item) => Boolean(item.placeId));
+              if (topMatch?.placeId) {
+                const details = await OneLocationService.placeDetails({
+                  vaultOwnerToken: token,
+                  placeId: topMatch.placeId,
+                });
+                if (
+                  typeof details.latitude === "number" && Number.isFinite(details.latitude) &&
+                  typeof details.longitude === "number" && Number.isFinite(details.longitude)
+                ) {
+                  publicLat = details.latitude;
+                  publicLng = details.longitude;
+                  publicPlaceId = details.placeId ?? topMatch.placeId;
+                  resolvedLabel = details.label || topMatch.name || topMatch.text || destLabel;
+                }
+              }
+            }
+            if (isHome || (publicLat !== null && publicLng !== null)) {
+              await OneLocationService.createGeofence({
+                vaultOwnerToken: token,
+                triggerType: "stop_on_arrival",
+                placeKind: isHome ? "saved_home" : "public_place",
+                placeLabel: resolvedLabel,
+                publicPlaceId,
+                publicLat,
+                publicLng,
+              });
+              dispatchLocationGeofencesChanged(ownerId);
+              if (stillCurrent(version)) {
+                setStandaloneStatus(`Live location sharing active · auto-stops on arrival at ${resolvedLabel}.`);
+              }
+            }
+          } catch {
+            // Companion geofence is best-effort; live share already succeeded cleanly.
+          }
+        })();
+      }
       announce();
     }
     if (!stillCurrent(version)) return;
@@ -958,11 +1129,12 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     if (question && !busy && ownerId && token) onConversationText?.(proposal.id, question);
   }, [busy, onConversationText, ownerId, proposal.id, question, token]);
   useEffect(() => {
-    if (stage === "setup" && allowReview) onOpenLocation?.();
-  }, [stage, allowReview, onOpenLocation]);
+    if (stage === "setup" && allowReview && !paused) onOpenLocation?.();
+  }, [stage, allowReview, paused, onOpenLocation]);
 
   useLayoutEffect(() => {
-    if (!conversational || stage === "setup" || stage === "workspace" || stage === "links" || stage === "public-share" ||
+    if (paused || !conversational || stage === "setup" || stage === "workspace" || stage === "links" || stage === "public-share" ||
+        stage === "check-in" || stage === "self-location" ||
         !allowReview || !ownerId || !token || !onConversationReply) return;
     const handle: LocationConversationReply = (text, displayedQuestion) => {
       if (!alive.current || busyRef.current) return false;
@@ -1001,16 +1173,42 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
   });
 
   useEffect(() => {
-    if (!conversational || !allowReview || !ownerId || !token || !inRecovery || stage === "device-paused" ||
+    if (paused || !conversational || !allowReview || !ownerId || !token || !inRecovery || stage === "device-paused" ||
         (proposal.action !== "enable_location" && proposal.action !== "enable_device_location")) return;
     if (!afterSetup && claimEnable?.(proposal.id)) void withPending(recoverConversation);
     // The live composer grants one attempt. Re-mounting or refreshing cannot mint another.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allowReview, claimEnable, conversational, inRecovery, ownerId, proposal.action, proposal.id, stage, token]);
+  }, [allowReview, claimEnable, conversational, inRecovery, ownerId, paused, proposal.action, proposal.id, stage, token]);
 
   if (!ownerId || !token) return allowReview ? <UnlockLocationCard onUnlock={onUnlock} /> : null;
-  if (conversational && stage !== "setup" && stage !== "workspace" && stage !== "links" && stage !== "public-share") return <>
+  const conversationalConfirmLabel =
+    intent.action === "ask"
+      ? "Send location request"
+      : intent.action === "share_live"
+        ? intent.shareMode === "static_pin"
+          ? "Send static pin"
+          : intent.shareMode === "task_bound"
+            ? "Share pickup location"
+            : intent.includeEta
+              ? "Share live location & ETA"
+              : "Share live location"
+        : intent.action === "stop"
+          ? "Stop sharing"
+          : intent.action === "extend"
+            ? "Extend share"
+            : intent.action === "set_duration"
+              ? "Update end time"
+              : intent.action === "approve"
+                ? "Approve request"
+                : intent.action === "decline"
+                  ? "Decline request"
+                  : null;
+  if (conversational && stage !== "setup" && stage !== "workspace" && stage !== "links" && stage !== "public-share" && stage !== "check-in" && stage !== "self-location") return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
+    {!paused && allowReview && stage === "review" && reviewedText && plans?.length && !staleReview && !failedLabels.length &&
+      conversationalConfirmLabel ? <LocationChatSend host={sendHost}
+        label={conversationalConfirmLabel} busy={busy}
+        onSend={() => { setMembersPage(null); void withPending(version => commit(version)); }} /> : null}
     {allowReview && settled.filter(plan => plan.action === "view").map(plan => {
       const { id } = snapshotFor(state, plan);
       const point = id && points[id];
@@ -1030,6 +1228,7 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
       : proposal.action === "manage_ratings" ? "ratings" : proposal.action === "manage_contacts" ? "contacts" : "settings"}
     ownerId={ownerId} token={token} vaultKey={vaultKey} onBack={dismiss} onChanged={announce}
     autoApprovalIntent={proposal.action === "enable_auto_approve" ? "enable" : proposal.action === "disable_auto_approve" ? "disable" : undefined}
+    autoApprovalHours={proposal.action === "enable_auto_approve" ? proposal.durationHours : undefined}
     suggestedAutoApprovalCircles={proposal.action === "enable_auto_approve" ? proposal.circles : undefined}
     suggestedCircleName={proposal.circles?.[0]} suggestedPersonName={proposal.people?.[0]} /> :
     <UnlockLocationCard onUnlock={onUnlock} />;
@@ -1038,7 +1237,7 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     onCreate={() => { setIntent({ ...proposal, action: "share_public" }); setStage("public-share"); }} />;
   if (stage === "check-in" && allowReview) return <LocationChatCheckIn
     proposal={proposal} ownerId={ownerId} token={token} vaultKey={vaultKey} capturePoint={() => capturePoint(token)}
-    onBack={dismiss} onChanged={announce}
+    onBack={dismiss} onChanged={announce} onConversationText={childConversation.onConversationText}
     renderPoint={(point) => <InlineLocationMap point={point} ownerId={ownerId} token={token} label="You" />} />;
   if (stage === "self-location" && allowReview) return <>
     <LocationChatActionCard model={{
@@ -1131,7 +1330,7 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
         ...proposal, action, people: undefined, circles: undefined,
       }, targets, version));
     }} />;
-  if (stage === "public-share") return <LocationChatPublicShare {...childConversation} token={token} ownerId={ownerId} initialHours={publicDraftHours ?? proposal.durationHours}
+  if (stage === "public-share") return <LocationChatPublicShare {...childConversation} sendHost={sendHost} token={token} ownerId={ownerId} initialHours={publicDraftHours ?? proposal.durationHours}
     onDurationChange={(minutes) => setPublicDraftHours(minutes / 60)}
     loadState={loadState} capture={async () => {
       const settings = await getLocationAccountSettings(token);
@@ -1194,6 +1393,21 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     const group = currentChoice ?? choices[0];
     if (!group) return null;
     const items = group.targets;
+    if (!items.length && intent.shareMode === "task_bound") {
+      return <LocationChatActionCard model={{
+        phase: "recovery",
+        title: "Not a Hussh connection",
+        subject: { label: group.label },
+        description: `${group.label} isn’t in your Hussh connections. You can create a revocable 4-hour public link to share for this pickup instead.`,
+        actions: [{ id: "public_fallback", label: "Create 4-hour revocable link", variant: "primary" }, { id: "cancel", label: "Cancel" }],
+      }} busy={busy} onRecover={(actionId, event) => {
+        if (actionId === "cancel") { dismiss(); return; }
+        if (!event.nativeEvent.isTrusted) return;
+        setPublicDraftHours(4);
+        setIntent({ ...intent, action: "share_public", durationHours: 4 });
+        setStage("public-share");
+      }} />;
+    }
     if (!items.length && intent.action === "view" && intent.people?.length) {
       return <LocationChatActionCard model={{
         phase: "recovery", title: "No active share", subject: { label: group.label },
@@ -1245,9 +1459,27 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     const label = selected.map((item) => item.label).join(", ") || first.personDisplayLabel || "Location";
     const end = plans.length === 1 ? first.nextExpiresAt ?? undefined : undefined;
     const oldEnd = plans.length === 1 ? first.currentExpiresAt : null;
+    const effectiveShareMode = first.shareMode ?? intent.shareMode ?? "live";
+    const effectivePrecision = first.precision ?? intent.precision ?? null;
+    const isExactOverride = effectivePrecision === "precise" && accountPrecision === "approximate";
     const facts = [
+      ...(effectiveShareMode === "static_pin"
+        ? [{ label: "Mode", value: "One-time static pin · No live tracking" }]
+        : effectiveShareMode === "task_bound"
+          ? [{ label: "Mode", value: first.taskLabel || intent.taskLabel ? `Task-bound · ${first.taskLabel ?? intent.taskLabel}` : "Task-bound (max 6h)" }]
+          : []),
+      ...(effectivePrecision === "city"
+        ? [{ label: "Precision", value: "City-level only (~10 km)" }]
+        : effectivePrecision === "approximate"
+          ? [{ label: "Precision", value: "Approximate (~1 km)" }]
+          : isExactOverride
+            ? [{ label: "Precision override", value: "Exact location for this share only (your default stays approximate)" }]
+            : []),
+      ...(first.startsAt ? [{ label: "Starts", value: new Date(first.startsAt).toLocaleString() }] : []),
+      ...(intent.includeEta ? [{ label: "ETA", value: "Live arrival ETA included" }] : []),
+      ...(intent.autoStopOnArrival && intent.destination ? [{ label: "Auto-stop", value: `Automatically stops on arrival at ${intent.destination}` }] : []),
       ...(first.durationMode === "until_stopped" ? [{ label: "Duration", value: "Until you stop" }]
-        : first.durationHours ? [{ label: intent.action === "extend" || intent.action === "ask_extension" ? "Extra time" : "Duration",
+        : effectiveShareMode !== "static_pin" && first.durationHours ? [{ label: intent.action === "extend" || intent.action === "ask_extension" ? "Extra time" : "Duration",
           value: `${Math.round(first.durationHours * 60)} minutes` }] : []),
       ...(plans.length > 1 ? [{ label: "Recipients", value: plans.map((item) => item.personDisplayLabel ||
         selected.find((target) => target.personUserId === item.personUserId)?.label || "Circle member").join(", ") }] : []),
@@ -1256,11 +1488,15 @@ function LocationChatActionContent({ proposal, ownerId, token, vaultKey, onUnloc
     return <>
       {results}
       <LocationChatActionCard key={first.planId} model={{
-        phase: "review", title: titles[intent.action], subject: { label }, facts, endAt: end, currentEndAt: oldEnd || undefined,
-        mode: intent.action === "share_live" ? "live" : undefined,
-        description: error ?? (intent.action === "share_live"
-          ? Capacitor.isNativePlatform() ? "Background updates depend on this device’s Location permissions." : "Keep this page visible to publish live updates."
-          : intent.action === "ask_extension" ? "The current end time stays in effect while approval is pending." : undefined),
+        phase: "review", title: effectiveShareMode === "static_pin" ? "Send one-time pin" : titles[intent.action], subject: { label }, facts, endAt: end, currentEndAt: oldEnd || undefined,
+        mode: intent.action === "share_live" ? (effectiveShareMode === "static_pin" ? "current" : "live") : undefined,
+        description: error ?? (isExactOverride
+          ? "Confirming shares your exact coordinates for this share only; your account default remains approximate."
+          : effectiveShareMode === "static_pin"
+            ? "Sends one static snapshot of where you are right now. It will not update as you move."
+            : intent.action === "share_live"
+              ? Capacitor.isNativePlatform() ? "Background updates depend on this device’s Location permissions." : "Keep this page visible to publish live updates."
+              : intent.action === "ask_extension" ? "The current end time stays in effect while approval is pending." : undefined),
         confirmLabel: staleReview ? "Review again" : titles[intent.action],
         confirmTone: intent.action === "stop" || intent.action === "decline" ? "destructive" : "default",
         error: !online && intent.action !== "stop" ? "You’re offline." : undefined,

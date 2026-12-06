@@ -169,6 +169,20 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
     await composer.fill("A new question");
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await expect(page.getByText("Ready for your new question.", { exact: true })).toBeVisible();
+    if (width === 393 && !anonymous) {
+      const formBox = (await page.getByTestId("agent-chat-composer").boundingBox())!;
+      const attachTrigger = page.getByTestId("agent-chat-attach-trigger");
+      const attachBox = (await attachTrigger.boundingBox())!;
+      const voiceBox = (await page.getByRole("button", { name: "Start voice mode", exact: true }).boundingBox())!;
+      expect(attachBox.width).toBe(44);
+      expect(attachBox.height).toBe(44);
+      expect(Math.abs((attachBox.y + attachBox.height / 2) - (voiceBox.y + voiceBox.height / 2))).toBeLessThanOrEqual(1);
+      expect(Math.abs((attachBox.x - formBox.x) - ((formBox.x + formBox.width) - (voiceBox.x + voiceBox.width)))).toBeLessThanOrEqual(1);
+      await attachTrigger.click();
+      await expect(page.getByTestId("attach-source-one-files")).toBeVisible();
+      await expect(page.getByTestId("attach-source-google-drive")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+    }
     expect(turns).toBe(2);
     expect(history).toEqual([]);
     expect(errors).toEqual([]);

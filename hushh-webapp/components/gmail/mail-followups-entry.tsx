@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { ApiService } from "@/lib/services/api-service";
 
 import {
@@ -10,48 +10,31 @@ import {
 
 import { MailFollowupsWorkspace } from "./mail-followups-workspace";
 
-import { MailActionButton } from "./mail-action-button";
-
-export function MailFollowupsEntry(
-  props: ComponentProps<typeof MailFollowupsWorkspace>,
-) {
-  const { session, onBack } = props;
-  const [placement, setPlacement] = useState<"private" | "shared" | "error">();
+/**
+ * The tracked conversations of an owner whose agent is private. Anyone else, and anyone whose
+ * hosting cannot be read yet, sees the Follow-ups list the page already has, with nothing added.
+ */
+export function MailFollowupsEntry({
+  session,
+  fallback,
+}: {
+  session: ComponentProps<typeof MailFollowupsWorkspace>["session"];
+  fallback: ReactNode;
+}) {
+  const [isPrivate, setIsPrivate] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     const epoch = snapshotVaultSessionEpoch();
     const current = () =>
       !controller.signal.aborted && isVaultSessionEpochCurrent(epoch);
-    setPlacement(undefined);
-
-    async function load() {
-      const { hostingMode } =
-        await ApiService.getPersonalAgentStatusForRouting();
-      if (!current()) return;
-      if (hostingMode === "byoc" || hostingMode === "hussh_pods") {
-        setPlacement("private");
-        return;
-      }
-      if (hostingMode !== "shared") throw new Error("Unknown mailbox hosting.");
-      setPlacement("shared");
-    }
-    void load().catch(() => {
-      if (current()) setPlacement("error");
-    });
+    ApiService.getPersonalAgentStatusForRouting()
+      .then(({ hostingMode }) => {
+        if (current() && (hostingMode === "byoc" || hostingMode === "hussh_pods")) setIsPrivate(true);
+      })
+      .catch(() => {
+        /* The list stays; a later check can still open the board. */
+      });
     return () => controller.abort();
   }, [session.userId, session.vaultOwnerToken]);
-  if (placement === "private") return <MailFollowupsWorkspace {...props} />;
-
-  return (
-    <>
-      <MailActionButton onClick={onBack}>Back to Mail</MailActionButton>
-      <p role="status">
-        {placement === "shared"
-          ? "Mail Follow-ups requires a connected private agent."
-          : placement === "error"
-            ? "Mail could not verify access to this mailbox. Reopen Follow-ups to try again."
-            : "Loading mailbox…"}
-      </p>
-    </>
-  );
+  return isPrivate ? <MailFollowupsWorkspace session={session} /> : <>{fallback}</>;
 }

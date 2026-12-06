@@ -176,9 +176,15 @@ async function json<T>(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) {
+    const podState = response.headers.get("x-hussh-pod-state")?.trim().toLowerCase();
     const result = await response.json().catch(() => ({}));
+    if (podState === "waking" || result?.code === "SANDBOX_WAKING") {
+      throw new Error("SANDBOX_WAKING");
+    }
     throw new Error(
-      result?.detail?.code ?? `FILES_UNAVAILABLE:${response.status}`,
+      result?.detail?.code ??
+        (typeof result?.code === "string" ? result.code : undefined) ??
+        `FILES_UNAVAILABLE:${response.status}`,
     );
   }
   return response.json() as Promise<T>;
@@ -437,6 +443,50 @@ export const FilesService = {
     const decoded = new TextDecoder("utf-8", { fatal: false }).decode(merged);
     setFilesTextCache(filesCacheOwner(), entry, decoded);
     return decoded;
+  },
+  async readBytes(
+    entry: FileEntry,
+    signal?: AbortSignal,
+    maxBytes = 4 * 1024 * 1024,
+  ): Promise<Uint8Array<ArrayBuffer>> {
+    if (entry.size > maxBytes) {
+      throw new FilesLocalError(
+        "This PDF exceeds the 4 MB direct Vault Blob sharing limit.",
+      );
+    }
+    if (entry.size === 0) {
+      return new Uint8Array(new ArrayBuffer(0));
+    }
+    let chain: Uint8Array<ArrayBufferLike> = new Uint8Array(32);
+    const parts: Uint8Array[] = [];
+    for (let offset = 0; offset < entry.size; ) {
+      signal?.throwIfAborted();
+      const response = await filesRequest(
+        `chunk?${new URLSearchParams({ file_id: entry.id, index: String(offset / CHUNK_BYTES) })}`,
+        { signal },
+      );
+      if (!response.ok) {
+        throw new FilesLocalError("Could not read file contents.");
+      }
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength !== Math.min(CHUNK_BYTES, entry.size - offset)) {
+        throw new FilesLocalError("The file chunk was incomplete.");
+      }
+      chain = await hashChunk(chain, bytes);
+      parts.push(new Uint8Array(bytes));
+      offset += bytes.byteLength;
+    }
+    if (hex(chain) !== entry.receivedHash) {
+      throw new FilesLocalError("The file failed its integrity check.");
+    }
+    const mergedBuffer = new ArrayBuffer(entry.size);
+    const merged = new Uint8Array(mergedBuffer);
+    let cursor = 0;
+    for (const part of parts) {
+      merged.set(part, cursor);
+      cursor += part.byteLength;
+    }
+    return merged;
   },
   async download(
     entry: FileEntry,

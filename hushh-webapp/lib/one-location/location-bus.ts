@@ -29,6 +29,7 @@ import { HushhLocation, type HushhLocationPermissionState } from "@/lib/capacito
 import {
   LAST_KNOWN_FIX_RETENTION_MS,
   readLastKnownFix,
+  readLocationGrant,
   rememberLastKnownFix,
   rememberLocationGrant,
 } from "@/lib/one-location/location-grant-memory";
@@ -110,6 +111,7 @@ const listeners = new Set<(next: LocationBusState) => void>();
 
 /** In-flight capture, shared so N simultaneous callers cause one GPS read. */
 let pendingCapture: Promise<LocationSnapshot | null> | null = null;
+let pendingCaptureFastFallback = false;
 
 /**
  * The error object from the most recent failed capture.
@@ -258,12 +260,16 @@ function recordFix(point: {
 
 async function capture(generation: number, fastNetworkFallback?: boolean): Promise<LocationSnapshot | null> {
   try {
+    const knownGranted =
+      Boolean(fastNetworkFallback) &&
+      (state.permission === "granted" || Boolean(readLocationGrant(attachedUserId)));
     // The bridge's GPS timeout may only start after the permission sheet
     // closes. Bound the shared read so retries can replace a silent bridge.
     const point = await withDeadline(HushhLocation.getCurrentPosition({
       enableHighAccuracy: true,
       timeoutMs: 15_000,
       ...(fastNetworkFallback ? { fastNetworkFallback: true } : {}),
+      ...(knownGranted ? { knownGranted: true } : {}),
     }), Date.now() + 30_000);
     if (generation !== accountGeneration) return null;
     const snapshot = toSnapshot(point);
@@ -441,7 +447,30 @@ export const LocationBus = {
     ) {
       return state.snapshot;
     }
-    if (pendingCapture) return pendingCapture;
+    if (pendingCapture) {
+      if (!options?.fastNetworkFallback || pendingCaptureFastFallback) {
+        return pendingCapture;
+      }
+      // An urgent SOS capture must not stall behind a slower non-emergency
+      // high-accuracy read that is already in flight. Race a fast fallback read
+      // alongside it so whichever produces a usable fix first wins.
+      const existingCapture = pendingCapture;
+      const urgentCapture = capture(accountGeneration, true);
+      const racedCapture = Promise.race([existingCapture, urgentCapture])
+        .then((first) => {
+          if (first) return first;
+          return Promise.all([existingCapture, urgentCapture]).then(([a, b]) => b ?? a);
+        })
+        .finally(() => {
+          if (pendingCapture === racedCapture) {
+            pendingCapture = null;
+            pendingCaptureFastFallback = false;
+          }
+        });
+      pendingCapture = racedCapture;
+      pendingCaptureFastFallback = true;
+      return racedCapture;
+    }
 
     if (state.status !== "ready") {
       // Keep `stale` while a restored fix is on screen: flipping to `locating`
@@ -453,10 +482,15 @@ export const LocationBus = {
       });
     }
 
-    const captureTask = capture(accountGeneration, options?.fastNetworkFallback).finally(() => {
-      if (pendingCapture === captureTask) pendingCapture = null;
+    const useFast = Boolean(options?.fastNetworkFallback);
+    const captureTask = capture(accountGeneration, useFast).finally(() => {
+      if (pendingCapture === captureTask) {
+        pendingCapture = null;
+        pendingCaptureFastFallback = false;
+      }
     });
     pendingCapture = captureTask;
+    pendingCaptureFastFallback = useFast;
     return captureTask;
   },
 
@@ -482,6 +516,7 @@ export const LocationBus = {
       accountGeneration += 1;
       earliestAccountMeasurementMs = Date.now();
       pendingCapture = null;
+      pendingCaptureFastFallback = false;
       lastCaptureError = null;
       fixInvalidated = false;
       lastPersistedAtMs = 0;
@@ -628,6 +663,7 @@ export const LocationBus = {
     state = INITIAL_STATE;
     listeners.clear();
     pendingCapture = null;
+    pendingCaptureFastFallback = false;
     watchId = null;
     watchStarting = null;
     watchers = 0;

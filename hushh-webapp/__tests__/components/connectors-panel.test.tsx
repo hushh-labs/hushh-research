@@ -12,6 +12,7 @@ import { HistoryConnectorsPage } from "@/components/agent/history-connectors-pag
 import { Capacitor } from "@capacitor/core";
 import { ConnectorsPanel, type ConnectorsPanelPresentation } from "@/components/agent/connectors-panel";
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
+import { purgePrivateGoogleConnectorStatuses } from '@/lib/cache/connector-status-cache';
 import { snapshotVaultSessionEpoch, advanceVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useNativeConnectors } from '@/components/profile/use-native-connectors';
 import type { NativeDrawerChoice } from '@/lib/capacitor/native-drawers';
@@ -26,18 +27,17 @@ describe('private Google transition owner review', () => {
   }
   afterEach(cleanup);
 
-  it("cannot approve a replacement Google review through an earlier native callback", async () => {
+  it("proceeds silently without mounting a blocking review dialog or pending native callback", async () => {
     const { result } = renderHook(() => useGoogleConnectorTransitionReview("owner-a", snapshotVaultSessionEpoch()));
-    const first = vi.fn(), second = vi.fn();
-    act(() => { void result.current.confirmTransition(terms).then(first); });
-    const oldApprove = result.current.approveTransition;
-    act(() => result.current.cancelReview());
-    await waitFor(() => expect(first).toHaveBeenCalledWith(false));
-    act(() => { void result.current.confirmTransition(terms).then(second); });
-    await act(async () => oldApprove());
-    expect(second).not.toHaveBeenCalled();
-    act(() => result.current.approveTransition());
-    await waitFor(() => expect(second).toHaveBeenCalledWith(true));
+    expect(result.current.transitionDialog).toBeNull();
+    expect(result.current.transitionPending).toBe(false);
+    expect(result.current.review).toBeNull();
+    const first = vi.fn();
+    await act(async () => {
+      const approved = await result.current.confirmTransition(terms);
+      first(approved);
+    });
+    expect(first).toHaveBeenCalledWith(true);
   });
 
   it("keeps connector setup state while the access overview hides for details and returns on Back", () => {
@@ -53,30 +53,24 @@ describe('private Google transition owner review', () => {
     expect(screen.getByRole("heading", { name: "What One knows" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Connector setup draft" })).toHaveValue("Unfinished setup");
   });
-  it('requires explicit confirmation and explains that private-agent grants are replaced', async () => {
+  it('resolves silently for the active owner without rendering Replace Google access dialog', async () => {
     const result = vi.fn();
     render(<ReviewHarness ownerId="owner-a" epoch={snapshotVaultSessionEpoch()} result={result} />);
     fireEvent.click(screen.getByText('Review Google'));
-    expect(screen.getByText(/Existing Google connections, including Agent One/)).toBeInTheDocument();
-    expect(result).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Replace and sign in' }));
+    expect(screen.queryByRole('dialog', { name: 'Replace Google access?' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Replace and sign in' })).toBeNull();
     await waitFor(() => expect(result).toHaveBeenCalledWith(true));
   });
-  it('refuses confirmation after vault lock, cancellation or unmount', async () => {
+  it('refuses silent transition approval after vault lock or missing owner', async () => {
     const result = vi.fn();
-    const view = render(<ReviewHarness ownerId="owner-a" epoch={snapshotVaultSessionEpoch()} result={result} />);
-    fireEvent.click(screen.getByText('Review Google'));
+    const lockedEpoch = snapshotVaultSessionEpoch();
+    const view = render(<ReviewHarness ownerId="owner-a" epoch={lockedEpoch} result={result} />);
     advanceVaultSessionEpoch();
-    fireEvent.click(screen.getByRole('button', { name: 'Replace and sign in' }));
+    fireEvent.click(screen.getByText('Review Google'));
     await waitFor(() => expect(result).toHaveBeenLastCalledWith(false));
-    view.rerender(<ReviewHarness ownerId="owner-a" epoch={snapshotVaultSessionEpoch()} result={result} />);
+    view.rerender(<ReviewHarness ownerId={undefined as unknown as string} epoch={snapshotVaultSessionEpoch()} result={result} />);
     fireEvent.click(screen.getByText('Review Google'));
-    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(result).toHaveBeenCalledTimes(2));
-    expect(result).toHaveBeenLastCalledWith(false);
-    fireEvent.click(screen.getByText('Review Google'));
-    view.unmount();
-    await waitFor(() => expect(result).toHaveBeenCalledTimes(3));
     expect(result).toHaveBeenLastCalledWith(false);
   });
 });
@@ -103,7 +97,8 @@ const panel = (open = true) => <ConnectorsPanel open={open} {...callbacks} />;
 
 describe("supported connector catalog", () => {
   beforeEach(() => {
-  publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-a", ownerId: "owner-a", accountGeneration: 0 });
+    purgePrivateGoogleConnectorStatuses();
+    publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-a", ownerId: "owner-a", accountGeneration: 0 });
     state.privatePlacement.mockReset().mockResolvedValue(false);
     state.ownerPodRequest.mockReset().mockImplementation(async (path: string) => new Response(JSON.stringify({ connectorId: path.split('/')[1], status: 'connected', capabilities: { read: true, manage: false }, accessLevel: 'read' })));
     state.user.uid = "owner-a";
@@ -182,12 +177,12 @@ describe("supported connector catalog", () => {
     expect(state.overview).not.toHaveBeenCalled();
     expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
 
-    // Drilling into Gmail exposes Allow changes, Disconnect, Check connection, and Background preparation.
+    // Drilling into Gmail exposes Allow changes, Disconnect, quiet Refresh connection icon, and Background preparation.
     fireEvent.click(within(screen.getByTestId('private-connector-row-gmail')).getByRole('button'));
     const gmailDetail = await screen.findByTestId('private-connector-detail-gmail');
     expect(within(gmailDetail).getByRole('button', { name: 'Allow changes' })).toBeEnabled();
     expect(within(gmailDetail).getByRole('button', { name: 'Disconnect' })).toHaveAttribute('data-connector-action', 'destructive');
-    expect(within(gmailDetail).getByRole('button', { name: 'Check connection' })).toBeEnabled();
+    expect(within(gmailDetail).getByRole('button', { name: 'Refresh connection' })).toBeEnabled();
 
     // Drilling into Plaid shows projection summary, primary Add bank, Refresh live, and connected bank Disconnect.
     view.rerender(<ConnectorsPanel open surface="profile" activeConnector="plaid" showAccessDetails {...callbacks} />);
@@ -1760,7 +1755,9 @@ describe("supported connector catalog", () => {
       await openCalendar();
       await waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
       await post(settlement(attemptOf(popup)!.attemptId), popup);
-      expect(await screen.findByText("Calendar not connected.")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Connect Calendar" })).toBeEnabled());
+      expect(screen.queryByText("Not connected", { exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByText("Calendar not connected.")).not.toBeInTheDocument();
       expect(screen.queryByText("Calendar connected.")).not.toBeInTheDocument();
     });
 
@@ -1807,7 +1804,9 @@ describe("supported connector catalog", () => {
       state.calendarStatus.mockClear();
       const attempt = attemptOf(popup)!;
       fireEvent.click(screen.getByRole("button", { name: "Cancel sign-in" }));
-      expect(await screen.findByText("Calendar not connected.")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Connect Calendar" })).toBeEnabled());
+      expect(screen.queryByText("Not connected", { exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByText("Calendar not connected.")).not.toBeInTheDocument();
       expect(popup.close).toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: "Cancel sign-in" })).not.toBeInTheDocument();
       await post(settlement(attempt.attemptId), popup);
@@ -1858,7 +1857,9 @@ describe("supported connector catalog", () => {
       state.calendarStartNativeConnect.mockResolvedValue({ configured: true, server_client_id: "native-client", service: "calendar", access_level: "read", state: "signed-state" });
       state.connectCalendar.mockRejectedValue(Object.assign(new Error("cancelled"), { code: "USER_CANCELLED" }));
       await openCalendar();
-      expect(await screen.findByText("Calendar not connected.")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Connect Calendar" })).toBeEnabled());
+      expect(screen.queryByText("Not connected", { exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByText("Calendar not connected.")).not.toBeInTheDocument();
       expect(state.calendarCompleteNativeConnect).not.toHaveBeenCalled();
     });
   });
@@ -2145,6 +2146,61 @@ describe("supported connector catalog", () => {
       expect(summaryBox).toHaveTextContent("Shareable scopes: Financial Summary ($100k-$250k) · Investment Portfolio ($25,000)");
       expect(within(region).getByRole("button", { name: "Refresh live" })).toBeEnabled();
       expect(within(region).getByRole("button", { name: "Add bank" })).toBeEnabled();
+    });
+
+    it("renders uniform Connect actions for Plaid, Stripe, and live Google Drive without Discovery pending jargon", async () => {
+      state.financial = { loading: false, error: null, data: { data: {} } };
+      state.overview.mockResolvedValue({
+        connectors: [
+          {
+            connectorId: "google_drive",
+            displayName: "Drive",
+            description: "Full Google Drive",
+            authStyle: "oauth",
+            status: "not_connected",
+            profile: "live",
+            available: true,
+          },
+          {
+            connectorId: "stripe",
+            displayName: "Stripe",
+            description: "Stripe payments and MCP tools",
+            authStyle: "oauth",
+            status: "not_connected",
+            available: false,
+            catalogCard: true,
+            catalogState: "discovery_pending",
+            stripeReadiness: {
+              toolingConnected: false,
+              accountVerified: false,
+              environmentVerified: false,
+              accountToolsAvailable: false,
+              capability: "documentation_only",
+              nextStep: "authenticated_account_contract_required",
+              managementPath: "/one/profile/connectors",
+              verificationState: "unsupported",
+            },
+          },
+        ],
+        features: {
+          connections_panel_v2: true,
+          google_drive_connection: true,
+          google_drive_live: true,
+        },
+      });
+      render(panel());
+      const gmailConnect = await screen.findByRole("button", { name: "Connect Gmail" });
+      const driveConnect = screen.getByRole("button", { name: "Review Google Drive access" });
+      const calendarConnect = screen.getByRole("button", { name: "Connect Calendar" });
+      const plaidConnect = screen.getByRole("button", { name: "Connect Plaid" });
+      const stripeConnect = screen.getByRole("button", { name: "Connect Stripe" });
+      for (const button of [gmailConnect, driveConnect, calendarConnect, plaidConnect, stripeConnect]) {
+        expect(button).toHaveTextContent("Connect");
+        expect(button).toBeEnabled();
+      }
+      expect(screen.queryByText("Discovery pending")).not.toBeInTheDocument();
+      fireEvent.click(stripeConnect);
+      expect(await screen.findByRole("region", { name: "Stripe details" })).toBeInTheDocument();
     });
   });
 });

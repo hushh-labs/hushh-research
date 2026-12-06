@@ -342,6 +342,64 @@ def test_insights_and_artifacts_require_identity(path, payload):
     assert TestClient(_app()).post("/api/one/calendar/" + path, json=payload).status_code == 401
 
 
+def test_meeting_context_reads_the_selected_accounts_own_meeting_text(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    detail = {
+        "event": {"title": "Planning"},
+        "artifacts": [
+            {
+                "title": "Notes",
+                "url": "https://docs.example/n",
+                "text": "Decision: ship",
+                "can_ask": True,
+            },
+            {
+                "title": "Hidden",
+                "url": "https://docs.example/h",
+                "text": "secret",
+                "can_ask": False,
+            },
+        ],
+    }
+    artifacts = AsyncMock()
+    artifacts.detail.return_value = detail
+    selected = []
+
+    def artifacts_for(account_id="default"):
+        selected.append(account_id)
+        return artifacts
+
+    monkeypatch.setattr(calendar_workspace, "_artifacts", artifacts_for)
+    app = _app()
+    app.dependency_overrides[require_firebase_auth] = lambda: "owner"
+    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "owner"}
+    body = {
+        "calendar_id": "primary",
+        "event_id": "event",
+        "expected_account_email": "second@example.test",
+    }
+    response = TestClient(app).post(
+        "/api/one/calendar/meetings/context", json={**body, "account_id": "second"}
+    )
+    assert response.status_code == 200 and selected == ["second"]
+    assert response.json()["sources"] == [
+        {
+            "title": "Notes",
+            "url": "https://docs.example/n",
+            "text": "Decision: ship",
+            "truncated": False,
+        }
+    ]
+    assert artifacts.detail.await_args.kwargs["for_chat"] is True
+    # With no text this account is authorized to share, nothing is returned.
+    artifacts.detail.return_value = {**detail, "artifacts": [detail["artifacts"][1]]}
+    refused = TestClient(app).post(
+        "/api/one/calendar/meetings/context", json={**body, "account_id": "second"}
+    )
+    assert refused.status_code == 403
+
+
 def test_meeting_context_rejects_different_vault_owner(monkeypatch):
     from unittest.mock import AsyncMock
 

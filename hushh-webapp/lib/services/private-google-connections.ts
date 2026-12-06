@@ -1,17 +1,72 @@
 import { ApiService } from './api-service';
+import { isFilesWakingError } from '@/lib/files/local-error';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
+
+const POD_CONNECTOR_WAKE_DELAYS_MS = [1_200, 2_000, 3_000, 4_000, 5_000, 5_000, 5_000] as const;
+
+function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isWakingGatewayResponse(response: Response): boolean {
+  if (response.status !== 502 && response.status !== 503 && response.status !== 504) return false;
+  const podState = response.headers.get('x-hussh-pod-state')?.trim().toLowerCase();
+  if (podState === 'waking') return true;
+  if (podState === 'unavailable' || podState === 'error') return false;
+  return !(response.headers.get('content-type') ?? '').includes('application/json');
+}
+
+/** Read a session-only connector endpoint, silently waking an idle sandbox first when needed. */
+export async function ownerPodConnectorGetWithWake(path: string, signal?: AbortSignal): Promise<Response> {
+  return readOwnerConnectorWithWake(() => ApiService.ownerPodRequest(path, { method: 'GET', ...(signal && { signal }) }), signal);
+}
+
+/** Caller must supply an idempotent read. Never replay provider writes. */
+export async function readOwnerConnectorWithWake(read: () => Promise<Response>, signal?: AbortSignal, retryServiceUnavailable = false): Promise<Response> {
+  let wokeOnce = false;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const response = await read();
+      const waking = isWakingGatewayResponse(response);
+      if (!waking && !(retryServiceUnavailable && [502, 503, 504].includes(response.status) && attempt < 2)) return response;
+      const delay = retryServiceUnavailable && attempt >= 2 ? undefined : POD_CONNECTOR_WAKE_DELAYS_MS[attempt];
+      if (delay === undefined) return response;
+      void response.body?.cancel().catch(() => undefined);
+      if (waking && !wokeOnce && typeof ApiService.wakePod === 'function') {
+        wokeOnce = true;
+        void ApiService.wakePod().catch(() => undefined);
+      }
+      await waitWithSignal(delay, signal);
+    } catch (error) {
+      if (signal?.aborted || !isFilesWakingError(error)) throw error;
+      const delay = retryServiceUnavailable && attempt >= 2 ? undefined : POD_CONNECTOR_WAKE_DELAYS_MS[attempt];
+      if (delay === undefined) throw error;
+      if (!wokeOnce && typeof ApiService.wakePod === 'function') {
+        wokeOnce = true;
+        void ApiService.wakePod().catch(() => undefined);
+      }
+      await waitWithSignal(delay, signal);
+    }
+  }
+}
 
 // No grant or mailbox identifiers are exposed to other browser surfaces.
 export const PRIVATE_MAIL_GRANTS_CHANGED = 'one:private-mail-grants-changed';
 
-export function notifyMailGrantsChanged(mode: 'changed' | 'recheck' = 'changed') {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      mode === 'recheck'
-        ? new CustomEvent(PRIVATE_MAIL_GRANTS_CHANGED, { detail: 'recheck' })
-        : new Event(PRIVATE_MAIL_GRANTS_CHANGED),
-    );
-  }
+/** Read failures ask for verification. Completed grant mutations invalidate immediately. */
+export function notifyMailGrantsChanged(reason: 'changed' | 'recheck' = 'changed') {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(PRIVATE_MAIL_GRANTS_CHANGED, { detail: reason }));
 }
 
 export class PrivateGoogleUnsupportedError extends Error {
@@ -24,8 +79,8 @@ export class PrivateGoogleUnsupportedError extends Error {
 
 /** Old shared-client exchanges cannot handle a public native PKCE code. */
 export async function requireSharedGoogleExchange(): Promise<void> {
-  const { ownerRequiresByocIsolation } = await import('@/lib/one/byoc-isolation');
-  if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('This shared Google connection flow');
+  const { ownerUsesPrivateConnectorCustody } = await import('@/lib/one/connector-custody');
+  if (await ownerUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError('This shared Google connection flow');
 }
 
 export type PrivateGoogleStatus = {
@@ -33,6 +88,8 @@ export type PrivateGoogleStatus = {
   status: 'connected' | 'needs_reauth' | 'absent';
   accessLevel: 'read' | 'manage' | null;
   capabilities: { read: boolean; manage: boolean; readOther?: boolean; calendarList?: boolean };
+  /** The owner's own Google address. Reported for Calendar only, never for another connector. */
+  accountEmail?: string;
 };
 
 export type PrivateMailAccount = PrivateGoogleStatus & {
@@ -40,7 +97,7 @@ export type PrivateMailAccount = PrivateGoogleStatus & {
 };
 
 export async function privateMailAccounts(signal?: AbortSignal): Promise<PrivateMailAccount[]> {
-  const response = await ApiService.ownerPodRequest('connectors/gmail/accounts', { method: 'GET', ...(signal && { signal }) });
+  const response = await ownerPodConnectorGetWithWake('connectors/gmail/accounts', signal);
   if (!response.ok) throw new Error('Your private agent could not load your mailboxes. Update your agent if this continues.');
   const value: unknown = await response.json();
   const accounts = (value as { accounts?: unknown } | null)?.accounts;
@@ -70,8 +127,8 @@ export async function disconnectPrivateMailAccount(accountId: string, credential
 }
 
 /** Display only grants confirmed by the owner-authenticated pod response. */
-export async function privateGoogleStatus(connector: GoogleConnector): Promise<PrivateGoogleStatus> {
-  const response = await ApiService.ownerPodRequest(`connectors/${connector}`, { method: 'GET' });
+export async function privateGoogleStatus(connector: GoogleConnector, signal?: AbortSignal): Promise<PrivateGoogleStatus> {
+  const response = await ownerPodConnectorGetWithWake(`connectors/${connector}`, signal);
   if (!response.ok) throw new Error('Your private agent could not confirm this Google connection.');
   const value = await response.json() as Partial<PrivateGoogleStatus>;
   if (value.connectorId !== connector || !['connected', 'needs_reauth', 'absent'].includes(value.status ?? ''))
@@ -86,6 +143,8 @@ export async function privateGoogleStatus(connector: GoogleConnector): Promise<P
       ...(connector === 'contacts' && { readOther: connected && value.capabilities?.readOther === true }),
       ...(connector === 'calendar' && { calendarList: connected && value.capabilities?.calendarList === true }),
     },
+    ...(connector === 'calendar' && connected && typeof value.accountEmail === 'string' && /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(value.accountEmail)
+      ? { accountEmail: value.accountEmail } : {}),
   };
 }
 

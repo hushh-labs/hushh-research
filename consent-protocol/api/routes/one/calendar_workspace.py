@@ -19,10 +19,14 @@ from api.routes.one.calendar_workspace_models import (
     CalendarAttendanceReview,
     CalendarAvailabilityWindow,
     CalendarBoardDay,
+    CalendarBoardRange,
     CalendarConflictConfirmRequest,
     CalendarConflictReviewRequest,
     CalendarDay,
+    CalendarHoldRelease,
+    CalendarHolds,
     CalendarInsightsDay,
+    CalendarInvitationDecision,
     CalendarInvitationsWindow,
     CalendarMeetingDownload,
     CalendarMeetingFileRequest,
@@ -30,9 +34,11 @@ from api.routes.one.calendar_workspace_models import (
     CalendarMeetingRequiredSelection,
     CalendarMeetingSelection,
     CalendarMeetingStatusBatch,
+    CalendarMeetingWorkspace,
     CalendarPublicOptions,
     CalendarRsvpConfirm,
     CalendarRsvpReview,
+    CalendarSync,
     CalendarWorkspaceAttendanceConfirm,
     CalendarWorkspaceAttendanceReview,
     CalendarWorkspaceConflictConfirm,
@@ -48,6 +54,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarOpeningWindow as CalendarOpeningWindow,
 )
 from hushh_mcp.services.calendar_directory_portraits import invitation_response_with_portraits
+from hushh_mcp.services.calendar_schedule_brief import BriefFacts
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.owner_placement_guard import (
     admit_hub_content,
@@ -87,6 +94,23 @@ async def calendar_board_day(
 
         response.headers["Cache-Control"] = "private, no-store"
         return await CalendarAccountBoardService().day(user_id=firebase_uid, **payload.model_dump())
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/board/range")
+async def calendar_board_range(
+    payload: CalendarBoardRange,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    try:
+        from hushh_mcp.services.calendar_account_board_service import CalendarAccountBoardService
+
+        response.headers["Cache-Control"] = "private, no-store"
+        return await CalendarAccountBoardService().events_between(
+            user_id=firebase_uid, **payload.model_dump()
+        )
     except Exception as exc:
         raise _http(exc) from exc
 
@@ -226,6 +250,26 @@ async def invitations(
         response.headers["Cache-Control"] = "private, no-store"
         return await invitation_response_with_portraits(
             firebase_uid, _selected_schedule(payload.account_id), payload
+        )
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/invitations/decision")
+async def invitation_decision(
+    payload: CalendarInvitationDecision,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    """Whether the whole requested interval is free on every connected calendar, and the next opening.
+
+    Read only: it starts no reply, writes nothing and creates no review. An account or calendar that
+    could not be read leaves the answer unknown, never free.
+    """
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        return await _selected_schedule(payload.account_id).invitation_decision(
+            user_id=firebase_uid, **payload.model_dump(exclude={"account_id"})
         )
     except Exception as exc:
         raise _http(exc) from exc
@@ -430,6 +474,99 @@ async def meeting_detail(
     return result
 
 
+@router.post("/meetings/workspace")
+async def meeting_workspace(
+    payload: CalendarMeetingWorkspace,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    """Notes, original text and verified findings for one exact occurrence of a meeting."""
+    from hushh_mcp.services.calendar_meeting_workspace import Target, build_workspace
+
+    response.headers["Cache-Control"] = "private, no-store"
+
+    def target(item) -> Target:
+        return Target(
+            item.calendar_id,
+            item.event_id,
+            item.date,
+            item.time_zone,
+            item.occurrence_id,
+            item.expected_grant,
+        )
+
+    try:
+        async with asyncio.timeout(40):
+            result = await build_workspace(
+                artifacts=_artifacts(payload.account_id),
+                owner_id=firebase_uid,
+                account_id=payload.account_id,
+                current=target(payload),
+                earlier=[
+                    target(item)
+                    for item in payload.earlier
+                    if item.account_id == payload.account_id
+                ],
+                known=[item.model_dump() for item in payload.known],
+                operation_id=payload.occurrence_id[:24],
+                include_text=False,
+            )
+        await admit_hub_content(firebase_uid, "one_calendar_meeting_workspace")
+        return result
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail={"message": "Meeting notes took too long to read. Try again."}
+        ) from exc
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/schedule/brief")
+async def schedule_brief(
+    payload: BriefFacts,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    """One's verified suggestions for a day. The model's wording, code's checks."""
+    from hushh_mcp.services.calendar_meeting_workspace import Target, prep_notes
+    from hushh_mcp.services.calendar_schedule_brief import BriefUnavailable, compose_brief
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        prep = []
+        for request in payload.prep_sources:
+            if not (request.account_id and request.calendar_id and request.event_id):
+                continue
+            notes = await prep_notes(
+                _artifacts(request.account_id),
+                owner_id=firebase_uid,
+                account_id=request.account_id,
+                meeting_ref=request.meeting_ref,
+                source_date=request.source_date,
+                target=Target(
+                    request.calendar_id,
+                    request.event_id,
+                    request.source_date,
+                    payload.time_zone,
+                    request.occurrence_id,
+                    request.expected_grant,
+                ),
+            )
+            if notes is not None:
+                prep.append(notes)
+        result = await compose_brief(
+            payload, prep, owner_id=firebase_uid, operation_id=f"{firebase_uid[:8]}:{payload.date}"
+        )
+        await admit_hub_content(firebase_uid, "one_calendar_schedule_brief")
+        return result
+    except BriefUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail={"message": "One's suggestions are unavailable right now."}
+        ) from exc
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
 @router.post("/meetings/requests", status_code=202)
 async def request_meeting_files(
     payload: CalendarMeetingFileRequest,
@@ -600,11 +737,8 @@ async def meeting_context(
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     verify_user_id_match(firebase_uid, token["user_id"])
-    if payload.account_id != "default":
-        raise HTTPException(
-            status_code=403,
-            detail={"message": "Meeting chat uses the original Calendar connection."},
-        )
+    # Any connected account may be selected; the reader still proves that account's own
+    # Calendar grant and its matching Drive connection before it returns any meeting text.
     from api.routes.one.calendar_meeting_actions import meeting_chat_context
 
     return await meeting_chat_context(
@@ -614,3 +748,96 @@ async def meeting_context(
         artifacts=_artifacts,
         http_error=_http,
     )
+
+
+def _holds(account_id: str):
+    from hushh_mcp.services.calendar_holds import CalendarHoldService
+
+    schedule = _selected_schedule(account_id)
+    return schedule.calendar, CalendarHoldService(calendar=schedule.calendar, db=schedule.db)
+
+
+@router.post("/holds")
+async def calendar_holds(
+    payload: CalendarHolds,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase),
+):
+    """The owner's open holds, brought up to date first: expired holds are removed and an
+    organizer's accepted invitation for exactly the held time clears its hold."""
+    from hushh_mcp.services.calendar_holds import hold_hours, holds_enabled
+
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        calendar, holds = _holds(payload.account_id)
+        binding = await calendar.connections.read_grant_binding(
+            user_id=firebase_uid, service="calendar"
+        )
+        return {
+            "holds": await holds.reconcile(user_id=firebase_uid, binding=binding),
+            "hold_hours": hold_hours(),
+            "enabled": holds_enabled(),
+        }
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/holds/release")
+async def calendar_hold_release(
+    payload: CalendarHoldRelease,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase),
+):
+    """Withdraw a hold. It stays listed until Google confirms the event is gone."""
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        calendar, holds = _holds(payload.account_id)
+        binding = await calendar.connections.read_grant_binding(
+            user_id=firebase_uid, service="calendar"
+        )
+        return {
+            "hold": await holds.release(
+                user_id=firebase_uid,
+                hold_id=payload.hold_id,
+                reason="withdrawn",
+                binding=binding,
+            )
+        }
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/sync")
+async def calendar_sync(
+    payload: CalendarSync,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase),
+):
+    """Sync this account's primary calendar from Google, then list identifiers and times that
+    changed after ``since_seq``. Titles and attendees are never stored: read the live event."""
+    from hushh_mcp.services.calendar_sync import CalendarSyncService
+
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        schedule = _selected_schedule(payload.account_id)
+        binding = await schedule.calendar.connections.read_grant_binding(
+            user_id=firebase_uid, service="calendar"
+        )
+        if binding is None:
+            raise GoogleConnectionError(
+                "Connect Google Calendar first.",
+                status_code=403,
+                reason_code="calendar_not_connected",
+            )
+        service = CalendarSyncService(calendar=schedule.calendar, db=schedule.db)
+        outcome = (
+            await service.sync(user_id=firebase_uid, calendar_id="primary", binding=binding)
+            if payload.run
+            else None
+        )
+        changes = await service.changes_since(
+            user_id=firebase_uid, calendar_id="primary", since=payload.since_seq
+        )
+        return {"sync": outcome, **changes}
+    except Exception as exc:
+        raise _http(exc) from exc

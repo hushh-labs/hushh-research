@@ -99,6 +99,18 @@ describe("private product observation lifecycle", () => {
     });
   });
 
+  it("records the declared Calendar booking result through the private projection", async () => {
+    const client = await fixture();
+    client.observeProductEvent("one_calendar_action", "booking_create", "success");
+    client.observeProductEvent("one_calendar_action", "PRIVATE_MEETING_TITLE", "success");
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0][1].body)).toMatchObject({
+      actionId: "observation:one_calendar_action:booking_create",
+      phase: "returned",
+    });
+    expect(JSON.stringify(posts())).not.toContain("PRIVATE_MEETING_TITLE");
+  });
+
   it.each(["read_only", "preparation_only", "bounded_mutation"] as const)(
     "withholds observations during a %s reviewer run while product operations complete",
     async reviewerMutationPolicy => {
@@ -282,26 +294,20 @@ describe("private product observation lifecycle", () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     mocks.fetch.mockImplementation(async (_url, options) => {
       if (options.method === "POST") await gate;
-      return new Response(JSON.stringify(options.method === "POST" ? { recorded: true } : { enabled: true, generation: "original-epoch", resultVersion: 1 }));
+      return new Response(JSON.stringify(options.method === "POST" ? { recorded: true } : { enabled: true, generation: "original-epoch" }));
     });
     const values = Array.from({ length: 6 }, () => ({ status: "succeeded" }));
     const operations = values.map((value) => f.observeDispatch("calendar.event.create", Promise.resolve(value)));
     expect(await Promise.all(operations)).toEqual(values);
     await vi.waitFor(() => expect(posts()).toHaveLength(4));
-    f.observeProductEvent("one_memory_action", "detail_edited", "error");
     release();
-    await vi.waitFor(() => expect(posts()).toHaveLength(13));
+    await vi.waitFor(() => expect(posts()).toHaveLength(12));
     const bodies = posts().map((call) => JSON.parse(call[1].body));
-    const dispatches = bodies.filter((body) => body.actionId === "calendar.event.create");
-    expect(new Set(dispatches.map((body) => body.operationId)).size).toBe(6);
-    for (const id of new Set(dispatches.map((body) => body.operationId))) {
-      expect(dispatches.filter((body) => body.operationId === id).map((body) => body.phase)).toEqual(["started", "returned"]);
+    expect(new Set(bodies.map((body) => body.operationId)).size).toBe(6);
+    for (const id of new Set(bodies.map((body) => body.operationId))) {
+      expect(bodies.filter((body) => body.operationId === id).map((body) => body.phase)).toEqual(["started", "returned"]);
     }
     expect(bodies.every((body) => body.generation === "original-epoch")).toBe(true);
-    expect(dispatches.every((body) => !("result" in body))).toBe(true);
-    expect(bodies.filter((body) => body.actionId === "observation:one_memory_action:detail_edited")).toEqual([
-      expect.objectContaining({ phase: "failed", result: "error", generation: "original-epoch" }),
-    ]);
   });
   it.each(["switch", "reset"])("discards queued reports after owner %s", async (change) => {
     const f = await fixture();
@@ -392,6 +398,43 @@ describe("private product observation lifecycle", () => {
     await vi.waitFor(() => expect(posts()).toHaveLength(2));
     expect(mocks.fetch.mock.calls.filter((call) => call[1].method !== "POST")).toHaveLength(2);
   });
+  it.each(["null-before-login", "same-owner-reauth"] as const)(
+    "does not create discovery email touches for a %s event",
+    async boundary => {
+      const f = await fixture();
+      const { snapshotProductActivityScope } = await import("@/lib/observability/product-activity-scope");
+      const touch = await import("@/lib/observability/subagent-email-touch-client");
+      touch.__resetSubagentEmailTouchForTests();
+      touch.__setSubagentTouchEnabledForTests(true);
+      mocks.fetch.mockImplementation(async url => new Response(JSON.stringify(
+        url === "/api/account/subagent-touch"
+          ? { queued: false, reason: "temporarily_unavailable" }
+          : { enabled: false },
+      )));
+      try {
+        if (boundary === "null-before-login") f.publishValidatedAuthSessionOwner(null);
+        const captured = snapshotProductActivityScope();
+        f.publishValidatedAuthSessionOwner(null);
+        f.publishValidatedAuthSessionOwner("owner-a");
+        f.observeProductEvent("one_memory_action", "detail_edited", "success", captured);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mocks.token).not.toHaveBeenCalled();
+        expect(mocks.fetch).not.toHaveBeenCalled();
+
+        // A fresh event still reaches the production touch path.
+        f.observeProductEvent("one_memory_action", "detail_edited", "success", snapshotProductActivityScope());
+        await vi.waitFor(() => expect(mocks.fetch.mock.calls.filter(
+          call => call[0] === "/api/account/subagent-touch",
+        )).toHaveLength(1));
+        const request = mocks.fetch.mock.calls.find(call => call[0] === "/api/account/subagent-touch")!;
+        expect(request[1].method).toBe("POST");
+        expect(JSON.parse(request[1].body)).toEqual({ subagent: "memory" });
+      } finally {
+        touch.__setSubagentTouchEnabledForTests(false);
+        touch.__resetSubagentEmailTouchForTests();
+      }
+    },
+  );
   it("drops deferred old-owner events, undeclared action values, and preserves failures", async () => {
     const f = await fixture();
     const { snapshotProductActivityScope } = await import("@/lib/observability/product-activity-scope");
@@ -418,16 +461,5 @@ describe("private product observation lifecycle", () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(posts().map(call => JSON.parse(call[1].body).phase)).toEqual(["started"]);
     expect(JSON.stringify(posts())).not.toMatch(/PRIVATE_ABORT|PRIVATE_TIMEOUT/);
-  });
-  it("records the declared Calendar booking result through the private projection", async () => {
-    const client = await fixture();
-    client.observeProductEvent("one_calendar_action", "booking_create", "success");
-    client.observeProductEvent("one_calendar_action", "PRIVATE_MEETING_TITLE", "success");
-    await vi.waitFor(() => expect(posts()).toHaveLength(1));
-    expect(JSON.parse(posts()[0][1].body)).toMatchObject({
-      actionId: "observation:one_calendar_action:booking_create",
-      phase: "returned",
-    });
-    expect(JSON.stringify(posts())).not.toContain("PRIVATE_MEETING_TITLE");
   });
 });

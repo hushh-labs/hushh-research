@@ -43,8 +43,9 @@ const allowedIosUsageDescriptionKeys = new Set([
   // Keep this aligned with verify-native-plugin-contracts.mjs, which requires
   // the same non-empty declaration when the vault/keychain plugins are present.
   "NSFaceIDUsageDescription",
-  // Profile picture: choose from library / take a photo.
+  // Chat attachments, profile picture, and card scanning via Capacitor Camera (which requires all three keys).
   "NSPhotoLibraryUsageDescription",
+  "NSPhotoLibraryAddUsageDescription",
   "NSCameraUsageDescription",
   // SMS recipients explicitly authorize persistent iOS 26+ system alarms.
   "NSAlarmKitUsageDescription",

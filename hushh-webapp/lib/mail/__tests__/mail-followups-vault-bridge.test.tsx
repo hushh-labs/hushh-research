@@ -1,6 +1,7 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { confirmArrivedMailFollowup } from "@/components/gmail/mail-followups-session-watch";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
 import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   grants: vi.fn(),
   account: vi.fn(),
   check: vi.fn(),
+  draft: vi.fn(),
   claim: vi.fn(),
   alert: vi.fn(),
   dismiss: vi.fn(),
@@ -48,7 +50,7 @@ vi.mock("@/lib/services/private-google-connections", () => ({
   PRIVATE_MAIL_GRANTS_CHANGED: "one:private-mail-grants-changed",
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({
-  MailFollowupsService: { account: mocks.account, check: mocks.check },
+  MailFollowupsService: { account: mocks.account, check: mocks.check, draft: mocks.draft },
 }));
 vi.mock("@/lib/services/pod-scheduled-tasks", () => ({
   MAIL_FOLLOWUP_TEMPLATE: "agent_email.send_followup.v1",
@@ -151,6 +153,55 @@ it("starts on vault unlock in Chat and writes only the opted-in task from its cu
   expect(mocks.alert).not.toHaveBeenCalled();
   expect(mocks.schedulerStatus).not.toHaveBeenCalled();
   expect(mocks.schedulerControl).not.toHaveBeenCalled();
+});
+
+it("keeps a promise open when the file that arrived cannot be read, and completes it only when the owner confirms", async () => {
+  const { TodoListPkmService, buildTodo } =
+    await vi.importActual<typeof import("@/lib/services/todo-list-pkm-service")>(
+      "@/lib/services/todo-list-pkm-service",
+    );
+  const watched = {
+    ...buildTodo({ id: task.id, title: promise.title, source: "gmail", type: "automatic" }),
+    ...task, personalReminder: reminder,
+  };
+  let stored: Record<string, unknown> = { _private: { tasks: [watched] } };
+  vi.mocked(PersonalKnowledgeModelService.loadDomainData).mockImplementation(async () => stored);
+  const writers: string[] = [];
+  vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockImplementation(async (write) => {
+    writers.push(write.confirmation.authorizationMode);
+    const plan = await write.build({
+      currentDomainData: stored, currentManifest: null, currentEncryptedDomain: null,
+      baseFullBlob: {}, attempt: 0, upgradedInSession: false,
+    });
+    await write.beforeEffect?.();
+    stored = plan.domainData;
+    return { success: true, saveState: "saved", fullBlob: {} };
+  });
+  mocks.load.mockImplementation(TodoListPkmService.load);
+  mocks.update.mockImplementation(TodoListPkmService.updateMail);
+  const arrived = { source: "ms1.unreadable-file-message", filename: "signed-report.pdf" };
+  mocks.check.mockResolvedValue({ source: null, filename: null, arrived });
+
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce());
+  const waiting = (await TodoListPkmService.load(session)).tasks.find((item) => item.id === task.id)!;
+  // Not done, not marked received, its reminder still due, and the file is on the task for the owner.
+  expect(waiting).toMatchObject({ status: "pending", mailFollowup: { arrived, watching: true } });
+  expect(waiting.mailFollowup).not.toHaveProperty("received");
+  expect(waiting.personalReminder).toMatchObject({ state: "pending" });
+  expect(writers).toEqual(["owner_mail_watch"]);
+
+  await confirmArrivedMailFollowup(session, waiting, box, {} as never, new AbortController().signal);
+  const settled = (await TodoListPkmService.load(session)).tasks.find((item) => item.id === task.id)!;
+  expect(settled).toMatchObject({
+    status: "done",
+    mailFollowup: { watching: false, reviewed: true, received: { ...arrived, review: true } },
+    personalReminder: { state: "cancelled" },
+  });
+  expect(settled.mailFollowup?.arrived).toBeUndefined();
+  // The watch wrote the first as its own authority. The completion is the owner's own write, not the watch's.
+  expect(writers[0]).toBe("owner_mail_watch");
+  expect(writers[1]).not.toBe("owner_mail_watch");
 });
 
 it("discards evidence arriving after the vault locks even if the transport ignores cancellation", async () => {
@@ -292,4 +343,147 @@ it("keeps a due reminder pending on a mail read failure and retries on resume", 
   await act(async () => { window.dispatchEvent(new Event("pageshow")); });
   await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
   expect(mocks.alert).not.toHaveBeenCalled();
+});
+
+it.each(["open", "fulfilled", "future", "revoked"] as const)(
+  "prepares only a due, outstanding draft on its authorized mailbox (%s)", async state => {
+    const draftPlan = { dueAt: state === "future" ? "2099-06-01T08:00:00Z" : "2020-06-01T08:00:00Z", instruction: "Ask for the signed copy" };
+    const watched = { ...task, mailFollowup: { ...promise, watching: false, draftPlan } };
+    const draft = { to: promise.debtor, subject: "Re: Report", body: "Could you send the signed copy?" };
+    mocks.load.mockResolvedValue({ tasks: [watched] });
+    mocks.check.mockResolvedValue(state === "fulfilled" ? received : { source: null });
+    mocks.draft.mockResolvedValue(draft);
+    if (state === "revoked") mocks.grants.mockResolvedValueOnce([grant]).mockResolvedValue([]);
+    render(<MailFollowupsVaultBridge />);
+    await waitFor(() => expect(mocks.check).toHaveBeenCalledOnce());
+    if (state === "open") {
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(session, watched, { draft }, expect.any(Function), expect.any(Function)));
+      expect(mocks.draft).toHaveBeenCalledWith(box, promise.source, draftPlan.instruction, expect.anything());
+    } else {
+      expect(mocks.draft).not.toHaveBeenCalled();
+    }
+  },
+);
+
+const overview = (subject: "reminder" | "attention", over: Record<string, unknown> = {}) => ({
+  id: `mail_item:${subject}`, title: subject === "reminder" ? "Passport expires" : "Reply to Maya", sourceAgent: "gmail", status: "pending", revision: 4,
+  mailReminder: { account: box.account, connection: box.connection, subject, item: "item_1", state: subject === "reminder" ? "set" : "snoozed", stamp: null, source: null },
+  personalReminder: reminder, ...over,
+});
+
+it("announces a due Overview reminder after the claim is confirmed, and reads no mailbox for it", async () => {
+  const pending = overview("reminder");
+  const delivered = { ...pending, personalReminder: { ...reminder, state: "delivered" } };
+  mocks.load.mockResolvedValueOnce({ tasks: [pending] }).mockResolvedValue({ tasks: [delivered] });
+  mocks.claim.mockResolvedValue(true);
+  mocks.alert.mockReturnValue(72);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
+  expect(mocks.claim).toHaveBeenCalledOnce();
+  // No mailbox, no model, no scheduler: this is the owner's own reminder.
+  expect(mocks.claim.mock.calls[0]!.length).toBe(4);
+  expect(mocks.routing).not.toHaveBeenCalled();
+  expect(mocks.grants).not.toHaveBeenCalled();
+  expect(mocks.account).not.toHaveBeenCalled();
+  expect(mocks.check).not.toHaveBeenCalled();
+  expect(mocks.alert.mock.calls[0]![0]).toBe("Task reminder");
+  expect(mocks.alert.mock.calls[0]![1].description).toBe("Passport expires");
+});
+
+it("says nothing when another device already claimed the Overview reminder", async () => {
+  mocks.load.mockResolvedValue({ tasks: [overview("reminder")] });
+  mocks.claim.mockResolvedValue(false);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
+  expect(mocks.alert).not.toHaveBeenCalled();
+});
+
+it("claims a snooze that ended without announcing it: its card is just back on the Overview", async () => {
+  mocks.load.mockResolvedValue({ tasks: [overview("attention")] });
+  mocks.claim.mockResolvedValue(true);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
+  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(mocks.grants).not.toHaveBeenCalled();
+});
+
+it("leaves a reminder that is not due yet alone, and a finished or deleted one", async () => {
+  const future = { ...reminder, dueAt: "2099-01-01T10:00:00.000Z" };
+  mocks.load.mockResolvedValue({ tasks: [
+    overview("reminder", { personalReminder: future }),
+    overview("attention", { id: "gone", status: "deleted" }),
+    overview("attention", { id: "done", status: "done" }),
+  ] });
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.load).toHaveBeenCalled());
+  await act(async () => { await Promise.resolve(); });
+  expect(mocks.claim).not.toHaveBeenCalled();
+  expect(mocks.alert).not.toHaveBeenCalled();
+});
+
+it("tells the owner once when several reminders came due while the vault was locked, and never twice for the same one", async () => {
+  const a = overview("reminder", { id: "mail_item:a", title: "Passport expires", personalReminder: { ...reminder, id: "rem-a" } });
+  const b = overview("reminder", { id: "mail_item:b", title: "Offer reply due", personalReminder: { ...reminder, id: "rem-b" } });
+  const done = (row: typeof a) => ({ ...row, personalReminder: { ...row.personalReminder, state: "delivered" } });
+  const world = { a: "pending", b: "pending" } as Record<"a" | "b", "pending" | "delivered">;
+  const snapshot = () => ({ tasks: [world.a === "pending" ? a : done(a), world.b === "pending" ? b : done(b)] });
+  mocks.load.mockImplementation(async () => snapshot());
+  mocks.claim.mockImplementation(async (_session: unknown, row: { id: string }) => {
+    world[row.id === a.id ? "a" : "b"] = "delivered";
+    // A real claim publishes a Tasks change, which starts the next pass.
+    dispatchLocalPkmDomainChanged({ domain: "one_todos", userId: session.userId, operation: "stored", updatedAt: null, dataVersion: null });
+    return true;
+  });
+  let toast = 0;
+  mocks.alert.mockImplementation(() => ++toast);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.alert).toHaveBeenCalledTimes(2));
+  expect(mocks.claim).toHaveBeenCalledTimes(2);
+  // The first notice is replaced by one that holds both; one notice is on screen, not two.
+  expect(mocks.dismiss).toHaveBeenCalledWith(1);
+  expect(mocks.alert.mock.calls[1]![0]).toBe("Task reminders");
+  expect(mocks.alert.mock.calls[1]![1].description).toBe("2 reminders: Passport expires, Offer reply due");
+});
+
+it("settles a reminder for a day that is already over without announcing it", async () => {
+  const stale = overview("reminder", { date: "2020-01-02" });
+  const delivered = { ...stale, personalReminder: { ...reminder, state: "delivered" } };
+  mocks.load.mockResolvedValueOnce({ tasks: [stale] }).mockResolvedValue({ tasks: [delivered] });
+  mocks.claim.mockResolvedValue(true);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
+  await act(async () => { await Promise.resolve(); });
+  expect(mocks.alert).not.toHaveBeenCalled();
+});
+
+it("looks again every few minutes with nothing to watch, so a reminder set on another device is found", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"] });
+  mocks.load.mockResolvedValue({ tasks: [] });
+  await act(async () => {
+    render(<MailFollowupsVaultBridge />);
+    await vi.dynamicImportSettled();
+  });
+  expect(mocks.load).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(240_000); });
+  expect(mocks.load).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+});
+
+it("wakes for the next reminder when it is due, not at the next tick", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date("2026-12-06T08:00:00.000Z"));
+  const soon = overview("reminder", { personalReminder: { ...reminder, dueAt: "2026-12-06T08:00:20.000Z" } });
+  const delivered = { ...soon, personalReminder: { ...soon.personalReminder, state: "delivered" } };
+  let claimed = false;
+  mocks.load.mockImplementation(async () => ({ tasks: [claimed ? delivered : soon] }));
+  mocks.claim.mockImplementation(async () => { claimed = true; return true; });
+  await act(async () => {
+    render(<MailFollowupsVaultBridge />);
+    await vi.dynamicImportSettled();
+  });
+  expect(mocks.claim).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+  expect(mocks.claim).toHaveBeenCalledOnce();
+  expect(mocks.alert).toHaveBeenCalledOnce();
 });

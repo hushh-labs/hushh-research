@@ -1,3 +1,4 @@
+import { customNativePresentationEnabled, liveInterfaceSwitchAvailable } from "./native-presentation-policy";
 import type { NativeFinanceContent } from "./native-finance-content";
 import type { HushhNativeDrawersPlugin } from "./native-drawers-plugin";
 export type { HushhNativeDrawersPlugin } from "./native-drawers-plugin";
@@ -99,6 +100,7 @@ export type NativeDrawerProjection = NativeDrawerIdentity & NativeControlAppeara
   /** Keep reconciliation/Retry usable without discarding an uncertain write. */
   navigationLocked?: boolean;
   historyCategories?: readonly string[];
+  historySearch?: { id: string; query: string; pending: boolean };
   searchable?: boolean;
   loading?: boolean;
   /** Negotiated Profile drawer lifetime, not menu/body visibility. */
@@ -299,7 +301,7 @@ export function validNativeWorldModelPath(pages: readonly NativeProfilePage[]): 
  * arbitrary view tree, provider payload or action transport in this contract. */
 export function validNativeDrawerProjection(value: NativeDrawerProjection): boolean {
   if (!value || !closedShape(value, ["documentId", "ownerEpoch", "ownerGeneration", "revision", "family", "appearance", "accentHex", "foregroundHex",
-      "updateSequence", "privacyGeneration", "title", "sections", "open", "enabled", "backEnabled", "navigationLocked", "searchable", "loading", "historyCategories", "surfaceOpen", "profileStack", "profileDestinationId", "profileSupportDestinationId", "profilePreparation"]) ||
+      "updateSequence", "privacyGeneration", "title", "sections", "open", "enabled", "backEnabled", "navigationLocked", "searchable", "loading", "historyCategories", "historySearch", "surfaceOpen", "profileStack", "profileDestinationId", "profileSupportDestinationId", "profilePreparation"]) ||
       !validIdentifier(value.documentId) || !validIdentifier(value.ownerEpoch) ||
       !validSequence(value.ownerGeneration) || !validSequence(value.revision) || !validSequence(value.updateSequence) ||
       !["history", "profile", "agent-profile"].includes(value.family) ||
@@ -315,11 +317,16 @@ export function validNativeDrawerProjection(value: NativeDrawerProjection): bool
       !closedShape(value.profilePreparation, ["visitId", "formScene"]) || !validIdentifier(value.profilePreparation.visitId) ||
       value.profilePreparation.formScene !== null && (!PROFILE_PREPARATION_SCENES.includes(value.profilePreparation.formScene) ||
         !value.profileDestinationId && !value.profileSupportDestinationId))) return false;
+  if (value.historySearch !== undefined && (value.family !== "history" || !value.historySearch ||
+      !closedShape(value.historySearch, ["id", "query", "pending"]) ||
+      !validIdentifier(value.historySearch.id) || typeof value.historySearch.query !== "string" || value.historySearch.query.length > 128 ||
+      typeof value.historySearch.pending !== "boolean")) return false;
   const categories = value.historyCategories;
   if (categories !== undefined && (value.family !== "history" || !Array.isArray(categories) || categories.length > 504 ||
       !categories.every(category => validText(category, 32)) || new Set(categories).size !== categories.length)) return false;
   const categoryNames = new Set(categories);
   const ids = new Set<string>();
+  if (value.historySearch) ids.add(value.historySearch.id);
   let rows = 0;
   if (value.profileStack !== undefined && (value.family !== "profile" || !Array.isArray(value.profileStack) ||
       value.profileStack.length > (value.profileStack[0]?.id === "payouts" ? 8 : ["memory", "connectors"].includes(value.profileStack[0]?.id ?? "") ? 5 : value.profileStack[0]?.id === "world-model" ? 4 : 3) ||
@@ -432,6 +439,7 @@ export function nativeDrawerChoiceAllowed(choice: NativeDrawerChoice, state: Nat
     (choice.rowId === "security" && ["security/devices/device-unlink", "security/vault/vault-method", "security/vault/vault-remove"].includes(state.profileStack?.map(page => page.id).join("/") ?? "") ||
       !!state.profileStack && (validNativeAgentSettingsPath(state.profileStack) || validNativePayoutPath(state.profileStack) || validNativeMemoryPath(state.profileStack) || validNativeFinancePath(state.profileStack) || validNativeWorldModelPath(state.profileStack) || validNativeConnectorPath(state.profileStack)) && state.profileStack.slice(0, -2).some(page => page.id === choice.rowId));
   if (choice.action !== "row" || !validIdentifier(choice.rowId)) return false;
+  if (state.historySearch?.id === choice.rowId) return typeof choice.text === "string" && choice.text.length <= 128;
   if (state.profileStack?.at(-1)?.memorySearch?.id === choice.rowId) return typeof choice.text === "string" && choice.text.length <= 256;
   const document = valueDocument(state);
   if (document && choice.text === undefined && nativeLegalActionIds(document).includes(choice.rowId)) return true;
@@ -532,6 +540,7 @@ export class NativeDrawerChoiceFence {
  * admission is separate from this private contract and remains qualification-gated. */
 export function nativeDrawersPlatformEligible(): boolean {
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "ios" || typeof window === "undefined") return false;
+  if (liveInterfaceSwitchAvailable()) return customNativePresentationEnabled();
   const bootstrap = (window as Window & { __HUSHH_NATIVE_DRAWER_BOOTSTRAP__?: { contractVersion: number; enabled: boolean } }).__HUSHH_NATIVE_DRAWER_BOOTSTRAP__;
   return bootstrap?.contractVersion === 1 && bootstrap.enabled === true;
 }

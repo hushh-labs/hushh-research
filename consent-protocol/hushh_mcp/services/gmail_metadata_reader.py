@@ -129,7 +129,7 @@ MailOperation = Literal[
     "analyze_mail",
 ]
 _OPERATIONS: dict[str, frozenset[str]] = {
-    "list_needs_reply": frozenset({"limit", "mailbox"}),
+    "list_needs_reply": frozenset({"limit", "mailbox", "min_age_days"}),
     "list_recent": frozenset({"limit", "mailbox"}),
     "search_inbox": frozenset({"limit", "query", "mailbox"}),
     "read_message": frozenset({"limit", "query", "mailbox"}),
@@ -269,6 +269,12 @@ def _arguments(operation: str, arguments: dict[str, Any]) -> tuple[int, str, str
         or any(ord(char) < 32 for char in query)
     ):
         raise GmailMetadataError("invalid_argument")
+    if operation == "list_needs_reply":
+        min_age_days = arguments.get("min_age_days", 0)
+        if type(min_age_days) is not int or not 0 <= min_age_days <= 30:
+            raise GmailMetadataError("invalid_argument")
+        if min_age_days > 0:
+            query = f"older_than:{min_age_days}d"
     mailbox = arguments.get("mailbox", "inbox")
     # Needs-reply is defined over inbound inbox threads; it has no other scope.
     if mailbox not in _MAILBOX_LABELS or (operation == "list_needs_reply" and mailbox != "inbox"):
@@ -509,7 +515,9 @@ class GmailMetadataReader:
         limit: int = 12,
         read_top_bodies: int = 3,
         max_candidates: int = 24,
+        include_spam: bool = False,
         embedding_client: Any | None = None,
+        pure_recency: bool | None = None,
     ) -> dict[str, Any]:
         """Pure-REST multi-query recall + in-RAM semantic re-rank + top-K body hydration."""
         if mailbox not in _MAILBOX_LABELS:
@@ -537,6 +545,7 @@ class GmailMetadataReader:
                 cleaned_queries.append(q)
         if len(cleaned_queries) > _MAX_HYBRID_QUERIES:
             raise GmailMetadataError("invalid_argument")
+        effective_bodies = 0 if include_spam else read_top_bodies
 
         async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
             return await self._search_hybrid(
@@ -546,12 +555,61 @@ class GmailMetadataReader:
                 queries=tuple(cleaned_queries),
                 mailbox=mailbox,
                 limit=limit,
-                read_top_bodies=read_top_bodies,
+                read_top_bodies=effective_bodies,
                 max_candidates=max_candidates,
+                include_spam=bool(include_spam),
                 embedding_client=embedding_client,
+                pure_recency=pure_recency,
             )
 
-        return await self._session(body, reads_bodies=read_top_bodies > 0)
+        return await self._session(body, reads_bodies=effective_bodies > 0)
+
+    async def mailbox_counts(self) -> dict[str, Any]:
+        """Exact unread counts (total, inbox, and today in the owner's timezone)."""
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            tz = ZoneInfo(self._timezone_name or "UTC")
+        except ZoneInfoNotFoundError:
+            tz = timezone.utc
+        now_local = datetime.now(tz)
+        midnight_epoch = int(
+            now_local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        )
+
+        async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
+            unread_label, inbox_label, today_listing = await asyncio.gather(
+                self._get(client, token, "/labels/UNREAD", {}, recheck=False),
+                self._get(client, token, "/labels/INBOX", {}, recheck=False),
+                self._get(
+                    client,
+                    token,
+                    "/messages",
+                    {
+                        "q": f"is:unread after:{midnight_epoch}",
+                        "maxResults": 100,
+                        "includeSpamTrash": "false",
+                        "fields": "messages(id),resultSizeEstimate,nextPageToken",
+                    },
+                    recheck=False,
+                ),
+            )
+            today_entries = today_listing.get("messages")
+            today_count = len(today_entries) if isinstance(today_entries, list) else 0
+            today_exact = not bool(today_listing.get("nextPageToken"))
+            return {
+                "status": "ok",
+                "total_unread_messages": int(unread_label.get("messagesUnread") or 0),
+                "total_unread_threads": int(unread_label.get("threadsUnread") or 0),
+                "inbox_unread_messages": int(inbox_label.get("messagesUnread") or 0),
+                "inbox_unread_threads": int(inbox_label.get("threadsUnread") or 0),
+                "today_unread_count": today_count,
+                "today_unread_exact": today_exact,
+                "timezone": self._timezone_name or "UTC",
+            }
+
+        return await self._session(body, reads_bodies=False)
 
     async def read_threads(
         self,
@@ -840,14 +898,14 @@ class GmailMetadataReader:
             target: dict[str, Any] | None = None
             if wanted_name:
                 target = next(
-                    (
-                        d
-                        for d in details
-                        if d["filename"].casefold() == wanted_name
-                        or wanted_name in d["filename"].casefold()
-                    ),
+                    (d for d in details if d["filename"].casefold() == wanted_name),
                     None,
                 )
+                if target is None:
+                    target = next(
+                        (d for d in details if wanted_name in d["filename"].casefold()),
+                        None,
+                    )
             elif 1 <= attachment_index <= len(details):
                 target = details[attachment_index - 1]
             if target is None or not target.get("attachment_id"):
@@ -989,6 +1047,36 @@ class GmailMetadataReader:
             return out
 
         return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=25.0)
+
+    async def get_send_as_display_name(self, address: str) -> str | None:
+        """The display name Gmail itself holds for this mailbox's own sending address.
+
+        Read from `users.settings.sendAs`, which the read-only Gmail grant already allows. Only the
+        entry for exactly this address counts; nothing is inferred from the address or from mail.
+        """
+        wanted = str(address or "").strip().casefold()
+        if not wanted:
+            return None
+
+        async def body(client: httpx.AsyncClient, token: str) -> str | None:
+            data = await self._get(
+                client,
+                token,
+                "/settings/sendAs",
+                {"fields": "sendAs(sendAsEmail,displayName)"},
+                recheck=False,
+                max_attempts=2,
+            )
+            for row in data.get("sendAs") or []:
+                if (
+                    isinstance(row, dict)
+                    and str(row.get("sendAsEmail") or "").strip().casefold() == wanted
+                ):
+                    name = row.get("displayName")
+                    return name.strip() if isinstance(name, str) and name.strip() else None
+            return None
+
+        return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=8.0)
 
     async def resolve_thread_message_ids(
         self,
@@ -1407,7 +1495,7 @@ class GmailMetadataReader:
         if label is not None:
             params["labelIds"] = label
         if operation == "list_needs_reply":
-            params["q"] = _NUDGE_QUERY
+            params["q"] = f"{_NUDGE_QUERY} {query}".strip() if query else _NUDGE_QUERY
         elif operation != "list_recent" and query:
             params["q"] = query
         listing = await self._get(client, token, "/messages", params)
@@ -1650,19 +1738,26 @@ class GmailMetadataReader:
             threads.append(thread)
         nudges = derive_needs_reply_nudges(threads, user_email=account_email, limit=25)
         shown = nudges[:limit]
-        items = [
-            {
+        items = []
+        for n in shown:
+            row: dict[str, Any] = {
                 "subject": n.title,
                 "sender": n.sender,
                 "received_at": n.received_at.isoformat() if n.received_at else None,
-                **(
-                    {"gmail_web_link": self._gmail_web_link(n.thread_id)}
-                    if self._expose_message_links and self._gmail_web_link(n.thread_id)
-                    else {}
-                ),
             }
-            for n in shown
-        ]
+            sender_email = getattr(n, "sender_email", None)
+            if isinstance(sender_email, str) and sender_email.strip():
+                row["sender_email"] = sender_email.strip()
+            snippet = clean_snippet(getattr(n, "snippet", None))
+            if snippet:
+                row["snippet"] = snippet
+            if self._timezone_name and self._timezone_name != "UTC" and n.received_at is not None:
+                _, display_local, _ = format_local_timestamp(n.received_at, self._timezone_name)
+                if display_local:
+                    row["received_at_local"] = display_local
+            if self._expose_message_links and self._gmail_web_link(n.thread_id):
+                row["gmail_web_link"] = self._gmail_web_link(n.thread_id)
+            items.append(row)
         # The assessed count is every thread the nudge rule evaluated, which is
         # what makes "three need a reply out of twelve I checked" sayable.
         #
@@ -1672,7 +1767,7 @@ class GmailMetadataReader:
         return (
             items,
             truncated or len(nudges) > limit,
-            len(nudges),
+            len(payloads),
             [str(n.message_id or "") for n in shown],
         )
 
@@ -1687,7 +1782,9 @@ class GmailMetadataReader:
         limit: int,
         read_top_bodies: int,
         max_candidates: int,
-        embedding_client: Any | None,
+        include_spam: bool = False,
+        embedding_client: Any | None = None,
+        pure_recency: bool | None = None,
     ) -> dict[str, Any]:
         """Parallel multi-query REST recall + in-RAM E5/RRF re-rank + top-K body hydration."""
         label = _MAILBOX_LABELS[mailbox]
@@ -1697,7 +1794,7 @@ class GmailMetadataReader:
         async def list_one(query: str) -> tuple[list[dict[str, str]], bool]:
             params: dict[str, Any] = {
                 "maxResults": page_size,
-                "includeSpamTrash": "false",
+                "includeSpamTrash": "true" if include_spam else "false",
                 "fields": "messages(id,threadId),nextPageToken",
             }
             if label is not None:
@@ -1788,7 +1885,7 @@ class GmailMetadataReader:
         dedup_fused = [fused[i] for i in dedup_indices]
 
         used_semantic = False
-        is_pure_recency = not queries
+        is_pure_recency = (not queries) if pure_recency is None else bool(pure_recency)
         if is_pure_recency:
             # Strict newest-first chronology for "latest emails" / "recent mail" listings;
             # never scramble chronological inbox listings with semantic reranking.
@@ -1910,7 +2007,7 @@ class GmailMetadataReader:
             "semantic_reranked": used_semantic,
             "duplicates_collapsed": duplicates_collapsed,
         }
-        while len(json.dumps(result).encode("utf-8")) > 24000 and items:
+        while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 24000 and items:
             items.pop()
             items_omitted = True
             result["truncated"] = True
@@ -2090,13 +2187,22 @@ class GmailMetadataReader:
             "metadata_only": False,
             "one_page_only": True,
         }
-        while len(json.dumps(result).encode("utf-8")) > 24000 and items:
+        popped_front = 0
+        while (
+            len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 24000 and len(items) > 1
+        ):
+            # Prefer dropping the oldest thread message first so latest updates stay visible.
+            items.pop(0)
+            popped_front += 1
+            items_omitted = True
+            result["truncated"] = True
+        while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 24000 and items:
             items.pop()
             items_omitted = True
             result["truncated"] = True
 
-        surviving_msg_ids = ordered_msg_ids[: len(items)]
-        surviving_thread_ids = ordered_thread_ids[: len(items)]
+        surviving_msg_ids = ordered_msg_ids[popped_front : popped_front + len(items)]
+        surviving_thread_ids = ordered_thread_ids[popped_front : popped_front + len(items)]
         self._offered_message_ids = (
             tuple(surviving_msg_ids)
             if len(surviving_msg_ids) == len(items)
@@ -2158,6 +2264,7 @@ class GmailMetadataReader:
         item: dict[str, Any] = {
             "subject": headers.get("subject") or "(no subject)",
             "sender": sender or email or "Unknown sender",
+            **({"sender_email": email} if email else {}),
             "received_at": iso_local,
             "unread": "UNREAD" in payload.get("labelIds", []),
         }
@@ -2193,7 +2300,7 @@ class GmailMetadataReader:
             except MessageTextError:
                 raise GmailMetadataError("invalid_response") from None
             if include_attachments:
-                files = attachment_filenames(payload["payload"])
+                files = attachment_filenames(payload["payload"], max_files=25)
                 if files:
                     item["attachments"] = files
                 details = _extract_attachment_details(payload.get("payload"))

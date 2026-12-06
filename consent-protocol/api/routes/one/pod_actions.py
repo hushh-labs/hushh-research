@@ -19,6 +19,8 @@ codes only, never a provider body.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import re
 from typing import Any, Awaitable, Callable, Literal, Optional, Protocol
@@ -27,6 +29,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
+from hushh_mcp.services.mail_attachment_staging import MAX_MESSAGE_FILES
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
 logger = logging.getLogger(__name__)
@@ -36,17 +39,61 @@ router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
 _PROPOSAL_ID = re.compile(r"^(?:gcal|gmod|gdrv)_[A-Za-z0-9_-]{16,64}$")
 
 
+class GmailReplySelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    account: str = Field(pattern=r"^[a-f0-9]{32}$")
+    connection: str = Field(
+        pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    )
+    source: str = Field(pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
+    reply_all: bool = False
+
+
 class GmailProposalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["save_draft", "send_email"]
     draft: dict[str, Any]
+    reply: GmailReplySelection | None = None
+
+
+class GmailAttachmentUpload(BaseModel):
+    """One file the owner picked for a reply. Held in the pod only until the email goes out."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: str = Field(min_length=1, max_length=255)
+    mime: str = Field(default="", max_length=127)
+    content: str = Field(min_length=1, max_length=4 * 1024 * 1024)
+
+
+class GmailAttachmentDiscard(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ids: list[str] = Field(min_length=1, max_length=10)
 
 
 class ActionConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     review_contract: StrictInt | None = Field(default=None, ge=1, le=1)
+
+
+class CalendarCreateProposal(BaseModel):
+    """A new event the owner reviewed on Schedule: the exact terms, nothing implied."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    title: str = Field(min_length=1, max_length=512)
+    start_at: str = Field(min_length=20, max_length=40)
+    end_at: str = Field(min_length=20, max_length=40)
+    time_zone: str = Field(min_length=1, max_length=128)
+    attendees: list[str] = Field(default_factory=list, max_length=50)
+    description: str = Field(default="", max_length=8000)
+    location: str = Field(default="", max_length=512)
+    meeting_type: Literal["google_meet", "external_link", "in_person"] = "google_meet"
+    meeting_link: str = Field(default="", max_length=2048)
 
 
 class _GmailProposalPort(Protocol):
@@ -58,6 +105,18 @@ class _GmailProposalPort(Protocol):
         draft_payload: dict[str, Any],
         require_access: Callable[[], Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]: ...
+
+
+async def _require_reply_runtime() -> None:
+    from hushh_mcp.services.pod_session_authority import PodSessionRefused, active_session_authority
+
+    authority = active_session_authority()
+    if authority is None:
+        raise _refused(503, "PRIVATE_MAIL_RUNTIME_UNAVAILABLE")
+    try:
+        await authority.require_held()
+    except PodSessionRefused as exc:
+        raise _refused(exc.status, exc.code) from None
 
 
 async def run_gmail_proposal(
@@ -89,6 +148,44 @@ async def run_gmail_proposal(
     owner = str((await require_access())["user_id"])
     service: _GmailProposalPort = mailbox if mailbox is not None else PodGmailMailboxActions(owner)
     try:
+        if payload.reply is not None:
+            if (
+                mailbox is not None
+                or payload.action != "send_email"
+                or "body" not in payload.draft
+                or not set(payload.draft) <= {"body", "cc", "bcc", "attachments"}
+            ):
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            files = payload.draft.get("attachments", [])
+            if not isinstance(files, list) or len(files) > MAX_MESSAGE_FILES:
+                raise _refused(422, "GMAIL_ATTACHMENT_INVALID")
+            body = payload.draft["body"]
+            if not isinstance(body, str) or not body.strip() or len(body) > 12000:
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            extras: dict[str, list[str]] = {}
+            for field in ("cc", "bcc"):
+                value = payload.draft.get(field, [])
+                if (
+                    not isinstance(value, list)
+                    or len(value) > 20
+                    or any(not isinstance(item, str) or not 3 <= len(item) <= 320 for item in value)
+                ):
+                    raise _refused(422, "GMAIL_DELIVERY_INVALID")
+                extras[field] = value
+
+            async def require_reply_access() -> None:
+                await _require_reply_runtime()
+                await require_access()
+
+            proposal: dict[str, Any] = await PodGmailMailboxActions(owner).propose_thread_reply(
+                selection=payload.reply,
+                body=body,
+                cc=extras["cc"],
+                bcc=extras["bcc"],
+                attachments=files,
+                require_access=require_reply_access,
+            )
+            return proposal
         return await service.propose_email(
             user_id=owner,
             action=payload.action,
@@ -126,6 +223,177 @@ async def pod_gmail_proposal_route(
     return await run_gmail_proposal(payload, **door)
 
 
+async def _admit_attachment_owner(
+    x_consent_token: Optional[str], authorization: Optional[str]
+) -> str:
+    from hushh_mcp.services.pod_owner_cloud import (
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(404, detail="not found")
+    door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
+    claims = await admit_owner_local(**door, scope=SCOPE_POD_ACT)
+    owner = str(claims.get("user_id") or "")
+    if not owner or owner != pod_owner_user_id():
+        raise _refused(403, "OWNER_MISMATCH")
+    return owner
+
+
+async def _bounded_body(request: Request, limit: int, code: str) -> bytes:
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > limit:
+            raise _refused(413, code)
+        raw.extend(chunk)
+    return bytes(raw)
+
+
+@router.post("/actions/gmail/attachments")
+async def pod_gmail_attachment_route(
+    request: Request,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Hold one file for a reply in this pod's memory. Nothing is stored anywhere else."""
+    from hushh_mcp.services.mail_attachment_staging import (
+        MAX_FILE_BYTES,
+        AttachmentRefused,
+        attachment_staging,
+    )
+
+    owner = await _admit_attachment_owner(x_consent_token, authorization)
+    # The file travels as base64 inside a JSON body, so the cap is the encoded size plus the frame.
+    raw = await _bounded_body(request, MAX_FILE_BYTES * 4 // 3 + 4096, "GMAIL_ATTACHMENT_TOO_LARGE")
+    try:
+        upload = GmailAttachmentUpload.model_validate_json(raw)
+        content = base64.b64decode(upload.content, validate=True)
+    except (ValidationError, binascii.Error, ValueError):
+        raise _refused(422, "GMAIL_ATTACHMENT_INVALID") from None
+    try:
+        staged = attachment_staging().stage(
+            owner=owner, name=upload.name, declared_mime=upload.mime, content=content
+        )
+    except AttachmentRefused as refusal:
+        raise _refused(refusal.status, refusal.code) from None
+    return {"attachment": staged.public()}
+
+
+@router.post("/actions/gmail/attachments/discard")
+async def pod_gmail_attachment_discard_route(
+    request: Request,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Let go of files the owner removed or no longer needs. Unknown ids are not an error."""
+    from hushh_mcp.services.mail_attachment_staging import attachment_staging
+
+    owner = await _admit_attachment_owner(x_consent_token, authorization)
+    raw = await _bounded_body(request, 4096, "GMAIL_ATTACHMENT_INVALID")
+    try:
+        payload = GmailAttachmentDiscard.model_validate_json(raw)
+    except ValidationError:
+        raise _refused(422, "GMAIL_ATTACHMENT_INVALID") from None
+    return {"discarded": attachment_staging().discard(owner=owner, ids=payload.ids)}
+
+
+async def run_calendar_proposal(
+    payload: CalendarCreateProposal,
+    *,
+    consent_token: str,
+    verifier: Any = None,
+    session: Optional[dict] = None,
+    calendar: Any = None,
+) -> dict:
+    """Prepare one Calendar create for the owner to confirm. Preparation writes nothing.
+
+    The agent's own Google login rechecks every checked calendar for the exact interval and
+    returns the live overlaps, so a newly occupied slot is reported before the owner confirms
+    and again at confirmation. Confirmation is the existing one-time `gcal_` door.
+    """
+    from hushh_mcp.services.pod_owner_cloud import (
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(404, detail="not found")
+    claims = await admit_owner_local(
+        consent_token, verifier=verifier, session=session, scope=SCOPE_POD_ACT
+    )
+    if not claims.get("user_id") or claims["user_id"] != pod_owner_user_id():
+        raise _refused(403, "OWNER_MISMATCH")
+    owner = str(claims["user_id"])
+    try:
+        if calendar is None:
+            from hushh_mcp.services.pod_google_connections import pod_calendar_service
+
+            calendar = pod_calendar_service()
+        if calendar is None:
+            raise _refused(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
+        proposal = await calendar.propose(
+            user_id=owner,
+            action="create",
+            payload={**payload.model_dump(), "send_updates": bool(payload.attendees)},
+        )
+        plan = proposal["plan"]
+        overlaps = [
+            {
+                "start_at": str((item.get("start") or {}).get("dateTime") or ""),
+                "end_at": str((item.get("end") or {}).get("dateTime") or ""),
+            }
+            for item in plan.get("conflicts") or []
+            if isinstance(item, dict)
+        ]
+        return {
+            "proposal_id": proposal["proposal_id"],
+            "expires_at": proposal["expires_at"],
+            "confirmation_required": True,
+            "plan": {
+                "account_id": plan.get("account_id") or "default",
+                "title": plan.get("title"),
+                "start_at": plan.get("start_at"),
+                "end_at": plan.get("end_at"),
+                "time_zone": plan.get("time_zone"),
+                "attendees": plan.get("attendees") or [],
+                "description": plan.get("description") or "",
+                "location": plan.get("location") or "",
+                "meeting_type": payload.meeting_type,
+                "meeting_link": payload.meeting_link,
+            },
+            "overlaps": overlaps,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - no provider content in failures
+        raise _explain(exc) from None
+
+
+@router.post("/actions/calendar/proposals")
+async def pod_calendar_proposal_route(
+    request: Request,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(404, detail="not found")
+    door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
+    await admit_owner_local(**door, scope=SCOPE_POD_ACT)
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 64 * 1024:
+            raise _refused(413, "CALENDAR_PROPOSAL_TOO_LARGE")
+        raw.extend(chunk)
+    try:
+        payload = CalendarCreateProposal.model_validate_json(raw)
+    except ValidationError:
+        raise _refused(422, "CALENDAR_PROPOSAL_INVALID") from None
+    return await run_calendar_proposal(payload, **door)
+
+
 def _refused(status: int, code: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code})
 
@@ -136,6 +404,7 @@ async def _run(
     proposal_id: str,
     ports: dict[str, Any],
     client_review_contract: int | None = None,
+    require_access: Callable[[], Awaitable[None]] | None = None,
 ) -> Any:
     if kind == "calendar":
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
@@ -153,8 +422,13 @@ async def _run(
     if kind == "gmail_mailbox":
         from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
 
-        mailbox = ports.get("mailbox") or PodGmailMailboxActions(owner)
-        return await mailbox.execute(user_id=owner, proposal_id=proposal_id)
+        if mailbox := ports.get("mailbox"):
+            return await mailbox.execute(user_id=owner, proposal_id=proposal_id)
+        return await PodGmailMailboxActions(owner).execute(
+            user_id=owner,
+            proposal_id=proposal_id,
+            require_access=require_access,
+        )
     from hushh_mcp.services.pod_drive import execute_drive_review
 
     return await execute_drive_review(
@@ -165,6 +439,7 @@ async def _run(
 def _explain(exc: Exception) -> HTTPException:
     """One authored status and code per failure. Nothing from a provider rides along."""
     from hushh_mcp.services.external_connector_google_oauth import DriveOAuthError
+    from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
     from hushh_mcp.services.gmail_receipts_service import GmailApiError
     from hushh_mcp.services.google_connection_service import GoogleConnectionError
     from hushh_mcp.services.google_drive_write_adapter import DriveWriteError
@@ -175,6 +450,8 @@ def _explain(exc: Exception) -> HTTPException:
     if isinstance(exc, GoogleConnectionError):
         status = exc.status_code if exc.status_code in {401, 403, 404, 409, 422} else 502
         return _refused(status, "CALENDAR_ACTION_REFUSED" if status != 502 else "PROVIDER_FAILED")
+    if isinstance(exc, GmailDeliveryError):
+        return _refused(422, str(exc.code))
     if isinstance(exc, GmailApiError):
         status = exc.status_code if exc.status_code in {401, 403, 409, 422} else 502
         return _refused(status, str(exc.code or "GMAIL_ACTION_REFUSED"))
@@ -217,8 +494,22 @@ async def run_action_confirm(
     kind = kind_of(proposal_id) if _PROPOSAL_ID.fullmatch(proposal_id or "") else None
     if kind is None:
         raise _refused(404, "ACTION_UNKNOWN")
+
+    async def require_access() -> None:
+        await _require_reply_runtime()
+        current = await admit_owner_local(
+            consent_token,
+            verifier=verifier,
+            session=session,
+            scope=SCOPE_POD_ACT,
+        )
+        if current.get("user_id") != owner:
+            raise _refused(403, "OWNER_MISMATCH")
+
     try:
-        result = await _run(kind, owner, proposal_id, ports or {}, client_review_contract)
+        result = await _run(
+            kind, owner, proposal_id, ports or {}, client_review_contract, require_access
+        )
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - every failure becomes one authored answer
@@ -226,7 +517,30 @@ async def run_action_confirm(
         logger.info("pod_actions.refused kind=%s code=%s", kind, refused.detail)
         raise refused from None
     logger.info("pod_actions.confirmed kind=%s", kind)
+    if kind == "calendar":
+        _name_created_event(owner, result, ports or {})
     return {"proposalId": proposal_id, "kind": kind, "result": result}
+
+
+def _name_created_event(owner: str, result: Any, ports: dict[str, Any]) -> None:
+    """Give a created event the same keyed ``event_ref`` the day reads carry for it.
+
+    The owner's session can then recognise its own booking on a later read, for example to
+    remember which task a Focus block was for, without the provider event id being keyed here.
+    A failure leaves the result as it was: the booking itself already happened.
+    """
+    event = result.get("event") if isinstance(result, dict) else None
+    if not isinstance(event, dict) or not isinstance(event.get("id"), str):
+        return
+    try:
+        from api.routes.one.pod_todo_sources import _key
+        from hushh_mcp.services.pod_google_connections import pod_calendar_service
+
+        calendar = ports.get("calendar") or pod_calendar_service()
+        held = calendar.connections.require_current()
+        event["event_ref"] = _key(owner, held.account_subject, f"event:{event['id']}")
+    except Exception:  # noqa: BLE001 - naming the event is a convenience, never a reason to fail
+        logger.info("pod_actions.event_ref_unavailable")
 
 
 class _EmailSendStatusPort(Protocol):

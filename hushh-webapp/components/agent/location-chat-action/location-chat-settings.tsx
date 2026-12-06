@@ -1,8 +1,8 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { captureChatLocation, chatLocationPermissionIssue, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
@@ -16,6 +16,7 @@ import {
 } from "@/lib/location/account-settings";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
+import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import { oneLocationErrorMessage } from "@/lib/one-location/error-message";
 import { readOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
@@ -28,10 +29,6 @@ import { publishOneLocationMapPreferences } from "@/lib/one-location/use-one-loc
 import { useLocationChatMutation } from "./use-location-chat-mutation";
 import { locationChoiceFromReply, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
-
-const LocationSetupFlow = dynamic(() => import("@/components/location/setup/location-setup-flow").then((module) => module.LocationSetupFlow), {
-  loading: () => <p role="status" className="text-sm">Preparing Location setup…</p>,
-});
 
 type SettingsView = {
   account: LocationAccountSettings | null;
@@ -58,11 +55,12 @@ function sameScope(left: AutoApproveScope | null, right: AutoApproveScope | null
   return a.length === b.length && a.every((id) => b.includes(id));
 }
 
-export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIntent, suggestedCircles, onClose, onConversationReply, onConversationText }: {
+export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIntent, autoApprovalHours, suggestedCircles, onClose, onConversationReply, onConversationText }: {
   token: string;
   ownerId: string;
   onChanged?: () => void;
   autoApprovalIntent?: "enable" | "disable";
+  autoApprovalHours?: number;
   suggestedCircles?: readonly string[];
   onClose?: () => void;
 } & LocationConversationProps) {
@@ -71,14 +69,13 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   const [loadError, setLoadError] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [setupOffered, setSetupOffered] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(false);
   const [scopeEditing, setScopeEditing] = useState(false);
   const [scope, setScope] = useState<AutoApproveScope | null>(null);
   const [directReviewDismissed, setDirectReviewDismissed] = useState(false);
   const { busy, error, notice, run } = useLocationChatMutation();
   const { paused } = useOneLocationControlState(ownerId);
   const nearbyAvailable = isOneLocationNearbyCheckInAvailable();
-  const pushPrompt = useFeedPushPrompt("location");
+  const pushPrompt = useFeedPushPrompt("app");
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
 
   useEffect(() => {
@@ -118,10 +115,9 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
       onClose?.();
     }
   };
-  useBackLayer(ROUTES.HOME, review || directDisableReview || scopeEditing || setupOpen || busy ? 3 : 0, () => {
+  useBackLayer(ROUTES.HOME, review || directDisableReview || scopeEditing || busy ? 3 : 0, () => {
     if (busy) return true;
     if (review || directDisableReview) dismissReview();
-    else if (setupOpen) setSetupOpen(false);
     else if (scopeEditing) setScopeEditing(false);
     else return false;
     return true;
@@ -248,9 +244,11 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
     const enabled = next !== null;
     const circleNames = view.circles.filter((circle) => selectedCircleIds(next).includes(circle.id)).map((circle) => circle.name);
     const scopeLabel = next?.kind === "all_contacts" ? "all contacts" : circleNames.join(", ");
+    const windowHours = enabled ? autoApprovalHours : undefined;
+    const windowLabel = windowHours === undefined ? "until you turn this off" : `for the next ${formatLocationDurationLabel(windowHours)}`;
     return {
       description: enabled
-        ? `Automatically approve new requests from ${scopeLabel}? Requests already waiting still need your answer.`
+        ? `Automatically approve new requests from ${scopeLabel} ${windowLabel}? ${windowHours === undefined ? "Requests already waiting still need your answer." : "Every automatically approved share ends by then."}`
         : "Turn off automatic approval? Each new request will need your answer.",
       label: enabled ? "Save approval scope" : "Turn off auto-approval",
       run: async (signal) => {
@@ -264,7 +262,9 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
           setScopeEditing(false);
           throw new Error("Automatic approval changed. Review the current rule before saving.");
         }
-        const preference = await OneLocationService.updateAutoApprovePreference({ vaultOwnerToken: token, enabled, scope: next });
+        const preference = await OneLocationService.updateAutoApprovePreference({
+          vaultOwnerToken: token, enabled, scope: next, ...(windowHours !== undefined ? { durationHours: windowHours } : {}),
+        });
         if (signal.aborted) return "";
         OneLocationStateResource.mergeAutoApprovePreference(ownerId, preference, refreshed);
         dispatchOneLocationStateChanged(ownerId, ["workspace"], { notificationType: "location_settings_changed" });
@@ -272,6 +272,14 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
         if (preference.ruleVersion < currentVersion || preference.enabled !== enabled || !sameScope(preference.scope, next)) throw new Error("Automatic approval did not change as reviewed.");
         onChanged?.();
         setScopeEditing(false);
+        if (windowHours !== undefined) {
+          const start = Date.parse(preference.enabledAt ?? "");
+          const end = Date.parse(preference.expiresAt ?? "");
+          if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || Math.abs(end - start - windowHours * 3_600_000) > 1) {
+            throw new Error("I couldn’t verify the automatic approval deadline.");
+          }
+          return `Automatic approval is on for ${scopeLabel} until ${new Date(end).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}. Shares approved under this rule end by then.`;
+        }
         return enabled ? "Automatic approval is on for the selected scope." : "Automatic approval is off.";
       },
     };
@@ -288,23 +296,17 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
       chooseScope={setScope}
       commit={(decision) => { void run(decision.run, "I couldn’t verify the change to automatic approval."); }} />;
   }
-  if (setupOpen) return <LocationSetupFlow mode="setup" onSetupSkip={() => setSetupOpen(false)} onSetupComplete={() => {
-    setSetupOffered(false);
-    setSetupOpen(false);
-    setReload((value) => value + 1);
-    onChanged?.();
-  }} />;
 
   const autoApproval = view?.state.autoApprovePreference;
-  const autoOn = Boolean(autoApproval?.enabled);
+  const autoOn = Boolean(autoApproval?.enabled && (!autoApproval.expiresAt || Date.parse(autoApproval.expiresAt) > Date.now()));
   const activeCircleNames = view?.circles.filter((circle) => selectedCircleIds(autoApproval?.scope).includes(circle.id)).map((circle) => circle.name) ?? [];
   const visibleReview = review ?? (directDisableReview ? autoApprovalReview(null) : null);
 
   return <div className="space-y-4" aria-busy={busy || undefined}>
-    {!autoApprovalIntent && <section aria-label="Location notifications" className="space-y-2">
-      <h4 className="text-sm font-medium">Location notifications</h4>
+    {!autoApprovalIntent && <section aria-label="Device notifications" className="space-y-2">
+      <h4 className="text-sm font-medium">Device notifications</h4>
       {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> :
-        <p className="text-sm text-muted-foreground">Location shares, requests and Save My Soul alerts follow your device notification settings.</p>}
+        <p className="text-sm text-muted-foreground">Notifications follow your One device notification settings.</p>}
     </section>}
     {notice ? <p role="status" className="text-sm">{notice}</p> : null}
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
@@ -344,7 +346,7 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
           {view.account.sharingState === "on" ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => askTurnOff(false)}>Turn off sharing</Button>
           ) : setupOffered || !view.account.sharingConsentAcceptedAt ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setSetupOpen(true)}>Review Location setup</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => requestInternalAppNavigation({ href: ROUTES.ONE_LOCATION, source: "tap" })}>Review Location setup</Button>
           ) : (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void run((signal) => patchAccount({ sharingState: "on" }, signal), "Could not verify that sharing turned on.")}>Turn on sharing</Button>
           )}
@@ -363,7 +365,7 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
         <h4 className="text-sm font-medium">Auto-approve requests</h4>
         <p className="text-sm text-muted-foreground">{autoOn
           ? autoApproval?.scope?.kind === "all_contacts" ? "On for all contacts" : activeCircleNames.length ? `On for ${activeCircleNames.join(", ")}` : "On · Choose a new scope"
-          : "Off"}</p>
+          : "Off"}{autoOn && autoApproval?.expiresAt ? ` until ${new Date(autoApproval.expiresAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : ""}</p>
         {scopeEditing ? <fieldset disabled={busy} className="space-y-2">
           <legend className="text-sm font-medium">Who can be auto-approved?</legend>
           <label className="flex items-center gap-2 text-sm">

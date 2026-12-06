@@ -296,7 +296,7 @@ export function ContactSyncResultsSheet({
               size="prominent"
               disabled={syncing}
               onClick={() => void onSyncAgain()}
-              className="w-full max-w-[244px]"
+              className="min-h-11 w-full max-w-[244px]"
             >
               {syncing ? (
                 <Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin" />
@@ -431,7 +431,7 @@ export function ContactSyncResultsSheet({
                   : result.inviteCandidateCount)
               }
               onClick={() => void onInvite()}
-              className="w-full max-w-[244px]"
+              className="min-h-11 w-full max-w-[244px]"
             >
               <Send aria-hidden="true" className="mr-2 h-4 w-4" />
               Invite contacts

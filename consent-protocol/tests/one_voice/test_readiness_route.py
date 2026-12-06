@@ -18,7 +18,7 @@ from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent
 from hushh_mcp.one_voice.config import OneVoiceLiveConfig
 from hushh_mcp.runtime_providers.factory import ManagedGeminiRuntimeBinding
 
-LIVE_MODEL = "gemini-live-2.5-flash-native-audio"
+LIVE_MODEL = "gemini-3.8-live"
 
 
 def _app() -> FastAPI:

@@ -13,7 +13,6 @@ import { AgentUpdateProgress } from "@/components/agent/agent-update-progress";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/lib/morphy-ux/ui";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
 import { cn } from "@/lib/utils";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
@@ -23,23 +22,6 @@ import type {
   FeedActionButton,
   FeedActionable,
 } from "@/lib/feed/use-feed-actionables";
-
-/**
- * A resting danger action reads red before anyone taps it: the role's legible
- * red on its own light wash. Armed, it becomes the solid destructive button.
- */
-const DANGER_REST_CLASS = cn(
-  SEMANTIC_ROLE_CLASSES.danger.tile,
-  SEMANTIC_ROLE_CLASSES.danger.glyph,
-  "hover:bg-[color:var(--app-destructive-surface)]",
-);
-
-/** Quiet success wash with a legible label in either theme. */
-const SUCCESS_CLASS = cn(
-  SEMANTIC_ROLE_CLASSES.success.tile,
-  SEMANTIC_ROLE_CLASSES.success.glyph,
-  "hover:bg-[color:var(--app-success-surface)]",
-);
 
 /** Success is a decision's positive answer, so it takes the primary slot too. */
 function isPrimaryTone(action: FeedActionButton): boolean {
@@ -107,9 +89,13 @@ function ActionButton({
           ? "ghost"
           : showConfirm
             ? "destructive"
-            : isPrimaryTone(action)
-              ? "default"
-              : "secondary"
+            : action.tone === "danger"
+              ? "danger"
+              : action.tone === "success"
+                ? "success"
+                : isPrimaryTone(action)
+                  ? "default"
+                  : "secondary"
       }
       disabled={action.disabled || actionsLocked}
       aria-label={
@@ -130,14 +116,14 @@ function ActionButton({
         glyph
           ? // The button is the 44px target; the glyph drawn inside is 28px.
             "!size-11 !min-w-11 shrink-0 !bg-transparent !p-0 hover:!bg-transparent"
-          : "w-auto min-w-[5.5rem] max-w-full shrink-0 whitespace-nowrap px-4 sm:min-w-24",
-        !glyph && compact && "h-11 min-h-11 min-w-0 rounded-full px-3 sm:min-w-0",
+          : "w-auto min-w-[4.75rem] max-w-full shrink-0 whitespace-nowrap px-3.5 text-[12.5px] font-semibold tracking-[-0.01em]",
+        !glyph &&
+          compact &&
+          "h-8 min-h-8 min-w-[4.25rem] rounded-full px-3.5 [@media(pointer:coarse)]:min-h-9",
         dense && "max-sm:px-3",
         // Below 375px the row itself opens the same Details (see onSelect),
         // so the icon steps aside and the two decisions keep one line.
-        action.phoneIcon && "min-w-11 px-0 max-[374px]:hidden sm:px-4",
-        action.tone === "danger" && !showConfirm && DANGER_REST_CLASS,
-        action.tone === "success" && SUCCESS_CLASS,
+        action.phoneIcon && "min-w-9 px-0 max-[374px]:hidden sm:px-3.5",
       )}
     >
       {glyph ? (
@@ -404,10 +390,17 @@ export function FeedActionableRow({ item, onNavigate }: { item: FeedActionable; 
     ) : <FeedRowMetadata source={item.sourceLabel} title={item.title} description={item.description} indicator={indicator} />,
     ariaLabel: item.smsEmergency ? undefined : [item.title, item.description].filter(Boolean).join(". "),
     textOverflow: "wrap",
-    trailing: <>
-      {!item.smsEmergency ? <FeedRowTimestamp timestamp={item.displayTimestamp} /> : null}
-      <ActionButtons actions={item.actions} phoneActions={item.phoneActions} compact />
-    </>,
+    trailing: hasActions ? (
+      <div
+        data-slot="feed-actionable-trailing"
+        className="flex shrink-0 flex-col items-end justify-center gap-1.5"
+      >
+        {!item.smsEmergency ? <FeedRowTimestamp timestamp={item.displayTimestamp} /> : null}
+        <ActionButtons actions={item.actions} phoneActions={item.phoneActions} compact />
+      </div>
+    ) : !item.smsEmergency ? (
+      <FeedRowTimestamp timestamp={item.displayTimestamp} />
+    ) : null,
     trailingInteractive: hasActions,
     className: FEED_INLINE_ROW_CLASSNAME,
     stackTrailingOnMobile: false,

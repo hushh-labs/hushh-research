@@ -293,6 +293,9 @@ def retained_settings(
         **_retained_feature_observation_binding(
             existing, project=project, environment=environment
         ),
+        **_retained_feature_observation_binding(
+            existing, project=project, environment=environment
+        ),
     }
     auth_project = existing.get("firebase_auth_project_id")
     if auth_project is not None:

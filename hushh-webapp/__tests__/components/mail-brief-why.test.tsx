@@ -167,3 +167,52 @@ describe("when the message cannot be shown", () => {
     expect(screen.queryByTestId("brief-message-body")).toBeNull();
   });
 });
+
+describe("a private mailbox reads the email first and the summary beside it", () => {
+  const original = {
+    sourceId: sid("promise"),
+    subject: "Brand assets",
+    sender: "Maya Rao",
+    receivedAt: null,
+    unread: false,
+    body: `Hi,\n\n${QUOTE}.\n\nMaya`,
+    bodyTruncated: false,
+  };
+  const single = () => target({ openFirst: true, evidence: [target().evidence[0]!] });
+
+  it("shows the email as soon as it is read, and the summary when it arrives", async () => {
+    let finish: (text: string) => void = () => undefined;
+    const readMessage = vi.fn().mockResolvedValue(original);
+    const readSummary = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
+    mount(single(), { readMessage, readSummary, vaultOwnerToken: null });
+
+    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("final brand assets");
+    expect(await screen.findByText("Summarising…")).toBeVisible();
+    finish("Maya will send the brand assets by 21 Nov.");
+    expect(await screen.findByTestId("brief-summary")).toHaveTextContent("Maya will send the brand assets by 21 Nov.");
+    expect(screen.getByTestId("brief-message-body")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("still opens the whole email when the summary cannot be made", async () => {
+    const readMessage = vi.fn().mockResolvedValue(original);
+    const readSummary = vi.fn().mockRejectedValue(new Error("model unavailable"));
+    mount(single(), { readMessage, readSummary, vaultOwnerToken: null });
+
+    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("final brand assets");
+    await waitFor(() => expect(readSummary).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Summarising…")).toBeNull());
+    expect(screen.queryByTestId("brief-summary")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: /original/i })).toBeNull();
+  });
+
+  it("asks for no summary while the email itself has not been read", async () => {
+    const readMessage = vi.fn().mockRejectedValue(new MailOverviewError("retryable"));
+    const readSummary = vi.fn();
+    mount(single(), { readMessage, readSummary, vaultOwnerToken: null });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(readSummary).not.toHaveBeenCalled();
+  });
+});

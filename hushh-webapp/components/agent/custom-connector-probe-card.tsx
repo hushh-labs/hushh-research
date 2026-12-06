@@ -258,7 +258,7 @@ export function CustomConnectorProbeCard({ experience, onOpenConnections }: {
           ) : null}
         </div>
       ) : null}
-      <Dialog open={sheetOpen} onOpenChange={open => { setSheetOpen(open); if (!open) setSecret(""); }}>
+      <Dialog modal open={sheetOpen} onOpenChange={open => { setSheetOpen(open); if (!open) setSecret(""); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Access key for {name}</DialogTitle>

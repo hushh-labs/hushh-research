@@ -13,8 +13,10 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import secrets
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 from urllib.parse import urlencode
@@ -27,6 +29,9 @@ from db.db_client import get_db
 from hushh_mcp.runtime_settings import get_app_runtime_settings, get_core_security_settings
 from hushh_mcp.services import oauth_redirect_policy
 from hushh_mcp.services.google_calendar_account_status import (
+    CALENDAR_ACCOUNT_LIMIT,
+)
+from hushh_mcp.services.google_calendar_account_status import (
     calendar_accounts_status as project_calendar_accounts_status,
 )
 from hushh_mcp.services.google_calendar_additional_store import (
@@ -34,6 +39,8 @@ from hushh_mcp.services.google_calendar_additional_store import (
     upsert_additional_calendar_account,
 )
 from hushh_mcp.services.google_calendar_authorization import (
+    CALENDAR_MAIL_READ_SCOPE,
+    CALENDAR_MAIL_SEND_SCOPE,
     mail_grant,
     meeting_file_scopes_enabled,
 )
@@ -77,6 +84,8 @@ from hushh_mcp.services.google_oauth_attempt import (
     connection_generation,
     decode_attempt,
 )
+
+logger = logging.getLogger(__name__)
 
 _AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - OAuth endpoint, not a credential
@@ -292,6 +301,7 @@ class GoogleConnectionService:
         include_mail_access: bool = False,
         calendar_additional: bool = False,
         calendar_account_id: str | None = None,
+        mail_scopes: tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
         return await create_oauth_attempt(
             self,
@@ -305,7 +315,52 @@ class GoogleConnectionService:
             include_mail_access=include_mail_access,
             calendar_additional=calendar_additional,
             calendar_account_id=calendar_account_id,
+            mail_scopes=mail_scopes,
         )
+
+    async def _calendar_mail_scopes(
+        self,
+        *,
+        user_id: str,
+        service: GoogleService,
+        calendar_additional: bool,
+        login_hint: str | None,
+        include_mail_access: bool,
+    ) -> tuple[str, ...]:
+        """Mail scopes a Calendar consent must still ask for: none, only the missing, or all."""
+        from hushh_mcp.services.google_calendar_authorization import MAIL_SCOPES  # noqa: PLC0415
+
+        if not include_mail_access or service != "calendar":
+            return ()
+        if calendar_additional:
+            return MAIL_SCOPES
+        try:
+            from hushh_mcp.services.calendar_mail_adoption import (  # noqa: PLC0415
+                mail_scopes_missing,
+            )
+            from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415
+                get_gmail_receipts_service,
+            )
+
+            primary = await self._connection(user_id)
+            known = primary if primary and primary.get("status") != "disconnected" else None
+            gmail = get_gmail_receipts_service()
+            return await mail_scopes_missing(
+                gmail,
+                user_id=user_id,
+                subject=_clean((known or {}).get("provider_subject")),
+                email=_clean(login_hint) or _clean((known or {}).get("provider_email")),
+                same_client=bool(self._client_id())
+                and self._client_id() == gmail._oauth_client_id(),
+            )
+        except Exception as exc:
+            # A failed probe must never block Calendar; fall back to the full request.
+            logger.warning("calendar.mail.reuse_probe_failed reason=%s", type(exc).__name__)
+            return MAIL_SCOPES
+
+    async def _web_mail_request(self, **options: Any) -> dict[str, Any]:
+        scopes = await self._calendar_mail_scopes(**options)
+        return {"include_mail_access": bool(scopes), "mail_scopes": scopes}
 
     async def start(
         self,
@@ -349,7 +404,13 @@ class GoogleConnectionService:
             calendar_additional=calendar_additional,
             calendar_account_id=calendar_account_id,
             include_meeting_files=effective_meeting_files,
-            include_mail_access=include_mail_access,
+            **await self._web_mail_request(
+                user_id=user_id,
+                service=service,
+                calendar_additional=calendar_additional,
+                login_hint=login_hint,
+                include_mail_access=include_mail_access,
+            ),
         )
         query = {
             "client_id": self._client_id(),
@@ -937,7 +998,7 @@ class GoogleConnectionService:
                     AND provider_subject <> :subject"""),
                     {"user_id": user_id, "subject": subject},
                 ).scalar_one()
-                if count + int(bool(legacy and legacy_calendar)) >= 5 and not (
+                if count + int(bool(legacy and legacy_calendar)) >= CALENDAR_ACCOUNT_LIMIT and not (
                     current and current["status"] != "disconnected"
                 ):
                     raise GoogleConnectionError(
@@ -1174,7 +1235,7 @@ class GoogleConnectionService:
                             WHERE user_id = :user_id AND status IN ('connected', 'needs_reauth')"""),
                             {"user_id": user_id},
                         ).scalar_one()
-                        if additional_count >= 5:
+                        if additional_count >= CALENDAR_ACCOUNT_LIMIT:
                             raise GoogleConnectionError(
                                 "Calendar supports up to five connected accounts.", status_code=409
                             )
@@ -1321,7 +1382,15 @@ class GoogleConnectionService:
             raise GoogleConnectionError("Google OAuth is not configured", status_code=503)
         effective_meeting_files = bool(include_meeting_files and meeting_file_scopes_enabled())
         include_calendar_list = include_calendar_list or effective_meeting_files
-        effective_mail_access = bool(include_mail_access and service == "calendar")
+        # Ask only for the Mail scopes this owner's Mail does not hold yet.
+        mail_scopes = await self._calendar_mail_scopes(
+            user_id=user_id,
+            service=service,
+            calendar_additional=calendar_additional,
+            login_hint=None,
+            include_mail_access=bool(include_mail_access and service == "calendar"),
+        )
+        effective_mail_access = bool(mail_scopes)
         attempt = await self._create_oauth_attempt(
             user_id=user_id,
             service=service,
@@ -1332,6 +1401,7 @@ class GoogleConnectionService:
             calendar_account_id=calendar_account_id,
             include_meeting_files=effective_meeting_files,
             include_mail_access=effective_mail_access,
+            mail_scopes=mail_scopes if effective_mail_access else None,
             **(
                 {"include_calendar_list": True}
                 if include_calendar_list and service == "calendar"
@@ -1359,13 +1429,24 @@ class GoogleConnectionService:
                 if effective_meeting_files and service == "calendar"
                 else {}
             ),
-            **(
-                {"include_mail_access": True}
-                if "https://www.googleapis.com/auth/gmail.readonly" in attempt["scopes"]
-                and service == "calendar"
-                else {}
-            ),
+            **self._native_mail_request(attempt["scopes"], service),
         }
+
+    @staticmethod
+    def _native_mail_request(scopes: Iterable[str], service: GoogleService) -> dict[str, Any]:
+        """The Mail scopes the native sign-in must ask for, as short names it maps itself."""
+        if service != "calendar":
+            return {}
+        asked = set(scopes)
+        names = [
+            name
+            for name, scope in (
+                ("read", CALENDAR_MAIL_READ_SCOPE),
+                ("send", CALENDAR_MAIL_SEND_SCOPE),
+            )
+            if scope in asked
+        ]
+        return {"include_mail_access": True, "mail_scopes": names} if names else {}
 
     async def complete_native(
         self,
@@ -1847,6 +1928,19 @@ class GoogleConnectionService:
             self, user_id=user_id, account_id=account_id, clean=_clean
         )
 
+    async def _forget_calendar_sync(self, *, user_id: str, account_id: str) -> None:
+        """The sync cursor and time index end with the connection. A failure never blocks it:
+        the next sync rebuilds from the provider, and the scheduler forgets lost grants."""
+        from types import SimpleNamespace  # noqa: PLC0415
+
+        from hushh_mcp.services.calendar_sync import CalendarSyncService  # noqa: PLC0415
+
+        try:
+            holder = SimpleNamespace(connections=SimpleNamespace(account_id=account_id))
+            await CalendarSyncService(calendar=holder, db=self.db).purge(user_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("calendar.sync.forget_failed")
+
     async def disconnect_service(
         self, *, user_id: str, service: GoogleService, account_id: str = "default"
     ) -> dict[str, Any]:
@@ -1858,6 +1952,8 @@ class GoogleConnectionService:
         operation that calls Google's revocation endpoint.
         """
 
+        if service == "calendar":
+            await self._forget_calendar_sync(user_id=user_id, account_id=account_id)
         if account_id != "default":
             if service == "gmail":
                 return await self._disconnect_additional_gmail_read_grant(

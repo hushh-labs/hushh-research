@@ -365,3 +365,139 @@ it("admits only an explicit bounded incremental rollover continuation", async ()
   apiFetchMock.mockResolvedValueOnce(jsonResponse({ ...payload, sync_mode: undefined }));
   await expect(GmailReceiptsService.scanReceipts(request)).rejects.toMatchObject({ code: "GMAIL_RECEIPT_INVALID_RESPONSE" });
 });
+
+it("requests per_page 18 by default, accepts up to 24 and older narrower pods, and rejects server widening", async () => {
+  const baseRequest = { idToken: "synthetic", vaultOwnerToken: "synthetic", userId: "owner-uid" };
+
+  // Default requests per_page=18 and accepts a rolling-deploy older pod returning per_page=6.
+  apiFetchMock.mockResolvedValueOnce(jsonResponse(scanPayload({ per_page: 6 })));
+  const skewed = await GmailReceiptsService.scanReceipts(baseRequest);
+  expect(JSON.parse(String(apiFetchMock.mock.calls.at(-1)?.[1]?.body))).toMatchObject({ per_page: 18 });
+  expect(skewed.per_page).toBe(6);
+
+  // Accepts batched per_page=24 with up to 24 unavailable_events.
+  const events24 = Array.from({ length: 24 }, (_, idx) => idx.toString(16).padStart(64, "a"));
+  apiFetchMock.mockResolvedValueOnce(
+    jsonResponse(
+      scanPayload({
+        per_page: 24,
+        unavailable_events: events24,
+        coverage: { ...scanPayload().coverage, max_messages: 24, max_pages: 50 },
+      }),
+    ),
+  );
+  const full = await GmailReceiptsService.scanReceipts({ ...baseRequest, perPage: 24 });
+  expect(full.per_page).toBe(24);
+  expect(full.unavailable_events).toHaveLength(24);
+
+  // Negative control: server widening per_page above the requested bound (19 > 18) is rejected.
+  apiFetchMock.mockResolvedValueOnce(
+    jsonResponse(
+      scanPayload({
+        per_page: 19,
+        coverage: { ...scanPayload().coverage, max_messages: 19 },
+      }),
+    ),
+  );
+  await expect(GmailReceiptsService.scanReceipts(baseRequest)).rejects.toMatchObject({
+    code: "GMAIL_RECEIPT_INVALID_RESPONSE",
+  });
+});
+
+it("accepts ISO-4217 0/2/3-decimal currencies, line_items, and Tier-0 provenance while rejecting bogus codes and URLs", async () => {
+  const baseRequest = { idToken: "synthetic", vaultOwnerToken: "synthetic", userId: "owner-uid" };
+  apiFetchMock.mockResolvedValueOnce(
+    jsonResponse(
+      scanPayload({
+        items: [
+          {
+            ...liveItem,
+            amount: 12.5,
+            amount_decimal: "12.500",
+            currency: "KWD",
+            extraction_tier: "tier0_structured",
+            amount_provenance: "structured_jsonld",
+            line_items: [{ description: "Espresso Roast", quantity: 2, amount_decimal: "6.250" }],
+          },
+        ],
+      }),
+    ),
+  );
+  const parsed = await GmailReceiptsService.scanReceipts(baseRequest);
+  expect(parsed.items[0]).toMatchObject({
+    currency: "KWD",
+    amount_decimal: "12.500",
+    extraction_tier: "tier0_structured",
+    amount_provenance: "structured_jsonld",
+    line_items: [{ description: "Espresso Roast", quantity: 2, amount_decimal: "6.250" }],
+  });
+
+  // Negative controls: bogus currency, 4-decimal money, URL inside line_items.
+  for (const invalidPatch of [
+    { currency: "XYZ" },
+    { amount_decimal: "12.5000" },
+    { line_items: [{ description: "https://phish.example", quantity: 1, amount_decimal: "1.00" }] },
+  ]) {
+    apiFetchMock.mockResolvedValueOnce(
+      jsonResponse(scanPayload({ items: [{ ...liveItem, ...invalidPatch }] })),
+    );
+    await expect(GmailReceiptsService.scanReceipts(baseRequest)).rejects.toMatchObject({
+      code: "GMAIL_RECEIPT_INVALID_RESPONSE",
+    });
+  }
+});
+
+it("resolves a single receipt with owner hints and validates thread/attachment_ocr provenance and resolvable_signals", async () => {
+  apiFetchMock.mockResolvedValueOnce(
+    jsonResponse({
+      status: "resolved",
+      item: {
+        ...liveItem,
+        extraction_tier: "tier2_adk_deep",
+        amount_provenance: "attachment_ocr",
+        resolvable_signals: [],
+        enrichment_state: "resolved",
+      },
+      tools_used: ["attachment_ocr"],
+    }),
+  );
+
+  const result = await GmailReceiptsService.resolveReceipt({
+    idToken: "firebase-id-token",
+    vaultOwnerToken: "vault-owner-token",
+    userId: "owner-uid",
+    sourceId: liveItem.source_id,
+    ownerCategoryVocabulary: ["AI Tools"],
+    ownerMerchantOverrides: [{ merchant: "Cursor", category: "AI Tools", icon_hint: "software" }],
+  });
+
+  expect(result.status).toBe("resolved");
+  expect(result.item?.extraction_tier).toBe("tier2_adk_deep");
+  expect(result.item?.amount_provenance).toBe("attachment_ocr");
+  expect(result.tools_used).toEqual(["attachment_ocr"]);
+  const [path, options] = apiFetchMock.mock.calls.at(-1) ?? [];
+  expect(path).toBe(GMAIL_RECEIPTS_API_TEMPLATES.receiptResolve);
+  expect(JSON.parse(String(options?.body))).toEqual({
+    user_id: "owner-uid",
+    source_id: liveItem.source_id,
+    owner_category_vocabulary: ["AI Tools"],
+    owner_merchant_overrides: [{ merchant: "Cursor", category: "AI Tools", icon_hint: "software" }],
+  });
+
+  // Negative controls: bogus resolvable_signals or resolved without item rejected.
+  for (const badPayload of [
+    { status: "resolved", item: null },
+    { status: "bogus", item: null },
+    { status: "resolved", item: { ...liveItem, resolvable_signals: ["unknown_signal"] } },
+  ]) {
+    apiFetchMock.mockResolvedValueOnce(jsonResponse(badPayload));
+    await expect(
+      GmailReceiptsService.resolveReceipt({
+        idToken: "firebase-id-token",
+        vaultOwnerToken: "vault-owner-token",
+        userId: "owner-uid",
+        sourceId: liveItem.source_id,
+      }),
+    ).rejects.toMatchObject({ code: "GMAIL_RECEIPT_INVALID_RESPONSE" });
+  }
+});

@@ -113,6 +113,7 @@ import type {
   VoiceTicket,
   VoiceUnavailableReason,
 } from "@/lib/one-voice/ticket";
+import { useOneVoiceReadiness } from "@/lib/one-voice/readiness";
 import { useVault } from "@/lib/vault/vault-context";
 
 // --- injectable dependencies --------------------------------------------------
@@ -433,6 +434,8 @@ type LiveSession = {
   client: VoiceLiveClientLike;
   capture: VoiceCaptureLike | null;
   captureReady: boolean;
+  /** Session opened for typed input only; microphone stays closed until unmuted. */
+  typedOnly: boolean;
   playback: VoicePlaybackLike;
   speechEndProbe: SpeechEndProbe;
   firstAudioReceivedAt: Map<string, number>;
@@ -622,6 +625,7 @@ export function VoiceSessionProvider({
 }) {
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const readiness = useOneVoiceReadiness();
   const runtime = useAgentRuntimeStateOptional();
   const pathname = usePathname();
   const state = useVoiceSessionState();
@@ -634,6 +638,7 @@ export function VoiceSessionProvider({
   // read them only run after commit.
   const depsRef = useRef(deps);
   const latest = useRef({ userId, isVaultUnlocked, vaultOwnerToken, enabled });
+  const readinessRef = useRef(readiness);
   // The Firebase proof fetched for the current connect attempt (see ticket()).
   const firebaseProofRef = useRef<string | null>(null);
   const runtimeRef = useRef(runtime);
@@ -644,10 +649,18 @@ export function VoiceSessionProvider({
   useEffect(() => {
     depsRef.current = deps;
     latest.current = { userId, isVaultUnlocked, vaultOwnerToken, enabled };
+    readinessRef.current = readiness;
     runtimeRef.current = runtime;
     pathnameRef.current = pathname;
     osPermissionRef.current = osPermission;
   });
+  useEffect(() => {
+    if (!isVaultUnlocked || !userId) {
+      void import("@/lib/one-voice/adk-live-client")
+        .then(({ clearPodLiveResumptionHandles }) => clearPodLiveResumptionHandles())
+        .catch(() => undefined);
+    }
+  }, [isVaultUnlocked, userId]);
 
   const sessionRef = useRef<LiveSession | null>(null);
   /** Set while the client is loading, before a session exists to stop. */
@@ -1086,8 +1099,9 @@ export function VoiceSessionProvider({
           if (first && first.status === "pending" && !first.shown_at)
             schedulePendingShown(first.pending_action_id);
           // The relay being ready says nothing about whether getUserMedia has
-          // completed. Keep the visible status honest until capture is live.
-          if (session.paused || !session.captureReady)
+          // completed. Keep the visible status honest until capture is live,
+          // except in typed-only sessions where the mic is intentionally off.
+          if (session.paused || (!session.captureReady && !session.typedOnly))
             dispatch({ type: "paused" });
           return;
         }
@@ -1358,6 +1372,7 @@ export function VoiceSessionProvider({
     async (input: {
       conversationId: string;
       isReconnect: boolean;
+      micOptional?: boolean;
     }): Promise<boolean> => {
       if (sessionRef.current || openingRef.current) return false;
       dispatch({ type: "connecting", conversationId: input.conversationId });
@@ -1379,6 +1394,7 @@ export function VoiceSessionProvider({
         client: null as unknown as VoiceLiveClientLike,
         capture: null,
         captureReady: false,
+        typedOnly: Boolean(input.micOptional),
         playback,
         speechEndProbe: new SpeechEndProbe(),
         firstAudioReceivedAt: new Map(),
@@ -1447,9 +1463,27 @@ export function VoiceSessionProvider({
       const opening = { cancelled: false };
       openingRef.current = opening;
       try {
-        session.client = await (
-          depsRef.current?.createClient ?? defaultCreateClient
-        )(clientOptions);
+        const currentReadiness = readinessRef.current;
+        if (
+          !depsRef.current?.createClient &&
+          currentReadiness.microphoneOwner === "pod_live" &&
+          currentReadiness.podBaseUrl
+        ) {
+          const { PodAdkLiveClient } = await import(
+            "@/lib/one-voice/adk-live-client"
+          );
+          session.client = new PodAdkLiveClient({
+            options: clientOptions,
+            podBaseUrl: currentReadiness.podBaseUrl,
+            localFlociPod: Boolean(currentReadiness.localFlociPod),
+            userId: latest.current.userId || null,
+            model: currentReadiness.model,
+          });
+        } else {
+          session.client = await (
+            depsRef.current?.createClient ?? defaultCreateClient
+          )(clientOptions);
+        }
       } catch (error) {
         if (openingRef.current === opening) openingRef.current = null;
         teardown(session, "client_unavailable");
@@ -1474,6 +1508,9 @@ export function VoiceSessionProvider({
         return false;
       }
       sessionRef.current = session;
+      // Seed the client's initial app_context before the socket opens so the
+      // pod/relay receives the active route and screen on its very first frame.
+      sendAppContext();
 
       session.lease = appInteractionCoordinator.acquireVoiceLease({
         owner: ONE_VOICE_LEASE_OWNER,
@@ -1524,17 +1561,47 @@ export function VoiceSessionProvider({
         }),
       );
 
-      // The socket and the mic open together: frames captured before
-      // `session.ready` sit in the client's bounded onset buffer.
+      // Typed-only sessions keep the microphone off so ambient audio or speaker
+      // echo never hijacks typed prompts. Voice sessions open the socket and
+      // mic together so onset audio buffers cleanly before `session.ready`.
+      if (session.typedOnly) {
+        mutedRef.current = true;
+        dispatch({ type: "muted", muted: true });
+        try {
+          await session.client.connect();
+        } catch (error) {
+          if (sessionRef.current !== session || session.tornDown) return false;
+          stopRef.current("start_failed");
+          dispatch({ type: "local_error", error: toVoiceError(error) });
+          return false;
+        }
+        if (sessionRef.current !== session || session.tornDown) return false;
+        sendAppContext();
+        return true;
+      }
+
+      if (!session.typedOnly && !input.isReconnect && mutedRef.current) {
+        mutedRef.current = false;
+        dispatch({ type: "muted", muted: false });
+      }
+
       const [connected, captured] = await Promise.allSettled([
         session.client.connect(),
         startCapture(session),
       ]);
       if (sessionRef.current !== session || session.tornDown) return false;
+      const micErrorIgnored =
+        Boolean(input.micOptional) &&
+        connected.status === "fulfilled" &&
+        captured.status === "rejected";
+      if (micErrorIgnored) {
+        mutedRef.current = true;
+        dispatch({ type: "muted", muted: true });
+      }
       const failure =
         connected.status === "rejected"
           ? connected.reason
-          : captured.status === "rejected"
+          : !micErrorIgnored && captured.status === "rejected"
             ? captured.reason
             : null;
       if (failure !== null) {
@@ -1547,7 +1614,7 @@ export function VoiceSessionProvider({
         dispatch({ type: "resumed" });
       return true;
     },
-    [dispatch, handleClose, handleFrame, now, perfNow, startCapture, teardown],
+    [dispatch, handleClose, handleFrame, now, perfNow, sendAppContext, startCapture, teardown],
   );
 
   const resumeSession = useCallback(
@@ -1635,7 +1702,7 @@ export function VoiceSessionProvider({
    * Begin (or resume) a session. "unlock_required" means the unlock dialog
    * now owns the gesture; "refused" means nothing started.
    */
-  const begin = useCallback(async (): Promise<BeginOutcome> => {
+  const begin = useCallback(async (options?: { source?: string }): Promise<BeginOutcome> => {
     if (!latest.current.enabled) return "refused";
     if (appInteractionCoordinator.getLifecycleSnapshot().state !== "active")
       return "refused";
@@ -1673,6 +1740,7 @@ export function VoiceSessionProvider({
     const opened = await openSession({
       conversationId: conversationIdRef.current,
       isReconnect: false,
+      micOptional: options?.source === "typed",
     });
     return opened ? "started" : "refused";
   }, [dispatch, openSession, resumeSession]);
@@ -1790,6 +1858,8 @@ export function VoiceSessionProvider({
   const submitText = useCallback(
     (session: LiveSession, text: string): boolean => {
       if (session.tornDown || session.paused) return false;
+      // Ground every typed turn in the live screen and route before sending.
+      sendAppContext();
       const requestId = crypto.randomUUID();
       const previousRequestId = session.awaitingTypedRequestId;
       const previousDeadline = session.awaitingTypedRequestDeadlineAt;
@@ -1810,7 +1880,7 @@ export function VoiceSessionProvider({
       if (turnId) session.playback.fenceTurn(turnId);
       return true;
     },
-    [now, readState],
+    [now, readState, sendAppContext],
   );
 
   // -- conversation ownership ------------------------------------------------------
@@ -1953,8 +2023,8 @@ export function VoiceSessionProvider({
 
   // -- controller ---------------------------------------------------------------
 
-  const start = useCallback(async () => {
-    await beginRef.current();
+  const start = useCallback(async (options?: { source?: string }) => {
+    await beginRef.current(options);
   }, []);
 
   const stop = useCallback((reason = "tap") => {
@@ -1965,12 +2035,36 @@ export function VoiceSessionProvider({
   const setMuted = useCallback(
     (muted: boolean) => {
       mutedRef.current = muted;
-      sessionRef.current?.capture?.setMuted(muted);
-      if (muted) sessionRef.current?.speechEndProbe.reset();
+      const session = sessionRef.current;
+      session?.capture?.setMuted(muted);
+      if (muted) session?.speechEndProbe.reset();
       if (muted) dispatchLevel(0);
       dispatch({ type: "muted", muted });
+      if (
+        !muted &&
+        session &&
+        !session.tornDown &&
+        !session.paused &&
+        !session.captureReady &&
+        session.typedOnly
+      ) {
+        session.typedOnly = false;
+        void startCapture(session)
+          .then(() => {
+            if (sessionRef.current === session && !session.tornDown && !session.paused) {
+              dispatch({ type: "resumed" });
+            }
+          })
+          .catch((error) => {
+            if (sessionRef.current === session && !session.tornDown) {
+              mutedRef.current = true;
+              dispatch({ type: "muted", muted: true });
+              dispatch({ type: "local_error", error: toVoiceError(error) });
+            }
+          });
+      }
     },
-    [dispatch, dispatchLevel],
+    [dispatch, dispatchLevel, startCapture],
   );
 
   const interrupt = useCallback(() => {

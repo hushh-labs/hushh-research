@@ -79,7 +79,7 @@ if (fixture.journey === "board") {
     "Priya Shah",
   ];
   const titles = [
-    "Get the signed document",
+    "Send revised accessibility checklist for Willow prototype",
     "Get the final brand assets",
     "Review the project brief",
     "Confirm delivery",
@@ -106,7 +106,7 @@ if (fixture.journey === "board") {
           null,
         ][index] ?? null,
       reason: [
-        "The lab promised the signed copy by 20 November.",
+        "Sharukhan asked the owner to send the revised accessibility checklist for the Willow prototype before the Friday review so the team can sign it off.",
         "Maya promised the logo and banners.",
         "The team asked you to review their brief.",
         "The designer needs your delivery date.",
@@ -121,14 +121,22 @@ if (fixture.journey === "board") {
 export const TODO_LIST_PKM_DOMAIN = "one_todos";
 export const TodoListPkmService = {
   load: async () => ({ tasks }),
-  trackMail: async (_: unknown, item: MailFollowup) => {
-    if (!tasks.some((r) => r.id === item.key)) tasks = [...tasks, row(item)];
+  // The Tasks soft delete: the row stays as a tombstone and every reader leaves it out.
+  remove: async (params: { task: TodoItem }) => {
+    tasks = tasks.map((t) => (t.id === params.task.id ? { ...t, status: "deleted" as const } : t));
+    return { success: true };
+  },
+  trackMail: async (session: { userId: string }, item: MailFollowup) => {
+    if (!tasks.some((r) => r.id === item.key))
+      tasks = [...tasks, row({ ...item, watching: item.watching ?? true })];
+    // Like the real write: other open surfaces, and the session watch, hear about the new Task.
+    dispatchLocalPkmDomainChanged({ userId: session.userId, domain: TODO_LIST_PKM_DOMAIN, dataVersion: null, updatedAt: null, operation: "stored" });
     return { success: true };
   },
   updateMail: async (
     session: { userId: string },
     item: TodoItem,
-    change: Partial<MailFollowup>,
+    change: Partial<MailFollowup> & { sent?: { at: number } },
   ) => {
     tasks = tasks.map((t) =>
       t.id === item.id
@@ -138,7 +146,8 @@ export const TodoListPkmService = {
             mailFollowup: {
               ...t.mailFollowup!,
               ...change,
-              ...(change.received ? { watching: false } : {}),
+              ...(change.draft ? { draftPlan: undefined } : {}),
+              ...(change.received ? { watching: false, draftPlan: undefined, draft: undefined } : {}),
             },
           }
         : t,
@@ -155,6 +164,8 @@ function verify(box: FollowupMailbox, source: string) {
     throw Error("Wrong mailbox");
 }
 let first = true;
+export class SendRefused extends Error {}
+export class SendUnconfirmed extends Error {}
 export const MailFollowupsService = {
   account: async (account: string, connection: string) => {
     if (fixture.journey === "accounts" && account === "a" && first) {
@@ -206,12 +217,38 @@ export const MailFollowupsService = {
     verify(box, source);
     return { content: btoa("fixture document") };
   },
-  draft: async (box: FollowupMailbox, source: string) => {
+  draft: async (
+    box: FollowupMailbox,
+    source: string,
+    _expectation: string,
+    _signal: AbortSignal,
+    extra: { onNotes?: (notes: unknown) => void } = {},
+  ) => {
     verify(box, source);
+    if (fixture.smart === "1")
+      extra.onNotes?.({
+        missing: [],
+        replyAllCc: ["colleague@example.test"],
+        suggestions: [
+          { label: "Confirm", body: "Hi,\n\nYes, that works for me.\n\nThanks,\nNeha" },
+          { label: "Ask for another day", body: "Hi,\n\nCould we move it to Friday?\n\nThanks,\nNeha" },
+        ],
+      });
     return {
       to: finding(box.account).debtor,
       subject: "Re: Agreement",
-      body: "Draft for " + box.address,
+      body: fixture.smart === "1" ? "Hi,\n\nThanks for the note. I will confirm shortly.\n\nThanks,\nNeha" : "Draft for " + box.address,
     };
+  },
+  forgetDrafts: () => undefined,
+  sendReply: async (box: FollowupMailbox, input: { source: string }) => {
+    verify(box, input.source);
+    await new Promise((resolve) => window.setTimeout(resolve, Number(fixture.sendMs || 0)));
+    fixture.sends = String(Number(fixture.sends || 0) + 1);
+    return { proposalId: "proposal-" + box.account, source: null };
+  },
+  reconcileSend: async (box: FollowupMailbox, input: { source: string }) => {
+    verify(box, input.source);
+    return { state: "not_found" as const };
   },
 };

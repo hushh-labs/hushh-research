@@ -11,6 +11,7 @@ from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
 from hushh_mcp.one_adk.location_chat_proposal import (
     STATE_LOCATION_CHAT_CONVERSATION,
     STATE_LOCATION_CHAT_REVIEW,
+    STATE_LOCATION_CHAT_TIMED_APPROVAL,
     admit_location_chat_continuation,
     admit_location_chat_review,
     legacy_location_chat_action,
@@ -39,6 +40,11 @@ async def test_location_review_is_admitted_only_for_main_owner_chat(monkeypatch)
     props = {"mainChat": True, "locationChatReview": True}
     monkeypatch.delenv("ONE_MAIN_CHAT_LOCATION_ENABLED", raising=False)
     assert not admit_location_chat_review(props, owner_admitted=True)
+    for env in ("dev", "development", "uat"):
+        assert admit_location_chat_review(props, owner_admitted=True, pod_environment=env)
+    assert not admit_location_chat_review(props, owner_admitted=True, pod_environment="production")
+    monkeypatch.setenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "false")
+    assert not admit_location_chat_review(props, owner_admitted=True, pod_environment="uat")
     monkeypatch.setenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "true")
     assert not admit_location_chat_review(props, owner_admitted=False)
     assert not admit_location_chat_review({**props, "mainChat": False}, owner_admitted=True)
@@ -49,7 +55,18 @@ async def test_location_review_is_admitted_only_for_main_owner_chat(monkeypatch)
     assert not admit_location_chat_review(
         {**regular, "locationChatReview": False}, owner_admitted=True
     )
-    for screen in ({}, [], {"route": None}, {"route": {"pathname": "/one/location"}}):
+    for pathname in ("/?locationSetupReturn=example", "/#chat", "/?panel=connectors"):
+        assert admit_location_chat_review(
+            {**regular, "screenContext": {"route": {"pathname": pathname}}}, owner_admitted=True
+        )
+    for screen in (
+        {"route": {"pathname": "//example.com/?"}},
+        {"route": {"pathname": "/one?next=/"}},
+        {},
+        [],
+        {"route": None},
+        {"route": {"pathname": "/one/location"}},
+    ):
         assert not admit_location_chat_review(
             {**props, "screenContext": screen}, owner_admitted=True
         )
@@ -99,7 +116,12 @@ def test_location_proposal_restores_intent_without_execution_authority():
 
     context = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
     proposal = propose_location_action(
-        "share_live", [" Maya ", "MAYA"], ["Family"], 2, tool_context=context
+        "share_live",
+        [" Maya ", "MAYA"],
+        ["Family"],
+        2,
+        tool_context=context,
+        terms_check="as_requested",
     )
     assert proposal["conversation"] is True
     assert "conversation" not in propose_location_action("share_live", ["Maya"], ["Family"], 2)
@@ -330,10 +352,12 @@ def test_admitted_drive_instruction_keeps_the_stated_date_window(monkeypatch):
 
 
 def test_selected_drive_status_is_available_only_in_owner_chat_roster():
+    from hushh_mcp.one_adk.workspace_toolsets import expand_declared_tool_names
+
     tools = agent_tree._one_roster_tools(specialist_model="test-model")
-    assert agent_tree.inspect_selected_drive_files in tools
-    assert agent_tree.inspect_selected_drive_files not in agent_tree._one_roster_tools(
-        tool_mode="proposal"
+    assert "inspect_selected_drive_files" in expand_declared_tool_names(tools)
+    assert "inspect_selected_drive_files" not in expand_declared_tool_names(
+        agent_tree._one_roster_tools(tool_mode="proposal")
     )
 
 
@@ -505,3 +529,377 @@ def test_one_writes_without_em_dashes_and_within_its_prompt_budget(
     assert "Never use an em dash or en dash as punctuation" in authored
     assert "The company is Hussh" in authored
     assert len(composed) <= _COMPOSED_INSTRUCTION_CHAR_BUDGET, len(composed)
+
+
+def test_chat_keeps_unavailable_privacy_terms_until_explicitly_replaced():
+    context = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+
+    def propose(action="share_live", **terms):
+        return propose_location_action(action, tool_context=context, **terms)
+
+    assert propose(people=["Riley"], duration_hours=1)["status"] == "terms_required"
+    for restriction in ("place_only", "conditional", "fixed_end", "one_time", "other_restriction"):
+        blocked = propose(people=["Riley"], duration_hours=1, terms_check=restriction)
+        assert blocked["status"] == "unsupported_terms" and "id" not in blocked
+        assert propose("share_private", people=["Riley"], terms_check="as_requested") == blocked
+        assert propose("share_public", duration_hours=1, terms_check="as_requested") == blocked
+        assert (
+            propose("ask", people=["Ankit"], terms_check="as_requested")["status"]
+            == "proposal_ready"
+        )
+        assert (
+            propose(people=["Riley"], duration_hours=1, terms_check="explicit_replacement")[
+                "status"
+            ]
+            == "proposal_ready"
+        )
+    temporary = propose("enable_auto_approve", duration_hours=3, terms_check="as_requested")
+    assert temporary["status"] == "unsupported_terms" and "id" not in temporary
+    assert propose("enable_auto_approve", terms_check="as_requested") == temporary
+    context.state[STATE_LOCATION_CHAT_TIMED_APPROVAL] = True
+    assert propose("enable_auto_approve", terms_check="temporary_rule") == temporary
+    proposal = propose("enable_auto_approve", duration_hours=3, terms_check="temporary_rule")
+    assert proposal["status"] == "proposal_ready" and proposal["durationHours"] == 3
+    assert (
+        propose("enable_auto_approve", duration_hours=3, terms_check="fixed_end")["status"]
+        == "unsupported_terms"
+    )
+    assert (
+        propose("enable_auto_approve", duration_hours=3, terms_check="as_requested")["status"]
+        == "unsupported_terms"
+    )
+
+
+def test_stop_scope_and_unsupported_management_conditions_stay_distinct():
+    context = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+
+    def propose(action, **values):
+        return propose_location_action(action, tool_context=context, **values)
+
+    assert (
+        propose("stop", direction="all", people=["Ankit"], terms_check="as_requested")["status"]
+        == "invalid_proposal"
+    )
+    stop_all = propose("stop", direction="all", terms_check="as_requested")
+    assert stop_all["direction"] == "all"
+    assert "direction" not in propose("stop", people=["Ankit"], terms_check="as_requested")
+    for action, constraint in (
+        ("stop", "conditional"),
+        ("manage_settings", "timed_pause"),
+        ("list_shares", "history_window"),
+        ("share_live", "combined_eta"),
+    ):
+        blocked = propose(action, terms_check=constraint)
+        assert blocked["status"] == "unsupported_terms" and "id" not in blocked
+        assert propose(action, terms_check="as_requested") == blocked
+
+
+def test_conversation_requires_a_terms_decision_in_the_first_model_call_only_for_location():
+    from google.adk.tools import FunctionTool
+    from google.genai import types
+
+    from hushh_mcp.one_adk import agent_tree
+
+    declaration = FunctionTool(propose_location_action)._get_declaration()
+    original = list(declaration.parameters_json_schema["required"])
+    email = types.FunctionDeclaration(
+        name="ask_email_agent", parameters_json_schema={"type": "object"}
+    )
+    for typed in (True, False):
+        request = SimpleNamespace(
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(function_declarations=[declaration, email])]
+            )
+        )
+        state = {STATE_LOCATION_CHAT_REVIEW: True, STATE_LOCATION_CHAT_CONVERSATION: typed}
+        agent_tree._scope_location_chat_review(SimpleNamespace(state=state), request)
+        location, other = request.config.tools[0].function_declarations
+        assert location.parameters_json_schema["required"] == (
+            original + ["terms_check", "complete_turn"] if typed else original
+        )
+        assert other == email
+        assert declaration.parameters_json_schema["required"] == original
+
+
+def test_request_accepts_redundant_timed_mode_without_changing_the_requested_recipient_or_duration():
+    context = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+
+    def ask(mode):
+        return propose_location_action(
+            "ask",
+            people=["Ankit"],
+            duration_hours=1,
+            duration_mode=mode,
+            terms_check="as_requested",
+            tool_context=context,
+        )
+
+    timed = ask("timed")
+    assert timed["status"] == "proposal_ready"
+    assert timed["action"] == "ask" and timed["people"] == ["Ankit"] and timed["durationHours"] == 1
+    assert "durationMode" not in timed
+    assert ask("until_stopped")["status"] == "invalid_proposal"
+
+
+def test_main_chat_location_review_excludes_ask_location_agent_and_guards_emergency_taint():
+    from google.genai import types
+
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
+    declarations = [
+        types.FunctionDeclaration(name="propose_location_action"),
+        types.FunctionDeclaration(name="ask_location_agent"),
+        types.FunctionDeclaration(name="ask_email_agent"),
+    ]
+    main_chat_request = SimpleNamespace(
+        config=types.GenerateContentConfig(tools=[types.Tool(function_declarations=declarations)])
+    )
+    agent_tree._scope_location_chat_review(
+        SimpleNamespace(state={STATE_LOCATION_CHAT_REVIEW: True}), main_chat_request
+    )
+    assert [item.name for item in main_chat_request.config.tools[0].function_declarations] == [
+        "propose_location_action",
+        "ask_email_agent",
+    ]
+    blocked = agent_tree._before_one_tool(
+        SimpleNamespace(name="ask_location_agent"),
+        {},
+        SimpleNamespace(state={STATE_LOCATION_CHAT_REVIEW: True}),
+    )
+    assert blocked == {
+        "status": "chat_review_required",
+        "next_tool": "propose_location_action",
+    }
+    # Negative control: non-main-chat turns retain ask_location_agent.
+    non_main_request = SimpleNamespace(
+        config=types.GenerateContentConfig(tools=[types.Tool(function_declarations=declarations)])
+    )
+    agent_tree._scope_location_chat_review(SimpleNamespace(state={}), non_main_request)
+    assert "ask_location_agent" in [
+        item.name for item in non_main_request.config.tools[0].function_declarations
+    ]
+
+    # Taint guard: emergency_share cannot be triggered from external-read content.
+    tainted = SimpleNamespace(state={STATE_EXTERNAL_READ: "inv-tainted"})
+    assert (
+        propose_location_action("emergency_share", tool_context=tainted)["status"]
+        == "blocked_by_external_read"
+    )
+    # Negative control: untainted emergency_share succeeds without naming people.
+    clean = propose_location_action("emergency_share", tool_context=SimpleNamespace(state={}))
+    assert clean["status"] == "proposal_ready" and clean["action"] == "emergency_share"
+    assert (
+        propose_location_action("emergency_share", people=["Stranger"])["status"]
+        == "invalid_proposal"
+    )
+
+
+def test_location_proposal_supports_e2e_modes_and_keeps_legacy_share_pin_refused():
+    pin = propose_location_action("share_live", people=["Maya"], share_mode="static_pin")
+    assert pin["status"] == "proposal_ready"
+    assert pin["shareMode"] == "static_pin"
+    assert location_chat_proposal_from_result(pin) == pin
+    # Negative control: legacy share_pin action name remains refused.
+    assert propose_location_action("share_pin", people=["Maya"])["status"] == "invalid_proposal"
+
+    city = propose_location_action(
+        "share_live", people=["Maya"], duration_hours=1, precision="city"
+    )
+    assert city["status"] == "proposal_ready" and city["precision"] == "city"
+
+    stop_all = propose_location_action("stop", stop_all=True)
+    assert stop_all["status"] == "proposal_ready" and stop_all["stopAll"] is True
+    assert (
+        propose_location_action("stop", people=["Maya"], stop_all=True)["status"]
+        == "invalid_proposal"
+    )
+
+    home_fence = propose_location_action(
+        "set_geofence",
+        geofence_trigger="stop_on_arrival",
+        geofence_place="Home",
+        geofence_place_kind="saved_home",
+    )
+    assert home_fence["status"] == "proposal_ready"
+    assert home_fence["geofencePlaceKind"] == "saved_home"
+
+
+def test_conversational_location_allows_enforced_terms_and_blocks_unenforced_downgrades():
+    context = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+
+    def propose(action="share_live", **kwargs):
+        return propose_location_action(action, tool_context=context, **kwargs)
+
+    # All 7 previously refused stories now succeed when the dedicated enforcing field/action is supplied.
+    fixed_end = propose(
+        people=["Jhumma"],
+        ends_at="2026-11-30T21:00:00+05:30",
+        terms_check="fixed_end",
+    )
+    assert (
+        fixed_end["status"] == "proposal_ready"
+        and fixed_end["endsAt"] == "2026-11-30T21:00:00+05:30"
+    )
+
+    static_pin = propose(people=["Ankit"], share_mode="static_pin", terms_check="one_time")
+    assert static_pin["status"] == "proposal_ready" and static_pin["shareMode"] == "static_pin"
+
+    city_only = propose(
+        people=["Manish"], duration_hours=1, precision="city", terms_check="place_only"
+    )
+    assert city_only["status"] == "proposal_ready" and city_only["precision"] == "city"
+
+    with_eta = propose(
+        people=["Ankit"],
+        ends_at="2026-11-30T21:30:00+05:30",
+        include_eta=True,
+        destination="KPR Hall",
+        task_label="KPR session",
+        terms_check="combined_eta",
+    )
+    assert with_eta["status"] == "proposal_ready"
+    assert with_eta["includeEta"] is True and with_eta["destination"] == "KPR Hall"
+
+    # Settings precision (LOC-040), never-share-history (LOC-044), circle ops (LOC-037/038),
+    # forget history (LOC-042), and multi-day circle trip (LOC-028).
+    approx_default = propose("manage_settings", precision="approximate", terms_check="as_requested")
+    assert (
+        approx_default["status"] == "proposal_ready"
+        and approx_default["precision"] == "approximate"
+    )
+
+    never_hist = propose("manage_settings", never_share_history=True, terms_check="as_requested")
+    assert never_hist["status"] == "proposal_ready" and never_hist["neverShareHistory"] is True
+
+    circle_add = propose(
+        "manage_circles",
+        circles=["Family"],
+        people=["Alka"],
+        circle_member_op="add",
+        terms_check="as_requested",
+    )
+    assert circle_add["status"] == "proposal_ready" and circle_add["circleMemberOp"] == "add"
+
+    forget_hist = propose("forget_location_history", history_days=7, terms_check="history_window")
+    assert forget_hist["status"] == "proposal_ready" and forget_hist["historyDays"] == 7
+
+    trip = propose(circles=["Family"], duration_hours=72, terms_check="as_requested")
+    assert trip["status"] == "proposal_ready" and trip["durationHours"] == 72
+
+    # Negative controls: non-circle 72h share is invalid, and dropping fixed_end without ends_at stays blocked.
+    assert (
+        propose(people=["Ankit"], duration_hours=72, terms_check="as_requested")["status"]
+        == "invalid_proposal"
+    )
+    assert (
+        propose(people=["Jhumma"], duration_hours=1, terms_check="fixed_end")["status"]
+        == "unsupported_terms"
+    )
+
+    # Next-44 contracts (LOC-046..LOC-089): check-in, departure geofence, SOS test/duration/priority,
+    # public link bulk revoke, referral, stop viewing, circle create/rename, driving auto-stop.
+    assert propose("sos_test", terms_check="as_requested")["status"] == "proposal_ready"
+    sos_1h = propose("emergency_share", duration_hours=1.0, terms_check="as_requested")
+    assert sos_1h["status"] == "proposal_ready" and sos_1h["durationHours"] == 1.0
+    assert (
+        propose("emergency_share", duration_hours=4.0, terms_check="as_requested")["status"]
+        == "invalid_proposal"
+    )
+    sms_prio = propose(
+        "sms_contacts", people=["Alka"], circles=["Family"], terms_check="as_requested"
+    )
+    assert sms_prio["status"] == "proposal_ready" and sms_prio["people"] == ["Alka"]
+    dep_geo = propose(
+        "set_geofence",
+        geofence_trigger="check_in_on_departure",
+        geofence_place="Office",
+        geofence_place_kind="public_place",
+        people=["Alka"],
+        check_in_message="Heading home",
+        terms_check="conditional",
+    )
+    assert dep_geo["status"] == "proposal_ready" and dep_geo["checkInMessage"] == "Heading home"
+    bulk_links = propose("manage_links", stop_all=True, terms_check="as_requested")
+    assert bulk_links["status"] == "proposal_ready" and bulk_links["stopAll"] is True
+    ref = propose(
+        "refer_location_share",
+        source_owner="Jhumma",
+        people=["Ankit"],
+        terms_check="as_requested",
+    )
+    assert ref["status"] == "proposal_ready" and ref["sourceOwner"] == "Jhumma"
+    assert (
+        propose("stop_viewing", people=["Jhumma"], terms_check="as_requested")["status"]
+        == "proposal_ready"
+    )
+    create_c = propose(
+        "manage_circles",
+        circle_member_op="create",
+        circles=["Pune Weekend"],
+        people=["Ankit", "Jhumma"],
+        terms_check="as_requested",
+    )
+    assert create_c["status"] == "proposal_ready" and create_c["circleMemberOp"] == "create"
+    rename_c = propose(
+        "manage_circles",
+        circle_member_op="rename",
+        circles=["NM"],
+        new_circle_name="Core Team",
+        terms_check="as_requested",
+    )
+    assert rename_c["status"] == "proposal_ready" and rename_c["newCircleName"] == "Core Team"
+    # Clear held share restriction from the negative control above before testing a fresh driving turn.
+    context.state.pop("location_chat:restricted_terms:share", None)
+    drive_stop = propose(
+        "share_live",
+        people=["Ankit"],
+        destination="Hinjewadi",
+        auto_stop_on_arrival=True,
+        duration_hours=2.0,
+        terms_check="conditional",
+    )
+    assert drive_stop["status"] == "proposal_ready" and drive_stop["autoStopOnArrival"] is True
+
+
+@pytest.mark.asyncio
+async def test_ask_location_agent_fails_closed_for_chat_review_and_governed_journeys(monkeypatch):
+    from hushh_mcp.one_adk import agent_tree
+
+    called = {"count": 0}
+
+    async def _boom(*args, **kwargs):
+        called["count"] += 1
+        return {"status": "ok"}
+
+    monkeypatch.setattr(agent_tree, "_specialist_turn", _boom)
+
+    # 1. Main Chat with STATE_LOCATION_CHAT_REVIEW=True never transfers to ask_location_agent.
+    chat_ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_REVIEW: True})
+    res_chat = await agent_tree.ask_location_agent(
+        "please share my location to Ankit for 3 hours", chat_ctx
+    )
+    assert res_chat["status"] == "use_propose_location_action"
+    assert called["count"] == 0
+
+    # 2. Legacy/voice surface with a matching governed journey redirects instead of delegating.
+    monkeypatch.setattr(
+        agent_tree,
+        "journey_for_specialist_request",
+        lambda agent_id, req: (
+            {
+                "action_id": "location.share_selected",
+                "goal_id": "goal.location_share",
+                "label": "Share location",
+                "score": 0.99,
+            }
+            if agent_id == "agent_location"
+            else None
+        ),
+    )
+    legacy_ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_REVIEW: False})
+    res_legacy = await agent_tree.ask_location_agent(
+        "please share my location to Ankit for 3 hours", legacy_ctx
+    )
+    assert res_legacy["status"] == "use_journey"
+    assert res_legacy["action_id"] == "location.share_selected"
+    assert called["count"] == 0

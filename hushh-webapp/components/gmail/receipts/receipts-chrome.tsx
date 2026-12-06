@@ -3,6 +3,7 @@
 import type { ComponentType, ReactNode } from "react";
 
 import { Clock, CreditCard, FileText, Home, Landmark, Phone, Receipt, Wifi, Zap } from "@/components/icons";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import mailStyles from "../mail-workspace.module.css";
 import styles from "./receipts.module.css";
@@ -62,35 +63,15 @@ export function ReceiptsHeader({
           {trailingLabel}
         </button>
       </div>
-      <div role="tablist" aria-label="Receipts view" className="flex gap-6 border-b border-transparent">
-        {([["all", "All receipts"], ["recurring", "Recurring"]] as const).map(([value, label]) => {
-          const selected = view === value;
-          return (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              id={`receipts-view-${value}`}
-              aria-selected={selected}
-              aria-controls={`receipts-panel-${value}`}
-              tabIndex={selected ? 0 : -1}
-              onClick={() => onViewChange(value)}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-                  onViewChange(value === "all" ? "recurring" : "all");
-                  window.requestAnimationFrame(() => document.getElementById(`receipts-view-${value === "all" ? "recurring" : "all"}`)?.focus());
-                }
-              }}
-              className={cn(
-                "relative min-h-11 border-b-2 px-0 pb-1 pt-2 text-[15px] leading-[22px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
-                selected ? "border-[color:var(--app-accent)] text-[color:var(--app-accent)]" : "border-transparent text-muted-foreground",
-              )}
-            >
-              {label}
-            </button>
-          );
-        })}
-      </div>
+      <SegmentedTabs
+        value={view}
+        onValueChange={(next) => onViewChange(next as typeof view)}
+        ariaLabel="Receipts view"
+        options={[
+          { value: "all", label: "All receipts" },
+          { value: "recurring", label: "Recurring" },
+        ]}
+      />
       {children}
     </div>
   );

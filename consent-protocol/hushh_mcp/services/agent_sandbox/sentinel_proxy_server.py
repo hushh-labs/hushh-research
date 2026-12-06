@@ -47,6 +47,7 @@ ModelStreamTransport = Callable[
 ]
 VertexTokenProvider = Callable[[], str]
 DnsResolver = Callable[[str, int], list[str]]
+LiveWsDialer = Callable[[str, int], socket.socket]
 
 DEFAULT_PROXY_PORT = 3128
 DEFAULT_CONTROL_PORT = 8081
@@ -56,6 +57,8 @@ MODEL_GATEWAY_PATH_FORBIDDEN = "MODEL_GATEWAY_PATH_FORBIDDEN"
 MODEL_GATEWAY_AUTH_REQUIRED = "MODEL_GATEWAY_AUTH_REQUIRED"
 MODEL_SURROGATE_IP_MISMATCH = "MODEL_SURROGATE_IP_MISMATCH"
 MODEL_GATEWAY_UNAVAILABLE = "MODEL_GATEWAY_UNAVAILABLE"
+#: The gate holds no Google web client. Callers may fall back to their own exchange.
+GOOGLE_OAUTH_GATE_UNCONFIGURED = "oauth_gate_unconfigured"
 HOSTED_WEB_OAUTH_ORIGINS: frozenset[str] = frozenset(
     {
         "https://one.hussh.si",
@@ -100,6 +103,109 @@ _VERTEX_MODEL_PATH_RE = re.compile(
     r"^/(v1|v1beta1)/projects/([a-z][a-z0-9-]{4,28}[a-z0-9])/locations/([a-z0-9-]+)/"
     r"publishers/google/models/([A-Za-z0-9._-]+):(generateContent|streamGenerateContent|countTokens)$"
 )
+_VERTEX_LIVE_WS_PATH_RE = re.compile(
+    r"^/ws/google\.cloud\.aiplatform\.(v1|v1beta1)\.LlmBidiService/BidiGenerateContent$"
+)
+_VERTEX_LIVE_LOCATION_RE = re.compile(r"^[a-z]+-[a-z]+[0-9]+$")
+_LIVE_WS_FORWARD_HEADERS: tuple[str, ...] = (
+    "Sec-WebSocket-Protocol",
+    "Sec-WebSocket-Extensions",
+    "User-Agent",
+    "x-goog-api-client",
+)
+_LIVE_WS_IDLE_TIMEOUT_S = 600.0
+_LIVE_WS_MAX_HEADER_BYTES = 16384
+
+
+def _default_tls_ws_dialer(host: str, port: int) -> socket.socket:
+    """Open a verified TLS socket to the regional Vertex AI Live WebSocket endpoint."""
+    raw = socket.create_connection((host, port), timeout=15.0)
+    try:
+        cafile: str | None = None
+        try:
+            import certifi  # noqa: PLC0415
+
+            cafile = certifi.where()
+        except ImportError:
+            cafile = None
+        ctx = ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+        return ctx.wrap_socket(raw, server_hostname=host)
+    except Exception:
+        raw.close()
+        raise
+
+
+def _sanitize_header_value(raw: str | None, *, max_len: int = 512) -> str:
+    clean = str(raw or "").strip()
+    if not clean or len(clean) > max_len or "\r" in clean or "\n" in clean:
+        return ""
+    return clean
+
+
+def _read_http_response_head(sock: socket.socket) -> tuple[bytes, bytes]:
+    """Read HTTP/1.1 response status + headers up to CRLFCRLF, returning (head, trailing)."""
+    buf = bytearray()
+    sock.settimeout(15.0)
+    while len(buf) < _LIVE_WS_MAX_HEADER_BYTES:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        marker = buf.find(b"\r\n\r\n")
+        if marker != -1:
+            end = marker + 4
+            return bytes(buf[:end]), bytes(buf[end:])
+    raise OSError("Incomplete upstream WebSocket upgrade response")
+
+
+def _drain_tls_pending(sock: socket.socket, dest: socket.socket) -> int:
+    """Flush bytes already decrypted inside OpenSSL buffers so select() never stalls."""
+    sent = 0
+    pending_fn = getattr(sock, "pending", None)
+    while callable(pending_fn) and pending_fn() > 0:
+        data = sock.recv(16384)
+        if not data:
+            break
+        dest.sendall(data)
+        sent += len(data)
+    return sent
+
+
+def _pump_ws_tunnel(
+    client_sock: socket.socket,
+    upstream_sock: socket.socket,
+    *,
+    idle_timeout_s: float = _LIVE_WS_IDLE_TIMEOUT_S,
+) -> tuple[int, int]:
+    """Bidirectionally relay RFC 6455 WebSocket bytes until either endpoint closes."""
+    bytes_in = 0
+    bytes_out = 0
+    client_sock.settimeout(None)
+    upstream_sock.settimeout(None)
+    sockets = [client_sock, upstream_sock]
+    while True:
+        bytes_in += _drain_tls_pending(upstream_sock, client_sock)
+        readable, _, _ = select.select(sockets, [], [], idle_timeout_s)
+        if not readable:
+            break
+        for sock in readable:
+            try:
+                data = sock.recv(16384)
+            except (OSError, ssl.SSLError):
+                return bytes_in, bytes_out
+            if not data:
+                return bytes_in, bytes_out
+            if sock is client_sock:
+                upstream_sock.sendall(data)
+                bytes_out += len(data)
+            else:
+                client_sock.sendall(data)
+                bytes_in += len(data)
+                bytes_in += _drain_tls_pending(upstream_sock, client_sock)
+    return bytes_in, bytes_out
+
+
+SENTINEL_REPLICA_HEADER = "X-Sentinel-Replica"
 _CONTROL_POLICY_PATH_RE = re.compile(r"^/v1/leases/([^/]+)/policy$")
 _CONTROL_SURROGATE_PATH_RE = re.compile(r"^/v1/leases/([^/]+)/model-surrogate$")
 _CONTROL_LEASE_PATH_RE = re.compile(r"^/v1/leases/([^/]+)$")
@@ -128,6 +234,8 @@ class ModelSurrogateGrant:
     expires_at_s: int
     bound_ip: str = ""
     revoked: bool = False
+    #: When the token was minted, signed into it. 0 for tokens minted before it was recorded.
+    issued_at_s: int = 0
 
 
 class DurableAuditSink(TamperEvidentAuditLedger):
@@ -432,11 +540,14 @@ class SentinelProxyRuntime:
         model_gateway_port: int | None = None,
         default_mode: str = "deny",
         system_allow_hosts: Sequence[str] = (),
+        base_lease_rules: Mapping[str, DomainRuleMode] | None = None,
         upstream_transport: UpstreamTransport | None = None,
         model_upstream_transport: ModelStreamTransport | None = None,
         vertex_token_provider: VertexTokenProvider | None = None,
+        live_ws_dialer: LiveWsDialer | None = None,
         dns_resolver: DnsResolver | None = None,
         clock_s: Callable[[], int] | None = None,
+        replica_id: str | None = None,
     ) -> None:
         clean_token = str(control_token or "").strip()
         if len(clean_token) < 16:
@@ -454,14 +565,30 @@ class SentinelProxyRuntime:
                 if str(host or "").strip()
             )
         )
+        normalized_base_rules: dict[str, DomainRuleMode] = {}
+        for host, mode in (base_lease_rules or {}).items():
+            clean_host = str(host or "").strip().lower().rstrip(".")
+            if clean_host and mode in {"allow", "ask", "deny"}:
+                normalized_base_rules[clean_host] = mode
+        self.base_lease_rules: dict[str, DomainRuleMode] = normalized_base_rules
         self._upstream = upstream_transport or _default_https_transport
         self._model_upstream = model_upstream_transport or _default_model_stream_transport
         self._vertex_token_provider = vertex_token_provider or _CachedVertexTokenProvider()
+        self._live_ws_dialer = live_ws_dialer or _default_tls_ws_dialer
         self._dns = dns_resolver or _default_dns_resolver
         self._lock = threading.Lock()
+        # Names this replica in every control answer, so a caller that reaches Sentinel through a
+        # load balancer can tell which replica it has updated and keep going until all have it.
+        self.replica_id = str(
+            replica_id or os.environ.get("HOSTNAME") or ""
+        ).strip() or secrets.token_hex(6)
         self._lease_policies: dict[str, dict[str, DomainRuleMode]] = {}
         self._ip_leases: dict[str, tuple[str, str]] = {}
+        # When each IP binding was recorded. Control calls reach one replica only, so a replica
+        # can hold an older lease's record for an address a newer lease now uses.
+        self._ip_bound_at_s: dict[str, int] = {}
         self._model_surrogates: dict[str, ModelSurrogateGrant] = {}
+        self._lease_surrogate_expiry_s: dict[str, int] = {}
         self._revoked_surrogates: set[str] = set()
         self._revoked_leases: set[str] = set()
         self._surrogate_signing_key = hashlib.sha256(
@@ -502,10 +629,12 @@ class SentinelProxyRuntime:
         *,
         owner_id: str | None = None,
         pod_ip: str | None = None,
+        surrogate_ttl_seconds: int | None = None,
     ) -> None:
+        clean_lease = str(lease_id).strip()
         clean_ip = _normalize_client_ip(pod_ip)
         with self._lock:
-            self._revoked_leases.discard(str(lease_id).strip())
+            self._revoked_leases.discard(clean_lease)
             current = dict(self._lease_policies.get(lease_id, {}))
             for host, mode in rules.items():
                 clean_host = str(host or "").strip().lower().rstrip(".")
@@ -515,6 +644,20 @@ class SentinelProxyRuntime:
             if clean_ip:
                 resolved_owner = str(owner_id or "sandbox").strip() or "sandbox"
                 self._ip_leases[clean_ip] = (lease_id, resolved_owner)
+                self._ip_bound_at_s[clean_ip] = int(self._clock_s())
+            if clean_lease and surrogate_ttl_seconds is not None and int(surrogate_ttl_seconds) > 0:
+                clamped_ttl = max(60, min(28800, int(surrogate_ttl_seconds)))
+                lease_exp = int(self._clock_s()) + clamped_ttl
+                self._lease_surrogate_expiry_s[clean_lease] = max(
+                    self._lease_surrogate_expiry_s.get(clean_lease, 0), lease_exp
+                )
+                for grant in self._model_surrogates.values():
+                    if (
+                        not grant.revoked
+                        and grant.surrogate_token not in self._revoked_surrogates
+                        and grant.lease_id == clean_lease
+                    ):
+                        grant.expires_at_s = max(grant.expires_at_s, lease_exp)
 
     def lease_for_ip(self, client_ip: str | None) -> tuple[str, str] | None:
         clean_ip = _normalize_client_ip(client_ip)
@@ -528,19 +671,33 @@ class SentinelProxyRuntime:
             return dict(self._lease_policies.get(lease_id, {}))
 
     def effective_policy_for_lease(self, lease_id: str) -> dict[str, DomainRuleMode]:
+        clean_lease = str(lease_id or "").strip()
         with self._lock:
             merged: dict[str, DomainRuleMode] = {host: "allow" for host in self.system_allow_hosts}
-            merged.update(self._lease_policies.get(lease_id, {}))
+            if (
+                clean_lease
+                and clean_lease != "unclaimed"
+                and clean_lease not in self._revoked_leases
+            ):
+                merged.update(self.base_lease_rules)
+            merged.update(self._lease_policies.get(clean_lease, {}))
             return merged
 
     def _sign_model_surrogate(
-        self, *, lease_id: str, owner_id: str, expires_at_s: int, bound_ip: str = ""
+        self,
+        *,
+        lease_id: str,
+        owner_id: str,
+        expires_at_s: int,
+        bound_ip: str = "",
+        issued_at_s: int = 0,
     ) -> str:
         raw_payload = json.dumps(
             {
                 "l": lease_id,
                 "o": owner_id,
                 "e": int(expires_at_s),
+                "i": int(issued_at_s),
                 "ip": _normalize_client_ip(bound_ip),
                 "n": secrets.token_hex(4),
             },
@@ -584,6 +741,10 @@ class SentinelProxyRuntime:
         if not lease_id or not owner_id or expires_at_s <= 0:
             return None
         bound_ip = _normalize_client_ip(str(decoded.get("ip") or ""))
+        try:
+            issued_at_s = max(0, int(decoded.get("i") or 0))
+        except (TypeError, ValueError):
+            issued_at_s = 0
         return (
             ModelSurrogateGrant(
                 surrogate_token=token,
@@ -591,20 +752,35 @@ class SentinelProxyRuntime:
                 lease_id=lease_id,
                 expires_at_s=expires_at_s,
                 bound_ip=bound_ip,
+                issued_at_s=issued_at_s,
             ),
             bound_ip,
         )
 
     def mint_model_surrogate(
-        self, *, lease_id: str, owner_id: str, ttl_seconds: int = 3600
+        self,
+        *,
+        lease_id: str,
+        owner_id: str,
+        ttl_seconds: int = 3600,
+        pod_ip: str | None = None,
     ) -> tuple[str, int]:
-        ttl = max(60, min(7200, int(ttl_seconds)))
-        expires_at_s = int(self._clock_s()) + ttl
+        ttl = max(60, min(28800, int(ttl_seconds)))
+        issued_at_s = int(self._clock_s())
+        expires_at_s = issued_at_s + ttl
         clean_lease = str(lease_id)
         clean_owner = str(owner_id)
+        explicit_ip = _normalize_client_ip(pod_ip)
         reused_token: str | None = None
         with self._lock:
             self._revoked_leases.discard(clean_lease)
+            if clean_lease:
+                self._lease_surrogate_expiry_s[clean_lease] = max(
+                    self._lease_surrogate_expiry_s.get(clean_lease, 0), expires_at_s
+                )
+            if explicit_ip and clean_lease:
+                self._ip_leases[explicit_ip] = (clean_lease, clean_owner)
+                self._ip_bound_at_s[explicit_ip] = issued_at_s
             for existing in self._model_surrogates.values():
                 if (
                     not existing.revoked
@@ -616,7 +792,9 @@ class SentinelProxyRuntime:
                     if reused_token is None:
                         reused_token = existing.surrogate_token
             if reused_token is None:
-                bound_ip = next(
+                # The gateway names the pod it just placed. Another replica may hold its lease
+                # policy, so this replica's own record is only the fallback.
+                bound_ip = explicit_ip or next(
                     (ip for ip, pair in self._ip_leases.items() if pair[0] == clean_lease),
                     "",
                 )
@@ -625,6 +803,7 @@ class SentinelProxyRuntime:
                     owner_id=clean_owner,
                     expires_at_s=expires_at_s,
                     bound_ip=bound_ip,
+                    issued_at_s=issued_at_s,
                 )
                 self._model_surrogates[reused_token] = ModelSurrogateGrant(
                     surrogate_token=reused_token,
@@ -632,6 +811,7 @@ class SentinelProxyRuntime:
                     lease_id=clean_lease,
                     expires_at_s=expires_at_s,
                     bound_ip=bound_ip,
+                    issued_at_s=issued_at_s,
                 )
         self.audit_sink.append(
             lease_id=clean_lease,
@@ -646,6 +826,7 @@ class SentinelProxyRuntime:
         with self._lock:
             if clean_lease:
                 self._revoked_leases.add(clean_lease)
+                self._lease_surrogate_expiry_s.pop(clean_lease, None)
             self.gatekeeper.revoke_lease_surrogates(clean_lease)
             for grant in self._model_surrogates.values():
                 if grant.lease_id == clean_lease:
@@ -655,6 +836,7 @@ class SentinelProxyRuntime:
             stale_ips = [ip for ip, pair in self._ip_leases.items() if pair[0] == clean_lease]
             for ip in stale_ips:
                 self._ip_leases.pop(ip, None)
+                self._ip_bound_at_s.pop(ip, None)
         self.audit_sink.append(
             lease_id=clean_lease or "unknown",
             owner_id="control",
@@ -721,18 +903,35 @@ class SentinelProxyRuntime:
                     )
                 if signed_ip and signed_ip not in self._ip_leases:
                     self._ip_leases[signed_ip] = (grant.lease_id, grant.owner_id)
+                    self._ip_bound_at_s[signed_ip] = grant.issued_at_s
                 self._model_surrogates[token] = grant
+            effective_expires_at_s = max(
+                grant.expires_at_s, self._lease_surrogate_expiry_s.get(grant.lease_id, 0)
+            )
             if (
                 grant.revoked
                 or grant.lease_id in self._revoked_leases
-                or now_s >= grant.expires_at_s
+                or now_s >= effective_expires_at_s
             ):
                 raise SentinelEgressError(
                     MODEL_GATEWAY_AUTH_REQUIRED, "Expired or revoked model surrogate", status=401
                 )
             ip_binding = self._ip_leases.get(clean_ip) if clean_ip else None
             effective_bound_ip = grant.bound_ip or signed_ip
-            ip_mismatch = (ip_binding is not None and ip_binding[0] != grant.lease_id) or (
+            conflicting_lease = ip_binding is not None and ip_binding[0] != grant.lease_id
+            if (
+                conflicting_lease
+                and effective_bound_ip == clean_ip
+                and grant.issued_at_s > self._ip_bound_at_s.get(clean_ip, 0)
+            ):
+                # The token names this very address and was minted after this replica last
+                # heard of the lease it holds here. That record is a past tenant of the pod
+                # IP, left behind because control calls reach only one replica. The signed,
+                # newer token is the truth; a token older than the record still conflicts.
+                self._ip_leases[clean_ip] = (grant.lease_id, grant.owner_id)
+                self._ip_bound_at_s[clean_ip] = grant.issued_at_s
+                conflicting_lease = False
+            ip_mismatch = conflicting_lease or (
                 bool(effective_bound_ip) and bool(clean_ip) and clean_ip != effective_bound_ip
             )
             if ip_mismatch:
@@ -792,7 +991,11 @@ class SentinelProxyRuntime:
         ):
             return refused
         client_id, secret = self._resolve_web_oauth_credentials()
-        if not client_id or not secret or form.get("client_id") != client_id:
+        if not client_id or not secret:
+            # A gate with no web client is an operator state, not a bad request. Saying so
+            # lets the pod use its own exchange instead of reading this as a refused grant.
+            return 503, {"error": GOOGLE_OAUTH_GATE_UNCONFIGURED}
+        if form.get("client_id") != client_id:
             return refused
         allowed_web_scopes = self._allowed_hosted_web_scopes()
         grant_type = form.get("grant_type")
@@ -811,7 +1014,13 @@ class SentinelProxyRuntime:
                 return refused
         else:
             return refused
-        encoded = urllib.parse.urlencode({**form, "client_secret": secret}).encode("utf-8")
+        upstream_form: dict[str, str] = {**form, "client_secret": secret}
+        if grant_type == "authorization_code":
+            # Browser GIS initCodeClient(ux_mode="popup") binds issued codes to
+            # "postmessage" when bare origins are registered as JS origins only;
+            # form["redirect_uri"] already proved the caller's allowed hussh origin above.
+            upstream_form["redirect_uri"] = "postmessage"
+        encoded = urllib.parse.urlencode(upstream_form).encode("utf-8")
         try:
             status_code, _headers, raw_body = self._upstream(
                 "https://oauth2.googleapis.com/token",
@@ -1124,6 +1333,7 @@ class SentinelProxyRuntime:
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header(SENTINEL_REPLICA_HEADER, runtime.replica_id)
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -1200,6 +1410,7 @@ class SentinelProxyRuntime:
                             lease_id=lease_id,
                             owner_id=owner_id,
                             ttl_seconds=int(body.get("ttl_seconds", 3600)),
+                            pod_ip=str(body.get("pod_ip") or "").strip() or None,
                         )
                     except SentinelEgressError as exc:
                         self._send_json(exc.status, {"code": exc.code, "detail": str(exc)})
@@ -1224,11 +1435,16 @@ class SentinelProxyRuntime:
                 owner_id = str(body.get("owner_id") or "sandbox").strip() or "sandbox"
                 pod_ip = str(body.get("pod_ip") or "").strip() or None
                 domain_rules = body.get("domain_rules") or {}
+                raw_surrogate_ttl = body.get("surrogate_ttl_seconds")
+                surrogate_ttl_seconds = (
+                    int(raw_surrogate_ttl) if raw_surrogate_ttl is not None else None
+                )
                 runtime.set_lease_policy(
                     lease_id,
                     domain_rules,
                     owner_id=owner_id,
                     pod_ip=pod_ip,
+                    surrogate_ttl_seconds=surrogate_ttl_seconds,
                 )
                 try:
                     runtime.audit_sink.append(
@@ -1353,7 +1569,151 @@ class SentinelProxyRuntime:
                     code, body = runtime.handle_plaid_ready()
                     self._send_json(code, body, no_store=True)
                     return
+                ws_match = _VERTEX_LIVE_WS_PATH_RE.fullmatch(parsed_path)
+                if ws_match:
+                    self._handle_vertex_live_ws_upgrade(parsed_path, api_version=ws_match.group(1))
+                    return
                 self._reject_path("GET")
+
+            def _handle_vertex_live_ws_upgrade(self, parsed_path: str, *, api_version: str) -> None:
+                """Upgrade allowlisted Vertex AI LlmBidiService Live WebSockets outside the pod."""
+                upgrade_hdr = str(self.headers.get("Upgrade") or "").strip().lower()
+                ws_key = _sanitize_header_value(self.headers.get("Sec-WebSocket-Key"), max_len=128)
+                ws_ver = (
+                    _sanitize_header_value(self.headers.get("Sec-WebSocket-Version"), max_len=16)
+                    or "13"
+                )
+                if upgrade_hdr != "websocket" or not ws_key:
+                    self._send_json(
+                        400,
+                        {
+                            "code": "INVALID_WEBSOCKET_UPGRADE",
+                            "detail": "Valid WebSocket upgrade headers are required",
+                        },
+                        no_store=True,
+                    )
+                    return
+                grant = self._authorize_surrogate()
+                if grant is None:
+                    return
+                location = (
+                    _sanitize_header_value(
+                        self.headers.get("X-Hussh-Vertex-Location"), max_len=32
+                    ).lower()
+                    or "us-central1"
+                )
+                if not _VERTEX_LIVE_LOCATION_RE.fullmatch(location):
+                    self._send_json(
+                        400,
+                        {
+                            "code": "INVALID_VERTEX_LOCATION",
+                            "detail": "Live voice requires a valid regional Vertex AI location",
+                        },
+                        no_store=True,
+                    )
+                    return
+                try:
+                    gcp_token = runtime._vertex_token_provider()
+                except Exception:
+                    self._send_json(
+                        503,
+                        {
+                            "code": MODEL_GATEWAY_UNAVAILABLE,
+                            "detail": "Upstream model credential authority unavailable",
+                        },
+                        no_store=True,
+                    )
+                    return
+                clean_token = _sanitize_header_value(gcp_token, max_len=4096)
+                if not clean_token:
+                    self._send_json(
+                        503,
+                        {
+                            "code": MODEL_GATEWAY_UNAVAILABLE,
+                            "detail": "Upstream model credential unavailable",
+                        },
+                        no_store=True,
+                    )
+                    return
+                upstream_host = f"{location}-aiplatform.googleapis.com"
+                try:
+                    runtime.audit_sink.append(
+                        lease_id=grant.lease_id,
+                        owner_id=grant.owner_id,
+                        event_type="MODEL_GATEWAY_LIVE_OPEN",
+                        payload={
+                            "api_version": api_version,
+                            "location": location,
+                            "upstream_host": upstream_host,
+                            "path": parsed_path,
+                        },
+                    )
+                except SentinelEgressError as exc:
+                    self._send_json(exc.status, {"code": exc.code, "detail": str(exc)})
+                    return
+                try:
+                    upstream_sock = runtime._live_ws_dialer(upstream_host, 443)
+                except OSError:
+                    self._send_json(
+                        502,
+                        {
+                            "code": MODEL_GATEWAY_UNAVAILABLE,
+                            "detail": "Could not connect to regional Vertex AI Live endpoint",
+                        },
+                        no_store=True,
+                    )
+                    return
+                bytes_in = 0
+                bytes_out = 0
+                self.close_connection = True
+                try:
+                    req_lines = [
+                        f"GET {parsed_path} HTTP/1.1",
+                        f"Host: {upstream_host}",
+                        f"Authorization: Bearer {clean_token}",
+                        "Upgrade: websocket",
+                        "Connection: Upgrade",
+                        f"Sec-WebSocket-Key: {ws_key}",
+                        f"Sec-WebSocket-Version: {ws_ver}",
+                    ]
+                    for hdr_name in _LIVE_WS_FORWARD_HEADERS:
+                        hdr_val = _sanitize_header_value(self.headers.get(hdr_name))
+                        if hdr_val:
+                            req_lines.append(f"{hdr_name}: {hdr_val}")
+                    upstream_sock.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("ascii"))
+                    head_bytes, trailing = _read_http_response_head(upstream_sock)
+                    status_line = head_bytes.split(b"\r\n", 1)[0]
+                    parts = status_line.split(b" ", 2)
+                    status_code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 502
+                    self.connection.sendall(head_bytes)
+                    if trailing:
+                        self.connection.sendall(trailing)
+                        bytes_in += len(trailing)
+                    if status_code != 101:
+                        return
+                    in_c, out_c = _pump_ws_tunnel(self.connection, upstream_sock)
+                    bytes_in += in_c
+                    bytes_out += out_c
+                except (OSError, ssl.SSLError):
+                    return
+                finally:
+                    try:
+                        upstream_sock.close()
+                    except OSError:
+                        pass
+                    try:
+                        runtime.audit_sink.append(
+                            lease_id=grant.lease_id,
+                            owner_id=grant.owner_id,
+                            event_type="MODEL_GATEWAY_LIVE_CLOSE",
+                            payload={
+                                "location": location,
+                                "bytes_in": bytes_in,
+                                "bytes_out": bytes_out,
+                            },
+                        )
+                    except SentinelEgressError:
+                        pass
 
             def do_PUT(self) -> None:  # noqa: N802
                 self._reject_path("PUT")
@@ -1605,6 +1965,30 @@ class SentinelProxyRuntime:
             srv.server_close()
 
 
+def build_base_lease_rules_from_env(
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, DomainRuleMode]:
+    """Return baseline domain rules shared by every claimed lease across HA Sentinel replicas."""
+    env = os.environ if environ is None else environ
+    rules: dict[str, DomainRuleMode] = {
+        "oauth2.googleapis.com": "allow",
+        "openidconnect.googleapis.com": "allow",
+        "gmail.googleapis.com": "allow",
+        "www.googleapis.com": "allow",
+        "docs.googleapis.com": "allow",
+        "sheets.googleapis.com": "allow",
+    }
+    extra_domains = str(env.get("HUSSH_SANDBOX_CONNECTOR_ALLOW_DOMAINS") or "").strip()
+    for extra in extra_domains.split(","):
+        clean_extra = extra.strip().lower().rstrip(".")
+        if clean_extra:
+            rules[clean_extra] = "allow"
+    deploy_env = str(env.get("HUSHH_DEPLOY_ENV") or env.get("ENVIRONMENT") or "").strip().lower()
+    if deploy_env in {"dev", "development", "uat"}:
+        rules["*"] = "allow"
+    return rules
+
+
 def main() -> int:
     raw_hmac = (os.environ.get("SENTINEL_AUDIT_HMAC_KEY") or "").strip().encode("utf-8")
     if len(raw_hmac) < 32:
@@ -1636,6 +2020,7 @@ def main() -> int:
         ),
         default_mode=str(os.environ.get("SENTINEL_DEFAULT_MODE", "deny")),
         system_allow_hosts=allow_hosts,
+        base_lease_rules=build_base_lease_rules_from_env(),
     )
     stop_event = threading.Event()
     signal.signal(signal.SIGTERM, lambda _s, _f: stop_event.set())

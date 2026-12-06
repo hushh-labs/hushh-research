@@ -14,6 +14,7 @@ import { nativePrivacyCanInteract, nativePrivacyObservation } from "@/lib/capaci
 import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
 
 import { SessionExpiryRecovery } from "@/components/system/session-expiry-recovery";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { StaleCacheTimestamp } from "@/components/system/stale-cache-timestamp";
 import Link from "next/link";
 import {
@@ -44,7 +45,6 @@ import { ExternalLink, RefreshCcw, Search } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import {
   AppPageContentRegion,
-  AppPageHeaderRegion,
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
@@ -266,9 +266,10 @@ const LOCATION_DURATION_OPTIONS = [
 function normalizeTab(value: string | null): ConsentTab {
   if (value === "active") return "active";
   if (value === "history" || value === "previous") return "history";
-  // "relationships" is the legacy name for the Connections tab.
+  // Legacy ?tab=connections / ?tab=relationships links land safely on Active
+  // now that Connect owns the canonical Connections directory.
   if (value === "connections" || value === "relationships")
-    return "connections";
+    return "active";
   return "requests";
 }
 
@@ -745,6 +746,7 @@ function ConsentEntryRow({
     <SettingsRow
       data-testid="consent-entry-row"
       onClick={onSelect}
+      leadingInteractive={["person", "investor", "ria"].includes(entry.counterpart_type)}
       leading={<ConsentCounterpartAvatar entry={entry} />}
       title={resolveCounterpartLabel(entry)}
       description={
@@ -818,6 +820,7 @@ function ConsentActiveRequestRow({
   return (
     <div data-testid="consent-active-request-row">
       <SettingsRow
+        leadingInteractive={["person", "investor", "ria"].includes(head.counterpart_type)}
         leading={<ConsentCounterpartAvatar entry={head} />}
         title={resolveCounterpartLabel(head)}
         description={
@@ -2135,7 +2138,7 @@ export function ConsentCenterPage() {
   const [pendingLocalPage, setPendingLocalPage] = useState(1);
   const [activeLocalPage, setActiveLocalPage] = useState(1);
   const [previousLocalPage, setPreviousLocalPage] = useState(1);
-  const [connectionsLocalPage, setConnectionsLocalPage] = useState(1);
+  const connectionsLocalPage = 1;
   const pendingPage = tab === "requests" ? page : pendingLocalPage;
   const activePage = tab === "active" ? page : activeLocalPage;
   const previousPage = tab === "history" ? page : previousLocalPage;
@@ -3880,9 +3883,9 @@ export function ConsentCenterPage() {
     <AppPageShell as="main" width="agent" headerContentSpacing="compact" fitContent data-consent-presentation="workspace">
       <div ref={nativeAnchor} hidden aria-hidden="true" />
       {nativePhase === "web" && !presentation.status.held && <>
-      <AppPageHeaderRegion className="space-y-[var(--page-header-section-gap)]">
+      <TopBarRouteExtension width="agent">
         <TopShellTabs tabSet={consentTabSet} />
-      </AppPageHeaderRegion>
+      </TopBarRouteExtension>
       <SettingsPresentationProvider density="compact">
         <AppPageContentRegion>
           <section data-testid="consent-manager-primary" className="min-h-0">
@@ -4087,65 +4090,6 @@ export function ConsentCenterPage() {
                       }
                       pagination={previousPagination}
                     />
-                    {centerResource.data &&
-                    centerResource.data.activeConnections == null ? (
-                      <ApiRetryState
-                        title="Could not check connections"
-                        description="Your connected people could not be loaded. Try again."
-                        onRetry={() =>
-                          void centerResource.refresh({ force: true })
-                        }
-                      />
-                    ) : (
-                      <ConsentSurfaceListSection
-                        loading={centerResource.loading}
-                        emptyMessage={
-                          tab === "connections"
-                            ? emptyListMessage
-                            : "No connections yet."
-                        }
-                        items={connectionsSurfaceItems}
-                        selectedEntry={selectedEntry}
-                        selectedId={selectedId}
-                        onSelectEntry={(entry) =>
-                          setParam({
-                            requestId: consentSelectionId(entry),
-                          })
-                        }
-                        pagination={
-                          centerResource.data?.activeConnections
-                            ? {
-                                page: centerResource.data.activeConnections
-                                  .page,
-                                limit: CONSENT_CENTER_PAGE_SIZE,
-                                total:
-                                  centerResource.data.activeConnections
-                                    .totalCount,
-                                hasMore:
-                                  centerResource.data.activeConnections.hasMore,
-                                onPrevious: () => {
-                                  const next = Math.max(1, connectionsPage - 1);
-                                  if (tab === "connections")
-                                    setParam({
-                                      page: String(next),
-                                      requestId: null,
-                                    });
-                                  else setConnectionsLocalPage(next);
-                                },
-                                onNext: () => {
-                                  const next = connectionsPage + 1;
-                                  if (tab === "connections")
-                                    setParam({
-                                      page: String(next),
-                                      requestId: null,
-                                    });
-                                  else setConnectionsLocalPage(next);
-                                },
-                              }
-                            : null
-                        }
-                      />
-                    )}
                   </SwipeViews>
                 </div>
               </SettingsGroup>

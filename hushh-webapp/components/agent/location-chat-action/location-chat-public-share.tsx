@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LocationChatActionCard } from "./location-chat-action-card";
+import { LocationChatSend } from "./location-chat-send";
 import { chatLocationPermissionIssue, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
@@ -19,7 +20,8 @@ function activeLink(state: OneLocationState, ownerId: string) {
     Boolean(entry.expiresAt && Date.parse(entry.expiresAt) > Date.now())) ?? null;
 }
 
-export function LocationChatPublicShare({ token, ownerId, initialHours, loadState, capture, renderPoint, messageForError, onChanged, onBack, onDurationChange, onConversationText, onConversationReply }: {
+export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours, loadState, capture, renderPoint, messageForError, onChanged, onBack, onDurationChange, onConversationText, onConversationReply }: {
+  sendHost?: HTMLElement | null;
   token: string;
   ownerId: string;
   initialHours?: number;
@@ -132,8 +134,20 @@ export function LocationChatPublicShare({ token, ownerId, initialHours, loadStat
   if (onConversationText) {
     // A public bearer link belongs on the unlocked device, outside transcript and model memory.
     const url = active && invite?.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";
-    return <>{url ? <a className="text-sm text-primary underline" href={url} target="_blank" rel="noreferrer">Open your location link</a> : null}
-      {permissionIssue ? <LocationChatPermissionRecovery issue={permissionIssue} /> : null}</>;
+    return <>
+      {!active && !cancelled && loaded && validHours && !error ? (
+        <LocationChatSend
+          host={sendHost}
+          label="Create public link"
+          busy={busy}
+          onSend={() => {
+            void run(async (current) => publish(await capture(), hours * 60, current));
+          }}
+        />
+      ) : null}
+      {url ? <a className="text-sm text-primary underline" href={url} target="_blank" rel="noreferrer">Open your location link</a> : null}
+      {permissionIssue ? <LocationChatPermissionRecovery issue={permissionIssue} /> : null}
+    </>;
   }
   if (active && invite) {
     const url = invite.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";

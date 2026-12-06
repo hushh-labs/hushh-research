@@ -41,7 +41,7 @@ export function KycPasteDetailsDialog({
   returnFocusRef?: RefObject<HTMLButtonElement | null>;
 }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog modal open={open} onOpenChange={onOpenChange}>
       <DialogContent
         srDescription="Paste your profile details so One can prepare future KYC replies."
         onCloseAutoFocus={(event) => {

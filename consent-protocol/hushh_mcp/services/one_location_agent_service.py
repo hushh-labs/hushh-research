@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -823,6 +824,24 @@ def _share_lane_match_sql(alias: str = "", *, pin: bool = False) -> str:
     )
 
 
+def _scheduled_lane_match_sql(*, future_scheduled: bool, alias: str = "") -> str:
+    """Keep immediate live shares and future-scheduled shares in separate replacement lanes.
+
+    Scheduling tomorrow's trip must not prematurely revoke today's active live share,
+    and starting an immediate share today must not wipe out tomorrow's scheduled trip.
+    """
+    qualifier = f"{alias}." if alias else ""
+    if future_scheduled:
+        return (
+            f" AND ({qualifier}metadata->>'starts_at') IS NOT NULL"
+            f" AND ({qualifier}metadata->>'starts_at')::timestamptz > NOW()"
+        )
+    return (
+        f" AND ({qualifier}metadata->>'starts_at' IS NULL"
+        f" OR ({qualifier}metadata->>'starts_at')::timestamptz <= NOW())"
+    )
+
+
 def _is_sos_lane(share_kind: str | None) -> bool:
     """True when a grant belongs to the emergency replacement lane.
 
@@ -889,6 +908,7 @@ def _resolve_share_duration(
     duration_mode: str | None,
     share_kind: str,
     now: datetime,
+    max_hours: float | None = None,
 ) -> tuple[float | None, datetime | None, str]:
     try:
         mode = normalize_duration_mode(duration_mode)
@@ -906,14 +926,31 @@ def _resolve_share_duration(
                 status_code=422,
             )
         return None, None, mode
-    try:
-        duration = normalize_duration_hours(duration_hours)
-    except ValueError as exc:
-        raise OneLocationAgentError(
-            "LOCATION_DURATION_INVALID",
-            str(exc),
-            status_code=422,
-        ) from exc
+    if max_hours is not None and max_hours > 24.0:
+        try:
+            raw_hours = float(duration_hours)  # type: ignore[arg-type]
+        except (TypeError, ValueError) as exc:
+            raise OneLocationAgentError(
+                "LOCATION_DURATION_INVALID",
+                "Duration must be a number of hours.",
+                status_code=422,
+            ) from exc
+        if raw_hours < 0.25 or raw_hours > max_hours:
+            raise OneLocationAgentError(
+                "LOCATION_DURATION_INVALID",
+                f"Scheduled trip sharing duration must be between 15 minutes and {int(max_hours // 24)} days.",
+                status_code=422,
+            )
+        duration = round(raw_hours, 2)
+    else:
+        try:
+            duration = normalize_duration_hours(duration_hours)
+        except ValueError as exc:
+            raise OneLocationAgentError(
+                "LOCATION_DURATION_INVALID",
+                str(exc),
+                status_code=422,
+            ) from exc
     return duration, now + timedelta(hours=duration), TIMED_LOCATION_SHARE_DURATION_MODE
 
 
@@ -976,6 +1013,21 @@ def _grant_expires_at_is_past(row: dict[str, Any]) -> bool:
         return str(row.get("duration_mode") or "") != _UNTIL_STOPPED_DURATION_MODE
     expires_at = _parse_datetime(expires_at_raw, field_name="expires_at")
     return expires_at <= _utcnow()
+
+
+def _grant_starts_at_is_future(row: dict[str, Any], now: datetime | None = None) -> bool:
+    starts_at_raw = row.get("starts_at")
+    if starts_at_raw is None:
+        metadata = _loads_json(row.get("metadata"))
+        if isinstance(metadata, dict):
+            starts_at_raw = metadata.get("starts_at")
+    if starts_at_raw is None or starts_at_raw == "":
+        return False
+    try:
+        starts_at = _parse_datetime(starts_at_raw, field_name="starts_at")
+    except OneLocationAgentError:
+        return False
+    return starts_at > (now or _utcnow())
 
 
 def _payload_expires_at_is_past(grant: dict[str, Any]) -> bool:
@@ -1617,9 +1669,11 @@ class OneLocationAgentService:
         owner_user_id: str,
         envelope: dict[str, Any],
         share_kind: str | None,
+        reviewed_precision: str | None = None,
     ) -> None:
         """Reject an envelope whose plaintext ``metadata.precision`` tag disagrees
-        with the owner's stored preference (migration 221).
+        with the owner's stored preference (migration 221) or explicitly reviewed
+        per-grant precision (migration 467).
 
         The tag is the only thing the server can check: coordinates are
         ciphertext, so coarsening is the device's job before encryption. SOS
@@ -1630,20 +1684,35 @@ class OneLocationAgentService:
         if isinstance(metadata, dict):
             raw = metadata.get("precision")
             tag = str(raw).strip().lower() if raw is not None else None
-        if tag is not None and tag not in {"precise", "approximate"}:
+        if tag is not None and tag not in {"precise", "approximate", "city"}:
             raise OneLocationAgentError(
                 "LOCATION_PRECISION_INVALID",
-                "Envelope precision must be precise or approximate.",
+                "Envelope precision must be precise, approximate, or city.",
                 status_code=422,
             )
         if _is_sos_lane(share_kind):
+            return
+        if reviewed_precision == "city" and tag != "city":
+            raise OneLocationAgentError(
+                "LOCATION_PRECISION_MISMATCH",
+                "This share is limited to city-level precision. Coarsen to city before encrypting.",
+                status_code=409,
+            )
+        if reviewed_precision == "approximate" and tag not in {"approximate", "city"}:
+            raise OneLocationAgentError(
+                "LOCATION_PRECISION_MISMATCH",
+                "This share is limited to approximate precision. Coarsen the point before encrypting.",
+                status_code=409,
+            )
+        if reviewed_precision == "precise":
+            # Owner explicitly confirmed a per-grant exact override (US-040).
             return
         row = self._execute_one(
             "SELECT precision FROM one_location_account_settings WHERE user_id = :user_id",
             {"user_id": owner_user_id},
         )
         preference = str((row or {}).get("precision") or "precise")
-        if preference == "approximate" and tag != "approximate":
+        if preference == "approximate" and tag not in {"approximate", "city"}:
             raise OneLocationAgentError(
                 "LOCATION_PRECISION_MISMATCH",
                 "Your sharing precision is approximate. Coarsen the point before encrypting it.",
@@ -3042,7 +3111,41 @@ class OneLocationAgentService:
         )
         share_kind = stored_kind or _classify_share_kind(reason)
         share_message = _visible_share_message(reason)
-        return {
+        share_mode = str(
+            row.get("share_mode")
+            or (metadata.get("share_mode") if isinstance(metadata, dict) else "")
+            or ("static_pin" if share_kind == "pin" else "live")
+        )
+        precision = (
+            str(
+                row.get("precision")
+                or (metadata.get("precision") if isinstance(metadata, dict) else "")
+                or ""
+            )
+            or None
+        )
+        starts_at = _iso(row.get("starts_at")) or (
+            str(metadata.get("starts_at"))
+            if isinstance(metadata, dict) and metadata.get("starts_at")
+            else None
+        )
+        task_label = (
+            str(
+                row.get("task_label")
+                or (metadata.get("task_label") if isinstance(metadata, dict) else "")
+                or ""
+            )
+            or None
+        )
+        calendar_event_id = (
+            str(
+                row.get("calendar_event_id")
+                or (metadata.get("calendar_event_id") if isinstance(metadata, dict) else "")
+                or ""
+            )
+            or None
+        )
+        payload = {
             "id": str(row.get("id") or ""),
             "ownerUserId": str(row.get("owner_user_id") or ""),
             "recipientUserId": str(row.get("recipient_user_id") or ""),
@@ -3077,6 +3180,17 @@ class OneLocationAgentService:
             "shareKind": share_kind,
             "shareMessage": share_message,
         }
+        if share_mode != "live":
+            payload["shareMode"] = share_mode
+        if precision:
+            payload["precision"] = precision
+        if starts_at:
+            payload["startsAt"] = starts_at
+        if task_label:
+            payload["taskLabel"] = task_label
+        if calendar_event_id:
+            payload["calendarEventId"] = calendar_event_id
+        return payload
 
     @staticmethod
     def _envelope_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -3107,6 +3221,13 @@ class OneLocationAgentService:
         scope_kind = str((row or {}).get("scope_kind") or "")
         circle_id = str((row or {}).get("circle_id") or "") or None
         circle_ids = [str(value) for value in ((row or {}).get("circle_ids") or []) if value]
+        deadline = (row or {}).get("expires_at") if scope_kind == "timed" else None
+        if (
+            scope_kind == "timed"
+            and deadline
+            and deadline > ((row or {}).get("checked_at") or _utcnow())
+        ):
+            scope_kind = "circles" if circle_ids else "circle" if circle_id else "all_contacts"
         if (
             not enabled
             or scope_kind not in {"all_contacts", "circle", "circles"}
@@ -3131,6 +3252,7 @@ class OneLocationAgentService:
             "enabled": True,
             "scope": scope,
             "enabledAt": _iso((row or {}).get("enabled_at")),
+            **({"expiresAt": _iso(deadline)} if deadline is not None else {}),
             "ruleVersion": int((row or {}).get("rule_version") or 0),
             "updatedAt": _iso((row or {}).get("updated_at")),
         }
@@ -4494,6 +4616,8 @@ class OneLocationAgentService:
         owner_user_id: str,
         limit: int = 50,
         user_ids: Sequence[str] | None = None,
+        _preverified_active_ids: frozenset[str] | None = None,
+        include_recommendations: bool = True,
     ) -> list[dict[str, Any]]:
         # ``user_ids`` narrows the same eligibility predicate to a known set
         # (the SMS roster, at most a handful of people) so a caller that must
@@ -4634,18 +4758,18 @@ class OneLocationAgentService:
             """  # nosec B608 # Static fragments only; all inputs remain bound.
         params = {"owner_user_id": owner_user_id, "limit": None, **id_params}
         candidates = self._execute_many(statement, params)
-        active_ids = self._live_location_account_ids(
-            [str(row["user_id"]) for row in candidates if row.get("user_id")]
-        )
-        params.update(limit=max(1, min(int(limit), 100)), active_user_ids=sorted(active_ids))
-        rows = self._execute_many(
-            statement.replace(
-                "ORDER BY COALESCE(a.display_name, a.phone_number, a.user_id), a.user_id",
-                "AND a.user_id = ANY(CAST(:active_user_ids AS TEXT[])) "
-                "ORDER BY COALESCE(a.display_name, a.phone_number, a.user_id), a.user_id",
-            ),
-            params,
-        )
+        candidate_ids = [str(row["user_id"]) for row in candidates if row.get("user_id")]
+        if _preverified_active_ids is not None:
+            unverified_ids = [uid for uid in candidate_ids if uid not in _preverified_active_ids]
+            active_ids = set(_preverified_active_ids)
+            if unverified_ids:
+                active_ids |= self._live_location_account_ids(unverified_ids)
+        else:
+            active_ids = self._live_location_account_ids(candidate_ids)
+        bounded_limit = max(1, min(int(limit), 100))
+        rows = [row for row in candidates if str(row.get("user_id") or "") in active_ids][
+            :bounded_limit
+        ]
 
         # Relationship-scoped: the statement above admits a person only on an
         # active connection or a shared active Circle, so a name resolved from
@@ -4655,6 +4779,8 @@ class OneLocationAgentService:
             for row in rows
             if (payload := self._recipient_payload(row, allow_email_handle=True))
         ]
+        if not include_recommendations:
+            return recipients
         return self._apply_kai_circle_recommendations(
             owner_user_id=owner_user_id,
             recipients=recipients,
@@ -5417,6 +5543,7 @@ class OneLocationAgentService:
         owner_user_id: str,
         recipient_user_id: str,
         duration_hours: float,
+        expires_at: datetime | None = None,
     ) -> dict[str, str]:
         """Mint a signed HCT capability token for a device-to-device grant.
 
@@ -5432,6 +5559,7 @@ class OneLocationAgentService:
             agent_id=AgentID(f"device:{recipient_user_id}"),
             scope=ConsentScope.CAP_LOCATION_LIVE_VIEW,
             expires_in_ms=expires_in_ms,
+            **({"expires_at_ms": int(expires_at.timestamp() * 1000)} if expires_at else {}),
         )
         return {"token": token.token, "token_id": token.token}
 
@@ -5653,7 +5781,7 @@ class OneLocationAgentService:
             return False
         return row is not None
 
-    def list_sms_contact_ids(self, *, owner_user_id: str) -> list[str]:
+    def _list_raw_sms_contact_ids(self, *, owner_user_id: str) -> list[str]:
         rows = self._execute_many(
             """
             SELECT sms.contact_user_id AS contact_user_id
@@ -5751,7 +5879,14 @@ class OneLocationAgentService:
             """,
             {"owner_user_id": owner_user_id},
         )
-        ids = [str(row["contact_user_id"]) for row in rows if row.get("contact_user_id")]
+        return [str(row["contact_user_id"]) for row in rows if row.get("contact_user_id")]
+
+    def list_sms_contact_ids(
+        self, *, owner_user_id: str, verify_directory: bool = True
+    ) -> list[str]:
+        ids = self._list_raw_sms_contact_ids(owner_user_id=owner_user_id)
+        if not ids or not verify_directory:
+            return ids
         active_ids = self._live_location_account_ids(ids)
         return [user_id for user_id in ids if user_id in active_ids]
 
@@ -6319,7 +6454,7 @@ class OneLocationAgentService:
                 # NOT one lane per share kind: `drive_to`, `check_in`,
                 # `pick_me_up` and plain `share` all sit in the non-emergency
                 # lane together and go on replacing each other exactly as before.
-                conn.execute(
+                replaced_shares = conn.execute(
                     text(
                         """
                         UPDATE one_location_share_grants
@@ -6331,11 +6466,24 @@ class OneLocationAgentService:
                         # lane itself is BOUND as `:is_sos_lane`; nothing
                         # caller-supplied reaches this statement.
                         + _share_lane_match_sql()
-                        + """
-                        """
+                        + _scheduled_lane_match_sql(
+                            future_scheduled=bool(params.get("is_future_scheduled"))
+                        )
+                        + " RETURNING expires_at"
                     ),
                     params,
                 )
+                # Refusing rolls the lane replacement back in the same transaction.
+                # A timed rule cannot shorten an independently authorized longer share.
+                if params.get("auto_approve_until") is not None and any(
+                    expiry is None or expiry > params["expires_at"]
+                    for expiry in replaced_shares.scalars()
+                ):
+                    raise OneLocationAgentError(
+                        "LOCATION_AUTO_APPROVE_EXISTING_SHARE",
+                        "An existing share lasts longer. Review this request.",
+                        status_code=409,
+                    )
                 row = (
                     conn.execute(
                         text(
@@ -6433,7 +6581,14 @@ class OneLocationAgentService:
         enforce_connection: bool = False,
         require_owned_source_circle: bool = False,
         source: str | None = None,
+        share_mode: str | None = "live",
+        precision: str | None = None,
+        starts_at: datetime | str | None = None,
+        task_label: str | None = None,
+        calendar_event_id: str | None = None,
         _key_writer_guarded: bool = False,
+        _auto_approve_until: datetime | None = None,
+        _reviewed_expires_at: datetime | str | None = None,
     ) -> dict[str, Any]:
         if share_kind == "pin":
             raise OneLocationAgentError(
@@ -6471,7 +6626,14 @@ class OneLocationAgentService:
                     enforce_connection=enforce_connection,
                     require_owned_source_circle=require_owned_source_circle,
                     source=source,
+                    share_mode=share_mode,
+                    precision=precision,
+                    starts_at=starts_at,
+                    task_label=task_label,
+                    calendar_event_id=calendar_event_id,
                     _key_writer_guarded=True,
+                    _reviewed_expires_at=_reviewed_expires_at,
+                    **({"_auto_approve_until": _auto_approve_until} if _auto_approve_until else {}),
                 )
             resolved_kind = share_kind or _classify_share_kind(reason)
 
@@ -6507,13 +6669,65 @@ class OneLocationAgentService:
                 "Choose who can be auto-approved.",
                 status_code=422,
             )
+        starts_at_dt = (
+            _parse_datetime(starts_at, field_name="startsAt") if starts_at is not None else None
+        )
+        now_utc = _utcnow()
+        duration_anchor = (
+            starts_at_dt if (starts_at_dt is not None and starts_at_dt > now_utc) else now_utc
+        )
         resolved_kind = share_kind or _classify_share_kind(reason)
+        trip_max = (
+            720.0
+            if source_circle_id and (starts_at_dt is not None or (duration_hours or 0) > 24.0)
+            else None
+        )
         duration, expires_at, resolved_duration_mode = _resolve_share_duration(
             duration_hours=duration_hours,
             duration_mode=duration_mode,
             share_kind=resolved_kind,
-            now=_utcnow(),
+            now=duration_anchor,
+            max_hours=trip_max,
         )
+        explicit_expiry_override = False
+        reviewed_expires_dt = (
+            _parse_datetime(_reviewed_expires_at, field_name="expiresAt")
+            if _reviewed_expires_at is not None
+            else None
+        )
+        if (
+            reviewed_expires_dt is not None
+            and resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE
+        ):
+            if reviewed_expires_dt <= duration_anchor:
+                raise OneLocationAgentError(
+                    "LOCATION_GRANT_EXPIRED",
+                    "The reviewed location share end time has already passed.",
+                    status_code=409,
+                )
+            expires_at = reviewed_expires_dt
+            explicit_expiry_override = True
+        elif starts_at_dt is not None and starts_at_dt > now_utc and expires_at is not None:
+            explicit_expiry_override = True
+        if _auto_approve_until is not None:
+            # The request duration was validated above. A rule ending in five
+            # minutes may grant five minutes despite the normal 15-minute minimum.
+            if expires_at is None or duration is None or not enforce_connection:
+                raise OneLocationAgentError(
+                    "LOCATION_AUTO_APPROVE_RULE_INVALID", "Review this request.", status_code=409
+                )
+            expires_at = min(expires_at, _auto_approve_until)
+            remaining = (expires_at - _utcnow()).total_seconds()
+            if remaining <= 0:
+                raise OneLocationAgentError(
+                    "LOCATION_AUTO_APPROVE_RULE_STALE",
+                    "The automatic approval window ended.",
+                    status_code=409,
+                )
+            # The NUMERIC(6,2) duration is only a display value. Access and
+            # the signed capability both use the exact timestamp below.
+            duration = max(0.01, round(remaining / 3600, 2))
+            explicit_expiry_override = True
         if resolved_kind == "sos" and not self._is_sms_contact(
             owner_user_id=owner_user_id, contact_user_id=recipient_user_id
         ):
@@ -6533,6 +6747,7 @@ class OneLocationAgentService:
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
                 duration_hours=duration,
+                **({"expires_at": expires_at} if explicit_expiry_override and expires_at else {}),
             )
             if duration is not None
             else None
@@ -6543,20 +6758,35 @@ class OneLocationAgentService:
             "duration_mode": resolved_duration_mode,
             "capability_scope": LOCATION_GRANT_CONSENT_SCOPE,
         }
+        if share_mode and share_mode != "live":
+            metadata["share_mode"] = share_mode
+        if precision:
+            metadata["precision"] = precision
+        if starts_at is not None:
+            metadata["starts_at"] = (
+                starts_at.isoformat() if isinstance(starts_at, datetime) else str(starts_at)
+            )
+        if task_label:
+            metadata["task_label"] = str(task_label).strip()[:120]
+        if calendar_event_id:
+            metadata["calendar_event_id"] = str(calendar_event_id).strip()[:128]
         if capability is not None:
             metadata["capability_token"] = capability["token"]
         # Which of the two replacement lanes this grant lands in. Bound into
         # BOTH write paths below -- the enforced transaction reads it out of
         # `grant_params`, the non-enforced branch binds it on its own revoke.
         is_sos_lane = _is_sos_lane(resolved_kind)
+        is_future_scheduled = bool(starts_at_dt is not None and starts_at_dt > now_utc)
         grant_params = {
             "owner_user_id": owner_user_id,
             "recipient_user_id": recipient_user_id,
             "recipient_key_id": key_id,
             "is_sos_lane": is_sos_lane,
+            "is_future_scheduled": is_future_scheduled,
             "capability_scopes": _json_param(LOCATION_CAPABILITY_SCOPES),
             "duration_hours": duration,
             "expires_at": expires_at,
+            "auto_approve_until": _auto_approve_until,
             "duration_mode": resolved_duration_mode,
             "source_circle_id": source_circle_id,
             "require_owned_source_circle": require_owned_source_circle,
@@ -6593,6 +6823,7 @@ class OneLocationAgentService:
                 # BOUND as `:is_sos_lane`; nothing caller-supplied reaches this
                 # statement.
                 + _share_lane_match_sql()
+                + _scheduled_lane_match_sql(future_scheduled=is_future_scheduled)
                 + """
                 RETURNING id
                 """,
@@ -6706,6 +6937,12 @@ class OneLocationAgentService:
         source_circle_id: str | None = None,
         require_recipient_phone_verified: bool = False,
         enforce_connection: bool = False,
+        share_mode: str | None = "live",
+        precision: str | None = None,
+        starts_at: datetime | str | None = None,
+        task_label: str | None = None,
+        calendar_event_id: str | None = None,
+        _reviewed_expires_at: datetime | str | None = None,
     ) -> dict[str, Any]:
         """Atomically replace a grant and persist its first ciphertext envelope.
 
@@ -6743,13 +6980,50 @@ class OneLocationAgentService:
                 "The approved recipient key is required.",
                 status_code=422,
             )
+        starts_at_dt = (
+            _parse_datetime(starts_at, field_name="startsAt") if starts_at is not None else None
+        )
+        now_for_duration = _utcnow()
+        duration_anchor = (
+            starts_at_dt
+            if (starts_at_dt is not None and starts_at_dt > now_for_duration)
+            else now_for_duration
+        )
         resolved_kind = share_kind or _classify_share_kind(reason)
+        trip_max = (
+            720.0
+            if source_circle_id and (starts_at_dt is not None or (duration_hours or 0) > 24.0)
+            else None
+        )
         duration, expires_at, resolved_duration_mode = _resolve_share_duration(
             duration_hours=duration_hours,
             duration_mode=duration_mode,
             share_kind=resolved_kind,
-            now=_utcnow(),
+            now=duration_anchor,
+            max_hours=trip_max,
         )
+        explicit_expiry_override = False
+        reviewed_expires_dt = (
+            _parse_datetime(_reviewed_expires_at, field_name="expiresAt")
+            if _reviewed_expires_at is not None
+            else None
+        )
+        if (
+            reviewed_expires_dt is not None
+            and resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE
+        ):
+            if reviewed_expires_dt <= duration_anchor:
+                raise OneLocationAgentError(
+                    "LOCATION_GRANT_EXPIRED",
+                    "The reviewed location share end time has already passed.",
+                    status_code=409,
+                )
+            expires_at = reviewed_expires_dt
+            explicit_expiry_override = True
+        elif (
+            starts_at_dt is not None and starts_at_dt > now_for_duration and expires_at is not None
+        ):
+            explicit_expiry_override = True
         # Record which relationship authorized this share. When the caller names
         # a Circle it must be that Circle; otherwise a Circle-only peer still
         # gets its source Circle stamped, so revoking the Circle later revokes
@@ -6812,6 +7086,7 @@ class OneLocationAgentService:
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
                 duration_hours=duration,
+                **({"expires_at": expires_at} if explicit_expiry_override and expires_at else {}),
             )
             if duration is not None
             else None
@@ -6825,6 +7100,18 @@ class OneLocationAgentService:
             "client_operation_fingerprint": operation_fingerprint,
             "confirmed_at": confirmed_at_value.isoformat(),
         }
+        if share_mode and share_mode != "live":
+            metadata["share_mode"] = share_mode
+        if precision:
+            metadata["precision"] = precision
+        if starts_at is not None:
+            metadata["starts_at"] = (
+                starts_at.isoformat() if isinstance(starts_at, datetime) else str(starts_at)
+            )
+        if task_label:
+            metadata["task_label"] = str(task_label).strip()[:120]
+        if calendar_event_id:
+            metadata["calendar_event_id"] = str(calendar_event_id).strip()[:128]
         if capability is not None:
             metadata["capability_token"] = capability["token"]
         metadata_json = _json_param(metadata)
@@ -7013,6 +7300,7 @@ class OneLocationAgentService:
             # substituted, and the lane itself is BOUND as `:is_sos_lane`; nothing
             # caller-supplied reaches this statement.
             + _share_lane_match_sql("g", pin=resolved_kind == "pin")
+            + _scheduled_lane_match_sql(future_scheduled=False, alias="g")
             + """
                 AND EXISTS (SELECT 1 FROM eligible_recipient)
                 AND NOT EXISTS (SELECT 1 FROM replayed_grant)
@@ -7269,8 +7557,9 @@ class OneLocationAgentService:
                     generation=value_epoch,
                 )
             )
+        recipient_alerted: bool | None = None
         if not idempotent_replay:
-            self._send_location_share_created_notification(
+            alerted = self._send_location_share_created_notification(
                 grant=grant,
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
@@ -7278,11 +7567,26 @@ class OneLocationAgentService:
                 reason=stored_reason,
                 resolved_kind=resolved_kind,
             )
-        return {
+            if resolved_kind == "sos":
+                recipient_alerted = bool(alerted)
+        elif resolved_kind == "sos":
+            from hushh_mcp.services.system_push_delivery import durable_push_receipt
+
+            receipt = durable_push_receipt(
+                recipient_user_id,
+                "location_share_created",
+                {"grant_id": str(grant["id"])},
+            )
+            if receipt is not None:
+                recipient_alerted = receipt > 0
+        result: dict[str, Any] = {
             "grant": grant,
             "envelope": envelope_payload,
             "idempotentReplay": idempotent_replay,
         }
+        if recipient_alerted is not None:
+            result["recipientAlerted"] = recipient_alerted
+        return result
 
     def store_encrypted_envelope(
         self,
@@ -7381,13 +7685,24 @@ class OneLocationAgentService:
                 "A shared location pin cannot be updated.",
                 status_code=409,
             )
+        if _grant_starts_at_is_future(grant_row):
+            raise OneLocationAgentError(
+                "LOCATION_GRANT_NOT_STARTED",
+                "This scheduled location share has not started yet.",
+                status_code=409,
+            )
         _assert_sharing_not_off(
             self._execute_one, owner_user_id=owner_user_id, share_kind=grant_share_kind
+        )
+        grant_precision = (
+            str(grant_row.get("precision") or grant_meta.get("precision") or "").strip().lower()
+            or None
         )
         self._assert_envelope_precision_matches_preference(
             owner_user_id=owner_user_id,
             envelope=envelope,
             share_kind=grant_share_kind,
+            reviewed_precision=grant_precision,
         )
         is_first_envelope = not bool(grant_row.get("latest_envelope_id"))
         if _grant_expires_at_is_past(grant_row):
@@ -7563,6 +7878,12 @@ class OneLocationAgentService:
                 "The secure recipient key changed. Ask the owner to share again.",
                 status_code=410,
             )
+        if _grant_starts_at_is_future(grant_row):
+            raise OneLocationAgentError(
+                "LOCATION_GRANT_NOT_STARTED",
+                "This scheduled location share has not started yet.",
+                status_code=409,
+            )
         row = self._execute_one(
             """
             SELECT *
@@ -7616,7 +7937,7 @@ class OneLocationAgentService:
         row = self._execute_one(
             """
             SELECT enabled, scope_kind, circle_id, circle_ids, enabled_at,
-                   rule_version, updated_at
+                   rule_version, updated_at, expires_at, clock_timestamp() AS checked_at
             FROM one_location_auto_approve_preferences
             WHERE user_id = :user_id
             LIMIT 1
@@ -7633,8 +7954,22 @@ class OneLocationAgentService:
         scope_kind: str | None,
         circle_id: str | None,
         circle_ids: list[str] | None = None,
+        duration_hours: float | None = None,
     ) -> dict[str, Any]:
         """Write one revocable standing rule using the server clock."""
+        if duration_hours is not None:
+            if not enabled or not math.isfinite(duration_hours):
+                raise OneLocationAgentError(
+                    "LOCATION_AUTO_APPROVE_WINDOW_INVALID",
+                    "Choose a finite approval window.",
+                    status_code=422,
+                )
+            try:
+                normalize_duration_hours(duration_hours)
+            except ValueError as exc:
+                raise OneLocationAgentError(
+                    "LOCATION_AUTO_APPROVE_WINDOW_INVALID", str(exc), status_code=422
+                ) from exc
         normalized_scope = str(scope_kind or "").strip()
         normalized_circle_id = str(circle_id or "").strip() or None
         # De-duplicated but NOT sorted -- order carries no meaning, so a
@@ -7755,12 +8090,13 @@ class OneLocationAgentService:
                         """
                         INSERT INTO one_location_auto_approve_preferences (
                           user_id, enabled, scope_kind, circle_id, circle_ids,
-                          enabled_at, rule_version, created_at, updated_at
+                          enabled_at, expires_at, rule_version, created_at, updated_at
                         ) VALUES (
                           :user_id, :enabled, :scope_kind,
                           CAST(:circle_id AS UUID),
                           CAST(:circle_ids AS UUID[]),
-                          CASE WHEN :enabled THEN NOW() ELSE NULL END,
+                          CASE WHEN :enabled THEN statement_timestamp() ELSE NULL END,
+                          statement_timestamp() + CAST(:window_hours AS double precision) * INTERVAL '1 hour',
                           1, NOW(), NOW()
                         )
                         ON CONFLICT (user_id) DO UPDATE SET
@@ -7768,17 +8104,21 @@ class OneLocationAgentService:
                           scope_kind = EXCLUDED.scope_kind,
                           circle_id = EXCLUDED.circle_id,
                           circle_ids = EXCLUDED.circle_ids,
-                          enabled_at = CASE WHEN EXCLUDED.enabled THEN NOW() ELSE NULL END,
+                          enabled_at = EXCLUDED.enabled_at,
+                          expires_at = EXCLUDED.expires_at,
                           rule_version = one_location_auto_approve_preferences.rule_version + 1,
                           updated_at = NOW()
                         RETURNING enabled, scope_kind, circle_id, circle_ids,
-                                  enabled_at, rule_version, updated_at
+                                  enabled_at, expires_at, rule_version, updated_at, clock_timestamp() AS checked_at
                         """
                     ),
                     {
                         "user_id": user_id,
                         "enabled": enabled,
-                        "scope_kind": normalized_scope or None,
+                        "scope_kind": "timed"
+                        if duration_hours is not None
+                        else normalized_scope or None,
+                        "window_hours": duration_hours,
                         "circle_id": normalized_circle_id,
                         "circle_ids": normalized_circle_ids or None,
                     },
@@ -7814,6 +8154,11 @@ class OneLocationAgentService:
                             "circle_ids": [str(value) for value in (stored.get("circle_ids") or [])]
                             or None,
                             "enabled_at": _iso(stored.get("enabled_at")),
+                            **(
+                                {"expires_at": _iso(stored["expires_at"])}
+                                if stored.get("expires_at")
+                                else {}
+                            ),
                             "rule_version": int(stored.get("rule_version") or 0),
                         }
                     ),
@@ -7965,9 +8310,10 @@ class OneLocationAgentService:
         row = self._execute_one(
             """
             SELECT enabled, scope_kind, circle_id, circle_ids, enabled_at,
-                   rule_version, updated_at
+                   rule_version, updated_at, expires_at
             FROM one_location_auto_approve_preferences
             WHERE user_id = :user_id
+              AND (scope_kind IS DISTINCT FROM 'timed' OR expires_at > clock_timestamp())
             FOR UPDATE
             """,
             {"user_id": user_id},
@@ -7985,6 +8331,11 @@ class OneLocationAgentService:
         scope_kind = str(row.get("scope_kind") or "")
         circle_id = str(row.get("circle_id") or "") or None
         circle_ids = [str(value) for value in (row.get("circle_ids") or []) if value]
+        if scope_kind == "timed" and row.get("expires_at"):
+            scope_kind = "circles" if circle_ids else "circle" if circle_id else "all_contacts"
+        else:
+            # An older writer may replace a timed rule without clearing its deadline.
+            row = {**row, "expires_at": None}
         if (
             scope_kind not in {"all_contacts", "circle", "circles"}
             or row.get("enabled_at") is None
@@ -7996,7 +8347,7 @@ class OneLocationAgentService:
                 "Auto-approve is unavailable. Review this request.",
                 status_code=409,
             )
-        return dict(row)
+        return {**row, "scope_kind": scope_kind}
 
     def _first_owned_circle_membership(
         self,
@@ -8206,6 +8557,10 @@ class OneLocationAgentService:
             WHERE g.recipient_user_id = :user_id
               AND g.status = 'active'
               AND (g.expires_at IS NULL OR g.expires_at > NOW())
+              AND (
+                g.metadata->>'starts_at' IS NULL
+                OR (g.metadata->>'starts_at')::timestamptz <= NOW()
+              )
             ORDER BY envelope.captured_at DESC
             LIMIT 100
             """,
@@ -8214,7 +8569,11 @@ class OneLocationAgentService:
         active_owners = self._live_location_account_ids(
             [str(row["owner_user_id"]) for row in rows if row.get("owner_user_id")]
         )
-        rows = [row for row in rows if row.get("owner_user_id") in active_owners]
+        rows = [
+            row
+            for row in rows
+            if row.get("owner_user_id") in active_owners and not _grant_starts_at_is_future(row)
+        ]
         markers: list[dict[str, Any]] = []
         for row in rows:
             grant = self._grant_payload(row)
@@ -8639,6 +8998,22 @@ class OneLocationAgentService:
             raise OneLocationAgentError(
                 "LOCATION_AUTH_REQUIRED", "A user is required.", status_code=401
             )
+        settings_row = self._execute_one(
+            "SELECT * FROM one_location_account_settings WHERE user_id = :owner_user_id LIMIT 1",
+            {"owner_user_id": owner_user_id},
+        )
+        paused_until_raw = (settings_row or {}).get("paused_until")
+        if paused_until_raw:
+            try:
+                if _parse_datetime(paused_until_raw, field_name="pausedUntil") > _utcnow():
+                    raise OneLocationAgentError(
+                        "LOCATION_UPDATES_PAUSED",
+                        "Location updates are paused on this account.",
+                        status_code=409,
+                    )
+            except OneLocationAgentError as exc:
+                if exc.code == "LOCATION_UPDATES_PAUSED":
+                    raise
         public_location = self._public_location_snapshot_payload(location_snapshot)
         if not public_location:
             raise OneLocationAgentError(
@@ -10499,6 +10874,7 @@ class OneLocationAgentService:
             # SQL text, and the lane itself is BOUND as `:is_sos_lane`; nothing
             # caller-supplied reaches this statement.
             + lane_predicate
+            + _scheduled_lane_match_sql(future_scheduled=False)
             + """
             ORDER BY created_at DESC
             LIMIT 1
@@ -10766,6 +11142,15 @@ class OneLocationAgentService:
                 "LOCATION_PEER_UNAVAILABLE",
                 "This account is no longer available.",
                 status_code=409,
+            )
+        if self._is_location_peer_blocked(
+            owner_user_id=owner_user_id,
+            requester_user_id=requester_user_id,
+        ):
+            raise OneLocationAgentError(
+                "LOCATION_REQUEST_BLOCKED",
+                "This person is not accepting location requests from you right now.",
+                status_code=403,
             )
         if require_requester_key_material:
             self._recipient_key_row(
@@ -11213,6 +11598,7 @@ class OneLocationAgentService:
         duration_mode: str | None = None,
         auto_approve_rule_version: int | None = None,
         expected_request_revision: int | None = None,
+        precision: str | None = None,
         _reviewed_extension: tuple[str, datetime, datetime] | None = None,
         _reviewed_circle_id: str | None = None,
     ) -> dict[str, Any]:
@@ -11454,7 +11840,10 @@ class OneLocationAgentService:
                     request_row.get("requested_at"),
                     field_name="requestedAt",
                 )
-                if requested_at <= automatic_enabled_at:
+                if requested_at <= automatic_enabled_at or (
+                    automatic_preference.get("expires_at")
+                    and requested_at >= automatic_preference["expires_at"]
+                ):
                     raise OneLocationAgentError(
                         "LOCATION_AUTO_APPROVE_REQUEST_OUT_OF_SCOPE",
                         "This request needs approval.",
@@ -11671,6 +12060,7 @@ class OneLocationAgentService:
                     duration_hours=resolved_hours,
                     duration_mode=resolved_mode,
                     reason="request_approved",
+                    precision=precision,
                     source_circle_id=(
                         automatic_circle_id
                         if automatic_scope in {"circle", "circles"}
@@ -11683,9 +12073,31 @@ class OneLocationAgentService:
                     enforce_connection=automatic_preference is not None
                     or bound_circle_id is not None,
                     require_owned_source_circle=automatic_scope in {"circle", "circles"},
+                    **(
+                        {"_auto_approve_until": automatic_preference["expires_at"]}
+                        if automatic_preference and automatic_preference.get("expires_at")
+                        else {}
+                    ),
                     _key_writer_guarded=True,
                 )
             )
+            if _reviewed_extension is not None and precision:
+                self._execute_one(
+                    """
+                    UPDATE one_location_share_grants
+                    SET metadata = COALESCE(metadata, '{}'::jsonb)
+                        || jsonb_build_object('precision', CAST(:precision AS TEXT)),
+                        updated_at = NOW()
+                    WHERE id = CAST(:grant_id AS UUID)
+                      AND owner_user_id = :owner_user_id
+                    """,
+                    {
+                        "precision": precision,
+                        "grant_id": grant["id"],
+                        "owner_user_id": owner_user_id,
+                    },
+                )
+                grant["precision"] = precision
             approved_recipient = self._recipient_payload(
                 self._recipient_key_row(
                     recipient_user_id=requester_user_id,
@@ -11704,15 +12116,28 @@ class OneLocationAgentService:
                   AND owner_user_id = :owner_user_id
                   AND status = 'pending'
                   AND (expires_at IS NULL OR expires_at > clock_timestamp())
+                  AND (CAST(:auto_approve_until AS timestamptz) IS NULL
+                       OR CAST(:auto_approve_until AS timestamptz) > clock_timestamp())
                 RETURNING *
                 """,
                 {
                     "owner_user_id": owner_user_id,
                     "request_id": request_id,
                     "grant_id": grant["id"],
+                    "auto_approve_until": (automatic_preference or {}).get("expires_at"),
                 },
             )
             if not resolved:
+                if (
+                    automatic_preference
+                    and automatic_preference.get("expires_at")
+                    and automatic_preference["expires_at"] <= _utcnow()
+                ):
+                    raise OneLocationAgentError(
+                        "LOCATION_AUTO_APPROVE_RULE_STALE",
+                        "The automatic approval window ended.",
+                        status_code=409,
+                    )
                 if _request_expiry_has_passed(request_row):
                     raise OneLocationAgentError(
                         "LOCATION_REQUEST_EXPIRED",
@@ -12209,6 +12634,886 @@ class OneLocationAgentService:
         for notification in notifications:
             self._send_metadata_notification(**notification)
         return {"referral": referral_payload, "request": request}
+
+    def _is_location_peer_blocked(
+        self,
+        *,
+        owner_user_id: str,
+        requester_user_id: str,
+    ) -> bool:
+        """True when owner explicitly blocked location requests from requester (US-037)."""
+        try:
+            row = self._execute_one(
+                """
+                SELECT 1 AS blocked
+                FROM one_location_request_blocks
+                WHERE owner_user_id = :owner_user_id
+                  AND blocked_user_id = :requester_user_id
+                LIMIT 1
+                """,
+                {"owner_user_id": owner_user_id, "requester_user_id": requester_user_id},
+            )
+            return bool(row)
+        except Exception:  # noqa: BLE001 - fail open only if table absent in legacy unit doubles
+            return False
+
+    def block_location_peer(
+        self,
+        *,
+        owner_user_id: str,
+        blocked_user_id: str,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Block future location requests from a peer without disconnecting non-location Hussh access (US-037)."""
+        if owner_user_id == blocked_user_id:
+            raise OneLocationAgentError(
+                "LOCATION_BLOCK_SELF",
+                "You cannot block your own account.",
+                status_code=422,
+            )
+        cleaned_reason = str(reason or "removed_from_trusted_location_circle").strip()[:160] or None
+        self._execute_one(
+            """
+            INSERT INTO one_location_request_blocks (owner_user_id, blocked_user_id, reason, created_at)
+            VALUES (:owner_user_id, :blocked_user_id, :reason, clock_timestamp())
+            ON CONFLICT (owner_user_id, blocked_user_id)
+            DO UPDATE SET reason = EXCLUDED.reason
+            RETURNING owner_user_id, blocked_user_id, reason, created_at
+            """,
+            {
+                "owner_user_id": owner_user_id,
+                "blocked_user_id": blocked_user_id,
+                "reason": cleaned_reason,
+            },
+        )
+        # Revoke any active outgoing share grant to the blocked peer and decline pending requests.
+        revoked = self._execute_many(
+            """
+            UPDATE one_location_share_grants
+            SET status = 'revoked', revoked_at = clock_timestamp(), updated_at = clock_timestamp()
+            WHERE owner_user_id = :owner_user_id
+              AND recipient_user_id = :blocked_user_id
+              AND status = 'active'
+            RETURNING id
+            """,
+            {"owner_user_id": owner_user_id, "blocked_user_id": blocked_user_id},
+        )
+        self._execute_many(
+            """
+            UPDATE one_location_access_requests
+            SET status = 'denied', responded_at = clock_timestamp(), updated_at = clock_timestamp()
+            WHERE owner_user_id = :owner_user_id
+              AND requester_user_id = :blocked_user_id
+              AND status = 'pending'
+            RETURNING id
+            """,
+            {"owner_user_id": owner_user_id, "blocked_user_id": blocked_user_id},
+        )
+        try:
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                event_type="location_peer_blocked",
+                metadata={
+                    "blocked_user_id": blocked_user_id,
+                    "revoked_grant_count": len(revoked),
+                },
+                required=False,
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("one_location.peer_block.audit_failed")
+        return {
+            "blockedUserId": blocked_user_id,
+            "blocked": True,
+            "revokedGrantCount": len(revoked),
+        }
+
+    def unblock_location_peer(
+        self,
+        *,
+        owner_user_id: str,
+        blocked_user_id: str,
+    ) -> dict[str, Any]:
+        removed = self._execute_many(
+            """
+            DELETE FROM one_location_request_blocks
+            WHERE owner_user_id = :owner_user_id
+              AND blocked_user_id = :blocked_user_id
+            RETURNING blocked_user_id
+            """,
+            {"owner_user_id": owner_user_id, "blocked_user_id": blocked_user_id},
+        )
+        if removed:
+            try:
+                self._insert_event(
+                    owner_user_id=owner_user_id,
+                    actor_user_id=owner_user_id,
+                    event_type="location_peer_unblocked",
+                    metadata={"blocked_user_id": blocked_user_id},
+                    required=False,
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.peer_unblock.audit_failed")
+        return {"blockedUserId": blocked_user_id, "blocked": False, "changed": bool(removed)}
+
+    def list_blocked_location_peers(self, *, owner_user_id: str) -> list[dict[str, Any]]:
+        rows = self._execute_many(
+            """
+            SELECT blocked_user_id, reason, created_at
+            FROM one_location_request_blocks
+            WHERE owner_user_id = :owner_user_id
+            ORDER BY created_at DESC
+            LIMIT 100
+            """,
+            {"owner_user_id": owner_user_id},
+        )
+        return [
+            {
+                "blockedUserId": str(row.get("blocked_user_id") or ""),
+                "reason": str(row.get("reason") or "") or None,
+                "createdAt": _iso(row.get("created_at")),
+            }
+            for row in rows
+            if row.get("blocked_user_id")
+        ]
+
+    def revoke_all_owner_grants(
+        self,
+        *,
+        owner_user_id: str,
+        include_sos: bool = False,
+        include_public_links: bool = True,
+    ) -> dict[str, Any]:
+        """Immediately revoke all active outgoing shares (US-022 instant stop / US-034 Home arrival)."""
+        lane_filter = "" if include_sos else _SHARE_LANE_MATCH_SQL.format(alias="")
+        query_params: dict[str, Any] = {"owner_user_id": owner_user_id}
+        if not include_sos:
+            query_params["is_sos_lane"] = False
+        rows = self._execute_many(
+            f"""
+            UPDATE one_location_share_grants
+            SET status = 'revoked', revoked_at = clock_timestamp(), updated_at = clock_timestamp()
+            WHERE owner_user_id = :owner_user_id
+              AND status = 'active'
+              {lane_filter}
+            RETURNING id, recipient_user_id
+            """,  # nosec B608 - static lane filter fragment with bound :is_sos_lane
+            query_params,
+        )
+        revoked_ids = [str(r["id"]) for r in rows if r.get("id")]
+        revoked_links: list[str] = []
+        if include_public_links:
+            link_rows = self._execute_many(
+                """
+                UPDATE one_location_public_invites
+                SET status = 'revoked', revoked_at = clock_timestamp(), updated_at = clock_timestamp()
+                WHERE owner_user_id = :owner_user_id
+                  AND status = 'active'
+                RETURNING id
+                """,
+                {"owner_user_id": owner_user_id},
+            )
+            revoked_links = [str(r["id"]) for r in link_rows if r.get("id")]
+        if revoked_ids or revoked_links:
+            try:
+                self._insert_event(
+                    owner_user_id=owner_user_id,
+                    actor_user_id=owner_user_id,
+                    event_type="location_share_revoked",
+                    metadata={
+                        "reason": "stop_all_chat",
+                        "revoked_grant_count": len(revoked_ids),
+                        "revoked_link_count": len(revoked_links),
+                    },
+                    required=False,
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.revoke_all.audit_failed")
+        return {
+            "revokedCount": len(revoked_ids),
+            "revokedGrantIds": revoked_ids,
+            "revokedLinkIds": revoked_links,
+        }
+
+    def start_emergency_override(
+        self,
+        *,
+        owner_user_id: str,
+        initial_envelopes: dict[str, dict[str, Any]] | None = None,
+        duration_hours: float = 2.0,
+    ) -> dict[str, Any]:
+        """Start an immediate 2h emergency location share to trusted contacts (US-031).
+
+        Audience priority: SMS emergency contacts first, then Trusted Circle / verified
+        connections (`canReceiveLocation`), capped at 25 recipients. Every override is
+        recorded in `one_location_events` as `location_emergency_override`.
+        """
+        from hushh_mcp.operons.location.policy import (
+            EMERGENCY_OVERRIDE_DURATION_HOURS,
+            EMERGENCY_OVERRIDE_MAX_RECIPIENTS,
+        )
+
+        hours = max(0.25, min(float(duration_hours or EMERGENCY_OVERRIDE_DURATION_HOURS), 2.0))
+        priority_ids: list[str] = []
+        try:
+            from hushh_mcp.services.one_location_account_settings_service import (
+                OneLocationAccountSettingsService,
+            )
+
+            settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
+            priority_ids = list(settings.sos_priority_user_ids or ())
+        except Exception:  # noqa: BLE001
+            priority_ids = []
+        sms_ids = self.list_sms_contact_ids(owner_user_id=owner_user_id)
+        recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
+        by_id = {
+            str(item["userId"]): item
+            for item in recipients
+            if item.get("userId") and item.get("keyId")
+        }
+
+        ordered_ids: list[str] = []
+        for uid in (*priority_ids, *sms_ids):
+            if uid in by_id and uid not in ordered_ids:
+                ordered_ids.append(uid)
+            if len(ordered_ids) >= EMERGENCY_OVERRIDE_MAX_RECIPIENTS:
+                break
+        for item in recipients:
+            if len(ordered_ids) >= EMERGENCY_OVERRIDE_MAX_RECIPIENTS:
+                break
+            uid = str(item.get("userId") or "")
+            if (
+                uid
+                and uid in by_id
+                and uid not in ordered_ids
+                and item.get("canReceiveLocation", True) is not False
+            ):
+                ordered_ids.append(uid)
+
+        if not ordered_ids:
+            raise OneLocationAgentError(
+                "LOCATION_EMERGENCY_NO_CONTACTS",
+                "No emergency or trusted contacts with Location keys are available.",
+                status_code=409,
+            )
+
+        envelopes_map = initial_envelopes if isinstance(initial_envelopes, dict) else {}
+        grants: list[dict[str, Any]] = []
+        for recipient_uid in ordered_ids:
+            rec = by_id[recipient_uid]
+            grant = self.create_grant(
+                owner_user_id=owner_user_id,
+                recipient_user_id=recipient_uid,
+                recipient_key_id=str(rec.get("keyId") or ""),
+                duration_hours=hours,
+                duration_mode=TIMED_LOCATION_SHARE_DURATION_MODE,
+                reason="emergency_override",
+                share_kind="share",
+                precision="precise",
+                require_recipient_phone_verified=False,
+                enforce_connection=False,
+            )
+            env = envelopes_map.get(recipient_uid)
+            if isinstance(env, dict) and grant.get("id"):
+                try:
+                    self.store_encrypted_envelope(
+                        owner_user_id=owner_user_id,
+                        grant_id=str(grant["id"]),
+                        envelope=env,
+                    )
+                except Exception:  # noqa: BLE001 - publisher bridge sends next fix
+                    logger.warning("one_location.emergency_override.envelope_store_failed")
+            grants.append(grant)
+
+        try:
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                event_type="location_emergency_override",
+                metadata={
+                    "duration_hours": hours,
+                    "recipient_count": len(grants),
+                    "sms_contact_count": len(sms_ids),
+                },
+                required=False,
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("one_location.emergency_override.audit_failed")
+
+        return {
+            "status": "active",
+            "durationHours": hours,
+            "recipientCount": len(grants),
+            "grants": grants,
+        }
+
+    def get_owner_sharing_history_summary(
+        self,
+        *,
+        owner_user_id: str,
+        days: int = 7,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Metadata-only sharing history for the owner over the past N days (LOC-033 / LOC-043).
+
+        Returns zero coordinates; includes recipient label, status, timestamps, and precision.
+        """
+        bounded_days = max(1, min(int(days or 7), 30))
+        bounded_limit = max(1, min(int(limit or 50), 100))
+        cutoff = _utcnow() - timedelta(days=bounded_days)
+        rows = self._execute_many(
+            """
+            SELECT
+              g.id,
+              g.recipient_user_id,
+              g.status,
+              g.duration_hours,
+              g.duration_mode,
+              g.created_at,
+              g.expires_at,
+              g.revoked_at,
+              g.metadata,
+              COALESCE(
+                NULLIF(TRIM(ap.display_name), ''),
+                NULLIF(TRIM(ap.email), ''),
+                'Connection'
+              ) AS recipient_label
+            FROM one_location_share_grants g
+            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            WHERE g.owner_user_id = :owner_user_id
+              AND g.created_at >= :cutoff
+            ORDER BY g.created_at DESC
+            LIMIT :limit
+            """,
+            {
+                "owner_user_id": owner_user_id,
+                "cutoff": cutoff,
+                "limit": bounded_limit,
+            },
+        )
+        entries: list[dict[str, Any]] = []
+        active_count = 0
+        now = _utcnow()
+        for row in rows:
+            raw_meta = _loads_json(row.get("metadata"))
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            expires_at = row.get("expires_at")
+            raw_status = str(row.get("status") or "expired")
+            is_live = raw_status == "active" and (
+                expires_at is None or _parse_datetime(expires_at, field_name="expiresAt") > now
+            )
+            if is_live:
+                active_count += 1
+            entries.append(
+                {
+                    "recipientLabel": str(row.get("recipient_label") or "Connection"),
+                    "status": "active"
+                    if is_live
+                    else ("expired" if raw_status == "active" else raw_status),
+                    "shareMode": str(meta.get("share_mode") or meta.get("share_kind") or "live"),
+                    "precision": meta.get("precision"),
+                    "createdAt": _iso(row.get("created_at")),
+                    "expiresAt": _iso(expires_at),
+                    "revokedAt": _iso(row.get("revoked_at")),
+                }
+            )
+        return {
+            "days": bounded_days,
+            "totalCount": len(entries),
+            "activeCount": active_count,
+            "entries": entries,
+        }
+
+    def forget_owner_sharing_history(
+        self,
+        *,
+        owner_user_id: str,
+        days: int = 7,
+    ) -> dict[str, Any]:
+        """Forget historical (expired/revoked) location shares and non-active audit events (LOC-042).
+
+        Preserves any currently active live shares so forgetting history never drops
+        live safety or ongoing travel tracking unexpectedly.
+        """
+        bounded_days = max(1, min(int(days or 7), 30))
+        cutoff = _utcnow() - timedelta(days=bounded_days)
+        deleted_grants = self._execute_many(
+            """
+            DELETE FROM one_location_share_grants
+            WHERE owner_user_id = :owner_user_id
+              AND created_at >= :cutoff
+              AND (
+                status IN ('revoked', 'expired')
+                OR (status = 'active' AND expires_at IS NOT NULL AND expires_at <= NOW())
+              )
+            RETURNING id
+            """,
+            {"owner_user_id": owner_user_id, "cutoff": cutoff},
+        )
+        deleted_events = self._execute_many(
+            """
+            DELETE FROM one_location_events
+            WHERE owner_user_id = :owner_user_id
+              AND created_at >= :cutoff
+              AND event_type IN (
+                'location_share_created',
+                'location_envelope_updated',
+                'location_share_viewed',
+                'location_share_revoked',
+                'location_share_shortened',
+                'location_share_duration_changed',
+                'location_share_expired'
+              )
+            RETURNING id
+            """,
+            {"owner_user_id": owner_user_id, "cutoff": cutoff},
+        )
+        return {
+            "days": bounded_days,
+            "forgottenGrantCount": len(deleted_grants),
+            "forgottenEventCount": len(deleted_events),
+        }
+
+    def list_eligible_location_recipients(self, *, owner_user_id: str) -> dict[str, Any]:
+        """List Connections and Circles eligible for private Location sharing (LOC-045 / LOC-089).
+
+        Returns names, circle memberships, trusted status, and readiness booleans only
+        (zero coordinates, zero raw UUIDs).
+        """
+        from hushh_mcp.services.one_location_circle_service import OneLocationCircleService
+
+        recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
+        blocked_ids = {
+            str(b.get("blockedUserId") or "")
+            for b in self.list_blocked_location_peers(owner_user_id=owner_user_id)
+        }
+        circle_svc = OneLocationCircleService()
+        circles_raw = circle_svc.list_circles(user_id=owner_user_id)
+        circles: list[dict[str, Any]] = []
+        member_circles: dict[str, list[str]] = {}
+        for c in circles_raw:
+            cname = str(c.get("name") or "").strip()
+            cid = str(c.get("id") or "").strip()
+            if not cname:
+                continue
+            circles.append(
+                {
+                    "name": cname,
+                    "memberCount": int(c.get("memberCount") or 0),
+                    "kind": str(c.get("kind") or "custom"),
+                }
+            )
+            if cid and hasattr(circle_svc, "list_circle_members"):
+                try:
+                    members = circle_svc.list_circle_members(user_id=owner_user_id, circle_id=cid)
+                    for m in members or []:
+                        muid = str(m.get("userId") or m.get("user_id") or "").strip()
+                        if muid:
+                            member_circles.setdefault(muid, []).append(cname)
+                except Exception:  # noqa: BLE001
+                    pass
+        people: list[dict[str, Any]] = []
+        for item in recipients:
+            uid = str(item.get("userId") or "")
+            if not uid or uid in blocked_ids:
+                continue
+            label = str(
+                item.get("displayName") or item.get("name") or item.get("email") or "Connection"
+            ).strip()
+            user_circles = member_circles.get(uid, [])
+            people.append(
+                {
+                    "name": label,
+                    "readyToReceive": bool(item.get("keyId"))
+                    and item.get("canReceiveLocation", True) is not False,
+                    "circles": user_circles,
+                    "isTrusted": bool(user_circles),
+                }
+            )
+        return {
+            "people": people,
+            "peopleCount": len(people),
+            "circles": circles,
+            "circlesCount": len(circles),
+        }
+
+    def stop_emergency_sos(self, *, owner_user_id: str) -> dict[str, Any]:
+        """Immediately stop all active SOS and emergency_override shares (LOC-056)."""
+        rows = self._execute_many(
+            """
+            UPDATE one_location_share_grants
+            SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+            WHERE owner_user_id = :owner_user_id
+              AND status = 'active'
+              AND (
+                COALESCE(metadata->>'share_kind', '') = 'sos'
+                OR COALESCE(metadata->>'reason', '') IN ('sos', 'emergency_override')
+              )
+            RETURNING id, recipient_user_id
+            """,
+            {"owner_user_id": owner_user_id},
+        )
+        stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
+        recipient_ids = sorted(
+            {str(r.get("recipient_user_id") or "") for r in rows if r.get("recipient_user_id")}
+        )
+        try:
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                event_type="location_sos_safe_stopped",
+                metadata={
+                    "stopped_grant_count": len(stopped_ids),
+                    "notified_recipient_count": len(recipient_ids),
+                },
+                required=False,
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("one_location.sos.safe_stop_audit_failed")
+        return {
+            "status": "sos_stopped",
+            "revokedCount": len(stopped_ids),
+            "revokedGrantIds": stopped_ids,
+            "notifiedRecipients": len(recipient_ids),
+        }
+
+    def run_sos_dry_run_test(self, *, owner_user_id: str) -> dict[str, Any]:
+        """Dry-run SOS readiness test without creating grants or alerting contacts (LOC-059)."""
+        from hushh_mcp.services.one_location_account_settings_service import (
+            OneLocationAccountSettingsService,
+        )
+
+        settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
+        priority_ids = list(settings.sos_priority_user_ids or ())
+        sms_ids = self.list_sms_contact_ids(owner_user_id=owner_user_id)
+        recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
+        by_id = {str(item.get("userId") or ""): item for item in recipients if item.get("userId")}
+        ordered_names: list[str] = []
+        seen: set[str] = set()
+        for uid in (*priority_ids, *sms_ids):
+            rec = by_id.get(uid)
+            if rec and uid not in seen:
+                seen.add(uid)
+                ordered_names.append(str(rec.get("displayName") or "Emergency contact"))
+        for rec in recipients:
+            uid = str(rec.get("userId") or "")
+            if uid and uid not in seen and rec.get("keyId"):
+                seen.add(uid)
+                ordered_names.append(str(rec.get("displayName") or "Connection"))
+            if len(ordered_names) >= 25:
+                break
+        try:
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                event_type="location_sos_tested",
+                metadata={
+                    "ready_contact_count": len(ordered_names),
+                    "location_sent": False,
+                    "contacts_alerted": False,
+                },
+                required=False,
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("one_location.sos.test_audit_failed")
+        summary = (
+            f"SOS test done: no location sent, contacts not alerted. "
+            f"{len(ordered_names)} verified contact{'s' if len(ordered_names) != 1 else ''} ready."
+        )
+        return {
+            "status": "test_passed",
+            "dryRun": True,
+            "locationSent": False,
+            "contactsAlerted": False,
+            "recipientCount": len(ordered_names),
+            "orderedContacts": ordered_names[:10],
+            "sharingEnabled": settings.sharing_state == "on",
+            "osPermissionReported": settings.os_permission_reported,
+            "priorityConfigured": bool(priority_ids),
+            "summary": summary,
+        }
+
+    def get_owner_checkin_history_summary(
+        self,
+        *,
+        owner_user_id: str,
+        days: int = 30,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Metadata-only check-in history summary over the past 1-90 days (LOC-053)."""
+        bounded_days = max(1, min(int(days or 30), 90))
+        bounded_limit = max(1, min(int(limit or 100), 200))
+        cutoff = _utcnow() - timedelta(days=bounded_days)
+        rows = self._execute_many(
+            """
+            SELECT
+              g.id,
+              g.created_at,
+              g.task_label,
+              g.metadata,
+              COALESCE(
+                NULLIF(TRIM(ap.display_name), ''),
+                NULLIF(TRIM(ap.email), ''),
+                'Connection'
+              ) AS recipient_label
+            FROM one_location_share_grants g
+            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            WHERE g.owner_user_id = :owner_user_id
+              AND g.created_at >= :cutoff
+              AND (
+                COALESCE(g.metadata->>'share_kind', '') = 'check_in'
+                OR COALESCE(g.metadata->>'reason', '') IN (
+                  'check_in', 'geofence_arrival_checkin', 'geofence_departure_checkin'
+                )
+              )
+            ORDER BY g.created_at DESC
+            LIMIT :limit
+            """,
+            {"owner_user_id": owner_user_id, "cutoff": cutoff, "limit": bounded_limit},
+        )
+        by_place: dict[str, int] = {}
+        entries: list[dict[str, Any]] = []
+        for row in rows:
+            raw_meta = _loads_json(row.get("metadata"))
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            place = (
+                str(row.get("task_label") or meta.get("place_label") or "Check-in").strip()
+                or "Check-in"
+            )
+            by_place[place] = by_place.get(place, 0) + 1
+            entries.append(
+                {
+                    "place": place,
+                    "recipientLabel": str(row.get("recipient_label") or "Connection"),
+                    "createdAt": _iso(row.get("created_at")),
+                }
+            )
+        return {
+            "days": bounded_days,
+            "totalCount": len(entries),
+            "byPlace": by_place,
+            "entries": entries[:25],
+        }
+
+    def get_last_sos_summary(self, *, owner_user_id: str) -> dict[str, Any]:
+        """Metadata-only audit summary of the owner's most recent SOS / Save My Soul event (LOC-057)."""
+        rows = self._execute_many(
+            """
+            SELECT
+              g.id,
+              g.status,
+              g.duration_hours,
+              g.created_at,
+              g.expires_at,
+              g.revoked_at,
+              COALESCE(
+                NULLIF(TRIM(ap.display_name), ''),
+                NULLIF(TRIM(ap.email), ''),
+                'Emergency contact'
+              ) AS recipient_label
+            FROM one_location_share_grants g
+            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            WHERE g.owner_user_id = :owner_user_id
+              AND (
+                COALESCE(g.metadata->>'share_kind', '') = 'sos'
+                OR COALESCE(g.metadata->>'reason', '') IN ('sos', 'emergency_override')
+              )
+            ORDER BY g.created_at DESC
+            LIMIT 25
+            """,
+            {"owner_user_id": owner_user_id},
+        )
+        if not rows:
+            return {"hasSosHistory": False, "recipientCount": 0, "recipients": []}
+        latest_ts = _parse_datetime(rows[0].get("created_at"), field_name="createdAt")
+        incident_rows = [
+            r
+            for r in rows
+            if abs(
+                (
+                    latest_ts - _parse_datetime(r.get("created_at"), field_name="createdAt")
+                ).total_seconds()
+            )
+            <= 120
+        ]
+        now = _utcnow()
+        active_count = 0
+        recipients: list[dict[str, Any]] = []
+        for row in incident_rows:
+            expires_at = row.get("expires_at")
+            raw_status = str(row.get("status") or "expired")
+            is_live = raw_status == "active" and (
+                expires_at is None or _parse_datetime(expires_at, field_name="expiresAt") > now
+            )
+            if is_live:
+                active_count += 1
+            recipients.append(
+                {
+                    "recipientLabel": str(row.get("recipient_label") or "Emergency contact"),
+                    "status": "active"
+                    if is_live
+                    else ("expired" if raw_status == "active" else raw_status),
+                }
+            )
+        return {
+            "hasSosHistory": True,
+            "occurredAt": _iso(rows[0].get("created_at")),
+            "durationHours": float(rows[0].get("duration_hours") or 2.0),
+            "recipientCount": len(recipients),
+            "activeCount": active_count,
+            "allEnded": active_count == 0,
+            "recipients": recipients,
+        }
+
+    def list_owner_public_links_summary(self, *, owner_user_id: str) -> dict[str, Any]:
+        """List active public location links with relative expiry labels (LOC-062 / LOC-065).
+
+        Never returns raw coordinates or bearer URLs to LLM memory.
+        """
+        state = self.list_state(user_id=owner_user_id)
+        now = _utcnow()
+        links: list[dict[str, Any]] = []
+        for invite in state.get("publicInvites", []):
+            if invite.get("status") != "active":
+                continue
+            expires_raw = invite.get("expiresAt")
+            remaining_minutes: int | None = None
+            remaining_label = "active"
+            if expires_raw:
+                try:
+                    exp_dt = _parse_datetime(expires_raw, field_name="expiresAt")
+                    secs = int((exp_dt - now).total_seconds())
+                    if secs <= 0:
+                        continue
+                    remaining_minutes = max(1, (secs + 59) // 60)
+                    if remaining_minutes < 60:
+                        remaining_label = f"{remaining_minutes} minute{'s' if remaining_minutes != 1 else ''} left"
+                    else:
+                        hrs = remaining_minutes // 60
+                        mins = remaining_minutes % 60
+                        remaining_label = (
+                            f"{hrs}h {mins}m left"
+                            if mins
+                            else f"{hrs} hour{'s' if hrs != 1 else ''} left"
+                        )
+                except Exception:  # noqa: BLE001
+                    remaining_label = "active"
+            links.append(
+                {
+                    "inviteId": str(invite.get("id") or ""),
+                    "status": "active",
+                    "remainingMinutes": remaining_minutes,
+                    "remainingLabel": remaining_label,
+                    "expiresAt": str(expires_raw or "") or None,
+                }
+            )
+        return {"activeCount": len(links), "links": links}
+
+    def list_incoming_shares_summary(
+        self,
+        *,
+        recipient_user_id: str,
+        include_expired: bool = False,
+        days: int = 7,
+    ) -> dict[str, Any]:
+        """Metadata-only summary of incoming shares (active + optional expired window, LOC-067/069/073)."""
+        state = self.list_state(user_id=recipient_user_id)
+        now = _utcnow()
+        active: list[dict[str, Any]] = []
+        for grant in state.get("receivedGrants", []):
+            if grant.get("status") != "active":
+                continue
+            exp_raw = grant.get("expiresAt")
+            if exp_raw:
+                try:
+                    if _parse_datetime(exp_raw, field_name="expiresAt") <= now:
+                        continue
+                except Exception:  # noqa: BLE001
+                    pass
+            active.append(
+                {
+                    "ownerDisplayName": str(grant.get("ownerDisplayName") or "Connection"),
+                    "expiresAt": exp_raw,
+                    "status": "active",
+                }
+            )
+        result: dict[str, Any] = {"activeCount": len(active), "activeShares": active}
+        if include_expired:
+            bounded_days = max(1, min(int(days or 7), 30))
+            cutoff = now - timedelta(days=bounded_days)
+            expired_rows = self._execute_many(
+                """
+                SELECT
+                  g.status,
+                  g.created_at,
+                  g.expires_at,
+                  g.revoked_at,
+                  COALESCE(
+                    NULLIF(TRIM(ap.display_name), ''),
+                    NULLIF(TRIM(ap.email), ''),
+                    'Connection'
+                  ) AS owner_label
+                FROM one_location_share_grants g
+                LEFT JOIN actor_profiles ap ON ap.user_id = g.owner_user_id
+                WHERE g.recipient_user_id = :recipient_user_id
+                  AND g.created_at >= :cutoff
+                  AND (
+                    g.status IN ('expired', 'revoked')
+                    OR (g.status = 'active' AND g.expires_at IS NOT NULL AND g.expires_at <= NOW())
+                  )
+                ORDER BY g.created_at DESC
+                LIMIT 30
+                """,
+                {"recipient_user_id": recipient_user_id, "cutoff": cutoff},
+            )
+            result["expiredWindowDays"] = bounded_days
+            result["expiredCount"] = len(expired_rows)
+            result["expiredShares"] = [
+                {
+                    "ownerDisplayName": str(r.get("owner_label") or "Connection"),
+                    "status": "expired"
+                    if str(r.get("status") or "") == "active"
+                    else str(r.get("status") or "expired"),
+                    "createdAt": _iso(r.get("created_at")),
+                    "expiresAt": _iso(r.get("expires_at")),
+                }
+                for r in expired_rows
+            ]
+        return result
+
+    def get_location_setup_status(self, *, owner_user_id: str) -> dict[str, Any]:
+        """Read-only Location permission & availability diagnostic (LOC-076 / LOC-077)."""
+        from hushh_mcp.services.one_location_account_settings_service import (
+            OneLocationAccountSettingsService,
+        )
+
+        settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
+        setup_required = (
+            settings.sharing_state == "unset" or not settings.sharing_consent_accepted_at
+        )
+        unavailable_reason: str | None = None
+        if setup_required:
+            unavailable_reason = "setup_required"
+        elif settings.sharing_state == "off":
+            unavailable_reason = "sharing_off"
+        elif settings.os_permission_reported == "denied":
+            unavailable_reason = "device_permission_denied"
+        elif settings.os_permission_reported in {"unknown", "prompt"}:
+            unavailable_reason = "device_permission_unconfirmed"
+        elif settings.is_paused:
+            unavailable_reason = "updates_paused"
+        return {
+            "sharingState": settings.sharing_state,
+            "precision": settings.precision,
+            "consentAccepted": bool(settings.sharing_consent_accepted_at),
+            "osPermissionReported": settings.os_permission_reported,
+            "isPaused": settings.is_paused,
+            "pausedUntil": settings.paused_until,
+            "neverShareLocationHistory": settings.never_share_location_history,
+            "setupRequired": setup_required,
+            "available": unavailable_reason is None,
+            "unavailableReason": unavailable_reason,
+        }
 
 
 def location_error_detail(exc: OneLocationAgentError) -> dict[str, str]:

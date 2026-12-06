@@ -624,6 +624,22 @@
       "expected_row_growth": "frozen_pending_device_owned_reader"
     },
     {
+      "id": "calendar_incremental_sync_state",
+      "owner": "backend-runtime-governance",
+      "data_class": "personal_metadata",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "calendar_event_index",
+        "calendar_sync_cursors"
+      ],
+      "primary_access_path": "Calendar sync service behind POST /api/one/calendar/sync and the existing 15-minute follow-up scheduler tick. Every read and write is scoped to the owner, the selected Google account and the calendar.",
+      "retention_policy": "One cursor per owner, account and calendar, created when the owner first syncs and refreshed by the scheduler only for cursors that already exist. A full resync writes a new generation and removes the old one only once the new one is complete. A cursor whose grant is gone, or whose calendar no longer exists, is forgotten.",
+      "deletion_behavior": "Disconnecting Calendar forgets the account's cursors and index. Owner deletion removes both tables through the actor_profiles cascade. A different Google login for the same owner never inherits the previous account's index.",
+      "trust_boundary": "Time facts and identifiers only: provider event id, etag, last-updated, status, start and end instants, all-day flag, time zone, recurring-series link, transparency and a digest of the iCalendar uid. No titles, descriptions, attendees, locations, links, addresses or credentials. Anything that needs content, and every mutation, reads the live provider again.",
+      "plaintext_posture": "owner_account_calendar_provider_ids_instants_status_and_opaque_sync_token_only",
+      "expected_row_growth": "one_cursor_per_synced_calendar_and_one_index_row_per_event_in_the_sync_window_until_disconnect_or_account_deletion"
+    },
+    {
       "id": "calendar_email_followup_operational_state",
       "owner": "backend-runtime-governance",
       "data_class": "personal_encrypted",
@@ -641,6 +657,21 @@
       "trust_boundary": "Dedicated authenticated encryption binds readable excerpts and provider references to owner, account and row. The backend stores no complete email body, OAuth token, vault key or PKM record in these tables. Email text is untrusted extraction input and cannot itself execute tools, send mail, book a meeting or write PKM.",
       "plaintext_posture": "minimal_owner_account_status_timestamps_and_hmacs_with_purpose_sealed_excerpts_and_provider_references",
       "expected_row_growth": "one_scanned_receipt_per_processed_message_plus_source_requests_and_mutation_keys_until_monitor_removal"
+    },
+    {
+      "id": "calendar_offer_hold_ledger",
+      "owner": "backend-runtime-governance",
+      "data_class": "workflow_state",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "calendar_holds"
+      ],
+      "primary_access_path": "Calendar invitation review and confirmation, the owner's hold list and withdrawal, and the existing 15-minute follow-up scheduler tick. Every read and write is scoped to the owner and the selected Google account.",
+      "retention_policy": "A hold is a temporary private busy event. It expires after 24 hours by default (CALENDAR_HOLD_HOURS, 1 to 72), is cleared when the owner withdraws it or the organizer's matching invitation is accepted, and the row is kept as a settled record with its final state.",
+      "deletion_behavior": "Owner deletion removes the rows through the actor_profiles cascade. Withdrawal and expiry remove the provider event first and record the final state; a hold that cannot be verified stays uncertain and is retried, never silently dropped.",
+      "trust_boundary": "Identifiers, instants and states only. No titles, guest or organizer addresses (the organizer is a digest used to recognise their reply), messages, drafts or credentials. Provider events are written with no guests and no notifications, and only an event carrying this hold's own marker is ever removed.",
+      "plaintext_posture": "owner_account_provider_ids_instants_states_and_organizer_digest_only",
+      "expected_row_growth": "one_row_per_approved_alternative_time_review_with_settled_rows_kept_until_account_deletion"
     },
     {
       "id": "gmail_owner_approved_delivery",
@@ -726,6 +757,7 @@
         "one_location_circle_invites",
         "one_location_envelopes",
         "one_location_events",
+        "one_location_geofence_rules",
         "one_location_map_preferences",
         "one_location_nearby_check_in_preferences",
         "one_location_nearby_presences",
@@ -738,6 +770,7 @@
         "one_location_public_invites",
         "one_location_recipient_keys",
         "one_location_referrals",
+        "one_location_request_blocks",
         "one_location_share_grants",
         "one_location_sms_contacts",
         "one_location_sos_voice_preferences",
@@ -2027,6 +2060,7 @@
       "data_class": "workflow_state",
       "lifecycle_status": "customer0",
       "exact_tables": [
+        "hussh_coin_escrows",
         "pkm_answer_payment_obligations",
         "pkm_answer_payment_orders",
         "pkm_answer_payment_webhook_events"
@@ -2044,7 +2078,10 @@
       "data_class": "personal_encrypted",
       "lifecycle_status": "customer0",
       "exact_tables": [
-        "pkm_answer_deliveries"
+        "pkm_answer_deliveries",
+        "shared_cipher_envelopes",
+        "shared_cipher_objects",
+        "shared_file_grants"
       ],
       "primary_access_path": "The unlocked owner device retrieves exact approved scope slices from the shared encrypted source-linked memory.md, refreshing stale/missing slices from authoritative PKM/account facts before absence. Every successful answer is composed by consent-gated Gemini with approved values and freshness metadata only, then sealed to the requester ECDH P-256 key. New staging requires a request-bound composition receipt; requester access is released only after verified settlement. Historical immutable staged orders retain recovery and settlement eligibility.",
       "retention_policy": "Retained while the requester may still read the delivered answer; removed with the request.",

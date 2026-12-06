@@ -133,6 +133,8 @@ export interface HushhAuthPlugin extends NativeDeletionPhoneProofPlugin {
     includeGuestPhotos?: boolean;
     includeMeetingFiles?: boolean;
     includeMailAccess?: boolean;
+    /** The Mail scopes to ask for: omit for the whole pair. Only read and send exist. */
+    mailScopes?: Array<"read" | "send">;
     loginHint?: string;
     forceSelectAccount?: boolean;
   }): Promise<{
@@ -940,6 +942,8 @@ export interface HushhLocationPlugin {
     timeoutMs?: number;
     /** Let an urgent web capture start its fresh network fallback earlier. */
     fastNetworkFallback?: boolean;
+    /** True when the account has already produced a fix in this browser (e.g. Safari where Permissions API returns "prompt"). */
+    knownGranted?: boolean;
   }): Promise<{
     latitude: number;
     longitude: number;

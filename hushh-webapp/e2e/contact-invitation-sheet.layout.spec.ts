@@ -270,6 +270,13 @@ for (const viewport of CASES) {
       height: viewport.height,
     });
     await mount(page, viewport.keyboard);
+    await expect(page.getByText("No match found", { exact: true })).toHaveCount(0);
+    const noMatchHelper = page.getByText(
+      "No match does not necessarily mean they are not on One.",
+      { exact: true },
+    );
+    await expect(noMatchHelper).toBeVisible();
+    expect(await noMatchHelper.evaluate((node) => parseFloat(getComputedStyle(node).fontSize))).toBeCloseTo(13, 0);
     const before = await measure(page);
     expect(
       await page
@@ -333,6 +340,13 @@ for (const viewport of [CASES[0], CASES[3]]) {
     ).toHaveValue(
       "Join me on One so we can connect.\nhttps://one.example/r/fixture",
     );
+    const preview = page.getByRole("textbox", { name: "Invitation message" });
+    const previewSize = await preview.evaluate((element) => ({
+      visible: element.clientHeight,
+      content: element.scrollHeight,
+    }));
+    expect(previewSize.content).toBeLessThanOrEqual(previewSize.visible + 1);
+    await expect(page.getByText(/Opens one Messages draft/)).toHaveCount(0);
     const open = page.getByRole("button", {
       name: "Open Messages · 15 contacts",
     });

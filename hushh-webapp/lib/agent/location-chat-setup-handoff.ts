@@ -15,7 +15,7 @@ export const LOCATION_CHAT_SETUP_RETURN_PARAM = "locationSetupReturn";
 export type LocationChatSetupScope = { ownerId: string; vaultKey: string; vaultEpoch: number };
 type Intent = { conversationId: string; messageId: string; proposal: MainLocationProposal };
 type Record = Intent & { id: string; expiresAt: number; runtime: string; vaultEpoch: number; authGeneration: number };
-type Phase = "intro" | "consent" | "completed" | "cancelled";
+type Phase = "intro" | "completed" | "cancelled";
 type Pointer = { id: string; expiresAt: number; phase: Phase };
 let runtime: string | undefined;
 let admittedOwner: string | null = null;
@@ -24,7 +24,7 @@ function pointer(): Pointer | null {
   try {
     const value = JSON.parse(window.sessionStorage.getItem(POINTER) ?? "null") as Pointer | null;
     if (value && UUID.test(value.id) && Number.isFinite(value.expiresAt) &&
-      value.expiresAt > Date.now() && ["intro", "consent", "completed", "cancelled"].includes(value.phase)) return value;
+      value.expiresAt > Date.now() && ["intro", "completed", "cancelled"].includes(value.phase)) return value;
     const owner = snapshotValidatedAuthSessionOwner()?.userId;
     if (owner && value && UUID.test(value.id)) void deleteEncryptedOwnerUiRecords(owner, namespace(value.id));
     window.sessionStorage.removeItem(POINTER);

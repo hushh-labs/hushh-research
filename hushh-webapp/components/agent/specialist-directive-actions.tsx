@@ -7,7 +7,7 @@ import type { SpecialistCardProps } from "./specialist-directive-card";
 
 type Props = Pick<
   SpecialistCardProps,
-  "brand" | "confirmLabel" | "onConfirm" | "onCancel" | "busy" | "busyLabel" | "cancelWhileBusy"
+  "brand" | "confirmLabel" | "onConfirm" | "onCancel" | "busy" | "busyLabel" | "cancelWhileBusy" | "reviewPulse"
 >;
 
 export function SpecialistDirectiveActions({
@@ -18,30 +18,19 @@ export function SpecialistDirectiveActions({
   busy,
   busyLabel,
   cancelWhileBusy,
+  reviewPulse = false,
 }: Props) {
-  return (
-    <div className="mt-3.5 flex min-h-11 items-center gap-2">
-      {brand === "calendar" ? (
+  if (brand === "calendar") {
+    return (
+      <div className="mt-3 flex min-h-9 items-center gap-2">
         <CalendarCompactAction
           onClick={onConfirm}
           disabled={busy}
           data-testid="specialist-directive-confirm"
+          data-review-pulse={reviewPulse ? "true" : undefined}
         >
           {busy ? busyLabel ?? "Working…" : confirmLabel}
         </CalendarCompactAction>
-      ) : (
-        <Button
-          type="button"
-          size="sm"
-          className="px-4"
-          onClick={onConfirm}
-          disabled={busy}
-          data-testid="specialist-directive-confirm"
-        >
-          {busy ? busyLabel ?? "Working…" : confirmLabel}
-        </Button>
-      )}
-      {brand === "calendar" ? (
         <Button
           variant="ghost"
           size="compact"
@@ -52,19 +41,33 @@ export function SpecialistDirectiveActions({
         >
           Cancel
         </Button>
-      ) : (
-        <Button
-          type="button"
-          size="sm"
-          variant="subdued"
-          className="px-4"
-          onClick={onCancel}
-          disabled={busy && !cancelWhileBusy}
-          data-testid="specialist-directive-cancel"
-        >
-          Cancel
-        </Button>
-      )}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 grid w-full grid-cols-2 items-center gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="subdued"
+        className="h-9 min-h-9 w-full justify-center px-3.5"
+        onClick={onCancel}
+        disabled={busy && !cancelWhileBusy}
+        data-testid="specialist-directive-cancel"
+      >
+        Cancel
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        className="h-9 min-h-9 w-full justify-center px-3.5"
+        onClick={onConfirm}
+        disabled={busy}
+        data-testid="specialist-directive-confirm"
+        data-review-pulse={reviewPulse ? "true" : undefined}
+      >
+        {busy ? busyLabel ?? "Working…" : confirmLabel}
+      </Button>
     </div>
   );
 }

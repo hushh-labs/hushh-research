@@ -14,7 +14,6 @@ import { AgentSectionIcon } from "@/components/app-ui/agent-section-icon";
 import { SearchClearButton } from "@/components/app-ui/search-clear-button";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { PageTitle } from "@/components/app-ui/typography";
-import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import {
   getOneSetupCapability,
   isOneCapabilityEnabled,
@@ -487,7 +486,7 @@ function AgentMetric({
         data-profile-role="description"
         className={cn(
           "shrink-0 tabular-nums font-semibold tracking-normal",
-          isGrid ? "text-[11px] leading-4" : "text-[15px] leading-5",
+          isGrid ? "text-[10.5px] leading-[13px] sm:text-[11px] sm:leading-4" : "text-[15px] leading-5",
           metricValueClassName(valueTone),
         )}
       >
@@ -498,7 +497,7 @@ function AgentMetric({
         data-profile-role="description"
         className={cn(
           "min-w-0 font-normal tracking-normal",
-          isGrid ? "truncate text-[11px] leading-4" : "text-[15px] leading-5",
+          isGrid ? "truncate text-[10.5px] leading-[13px] sm:text-[11px] sm:leading-4" : "text-[15px] leading-5",
           !isGrid &&
             (compact
               ? "whitespace-normal text-center [overflow-wrap:anywhere]"
@@ -522,13 +521,13 @@ function AgentGridItem({
   return (
     <Link
       href={mode.href}
-      prefetch
+      prefetch={false}
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       data-testid={`one-agent-tile-${mode.id}`}
       title={mode.description}
       className={cn(
-        "group relative flex min-h-[96px] min-w-0 w-full flex-col items-center justify-start gap-[7px] overflow-hidden rounded-[14px] px-1.5 py-2 text-center",
+        "group relative flex min-h-[82px] min-w-0 w-full flex-col items-center justify-start gap-1 overflow-hidden rounded-[14px] px-1 py-1.5 text-center sm:min-h-[96px] sm:gap-[7px] sm:px-1.5 sm:py-2",
         "transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)]",
         "[@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-neutral-fill)] active:bg-[color:var(--app-neutral-fill-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 focus-visible:ring-inset motion-reduce:transition-none",
         className,
@@ -547,9 +546,9 @@ function AgentGridItem({
         glyphContrast="default"
         className="relative z-10 transition-transform duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover:-translate-y-[1px]"
       />
-      <span className="relative z-10 flex w-full min-w-0 flex-col items-center gap-[2px] text-center">
+      <span className="relative z-10 flex w-full min-w-0 flex-col items-center gap-[1px] text-center sm:gap-[2px]">
         <span
-          className="block w-full truncate text-center text-[14px] font-normal leading-[18px] tracking-normal text-[#1D1D1F] dark:text-[#F5F5F7]"
+          className="block w-full truncate text-center text-[12.5px] font-normal leading-[15px] tracking-normal text-[#1D1D1F] dark:text-[#F5F5F7] sm:text-[14px] sm:leading-[18px]"
           data-ui-role="body-strong"
           data-profile-role="label"
         >
@@ -566,7 +565,7 @@ function AgentListRow({ mode }: { mode: OneAgentMode }) {
   return (
     <Link
       href={mode.href}
-      prefetch
+      prefetch={false}
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       title={mode.description}
@@ -744,11 +743,10 @@ export function OneAgentRoster(props: OneAgentRosterProps) {
   return <OneAgentRosterBody model={useOneAgentRosterModel(props)} />;
 }
 
-export function OneAgentRosterBody({ model, scheduledContent }: {
+export function OneAgentRosterBody({ model }: {
   model: ReturnType<typeof useOneAgentRosterModel>;
-  scheduledContent?: import("react").ReactNode;
 }) {
-  const { modes, visibleModes, view, selectView, animateViewChange, query, setQuery, userId } = model;
+  const { modes, visibleModes, view, selectView, animateViewChange, query, setQuery } = model;
 
   return (
     <section
@@ -764,7 +762,7 @@ export function OneAgentRosterBody({ model, scheduledContent }: {
       // content can ever occupy. See components/calendar/calendar-agent-page-layout.ts.
       className="mx-auto w-full max-w-[720px]"
     >
-      <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="mb-2 flex items-center justify-between gap-3 sm:mb-3">
         <PageTitle
           as="h1"
           id="one-agents-heading"
@@ -774,7 +772,6 @@ export function OneAgentRosterBody({ model, scheduledContent }: {
           Agents ({modes.length})
         </PageTitle>
         <div className="flex shrink-0 items-center gap-2">
-          {scheduledContent === undefined ? userId && <ScheduledTasksPanel key={userId} ownerId={userId} /> : scheduledContent}
           <AgentRosterViewToggle value={view} onChange={selectView} />
         </div>
       </div>
@@ -810,11 +807,11 @@ export function OneAgentRosterBody({ model, scheduledContent }: {
         {view === "grid" ? (
           <div
             data-testid="one-agents-grid"
-            className="overflow-hidden rounded-[20px] border border-[rgba(60,60,67,.10)] bg-white/95 p-3.5 shadow-[0_16px_42px_-28px_rgba(0,0,0,.12)] dark:border-white/[0.1] dark:bg-[#0A0A0C] dark:shadow-[0_12px_40px_-20px_rgba(0,0,0,0.85)] sm:p-[18px]"
+            className="overflow-hidden rounded-[20px] border border-[rgba(60,60,67,.10)] bg-white/95 p-2.5 shadow-[0_16px_42px_-28px_rgba(0,0,0,.12)] dark:border-white/[0.1] dark:bg-[#0A0A0C] dark:shadow-[0_12px_40px_-20px_rgba(0,0,0,0.85)] sm:p-[18px]"
           >
             <div
               data-agent-roster-layout="grouped-icon-grid"
-              className="grid w-full grid-cols-[repeat(3,minmax(80px,1fr))] justify-center gap-x-2 gap-y-5 min-[430px]:grid-cols-[repeat(3,minmax(96px,1fr))] sm:gap-x-3 sm:gap-y-6"
+              className="grid w-full grid-cols-[repeat(3,minmax(80px,1fr))] justify-center gap-x-1.5 gap-y-1.5 min-[430px]:grid-cols-[repeat(3,minmax(92px,1fr))] sm:gap-x-3 sm:gap-y-6"
             >
               {visibleModes.map((mode) => (
                 <AgentGridItem key={mode.id} mode={mode} />

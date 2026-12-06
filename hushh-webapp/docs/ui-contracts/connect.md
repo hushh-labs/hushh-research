@@ -226,7 +226,7 @@ Invitation flow, including every nested step:
 
 | Step | Controls and completion boundary |
 | --- | --- |
-| **Invite your contacts** | Search names/destinations; No match found / Not checked groups; recipient checkboxes; explicit destination choice for contacts with several. Up to 15 unique recipients. Native uses phone destinations; web uses email. **Show more contacts** adds 50; **Review N invitations** requires a selection. |
+| **Invite your contacts** | Search names/destinations; unmatched helper note / Not checked groups; recipient checkboxes; explicit destination choice for contacts with several. Up to 15 unique recipients. Native uses phone destinations; web uses email. **Show more contacts** adds 50; **Review N invitations** requires a selection. |
 | **Review invitations** | Shows common message and chosen recipients; per-person **Remove**, **Copy invitation**, **Share link instead**. **Open Messages · N contacts** on native or **Open email · N contacts** on web opens an external draft, not an automatic send. Native warns about group visibility; web uses BCC. Unsupported native SMS keeps copy fallback. |
 | **Your invitation** | Shows external-composer handoff outcome; **Done** clears completed session, **Back to review** retains picks, and composer retry stays available when not handed off. |
 | Back, Close and recovery | Review's **Back to selection** preserves picks; Escape unwinds nested steps. Busy blocks outside/Escape dismissal and duplicate composer launch, but explicit Close still clears the session. **Retry invitation link** recovers preparation failure. Empty selection sources keep copy/share fallback. |
@@ -684,9 +684,9 @@ sync contract.
 | Empty Google book | `No saved Google contacts found`; `This Google account returned no saved contacts. Choose the account where your contacts are saved, or check Google Contacts. Contacts saved only on your phone are not included.` |
 | No usable phone | `No phone numbers to match`; `Your Google contacts were read, but none had a usable phone number. One matches verified phone numbers. You can still invite contacts with a mail address, or choose another Google account.` |
 | No matching account | `No matching One accounts found`; `Your Google contacts were checked using their phone numbers. A match requires a verified number and a discoverable One account. You can invite eligible contacts below or try another Google account.` |
-| Invitation stages | `Invite your contacts`; `Review invitations`; `Your invitation`; `Choose up to 15. Contact details stay on your device.`; `One message for all selected contacts.`; `Search contacts…`; `No match found`; `Not checked—mail only`; `No match does not necessarily mean they are not on One.`; `This destination is already selected.` |
+| Invitation stages | `Invite your contacts`; `Review invitations`; `Your invitation`; `Choose up to 15. Contact details stay on your device.`; `One message for all selected contacts.`; `Search contacts…`; `Not checked—mail only`; `No match does not necessarily mean they are not on One.`; `This destination is already selected.` |
 | Invitation controls | `Review {N} invitation(s)` with source pluralization; `Remove`; `Back to selection`; `Back to review`; `Done`; `Show more contacts`; `Share link instead`; `Copy invitation`; `Preparing invitation…`; `Retry invitation link`; `Message preview`; `Invitation message`; `Open Messages · {N} contacts`; `Open email · {N} contacts` |
-| Native disclosure | `Opens one Messages draft from your device’s messaging account. This may create a group: recipients can see each other’s numbers. Check recipients and tap Send there. Carrier charges may apply.` |
+| Native review | Shows the invitation preview and selected contacts before opening Messages. |
 | Web disclosure | `Opens one email draft with the selected addresses in BCC. Check BCC and send from your email account. Your email app must support BCC links.` |
 | Handoff outcomes | `Handed to Messages. Delivery is not confirmed.`; `Messages opened. Check all recipients and tap Send there. One cannot confirm sending or delivery.`; `Email draft requested. Check that all selected addresses are in BCC, then send in your email app. If nothing opened, copy the invitation.`; `Cancelled. Your selection is saved here; you can try again.`; `The message could not be handed off. Try again or copy the invitation.`; `Messages is unavailable or this app version does not support batch invitations. Update One or copy the invitation.` |
 | Share/copy/repeat | `Share sheet opened. Choose recipients there; sending and delivery are not confirmed.`; `Invitation copied. Paste it into your chosen conversation or email.`; `Before opening again, check your app to avoid sending the same invitation twice.` |
@@ -895,9 +895,10 @@ Source: [Messages](../../components/direct-messages/direct-messages-page.tsx),
 ## Network discovery and profile journeys
 
 In Find people, **Explore your network** is a separate text action below the
-directory search. It opens a shared list with exact viewer-relative 1st, 2nd and
-3rd degree filters and paginated name search. A missing degree is not
-proof that someone is outside the network. Mutuals always mean active direct
+directory search. It opens a shared list with **All**, **My connections**,
+**Through connections**, and **Extended network** filters and paginated name
+search. Rows and person profile summaries omit ordinal degree tags (`1st`,
+`2nd`, `3rd`) and degree-jargon subtitles. Mutuals always mean active direct
 neighbors shared by the viewer and the target: zero has no control, one opens the
 available profile (resolving a missing preview through one mutual page), and more
 than one opens a list. An unavailable single profile explains that state.
@@ -905,12 +906,12 @@ than one opens a list. An unavailable single profile explains that state.
 **Extended network** shows people whose shortest eligible connection path has
 three active edges between eligible profiles. Discovery is automatic; no separate
 intermediary toggle is required. Search and
-pagination stay within this third-degree set. Each result carries its degree
-and uses the existing profile preview and connection request controls.
+pagination stay within this extended set. Each result uses the existing profile
+preview and connection request controls without rendering degree badges.
 An empty list explains how connecting with people grows the network.
 **Back to Find people** closes the dialog and restores the directory, where
 new users can find their first connections. The UI filters legacy mixed
-responses by degree during staggered releases.
+responses by path distance during staggered releases.
 
 An authenticated Connect entry preloads discovery. The All results start first,
 then the other filters' first pages load. Repeated filters and Back reuse fresh

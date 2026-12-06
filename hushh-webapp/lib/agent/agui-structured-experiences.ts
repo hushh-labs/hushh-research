@@ -3,11 +3,13 @@ import {
   FINANCE_PORTFOLIO_UPLOAD_EXPERIENCE_TYPE,
   FINANCE_STOCK_PREVIEW_EXPERIENCE_TYPE,
   FINANCE_TOP_GAINERS_EXPERIENCE_TYPE,
+  NATIVE_FINANCE_RECEIPT_TYPE,
   parseFinancePortfolio,
   parseFinancePortfolioUpload,
   parseFinanceStockPreview,
   parseFinanceTopGainers,
   parseFinanceToolResult,
+  parseNativeFinanceReceipt,
   type FinanceCardExperience,
 } from "./finance-chat-experiences";
 import { asRecord, parseRecord, unwrapToolResult } from "./tool-result-envelope";
@@ -26,6 +28,12 @@ import {
 import { parseCustomConnectorProbe, type CustomConnectorProbeExperience } from "./custom-connector-probe";
 import { parseOwnerStyleProposal, type OwnerStyleProposal } from "./owner-style-settings";
 import { parseMailBriefExperience, type MailBriefExperience, type ReceiptSetupExperience } from "./mail-chat-experiences";
+import {
+  parseSensitiveCodeRevealExperience,
+  type SensitiveCodeRevealExperience,
+} from "./sensitive-code-reveal";
+
+export const SENSITIVE_CODE_REVEAL_EXPERIENCE_TYPE = "one.sensitive_code_reveal.v1" as const;
 
 export const SCOPE_DISCOVERY_EXPERIENCE_TYPE = "one.scope_discovery.v1" as const;
 export const PERSON_SELECTION_EXPERIENCE_TYPE = "one.person_selection.v1" as const;
@@ -43,6 +51,8 @@ export type PersonSelectionExperience = {
   candidatesIncomplete?: boolean;
 };
 export const INFORMATION_REQUEST_REVIEW_EXPERIENCE_TYPE = "one.information_request_review.v1" as const;
+export const OPEN_ENDED_ASK_EXPERIENCE_TYPE = "one.open_ended_ask.v1" as const;
+export const OPEN_ENDED_ACTION_EXPERIENCE_TYPE = "one.open_ended_action.v1" as const;
 export const DOCUMENT_REQUEST_REVIEW_EXPERIENCE_TYPE = "one.document_request_review.v1" as const;
 export const DRIVE_SHARE_REVIEW_EXPERIENCE_TYPE = "one.drive_share_review.v1" as const;
 export const DRIVE_BULK_SHARE_REVIEW_EXPERIENCE_TYPE = "one.drive_bulk_share_review.v1" as const;
@@ -155,6 +165,30 @@ export type InformationRequestReviewExperience = {
   requestId: string | null;
   status: "awaiting_review" | "pending" | "mixed" | "cancelled" | "granted" | "denied" | "expired" | "revoked";
   fields: Array<ReviewField & { status?: InformationRequestItemStatus }>;
+};
+
+export type OpenEndedAskExperience = {
+  type: typeof OPEN_ENDED_ASK_EXPERIENCE_TYPE;
+  personRef: string;
+  displayName: string;
+  question: string;
+  purpose: string;
+  formatPreference: "pdf" | "structured" | "either";
+  offeredAmountCents: number;
+  surface: unknown;
+};
+
+export type OpenEndedActionExperience = {
+  type: typeof OPEN_ENDED_ACTION_EXPERIENCE_TYPE;
+  action: "counter_offer" | "revoke_and_dispose";
+  requestId: string;
+  counterpartName: string;
+  question: string;
+  amountCents?: number;
+  note?: string;
+  fileName?: string | null;
+  reason?: string;
+  surface: unknown;
 };
 
 export type DocumentRequestReviewExperience = {
@@ -273,6 +307,8 @@ export type AgentStructuredExperience =
   | CustomConnectorProbeExperience
   | ScopeDiscoveryExperience
   | InformationRequestReviewExperience
+  | OpenEndedAskExperience
+  | OpenEndedActionExperience
   | DocumentRequestReviewExperience
   | DriveShareReviewExperience
   | DriveBulkShareReviewExperience
@@ -283,7 +319,8 @@ export type AgentStructuredExperience =
   | TurnLocationPermissionExperience
   | FinanceCardExperience
   | MailBriefExperience
-  | ReceiptSetupExperience;
+  | ReceiptSetupExperience
+  | SensitiveCodeRevealExperience;
 
 export type AgentStructuredExperienceWithPresentation = AgentStructuredExperience & {
   presentation?: AgentExperiencePresentation;
@@ -810,6 +847,7 @@ const EXPERIENCE_REGISTRY: Record<string, ExperienceParser> = {
   [FINANCE_PORTFOLIO_UPLOAD_EXPERIENCE_TYPE]: parseFinancePortfolioUpload,
   [FINANCE_TOP_GAINERS_EXPERIENCE_TYPE]: parseFinanceTopGainers,
   [FINANCE_STOCK_PREVIEW_EXPERIENCE_TYPE]: parseFinanceStockPreview,
+  [NATIVE_FINANCE_RECEIPT_TYPE]: parseNativeFinanceReceipt,
   [SHARED_WITH_ME_CARD_EXPERIENCE_TYPE]: parseSharedWithMeCard,
   [SCOPE_DISCOVERY_EXPERIENCE_TYPE]: parseScopeDiscovery,
   [INFORMATION_REQUEST_REVIEW_EXPERIENCE_TYPE]: parseInformationRequestReview,
@@ -821,6 +859,7 @@ const EXPERIENCE_REGISTRY: Record<string, ExperienceParser> = {
   [EVIDENCE_BRIEF_EXPERIENCE_TYPE]: parseEvidenceBrief,
   [WORKSPACE_CONNECTOR_SETUP_EXPERIENCE_TYPE]: parseWorkspaceConnectorSetupDescriptor,
   [TURN_LOCATION_PERMISSION_EXPERIENCE_TYPE]: parseTurnLocationPermissionDescriptor,
+  [SENSITIVE_CODE_REVEAL_EXPERIENCE_TYPE]: parseSensitiveCodeRevealExperience,
 };
 
 export function parseAgentActivityExperience(
@@ -860,10 +899,19 @@ export function parseAgentToolResultExperience(
   if (financeCard) return financeCard;
   const directMailReadTool =
     toolName === "gmail_search_mail" ||
+    toolName === "gmail_scan_receipts" ||
     toolName === "gmail_read_thread" ||
-    toolName === "gmail_list_needs_reply";
+    toolName === "gmail_read_attachment" ||
+    toolName === "gmail_list_needs_reply" ||
+    toolName === "gmail_mailbox_insights";
   if (toolName === "ask_email_agent" || directMailReadTool || toolName === "ask_documents_agent") {
     const unwrapped = unwrapToolResult(content);
+    if (directMailReadTool || toolName === "ask_email_agent") {
+      const sensitiveReveal = parseSensitiveCodeRevealExperience(
+        unwrapped?.sensitive_code_reveal,
+      );
+      if (sensitiveReveal) return sensitiveReveal;
+    }
     const brief = toolName === "ask_email_agent" ? parseMailBriefExperience(unwrapped) : null;
     if (brief) return brief;
     const receipt = parseConnectorReadReceipt(unwrapped?.structured);
@@ -895,6 +943,48 @@ export function parseAgentToolResultExperience(
     // The live stream owns name persistence; replayed cards only review style.
     if (proposed && result?.status === "preferred_name_update_ready") delete proposed.preferred_name;
     return proposed && Object.keys(proposed).length ? { type: STYLE_SETTINGS_OFFER_EXPERIENCE_TYPE, proposed } : null;
+  }
+  if (
+    toolName === "propose_request_counter_offer" ||
+    toolName === "propose_request_revocation"
+  ) {
+    const result = unwrapToolResult(content);
+    const actionPayload = asRecord(result?.openEndedAction);
+    if (result?.status === "proposal_ready" && actionPayload && actionPayload.surface) {
+      const action = actionPayload.action;
+      const requestId = boundedString(actionPayload.requestId, 64);
+      const counterpartName = boundedString(actionPayload.counterpartName, 120);
+      const question = boundedString(actionPayload.question, 2000);
+      if (
+        (action === "counter_offer" || action === "revoke_and_dispose") &&
+        requestId &&
+        counterpartName &&
+        question
+      ) {
+        return {
+          type: OPEN_ENDED_ACTION_EXPERIENCE_TYPE,
+          action,
+          requestId,
+          counterpartName,
+          question,
+          ...(typeof actionPayload.amountCents === "number" &&
+          Number.isFinite(actionPayload.amountCents)
+            ? { amountCents: Math.max(0, Math.round(actionPayload.amountCents)) }
+            : {}),
+          ...(typeof actionPayload.note === "string"
+            ? { note: actionPayload.note.slice(0, 280) }
+            : {}),
+          ...(typeof actionPayload.fileName === "string"
+            ? { fileName: actionPayload.fileName.slice(0, 180) }
+            : {}),
+          ...(typeof actionPayload.reason === "string"
+            ? { reason: actionPayload.reason.slice(0, 280) }
+            : {}),
+          surface: actionPayload.surface,
+        };
+      }
+    }
+    return null;
   }
   const supportsPersonSelection =
     toolName === "discover_person_information" ||
@@ -941,6 +1031,31 @@ export function parseAgentToolResultExperience(
     if (Array.isArray(result?.proposed) || Array.isArray(asRecord(result?.proposal)?.proposed)) {
       const discovery = parseScopeDiscovery({ ...result, status: "ok" });
       if (discovery?.proposal) return discovery;
+    }
+    const openEnded = asRecord(result?.openEndedAsk);
+    if (openEnded && (result?.status === "nothing_requestable" || result?.status === "needs_clarification")) {
+      const personRef = boundedString(openEnded.personRef, 128);
+      const displayName = boundedString(openEnded.displayName, 120);
+      const question = boundedString(openEnded.question, 2000);
+      const purpose = boundedString(openEnded.purpose, 400) ?? "To review requested information";
+      const fmtRaw = openEnded.formatPreference;
+      const formatPreference =
+        fmtRaw === "pdf" || fmtRaw === "structured" || fmtRaw === "either" ? fmtRaw : "either";
+      if (personRef && PUBLIC_PERSON_REF_PATTERN.test(personRef) && displayName && question && openEnded.surface) {
+        return {
+          type: OPEN_ENDED_ASK_EXPERIENCE_TYPE,
+          personRef,
+          displayName,
+          question,
+          purpose,
+          formatPreference,
+          offeredAmountCents:
+            typeof openEnded.offeredAmountCents === "number" && Number.isFinite(openEnded.offeredAmountCents)
+              ? Math.max(0, Math.round(openEnded.offeredAmountCents))
+              : 0,
+          surface: openEnded.surface,
+        };
+      }
     }
     return parseInformationRequestProposal(content);
   }

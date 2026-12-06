@@ -1,32 +1,40 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
+import Link from "next/link";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import {
-  Sheet,
-  SheetContent,
-  SheetClose,
-  SheetDescription,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
+import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import headerStyles from "@/components/app-ui/profile-pane-header-controls.module.css";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  SettingsGroup,
-  SettingsPresentationProvider,
-  SettingsRow,
-} from "@/components/app-ui/settings-ui";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
+import { SettingsGroup } from "@/components/app-ui/settings-ui";
+import { useFeedActionables, type FeedActionable } from "@/lib/feed/use-feed-actionables";
+import { ROUTES } from "@/lib/navigation/routes";
 import {
   AccountProfileIcon,
   Activity,
+  AlertCircle,
+  Brain,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
+  Clock,
   ConnectedSystemsAgentIcon,
   ConsentAgentIcon,
   FinanceAgentIcon,
-  Fingerprint,
+  FolderSearch,
   Globe,
+  Loader2,
   LocationAgentIcon,
+  Mail,
   MemoryAgentIcon,
+  MessageCircle,
+  ShieldCheck,
+  UsersRound,
   WalletAgentIcon,
   X,
 } from "@/components/icons";
@@ -40,6 +48,17 @@ import {
   peekLiveActivity,
   subscribeLiveActivity,
 } from "@/lib/pkm/live-activity/live-activity-journal";
+import type { LiveActivityEvent } from "@/lib/pkm/live-activity/live-activity-types";
+import {
+  ACTION_LOG_CHUNK_SIZE,
+  loadNextAgentActionLogPage,
+  peekAgentActionRuns,
+  subscribeAgentActionLog,
+  type AgentActionBrand,
+  type AgentActionRun,
+  type AgentActionStatus,
+  type AgentActionSubstep,
+} from "@/lib/agent/agent-action-log-store";
 
 import { useVault } from "@/lib/vault/vault-context";
 import { OneAgentPresenceForOwner } from "@/components/dashboard/one-agent-presence";
@@ -47,6 +66,15 @@ import { OneTodoPreview } from "./one-todo-preview";
 
 import styles from "./one-agent-profile-sheet.module.css";
 import { OnePresenceAvatar, type OnePresenceState } from "./one-presence-avatar";
+import { ConnectorBrandMark } from "./connector-brand-mark";
+import { appHaptic } from "@/lib/capacitor/app-haptics";
+import {
+  SIDE_PANE_SHEET_OVERLAY_CLASSNAME,
+  SIDE_PANE_SHEET_SURFACE_CLASSNAME,
+  isDuplicateSidePaneClick,
+  isPrimarySidePanePointerDown,
+  nowSidePaneTimestamp,
+} from "@/components/app-ui/side-pane-surface";
 import { cn } from "@/lib/utils";
 
 export type OneSessionActionIcon =
@@ -71,6 +99,16 @@ export type OneSessionActionEntry = {
   durationMs?: number;
 };
 
+type ActionVisualIconKey =
+  | OneSessionActionIcon
+  | "mail"
+  | "calendar"
+  | "files"
+  | "messages"
+  | "connections"
+  | "goals"
+  | "reasoning";
+
 const ACTION_ICONS = {
   action: Activity,
   connectors: ConnectedSystemsAgentIcon,
@@ -81,11 +119,153 @@ const ACTION_ICONS = {
   location: LocationAgentIcon,
   profile: AccountProfileIcon,
   web: Globe,
+  mail: Mail,
+  calendar: Calendar,
+  files: FolderSearch,
+  messages: MessageCircle,
+  connections: UsersRound,
+  goals: ClipboardList,
+  reasoning: Brain,
 } as const;
 
-function ActionStepIcon({ icon = "action" }: { icon?: OneSessionActionIcon }) {
+/** Signature subtle capability tints aligned with the hussh Phosphor icon palette. */
+const ACTION_ICON_TONES: Readonly<Record<ActionVisualIconKey, string>> = {
+  action: "bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.07] dark:text-foreground/80",
+  connectors: "bg-cyan-500/10 text-cyan-700 dark:bg-cyan-400/12 dark:text-cyan-300",
+  memory: "bg-indigo-500/10 text-indigo-700 dark:bg-indigo-400/12 dark:text-indigo-300",
+  consent: "bg-orange-500/10 text-orange-700 dark:bg-orange-400/12 dark:text-orange-300",
+  finance: "bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/12 dark:text-emerald-300",
+  wallet: "bg-amber-500/10 text-amber-700 dark:bg-amber-400/12 dark:text-amber-300",
+  location: "bg-blue-500/10 text-blue-700 dark:bg-blue-400/12 dark:text-blue-300",
+  profile: "bg-slate-500/10 text-slate-700 dark:bg-slate-400/12 dark:text-slate-300",
+  web: "bg-sky-500/10 text-sky-700 dark:bg-sky-400/12 dark:text-sky-300",
+  mail: "bg-rose-500/10 text-rose-700 dark:bg-rose-400/12 dark:text-rose-300",
+  calendar: "bg-sky-500/10 text-sky-700 dark:bg-sky-400/12 dark:text-sky-300",
+  files: "bg-indigo-500/10 text-indigo-700 dark:bg-indigo-400/12 dark:text-indigo-300",
+  messages: "bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]",
+  connections: "bg-violet-500/10 text-violet-700 dark:bg-violet-400/12 dark:text-violet-300",
+  goals: "bg-teal-500/10 text-teal-700 dark:bg-teal-400/12 dark:text-teal-300",
+  reasoning: "bg-violet-500/10 text-violet-700 dark:bg-violet-400/12 dark:text-violet-300",
+};
+
+/** Journal events that represent agent/background execution rather than human UI navigation noise. */
+const AGENT_ACTIVITY_JOURNAL_KINDS: ReadonlySet<LiveActivityEvent["kind"]> = new Set([
+  "connector_synced",
+  "connector_sync_failed",
+  "memory_saved",
+]);
+
+function resolveJournalEventVisual(event: LiveActivityEvent): {
+  brand?: AgentActionBrand;
+  icon: ActionVisualIconKey;
+  subtitle: string;
+} {
+  const subject = (event.subject ?? "").toLowerCase().replace(/-/g, "_");
+  switch (event.kind) {
+    case "connector_connected":
+    case "connector_disconnected":
+    case "connector_synced":
+    case "connector_sync_failed":
+      if (subject === "gmail") return { brand: "gmail", icon: "mail", subtitle: "Connector" };
+      if (subject === "google_calendar") return { brand: "calendar", icon: "calendar", subtitle: "Connector" };
+      if (subject === "google_drive") return { brand: "drive", icon: "files", subtitle: "Connector" };
+      return { icon: "connectors", subtitle: "Connector" };
+    case "location_sharing_started":
+    case "location_sharing_stopped":
+    case "place_saved":
+    case "place_removed":
+    case "checked_in":
+      return { icon: "location", subtitle: "Location" };
+    case "connection_request_sent":
+    case "connection_accepted":
+    case "connection_removed":
+      return { icon: "connections", subtitle: "Connections" };
+    case "consent_approved":
+    case "consent_declined":
+    case "consent_revoked":
+      return { icon: "consent", subtitle: "Consent" };
+    case "profile_updated":
+      return { icon: "profile", subtitle: "Profile" };
+    case "pwm_reviewed":
+    case "memory_saved":
+      return { icon: "memory", subtitle: "Personal memory" };
+    case "wallet_card_added":
+    case "wallet_card_removed":
+      return { icon: "wallet", subtitle: "Wallet" };
+    case "section_opened": {
+      if (subject.includes("mail") || subject === "gmail" || subject === "email") {
+        return { icon: "mail", subtitle: "Workspace" };
+      }
+      if (subject.includes("calendar")) return { icon: "calendar", subtitle: "Workspace" };
+      if (subject.includes("file") || subject.includes("document") || subject.includes("drive")) {
+        return { icon: "files", subtitle: "Workspace" };
+      }
+      if (subject.includes("finance") || subject.includes("kai") || subject.includes("portfolio")) {
+        return { icon: "finance", subtitle: "Workspace" };
+      }
+      if (subject.includes("wallet")) return { icon: "wallet", subtitle: "Workspace" };
+      if (subject.includes("message") || subject.includes("chat") || subject.includes("feed")) {
+        return { icon: "messages", subtitle: "Workspace" };
+      }
+      if (subject.includes("connect") || subject.includes("circle") || subject.includes("people")) {
+        return { icon: "connections", subtitle: "Workspace" };
+      }
+      if (subject.includes("consent")) return { icon: "consent", subtitle: "Workspace" };
+      if (subject.includes("location") || subject.includes("map")) {
+        return { icon: "location", subtitle: "Workspace" };
+      }
+      if (subject.includes("world_model") || subject.includes("memory") || subject.includes("pkm") || subject.includes("wiki")) {
+        return { icon: "memory", subtitle: "Workspace" };
+      }
+      if (subject.includes("profile") || subject.includes("account")) {
+        return { icon: "profile", subtitle: "Workspace" };
+      }
+      if (subject.includes("goal") || subject.includes("todo") || subject.includes("task")) {
+        return { icon: "goals", subtitle: "Workspace" };
+      }
+      if (subject.includes("browser") || subject.includes("web")) {
+        return { icon: "web", subtitle: "Workspace" };
+      }
+      return { icon: "action", subtitle: "Workspace" };
+    }
+    default:
+      return { icon: "action", subtitle: "Activity" };
+  }
+}
+
+function ActionLogIconWell({
+  brand,
+  icon = "action",
+  status,
+}: {
+  brand?: AgentActionBrand;
+  icon?: ActionVisualIconKey;
+  status?: AgentActionStatus;
+}) {
+  const isRunning = status === "running" || status === "waiting";
+  const isIssue = status === "error" || status === "blocked";
   const Icon = ACTION_ICONS[icon] ?? Activity;
-  return <Icon aria-hidden="true" className="size-3.5 shrink-0" />;
+  return (
+    <span
+      data-action-log-icon={brand ?? icon}
+      className={cn(
+        "inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-transparent",
+        isRunning
+          ? "border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]"
+          : isIssue
+            ? "border-amber-500/20 bg-amber-500/12 text-amber-700 dark:text-amber-300"
+            : brand
+              ? "border-black/[0.06] bg-[color:var(--app-card-surface-default-solid)] dark:border-white/[0.08] dark:bg-white/[0.05]"
+              : ACTION_ICON_TONES[icon],
+      )}
+    >
+      {brand ? (
+        <ConnectorBrandMark brand={brand} size="sm" />
+      ) : (
+        <Icon aria-hidden="true" className="size-4 shrink-0" />
+      )}
+    </span>
+  );
 }
 
 const activityTimeFormat = new Intl.DateTimeFormat(undefined, {
@@ -93,15 +273,19 @@ const activityTimeFormat = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 });
 
-function formatActionTiming(event: OneSessionActionEntry): string {
-  if (event.status === "running") return "Running";
-  if (event.status === "waiting") return "Waiting";
-  if (typeof event.durationMs === "number" && event.durationMs > 0) {
-    if (event.durationMs < 1_000) return `${Math.round(event.durationMs)}ms`;
-    return `${(event.durationMs / 1_000).toFixed(1)}s`;
+function formatDurationOrTime(params: {
+  status: AgentActionStatus;
+  durationMs?: number;
+  atMs: number;
+}): string {
+  if (params.status === "running") return "Running";
+  if (params.status === "waiting") return "Waiting";
+  if (typeof params.durationMs === "number" && params.durationMs > 0) {
+    if (params.durationMs < 1_000) return `${Math.round(params.durationMs)}ms`;
+    return `${(params.durationMs / 1_000).toFixed(1)}s`;
   }
-  if (Number.isFinite(event.createdAtMs) && event.createdAtMs > 0) {
-    return activityTimeFormat.format(event.createdAtMs);
+  if (Number.isFinite(params.atMs) && params.atMs > 0) {
+    return activityTimeFormat.format(params.atMs);
   }
   return "Done";
 }
@@ -111,6 +295,179 @@ function startOfLocalDay(nowMs: number): number {
   date.setHours(0, 0, 0, 0);
   return date.getTime();
 }
+
+function dayBucketLabel(atMs: number, todayStart: number): "Today" | "Yesterday" | "Earlier" {
+  if (atMs >= todayStart) return "Today";
+  if (atMs >= todayStart - 24 * 60 * 60_000) return "Yesterday";
+  return "Earlier";
+}
+
+function SubstepStatusDot({ status }: { status: AgentActionStatus }) {
+  if (status === "running") {
+    return <Loader2 className="size-3 shrink-0 animate-spin text-[color:var(--app-accent)] motion-reduce:animate-none" aria-hidden />;
+  }
+  if (status === "waiting") {
+    return <Clock className="size-3 shrink-0 text-amber-500" aria-hidden />;
+  }
+  if (status === "error" || status === "blocked") {
+    return <AlertCircle className="size-3 shrink-0 text-destructive" aria-hidden />;
+  }
+  return <CheckCircle2 className="size-3 shrink-0 text-emerald-600" aria-hidden />;
+}
+
+function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
+  const [expanded, setExpanded] = useState(run.status === "running");
+  const hasSubsteps = run.substeps.length > 0;
+  const isRunning = run.status === "running" || run.status === "waiting";
+  const visualIcon: ActionVisualIconKey =
+    run.category === "browser"
+      ? "web"
+      : run.category === "memory"
+        ? "memory"
+        : run.category === "consent"
+          ? "consent"
+          : run.icon;
+
+  const leading = <ActionLogIconWell brand={run.brand} icon={visualIcon} status={run.status} />;
+  const metaLabel = formatDurationOrTime({
+    status: run.status,
+    durationMs: run.durationMs,
+    atMs: run.updatedAtMs,
+  });
+
+  if (!hasSubsteps) {
+    return (
+      <div
+        data-testid={`action-log-run-${run.id}`}
+        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left"
+      >
+        {leading}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+            {run.title}
+          </p>
+          {run.subtitle ? (
+            <p className="mt-0.5 truncate text-[12px] leading-[1.35] text-muted-foreground">
+              {run.subtitle}
+            </p>
+          ) : null}
+        </div>
+        <span
+          className={cn(
+            "shrink-0 font-mono text-[11.5px] tabular-nums",
+            isRunning ? "font-medium text-[color:var(--app-accent)]" : "text-muted-foreground",
+          )}
+        >
+          {metaLabel}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid={`action-log-run-${run.id}`} className="flex flex-col">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((current) => !current)}
+        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors duration-[120ms] hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        {leading}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+              {run.title}
+            </span>
+            {run.substeps.length > 1 ? (
+              <span
+                aria-label={`${run.substeps.length} substeps`}
+                className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.08]"
+              >
+                {run.substeps.length}
+              </span>
+            ) : null}
+          </div>
+          {run.subtitle ? (
+            <p className="mt-0.5 truncate text-[12px] leading-[1.35] text-muted-foreground">
+              {run.subtitle}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={cn(
+              "font-mono text-[11.5px] tabular-nums",
+              isRunning ? "font-medium text-[color:var(--app-accent)]" : "text-muted-foreground",
+            )}
+          >
+            {metaLabel}
+          </span>
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "size-3.5 text-muted-foreground/75 transition-transform duration-[140ms]",
+              expanded && "rotate-180",
+            )}
+          />
+        </div>
+      </button>
+      {expanded ? (
+        <ol
+          aria-label={`${run.title} substeps`}
+          data-testid={`action-log-substeps-${run.id}`}
+          className="mb-3 ml-[30px] mr-3.5 space-y-2 pl-4 pt-0.5"
+        >
+          {run.substeps.map((sub: AgentActionSubstep) => (
+            <li key={sub.id} className="flex items-start justify-between gap-2 text-xs leading-snug">
+              <div className="flex min-w-0 items-start gap-2">
+                <span className="mt-0.5 shrink-0">
+                  <SubstepStatusDot status={sub.status} />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-foreground">{sub.label}</span>
+                    {sub.toolBadge ? (
+                      <span className="rounded-md bg-foreground/[0.05] px-1.5 py-px font-mono text-[10px] text-muted-foreground dark:bg-white/[0.07]">
+                        {sub.toolBadge}
+                      </span>
+                    ) : null}
+                    {sub.tag ? (
+                      <span className="rounded-full bg-accent-surface px-1.5 py-px text-[10px] font-medium text-accent-strong">
+                        {sub.tag}
+                      </span>
+                    ) : null}
+                  </div>
+                  {sub.summary && sub.summary !== sub.label ? (
+                    <p className="mt-0.5 break-words text-muted-foreground">{sub.summary}</p>
+                  ) : null}
+                </div>
+              </div>
+              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground/80">
+                {formatDurationOrTime({
+                  status: sub.status,
+                  durationMs: sub.durationMs,
+                  atMs: sub.atMs,
+                })}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </div>
+  );
+}
+
+type UnifiedActionTimelineRow =
+  | { kind: "run"; id: string; atMs: number; run: AgentActionRun }
+  | {
+      kind: "journal";
+      id: string;
+      atMs: number;
+      title: string;
+      subtitle: string;
+      brand?: AgentActionBrand;
+      icon: ActionVisualIconKey;
+    };
 
 function OneActivityWorkspace({
   ownerId,
@@ -124,113 +481,263 @@ function OneActivityWorkspace({
   sessionActions?: readonly OneSessionActionEntry[];
 }) {
   const [journalTick, setJournalTick] = useState(0);
+  const [actionLogTick, setActionLogTick] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(ACTION_LOG_CHUNK_SIZE);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const initialHydratedRef = useRef(false);
 
   useEffect(() => {
     if (!active) return;
-    return subscribeLiveActivity(() => setJournalTick((value) => value + 1));
+    const unsubJournal = subscribeLiveActivity(() => setJournalTick((value) => value + 1));
+    const unsubActionLog = subscribeAgentActionLog(() => setActionLogTick((value) => value + 1));
+    return () => {
+      unsubJournal();
+      unsubActionLog();
+    };
   }, [active]);
 
-  const todayJournalEvents = useMemo(() => {
+  useEffect(() => {
+    if (!active || !isVaultUnlocked || !ownerId || initialHydratedRef.current) return;
+    initialHydratedRef.current = true;
+    void loadNextAgentActionLogPage(ownerId, ACTION_LOG_CHUNK_SIZE);
+  }, [active, isVaultUnlocked, ownerId]);
+
+  const { runs: storedRuns, hasMoreEncryptedChunks } = useMemo(() => {
+    void actionLogTick;
+    if (!isVaultUnlocked || !ownerId) {
+      return { runs: [] as readonly AgentActionRun[], hasMoreEncryptedChunks: false };
+    }
+    return peekAgentActionRuns(ownerId);
+  }, [actionLogTick, isVaultUnlocked, ownerId]);
+
+  const journalEvents = useMemo(() => {
     void journalTick;
     if (!isVaultUnlocked || !ownerId) return [];
-    const since = startOfLocalDay(Date.now());
-    return peekLiveActivity(ownerId)
-      .filter((entry) => entry.lastAt >= since)
-      .slice(0, 12);
+    // Activity shows agent executions & automated sync/memory outcomes only;
+    // passive human navigation (e.g. opening/closing workspaces) is excluded.
+    return peekLiveActivity(ownerId, 200).filter((event) =>
+      AGENT_ACTIVITY_JOURNAL_KINDS.has(event.kind),
+    );
   }, [isVaultUnlocked, journalTick, ownerId]);
 
-  const hasActionRows = sessionActions.length > 0 || todayJournalEvents.length > 0;
+  const unifiedRows = useMemo<readonly UnifiedActionTimelineRow[]>(() => {
+    const rows: UnifiedActionTimelineRow[] = [];
+    const coveredStepIds = new Set<string>();
+
+    for (const run of storedRuns) {
+      rows.push({ kind: "run", id: `run:${run.id}`, atMs: run.updatedAtMs, run });
+      for (const sub of run.substeps) coveredStepIds.add(sub.id);
+    }
+
+    // Fallback for any in-flight live calls or turns before the encrypted store records them.
+    const unrecordedSessionSteps = sessionActions.filter(
+      (step) => !coveredStepIds.has(step.id) && !coveredStepIds.has(step.id.replace(/^live-/, "")),
+    );
+    if (unrecordedSessionSteps.length > 0) {
+      const liveRun: AgentActionRun = {
+        v: 1,
+        id: "live-session",
+        streamId: "live",
+        seq: 0,
+        category: "chat",
+        title:
+          unrecordedSessionSteps.length === 1
+            ? unrecordedSessionSteps[0]!.message || unrecordedSessionSteps[0]!.label
+            : `Current session · ${unrecordedSessionSteps.length} steps`,
+        subtitle:
+          unrecordedSessionSteps.length === 1
+            ? unrecordedSessionSteps[0]!.label
+            : unrecordedSessionSteps[0]!.message,
+        icon: unrecordedSessionSteps[0]!.icon ?? "action",
+        status: unrecordedSessionSteps.some((s) => s.status === "running")
+          ? "running"
+          : unrecordedSessionSteps.some((s) => s.status === "waiting")
+            ? "waiting"
+            : "done",
+        startedAtMs: unrecordedSessionSteps.at(-1)!.createdAtMs,
+        updatedAtMs: unrecordedSessionSteps[0]!.createdAtMs,
+        durationMs:
+          unrecordedSessionSteps.length === 1
+            ? unrecordedSessionSteps[0]!.durationMs
+            : unrecordedSessionSteps.reduce(
+                (sum, step) =>
+                  sum + (typeof step.durationMs === "number" && step.durationMs > 0 ? step.durationMs : 0),
+                0,
+              ) || undefined,
+        substeps:
+          unrecordedSessionSteps.length > 1
+            ? unrecordedSessionSteps.map((step) => ({
+                id: step.id,
+                label: step.label,
+                summary: step.message || step.label,
+                tag: step.tag,
+                icon: step.icon ?? "action",
+                status: step.status,
+                durationMs: step.durationMs,
+                atMs: step.createdAtMs,
+              }))
+            : [],
+      };
+      rows.push({ kind: "run", id: "run:live-session", atMs: liveRun.updatedAtMs, run: liveRun });
+    }
+
+    for (const event of journalEvents) {
+      const line = describeLiveActivity(event);
+      const title = event.count > 1 ? `${line} · ${event.count}×` : line;
+      const visual = resolveJournalEventVisual(event);
+      rows.push({
+        kind: "journal",
+        id: `journal:${event.id}`,
+        atMs: event.lastAt,
+        title,
+        subtitle: visual.subtitle,
+        brand: visual.brand,
+        icon: visual.icon,
+      });
+    }
+
+    rows.sort((a, b) => b.atMs - a.atMs);
+    return rows;
+  }, [journalEvents, sessionActions, storedRuns]);
+
+  const visibleRows = unifiedRows.slice(0, visibleCount);
+  const canLoadMore = visibleCount < unifiedRows.length || hasMoreEncryptedChunks;
+  const hasLiveRun =
+    sessionActions.some((step) => step.status === "running") ||
+    storedRuns.some((run) => run.status === "running");
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !canLoadMore) return;
+    setLoadingMore(true);
+    try {
+      if (hasMoreEncryptedChunks && visibleCount + ACTION_LOG_CHUNK_SIZE >= storedRuns.length) {
+        await loadNextAgentActionLogPage(ownerId, ACTION_LOG_CHUNK_SIZE);
+      }
+      setVisibleCount((current) => current + ACTION_LOG_CHUNK_SIZE);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!active || !canLoadMore || typeof IntersectionObserver === "undefined") return;
+    const node = sentinelRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadNextAgentActionLogPage(ownerId, ACTION_LOG_CHUNK_SIZE).finally(() => {
+            setVisibleCount((current) => current + ACTION_LOG_CHUNK_SIZE);
+          });
+        }
+      },
+      { rootMargin: "120px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [active, canLoadMore, ownerId]);
+
+  const todayStart = startOfLocalDay(Date.now());
+  const groupedByDay = useMemo(() => {
+    const sections: Array<{ label: "Today" | "Yesterday" | "Earlier"; items: UnifiedActionTimelineRow[] }> = [];
+    for (const row of visibleRows) {
+      const bucket = dayBucketLabel(row.atMs, todayStart);
+      const last = sections.at(-1);
+      if (last && last.label === bucket) {
+        last.items.push(row);
+      } else {
+        sections.push({ label: bucket, items: [row] });
+      }
+    }
+    return sections;
+  }, [todayStart, visibleRows]);
 
   return (
     <div className={styles.activity} data-testid="one-activity-workspace">
-      <section className="flex flex-col gap-2" aria-label="Action logs" data-testid="one-activity-action-logs">
+      <section className="flex flex-col gap-2.5" aria-label="Action logs" data-testid="one-activity-action-logs">
         <div className={styles.sectionHeading}>
-          <h3 data-app-pane-section-label>Action logs</h3>
-          {sessionActions.some((step) => step.status === "running") ? (
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[color:var(--app-accent)]">
-              <span className="size-1.5 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" aria-hidden />
-              Live
-            </span>
-          ) : null}
+          <div className="flex items-center gap-2">
+            <h3 data-app-pane-section-label>Agent activity</h3>
+            {hasLiveRun ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+                <span className="size-1.5 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" aria-hidden />
+                Live
+              </span>
+            ) : null}
+          </div>
         </div>
 
-        {hasActionRows ? (
-          <SettingsPresentationProvider density="compact" separatorInset>
-            <SettingsGroup>
-              {sessionActions.map((step) => {
-                const headline = step.message || step.label;
-                const detail =
-                  step.message && step.label && step.message !== step.label
-                    ? step.label
-                    : step.tag;
-                const isRunning = step.status === "running" || step.status === "waiting";
-                const isIssue = step.status === "error" || step.status === "blocked";
-                return (
-                  <SettingsRow
-                    key={step.id}
-                    leading={
-                      <span
-                        className={cn(
-                          "inline-flex size-7 shrink-0 items-center justify-center rounded-full",
-                          isRunning
-                            ? "bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
-                            : isIssue
-                              ? "bg-amber-500/12 text-amber-600 dark:text-amber-400"
-                              : "bg-[color:var(--app-neutral-fill)] text-muted-foreground",
-                        )}
+        {groupedByDay.length > 0 ? (
+          <div className="space-y-3">
+            {groupedByDay.map((section) => (
+              <div key={section.label} className="space-y-1.5">
+                {groupedByDay.length > 1 || section.label !== "Today" ? (
+                  <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground/80">
+                    {section.label}
+                  </p>
+                ) : null}
+                <div className="divide-y divide-[color:var(--app-separator)]/65 overflow-hidden rounded-2xl border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)] dark:border-white/[0.09] dark:bg-[#0A0A0C]">
+                  {section.items.map((row) =>
+                    row.kind === "run" ? (
+                      <ExpandableActionRunRow key={row.id} run={row.run} />
+                    ) : (
+                      <div
+                        key={row.id}
+                        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left"
                       >
-                        <ActionStepIcon icon={step.icon} />
-                      </span>
-                    }
-                    title={headline}
-                    description={detail}
-                    trailing={
-                      <span
-                        className={cn(
-                          "shrink-0 font-mono text-[11.5px] tabular-nums",
-                          isRunning
-                            ? "font-medium text-[color:var(--app-accent)]"
-                            : "text-muted-foreground",
-                        )}
-                      >
-                        {formatActionTiming(step)}
-                      </span>
-                    }
-                  />
-                );
-              })}
-              {todayJournalEvents.map((event) => {
-                const line = describeLiveActivity(event);
-                const title = event.count > 1 ? `${line} · ${event.count}×` : line;
-                return (
-                  <SettingsRow
-                    key={`journal-${event.id}`}
-                    leading={
-                      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-muted-foreground">
-                        <Activity className="size-3.5" aria-hidden />
-                      </span>
-                    }
-                    title={title}
-                    trailing={
-                      <time
-                        className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground"
-                        dateTime={new Date(event.lastAt).toISOString()}
-                      >
-                        {activityTimeFormat.format(event.lastAt)}
-                      </time>
-                    }
-                  />
-                );
-              })}
-            </SettingsGroup>
-          </SettingsPresentationProvider>
+                        <ActionLogIconWell brand={row.brand} icon={row.icon} />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+                            {row.title}
+                          </p>
+                          <p className="mt-0.5 truncate text-[12px] leading-[1.35] text-muted-foreground">
+                            {row.subtitle}
+                          </p>
+                        </div>
+                        <time
+                          className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground"
+                          dateTime={new Date(row.atMs).toISOString()}
+                        >
+                          {activityTimeFormat.format(row.atMs)}
+                        </time>
+                      </div>
+                    ),
+                  )}
+                </div>
+              </div>
+            ))}
+            {canLoadMore ? (
+              <div
+                ref={sentinelRef}
+                data-testid="action-log-lazy-sentinel"
+                className="flex justify-center pt-1"
+              >
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => void handleLoadMore()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
+                >
+                  {loadingMore ? (
+                    <>
+                      <Loader2 className="size-3 animate-spin" aria-hidden />
+                      Loading earlier activity…
+                    </>
+                  ) : (
+                    "Load earlier activity"
+                  )}
+                </button>
+              </div>
+            ) : null}
+          </div>
         ) : (
           <div className="rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-5 text-center">
             <p className="text-[13.5px] font-medium text-foreground">
               No actions recorded in this session yet.
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Tool executions and memory updates stream here live.
+              Tool executions, browser sessions, and memory updates record here live.
             </p>
           </div>
         )}
@@ -293,6 +800,7 @@ function NativeOneAgentProfile({
 }
 
 export function OneAgentProfileSheet(props: OneAgentProfileProps) {
+  useInterfaceRevision();
   return nativeDrawersPlatformEligible() ? (
     <NativeOneAgentProfile {...props} />
   ) : (
@@ -309,54 +817,228 @@ function WebOneAgentProfile({
   sessionActions,
 }: OneAgentProfileProps) {
   const todoBack = useRef<(() => boolean) | null>(null);
+  const closePointerActivationRef = useRef(0);
+  const titleId = useId();
+  const descriptionId = useId();
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} modal>
-      <SheetContent
-        side="right"
-        className={styles.sheet}
-        data-app-side-pane
-        showCloseButton={false}
-        contentDragDismiss={false}
-        onEscapeKeyDown={(event) => {
-          if (todoBack.current?.()) event.preventDefault();
-        }}
-        onCloseAutoFocus={(event) => {
-          if (triggerRef?.current?.isConnected) {
-            event.preventDefault();
-            triggerRef.current.focus();
-          }
-        }}
+    <RetainedSidePane
+      open={open}
+      onOpenChange={onOpenChange}
+      side="right"
+      keepMounted
+      ariaLabelledBy={titleId}
+      ariaDescribedBy={descriptionId}
+      overlayClassName={SIDE_PANE_SHEET_OVERLAY_CLASSNAME}
+      className={cn(SIDE_PANE_SHEET_SURFACE_CLASSNAME, styles.sheet)}
+      onEscapeKeyDown={(event) => {
+        if (todoBack.current?.()) event.preventDefault();
+      }}
+      onCloseAutoFocus={(event) => {
+        if (triggerRef?.current?.isConnected) {
+          event.preventDefault();
+          triggerRef.current.focus();
+        }
+      }}
+    >
+      <div
+        className={cn(
+          "app-side-pane-close profile-pane-close absolute z-10 flex size-11 items-center justify-center",
+          headerStyles.closeSlot,
+        )}
       >
-        <SheetClose asChild>
-          <button
-            type="button"
-            aria-label="Close One profile"
-            className="app-side-pane-close absolute right-5 z-10 inline-flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <X className="size-[22px]" aria-hidden />
-          </button>
-        </SheetClose>
-        <SheetDescription className="sr-only">
-          One workspace activity, tasks, and profile.
-        </SheetDescription>
-        <OneProfileContent
-          open={open}
-          onOpenChange={onOpenChange}
-          modelControl={modelControl}
-          presenceState={presenceState}
-          sessionActions={sessionActions}
-          sheet
-          onTodoBackChange={(handler) => {
-            todoBack.current = handler;
+        <ShellActionSurface
+          type="button"
+          aria-label="Close One profile"
+          onPointerDown={(event) => {
+            if (!isPrimarySidePanePointerDown(event)) return;
+            closePointerActivationRef.current = nowSidePaneTimestamp();
+            appHaptic("light");
+            onOpenChange(false);
           }}
-        />
-      </SheetContent>
-    </Sheet>
+          onClick={(event) => {
+            if (isDuplicateSidePaneClick(event, closePointerActivationRef.current)) {
+              event.preventDefault();
+              return;
+            }
+            appHaptic("light");
+            onOpenChange(false);
+          }}
+          className={headerStyles.action}
+          contentClassName={headerStyles.glyph}
+          rippleClassName={headerStyles.ripple}
+        >
+          <X className="size-[22px]" aria-hidden />
+        </ShellActionSurface>
+      </div>
+      <p id={descriptionId} data-slot="sheet-description" className="sr-only">
+        One agent activity, tasks, and approvals.
+      </p>
+      <OneProfileContent
+        open={open}
+        onOpenChange={onOpenChange}
+        modelControl={modelControl}
+        presenceState={presenceState}
+        sessionActions={sessionActions}
+        sheet
+        titleId={titleId}
+        onTodoBackChange={(handler) => {
+          todoBack.current = handler;
+        }}
+      />
+    </RetainedSidePane>
+  );
+}
+
+const ONE_PROFILE_TAB_ORDER = ["activity", "todo", "approvals"] as const;
+
+function ApprovalActionRow({
+  item,
+  onNavigate,
+}: {
+  item: FeedActionable;
+  onNavigate: () => void;
+}) {
+  const Icon = item.icon;
+  const primaryActions = (item.phoneActions ?? item.actions).slice(0, 2);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  return (
+    <div
+      data-testid={`one-approval-row-${item.id}`}
+      className="flex flex-col gap-2 px-3.5 py-3 text-left"
+    >
+      <div className="flex items-start gap-3">
+        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+          <Icon className="size-4 shrink-0" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] font-medium leading-[1.3] text-foreground">
+            {item.title}
+          </p>
+          {item.description ? (
+            <p className="mt-0.5 line-clamp-2 text-[12px] leading-[1.35] text-muted-foreground">
+              {item.description}
+            </p>
+          ) : null}
+          {item.sourceLabel ? (
+            <p className="mt-1 text-[11px] font-medium text-muted-foreground/80">
+              {item.sourceLabel}
+            </p>
+          ) : null}
+        </div>
+        {item.href && primaryActions.length === 0 ? (
+          <Link
+            href={item.href}
+            onClick={onNavigate}
+            className="inline-flex min-h-8 shrink-0 items-center gap-0.5 rounded-full px-2 text-[12px] font-medium text-[color:var(--app-accent-deep)] hover:bg-foreground/[0.04] dark:text-[color:var(--app-accent-bright)]"
+          >
+            Review
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </Link>
+        ) : null}
+      </div>
+      {primaryActions.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-end gap-1.5 pl-11">
+          {primaryActions.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              disabled={action.disabled || busyKey !== null}
+              onClick={() => {
+                setBusyKey(action.key);
+                void Promise.resolve(action.run()).finally(() => setBusyKey(null));
+              }}
+              className={cn(
+                "inline-flex h-8 items-center justify-center rounded-full px-3 text-[12px] font-medium transition-opacity duration-[120ms] disabled:opacity-50",
+                action.tone === "success" || action.tone === "primary"
+                  ? "bg-[color:var(--app-accent)] text-white"
+                  : action.tone === "danger"
+                    ? "bg-destructive/10 text-destructive"
+                    : "bg-[color:var(--app-neutral-fill)] text-foreground",
+              )}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function OneApprovalsWorkspace({
+  active,
+  onNavigate,
+}: {
+  active: boolean;
+  onNavigate: () => void;
+}) {
+  const { actionables, loading } = useFeedActionables({
+    enabled: active,
+    allPending: true,
+  });
+  const pendingApprovals = useMemo(
+    () =>
+      actionables.filter(
+        (entry) =>
+          entry.feedVisibility !== "routine" &&
+          (entry.feedVisibility === "decision" ||
+            entry.actions.length > 0 ||
+            Boolean(entry.href)),
+      ),
+    [actionables],
+  );
+
+  return (
+    <div className={styles.profile} data-testid="one-approvals-workspace">
+      <section aria-label="Pending approvals" className="min-w-0">
+        <SettingsGroup
+          embedded
+          separatorInset
+          title={
+            pendingApprovals.length > 0
+              ? `Pending approvals (${pendingApprovals.length})`
+              : "Pending approvals"
+          }
+          titleAction={
+            <Link
+              href={ROUTES.CONSENTS}
+              onClick={onNavigate}
+              className="ui-text-trailing-action inline-flex min-h-11 items-center rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Consent Center
+            </Link>
+          }
+          testId="one-approvals-group"
+        >
+          {loading && pendingApprovals.length === 0 ? (
+            <div className="px-4 py-4 text-[13px] text-muted-foreground">
+              Checking pending approvals…
+            </div>
+          ) : pendingApprovals.length > 0 ? (
+            pendingApprovals.map((entry) => (
+              <ApprovalActionRow key={entry.id} item={entry} onNavigate={onNavigate} />
+            ))
+          ) : (
+            <div className="px-4 py-5 text-center">
+              <p className="text-[13.5px] font-medium text-foreground">
+                No approvals waiting.
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Background agent actions and access requests needing your sign-off appear here.
+              </p>
+            </div>
+          )}
+        </SettingsGroup>
+      </section>
+
+      <LiveMirrorPreview onNavigate={onNavigate} />
+    </div>
   );
 }
 
 /** One content model and hierarchy across renderers; Feed stays strictly on its
- * dedicated bottom-bar route while One's character pane hosts live Activity. */
+ * dedicated bottom-bar route while One's character pane hosts live Activity, Tasks, and Approvals. */
 function OneProfileContent({
   open,
   onOpenChange,
@@ -364,23 +1046,31 @@ function OneProfileContent({
   presenceState = "connected",
   sessionActions,
   sheet = false,
+  titleId,
   onTodoBackChange,
 }: OneAgentProfileProps & {
   sheet?: boolean;
+  titleId?: string;
   onTodoBackChange?: (handler: (() => boolean) | null) => void;
 }) {
   const { user, userId } = useAuth();
   const profileName = useOneDisplayName(open);
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
   const [tab, setTab] = useState("activity");
+  const [todoDetailOpen, setTodoDetailOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const activeTabIndex = Math.max(
+    0,
+    ONE_PROFILE_TAB_ORDER.indexOf(tab as (typeof ONE_PROFILE_TAB_ORDER)[number]),
+  );
   const changeTab = (value: string) => {
     setTab(value);
+    if (value !== "todo") setTodoDetailOpen(false);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   };
 
   let activity: ReactNode = (
-    <p className={styles.notice}>Sign in to view workspace activity.</p>
+    <p className={styles.notice}>Sign in to view agent activity.</p>
   );
   if (open && tab === "activity" && user && userId) {
     activity = (
@@ -399,62 +1089,115 @@ function OneProfileContent({
   );
   if (open && tab === "todo" && user && userId) {
     todo = (
-      <OneTodoPreview
-        key={userId}
-        user={user}
-        ownerId={userId}
-        vaultKey={vaultKey}
-        vaultOwnerToken={vaultOwnerToken}
-        isVaultUnlocked={isVaultUnlocked}
-        onDetailBackChange={onTodoBackChange}
+      <div className={styles.todoPanel}>
+        <OneTodoPreview
+          key={userId}
+          user={user}
+          ownerId={userId}
+          vaultKey={vaultKey}
+          vaultOwnerToken={vaultOwnerToken}
+          isVaultUnlocked={isVaultUnlocked}
+          onDetailBackChange={onTodoBackChange}
+          onDetailModeChange={setTodoDetailOpen}
+        />
+      </div>
+    );
+  }
+
+  let approvals: ReactNode = (
+    <p className={styles.notice}>Sign in to review pending approvals.</p>
+  );
+  if (open && tab === "approvals" && user && userId) {
+    approvals = (
+      <OneApprovalsWorkspace
+        active={open && tab === "approvals"}
+        onNavigate={() => onOpenChange(false)}
       />
     );
   }
 
   return (
-    <div className={styles.content}>
-      <div className={styles.hero}>
-        <div className={styles.avatar}>
-          <OnePresenceAvatar
-            state={presenceState}
-            presentation="profile"
-            className={styles.artwork}
-          />
-        </div>
-        {sheet ? (
-          <SheetTitle className={styles.title}>{profileName}</SheetTitle>
-        ) : (
-          <h2 className={styles.title}>{profileName}</h2>
-        )}
-        <div className={styles.presenceSlot}>
-          <OneAgentPresenceForOwner
-            userId={userId}
-            compact
-            working={presenceState === "working"}
-          />
+    <div
+      className={styles.content}
+      data-todo-detail={todoDetailOpen ? "true" : undefined}
+    >
+      <div className={cn(styles.hero, sheet && styles.heroWithClose)}>
+        <div className={styles.heroIdentity}>
+          <div className={styles.avatar}>
+            <OnePresenceAvatar
+              state={presenceState}
+              presentation="profile"
+              className={styles.artwork}
+            />
+          </div>
+          <div className={styles.heroCopy}>
+            <div className={styles.titleRow}>
+              <h2
+                id={sheet ? titleId : undefined}
+                data-slot={sheet ? "sheet-title" : undefined}
+                className={styles.title}
+              >
+                {profileName}
+              </h2>
+            </div>
+            <div className={styles.presenceSlot}>
+              <OneAgentPresenceForOwner
+                userId={userId}
+                compact
+                working={presenceState === "working"}
+              />
+            </div>
+          </div>
         </div>
       </div>
       {modelControl ? <div className={styles.modelControl}>{modelControl}</div> : null}
       <Tabs value={tab} onValueChange={changeTab} className={styles.tabs}>
-        <TabsList className={styles.tabList} aria-label="One profile sections">
-          <TabsTrigger value="activity">
-            <Activity aria-hidden /> Activity
-          </TabsTrigger>
-          <TabsTrigger value="todo">
-            <ClipboardList aria-hidden /> Tasks
-          </TabsTrigger>
-          <TabsTrigger value="profile">
-            <Fingerprint aria-hidden /> Profile
-          </TabsTrigger>
-        </TabsList>
+        <div className={styles.tabRail}>
+          <TabsList className={styles.tabList} aria-label="One agent sections">
+            <span
+              aria-hidden="true"
+              className={styles.tabIndicator}
+              style={{ transform: `translate3d(${activeTabIndex * 100}%, 0, 0)` }}
+            />
+            <TabsTrigger
+              value="activity"
+              className={styles.tabTrigger}
+              onPointerDown={(event) => {
+                if (isPrimarySidePanePointerDown(event) && tab !== "activity") {
+                  changeTab("activity");
+                }
+              }}
+            >
+              <Activity aria-hidden /> Activity
+            </TabsTrigger>
+            <TabsTrigger
+              value="todo"
+              className={styles.tabTrigger}
+              onPointerDown={(event) => {
+                if (isPrimarySidePanePointerDown(event) && tab !== "todo") {
+                  changeTab("todo");
+                }
+              }}
+            >
+              <ClipboardList aria-hidden /> Tasks
+            </TabsTrigger>
+            <TabsTrigger
+              value="approvals"
+              className={styles.tabTrigger}
+              onPointerDown={(event) => {
+                if (isPrimarySidePanePointerDown(event) && tab !== "approvals") {
+                  changeTab("approvals");
+                }
+              }}
+            >
+              <ShieldCheck aria-hidden /> Approvals
+            </TabsTrigger>
+          </TabsList>
+        </div>
         <div ref={scrollRef} className={styles.scroll} data-one-profile-scroll>
           <TabsContent value="activity">{activity}</TabsContent>
           <TabsContent value="todo">{todo}</TabsContent>
-          <TabsContent value="profile">
-            <div className={styles.profile}>
-              <LiveMirrorPreview onNavigate={() => onOpenChange(false)} />
-            </div>
-          </TabsContent>
+          <TabsContent value="approvals">{approvals}</TabsContent>
         </div>
       </Tabs>
     </div>

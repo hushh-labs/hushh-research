@@ -1,5 +1,6 @@
 "use client";
 
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { createNativeDrawerIdentity, nativeDrawerOwnerIsCurrent } from "./native-drawer-owner";
@@ -11,7 +12,7 @@ import { nativeProfileTargetCanPrepare, type ProfilePreparationDescription } fro
 
 export type NativeDrawerPort = {
   family: NativeDrawerFamily; owner: string | null; vaultEpoch: number; ready: boolean;
-  open: boolean; title: string; searchable?: boolean; loading?: boolean;
+  open: boolean; title: string; searchable?: boolean; loading?: boolean; historyMessageSearch?: boolean;
   profileMenuRows?: boolean;
   enabled?: boolean;
   surfaceOpen?: boolean;
@@ -19,12 +20,13 @@ export type NativeDrawerPort = {
   onPresented?: (state: NativeDrawerProjection) => void;
   onHidden?: (state: NativeDrawerProjection) => void;
   onAbsenceConfirmed?: (privacyGeneration: number) => void;
-  project: (handles: Map<string, string>) => { sections: NativeDrawerSection[]; historyCategories?: readonly string[]; navigationLocked?: boolean; profileStack?: readonly NativeProfilePage[]; profileDestinationId?: string; profileSupportDestinationId?: string; actions: NativeDrawerActions };
+  project: (handles: Map<string, string>) => { sections: NativeDrawerSection[]; historyCategories?: readonly string[]; historySearch?: NativeDrawerProjection["historySearch"]; navigationLocked?: boolean; profileStack?: readonly NativeProfilePage[]; profileDestinationId?: string; profileSupportDestinationId?: string; actions: NativeDrawerActions };
 };
 
 /** Both drawer families share one owner/privacy admission path. Only authored
  * volatile row projections cross this boundary; operation callbacks stay here. */
 export function useNativeDrawerPresentation(port: NativeDrawerPort): "web" | "preparing" | "native" | "blocked" {
+  const interfaceRevision = useInterfaceRevision();
   const theme = useNativeControlAppearance("secondary");
   const [supported, setSupported] = useState<boolean | null>(() => nativeDrawersPlatformEligible() ? null : false);
   const [phase, setPhase] = useState<"web" | "preparing" | "native" | "blocked">("preparing");
@@ -63,6 +65,7 @@ export function useNativeDrawerPresentation(port: NativeDrawerPort): "web" | "pr
       searchable: nextPort.searchable, loading: nextPort.loading, sections: next.sections,
       ...(preparationSupported.current && nextPort.family === "profile" && nextPort.open && nextPort.preparation
         ? { profilePreparation: nextPort.preparation } : {}),
+      ...(next.historySearch ? { historySearch: next.historySearch } : {}),
       ...(next.historyCategories ? { historyCategories: next.historyCategories } : {}),
       ...(next.navigationLocked === undefined ? {} : { navigationLocked: next.navigationLocked }),
       ...(next.profileStack ? { profileStack: next.profileStack, profileDestinationId: next.profileDestinationId,
@@ -74,7 +77,7 @@ export function useNativeDrawerPresentation(port: NativeDrawerPort): "web" | "pr
     return true;
   };
   useEffect(() => {
-    if (!nativeDrawersPlatformEligible()) return;
+    if (!nativeDrawersPlatformEligible()) { setSupported(false); return; }
     let active = true, observed = 0;
     let observer: Awaited<ReturnType<typeof subscribeNativeSessionPrivacy>> | null = null;
     const acceptPrivacy = (event: NativeSessionPrivacyState) => {
@@ -101,12 +104,12 @@ export function useNativeDrawerPresentation(port: NativeDrawerPort): "web" | "pr
       if (active) contentHandoffSupported.current = capability.profileContentHandoff === true;
       if (active) preparationSupported.current = capability.profilePreparation === true;
       if (active) setSupported(capability.contractVersion === 1 && capability.supported && capability.wholePresentation &&
-        (port.family !== "history" || capability.historyActions === true) &&
+        (port.family !== "history" || capability.historyActions === true && (!port.historyMessageSearch || capability.historyMessageSearch === true)) &&
         (port.family !== "agent-profile" || capability.agentProfileMenu === true) &&
         (!port.profileMenuRows || capability.profileMenuRows === true));
     }).catch(() => { if (active) setSupported(false); });
     return () => { active = false; removeObservation(); void observer?.remove(); };
-  }, [port.family, port.profileMenuRows]);
+  }, [port.family, port.profileMenuRows, port.historyMessageSearch, interfaceRevision]);
   const presentationAllowed = port.family === "profile" && port.open && !!port.preparation && preparationSupported.current
     ? nativeProfileTargetCanPrepare(privacy, port.preparation) : nativePrivacyCanInteract(privacy ?? undefined);
   useEffect(() => {

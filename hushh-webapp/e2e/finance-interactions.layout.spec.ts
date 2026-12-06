@@ -54,7 +54,7 @@ test.beforeAll(async () => {
     resolve: {
       alias: [
         ...["@/lib/advisor-review/service", "@/lib/advisor-review/snapshot", "@/lib/services/google-calendar-service", "@/lib/services/kai-profile-service", "@/lib/services/kai-profile-sync-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/advisor-review-boundaries.ts") })),
-        ...["@/lib/finance-sharing/use-finance-share-context", "@/lib/finance-sharing/saved-source", "@/lib/services/finance-sharing-service", "@/lib/finance-sharing/portfolio-review-cache"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-sharing-boundaries.ts") })),
+        ...["@/lib/finance-sharing/use-finance-share-context", "@/lib/finance-sharing/saved-source", "@/lib/services/finance-sharing-service", "@/lib/finance-sharing/portfolio-review-cache", "@/lib/finance-sharing/portfolio-review-authorization"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-sharing-boundaries.ts") })),
         { find: /^@\/lib\/kai\/ticker-universe-cache$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
         { find: /^@\/lib\/kai\/kai-market-home-resource$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
         ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") })),
@@ -208,7 +208,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
         };
       });
       expect(measurements.font).toMatch(/Plus Jakarta Sans/);
-      expect(measurements.headline).toEqual(["14px", "21px", "600"]);
+      expect(measurements.headline).toEqual(["13px", "19px", "600"]);
       expect(measurements.metadata).toEqual(["12px", "18px"]);
       expect(measurements.clamp).toBe("2");
       expect(measurements.cardOverflow).toBe(false);
@@ -468,7 +468,7 @@ test("desktop Market news keeps thumbnails aligned through image failures", asyn
     await expect(image).toHaveAttribute("src", `https://images.example.test/${imagePath}`);
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
   }
-  await expect(covers.nth(3).getByText("P", { exact: true })).toBeVisible();
+  await expect(covers.nth(3).locator("[data-news-fallback]")).toBeVisible();
   const boxes = await Promise.all([0, 1, 2, 3].map(index => covers.nth(index).boundingBox()));
   expect(boxes[0]!.y).toBeCloseTo(boxes[1]!.y, 0);
   expect(boxes[2]!.y).toBeCloseTo(boxes[3]!.y, 0);

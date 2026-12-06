@@ -38,8 +38,10 @@ vi.mock("@/lib/services/api-service", () => ({
     apiFetch: vi.fn(),
     apiFetchStream: vi.fn(),
     agentChatRequest: vi.fn(),
+    ownerPodRequest: vi.fn(),
     listAgentChatConversations: vi.fn(),
     getAgentChatHistory: vi.fn(),
+    searchAgentChatHistory: vi.fn(),
     renameAgentChatConversation: vi.fn(),
     deleteAgentChatConversation: vi.fn(),
   },
@@ -70,6 +72,8 @@ import {
   findInformationRequestConversation,
   parseRestoredTurnActivity,
   getAgentChatHistory,
+  searchAgentChatHistory,
+  AgentChatSearchUnavailableError,
   listAgentChatConversations,
   InformationRequestReceiptError,
   isRetryableReceiptStatus,
@@ -100,6 +104,235 @@ import {
 
 const TEST_VAULT_KEY = "0f".repeat(32);
 const TEST_CHAT_KEY = "hck1.0a3419cafc7896f9384d95ec76704bb30b272e913e80702075270f69a2feae8b";
+
+describe("native Cloud chat", () => {
+  const input = { vaultKey: TEST_VAULT_KEY, userId: "user-1", conversationId: "native-thread",
+    message: "Show my holdings", vaultOwnerToken: "owner-token" };
+
+  beforeEach(() => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    publishValidatedAuthSessionOwner("user-1");
+    mockTransport.runAgent.mockClear();
+    vi.mocked(ApiService.ownerPodRequest).mockReset().mockResolvedValueOnce(
+      new Response(JSON.stringify({ nativeAdkChatVersion: 1 })),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    publishValidatedAuthSessionOwner(null);
+  });
+
+  it("delivers a named one-hour Location proposal alongside a native Browser receipt", async () => {
+    const proposal = { type: "location.chat_action", id: "00000000-0000-4000-8000-000000000001",
+      action: "share_live", people: ["Kushal"], durationHours: 1, conversation: true };
+    const context = { step: "duration" as const, action: "share_live" as const, people: ["Kushal"], circles: [] };
+    const event = { author: "one", content: { parts: [{ functionResponse: {
+      name: "propose_location_action", response: proposal,
+    } }] } };
+    const receipt = { invocationId: "location-turn", toolCallId: "browser-call", status: "accepted",
+      binding: { owner_id: input.userId, task_id: `browser_${"a".repeat(32)}` } };
+    vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true }))
+      .mockResolvedValueOnce(new Response(
+        'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+        `event: browser_task\ndata: ${JSON.stringify(receipt)}\n\n` +
+        `data: ${JSON.stringify(event)}\n\nevent: done\ndata: {}\n\n`,
+        { headers: { "Content-Type": "text/event-stream" } },
+      ));
+    const onLocationProposal = vi.fn();
+    const onBrowserTaskCreated = vi.fn();
+    await streamAgentChat({ ...input, message: "1 hour", locationChatReview: true, locationChatConversation: true, locationChatContinuation: context,
+      screenContext: { route: { pathname: "/" } }, handlers: { onLocationProposal, onBrowserTaskCreated } });
+    const body = JSON.parse(String(vi.mocked(ApiService.ownerPodRequest).mock.calls[1][1]?.body));
+    expect(body.forwardedProps).toMatchObject({ locationChatReview: true, locationChatConversation: true, locationChatContinuation: context });
+    expect(body.forwardedProps).not.toHaveProperty("mainChat");
+    expect(onLocationProposal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ people: ["Kushal"], durationHours: 1, conversation: true }));
+    expect(onBrowserTaskCreated).toHaveBeenCalledOnce();
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("delivers the first valid native goal draft once through the review handler", async () => {
+    const proposal = { status: "proposal_ready", type: "goals.plan", title: "Plan launch",
+      outcome: "Agenda approved", category: null, steps: ["Draft agenda"], taskIds: ["untrusted"] };
+    const frame = (response: typeof proposal) => `data: ${JSON.stringify({ author: "one", content: { parts: [
+      { functionResponse: { name: "propose_goal_plan", response } },
+    ] } })}\n\n`;
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame({ ...proposal, steps: [""] }) +
+      frame(proposal) + frame(proposal) + 'event: done\ndata: {}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const onGoalPlanProposal = vi.fn();
+    await streamAgentChat({ ...input, mainChat: true, message: "Help me plan the launch", handlers: { onGoalPlanProposal } });
+    expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ title: "Plan launch", outcome: "Agenda approved",
+      category: null, steps: ["Draft agenda"], taskIds: [] });
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("uses the inline-capable AG-UI transport on a pod that only supports native text and visuals", async () => {
+    await streamAgentChat({ ...input, locationChatReview: true });
+    expect(mockTransport.runAgent.mock.calls[0][0].forwardedProps).toMatchObject({ locationChatReview: true });
+    expect(vi.mocked(ApiService.ownerPodRequest).mock.calls.map(([path]) => path)).toEqual(["agent-chat/capabilities"]);
+  });
+
+  it("keeps the conversational flag off a strict native pod that only accepts the card contract", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, nativeLocationChatReview: true }));
+    await streamAgentChat({ ...input, locationChatReview: true, locationChatConversation: true });
+    expect(mockTransport.runAgent.mock.calls[0][0].forwardedProps).toMatchObject({
+      locationChatReview: true, locationChatConversation: true,
+    });
+    expect(vi.mocked(ApiService.ownerPodRequest).mock.calls.map(([path]) => path)).toEqual(["agent-chat/capabilities"]);
+  });
+
+  it("preserves native surfaces and distinct Browser receipts without replaying discovery", async () => {
+    const { ONE_A2UI_CATALOG } = await import("@/lib/a2ui/surface-store");
+    const surface = {
+      version: "1.0", createSurface: { catalogId: ONE_A2UI_CATALOG, surfaceId: "holdings",
+        components: [{ id: "root", component: "SavedPortfolio", section: "holdings" }] },
+    };
+    const event = { author: "one", content: { parts: [{ text: "Browser task prepared." }, { functionResponse: {
+      name: "send_a2ui_json_to_client", response: { validated_a2ui_json: [surface] },
+    } }] } };
+    const receipt = { invocationId: "run:a", toolCallId: "b", status: "accepted",
+      binding: { owner_id: input.userId, task_id: `browser_${"a".repeat(32)}` } };
+    const notice = (payload: unknown) => `event: browser_task\ndata: ${JSON.stringify(payload)}\n\n`;
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      `event: start\ndata: {"sessionId":"native-thread"}\n\n` +
+      notice({ ...receipt, invocationId: "foreign-owner", binding: { ...receipt.binding, owner_id: "other-owner" } }) +
+      notice({ ...receipt, invocationId: "invalid-task", binding: { ...receipt.binding, task_id: "invalid" } }) +
+      notice({ ...receipt, invocationId: "blocked", status: "blocked" }) + notice({ ...receipt, invocationId: "extra-field", goal: "unrelated payload" }) +
+      notice(receipt) + notice(receipt) +
+      notice({ ...receipt, invocationId: "run", toolCallId: "a:b" }) +
+      notice({ ...receipt, invocationId: "run-2", toolCallId: "call-2", binding: { ...receipt.binding, task_id: `browser_${"b".repeat(32)}` } }) +
+      `data: ${JSON.stringify(event)}\n\nevent: done\ndata: {}\n\n` +
+      notice({ ...receipt, invocationId: "late", toolCallId: "late" }),
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const onStart = vi.fn();
+    const onNativeOutput = vi.fn();
+    const onBrowserTaskCreated = vi.fn();
+    await expect(streamAgentChat({ ...input, handlers: { onStart, onNativeOutput, onBrowserTaskCreated } }))
+      .resolves.toMatchObject({ conversationId: "native-thread", interrupted: false, text: "Browser task prepared." });
+    const post = vi.mocked(ApiService.ownerPodRequest).mock.calls[1]!;
+    const sent = JSON.parse(String(post[1]?.body));
+    expect(sent).toMatchObject({ transport: "native-adk-v1", threadId: "native-thread", message: input.message });
+    expect(sent).not.toHaveProperty("tools");
+    expect(sent).not.toHaveProperty("messages");
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(onBrowserTaskCreated).toHaveBeenCalledTimes(3);
+    expect(onStart.mock.invocationCallOrder[0]).toBeLessThan(onBrowserTaskCreated.mock.invocationCallOrder[0]!);
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain(receipt.binding.task_id);
+    expect(onNativeOutput.mock.lastCall?.[0].surfaces.get("holdings").components.get("root"))
+      .toMatchObject({ component: "SavedPortfolio", section: "holdings" });
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it.each(["owner", "vault", "stop"] as const)("discards a native Browser receipt after %s retirement", async retirement => {
+    const abort = new AbortController();
+    const receipt = { invocationId: "run-1", toolCallId: "call-1", status: "accepted",
+      binding: { owner_id: input.userId, task_id: `browser_${"a".repeat(32)}` } };
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      `event: start\ndata: {"sessionId":"native-thread"}\n\nevent: browser_task\ndata: ${JSON.stringify(receipt)}\n\nevent: done\ndata: {}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const onBrowserTaskCreated = vi.fn();
+    await expect(streamAgentChat({ ...input, signal: abort.signal, handlers: {
+      onBrowserTaskCreated,
+      onStart: () => {
+        if (retirement === "owner") { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner(input.userId); }
+        else if (retirement === "vault") advanceVaultSessionEpoch();
+        else abort.abort();
+      },
+    } })).rejects.toMatchObject({ name: "AbortError" });
+    expect(onBrowserTaskCreated).not.toHaveBeenCalled();
+  });
+
+  it("uses Dev Finance A2UI only when its private runtime advertises the preview", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "0");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+    const handlers = { onNativeOutput: vi.fn() };
+    ownerPod.mockReset().mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }));
+    await streamAgentChat({ ...input, mainChat: true, handlers });
+    expect(ownerPod.mock.calls.map(([path]) => path)).toEqual(["agent-chat/capabilities"]);
+    expect(mockTransport.runAgent).toHaveBeenCalledOnce();
+
+    ownerPod.mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeFinanceVisualVersion: 2, nativeLocationChatReview: true }))
+      .mockResolvedValueOnce(new Response(
+        'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+        'data: {"author":"one","content":{"parts":[{"text":"Finance preview"}]}}\n\n' +
+        'event: done\ndata: {}\n\n',
+        { headers: { "Content-Type": "text/event-stream" } },
+      ));
+    await streamAgentChat({ ...input, mainChat: true, locationChatReview: true, handlers });
+    expect(JSON.parse(String(ownerPod.mock.calls[1]?.[1]?.body))).toMatchObject({
+      transport: "native-adk-v1", visualMode: "finance-dev", message: input.message,
+    });
+    expect(handlers.onNativeOutput).toHaveBeenCalled();
+    expect(mockTransport.runAgent).toHaveBeenCalledOnce();
+  });
+
+  it("preserves the original conversation for recovery when native streaming ends early", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      `event: start\ndata: {"sessionId":"native-thread"}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    await expect(streamAgentChat(input)).rejects.toMatchObject({
+      name: "AgentChatStreamLostError", conversationId: "native-thread",
+    });
+    expect(vi.mocked(ApiService.ownerPodRequest).mock.calls.filter(([path]) => path === "agent-chat"))
+      .toHaveLength(1);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it.each(["holdings", "allocation"] as const)("reads current %s on demand after reopening a native conversation", async (section) => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "0");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+    const query = { source: "active", section, detail: "expanded" };
+    const allocationValues = section === "allocation";
+    const requestId = "a".repeat(48);
+    const onReceiptPrivate = vi.fn();
+    const encoded = new TextEncoder();
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(value) {
+        controller = value;
+        value.enqueue(encoded.encode('event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+          `event: portfolio_context\ndata: ${JSON.stringify({ requestId, request: query, ...(allocationValues ? { allocationValues: true } : {}) })}\n\n`));
+      },
+    });
+    portfolioRead.mockResolvedValueOnce({ status: "unavailable", reason: "source_unavailable" });
+    ownerPod.mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeFinanceVisualVersion: 2 }))
+      .mockImplementationOnce(async (_route, _request, _wake, admitted) => {
+        expect(portfolioRead).not.toHaveBeenCalled();
+        admitted?.("dev-pod");
+        return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+      })
+      .mockImplementationOnce(async () => {
+        expect(onReceiptPrivate).toHaveBeenCalledWith("portfolio");
+        controller.enqueue(encoded.encode('data: {"author":"one","content":{"parts":[{"text":"Read settled"}]}}\n\n' +
+          'event: done\ndata: {}\n\n'));
+        controller.close();
+        return new Response(null, { status: 204 });
+      });
+    await streamAgentChat({ ...input, mainChat: true, handlers: { onReceiptPrivate, onNativeOutput: vi.fn() } });
+    expect(portfolioRead).toHaveBeenCalledWith(expect.objectContaining({ threadId: input.conversationId }),
+      query, expect.any(Function), { allocationValues });
+    const request = JSON.parse(String(ownerPod.mock.calls[1]?.[1]?.body));
+    expect(request).toMatchObject({ portfolioContext: true, threadId: input.conversationId });
+    expect(request).not.toHaveProperty("positions");
+    const [route, reply, , , pod] = ownerPod.mock.calls[2]!;
+    expect(route).toBe("agent-chat/portfolio-context");
+    expect(pod).toBe("dev-pod");
+    expect(JSON.parse(String(reply?.body))).toMatchObject({ requestId, runId: request.runId, threadId: input.conversationId });
+  });
+});
 
 describe("Shared wiki stays on its selected runtime", () => {
   it("opens Shared wiki only for explicit Shared hosting, never private or failed placement reads", async () => {
@@ -1140,15 +1373,20 @@ describe("AG-UI Agent One client", () => {
     expect(onSpecialistDirective).not.toHaveBeenCalled();
   });
 
-  it("keeps the turn Activity descriptor on assistant history only", async () => {
+  it("keeps bounded static Browser receipts and turn Activity on assistant history only", async () => {
     const turnActivity = { activityType: "one.turn_activity.v1",
       content: { steps: [{ id: "call-1", tool: "discover_workspace_tools", status: "done", provider: "calendar" }] } };
+    const receipt = { v: 1, kind: "browser_sign_in", state: "completed", task_id: "browser_" + "a".repeat(32), operation_id: "operation_123" };
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
-      messages: ["assistant", "user"].map((role) => ({ id: role, role, content: "Answer", metadata: { turnActivity } })),
+      messages: ["assistant", "user"].map((role) => ({ id: role, role, content: "Answer", metadata: { turnActivity,
+        compactActivityReceipts: [receipt, { ...receipt, password: "PRIVATE" }] } })),
     })));
     const messages = await getAgentChatHistory({ vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" });
     expect(messages[0].metadata?.turnActivity).toEqual(turnActivity);
     expect(messages[1].metadata?.turnActivity).toBeUndefined();
+    expect(messages[0].metadata?.compactActivityReceipts).toEqual([receipt]);
+    expect(messages[1].metadata?.compactActivityReceipts).toBeUndefined();
+    expect(JSON.stringify(messages)).not.toContain("PRIVATE");
   });
   beforeEach(() => {
     publishValidatedAuthSessionOwner("user-1");
@@ -1168,7 +1406,7 @@ describe("AG-UI Agent One client", () => {
       vaultOwnerToken: "owner-token", screenContext: { route: { pathname: "/" } } };
     const context = { step: "duration" as const, action: "share_live" as const, people: ["Kushal"], circles: [] };
     const proposal = { type: "location.chat_action", status: "proposal_ready",
-      id: "00000000-0000-4000-8000-000000000001", action: "share_live", people: ["Kushal"], durationHours: 1, conversation: true };
+      id: "00000000-0000-4000-8000-000000000001", action: "share_live", people: ["Kushal"], durationHours: 1 };
     const stream = (events: unknown[]) => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""),
       { headers: { "content-type": "text/event-stream" } });
     const start = { type: "RUN_STARTED", threadId: input.conversationId, runId: "test-run" };
@@ -1186,18 +1424,16 @@ describe("AG-UI Agent One client", () => {
     mockTransport.nativeMode = true;
     try {
       await streamAgentChat({ ...input, message: "Share my location with Kushal", locationChatReview: true, handlers });
-      await streamAgentChat({ ...input, message: "1 hour", locationChatReview: true, locationChatConversation: true, locationChatContinuation: context, handlers });
-      await streamAgentChat({ ...input, message: "hello", locationChatReview: false, locationChatConversation: true, locationChatContinuation: context, handlers });
+      await streamAgentChat({ ...input, message: "1 hour", locationChatReview: true, locationChatContinuation: context, handlers });
+      await streamAgentChat({ ...input, message: "hello", locationChatReview: false, locationChatContinuation: context, handlers });
       const [initial, continued, disabled] = mockTransport.runAgent.mock.calls.map(([run]) => run.forwardedProps);
       expect(initial).toMatchObject({ locationChatReview: true });
-      expect(initial).not.toHaveProperty("locationChatConversation");
       expect(initial).not.toHaveProperty("mainChat");
-      expect(continued).toMatchObject({ locationChatReview: true, locationChatConversation: true, locationChatContinuation: context });
+      expect(continued).toMatchObject({ locationChatReview: true, locationChatContinuation: context });
       expect(continued).not.toHaveProperty("mainChat");
       expect(disabled).not.toHaveProperty("locationChatReview");
-      expect(disabled).not.toHaveProperty("locationChatConversation");
       expect(disabled).not.toHaveProperty("locationChatContinuation");
-      expect(handlers.onLocationProposal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: "share_live", people: ["Kushal"], durationHours: 1, conversation: true }));
+      expect(handlers.onLocationProposal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: "share_live", people: ["Kushal"], durationHours: 1 }));
       expect(JSON.stringify([handlers.onToolResult.mock.calls, handlers.onToolWaiting.mock.calls])).not.toContain("Kushal");
     } finally { mockTransport.nativeMode = false; }
   });
@@ -1470,7 +1706,6 @@ describe("AG-UI Agent One client", () => {
       } else if (portfolio) {
         expect(portfolioRead).toHaveBeenCalledWith(expect.objectContaining({ userId: "user-1", threadId: "thread-1" }), query, expect.any(Function));
         expect(mockTransport.runAgent.mock.calls[0][0].forwardedProps.portfolioContextContract).toBe(1);
-        expect(mockTransport.runAgent.mock.calls[0][0].forwardedProps.portfolioSwitchContract).toBe(1);
       } else {
         expect(receiptTools.run.mock.calls).toEqual([[expect.objectContaining({ userId: "user-1" }), "receipt_spending", query]]);
       }
@@ -1980,6 +2215,77 @@ describe("AG-UI Agent One client", () => {
     });
   });
 
+  it("deduplicates a parked action directive emitted via both TOOL_CALL_RESULT and STATE_DELTA", async () => {
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent?.({
+        event: {
+          type: "TOOL_CALL_START",
+          toolCallId: "tc-nav-1",
+          toolCallName: "run_app_action",
+        },
+      });
+      subscriber.onToolCallResultEvent?.({
+        event: {
+          type: "TOOL_CALL_RESULT",
+          toolCallId: "tc-nav-1",
+          messageId: "msg-nav-1",
+          content: JSON.stringify({
+            status: "ready_to_run",
+            directive: {
+              actionId: "route.profile",
+              slots: {},
+              needsConfirmation: false,
+              trustedActivationRequired: false,
+            },
+            message: "Opening Profile.",
+          }),
+        },
+      });
+      subscriber.onStateDeltaEvent?.({
+        event: {
+          type: "STATE_DELTA",
+          delta: [
+            {
+              op: "add",
+              path: "/hussh:pending_directive:route.profile",
+              value: {
+                kind: "action",
+                payload: {
+                  actionId: "route.profile",
+                  slots: {},
+                  needsConfirmation: false,
+                  trustedActivationRequired: false,
+                },
+              },
+            },
+          ],
+        },
+      });
+      subscriber.onRunFinishedEvent?.({
+        event: { type: "RUN_FINISHED" },
+        outcome: "success",
+      } as never);
+    };
+
+    const waiting: Array<Record<string, unknown>> = [];
+    await streamAgentChat({
+      vaultKey: TEST_VAULT_KEY,
+      userId: "user-1",
+      message: "Open my profile",
+      conversationId: "thread-dedupe-nav",
+      vaultOwnerToken: "owner-token",
+      handlers: {
+        onToolWaiting: (event) => waiting.push(event as unknown as Record<string, unknown>),
+      },
+    });
+
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({
+      actionId: "route.profile",
+      callId: "tc-nav-1:directive",
+    });
+  });
+
   it("forwards the local pkm.add directive even though it is not a generated route action", async () => {
     mockTransport.emitEvents = (subscriber) => {
       subscriber.onStateDeltaEvent?.({
@@ -2461,4 +2767,132 @@ describe("stream health for the slow-reply notice", () => {
       }),
     ).rejects.toMatchObject({ status: 404 });
   });
+
+  it("projects sanitized adk_trace counts on AG-UI tool results and rejects malformed trace payloads", async () => {
+    const { parseSafeAdkTrace } = await import("@/lib/services/agent-chat-client");
+    expect(parseSafeAdkTrace({ adk_trace: { tool: "https://evil.test", provider: "gmail", status: "ok" } })).toBeNull();
+    expect(parseSafeAdkTrace({ adk_trace: { tool: "gmail_search_mail", provider: "evil", status: "ok" } })).toBeNull();
+    expect(parseSafeAdkTrace({
+      adk_trace: {
+        tool: "calendar_free_slots",
+        provider: "calendar",
+        status: "ok",
+        item_count: 3,
+        window: { start_date: "2026-12-01", end_date: "2026-12-02", query: "PRIVATE_QUERY" },
+      },
+    })).toEqual({
+      tool: "calendar_free_slots",
+      provider: "calendar",
+      status: "ok",
+      item_count: 3,
+      window: { start_date: "2026-12-01", end_date: "2026-12-02" },
+    });
+
+    const onToolResult = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent({ event: { toolCallId: "slots-1", toolCallName: "calendar_free_slots" } });
+      subscriber.onToolCallResultEvent({
+        event: {
+          toolCallId: "slots-1",
+          content: '{"status":"ok"}',
+          metadata: {
+            adk_trace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+          },
+        },
+      });
+    };
+    await streamAgentChat({
+      vaultKey: TEST_VAULT_KEY,
+      userId: "user-1",
+      message: "Find time tomorrow",
+      vaultOwnerToken: "fixture",
+      handlers: { onToolResult },
+    });
+    expect(onToolResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        label: "Google Calendar",
+        message: "3 slots found.",
+        adkTrace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+      }),
+    );
+    mockTransport.emitEvents = null;
+  });
+
+  it("streams Native ADK activity tool starts, tool results, and thought summaries in parity with AG-UI", async () => {
+    const { streamNativeCloudChat } = await import("@/lib/services/native-cloud-chat");
+    const encoder = new TextEncoder();
+    const sse = [
+      'event: start\ndata: {"sessionId":"native-thread-1"}\n\n',
+      'event: activity\ndata: {"label":"reasoning","phase":"thought","summary":"Checking your calendar slots."}\n\n',
+      'event: activity\ndata: {"label":"calendar_free_slots","phase":"start","callId":"call-native-1","tool":"calendar_free_slots"}\n\n',
+      'event: activity\ndata: {"label":"calendar_free_slots","phase":"result","callId":"call-native-1","tool":"calendar_free_slots","adk_trace":{"tool":"calendar_free_slots","provider":"calendar","status":"ok","item_count":3}}\n\n',
+      'data: {"id":"msg-1","author":"one","partial":false,"content":{"parts":[{"text":"Found 3 slots."}]}}\n\n',
+      'event: done\ndata: {}\n\n',
+    ].join("");
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (_path, _init, _stream, onPod) => {
+      onPod?.("pod-1");
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(sse));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    });
+    const onToolStart = vi.fn();
+    const onToolResult = vi.fn();
+    const onThought = vi.fn();
+    const output = await streamNativeCloudChat({
+      request: { method: "POST" },
+      conversationId: "native-thread-1",
+      ownerId: "user-1",
+      isCurrent: () => true,
+      handlers: { onToolStart, onToolResult, onThought },
+    });
+    expect(output.settledText).toBe("Found 3 slots.");
+    expect(onThought).toHaveBeenCalledWith("Checking your calendar slots.");
+    expect(onToolStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: "call-native-1",
+        label: "Google Calendar",
+      }),
+    );
+    expect(onToolResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: "call-native-1",
+        label: "Google Calendar",
+        message: "3 slots found.",
+        adkTrace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+      }),
+    );
+  });
+});
+
+
+describe("owner-bound history search", () => {
+  it.each(["owner", "vault", "abort"] as const)("rejects a late search response after %s changes", async kind => {
+    publishValidatedAuthSessionOwner("user-1");
+    let settle!: (value: Response) => void;
+    vi.mocked(ApiService.searchAgentChatHistory).mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+    const controller = new AbortController();
+    const task = searchAgentChatHistory({ query: "synthetic", vaultKey: TEST_VAULT_KEY, vaultOwnerToken: "owner-token", signal: controller.signal });
+    const rejected = expect(task).rejects.toThrow();
+    if (kind === "owner") { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("user-1"); }
+    else if (kind === "vault") advanceVaultSessionEpoch();
+    else controller.abort();
+    settle(new Response(JSON.stringify({ results: [], nextCursor: null, incomplete: false })));
+    await rejected;
+    publishValidatedAuthSessionOwner(null);
+  });
+});
+
+
+it.each([404, 405, 403])("distinguishes unavailable message search from authorization: %s", async status => {
+  publishValidatedAuthSessionOwner("user-1");
+  vi.mocked(ApiService.searchAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({}), { status }));
+  const failure = await searchAgentChatHistory({ query: "synthetic", vaultKey: TEST_VAULT_KEY, vaultOwnerToken: "owner-token" }).catch(error => error);
+  expect(failure instanceof AgentChatSearchUnavailableError).toBe(status === 404 || status === 405);
+  publishValidatedAuthSessionOwner(null);
 });

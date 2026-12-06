@@ -2,6 +2,7 @@
 import {
   Upload,
   RefreshCw,
+  Search,
   Settings2,
   ChevronUp,
   ChevronRight,
@@ -24,11 +25,15 @@ type FilesToolbarProps = {
   onTrash: () => void;
   onSettings: () => void;
   onActivity: () => void;
-  onWiki: () => void;
   onRefresh: () => void;
   onUpload: () => void;
   onNewFolder: () => void;
   onQuery: (query: string) => void;
+  selectMode?: boolean;
+  canSelect?: boolean;
+  onToggleSelectMode?: () => void;
+  /** Hide the inline search field when the parent pins search inside TopBarRouteExtension. */
+  hideSearch?: boolean;
 };
 export function FilesToolbar({
   folders,
@@ -42,17 +47,20 @@ export function FilesToolbar({
   onTrash,
   onSettings,
   onActivity,
-  onWiki,
   onRefresh,
   onUpload,
   onNewFolder,
   onQuery,
+  selectMode = false,
+  canSelect = false,
+  onToggleSelectMode,
+  hideSearch = false,
 }: FilesToolbarProps) {
   return (
-    <>
+    <div className="space-y-2.5">
       <div className="flex min-w-0 items-center justify-between gap-2">
         <nav
-          className="flex min-w-0 items-center gap-1"
+          className="-ml-2 flex min-w-0 items-center gap-0.5"
           aria-label="Folder path"
         >
           <Button
@@ -61,6 +69,7 @@ export function FilesToolbar({
             aria-label="Up one level"
             disabled={locked || (!trash && folders.length === 1)}
             onClick={onUp}
+            className="size-9 rounded-full text-muted-foreground hover:text-foreground"
           >
             <ChevronUp className="size-4" />
           </Button>
@@ -69,14 +78,14 @@ export function FilesToolbar({
               <span key={folder.id} className="flex shrink-0 items-center">
                 {index > 0 ? (
                   <ChevronRight
-                    className="size-3 text-muted-foreground"
+                    className="size-3.5 text-muted-foreground/70"
                     aria-hidden="true"
                   />
                 ) : null}
                 <Button
                   variant="ghost"
                   size="compact"
-                  className="max-w-40 truncate"
+                  className="h-8 max-w-44 truncate rounded-lg px-2 text-[13.5px] font-semibold tracking-[-0.01em]"
                   disabled={locked}
                   aria-current={
                     !trash && index === folders.length - 1 ? "page" : undefined
@@ -88,20 +97,34 @@ export function FilesToolbar({
               </span>
             ))}
             {trash ? (
-              <span className="flex shrink-0 items-center gap-1 text-sm">
-                <ChevronRight className="size-3" />
+              <span className="flex shrink-0 items-center gap-1 px-1.5 text-[13.5px] font-medium text-muted-foreground">
+                <ChevronRight className="size-3.5" />
                 Trash
               </span>
             ) : null}
           </div>
         </nav>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="-mr-1 flex shrink-0 items-center gap-0.5">
+          {canSelect && onToggleSelectMode ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={onToggleSelectMode}
+              disabled={loading || locked}
+              aria-pressed={selectMode}
+              className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]"
+            >
+              {selectMode ? "Done" : "Edit"}
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             size="icon-touch"
             aria-label="File settings"
             onClick={onSettings}
             disabled={loading || locked}
+            className="size-9 rounded-full"
           >
             <Settings2 className="size-4" />
           </Button>
@@ -117,12 +140,6 @@ export function FilesToolbar({
                 disabled: locked,
               },
               {
-                id: "wiki",
-                label: "Personal wiki",
-                onSelect: onWiki,
-                disabled: loading || locked || blocked,
-              },
-              {
                 id: "trash",
                 label: trash ? "All files" : "Trash",
                 onSelect: onTrash,
@@ -132,41 +149,54 @@ export function FilesToolbar({
           />
         </div>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Input
-          aria-label="Search loaded files"
-          placeholder="Search this page"
-          value={query}
-          onChange={(e) => onQuery(e.target.value)}
-          className="basis-full sm:flex-1"
-        />
-        <Button
-          variant="ghost"
-          size="icon-touch"
-          disabled={loading || locked}
-          aria-label="Refresh Files"
-          onClick={onRefresh}
-        >
-          <RefreshCw className="size-4" />
-        </Button>
-        <Button
-          size="compact"
-          disabled={trash || loading || locked || blocked}
-          onClick={onUpload}
-        >
-          <Upload className="size-3.5" />
-          Upload
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-touch"
-          aria-label="New folder"
-          disabled={trash || loading || locked || blocked}
-          onClick={onNewFolder}
-        >
-          <Plus className="size-4" />
-        </Button>
+      <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+        {!hideSearch ? (
+        <div className="relative min-w-0 basis-full sm:flex-1">
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75"
+            aria-hidden="true"
+          />
+          <Input
+            aria-label="Search files and wiki"
+            placeholder="Search files and wiki"
+            value={query}
+            onChange={(e) => onQuery(e.target.value)}
+            className="h-10 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[16px] shadow-none sm:text-[14px]"
+          />
+        </div>
+        ) : null}
+        <div className="ms-auto flex shrink-0 items-center gap-1.5">
+          <Button
+            variant="ghost"
+            size="icon-touch"
+            disabled={loading || locked}
+            aria-label="Refresh Files"
+            onClick={onRefresh}
+            className="size-10 rounded-full"
+          >
+            <RefreshCw className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-touch"
+            aria-label="New folder"
+            disabled={trash || loading || locked || blocked}
+            onClick={onNewFolder}
+            className="size-10 rounded-full"
+          >
+            <Plus className="size-4" />
+          </Button>
+          <Button
+            size="compact"
+            disabled={trash || loading || locked || blocked}
+            onClick={onUpload}
+            className="h-10 rounded-full px-4 text-[13.5px] font-semibold"
+          >
+            <Upload className="size-3.5" />
+            Upload
+          </Button>
+        </div>
       </div>
-    </>
+    </div>
   );
 }

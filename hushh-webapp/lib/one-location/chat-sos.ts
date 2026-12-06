@@ -116,9 +116,20 @@ export async function sendChatSos(session: OwnerSession & {
   const sendIntent = createSosSendIntent();
   const canSend = () => isCurrent() && sendIntent.isCurrent();
   try {
-    const point = await OneLocationService.captureCurrentPosition({ fresh: true, requireMeasurement: true, fastNetworkFallback: true });
+    const recentFix =
+      typeof LocationBus.getRecentMeasuredFix === "function"
+        ? LocationBus.getRecentMeasuredFix(ownerId, 30_000)
+        : null;
+    const [point, fresh] = await Promise.all([
+      OneLocationService.captureCurrentPosition({
+        fresh: true,
+        requireMeasurement: true,
+        fastNetworkFallback: true,
+        ...(recentFix ? { maxAgeMs: 30_000 } : {}),
+      }),
+      loadChatSosReview({ ownerId, token, isCurrent }),
+    ]);
     requireCurrent(isCurrent);
-    const fresh = await loadChatSosReview({ ownerId, token, isCurrent });
     if (alertGrantIds(fresh).length) throw new Error("Save My Soul is already active. Review the current alert here.");
     const recipients = fresh.recipients.filter(isSosShareReadyRecipient);
     const reviewedKeys = new Map(reviewedReady.map((person) => [person.userId, person.keyId]));
@@ -132,6 +143,16 @@ export async function sendChatSos(session: OwnerSession & {
     const { delivery, ...incident } = await runSosPanic({
       vaultOwnerToken: token, ownerUserId: ownerId, recipients, point, note,
       isStale: () => !isCurrent(), sendIntent,
+      prepareEnvelope: async (recipient, measuredPoint) => {
+        const envelope = await encryptLocationForRecipient({
+          point: measuredPoint,
+          recipientPublicKeyJwk: recipient.publicKeyJwk,
+          recipientKeyId: recipient.keyId,
+        });
+        envelope.publicationContext = "foreground_map_visible";
+        envelope.metadata = { ...(envelope.metadata ?? {}), precision: "precise" };
+        return envelope;
+      },
       publish: async (grant, recipient, measuredPoint) => {
         const published = await publishPointToGrants({
           point: measuredPoint, grants: [grant], recipientsByUserId: new Map([[recipient.userId, recipient]]),

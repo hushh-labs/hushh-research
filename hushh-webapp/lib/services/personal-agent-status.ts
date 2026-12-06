@@ -18,6 +18,7 @@ export type PersonalAgentStatus = {
   deploymentTarget?: string | null;
   hostingMode?:
     "shared" | "byoc" | "hussh_pods" | "pending" | "unknown" | "unplaced";
+  connectorCustody?: "private_agent" | "shared_hub";
   credentialMode?: string | null;
   runningImage?: string | null;
   targetImage?: string | null;

@@ -7,7 +7,7 @@ export default function KaiPortfolioLayout({
 }) {
   return (
     <div className="w-full">
-      <div className="w-full pb-24">{children}</div>
+      <div className="w-full">{children}</div>
     </div>
   );
 }

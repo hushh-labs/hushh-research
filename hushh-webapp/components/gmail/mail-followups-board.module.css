@@ -1,160 +1,268 @@
+/* Follow-ups board. Connect's calm type scale: 22 title, 16 card title, 14 body, 12 meta. */
 .board {
   container-type: inline-size;
   color: var(--foreground);
 }
-.head,
-.title,
-.tools,
-.documents,
-.people,
-.board footer {
+.head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
-.head {
   justify-content: space-between;
-  padding-block: 0.75rem;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block: 4px 16px;
+}
+.title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 .title h2 {
-  font-size: 1.6rem;
-  font-weight: 650;
-  letter-spacing: -0.035em;
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 .title span,
-.head p,
-.board small,
-.empty {
-  color: var(--muted-foreground);
-  font-size: 0.875rem;
+.head p {
+  margin: 0;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
 }
-.board button {
+.head p {
+  margin-top: 2px;
+}
+.primary {
   min-height: 44px;
-  color: var(--app-accent);
-  cursor: pointer;
-}
-.board .primary {
+  padding-inline: 20px;
+  border: 0;
+  border-radius: 999px;
   background: var(--app-accent);
-  border-radius: 2rem;
-  color: white;
-  padding: 0.6rem 1rem;
+  color: var(--app-accent-fg, #fff);
+  font: inherit;
+  font-size: 15px;
   font-weight: 600;
+  cursor: pointer;
+  transition: opacity 120ms ease;
 }
-.people {
-  gap: 0;
-  padding-inline-start: 0.4rem;
-}
-.people span {
-  display: grid;
-  place-items: center;
-  height: 2rem;
-  min-width: 2rem;
-  border: 2px solid var(--background);
-  border-radius: 50%;
-  background: var(--secondary);
-  margin-inline-start: -0.4rem;
-  font-weight: 600;
-}
-.documents {
-  margin: 0.5rem 0 1rem;
-}
-.documents button,
-.stack {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-}
-.documents button {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  padding: 0.4rem 0.85rem;
+.primary:active {
+  opacity: 0.8;
 }
 .columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.8rem;
+  gap: 16px;
+  align-items: start;
 }
-.columns h3 {
-  font-weight: 650;
-  margin: 0.65rem 0;
-}
-.columns h3 span {
-  border-radius: 1rem;
-  background: var(--secondary);
-  padding: 0.1rem 0.45rem;
-  font-size: 0.8rem;
-}
-.stack {
-  padding: 0 0.95rem;
-  overflow-wrap: anywhere;
-}
-.stack article,
-.empty {
-  padding: 0.9rem 0;
-}
-.stack article + article {
-  border-top: 1px solid var(--border);
-}
-.stack h4 {
-  font-weight: 650;
-  font-size: 1.05rem;
-  margin: 0.25rem 0;
-}
-.stack article p {
-  margin: 0.25rem 0 0.5rem;
-}
-.board footer {
-  justify-content: space-between;
-  border-top: 1px solid var(--border);
-  margin-top: 0.6rem;
-}
-@container (max-width: 580px) {
+@container (max-width: 700px) {
   .columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
-
-.documents button {
+/* To Do is blue, In Progress amber, Done green: the state is in the words as well as the colour. */
+.todo { --status-ink: #006cde; --status-fill: #e7f1ff; }
+.progress { --status-ink: #7b450b; --status-fill: #fff1db; }
+.done { --status-ink: #136039; --status-fill: #e5f5eb; }
+:global(.dark) .todo { --status-ink: #7db7ff; --status-fill: rgb(0 108 222 / 0.22); }
+:global(.dark) .progress { --status-ink: #ffcc85; --status-fill: rgb(255 159 10 / 0.2); }
+:global(.dark) .done { --status-ink: #7fdba5; --status-fill: rgb(48 209 88 / 0.18); }
+.columnHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0 0 8px;
+}
+.columnHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.count {
+  min-width: 22px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--status-fill);
+  color: var(--status-ink);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.columnActions { display: flex; align-items: center; gap: 6px; margin-right: -2px; }
+.columnIcon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 999px;
+  background: var(--app-card-surface-default-solid);
+  color: var(--app-accent);
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.columnIcon:hover { background: var(--app-accent-tint); }
+.columnIcon:active { opacity: 0.7; }
+.columnIcon:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.countButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-secondary-label);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.countButton:hover { color: var(--app-accent); }
+.countButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: 8px; }
+.listRows { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.listRows > li + li { border-top: 1px solid var(--app-card-border-standard); }
+.listRow {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   text-align: left;
-  color: var(--foreground);
+  cursor: pointer;
 }
-.documents button svg {
+.listRow:hover .listTitle { color: var(--app-accent); }
+.listRow:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; border-radius: 12px; }
+.listTitle { font-size: 16px; line-height: 21px; font-weight: 600; letter-spacing: -0.01em; }
+.listLine { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+/* Every conversation is its own floating card: its own border, rounded corners and soft shadow, with
+   the same gap between cards in every column. Nothing is shared between them. */
+.stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.card {
+  display: grid;
+  /* One column that can shrink to the card: the action row can never widen the card's layout past its padding. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-width: 0;
+  padding: 14px 16px 10px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 20px;
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 12px 24px -20px rgb(16 24 40 / 0.22);
+  overflow-wrap: anywhere;
+}
+.eyebrow {
+  overflow: hidden;
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A title and a reason take at most two lines each and only the lines they use: nothing is reserved, so a
+   card has no empty gap and never grows past its words. Longer text ends in an ellipsis. */
+.cardTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--app-secondary-label);
+  font-size: 14px;
+  line-height: 19px;
+}
+.meta {
+  margin-top: 2px;
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  line-height: 16px;
+}
+/* The action and "Why this?" always share one line, whatever the card's width: the row never wraps, the
+   action gives way first (ending in an ellipsis only when there is truly no room), "Why this?" never moves. */
+.actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--app-card-border-standard);
+}
+.action,
+.quiet {
+  min-height: 44px;
+  border: 0;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
   color: var(--app-accent);
+  white-space: nowrap;
 }
-.documents small {
-  display: block;
-  font-size: 0.75rem;
+.action {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: 12px;
+  border-radius: 999px;
+  background: var(--app-accent-tint);
+  font-weight: 600;
 }
-.columns > section:first-child h3 span {
-  color: var(--app-accent);
-  background: color-mix(in srgb, var(--app-accent) 12%, var(--card));
+.quiet {
+  flex: none;
+  padding-inline: 4px;
+  background: transparent;
 }
-.columns > section:nth-child(2) h3 span {
-  color: var(--foreground);
-  background: color-mix(in srgb, orange 18%, var(--card));
+.action:active,
+.quiet:active {
+  opacity: 0.6;
 }
-.columns > section:last-child h3 span {
-  background: color-mix(in srgb, seagreen 14%, var(--card));
+.action:focus-visible,
+.quiet:focus-visible,
+.primary:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
-.stack footer button:first-child {
-  background: color-mix(in srgb, var(--app-accent) 9%, var(--card));
-  border-radius: 2rem;
-  margin: 0.5rem 0;
-  padding: 0 0.85rem;
-}
-
-.people span {
-  background: color-mix(in srgb, var(--app-accent) 13%, var(--card));
-  border-color: var(--card);
-  color: var(--app-accent);
-}
-.people span:nth-child(2n) {
-  background: color-mix(in srgb, seagreen 14%, var(--card));
-  color: var(--foreground);
-}
-.board .plan {
-  padding-inline: 0.4rem;
-  font-size: 0.875rem;
+.empty {
+  margin: 0;
+  padding: 18px 4px;
+  color: var(--app-secondary-label);
+  font-size: 14px;
+  line-height: 19px;
 }

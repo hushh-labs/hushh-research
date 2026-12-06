@@ -25,7 +25,7 @@ import {
 import { clearFeedSearch } from "@/lib/feed/feed-search-memory";
 import { resetFeedSearchView } from "@/lib/feed/feed-search-events";
 import { useAuth } from "@/hooks/use-auth";
-import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
+import { prefetchInternalRoute, requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppression";
 import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
 import { useFeedUnreadCount } from "@/lib/feed/use-feed-unread-count";
@@ -232,6 +232,19 @@ export const Navbar = ({
     (s) => s.setAgentNavigationContext,
   );
   const normalizedPathname = normalizeBottomNavPathname(pathname);
+  const retainedTabRouteSet = useMemo(
+    () =>
+      new Set<string>([
+        ROUTES.HOME,
+        ROUTES.ONE_HOME,
+        ROUTES.CONNECT,
+        ROUTES.ONE_FEED,
+      ]),
+    [],
+  );
+  const onRetainedPrimaryTab =
+    !useOnboardingChrome &&
+    retainedTabRouteSet.has(normalizedPathname);
 
   useEffect(() => {
     if (!pathname) return;
@@ -296,12 +309,16 @@ export const Navbar = ({
   );
   useEffect(() => {
     if (!isVaultUnlocked || typeof window === "undefined") return;
-    const pending = tabHrefs.filter((href) => !prefetchedTabHrefs.has(href));
+    const pending = tabHrefs.filter(
+      (href) =>
+        !prefetchedTabHrefs.has(href) &&
+        !(onRetainedPrimaryTab && retainedTabRouteSet.has(href)),
+    );
     if (pending.length === 0) return;
     const run = () => {
       for (const href of pending) {
         prefetchedTabHrefs.add(href);
-        router.prefetch(href, { kind: "full" as never });
+        prefetchInternalRoute(router, href);
       }
     };
     const idle = (window as Window & {
@@ -314,7 +331,7 @@ export const Navbar = ({
     }
     const id = window.setTimeout(run, 300);
     return () => window.clearTimeout(id);
-  }, [isVaultUnlocked, router, tabHrefs]);
+  }, [isVaultUnlocked, onRetainedPrimaryTab, retainedTabRouteSet, router, tabHrefs]);
 
   React.useLayoutEffect(() => {
     const root = document.documentElement;

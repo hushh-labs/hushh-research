@@ -1,9 +1,11 @@
+import { Capacitor } from "@capacitor/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   acknowledgeInternalAppNavigation,
   consumePendingInternalAppNavigation,
   INTERNAL_APP_NAVIGATION_REQUEST_EVENT,
+  prefetchInternalRoute,
   requestInternalAppNavigation,
   type InternalAppNavigationRequest,
 } from "@/lib/utils/browser-navigation";
@@ -53,5 +55,27 @@ describe("pending internal app navigation", () => {
     expect(consumePendingInternalAppNavigation()).toMatchObject({
       href: "/one/feed?latest=1",
     });
+  });
+});
+
+describe("internal route prefetch", () => {
+  it("requests exported segments on iOS and full route prefetch on Android and web hosts", () => {
+    const platform = vi.spyOn(Capacitor, "getPlatform");
+    const router = { prefetch: vi.fn() };
+    try {
+      platform.mockReturnValue("ios");
+      prefetchInternalRoute(router, "/one");
+      platform.mockReturnValue("android");
+      prefetchInternalRoute(router, "/one/connect");
+      platform.mockReturnValue("web");
+      prefetchInternalRoute(router, "/one/feed");
+      expect(router.prefetch.mock.calls).toEqual([
+        ["/one"],
+        ["/one/connect", { kind: "full" }],
+        ["/one/feed", { kind: "full" }],
+      ]);
+    } finally {
+      platform.mockRestore();
+    }
   });
 });

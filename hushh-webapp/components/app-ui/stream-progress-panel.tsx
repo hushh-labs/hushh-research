@@ -3,11 +3,8 @@
 import { memo, useState, type ReactNode } from "react";
 import {
   Activity,
-  AlertCircle,
   Brain,
-  CheckCircle2,
   ChevronDown,
-  Clock,
   Loader2,
   type LucideIcon,
 } from "@/components/icons";
@@ -31,10 +28,14 @@ export type AppStreamProgressItem = {
   label?: string;
   message: string;
   status?: AppStreamProgressStatus;
+  /** Keep Activity expanded after turn completion for partial/interrupted batch summaries. */
+  attentionOnDone?: boolean;
   /** Replaces the status icon (specialist summaries). */
   badge?: string;
   /** Shown beside the label while keeping the status icon. */
   tag?: string;
+  /** Canonical server ADK tool name badge (never raw arguments or opaque ids). */
+  toolBadge?: string;
   /** Optional decorative mark before the label (e.g. an official connector logo). */
   mark?: ReactNode;
   durationMs?: number;
@@ -48,12 +49,236 @@ type AppStreamEventListProps = {
 };
 
 function ProgressStatusIcon({ status }: { status: AppStreamProgressStatus }) {
-  if (status === "done") return <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />;
-  if (status === "blocked" || status === "error") {
-    return <AlertCircle className="h-3.5 w-3.5 text-destructive" />;
+  if (status === "done") {
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-block size-1.5 rounded-full bg-foreground/30 dark:bg-white/30"
+      />
+    );
   }
-  if (status === "waiting") return <Clock className="h-3.5 w-3.5 text-accent-strong" />;
-  return <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-strong motion-reduce:animate-none" />;
+  if (status === "blocked" || status === "error") {
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-block size-1.5 rounded-full bg-current text-destructive"
+      />
+    );
+  }
+  if (status === "waiting") {
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-block size-1.5 rounded-full bg-[color:var(--app-accent)]"
+      />
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block size-1.5 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+    />
+  );
+}
+
+type StreamPhaseGroup = Readonly<{
+  key: string;
+  label: string;
+  mark?: ReactNode;
+  badge?: string;
+  status: AppStreamProgressStatus;
+  totalDurationMs: number;
+  items: readonly AppStreamProgressItem[];
+}>;
+
+const PHASE_VISIBLE_SUBSTEP_CAP = 6;
+
+function aggregatePhaseStatus(items: readonly AppStreamProgressItem[]): AppStreamProgressStatus {
+  if (items.some((item) => (item.status ?? "running") === "running")) return "running";
+  if (items.some((item) => item.status === "waiting")) return "waiting";
+  if (items.some((item) => item.status === "error")) return "error";
+  if (items.some((item) => item.status === "blocked")) return "blocked";
+  return "done";
+}
+
+/**
+ * Antigravity phase grouping: collapses contiguous tool calls in the same domain
+ * (e.g., 5 Gmail reads -> one expandable Gmail phase with nested substeps) while
+ * keeping causal sequence across multi-domain chains (Gmail -> Calendar -> Gmail).
+ */
+export function groupStreamProgressItems(
+  items: readonly AppStreamProgressItem[],
+): readonly StreamPhaseGroup[] {
+  const groups: Array<{
+    key: string;
+    label: string;
+    mark?: ReactNode;
+    badge?: string;
+    items: AppStreamProgressItem[];
+  }> = [];
+
+  for (const item of items) {
+    const label = (item.label ?? item.badge ?? "Steps").trim() || "Steps";
+    const groupKey = `${item.badge ? "badge:" : "tool:"}${label.toLowerCase()}`;
+    const last = groups.at(-1);
+    if (last && last.key === groupKey) {
+      last.items.push(item);
+      if (!last.mark && item.mark) last.mark = item.mark;
+    } else {
+      groups.push({
+        key: groupKey,
+        label,
+        mark: item.mark,
+        badge: item.badge,
+        items: [item],
+      });
+    }
+  }
+
+  return groups.map((group, index) => {
+    const totalDurationMs = group.items.reduce(
+      (sum, step) =>
+        sum +
+        (typeof step.durationMs === "number" && Number.isFinite(step.durationMs) && step.durationMs > 0
+          ? step.durationMs
+          : 0),
+      0,
+    );
+    return {
+      key: `${group.key}:${index}`,
+      label: group.label,
+      mark: group.mark,
+      badge: group.badge,
+      status: aggregatePhaseStatus(group.items),
+      totalDurationMs,
+      items: group.items,
+    };
+  });
+}
+
+function StreamStepRow({
+  item,
+  compactLabel = false,
+}: {
+  item: AppStreamProgressItem;
+  compactLabel?: boolean;
+}) {
+  const status = item.status ?? "running";
+  return (
+    <li className="flex items-baseline justify-between gap-3 py-[3px] text-[12px] leading-[1.5]">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2" data-status={status}>
+        {item.badge ? (
+          <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[11px] font-medium text-muted-foreground dark:bg-white/[0.08]">
+            {item.badge}
+          </span>
+        ) : (
+          <span className="inline-flex h-4 w-2 shrink-0 items-center justify-center self-start translate-y-[1px]" aria-hidden="true">
+            <ProgressStatusIcon status={status} />
+          </span>
+        )}
+        <p className="min-w-0 flex-1 break-words text-muted-foreground/85">
+          {!compactLabel && item.mark ? (
+            <span className="mr-1.5 inline-flex align-[-2px] opacity-80" aria-hidden="true">{item.mark}</span>
+          ) : null}
+          {!compactLabel && item.label ? (
+            <span className="mr-1.5 font-medium text-foreground/85">{item.label}</span>
+          ) : null}
+          <span>{item.message}</span>
+          {item.tag ? (
+            <span className="ml-1.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-muted-foreground/70">
+              <span aria-hidden="true">·</span>
+              <span>{item.tag}</span>
+            </span>
+          ) : null}
+          {item.toolBadge ? (
+            <span
+              data-adk-tool-badge={item.toolBadge}
+              className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground/45"
+            >
+              {item.toolBadge}
+            </span>
+          ) : null}
+        </p>
+      </div>
+      {typeof item.durationMs === "number" && Number.isFinite(item.durationMs) && status !== "running" ? (
+        <span
+          className="shrink-0 font-mono text-[10.5px] font-normal tabular-nums text-muted-foreground/45"
+          data-operation-timing={status}
+        >
+          {(Math.max(0, item.durationMs) / 1000).toFixed(1)}s
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
+  const [open, setOpen] = useState(true);
+  const [showAllSubsteps, setShowAllSubsteps] = useState(false);
+  const visibleItems =
+    showAllSubsteps || group.items.length <= PHASE_VISIBLE_SUBSTEP_CAP
+      ? group.items
+      : group.items.slice(0, PHASE_VISIBLE_SUBSTEP_CAP);
+  const hiddenCount = group.items.length - visibleItems.length;
+
+  return (
+    <li data-stream-phase-group={group.label} className="space-y-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="group/phase flex w-full items-center justify-between gap-2 rounded-md py-0.5 text-left text-[12.5px] font-medium text-foreground/90 transition-colors duration-[120ms] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+      >
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0" aria-hidden="true">
+            <ProgressStatusIcon status={group.status} />
+          </span>
+          {group.mark ? (
+            <span className="inline-flex shrink-0" aria-hidden="true">{group.mark}</span>
+          ) : null}
+          <span className="truncate">{group.label}</span>
+          <span className="shrink-0 text-[11.5px] font-normal tabular-nums text-muted-foreground/75">
+            · {group.items.length} steps
+          </span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          {group.totalDurationMs > 0 && group.status !== "running" ? (
+            <span className="font-mono text-[11px] font-normal tabular-nums text-muted-foreground/60">
+              {(group.totalDurationMs / 1000).toFixed(1)}s
+            </span>
+          ) : null}
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              "h-3 w-3 shrink-0 text-muted-foreground/55 transition-transform duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none",
+              !open && "-rotate-90",
+            )}
+          />
+        </span>
+      </button>
+      {open ? (
+        <ol
+          className="ml-1 space-y-0.5 border-l border-foreground/[0.08] pl-3 dark:border-white/[0.09]"
+          aria-label={`${group.label} substeps`}
+        >
+          {visibleItems.map((item) => (
+            <StreamStepRow key={item.id} item={item} compactLabel />
+          ))}
+          {hiddenCount > 0 ? (
+            <li>
+              <button
+                type="button"
+                onClick={() => setShowAllSubsteps(true)}
+                className="py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Show {hiddenCount} more {hiddenCount === 1 ? "step" : "steps"}
+              </button>
+            </li>
+          ) : null}
+        </ol>
+      ) : null}
+    </li>
+  );
 }
 
 export const AppStreamEventList = memo(function AppStreamEventList({
@@ -70,56 +295,46 @@ export const AppStreamEventList = memo(function AppStreamEventList({
     ) : null;
   }
 
+  const groups = groupStreamProgressItems(items);
+  // Avoid redundant double-nested disclosures on single-domain turns (e.g.
+  // "Used 2 tools · Google Calendar" directly above another "Google Calendar · 2 steps").
+  // Only render collapsible domain phases when a multi-domain chain has repeated steps.
+  const usePhaseGroups = groups.length > 1 && groups.some((group) => group.items.length > 1);
+  const singleSharedDomain = groups.length === 1 && items.length > 1;
+
   return (
     <ol
       className={cn(
-        "max-h-44 min-h-0 space-y-2 overflow-y-auto overscroll-contain pr-1",
-        className
+        "max-h-[min(42dvh,28rem)] min-h-0 overflow-y-auto overscroll-contain pr-1",
+        usePhaseGroups
+          ? "space-y-1.5 pl-0.5"
+          : "ml-1 space-y-0.5 border-l border-foreground/[0.09] pl-3 dark:border-white/[0.1]",
+        className,
       )}
       data-slot="stream-event-list"
       aria-label={ariaLabel}
     >
-      {items.map((item) => {
-        const status = item.status ?? "running";
-        return (
-          <li key={item.id} className="ui-text-caption flex gap-2">
-            {item.badge ? (
-              <span className="mt-0.5 shrink-0 rounded-full bg-accent-surface px-2 py-0.5 font-semibold text-accent-strong">
-                {item.badge}
-              </span>
+      {usePhaseGroups
+        ? groups.map((group) =>
+            group.items.length === 1 ? (
+              <StreamStepRow key={group.items[0]!.id} item={group.items[0]!} />
             ) : (
-              <span className="mt-0.5 shrink-0" aria-hidden="true">
-                <ProgressStatusIcon status={status} />
-              </span>
-            )}
-            <div className="min-w-0" data-status={status}>
-              {item.label || item.tag ? (
-                <p className="flex flex-wrap items-center gap-x-1.5 font-medium text-foreground">
-                  {item.mark ? <span className="inline-flex shrink-0" aria-hidden="true">{item.mark}</span> : null}
-                  {item.label ? <span className="min-w-0 break-words">{item.label}</span> : null}
-                  {item.tag ? (
-                    <span className="rounded-full bg-accent-surface px-1.5 py-px text-[0.6875rem] font-semibold text-accent-strong">
-                      {item.tag}
-                    </span>
-                  ) : null}
-                  {typeof item.durationMs === "number" && Number.isFinite(item.durationMs) && status !== "running" ? (
-                    <span className="font-normal tabular-nums text-muted-foreground" data-operation-timing={status}>
-                      {(Math.max(0, item.durationMs) / 1000).toFixed(1)}s
-                    </span>
-                  ) : null}
-                </p>
-              ) : null}
-              <p className="break-words text-muted-foreground">{item.message}</p>
-            </div>
-          </li>
-        );
-      })}
+              <StreamPhaseGroupItem key={group.key} group={group} />
+            ),
+          )
+        : items.map((item) => (
+            <StreamStepRow key={item.id} item={item} compactLabel={singleSharedDomain} />
+          ))}
     </ol>
   );
 });
 
 export type AppStreamSectionProps = {
   title: string;
+  /** Compact visible summary pill (e.g. "Used 3 tools · 1.2s") while preserving `title` for a11y. */
+  summaryTitle?: string;
+  /** Optional sibling action beside the collapsible trigger (e.g. "Always expand" pin). */
+  headerTrailing?: ReactNode;
   items: AppStreamProgressItem[];
   content?: ReactNode;
   icon?: LucideIcon;
@@ -136,6 +351,8 @@ export type AppStreamSectionProps = {
 
 export function AppStreamSection({
   title,
+  summaryTitle,
+  headerTrailing,
   items,
   icon: Icon = Activity,
   count,
@@ -149,34 +366,87 @@ export function AppStreamSection({
   content,
   appearance = "surface",
 }: AppStreamSectionProps) {
+  const isPlain = appearance === "plain";
+  const hasRunningStep = items.some((item) => (item.status ?? "running") === "running");
+  const trigger = (
+    <CollapsibleTrigger asChild>
+      <button
+        type="button"
+        className={cn(
+          "group relative inline-flex max-w-full cursor-pointer items-center gap-1.5 overflow-hidden text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
+          isPlain
+            ? "-ml-2 min-h-7 rounded-lg bg-transparent px-2 py-1 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
+            : "w-full justify-between rounded-xl px-3 py-2",
+          headerTrailing && !isPlain && "min-w-0 flex-1",
+        )}
+      >
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          {isPlain ? (
+            hasRunningStep ? (
+              <span
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+              />
+            ) : null
+          ) : (
+            <Icon className="h-3.5 w-3.5 shrink-0 opacity-65" aria-hidden="true" />
+          )}
+          <span className={cn("truncate tabular-nums", isPlain && hasRunningStep && "one-thinking-shimmer-text")}>
+            {summaryTitle ? (
+              <>
+                <span className="sr-only">{title}</span>
+                <span className="sr-only"> · </span>
+                <span data-adk-summary-pill="true">{summaryTitle}</span>
+              </>
+            ) : (
+              title
+            )}
+          </span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          {typeof count === "number" && !summaryTitle ? (
+            <span className="text-[11px] font-normal tabular-nums text-muted-foreground/55">
+              {count}
+            </span>
+          ) : null}
+          <ChevronDown
+            className="h-3 w-3 -rotate-90 opacity-50 transition-[transform,opacity] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-hover:opacity-85 group-data-[state=open]:rotate-0"
+            aria-hidden="true"
+          />
+        </span>
+        <MaterialRipple variant="none" effect="glass" />
+      </button>
+    </CollapsibleTrigger>
+  );
+
   return (
     <Collapsible open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
-      <div className={cn("rounded-[16px]", appearance === "plain" ? "bg-transparent" : "bg-foreground/[0.035] dark:bg-white/[0.045]", className)}>
-        <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            className={cn("ui-text-section-label group relative flex w-full items-center justify-between gap-3 rounded-[inherit] px-[6px] py-2 text-left transition-[color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70", appearance === "plain" && "min-h-11")}
-          >
-            <span className="inline-flex min-w-0 items-center gap-2">
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{title}</span>
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-2">
-              {typeof count === "number" ? (
-                <span className="rounded-full bg-accent-surface px-2 py-0.5 text-[12px] font-semibold leading-4 text-accent-strong">
-                  {count}
-                </span>
-              ) : null}
-              <ChevronDown
-                className="h-3.5 w-3.5 transition-transform duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none group-data-[state=open]:rotate-180"
-                aria-hidden="true"
-              />
-            </span>
-            <MaterialRipple variant="none" effect="glass" />
-          </button>
-        </CollapsibleTrigger>
+      <div
+        className={cn(
+          "group/trace",
+          appearance === "plain"
+            ? "bg-transparent"
+            : "rounded-2xl border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/85 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] dark:border-white/[0.1] dark:bg-[#0A0A0C]/90 dark:shadow-none",
+          className,
+        )}
+      >
+        {headerTrailing ? (
+          <div className="flex items-center justify-between gap-2">
+            {trigger}
+            {headerTrailing}
+          </div>
+        ) : (
+          trigger
+        )}
         <CollapsibleContent key={settledClosed ? "settled-closed" : "live"}>
-          <div className={cn("px-3 pb-3 pt-1", bodyClassName)}>
+          <div
+            className={cn(
+              appearance === "plain"
+                ? "mt-1 pl-0.5"
+                : "px-3.5 pb-2.5 pt-1",
+              bodyClassName,
+            )}
+          >
             {content ?? (
               <AppStreamEventList
                 items={items}
@@ -195,9 +465,11 @@ export type AppStreamPanelProps = {
   title?: string;
   progressValue?: number | null;
   progressIndeterminate?: boolean;
-  statusMessage?: string;
+  statusMessage?: ReactNode;
   progressItems?: AppStreamProgressItem[];
   activityAppearance?: AppStreamSectionProps["appearance"];
+  /** Controlled by Profile > Appearance "Reasoning & tools" toggle. When false, shows only a quiet inline shimmer while working and retains attention/error rows when settled. */
+  showActivityTrace?: boolean;
   thinkingItems?: AppStreamProgressItem[];
   thinkingContent?: ReactNode;
   thinkingTitle?: string;
@@ -235,6 +507,7 @@ export function AppStreamPanel({
   statusMessage,
   progressItems = [],
   activityAppearance = "plain",
+  showActivityTrace = true,
   thinkingItems = [],
   thinkingContent,
   thinkingTitle = "Reasoning",
@@ -259,18 +532,57 @@ export function AppStreamPanel({
   );
   const showProgressMeter =
     progressIndeterminate || (typeof progressValue === "number" && Number.isFinite(progressValue));
-  // Activity is open while the turn runs. A finished turn keeps it one tap
-  // away, collapsed, unless a step still waits on the person or failed. A
-  // restored turn mounts finished, so it reads exactly like the live one did
-  // after it completed.
-  const activityNeedsAttention = progressItems.some((item) =>
-    item.status === "waiting" || item.status === "blocked" || item.status === "error");
+  // Activity stays open while the turn streams or waits on the person.
+  // Once finished, it collapses cleanly to a single scannable summary line
+  // (like Antigravity) unless a step errored or flagged a partial batch.
+  const activityNeedsAttention = progressItems.some(
+    (item) =>
+      item.status === "waiting" ||
+      item.status === "error" ||
+      item.attentionOnDone === true,
+  );
   const activityOpen = isStreaming || activityNeedsAttention;
   const autoThinkingOpen = isStreaming && !hasResponse;
   const [activityToggle, setActivityToggle] = useState<{ basis: boolean; open: boolean } | null>(null);
   const [thinkingToggle, setThinkingToggle] = useState<{ basis: boolean; open: boolean } | null>(null);
   const resolvedActivityOpen = activityToggle?.basis === activityOpen ? activityToggle.open : activityOpen;
   const resolvedThinkingOpen = thinkingToggle?.basis === autoThinkingOpen ? thinkingToggle.open : autoThinkingOpen;
+  const totalToolDurationMs = progressItems.reduce(
+    (sum, item) =>
+      sum +
+      (typeof item.durationMs === "number" && Number.isFinite(item.durationMs) && item.durationMs > 0
+        ? item.durationMs
+        : 0),
+    0,
+  );
+  const summaryDomains = (() => {
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const item of progressItems) {
+      const label = (item.label ?? "").trim();
+      if (!label) continue;
+      const key = label.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      names.push(label);
+      if (names.length === 3) break;
+    }
+    return names;
+  })();
+  const liveFocusStep = isStreaming
+    ? [...progressItems].reverse().find((item) => (item.status ?? "running") === "running" || item.status === "waiting")
+      ?? progressItems.at(-1)
+    : undefined;
+  const liveFocusSummary =
+    isStreaming && liveFocusStep
+      ? `${liveFocusStep.label ? `${liveFocusStep.label} · ` : ""}${liveFocusStep.message}`
+      : undefined;
+  const finishedSummaryTitle =
+    !isStreaming && progressItems.length > 0
+      ? `Used ${progressItems.length} ${progressItems.length === 1 ? "tool" : "tools"}${
+          totalToolDurationMs > 0 ? ` · ${(totalToolDurationMs / 1000).toFixed(1)}s` : ""
+        }${summaryDomains.length > 0 && progressItems.length >= 2 ? ` · ${summaryDomains.join(", ")}` : ""}`
+      : undefined;
 
   return (
     <section
@@ -281,33 +593,49 @@ export function AppStreamPanel({
       className={cn("w-full max-w-none", className)}
       aria-label={title}
     >
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         {opportunities ? <div>{opportunities}</div> : null}
 
         {showProgressMeter || statusMessage || progressItems.length > 0 ? (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {showProgressMeter ? (
               typeof progressValue === "number" && Number.isFinite(progressValue) ? (
                 <AppStreamProgressMeter value={progressValue} />
               ) : (
-                <div className="h-2 overflow-hidden rounded-full bg-secondary">
+                <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
                   <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/70" />
                 </div>
               )
             ) : null}
             {statusMessage ? (
-              <HelperText>{statusMessage}</HelperText>
+              <HelperText className="text-[11.5px] leading-4 tabular-nums">{statusMessage}</HelperText>
             ) : null}
             {progressItems.length > 0 ? (
-              <AppStreamSection
-                title="Activity"
-                appearance={activityAppearance}
-                items={progressItems}
-                count={progressItems.length}
-                open={resolvedActivityOpen}
-                settledClosed={!isStreaming && !resolvedActivityOpen}
-                onOpenChange={(next) => setActivityToggle({ basis: activityOpen, open: next })}
-              />
+              showActivityTrace || activityNeedsAttention ? (
+                <AppStreamSection
+                  title="Activity"
+                  summaryTitle={finishedSummaryTitle ?? liveFocusSummary}
+                  appearance={activityAppearance}
+                  items={progressItems}
+                  count={progressItems.length}
+                  open={resolvedActivityOpen}
+                  settledClosed={!isStreaming && !resolvedActivityOpen}
+                  onOpenChange={(next) => setActivityToggle({ basis: activityOpen, open: next })}
+                />
+              ) : isStreaming && liveFocusSummary ? (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  data-testid="quiet-inline-tool-status"
+                  className="inline-flex max-w-full items-center gap-2 py-0.5 text-[12.5px] font-medium leading-5 tracking-[-0.01em] text-muted-foreground"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full bg-foreground/45 motion-safe:animate-pulse"
+                  />
+                  <span className="one-thinking-shimmer-text truncate">{liveFocusSummary}</span>
+                </span>
+              ) : null
             ) : null}
           </div>
         ) : null}
@@ -350,11 +678,11 @@ export function AppStreamPanel({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-2 px-1 text-sm leading-6 text-muted-foreground"
+            className="flex items-center gap-2 py-0.5 text-sm leading-6 text-muted-foreground"
           >
             {typeof responsePendingLabel === "string" ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
                 <span>{responsePendingLabel}</span>
               </>
             ) : (
@@ -367,7 +695,7 @@ export function AppStreamPanel({
           <div
             data-slot="stream-response"
             className={cn(
-              "px-1 text-sm leading-6",
+              "text-sm leading-6",
               isError && "text-destructive"
             )}
             aria-live={isStreaming ? "polite" : undefined}

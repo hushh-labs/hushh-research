@@ -19,7 +19,6 @@ import {
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { Skeleton } from "@/components/ui/skeleton";
 
 import { SectionLabel as AppSectionLabel } from "@/components/app-ui/typography";
 import { Button as StockButton } from "@/components/ui/button";
@@ -43,6 +42,7 @@ import { openFeedResult, feedResultHref } from "@/lib/feed/result-navigation";
 import { feedScopeLabel } from "@/lib/feed/agent-scopes";
 import { FeedActivitySearch } from "@/components/feed/feed-activity-search";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
+import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
 import { FeedActivityDetail } from "@/components/feed/feed-activity-detail";
 import { isFeedPaymentMatch } from "@/lib/feed/payment-result-selection";
 import { FeedRow } from "@/components/feed/feed-row";
@@ -265,7 +265,8 @@ function FeedPageSession({
   userId: string | null;
   authLoading: boolean;
 }) {
-  useDocumentFeedStream(user);
+  const surfaceActive = useVoiceSurfaceActive();
+  useDocumentFeedStream(surfaceActive ? user : null);
   useEffect(() => {
     if (userId) removeRetiredFeedSoundPreference(userId);
   }, [userId]);
@@ -294,7 +295,7 @@ function FeedPageSession({
     cacheKey: userId
       ? CACHE_KEYS.FEED_LIST(userId)
       : "feed_list_signed_out",
-    enabled: Boolean(userId),
+    enabled: surfaceActive && Boolean(userId),
     resourceLabel: "feed_list",
     requestScope: String(getAuthSessionGeneration()),
     getRequestVersion: () => currentFeedInvalidationEpoch(userId!),
@@ -432,8 +433,11 @@ function FeedPageSession({
     clearSmsEmergencies,
     consentUnlockPrompt,
     documentPricePrompt = CLOSED_DOCUMENT_PRICE_PROMPT,
-  } = useFeedActionables({ navigationOrigin: "/one/feed" });
-  const { pendingKycRequests, needsReplyCount } = useFeedBriefing({ includeCalendar: false });
+  } = useFeedActionables({ enabled: surfaceActive, navigationOrigin: "/one/feed" });
+  const { pendingKycRequests, needsReplyCount } = useFeedBriefing({
+    enabled: surfaceActive,
+    includeCalendar: false,
+  });
   const openKycRequest = useCallback((workflowId: string) => {
     if (!userId) return;
     selectKycRequestFromFeed(userId, workflowId);
@@ -595,7 +599,7 @@ function FeedPageSession({
         }
       })();
     }, [refresh, userId, getSessionToken, isSessionCurrent]),
-    Boolean(userId),
+    surfaceActive && Boolean(userId),
   );
 
   // Stripe and request deadlines are server-owned. Schedule one local wake at
@@ -1089,6 +1093,7 @@ function FeedPageSession({
         {/* No in-body header: the shared top bar owns the single Feed title. */}
         <SettingsPresentationProvider density="compact">
           <AppPageContentRegion>
+            <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} />
             <FeedPaymentReturnNotice />
             {hasLiveActionables ? (
               <section aria-label="Live">
@@ -1107,8 +1112,6 @@ function FeedPageSession({
               </section>
             ) : null}
 
-            <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} />
-            <FeedPaymentReturnNotice />
             {!searchingActivity ? <>
             {hasUsableContent ? <>
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />
@@ -1311,9 +1314,14 @@ function FeedPageSession({
 
 function FeedLaneStatus({ label, loading, error, retry }: { label: string; loading: boolean; error: string | null; retry: () => Promise<unknown> }) {
   if (!loading && !error) return null;
-  return <section aria-label={`${label} status`} aria-busy={loading} className="space-y-2">
+  return <section aria-label={`${label} status`} aria-busy={loading} className="space-y-1.5">
     <SectionLabel>{label}</SectionLabel>
-    {loading ? <Skeleton className="h-14 w-full rounded-xl" /> : null}
+    {loading ? (
+      <div className="flex h-12 w-full items-center gap-3 rounded-2xl bg-foreground/[0.03] px-4">
+        <span className="size-6 shrink-0 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
+        <span className="h-3 w-44 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
+      </div>
+    ) : null}
     {error ? <div role="status" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
       <span>{label} could not refresh.</span>
       <Button type="button" variant="none" size="compact" onClick={() => void retry()}>Retry</Button>

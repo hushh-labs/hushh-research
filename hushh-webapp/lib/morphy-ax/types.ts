@@ -27,6 +27,13 @@ export type MorphyAxAssessmentV1 = {
     "action" | "confirmation" | "conversation" | "clarification";
 };
 
+export type MorphyAxA2uiSummaryV1 = {
+  surface_ids: string[];
+  visible_control_ids: string[];
+  available_action_ids: string[];
+  redacted_secret_field_count: number;
+};
+
 export type MorphyAxSnapshotV1 = {
   schema_version: "morphy_ax_snapshot.v1";
   snapshot_id: string;
@@ -50,6 +57,8 @@ export type MorphyAxSnapshotV1 = {
     visible_control_ids: string[];
     interaction_layer: OneVoiceInteractionLayerSnapshot | null;
     onboarding: OneVoiceContextSnapshot["onboarding"];
+    /** Redacted summary of active Morphy-One A2UI surfaces. Never contains secretRef values. */
+    a2ui_surfaces?: MorphyAxA2uiSummaryV1;
   };
   tools: {
     available_action_ids: string[];

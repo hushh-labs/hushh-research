@@ -65,6 +65,8 @@ export function RequestScopeButton({
   const [open, setOpen] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [question, setQuestion] = useState("");
+  const [offerUsd, setOfferUsd] = useState("");
+  const [paymentsEnabled, setPaymentsEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef<symbol | null>(null);
   const mounted = useRef(true);
@@ -75,6 +77,7 @@ export function RequestScopeButton({
     inFlight.current = null;
     setBusy(false);
     setQuestion("");
+    setOfferUsd("");
     setCreated(null);
     setError(null);
     setUncertain(false);
@@ -124,8 +127,10 @@ export function RequestScopeButton({
         const token = await AuthService.getIdToken();
         if (!token) throw new Error("Sign in to send this request.");
         const gates = await AnswerRequestService.gates(token);
-        if (!cancelled)
+        if (!cancelled) {
+          setPaymentsEnabled(gates.payments === true);
           setGate(gates.requests ? { kind: "ready" } : { kind: "disabled" });
+        }
       } catch (cause) {
         if (cancelled) return;
         // Still not sendable, but retryable and for a different reason.
@@ -147,6 +152,7 @@ export function RequestScopeButton({
 
   const reset = () => {
     setQuestion("");
+    setOfferUsd("");
     setError(null);
     setUncertain(false);
   };
@@ -182,12 +188,21 @@ export function RequestScopeButton({
       if (!admitted()) return;
       const cleanQuestion = question.trim();
       if (attempt.current?.question !== cleanQuestion) attempt.current = { question: cleanQuestion, id: crypto.randomUUID() };
+      const parsedOffer = offerUsd.trim() ? Math.round(Number(offerUsd)) : 0;
+      const offeredAmountCents =
+        paymentsEnabled && Number.isFinite(parsedOffer) && parsedOffer > 0
+          ? Math.min(500, parsedOffer) * 100
+          : 0;
       const { requestId } = await AnswerRequestService.create(
         token,
         personRef,
-        {
-          question,
-        },
+        offeredAmountCents > 0
+          ? {
+              question,
+              engagementMode: "owner_deferred",
+              offeredAmountCents,
+            }
+          : { question },
         { clientRequestId: attempt.current.id, isEffectCurrent: admitted },
       );
       // A current server acknowledgement survives a connection refresh. It
@@ -331,6 +346,33 @@ export function RequestScopeButton({
               />
             </div>
             <HelperText as="p">{ANSWER_REQUEST_HELPER}</HelperText>
+            {paymentsEnabled ? (
+              <div className="space-y-1.5 rounded-xl border border-border/70 bg-muted/20 p-3 text-xs">
+                <label className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">
+                    Optional offer (USD / hussh Coins)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    step={1}
+                    disabled={busy}
+                    value={offerUsd}
+                    onChange={(event) => setOfferUsd(event.target.value)}
+                    placeholder="0"
+                    className="h-8 w-24 rounded-md border border-border bg-background px-2 text-xs tabular-nums"
+                  />
+                </label>
+                <HelperText as="p">
+                  Leave at $0 for free sharing, or offer $1 to $500 (100 hussh Coins = $1). Zero-wake arrival: {personName}&apos;s agent stays asleep until they tap Check with One.
+                </HelperText>
+              </div>
+            ) : (
+              <HelperText as="p">
+                Zero-wake arrival: {personName}&apos;s agent stays asleep until they tap Check with One.
+              </HelperText>
+            )}
             {error ? (
               <HelperText as="p" role="alert">
                 {error}

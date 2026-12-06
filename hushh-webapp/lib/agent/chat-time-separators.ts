@@ -14,14 +14,45 @@
  * accepted too. `Date.parse` on an epoch-seconds value is NaN, which once
  * dated every history row as unknown ("Older", no time).
  */
+/** Maximum millisecond epoch accepted by ECMAScript Date (`8.64e15`). */
+export const MAX_VALID_EPOCH_MS = 8_640_000_000_000_000;
+
+function normalizeNumericEpochMs(raw: number): number | null {
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  let ms: number;
+  if (raw < 1e12) {
+    ms = raw * 1_000;
+  } else if (raw >= 1e14 && raw < 1e17) {
+    ms = Math.trunc(raw / 1_000);
+  } else if (raw >= 1e17) {
+    ms = Math.trunc(raw / 1_000_000);
+  } else {
+    ms = Math.trunc(raw);
+  }
+  return ms > 0 && ms <= MAX_VALID_EPOCH_MS ? ms : null;
+}
+
 export function parseChatTimestamp(value: unknown): Date | null {
   if (value === null || value === undefined || value === "") return null;
   const numeric = typeof value === "number" ? value
     : typeof value === "string" && /^\d+(\.\d+)?$/.test(value.trim()) ? Number(value) : null;
-  const date = numeric !== null
-    ? new Date(numeric < 1e12 ? numeric * 1000 : numeric)
-    : new Date(String(value));
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (numeric !== null) {
+    const ms = normalizeNumericEpochMs(numeric);
+    if (ms === null) return null;
+    const date = new Date(ms);
+    const time = date.getTime();
+    return Number.isNaN(time) || time <= 0 || time > MAX_VALID_EPOCH_MS ? null : date;
+  }
+  const date = new Date(String(value));
+  const time = date.getTime();
+  return Number.isNaN(time) || time <= 0 || time > MAX_VALID_EPOCH_MS ? null : date;
+}
+
+/** Safe ISO serializer that returns undefined instead of throwing RangeError on out-of-bounds ms. */
+export function safeIsoTimestamp(ms: number | null | undefined): string | undefined {
+  if (!isTime(ms)) return undefined;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 /** A new group starts after this much quiet between two timed items. */
@@ -45,7 +76,12 @@ export type ChatTimeSeparator = {
 };
 
 function isTime(value: number | null | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    value <= MAX_VALID_EPOCH_MS
+  );
 }
 
 function startOfDay(ms: number): number {
@@ -69,27 +105,40 @@ export function formatChatTimeSeparator(
   nowMs: number = Date.now(),
   locale?: string,
 ): ChatTimeSeparator {
-  const date = new Date(ms);
-  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);
-  const delta = calendarDayDelta(ms, nowMs);
-  let day: string;
-  if (delta === 0 || delta === 1) {
-    day = capitalize(
-      new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-delta, "day"),
-    );
-  } else {
-    const sameYear = date.getFullYear() === new Date(nowMs).getFullYear();
-    day = new Intl.DateTimeFormat(locale, {
-      day: "numeric",
-      month: "short",
-      ...(sameYear ? {} : { year: "numeric" }),
-    }).format(date);
-  }
-  const full = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(date);
-  return {
-    text: `${day}, ${time}`,
-    accessibleLabel: `Messages from ${full}`,
-    dateTime: date.toISOString(),
+  return createChatTimeSeparatorFormatter(nowMs, locale)(ms);
+}
+
+// Intl construction is expensive on mobile. Reuse within a synchronous batch,
+// keeping later calls responsive to changes in the system locale or timezone.
+function createChatTimeSeparatorFormatter(nowMs: number, locale?: string) {
+  let clock: Intl.DateTimeFormat | undefined;
+  let relative: Intl.RelativeTimeFormat | undefined;
+  let shortDate: Intl.DateTimeFormat | undefined;
+  let yearDate: Intl.DateTimeFormat | undefined;
+  let fullDate: Intl.DateTimeFormat | undefined;
+
+  return (ms: number): ChatTimeSeparator => {
+    const date = new Date(ms);
+    const time = (clock ??= new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" })).format(date);
+    const delta = calendarDayDelta(ms, nowMs);
+    let day: string;
+    if (delta === 0 || delta === 1) {
+      day = capitalize(
+        (relative ??= new Intl.RelativeTimeFormat(locale, { numeric: "auto" })).format(-delta, "day"),
+      );
+    } else {
+      const sameYear = date.getFullYear() === new Date(nowMs).getFullYear();
+      const format = sameYear
+        ? (shortDate ??= new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }))
+        : (yearDate ??= new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" }));
+      day = format.format(date);
+    }
+    const full = (fullDate ??= new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" })).format(date);
+    return {
+      text: `${day}, ${time}`,
+      accessibleLabel: `Messages from ${full}`,
+      dateTime: date.toISOString(),
+    };
   };
 }
 
@@ -106,6 +155,7 @@ export function computeChatTimeSeparators(
   locale?: string,
 ): Map<string, ChatTimeSeparator> {
   const separators = new Map<string, ChatTimeSeparator>();
+  const format = createChatTimeSeparatorFormatter(nowMs, locale);
   let previousMs: number | null = null;
   items.forEach((item, index) => {
     if (!isTime(item.atMs)) {
@@ -120,7 +170,7 @@ export function computeChatTimeSeparators(
       startOfDay(item.atMs) !== startOfDay(previousMs) ||
       item.atMs - previousMs >= CHAT_TIME_GROUP_GAP_MS;
     if (opensGroup && !separators.has(item.id)) {
-      separators.set(item.id, formatChatTimeSeparator(item.atMs, nowMs, locale));
+      separators.set(item.id, format(item.atMs));
     }
     previousMs = item.atMs;
   });

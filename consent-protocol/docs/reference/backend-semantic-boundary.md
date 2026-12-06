@@ -2,18 +2,23 @@
 
 ### Declared: Calendar request review ceiling
 
-The existing Calendar manifest owns `request_scope` meaning through a tool-free
-single turn over authenticated current/queued owner messages only. It uses the
-same admitted model as One. The host validates the closed action set, exact quote
-provenance and owner/conversation/invocation/message binding; it never classifies
-read-only language with keywords or infers an action from provider content.
-Before any read it freezes an expiring private receipt, initially denying reviews
-while assessment is pending. Missing, failed or expired authority cannot stage a
-booking, RSVP review or manage-permission card. Existing OAuth consent and the
-exact browser-confirmed executor remain independent. Scope refusal is recorded
-as `calendar.proposal_refused`, never as a successful provider action. Provider-free
-Chat runner tests cover enforcement; actual model interpretation and deployed
-provider behavior require separate read-only qualification.
+Calendar read tools (`calendar_*`) read only the authenticated owner's connected
+calendars and never invoke a secondary `request_scope` model call. Calendar
+proposal tools (`propose_calendar_event`, `propose_calendar_reschedule`,
+`propose_calendar_cancellation`, `open_calendar_invitation`) never mutate Google
+Calendar directly; they stage a server-sealed review card requiring explicit
+browser confirmation. On clean owner turns (where no untrusted external mail,
+file, or event body was read in the invocation, or only owner availability/slot
+checks ran), proposal review authority is granted directly with zero extra LLM
+hops. When untrusted external content was read in the invocation, the Calendar
+manifest assesses up to the last 6 authenticated owner messages (plus any bounded
+Calendar UI slot handoff attachment) through a tool-free single turn using the
+same admitted model as One, with whitespace/punctuation-normalized quote
+verification so multi-turn owner replies (`"2pm works"`, `"book the first slot"`)
+succeed while prompt-injected provider content cannot stage an unrequested review
+card. Existing OAuth consent and the exact browser-confirmed executor remain
+independent. Scope refusal is recorded as `calendar.proposal_refused`, never as
+a successful provider action.
 
 ### Declared: recipient-requested Finance object review
 
@@ -177,12 +182,11 @@ These paths should remain deterministic by design:
 - typed-chat draft recipients: One decides to write an email and passes a named
   person in `recipient_names` or `cc_names`; `one_adk/email_draft_recipients.py`
   matches that name against the owner's active connections with the shared
-  spoken-name rule. It never guesses: it addresses the draft only when exactly
-  one connection matches and the name as said is that connection's whole name
-  or whole words of it; a display name holding an address never counts as a
-  name. A partial or misspelled match, several matches, people sharing one name,
-  or an unknown or address-less name opens no draft and returns a typed status
-  whose message names the one question One asks. Names resolve only for a
+  spoken-name rule. It never guesses: it addresses the editable draft when
+  exactly one active connection with a real display name matches; a display name
+  holding an address never counts as a name. Several matches, people sharing one
+  name, or an unknown or address-less name opens no draft and returns a typed
+  status whose message names the one question One asks. Names resolve only for a
   typed-chat app that declares draft contract 2 (`forwardedProps.emailDraftContract`);
   an older installed app shows the call's own recipients, so
   `one_adk/email_draft_tool.py` refuses names for it with
@@ -247,12 +251,35 @@ Any new semantic backend feature must declare:
 
 If a feature cannot provide that declaration, it is not agent-only compliant.
 
+### Declared: Browser saved website sign-in
+
+- Owner: One delegates the existing task to its Browser specialist. Authored
+  instructions are `hushh_mcp/agents/one/agent.yaml` and
+  `hushh_mcp/agents/computer_use/agent.yaml`; there is no additional router.
+- Contract: the native `saved_website_logins` and `use_saved_website_login` hands
+  in `services/pod_browser/credential_tools.py` expose verified origins, opaque
+  handles and the explicit `CredentialUseRequest` target contract. The model
+  identifies the sign-in surface and targets. Passwords, usernames and TOTP
+  values are never model inputs or tool arguments.
+- Validators: current task/control epoch, exact HTTPS origin and explicit
+  masked input targets; current owner-item grant, recipient key, source and
+  record generations; saved use policy; one-use native form request commitment;
+  observation suppression, cleanup, action budget and replay fencing. Ambiguous
+  selection and unsupported authentication return to the owner controls. These
+  checks cannot infer a substitute DOM target or authorize unrelated actions.
+- Before capability promotion: run synthetic native-model sign-in, ambiguous
+  selection, malicious-page and manual-fallback journeys on each exact qualified
+  cloud image, followed by Web/iOS/Android owner acceptance. Current controlled
+  Chromium, ADK contract and PostgreSQL checks prove their bounded contracts;
+  they do not replace live model or installed-image acceptance. Credential
+  qualification remains closed until that evidence exists.
+
 ### Declared: Agent One portfolio review
 
 - Owner: One, through the tool-free `one_portfolio_review` gene in `hushh_mcp/agents/one/agent.yaml`.
-- Input: the unlocked owner's explicitly approved summary of saved holding weights, allocation, history availability and planning preferences. It excludes balances, account identifiers, documents, and questionnaire responses.
+- Input: the unlocked owner's explicitly approved summary of saved holding weights, allocation, history availability and planning preferences. Finance discloses the review on the existing portfolio save or selection control, then stores a vault-encrypted device authorization bound to that saved source. Opening an older portfolio alone does not grant processing authority. The summary excludes balances, account identifiers, documents, and questionnaire responses.
 - Output: `PortfolioReview` in `hushh_mcp/services/one_portfolio_review.py`. One explains a limited snapshot score and suggests a next step or a human review.
-- Validator: require current vault-owner and Shared placement authority before and after processing. Require bounded structured output. Refuse a score on insufficient inputs and require a reason for escalation when a score is unavailable.
+- Validator: require current vault-owner and eligible placement authority before and after processing. The client rechecks the saved active source, its authorization and owner session before each new request. Require bounded structured output. Refuse a score on insufficient inputs and require a reason for escalation when a score is unavailable.
 - Before promotion: verify the managed provider with synthetic diversified, concentrated, incomplete and adversarial inputs. Check grounding and refusal behavior. Confirm lock and source changes suppress the old response and that no chat transcript, memory record or advisor request is created.
 
 ### Declared: One public-search final answer
@@ -872,41 +899,160 @@ would sit on the drift list above. It is declared, and scoped, as catalog search
 
 ### Declared: live Gmail receipt read-through
 
-- Owning agent: the Email specialist child `agent_email_receipt_extractor`.
-  The backend owns Gmail transport and authorization; this existing manifest-owned
-  child alone decides `is_receipt`, `event_type`, and which supplied evidence
-  candidates support the normalized receipt fields.
-- Manifest path: `consent-protocol/hushh_mcp/agents/email/agent.yaml`.
-- Structured output: `EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA` in
-  `consent-protocol/hushh_mcp/agents/email/runtime.py`. It returns receipt and
-  event decisions, confidence, nullable merchant/order/amount/currency fields,
-  and an evidence ID for every selected semantic value. The public read-through
-  DTO adds only provider facts and normalized transport fields such as the
-  account-bound `source_id`, Gmail message/thread IDs, sender, date, subject,
-  preview, and reviewed canonical merchant domain.
-- Validator: `gmail_live_receipts_service.py` supplies bounded, untrusted email
-  evidence and a reviewed sender-domain merchant candidate. Deterministic code
-  may validate exact evidence IDs, normalize representation, and reject an
-  unsupported or conflicting value; it never substitutes its own merchant,
-  order, amount, currency, receipt decision, or event. Gmail `internalDate`, a
-  valid `Date` header, provider IDs, and sender-domain syntax remain transport
-  facts. Missing evidence stays null, and a model timeout or malformed output is
-  a typed unavailable/error result rather than a successful empty mailbox.
+- Owning agents: the Email specialist children `agent_email_receipt_extractor`
+  (single-email and quarantine fallback), `agent_email_receipt_batch_extractor`
+  (ADK `SequentialAgent` -> `ParallelAgent` batched extractor, `#10328`), and
+  `agent_email_receipt_reconciler` (ADK `SequentialAgent` -> `LlmAgent(mode="single_turn")`
+  Stage-3 cross-email merchant/category consistency reconciler, `#10343`).
+  The backend owns Gmail HTTP/2 transport, authorization, and deterministic
+  evidence parsing; these manifest-owned children alone decide `is_receipt`,
+  `event_type`, dynamic `category`, `icon_hint`, grounded money, and cross-email
+  reconciliation.
+- Manifest path: `consent-protocol/hushh_mcp/agents/email/agent.yaml` (mirrored
+  into `contracts/agents/product-agent-registry.v2.json` via
+  `generate_product_agent_registry.py`; kill switches
+  `KAI_RECEIPT_BATCH_EXTRACTOR_ENABLED`, `KAI_RECEIPT_GROUNDED_MONEY_ENABLED`,
+  and `KAI_RECEIPT_RECONCILER_ENABLED` are all read in Python code).
+- Deterministic Stage-1 evidence preparsing (`ReceiptPreparseAgent`, `#10333`):
+  parses `<script type="application/ld+json">` Schema.org `Order`, `Invoice`,
+  `FlightReservation`, `LodgingReservation`, and `ParcelDelivery` payloads
+  strictly as untrusted data under hard CWE-400 bounds (<= 8 blocks, <= 32 KB
+  per block, <= 64 KB per email, nesting depth <= 10, no remote `@context`
+  fetch, billing/personal addresses stripped) and supplies them as
+  `structured_jsonld` / `merchant:jsonld` evidence. It never skips semantic LLM
+  classification or decides `is_receipt`.
+- Structured outputs: `EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA`,
+  `EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA`, and
+  `EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA` in
+  `consent-protocol/hushh_mcp/agents/email/runtime.py`. Extraction returns
+  receipt and event decisions, confidence, dynamic Title Case `category`
+  (2..40 plain chars, max 4 words, no URLs/emails/control chars,
+  `category_confidence >= 0.70`), closed 16-token visual `icon_hint`,
+  nullable merchant/order/amount/ISO-4217 currency/line-items fields, and a
+  scoped evidence ID or verbatim quote for every selected semantic value.
+  Stage 3 (`agent_email_receipt_reconciler`) reads only a compact PII-stripped
+  batch summary (`{ref, merchant_name, merchant_domain, category, icon_hint,
+  short_detail}`) plus transient RAM-only `owner_category_vocabulary` (<= 40)
+  and `owner_merchant_overrides` (<= 60); it is skipped cleanly when `< 2`
+  receipts and no owner hints are present, and degrades gracefully to Stage-2
+  items on timeout or schema violation without failing the page.
+- Validators and security boundaries:
+  - `receipt_fencing.py` & `receipt_runner.py` enforce 5-layer batch prompt-injection
+    fencing (per-batch cryptographic nonce `<UNTRUSTED_EMAIL_DATA_{nonce}>`,
+    opaque refs `m1..m8`, per-item evidence-ID prefixes, per-item quote checks,
+    and 1:1 bijection + anomaly canary quarantine into single-email fallback).
+  - `ReceiptGroundingPlugin` (`receipt_grounding_plugin.py`, `currency.py`,
+    `money_normalizer.py`) deterministically verifies verbatim amount quotes,
+    locale-aware `Decimal` parsing (US, Indian lakh/crore, European comma
+    decimal, 0-decimal `JPY`/`KRW`, 3-decimal `KWD`/`BHD`/`OMR`), full ISO-4217
+    codes (keeping ambiguous bare `$` as `"$"` without guessing `USD`), and
+    subtotal/tax/discount arithmetic consistency — flagging `needs_review` on
+    conflict and never substituting an invented amount.
+  - `merchant_domain.py` resolves sender `eTLD+1` offline via PSL rules while
+    blocking ESPs/relays, payment processors, carriers, webmail, fulfillment
+    role subdomains, and RFC-2606 domains, deriving `merchant_domain` only when
+    grounded against the direct sender stem.
+  - `category_contract.py` normalizes Title Case labels, preserves acronyms,
+    rejects URLs/emails/control chars, and enforces the closed 16-token
+    `icon_hint` visual archetype; Stage-3 output is rejected if it invents
+    ungrounded refs or merchants outside the batch.
+  - Model timeout or malformed output on primary extraction remains a typed
+    unavailable/error result rather than a silent empty mailbox.
+- Runtime caching honesty (`#10328`): ADK `ContextCacheConfig` remains
+  capability-gated **OFF** under Pod Sentinel (`:8082`, which rejects Vertex
+  `cachedContents` with `403 MODEL_GATEWAY_PATH_FORBIDDEN`) and under managed
+  multi-region `RegionalGemini` failover; it activates only on single-region
+  native `Gemini` topologies (`user_adc` / `hosted_pod_adc` / single-region
+  `byok`). All topologies still obtain prompt-token savings from 6–8 email
+  batching, Vertex implicit prefix caching, and the concurrency-safe reusable
+  ADK `Runner` (`InvocationBudgetPlugin`).
 - Authority and storage: scan and detail require the same Firebase owner and
-  current `vault.owner` capability, reuse the encrypted server-side Gmail
-  `gmail.readonly` grant, recheck the grant/account before publication, and emit
-  private no-store responses. The path is stateless apart from legitimate OAuth
-  token refresh; it never writes `kai_gmail_receipts`, receipt-memory artifacts,
-  or another receipt store.
-- Live eval before production promotion: use an authenticated, legitimately
-  unlocked UAT owner mailbox and prove a non-fixture scan response, a visible
-  Recent receipts row, and exact selected-source detail. Include positive and
-  negative receipt candidates, a technical Myntra sender, missing amount,
-  unknown merchant, distinct orders, fulfillment updates, and a refund. Record
-  only sanitized counts/status and never mailbox content or identifiers. Mocked
-  extraction and responsive fixtures prove contracts only; until this live gate
-  passes, browser/iOS/Android receipt readers remain demoted rollback code rather
-  than a parallel production authority.
+  current `vault.owner` capability (or verified owner-pod app session), reuse
+  the encrypted Gmail `gmail.readonly` grant, recheck grant/account before
+  publication, and emit private `no-store` responses. The scan path is
+  stateless apart from legitimate OAuth token refresh: transient
+  `owner_category_vocabulary` and `owner_merchant_overrides` live only inside
+  request-scoped `InMemorySessionService` (cleared in `finally`), never written
+  to `kai_gmail_receipts`, commit logs, or telemetry. Owner category overrides
+  persist end-to-end encrypted (`mail_receipt_prefs.v1`) across Web, iOS, and
+  Android via the private-agent `state/receipt_prefs/{read,write}` encrypted
+  envelope (`PrivateMailStateService`) with local `SecureDurableResourceService`
+  read-through caching.
+- Eval status and live gate before production promotion: deterministic contract
+  tests and offline prompt-injection / multi-currency / PSL-grounding / Stage-3
+  reconciliation unit suites pass in CI, proving safety boundaries and schema
+  contracts; **live multi-language and prompt-injection ADK eval against a real
+  unlocked UAT owner mailbox has NOT yet passed and remains a required release
+  gate before production promotion**. That live gate must verify non-fixture
+  scans across positive/negative candidates, multi-language and non-USD
+  receipts (INR lakh, EUR comma-decimal, 0/3-decimal currencies), technical
+  relay senders, missing amounts, unknown merchants, distinct orders,
+  fulfillment updates, refunds, and cross-device encrypted override sync,
+  recording only sanitized counts/status and never mailbox content or
+  identifiers.
+
+### Declared: on-demand receipt deep resolution
+
+- Owning agents: the Email specialist children
+  `agent_email_receipt_deep_resolver` (ADK `LlmAgent(mode="task")` with
+  pinned read-only tools) and `agent_email_receipt_ocr` (ADK `single_turn`
+  multimodal OCR gene for receipt images and scanned PDFs). No parallel router
+  or unpinned Gmail tool participates in deep resolution; these manifest-owned
+  children decide whether retrieved thread replies, attachments, or peer
+  messages resolve missing or low-confidence amounts, merchants, categories, or
+  statuses.
+- Manifest path: `consent-protocol/hushh_mcp/agents/email/agent.yaml` (mirrored
+  into `contracts/agents/product-agent-registry.v2.json` via
+  `generate_product_agent_registry.py`; kill switch
+  `KAI_RECEIPT_DEEP_RESOLVER_ENABLED` is read in Python code, returning
+  `status="unavailable"`, `reason_code="disabled"` with 0 Gmail/LLM calls when
+  disabled).
+- Structured output contracts: `ReceiptDeepResolutionOutput` and
+  `ReceiptOcrOutput` in `consent-protocol/hushh_mcp/agents/email/runtime.py`,
+  `GmailLiveReceiptResolveResponse` (`status`, `item`, `tools_used`,
+  `reason_code`) and `resolvable_signals` on `GmailLiveReceiptItem` in
+  `consent-protocol/api/routes/kai/gmail.py`, plus the strictly content-free
+  doorbell `sync-hint` response (`pending_count`, `latest_history_id`,
+  `watch_active`, `watch_expires_ms`, `recovery_required`, `watch_scope`) on
+  `GET /api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint`.
+- Pinned tool & validator boundaries:
+  - `receipt_resolver_tools.py` exposes exactly 3 read-only ADK
+    `FunctionTool`s pinned server-side to the target receipt (the model can
+    never pass arbitrary `thread_id`, `attachment_id`, `message_id`, domain, or
+    query strings): `read_same_thread_messages` (<= 4 siblings),
+    `read_receipt_attachment` (0-based index `0..3`, strict magic-byte check
+    for `%PDF-`, PNG, JPEG, WebP and `<= 3 MB`, rejecting SVG/HTML/macros/
+    unknown; text PDFs use `IsolatedDocumentParser`, scanned PDFs and images
+    invoke `agent_email_receipt_ocr` with graceful `multimodal_unsupported`
+    degradation on text-only models), and `read_batch_merchant_peers` (<= 3
+    peers via `from:{sender_root_domain} newer_than:180d`, strictly refused
+    with 0 Gmail calls unless `sender_domain_role == "direct_candidate"`).
+  - `receipt_deep_resolver.py` & `receipt_deep_validation.py` bound execution
+    to `max_llm_calls=4`, `total_timeout_s=25.0`, per-tool `8.0s`, and `6 MB`
+    Gmail byte budget. Every resolved field passes deterministic verification
+    through `ReceiptGroundingPlugin` (`verify_grounded_money` across target +
+    retrieved pools), `category_contract.py`, and `merchant_domain.py`;
+    hallucinated or unquoted values are rejected fail-closed (`unchanged` /
+    `no_new_evidence`). Verified resolutions set `extraction_tier =
+    "tier2_adk_deep"` and grounded `amount_provenance` (`thread`,
+    `attachment_ocr`, `pdf_attachment`, or `email_body`).
+  - `ReceiptTelemetryPlugin` (`receipt_telemetry_plugin.py`) emits strictly
+    numeric/enum `receipt_pipeline.telemetry` logs across batch extraction,
+    reconciliation, deep resolution, and attachment OCR with zero plaintext PII.
+  - Pod ingress (`api/middlewares/pod_ingress.py`) allowlists only
+    `/receipts/resolve` and `/receipts/sync-hint` under the owner app session
+    (`role="app"`, `scope="pkm.read"`). Pod deep resolve uses a separate
+    `_RESOLVE_SEMAPHORE(2)` returning HTTP `503` `GMAIL_RECEIPT_RESOLVE_BUSY`
+    when saturated so on-demand resolves never block page scans. Doorbell
+    all-mail watch (`labelFilterAction: "exclude"`, `labelIds: ["SPAM",
+    "TRASH", "DRAFT"]`) is gated by `POD_GMAIL_WATCH_ALL_MAIL_ENABLED` for
+    instant rollback to `INBOX` scope.
+- Live eval before production promotion: `consent-protocol/scripts/eval_mail_receipts_harness.py
+  --mode offline` verifies all deterministic Stage 1–4 security, grounding,
+  pinned-tool, magic-byte, and telemetry PII-canary invariants at `$0` cost in
+  CI. Opt-in `--mode live` (with `--max-llm-calls` & `--max-usd-budget` guards)
+  plus consented UAT live evaluation on real multi-language, scanned-attachment,
+  and thread-followup receipts remain required before production promotion.
 
 ### Declared: Email receipt requests handed back to One's receipt functions
 
@@ -1369,4 +1515,33 @@ agent is added.
 - Never inspects user message phrasing, intent keywords, or mailbox/file/event
   text; semantically choosing which connector or operation the user asked for
   remains exclusively inside the ADK model layers.
+
+### Declared: One Live Voice (ADK Native Operons and Authority-Bound Resumption)
+
+- Owner: `hushh_mcp.operons.voice` (`live_run_config`, `live_plugins`,
+  `live_resumption`, `live_placement`), `hushh_mcp.one_adk.agent_tree`, and
+  `api.routes.one.adk_live`.
+- Semantic authority stays exclusively inside One's root ADK `LlmAgent` running
+  over `Runner.run_live()` and `LiveRequestQueue`. Deterministic code never
+  classifies user speech, substitutes spoken intents, or alters tool semantics.
+- Deterministic policy enforces only non-semantic operational boundaries:
+  1. Model-declared capability gating in `live_run_config` (avoiding
+     unsupported provider handshake fields on Vertex AI).
+  2. Placement admission in `live_placement` (Vertex AI on Google Cloud BYOC
+     and Confidential Sandbox; explicit `voice_disabled` on Azure and AWS pods).
+  3. Per-tool consent re-verification (`LiveConsentBoundaryPlugin`), per-turn
+     CaMeL untrusted-read provenance blocking (`LiveCaMeLTaintPlugin`, keeping
+     `tools` immutable for Vertex prefix caching), deterministic outcome
+     accounting (`LiveActionSettlementPlugin`), and content-free latency/health
+     telemetry (`LiveTelemetryPlugin`).
+  4. Cryptographic AEAD/CAS session resumption (`PodLiveResumptionStore`) bound
+     to `(user_id, hushh_id, vault_epoch, consent_generation, model_id)` in the
+     pod's encrypted object store, failing closed to a fresh session on any
+     authority mismatch, revocation, expiry, erasure fence, or tamper.
+- Live eval before promotion: live Vertex AI `us-central1` ADK `Runner.run_live`
+  rehearsal passed on `gemini-3.8-live` (2026-12-02) with native tool calls,
+  tuned VAD/barge-in, mid-session injection, and resumable handle emission;
+  `gemini-4-live` remains registered for one-switch promotion once Vertex AI
+  publishes its publisher model and org policy admits it.
+
 

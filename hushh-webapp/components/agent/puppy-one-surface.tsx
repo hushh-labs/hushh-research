@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { HermesChatPanel } from "@/components/agent/hermes-chat-panel";
 import { PuppyComposer } from "@/components/agent/puppy-chat-controls";
@@ -18,7 +18,13 @@ import { AuthService } from "@/lib/services/auth-service";
 import { ApiService } from "@/lib/services/api-service";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
 import { ROUTES } from "@/lib/navigation/routes";
-import { snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { Capacitor } from "@capacitor/core";
+import {
+  snapshotValidatedAuthSessionOwner,
+  snapshotValidatedAuthSessionPrincipal,
+  isValidatedAuthSessionOwnerCurrent,
+  matchesValidatedFirebaseIdentity,
+} from "@/lib/auth/session-owner";
 
 type PuppySurfaceProps = {
   className?: string;
@@ -35,30 +41,88 @@ type PuppySurfaceProps = {
 export function PuppyOneSurface(props: PuppySurfaceProps) {
   const { userId } = useAuth();
   // A different owner must never inherit a retained transcript or placement read.
+  // Outer wrapper stays un-memoized so non-prop generation advances always re-key.
   const generation = snapshotValidatedAuthSessionOwner()?.generation;
   return <PuppyPlacement key={`${userId ?? "signed-out"}:${generation}`} {...props} ownerId={userId ?? undefined} />;
 }
 
-function PuppyPlacement({ ownerId, ...props }: PuppySurfaceProps & { ownerId?: string }) {
+const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: PuppySurfaceProps & { ownerId?: string }) {
   const active = props.active ?? true;
   const [status, setStatus] = useState<PersonalAgentStatus | null>(null);
   const [checking, setChecking] = useState(true);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const hasStatusRef = useRef(false);
+  useLayoutEffect(() => {
+    hasStatusRef.current = status !== null;
+  }, [status]);
+
   useEffect(() => {
-    if (!active || !ownerId) return;
+    if (!ownerId) return;
     const owner = snapshotValidatedAuthSessionPrincipal();
     if (owner?.userId !== ownerId) return;
     const request = new AbortController();
-    setChecking(true);
-    setFailed(false);
-    const current = () => !request.signal.aborted && AuthService.getCurrentUser()?.uid === owner.firebaseUid &&
+    let idleTimer: number | null = null;
+    let idleCallbackId: number | null = null;
+    const initialJsUid = AuthService.getCurrentUser()?.uid || undefined;
+    const platform = typeof Capacitor.getPlatform === "function" ? Capacitor.getPlatform() : "web";
+    const isNativePlatform = platform === "ios" || platform === "android";
+    const current = () =>
+      !request.signal.aborted &&
+      matchesValidatedFirebaseIdentity(owner.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }) &&
       isValidatedAuthSessionOwnerCurrent(owner);
-    void ApiService.getPersonalAgentStatus({ signal: request.signal })
-      .then((value) => { if (current()) setStatus(value); })
-      .catch(() => { if (current()) setFailed(true); })
-      .finally(() => { if (current()) setChecking(false); });
-    return () => request.abort();
+
+    const runFetch = () => {
+      if (!current()) return;
+      // Only show the blocking "Checking your agent…" state on a cold read;
+      // warm switches revalidate quietly in the background at 0ms visual cost.
+      if (!hasStatusRef.current) {
+        setChecking(true);
+      }
+      setFailed(false);
+      void ApiService.getPersonalAgentStatus({ signal: request.signal })
+        .then((value) => {
+          if (!current()) return;
+          setStatus(value);
+          setFailed(false);
+        })
+        .catch(() => {
+          if (current() && active) setFailed(true);
+        })
+        .finally(() => {
+          if (current()) setChecking(false);
+        });
+    };
+
+    if (active || attempt > 0) {
+      runFetch();
+    } else if (!hasStatusRef.current && typeof window !== "undefined") {
+      // Quietly prewarm placement once while retained hidden on Cloud so the
+      // first switch to Puppy starts at 0ms without blocking on a cold fetch.
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof win.requestIdleCallback === "function") {
+        idleCallbackId = win.requestIdleCallback(runFetch, { timeout: 1500 });
+      } else {
+        idleTimer = window.setTimeout(runFetch, 600);
+      }
+    }
+
+    return () => {
+      if (idleCallbackId !== null) {
+        const win = window as Window & { cancelIdleCallback?: (id: number) => void };
+        win.cancelIdleCallback?.(idleCallbackId);
+      }
+      if (idleTimer !== null) {
+        window.clearTimeout(idleTimer);
+      }
+      request.abort();
+    };
   }, [active, ownerId, attempt]);
 
   if (status?.hostingMode === "byoc" && status.hushhId) {
@@ -94,7 +158,7 @@ function PuppyPlacement({ ownerId, ...props }: PuppySurfaceProps & { ownerId?: s
       </AgentDockPortal>
     </div>
   );
-}
+});
 
 /**
  * Puppy One as a mode of the Agent Chat workspace.

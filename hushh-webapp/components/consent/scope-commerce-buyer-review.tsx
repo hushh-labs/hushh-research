@@ -5,6 +5,7 @@ import { useScopeCommerceAccount } from "./use-scope-commerce-account";
 import { useCommerceSession } from "./use-commerce-session";
 import { COMMERCE_SANDBOX_COPY } from "@/lib/services/scope-commerce-sandbox";
 import { Button } from "@/components/ui/button";
+import { formatStandardDurationSeconds } from "@/lib/agent/action-directive-summary";
 import { formatCommerceMoney as money, type ScopeQuote } from "@/lib/services/scope-commerce-service";
 
 export function ScopeCommerceBuyerReview({ requestId, refreshRequest, quote, balance, expired, busy: requestBusy, enabled, reviewPrice, purchase }: {
@@ -24,7 +25,7 @@ export function ScopeCommerceBuyerReview({ requestId, refreshRequest, quote, bal
     {balance !== undefined ? <p data-consent-role="body" className="text-sm tabular-nums">Your balance: {money(balance)}</p> : <p data-consent-role="status" role="status" className="text-sm">Check your balance before confirming.</p>}
     {!quote ? <Button data-consent-role="compact-action" disabled={busy || !enabled} variant="outline" data-consent-quiet-action="true" onClick={() => void reviewPrice()}>Review price</Button> : null}
     {quote ? <div className="space-y-3">
-      <p data-consent-role="row-title" className="text-sm font-semibold tabular-nums">{money(quote.amount_cents)} for {quote.duration_seconds / 3600} hours</p>
+      <p data-consent-role="row-title" className="text-sm font-semibold tabular-nums">{money(quote.amount_cents)} for {formatStandardDurationSeconds(quote.duration_seconds)}</p>
       <p data-consent-role="body" className="text-sm tabular-nums">Confirm by <time dateTime={quote.expires_at}>{new Date(quote.expires_at).toLocaleString()}</time>.</p>
       {expired ? <p data-consent-role="status" role="status" className="text-sm">Price expired. Request access again for a new approval.</p> : null}
       {shortfall !== null && shortfall > 0 ? <p data-consent-role="status" role="status" className="text-sm">You need {money(shortfall)} more to continue.</p> : null}

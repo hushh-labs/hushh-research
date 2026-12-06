@@ -291,8 +291,10 @@ export default function ProfileGmailOAuthReturnPageClient({
       return;
     }
     if (popupAttempt && popupAttempt.ownerId !== userId) {
-      clearGmailOAuthPopupAttempt();
-      window.setTimeout(() => window.close(), 0);
+      settlePopupOpener({
+        outcome: "failed",
+        message: "Signed-in account changed.",
+      });
       return;
     }
 
@@ -313,22 +315,21 @@ export default function ProfileGmailOAuthReturnPageClient({
           oauthError ||
           "Google OAuth authorization was denied.",
       );
-      void persistEarlyCallbackOutcome(
-        oauthError.toLowerCase() === "access_denied" ? "cancelled" : "failed",
-      ).finally(() => {
-        settlePopupOpener({
-          outcome:
-            oauthError.toLowerCase() === "access_denied"
-              ? "cancelled"
-              : "failed",
-          message: sanitizeGmailUserMessage(
-            oauthErrorDescription || oauthError,
-            {
-              fallback: "Mail connection could not be completed.",
-            },
-          ),
-        });
-      });
+      const outcome =
+        oauthError.toLowerCase() === "access_denied" ? "cancelled" : "failed";
+      const message = sanitizeGmailUserMessage(
+        oauthErrorDescription || oauthError,
+        {
+          fallback: "Mail connection could not be completed.",
+        },
+      );
+      if (popupAttempt) {
+        // Settle the opener immediately so it resumes gracefully without
+        // blocking behind optional onboarding database writes.
+        settlePopupOpener({ outcome, message });
+        return;
+      }
+      void persistEarlyCallbackOutcome(outcome);
       return;
     }
 
@@ -380,12 +381,14 @@ export default function ProfileGmailOAuthReturnPageClient({
       setError(
         "Missing OAuth code or state. Start Connect Mail again from Mail.",
       );
-      void persistEarlyCallbackOutcome("failed").finally(() => {
+      if (popupAttempt) {
         settlePopupOpener({
           outcome: "failed",
           message: "Mail connection could not be completed.",
         });
-      });
+        return;
+      }
+      void persistEarlyCallbackOutcome("failed");
       return;
     }
 
@@ -562,6 +565,15 @@ export default function ProfileGmailOAuthReturnPageClient({
         }
         setStage("error");
         setError(resolveErrorMessage(completeError));
+        if (popupAttempt) {
+          settlePopupOpener({
+            outcome: "failed",
+            message: sanitizeGmailUserMessage(completeError, {
+              fallback: "Mail connection could not be completed.",
+            }),
+          });
+          return;
+        }
         const durableJourney = await PreVaultUserStateService.bootstrapState(
           userId,
           { force: true },
@@ -579,12 +591,6 @@ export default function ProfileGmailOAuthReturnPageClient({
           }).catch(() => undefined);
           clearOnboardingConnectorIntent();
         }
-        settlePopupOpener({
-          outcome: "failed",
-          message: sanitizeGmailUserMessage(completeError, {
-            fallback: "Mail connection could not be completed.",
-          }),
-        });
       }
     })();
   }, [

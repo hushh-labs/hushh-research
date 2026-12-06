@@ -45,6 +45,10 @@ export type LocationAccountSettings = {
   sharing_disabled_at: string | null;
   os_permission_reported: LocationOsPermissionReported;
   os_permission_reported_at: string | null;
+  paused_until?: string | null;
+  is_paused?: boolean;
+  never_share_location_history?: boolean;
+  sos_priority_user_ids?: string[];
   /** Alias of `sharing_state`. */
   sharingState: LocationSharingState;
   /** Alias of `sharing_enabled` (`sharing_state === "on"`). */
@@ -55,6 +59,14 @@ export type LocationAccountSettings = {
   sharingConsentAcceptedAt: string | null;
   /** Alias of `os_permission_reported`. */
   osPermissionReported: LocationOsPermissionReported;
+  /** Alias of `paused_until`. */
+  pausedUntil?: string | null;
+  /** Alias of `is_paused`. */
+  isPaused?: boolean;
+  /** Alias of `never_share_location_history`. */
+  neverShareLocationHistory?: boolean;
+  /** Alias of `sos_priority_user_ids`. */
+  sosPriorityUserIds?: string[];
 };
 
 /** `SharingTransition.as_payload()`; present only when `sharingState` changed. */
@@ -72,6 +84,8 @@ export type LocationAccountSettingsPatch = {
   includeSos?: boolean;
   consentVersion?: string;
   osPermissionReported?: LocationOsPermissionReported;
+  neverShareLocationHistory?: boolean;
+  sosPriorityUserIds?: string[];
 };
 
 export type LocationAccountSettingsUpdate = {
@@ -140,6 +154,20 @@ export function normalizeLocationAccountSettings(
   const osPermission = normalizeOsPermission(
     row.os_permission_reported ?? row.osPermissionReported,
   );
+  const pausedUntil = nullableString(row.paused_until ?? row.pausedUntil);
+  const isPaused =
+    row.is_paused === true ||
+    row.isPaused === true ||
+    (pausedUntil !== null && Date.parse(pausedUntil) > Date.now());
+  const neverShareHistory =
+    row.never_share_location_history === true ||
+    row.neverShareLocationHistory === true;
+  const rawPriority = row.sos_priority_user_ids ?? row.sosPriorityUserIds;
+  const sosPriorityUserIds = Array.isArray(rawPriority)
+    ? rawPriority
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => item.trim())
+    : [];
   return {
     user_id: nullableString(row.user_id) ?? undefined,
     sharing_state: sharingState,
@@ -151,11 +179,19 @@ export function normalizeLocationAccountSettings(
     sharing_disabled_at: nullableString(row.sharing_disabled_at),
     os_permission_reported: osPermission,
     os_permission_reported_at: nullableString(row.os_permission_reported_at),
+    paused_until: pausedUntil,
+    is_paused: isPaused,
+    never_share_location_history: neverShareHistory,
+    sos_priority_user_ids: sosPriorityUserIds,
     sharingState,
     sharingEnabled: sharingState === "on",
     sharingConsentVersion: consentVersion,
     sharingConsentAcceptedAt: consentAcceptedAt,
     osPermissionReported: osPermission,
+    pausedUntil,
+    isPaused,
+    neverShareLocationHistory: neverShareHistory,
+    sosPriorityUserIds,
   };
 }
 
@@ -206,6 +242,10 @@ export async function updateLocationAccountSettings(
     body.consentVersion = patch.consentVersion;
   if (patch.osPermissionReported !== undefined)
     body.osPermissionReported = patch.osPermissionReported;
+  if (patch.neverShareLocationHistory !== undefined)
+    body.neverShareLocationHistory = patch.neverShareLocationHistory;
+  if (patch.sosPriorityUserIds !== undefined)
+    body.sosPriorityUserIds = patch.sosPriorityUserIds;
   const response = await apiJson<{ settings?: unknown; transition?: unknown }>(
     ACCOUNT_SETTINGS_PATH,
     {
@@ -218,6 +258,37 @@ export async function updateLocationAccountSettings(
     settings: normalizeLocationAccountSettings(response?.settings),
     transition: normalizeTransition(response?.transition),
   };
+}
+
+/** Temporarily pause outgoing location updates without revoking shares (US-030). */
+export async function pauseLocationUpdates(
+  vaultOwnerToken: string,
+  durationHours: number,
+): Promise<LocationAccountSettings> {
+  const response = await apiJson<{ settings?: unknown }>(
+    `${ACCOUNT_SETTINGS_PATH}/pause`,
+    {
+      method: "POST",
+      headers: jsonHeaders(vaultOwnerToken),
+      body: JSON.stringify({ durationHours }),
+    },
+  );
+  return normalizeLocationAccountSettings(response?.settings);
+}
+
+/** Clear an active timed pause so outgoing location updates resume immediately. */
+export async function resumeLocationUpdates(
+  vaultOwnerToken: string,
+): Promise<LocationAccountSettings> {
+  const response = await apiJson<{ settings?: unknown }>(
+    `${ACCOUNT_SETTINGS_PATH}/pause`,
+    {
+      method: "POST",
+      headers: jsonHeaders(vaultOwnerToken),
+      body: JSON.stringify({ clear: true }),
+    },
+  );
+  return normalizeLocationAccountSettings(response?.settings);
 }
 
 /** The stable `detail.code` behind a settings/setup failure, if any. */

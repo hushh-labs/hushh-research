@@ -5,7 +5,7 @@ import * as React from "react";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import {
   createPointerVelocityTracker,
-  runClosedFormSpring,
+  runCompositorTransformSpring,
   type SpringDriverHandle,
 } from "@/lib/motion/closed-form-spring";
 import { cn } from "@/lib/utils";
@@ -128,12 +128,18 @@ export const SegmentedPill = React.forwardRef<
     const isStacked = layout === "stacked";
     const [activePulseKey, setActivePulseKey] = React.useState(0);
     const previousValueRef = React.useRef(value);
+    const pressedSegmentRef = React.useRef<HTMLButtonElement | null>(null);
+    const clearPressedSegment = React.useCallback(() => {
+      if (!pressedSegmentRef.current) return;
+      pressedSegmentRef.current.removeAttribute("data-segment-pressed");
+      pressedSegmentRef.current = null;
+    }, []);
     const containerRef = React.useRef<HTMLDivElement | null>(null);
     const indicatorRef = React.useRef<HTMLDivElement | null>(null);
     const springRef = React.useRef<SpringDriverHandle | null>(null);
     const slotPositionRef = React.useRef<number | null>(null);
     const slotVelocityRef = React.useRef(0);
-    const suppressClickUntilRef = React.useRef(0);
+    const suppressScrubClickRef = React.useRef(false);
     const scrubStateRef = React.useRef<{
       pointerId: number;
       startX: number;
@@ -166,58 +172,72 @@ export const SegmentedPill = React.forwardRef<
       slotPositionRef.current = activeIndex;
     }
 
-    const writeIndicatorTransform = React.useCallback(
+    const formatIndicatorTransform = React.useCallback(
       (slotPos: number, slotVel: number) => {
-        const indicator = indicatorRef.current;
-        if (!indicator) return;
         const stretch = Math.min(0.11, Math.abs(slotVel) * 0.016);
         const scaleX = 1 + stretch;
         const scaleY = 1 - stretch * 0.42;
-        indicator.style.transform =
-          stretch > 0.002
-            ? `translate3d(calc(${slotPos * 100}% + var(--segment-drag-x, 0px)), 0, 0) scale3d(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)}, 1)`
-            : `translate3d(calc(${slotPos * 100}% + var(--segment-drag-x, 0px)), 0, 0)`;
+        return stretch > 0.002
+          ? `translate3d(calc(${slotPos * 100}% + var(--segment-drag-x, 0px)), 0, 0) scale3d(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)}, 1)`
+          : `translate3d(calc(${slotPos * 100}% + var(--segment-drag-x, 0px)), 0, 0)`;
       },
       [],
     );
 
+    const writeIndicatorTransform = React.useCallback(
+      (slotPos: number, slotVel: number) => {
+        const indicator = indicatorRef.current;
+        if (!indicator) return;
+        indicator.style.transform = formatIndicatorTransform(slotPos, slotVel);
+      },
+      [formatIndicatorTransform],
+    );
+
     React.useLayoutEffect(() => {
       if (!liquidGlide) return;
-      const currentPos = slotPositionRef.current ?? activeIndex;
+      const previousSpring = springRef.current?.getState();
+      const currentPos = previousSpring?.running
+        ? previousSpring.value
+        : (slotPositionRef.current ?? activeIndex);
+      const initialVel = previousSpring?.running
+        ? previousSpring.velocity
+        : slotVelocityRef.current;
       if (
         Math.abs(currentPos - activeIndex) < 0.001 &&
-        Math.abs(slotVelocityRef.current) < 0.01
+        Math.abs(initialVel) < 0.01
       ) {
+        springRef.current?.cancel();
         slotPositionRef.current = activeIndex;
+        slotVelocityRef.current = 0;
         writeIndicatorTransform(activeIndex, 0);
         return;
       }
       springRef.current?.cancel();
-      springRef.current = runClosedFormSpring({
+      springRef.current = runCompositorTransformSpring({
+        element: indicatorRef.current,
         from: currentPos,
         to: activeIndex,
         options: {
-          visualDuration: 0.28,
-          bounce: 0.08,
-          initialVelocity: slotVelocityRef.current,
+          visualDuration: 0.24,
+          bounce: 0.06,
+          initialVelocity: initialVel,
           restDelta: 0.002,
           restSpeed: 0.04,
         },
+        formatTransform: formatIndicatorTransform,
         onUpdate: (pos, vel) => {
           slotPositionRef.current = pos;
           slotVelocityRef.current = vel;
-          writeIndicatorTransform(pos, vel);
         },
         onComplete: () => {
           slotPositionRef.current = activeIndex;
           slotVelocityRef.current = 0;
-          writeIndicatorTransform(activeIndex, 0);
         },
       });
       return () => {
         springRef.current?.cancel();
       };
-    }, [activeIndex, liquidGlide, writeIndicatorTransform]);
+    }, [activeIndex, formatIndicatorTransform, liquidGlide, writeIndicatorTransform]);
 
     React.useEffect(() => {
       if (previousValueRef.current === value) {
@@ -229,7 +249,8 @@ export const SegmentedPill = React.forwardRef<
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
       if (!liquidGlide || options.length < 2) return;
-      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (event.isPrimary === false || event.button !== 0) return;
+      suppressScrubClickRef.current = false;
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
@@ -241,7 +262,8 @@ export const SegmentedPill = React.forwardRef<
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        startSlot: slotPositionRef.current ?? activeIndex,
+        // The finger can start on any tab, independently of the animated indicator.
+        startSlot: (event.clientX - rect.left - 4) / slotWidth - 0.5,
         slotWidth,
         scrubbing: false,
         velocityTracker,
@@ -260,6 +282,7 @@ export const SegmentedPill = React.forwardRef<
           return;
         }
         scrub.scrubbing = true;
+        clearPressedSegment();
         springRef.current?.cancel();
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -280,7 +303,6 @@ export const SegmentedPill = React.forwardRef<
       slotPositionRef.current = clampedSlot;
       slotVelocityRef.current = slotVel;
       writeIndicatorTransform(clampedSlot, slotVel * 0.65);
-      suppressClickUntilRef.current = performance.now() + 360;
     };
 
     const finishScrub = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
@@ -293,10 +315,12 @@ export const SegmentedPill = React.forwardRef<
         ? 0
         : scrub.velocityTracker.velocityPxPerSec(event.timeStamp) / scrub.slotWidth;
       slotVelocityRef.current = slotVel;
-      const projected = currentPos + Math.max(-0.65, Math.min(0.65, slotVel * 0.08));
+      // Momentum animates the indicator. The release location selects the route.
+      const releaseSlot = scrub.startSlot + (event.clientX - scrub.startX) / scrub.slotWidth;
+      suppressScrubClickRef.current = !cancelled;
       const nearestIndex = cancelled
         ? activeIndex
-        : Math.max(0, Math.min(options.length - 1, Math.round(projected)));
+        : Math.max(0, Math.min(options.length - 1, Math.round(releaseSlot)));
       const targetOption = options[nearestIndex];
       if (!cancelled && targetOption && !targetOption.disabled && targetOption.value !== value) {
         onValueChange(targetOption.value);
@@ -304,25 +328,25 @@ export const SegmentedPill = React.forwardRef<
         return;
       }
       springRef.current?.cancel();
-      springRef.current = runClosedFormSpring({
+      springRef.current = runCompositorTransformSpring({
+        element: indicatorRef.current,
         from: currentPos,
         to: activeIndex,
         options: {
-          visualDuration: 0.26,
-          bounce: 0.08,
+          visualDuration: 0.24,
+          bounce: 0.06,
           initialVelocity: slotVel,
           restDelta: 0.002,
           restSpeed: 0.04,
         },
+        formatTransform: formatIndicatorTransform,
         onUpdate: (pos, vel) => {
           slotPositionRef.current = pos;
           slotVelocityRef.current = vel;
-          writeIndicatorTransform(pos, vel);
         },
         onComplete: () => {
           slotPositionRef.current = activeIndex;
           slotVelocityRef.current = 0;
-          writeIndicatorTransform(activeIndex, 0);
         },
       });
     };
@@ -341,7 +365,8 @@ export const SegmentedPill = React.forwardRef<
         onClickCapture={
           liquidGlide
             ? (e) => {
-                if (performance.now() < suppressClickUntilRef.current) {
+                if (suppressScrubClickRef.current && e.detail > 0) {
+                  suppressScrubClickRef.current = false;
                   e.preventDefault();
                   e.stopPropagation();
                 }
@@ -400,13 +425,24 @@ export const SegmentedPill = React.forwardRef<
               aria-disabled={isDisabled}
               data-tour-id={option.dataTourId}
               disabled={isDisabled}
+              onPointerDown={(event) => {
+                if (isDisabled || event.isPrimary === false) return;
+                if (event.pointerType === "mouse" && event.button > 0) return;
+                clearPressedSegment();
+                event.currentTarget.setAttribute("data-segment-pressed", "true");
+                pressedSegmentRef.current = event.currentTarget;
+              }}
+              onPointerUp={clearPressedSegment}
+              onPointerCancel={clearPressedSegment}
+              onPointerLeave={clearPressedSegment}
               onClick={() => {
+                clearPressedSegment();
                 if (isDisabled) return;
                 onValueChange(option.value);
                 if (hapticFeedback && !isActive) appHaptic("selection");
               }}
               className={cn(
-                "relative z-10 flex min-w-0 items-center justify-center overflow-hidden rounded-full text-center transition-[color,opacity] duration-100 ease-[cubic-bezier(0.2,0,0,1)] disabled:cursor-not-allowed",
+                "relative z-10 flex min-w-0 items-center justify-center overflow-hidden rounded-full text-center transition-[color,background-color,opacity] duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)] active:enabled:duration-0 active:enabled:opacity-[0.86] data-[segment-pressed=true]:duration-0 data-[segment-pressed=true]:bg-foreground/[0.06] dark:data-[segment-pressed=true]:bg-white/[0.08] data-[segment-pressed=true]:opacity-[0.88] disabled:cursor-not-allowed",
                 "pointer-events-auto",
                 hitArea === "content"
                   ? "w-fit flex-none self-center"

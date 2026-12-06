@@ -3,22 +3,31 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from ag_ui.core import RunFinishedEvent, TextMessageContentEvent
+from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.events import Event
+from google.adk.events.event_actions import EventActions
 from google.adk.models.google_llm import Gemini
 from google.adk.models.llm_request import LlmRequest
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
 from google.adk.tools.base_tool import BaseTool
 from google.genai import types as genai_types
 
 from hushh_mcp.one_adk import pod_agui_lifetime as pod
-from hushh_mcp.one_adk.agui_factory import _adk_context_cache_config
 from hushh_mcp.one_adk.agui_turn_timing import TimedADKAgent
+from hushh_mcp.one_adk.chat_adk_app import _adk_context_cache_config, build_chat_adk_app
+from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
 from hushh_mcp.one_adk.tool_scoping import scope_leaf_tools_before_model
-from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
-from tests.helpers.agui_lifetime import _input
+from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission, PodUpgradeInProgress
+from tests.helpers.agui_lifetime import DETACHED_ANSWER, _input, _slow_answer_agent
 
 
 async def test_stream_throttles_per_token_access_checks_but_checks_terminal_events(monkeypatch):
@@ -104,15 +113,827 @@ async def test_post_run_runs_in_settle_after_run_finished_while_holding_admissio
     assert (await admission.status(incarnation="synthetic"))["activeWork"] == 0
 
 
-def test_context_cache_config_targets_native_gemini_only(monkeypatch):
-    from hushh_mcp.one_adk import agui_factory
+async def test_native_runner_streams_and_settles_with_chat_app():
+    sessions = InMemorySessionService()
+    app = build_chat_adk_app(_slow_answer_agent(delay=0), app_name="one_native_probe")
+    session = await sessions.create_session(app_name=app.name, user_id="review_fixture")
+    runner = Runner(app=app, session_service=sessions)
+    require_access = AsyncMock()
+    admission = PodUpgradeAdmission(log_resolver=lambda: None)
 
+    async def save():
+        assert (await admission.status(incarnation="native-probe"))["activeWork"] == 1
+
+    snapshot = AsyncMock(side_effect=save)
+
+    def open_fixture():
+        return runner.run_async(
+            user_id=session.user_id,
+            session_id=session.id,
+            new_message=genai_types.Content(
+                role="user", parts=[genai_types.Part(text="Show my holdings")]
+            ),
+            run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+        )
+
+    try:
+        stream = native_chat_frames(
+            open_fixture,
+            owner_id=session.user_id,
+            conversation_id=session.id,
+            require_access=require_access,
+            settle=snapshot,
+            admission=admission,
+            incarnation="native-probe",
+        )
+        events = []
+        async for frame in stream:
+            if frame.startswith(b"event: done"):
+                snapshot.assert_awaited_once()
+                break
+            events.append(json.loads(frame.removeprefix(b"data: ")))
+        else:
+            raise AssertionError("The native stream ended without a completion frame")
+        await stream.aclose()
+    finally:
+        await runner.close()
+    assert any(event["author"] == "one" and event.get("partial") for event in events)
+    settled = await sessions.get_session(
+        app_name=app.name, user_id=session.user_id, session_id=session.id
+    )
+    assert settled is not None
+    texts = [
+        part.text for event in settled.events if event.content for part in event.content.parts or []
+    ]
+    assert DETACHED_ANSWER in texts
+    assert "working" not in texts
+
+
+async def test_native_runner_projects_real_browser_hand_receipt_with_adk_generated_ids(monkeypatch):
+    from google.adk.agents import LlmAgent
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+
+    from hushh_mcp.one_adk.computer_use_agent import browser_task_invocation, start_browser_task
+    from tests.helpers.pod_browser import task_runtime_fixture
+
+    class Provider(BaseLlm):
+        calls: int = 0
+
+        async def generate_content_async(self, llm_request, stream=False):
+            self.calls += 1
+            part = (
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        name="start_browser_task",
+                        args={
+                            "request_id": "native-browser-1",
+                            "goal": "Open the requested private page.",
+                            "allowed_origins": ["https://example.com"],
+                        },
+                    )
+                )
+                if self.calls == 1
+                else genai_types.Part(text="Browser task prepared.")
+            )
+            yield LlmResponse(content=genai_types.Content(role="model", parts=[part]))
+
+    fixture = task_runtime_fixture(monkeypatch)
+    app = build_chat_adk_app(
+        LlmAgent(
+            name="one", model=Provider(model="synthetic-provider"), tools=[start_browser_task]
+        ),
+        app_name="native_browser_probe",
+    )
+    sessions = InMemorySessionService()
+    session = await sessions.create_session(app_name=app.name, user_id="owner")
+    admission = PodUpgradeAdmission(log_resolver=lambda: None)
+    settled = AsyncMock()
+    identities = []
+
+    async with Runner(app=app, session_service=sessions) as runner:
+
+        async def open_fixture():
+            async for event in runner.run_async(
+                user_id=session.user_id,
+                session_id=session.id,
+                new_message=genai_types.Content(
+                    role="user", parts=[genai_types.Part(text="Open the selected page")]
+                ),
+                run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+            ):
+                identities.extend(
+                    (event.invocation_id, response.id, response.response)
+                    for response in event.get_function_responses()
+                    if response.name == "start_browser_task"
+                )
+                yield event
+
+        try:
+            with browser_task_invocation(fixture.runtime, fixture.owner):
+                frames = [
+                    frame
+                    async for frame in native_chat_frames(
+                        open_fixture,
+                        owner_id=session.user_id,
+                        conversation_id=session.id,
+                        require_access=AsyncMock(),
+                        settle=settled,
+                        admission=admission,
+                        incarnation="native-browser",
+                    )
+                ]
+            assert len(identities) == 1
+            invocation_id, call_id, result = identities[0]
+            assert invocation_id and call_id.startswith("adk-")
+            assert result["status"] == "accepted"
+            receipts = [
+                json.loads(block.removeprefix(b"event: browser_task\ndata: "))
+                for frame in frames
+                for block in frame.split(b"\n\n")
+                if block.startswith(b"event: browser_task\ndata: ")
+            ]
+            assert receipts == [
+                {
+                    "invocationId": invocation_id,
+                    "toolCallId": call_id,
+                    "status": "accepted",
+                    "binding": {
+                        "owner_id": "owner",
+                        "task_id": result["binding"]["task_id"],
+                    },
+                }
+            ]
+            assert frames[-1] == b"event: done\ndata: {}\n\n"
+            settled.assert_awaited_once()
+            assert fixture.launcher.calls == 0  # Discovery never approves screen processing.
+            assert fixture.admission._states["epoch"].active == 1
+            assert (await admission.status(incarnation="native-browser"))["activeWork"] == 0
+        finally:
+            await fixture.runtime.drain()
+
+
+def _native_browser_receipt_event():
+    return Event(
+        author="one",
+        invocation_id="invocation:1",
+        content=genai_types.Content(
+            role="user",
+            parts=[
+                genai_types.Part(
+                    function_response=genai_types.FunctionResponse(
+                        id="call:1",
+                        name="start_browser_task",
+                        response={
+                            "status": "accepted",
+                            "binding": {"owner_id": "owner", "task_id": "browser_" + "a" * 32},
+                        },
+                    )
+                )
+            ],
+        ),
+    )
+
+
+def test_native_browser_receipt_is_closed_metadata_and_preserves_visible_text():
+    event = _native_browser_receipt_event()
+    response = event.content.parts[0].function_response.response
+    response.update({"url": "https://private.example", "password": "PRIVATE_CREDENTIAL"})
+    response["binding"]["token"] = "PRIVATE_GRANT"
+    event.content.role = "model"
+    event.content.parts.extend(
+        [
+            genai_types.Part(text="Visible answer"),
+            genai_types.Part.from_function_call(
+                name="start_browser_task", args={"goal": "PRIVATE_ARGUMENT"}
+            ),
+        ]
+    )
+    frame = encode_native_chat_output(event)
+    receipt, visible, _ = frame.split(b"\n\n")
+    assert json.loads(receipt.removeprefix(b"event: browser_task\ndata: ")) == {
+        "invocationId": "invocation:1",
+        "toolCallId": "call:1",
+        "status": "accepted",
+        "binding": {"owner_id": "owner", "task_id": "browser_" + "a" * 32},
+    }
+    assert json.loads(visible.removeprefix(b"data: "))["content"]["parts"] == [
+        {"text": "Visible answer"}
+    ]
+    assert b"PRIVATE_" not in frame and b"private.example" not in frame
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "refused",
+        "missing_binding",
+        "bad_task",
+        "empty_owner",
+        "large_owner",
+        "missing_call",
+        "bad_call",
+        "missing_invocation",
+        "foreign_agent",
+        "partial",
+        "other_tool",
+    ],
+)
+def test_native_browser_receipt_refuses_unaccepted_or_uncorrelated_output(fault):
+    event = _native_browser_receipt_event()
+    response = event.content.parts[0].function_response
+    if fault == "refused":
+        response.response["status"] = "blocked"
+    elif fault == "missing_binding":
+        response.response.pop("binding")
+    elif fault == "bad_task":
+        response.response["binding"]["task_id"] = "arbitrary-task"
+    elif fault == "empty_owner":
+        response.response["binding"]["owner_id"] = ""
+    elif fault == "large_owner":
+        response.response["binding"]["owner_id"] = "a" * 257
+    elif fault == "missing_call":
+        response.id = None
+    elif fault == "bad_call":
+        response.id = "private\ncall"
+    elif fault == "missing_invocation":
+        event.invocation_id = ""
+    elif fault == "foreign_agent":
+        event.author = "computer_use"
+    elif fault == "partial":
+        event.partial = True
+    else:
+        response.name = "unrelated_tool"
+    assert encode_native_chat_output(event) == b""
+
+
+async def test_dev_finance_presenter_streams_catalog_offers_with_the_installed_adk(monkeypatch):
+    from google.adk.agents import LlmAgent
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+
+    from hushh_mcp.one_adk.chat_adk_app import build_native_visual_chat_app
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS, send_a2ui_json_to_client
+    from hushh_mcp.one_adk.native_chat_output import A2UI_TOOL_NAME, STATE_NATIVE_VISUAL_CHAT
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+    from hushh_mcp.services.generated_contracts import generated_contract_path
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    selected = (
+        [
+            {"component": "SavedPortfolio", "section": section}
+            for section in ("holdings", "allocation", "performance", "sources")
+        ]
+        + [
+            {"component": "MarketSnapshot", "view": view}
+            for view in ("gainers", "losers", "movers")
+        ]
+        + [
+            {"component": "FinanceStockPreview", "ticker": "TEST"},
+            {"component": "FinancePortfolioUpload"},
+            {"component": "FinancePortfolioPicker", "mode": "switch"},
+            {"component": "FinancePortfolioPicker", "mode": "delete"},
+            {"component": "FinancePlaidConnection"},
+            {"component": "FinanceShareProposal", "audience": "connection"},
+            {"component": "FinanceShareProposal", "audience": "verified_advisor"},
+            {"component": "FinanceShareProposal", "audience": "received"},
+        ]
+    )
+    submitted = selected + [{"component": "FinanceStockPreview", "ticker": "link://invalid"}]
+
+    class FinanceModel(BaseLlm):
+        called: bool = False
+
+        async def generate_content_async(self, llm_request, stream=False):
+            if self.called:
+                parts = [genai_types.Part(text="Finance offers ready")]
+            else:
+                self.called = True
+                parts = [
+                    genai_types.Part(
+                        function_call=genai_types.FunctionCall(
+                            name=A2UI_TOOL_NAME,
+                            args=selection,
+                        )
+                    )
+                    for selection in submitted
+                ]
+            yield LlmResponse(
+                content=genai_types.Content(role="model", parts=parts),
+                turn_complete=True,
+            )
+
+    app = build_native_visual_chat_app(
+        LlmAgent(name="one", model=FinanceModel(model="synthetic-finance")),
+        app_name="one",
+        finance_only=True,
+    )
+    sessions = InMemorySessionService()
+    state = {
+        STATE_USER_ID: "test-owner",
+        "hussh:consent_token": "synthetic-request-reference",
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        STATE_NATIVE_VISUAL_CHAT: True,
+        STATE_DEV_FINANCE_VISUALS: True,
+    }
+    assert send_a2ui_json_to_client(
+        "SavedPortfolio",
+        SimpleNamespace(agent_name="finance", state=state),
+        section="holdings",
+    ) == {"status": "unavailable"}
+    session = await sessions.create_session(app_name=app.name, user_id="test-owner", state=state)
+    async with Runner(app=app, session_service=sessions) as runner:
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id=session.user_id,
+                session_id=session.id,
+                new_message=genai_types.Content(
+                    role="user", parts=[genai_types.Part(text="Show Finance")]
+                ),
+                state_delta=state,
+                run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+            )
+        ]
+    responses = [
+        part["functionResponse"]["response"]["validated_a2ui_json"][0]
+        for event in events
+        if (frame := encode_native_chat_output(event))
+        for part in json.loads(frame.removeprefix(b"data: "))["content"]["parts"]
+        if "functionResponse" in part
+    ]
+    catalog = json.loads(generated_contract_path("a2ui", "morphy-one.v1.catalog.json").read_text())
+    offered = []
+    for response in responses:
+        assert response["version"] == "1.0"
+        surface = response["createSurface"]
+        assert surface["catalogId"] == catalog["catalogId"]
+        assert "dataModel" not in surface
+        (node,) = surface["components"]
+        assert node.pop("id") == "root"
+        assert node["component"] in catalog["components"]
+        offered.append(node)
+    assert sorted(offered, key=lambda offer: str(offer)) == sorted(
+        selected, key=lambda offer: str(offer)
+    )
+
+
+@pytest.mark.parametrize("section", ["holdings", "allocation"])
+async def test_native_followup_reads_the_active_portfolio_inside_a_fresh_runner(section):
+    from google.adk.agents import LlmAgent
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        NativePortfolioContext,
+        resolve_native_portfolio,
+    )
+    from hushh_mcp.one_adk.portfolio_context_contract import (
+        PORTFOLIO_CONTEXT_TOOL,
+        PRIVATE_PORTFOLIO_ANSWER,
+        STATE_NATIVE_PORTFOLIO_READ,
+        STATE_PORTFOLIO_CONTEXT_ENABLED,
+    )
+    from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
+
+    query = {"section": section, "source": "active", "detail": "expanded"}
+    holdings = [
+        {
+            "ticker": f"TEST{position}",
+            "name": "SYNTHETIC_PORTFOLIO",
+            "currency": "USD",
+            "market_value": float(position),
+        }
+        for position in range(57)
+    ]
+    facts = {
+        "status": "ok",
+        "selection": "active",
+        "source": "statement",
+        "date_kind": "statement_end",
+        "as_of": "2026-10-31",
+        "currency": "USD",
+        "holdings": {
+            "positions": holdings,
+            "total_count": len(holdings),
+            "matched_count": len(holdings),
+            "investment_rows": len(holdings),
+            "unique_tickers": len(holdings),
+        },
+    }
+    private_marker = "TEST56"
+    if section == "allocation":
+        facts.pop("holdings")
+        facts["allocation"] = [{"bucket": "Equities", "percent": 60, "value": 617.46}]
+        facts["allocation_total"] = 1029.1
+        private_marker = "617.46"
+    state = {
+        "hussh:user_id": "owner",
+        "hussh:conversation_id": "thread",
+        "hussh:consent_token": "synthetic",
+        STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        STATE_NATIVE_PORTFOLIO_READ: True,
+    }
+    reads = NativePortfolioContext("owner", "thread", "run", b"binding")
+
+    class FollowupModel(BaseLlm):
+        asked: bool = False
+
+        async def generate_content_async(self, llm_request, stream=False):
+            if self.asked:
+                prompt = llm_request.contents[-1].parts[0].text
+                assert private_marker in prompt
+                if section == "allocation":
+                    assert '"allocation_total": 1029.1' in prompt
+                assert llm_request.config.tool_config.function_calling_config.mode == "NONE"
+                part = genai_types.Part(text="SYNTHETIC_PORTFOLIO answered")
+            else:
+                assert "SYNTHETIC_PORTFOLIO" not in str(llm_request.contents)
+                self.asked = True
+                part = genai_types.Part(
+                    function_call=genai_types.FunctionCall(name=PORTFOLIO_CONTEXT_TOOL, args=query)
+                )
+            yield LlmResponse(
+                content=genai_types.Content(role="model", parts=[part]), turn_complete=True
+            )
+
+    app = build_chat_adk_app(
+        LlmAgent(
+            name="one",
+            model=FollowupModel(model="synthetic"),
+            tools=[FunctionTool(reads.read_portfolio_context)],
+            before_model_callback=receipt_before_model,
+            after_model_callback=receipt_after_model,
+        ),
+        app_name="one",
+    )
+    sessions = InMemorySessionService()
+    await sessions.create_session(app_name="one", user_id="owner", session_id="thread")
+    replies = []
+    try:
+        async with Runner(app=app, session_service=sessions) as runner:
+
+            async def source():
+                async for event in runner.run_async(
+                    user_id="owner",
+                    session_id="thread",
+                    state_delta=state,
+                    run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+                    new_message=genai_types.Content(
+                        role="user",
+                        parts=[genai_types.Part(text=f"Show my current {section} values.")],
+                    ),
+                ):
+                    yield event
+
+            async for frame in native_chat_frames(
+                source,
+                owner_id="owner",
+                conversation_id="thread",
+                require_access=AsyncMock(),
+                settle=AsyncMock(),
+                admission=PodUpgradeAdmission(log_resolver=lambda: None),
+                incarnation="portfolio-test",
+                announce_start=True,
+                portfolio_offer=reads.offer,
+            ):
+                replies.append(frame)
+                if frame.startswith(b"event: portfolio_context\n"):
+                    request = json.loads(frame.split(b"data: ", 1)[1])
+                    assert request["request"] == query
+                    assert (request.get("allocationValues") is True) == (section == "allocation")
+                    kwargs = dict(
+                        owner="owner",
+                        thread="thread",
+                        run="run",
+                        request_id=request["requestId"],
+                        result=facts,
+                    )
+                    assert not resolve_native_portfolio(**kwargs, binding=b"foreign-device")
+                    if section == "allocation":
+                        invalid = {**kwargs, "result": {**facts, "allocation_total": 1}}
+                        with pytest.raises(
+                            ValueError, match="disagree with the reported percentages"
+                        ):
+                            resolve_native_portfolio(**invalid, binding=b"binding")
+                    assert resolve_native_portfolio(**kwargs, binding=b"binding")
+                    assert not resolve_native_portfolio(**kwargs, binding=b"binding")
+    finally:
+        reads.finish()
+    assert replies[-1].startswith(b"event: done\n")
+    output = b"".join(replies)
+    assert b"SYNTHETIC_PORTFOLIO answered" in output
+    assert private_marker.encode() not in output
+    stored = await sessions.get_session(app_name="one", user_id="owner", session_id="thread")
+    assert stored is not None
+    redacted = durable_external_read_projection(stored).model_dump_json()
+    assert PRIVATE_PORTFOLIO_ANSWER in redacted
+    assert "SYNTHETIC_PORTFOLIO" not in redacted
+    assert private_marker not in redacted
+    assert "one_secret_ref:" not in redacted
+
+
+async def test_native_stream_refuses_to_complete_when_access_ends_before_settlement():
+    async def open_fixture():
+        yield Event(
+            author="one",
+            partial=True,
+            content=genai_types.Content(role="model", parts=[genai_types.Part(text="visible")]),
+        )
+
+    require_access = AsyncMock(side_effect=[None, None, PermissionError("private-refusal-detail")])
+    snapshot = AsyncMock()
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            open_fixture,
+            owner_id="fixture-owner",
+            conversation_id="fixture-turn",
+            require_access=require_access,
+            settle=snapshot,
+        )
+    ]
+    assert b"visible" in frames[0]
+    assert frames[1] == b'event: error\ndata: {"code":"AGENT_ERROR"}\n\n'
+    snapshot.assert_not_awaited()
+
+
+async def test_native_stream_cannot_start_while_the_private_runtime_is_updating(monkeypatch):
+    admission = PodUpgradeAdmission(log_resolver=lambda: None)
+    acquire = AsyncMock(side_effect=PodUpgradeInProgress("synthetic update"))
+    monkeypatch.setattr(admission, "acquire_turn", acquire)
+    source = AsyncMock()
+    snapshot = AsyncMock()
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            source,
+            owner_id="fixture-owner",
+            conversation_id="fixture-update",
+            require_access=AsyncMock(),
+            settle=snapshot,
+            admission=admission,
+            incarnation="native-update",
+        )
+    ]
+    assert frames == [b'event: error\ndata: {"code":"POD_CHAT_UPDATING"}\n\n']
+    source.assert_not_called()
+    snapshot.assert_not_awaited()
+
+
+async def test_native_stream_does_not_offer_review_for_an_unfinished_operation():
+    async def open_fixture():
+        yield Event(
+            author="one",
+            content=genai_types.Content(role="model", parts=[genai_types.Part(text="Working")]),
+        )
+        yield Event(author="one", long_running_tool_ids={"native-pending-work"})
+
+    snapshot = AsyncMock()
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            open_fixture,
+            owner_id="fixture-owner",
+            conversation_id="fixture-pending-work",
+            require_access=AsyncMock(),
+            settle=snapshot,
+        )
+    ]
+    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_ERROR"}\n\n'
+    snapshot.assert_not_awaited()
+
+
+def test_native_output_only_projects_visible_one_parts_and_read_only_surfaces():
+    visual = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "holdings",
+            "catalogId": "hussh.ai:morphy-one/v1",
+            "sendDataModel": False,
+        },
+    }
+    round_trip = {
+        **visual,
+        "createSurface": {**visual["createSurface"], "sendDataModel": True},
+    }
+    event = Event(
+        author="one",
+        actions=EventActions(state_delta={"private_snapshot": "internal-state"}),
+        content=genai_types.Content(
+            role="model",
+            parts=[
+                genai_types.Part(text="visible"),
+                genai_types.Part(
+                    text="private-thought", thought=True, thought_signature=b"signature"
+                ),
+                genai_types.Part.from_function_call(
+                    name="share", args={"topic": "private-argument"}
+                ),
+                genai_types.Part.from_function_response(
+                    name="read_portfolio_context",
+                    response={"holdings": "private-tool-result"},
+                ),
+                genai_types.Part.from_function_response(
+                    name="send_a2ui_json_to_client",
+                    response={"validated_a2ui_json": [visual], "private": "private-extra"},
+                ),
+                genai_types.Part.from_function_response(
+                    name="send_a2ui_json_to_client",
+                    response={
+                        "validated_a2ui_json": [
+                            {
+                                "version": "1.0",
+                                "callRendererFunction": {"callFunction": "disallowed"},
+                            },
+                            round_trip,
+                        ]
+                    },
+                ),
+                genai_types.Part.from_function_response(
+                    name="send_a2ui_json_to_client",
+                    response={"validated_a2ui_json": [round_trip]},
+                ),
+            ],
+        ),
+    )
+    frame = encode_native_chat_output(event)
+    assert json.loads(frame.removeprefix(b"data: "))["content"]["parts"] == [
+        {"text": "visible"},
+        {
+            "functionResponse": {
+                "name": "send_a2ui_json_to_client",
+                "response": {"validated_a2ui_json": [visual]},
+            }
+        },
+    ]
+    assert b"internal-state" not in frame
+    assert encode_native_chat_output(event.model_copy(update={"author": "finance"})) == b""
+
+
+def test_native_mail_brief_only_displays_cited_findings_in_dev(monkeypatch):
+    result = {
+        "status": "ok",
+        "is_complete": True,
+        "structured": {
+            "connector": "mail",
+            "status": "ok",
+            "sources": [{"source_ref": "mail:1", "label": "Mail", "kind": "message"}],
+        },
+        "mail_brief": {
+            "checked_at": "2026-11-28",
+            "requested": ["action_items"],
+            "counts_by_category": {"action_items": 2},
+            "coverage": {
+                "checked": 2,
+                "analyzed": 2,
+                "unreadable": 0,
+                "unnamed_sender_messages": 0,
+                "more_mail_outside_page": False,
+                "text_shortened": False,
+            },
+            "items": [
+                {"source_ref": ref, "subject": title, "category": "action_items", "state": "active"}
+                for ref, title in [("mail:1", "Review contract"), ("mail:2", "Uncited finding")]
+            ],
+        },
+    }
+    event = Event(
+        author="one",
+        content=genai_types.Content(
+            parts=[genai_types.Part.from_function_response(name="ask_email_agent", response=result)]
+        ),
+    )
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    frame = encode_native_chat_output(event)
+    surface = json.loads(frame[6:])["content"]["parts"][0]["functionResponse"]["response"]
+    card = surface["validated_a2ui_json"][0]["createSurface"]
+    assert card["catalogId"] == "hussh.ai:morphy-one/v1"
+    assert card["components"][1]["rows"] == [["Review contract", "active", "mail:1"]]
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    assert encode_native_chat_output(event) == b""
+
+
+def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn():
+    from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, propose_location_action
+
+    proposal = propose_location_action("share_live", ["Kushal"], duration_hours=1)
+    event = Event(
+        author="one",
+        content=genai_types.Content(
+            parts=[genai_types.Part.from_function_response(name=TOOL_NAME, response=proposal)]
+        ),
+    )
+    assert encode_native_chat_output(event) == b""
+    projected = json.loads(encode_native_chat_output(event, location_chat_review=True)[6:])
+    assert projected["content"]["parts"] == [
+        {"functionResponse": {"name": TOOL_NAME, "response": proposal}}
+    ]
+    assert (
+        encode_native_chat_output(
+            event.model_copy(update={"partial": True}), location_chat_review=True
+        )
+        == b""
+    )
+    malformed = Event(
+        author="one",
+        content=genai_types.Content(
+            parts=[
+                genai_types.Part.from_function_response(
+                    name=TOOL_NAME, response={**proposal, "latitude": 24}
+                )
+            ]
+        ),
+    )
+    assert encode_native_chat_output(malformed, location_chat_review=True) == b""
+
+
+def test_native_goal_plan_projects_only_valid_review_fields():
+    from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, propose_goal_plan
+
+    proposal = propose_goal_plan("Plan launch", "Agenda approved", ["Draft agenda"])
+
+    def event(result):
+        return Event(
+            author="one",
+            content=genai_types.Content(
+                parts=[
+                    genai_types.Part.from_function_response(name=GOAL_PLAN_TOOL, response=result)
+                ]
+            ),
+        )
+
+    source = event({"result": {**proposal, "taskIds": ["untrusted-id"]}})
+    projected = json.loads(encode_native_chat_output(source)[6:])
+    assert projected["content"]["parts"] == [
+        {"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}}
+    ]
+    assert encode_native_chat_output(event({**proposal, "steps": [""]})) == b""
+    assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
+
+
+@pytest.mark.parametrize("location_chat_review", [False, True])
+def test_native_browser_notice_composes_with_gated_location_and_visual_output(location_chat_review):
+    from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, propose_location_action
+
+    event = _native_browser_receipt_event()
+    event.content.role = "model"
+    proposal = propose_location_action("share_live", ["Kushal"], duration_hours=1)
+    visual = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "native-merge-probe",
+            "catalogId": "hussh.ai:morphy-one/v1",
+            "sendDataModel": False,
+        },
+    }
+    event.content.parts.extend(
+        [
+            genai_types.Part.from_function_response(name=TOOL_NAME, response=proposal),
+            genai_types.Part.from_function_response(
+                name="send_a2ui_json_to_client", response={"validated_a2ui_json": [visual]}
+            ),
+            genai_types.Part(text="Visible answer"),
+        ]
+    )
+    encoded = encode_native_chat_output(event, location_chat_review=location_chat_review)
+    assert encoded.startswith(b"event: browser_task\ndata: ")
+    notice, visible, _ = encoded.split(b"\n\n")
+    assert json.loads(notice.removeprefix(b"event: browser_task\ndata: ")) == {
+        "invocationId": "invocation:1",
+        "toolCallId": "call:1",
+        "status": "accepted",
+        "binding": {"owner_id": "owner", "task_id": "browser_" + "a" * 32},
+    }
+    assert json.loads(visible.removeprefix(b"data: "))["content"]["parts"] == [
+        *(
+            [{"functionResponse": {"name": TOOL_NAME, "response": proposal}}]
+            if location_chat_review
+            else []
+        ),
+        {
+            "functionResponse": {
+                "name": "send_a2ui_json_to_client",
+                "response": {"validated_a2ui_json": [visual]},
+            }
+        },
+        {"text": "Visible answer"},
+    ]
+    assert (
+        encode_native_chat_output(
+            event.model_copy(update={"author": "computer_use"}),
+            location_chat_review=location_chat_review,
+        )
+        == b""
+    )
+
+
+def test_context_cache_config_targets_native_gemini_only(monkeypatch):
     monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST", "1")
     monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
-
-    if agui_factory.ContextCacheConfig is None or not agui_factory._APP_ACCEPTS_CONTEXT_CACHE:
-        assert _adk_context_cache_config(SimpleNamespace(model="gemini-2.5-flash")) is None
-        return
 
     assert _adk_context_cache_config(SimpleNamespace(model="gemini-2.5-flash")) is not None
     gemini_model = Gemini.model_construct(model="gemini-2.5-flash")

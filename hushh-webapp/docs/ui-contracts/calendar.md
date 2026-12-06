@@ -41,8 +41,8 @@ flowchart TD
   fallback --> event["Today, Free time, settings and attendance detail"]
   event --> chat["One conversation and exact selection handoff"]
   board --> chat
-  workspace --> invitations["Invitations: Pending, Responded, All"]
-  invitations --> detail["Invitation detail and response"]
+  workspace --> invitations["Invitations: Needs your reply, Waiting, Responded"]
+  invitations --> detail["Card, Compare times and response sheets"]
   detail --> review["Review, confirm and separate Calendar/Mail outcomes"]
   detail --> chat
   review --> public["Recipient rescheduling link"]
@@ -58,9 +58,9 @@ flowchart TD
 | First use | [Entry, onboarding and completion](#entry-onboarding-and-completion) |
 | Connection | [Google authorization, callback, disconnect and Mail recovery](#google-connection-callback-and-disconnect) |
 | Workspace | [Header, tabs and controls](#connected-header-tab-state-and-shared-controls) |
-| Current Board | [Three-account Board](#three-account-board-in-this-checkout), [presentation reconciliation](#mounted-presentation-reconciliation--24-october-2026-updated-29-october) |
+| Current Board | [Multi-account Board](#multi-account-board-in-this-checkout), [presentation reconciliation](#mounted-presentation-reconciliation--24-october-2026-updated-29-october) |
 | Conditional Schedule fallback | [Today/event rows](#schedule-today-selected-dates-and-every-event-control), [Free time](#schedule-free-time-and-slot-handoff), [settings](#calendar-settings-and-exclusion-confirmation), [attendance modal](#schedule-event-detail-attendance-and-checked-alternatives) |
-| Invitations | [Filters, rows and every response path](#invitations-tab-filters-dates-and-rows), [recipient page](#recipient-rescheduling-page) |
+| Invitations | [Cards, advice and every response path](#invitations-tab), [conversation review](#conversation-invitation-review-list-filters-dates-and-rows), [recipient page](#recipient-rescheduling-page) |
 | Insights | [Overview, library, detail and artifacts](#insights-selected-account-day-library-and-meeting-files) |
 | Private agent | [Conversation, proposals and voice](#one-conversation-proposal-cards-and-voice) |
 | Wire and state | [API, response fields, provider reads and storage](#api-contract-and-row-level-information-provenance) |
@@ -70,8 +70,11 @@ flowchart TD
 ## Reading the contract
 
 When Calendar status returns an `accounts` collection, the connected tabs are
-**Board**, **Invitations**, and **Insights**. The board opens first and presents
-each account's Events/Free time alongside shared free time. The detailed
+**Schedule**, **Invitations**, and **Insights** (the former Board; the tab
+value and route are unchanged). Schedule opens first and presents the selected
+day, week, month or free time across the chosen account or every connected
+account. The tab bar is the app's own `TopShellTabs` at its existing height;
+Schedule never enlarges it. The detailed
 Schedule/Today sections below document the retained single-account fallback
 for servers that have not supplied `accounts`. Invitations adds response
 filters; Insights adds its own account selector and selected-day recording/notes library. Tab selection
@@ -94,16 +97,37 @@ measurement of a live signed-in route or a physical phone. Browser zoom changes
 the CSS viewport. A screenshot at 50% zoom cannot establish a second product
 breakpoint or be used to halve these CSS values.
 
-## Three-account board in this checkout
+## Schedule
 
-The default Google Calendar grant remains the legacy account. Up to two
+One component set serves a shared owner and a private agent. `readScheduleDay`
+and `readScheduleRange` (`lib/calendar/calendar-schedule-reads.ts`) return the
+same shapes from either cloud, using the routing the status read already
+settled, so Schedule adds no hosting request before a read.
+
+| Region | Behavior |
+| --- | --- |
+| Header | The app's own top bar, as Mail uses it: the account chip and menu (`CalendarAccountSwitcher`, which reuses Mail's chip and menu styles and mounts in the bar's route accessory slot) sit at the top right immediately beside the profile avatar the bar already owns, on all three tabs. Calendar adds no avatar, back control, icon or second title row, so the three tabs sit directly under the bar. The menu reads "Show schedule for" (Invitations and Insights: "Calendar account"), lists All connected calendars with its account count and each account with its address and kind (read from its own domain) and the chosen one checked, a lapsed account that signs in again when chosen, then Add account and Manage calendars. Add account appears only while fewer than three accounts are connected and the runtime really admits another (its advertised `account_limit`): one or two accounts can add another, three cannot. Three is a menu rule, not the capacity: the backend keeps its ceiling of five, and an account connected beyond three stays listed and usable. A private agent that holds one Calendar login (it advertises one) is never offered a second, because its connect flow has no way to add a login beside the first; adding more private logins is a connector change owned by Google sign-in and connector routing. The menu order is All connected calendars, the accounts, Add account, then Manage calendars at the bottom. Manage calendars opens "Your calendars": each account with its provider, Disconnect (Sign in for a lapsed one) and Add account when it fits. It has no Refresh calendars button; Calendar refreshes on its own. A visually hidden Calendar heading keeps the page named. There is no Invitations indicator: nothing on this page reads a pending-invitation count, and the tab bar is shared chrome that keeps its size. |
+| Hero | The selected period, meeting count and booked time. Booked time is the union of busy meetings clipped to the civil day, so overlapping meetings never double-count; declined, free-time, cancelled and all-day items are excluded. The view menu is Day, Week, Month and Free time; Previous, Next and Today follow the period. |
+| Day strip, Week, Month | Week and Month read `POST /api/one/calendar/board/range` (private: `calendar/schedule/today` with `through`), at most six weeks, re-read only when the visible window, owner, account or sync revision changes. |
+| From One | Chosen and worded by the Calendar agent's `agent_calendar_schedule_brief` gene (Google ADK, a reused and context-cached Runner) from this day's real facts, and re-checked in code before anything shows: every meeting, task, slot or passage it names must have been supplied, a Focus slot is one 30-minute booking unit that ends by the task's real deadline (a date alone is on time through that civil day, a time is that wall-clock time), and an earlier-notes quote must be verbatim. It never delays the schedule: the panel reads "Reading your day…" and fills in, answers are reused only while the same facts hold (a refresh, the passing minute or a re-read of the same day is not a new question), One is asked once the owner's tasks, earlier notes and Focus blocks have been read rather than once per arrival, and nothing is asked when no real fact could support a suggestion. A task whose confirmed Focus block still stands is not suggested again; one that was cancelled, moved or has ended while the task is still pending is reconsidered; a completed task never is. When One is unavailable the panel shows only plain calendar facts (an overlap), headed "On your calendar" and never "From One". |
+| Meetings | Cards in time order, with Google Meet or location, Live now or Starting soon from the real clock, overlaps and who declined. Notes and Recording appear on a card only for a meeting that has ended and only for a file that is generated, available and readable by the selected account (the shared Insights library, or a private agent's own library door); an upcoming or live meeting shows none, and a file Google is still preparing is looked for again at 30, 60, 120 and 240 seconds, then left to the next sync or refresh. Occurrences present on two accounts appear once. |
+| Detail and meeting workspace | The meeting dialog is chosen by the provider's own series identity, never by title. A meeting that does not repeat opens the compact detail: title, When (date, time and zone), Where (platform or place), With (the people the provider lets this account see, the viewer as You), Calendar and an expandable Agenda, in one blue panel; Join stays in the header while the meeting is upcoming or live. A completed one-time meeting adds only its own Notes and Recording, with no dates. A recurring meeting opens the Meeting workspace: the selected occurrence's line (date, time, cadence read from the series, platform, calendar), Notes and Recording tabs, and a horizontal strip of dates. The strip holds the real completed occurrences of the series from the preceding calendar month up to yesterday in the schedule's time zone, oldest first; today and the future are never in it, declined or cancelled occurrences are not offered, and the occurrence that was opened is kept even when older. About three dates are visible and the strip scrolls sideways inside itself (touch, trackpad and a mouse wheel) without moving the dialog; two occurrences on one date are told apart by time. An upcoming or live recurring meeting opens on its latest completed date; a completed one opens exactly as chosen, and today's own meeting stays reachable without joining the strip. Notes show a line or two from `POST /api/one/calendar/meetings/workspace` (private: `calendar/meetings/workspace`): the change since an earlier occurrence, labelled Since and its weekday, else the decision, labelled Meeting notes, and nothing when the notes are not clear. Your follow-up appears only when the notes name the signed-in person, with Mark done kept in the owner's own To-do store and never shown again once done. Original notes lists the occurrence's real notes files with their names and types, one tap to download where Google allows it and Open where it does not, checked again at the click. Recording plays the occurrence's real recording in Google's own player with an Open recording action; a recording the account cannot open says so, naming the organizer's workspace only when the two addresses are on different domains. Next meeting is the first occurrence still to come and opens that occurrence, which offers no files. Upcoming and live occurrences expose no Notes, Recording or file actions. There is no Earlier dates and no How this changed. A private agent serves the files behind `ONE_PRIVATE_MEETING_FILES_ENABLED`; when it is off the detail says the files are not available yet, and the Schedule stops asking that agent for the day's files until the session or vault changes. |
+| Booking | Free time slots and a Focus suggestion open the existing review dialog, which rechecks availability and confirms only after the person asks. A private agent prepares the same review on its own login (`POST /api/one/pod/actions/calendar/proposals`) and confirms on the existing one-time `gcal_` door. Only after Google acknowledges a Focus booking is the task linked to the created event (owner, account, interval and status in the task's encrypted record); an uncertain or failed booking links nothing. |
+
+## Multi-account board in this checkout
+
+The default Google Calendar grant remains the legacy account. Up to four
 additional, distinct Google subjects use owner-bound OAuth attempts and
 encrypted account-specific credentials. Status returns the existing top-level
-default fields plus `accounts` and `account_limit:3`; the UI presents one to
-three accounts in independent columns on desktop and stacked cards on narrow
-screens. Add, targeted reconnect, permission upgrade and disconnect act on one
-account. A disconnected slot can be reused. Google Mail authority remains
-separate from Calendar authority.
+default fields plus `accounts` and `account_limit`. The shared runtime
+advertises `account_limit:5` (`CALENDAR_ACCOUNT_LIMIT`); a runtime that admits
+fewer, such as an owner-isolated private connection, advertises its own smaller
+limit and is never raised to the shared one. Board availability, opening
+selection, booking confirmation and both Board projections read that one
+contract. The UI presents one account per independent column on desktop and
+stacked cards on narrow screens. Add, targeted reconnect, permission upgrade
+and disconnect act on one account. A disconnected slot can be reused. Google
+Mail authority remains separate from Calendar authority.
 
 The web OAuth completion for an Add account attempt identifies the saved grant
 with `completed_account_id`, including `default` when the primary account is
@@ -550,10 +574,42 @@ Auth owner changes remount the workspace.
 
 Owner: [Schedule attendance state and dialog](../../components/calendar/calendar-connected-workspace.tsx).
 
-## Invitations tab, filters, dates and rows
+## Invitations tab
 
-Mounted owner: [CalendarInvitations](../../components/calendar/calendar-invitations.tsx).
-The workspace passes `workspaceLayout`, owner ID, connected `google_email`,
+Mounted owner: [CalendarInvitationsBoard](../../components/calendar/calendar-invitations-board.tsx)
+(cards: [InvitationCard](../../components/calendar/calendar-invitation-card.tsx), sheets:
+[calendar-invitation-sheets](../../components/calendar/calendar-invitation-sheets.tsx), styles:
+[module](../../components/calendar/calendar-invitations-board.module.css), decision and wording:
+[model](../../lib/calendar/calendar-invitation-model.ts), reads:
+[reads](../../lib/calendar/calendar-invitation-reads.ts), answers:
+[replies](../../lib/calendar/calendar-invitation-replies.ts)). It replaces the filters, date
+navigation and detail dialog in the workspace; those remain only in the conversation review below.
+One component serves both clouds. A shared owner reads and answers through the hub; a private
+agent reads and answers through its own pod (`calendar/invitations`, `calendar/invitations/decision`
+and `actions/calendar/invitation-response`), naming an invitation by a keyed digest only.
+
+| Element or condition | Exact content and read/action boundary |
+| --- | --- |
+| Tab panel | `top-shell-calendar-panel-invitations`; section accessible name **Invitations** with a visually hidden **Invitations** h1. The account is chosen only in the top bar beside the profile (the Calendar account chip); the tab has no account heading or dropdown of its own, and the board remounts when the account changes. |
+| Day | The Schedule's own compact `CalendarDateNavigation` (accessible **Invitation date**, **Previous day**, **Today** or **Back to today**, **Next day**, native date input). Opens on today in the selected zone and keeps the chosen day through replies, refreshes and every sheet. Only invitations whose own occurrence overlaps that local day show (a recurring invitation is one instance per day, an all-day one covers its dates); the day an email arrived is never used. A day outside the usual window reads a window of its own, never wider than the server allows. |
+| Window | One read covers 60 days from the start of today in the selected zone (the read allows at most 93), so moving between those days reads nothing more. Conflict checks run for the day on screen. |
+| Sections | **Needs your reply** (unanswered, not held), **Waiting for {first name}** or **Waiting for a reply** (an offer with an active hold; shown on every day so an offer and its **Withdraw offer** stay reachable), **Responded** (accepted, tentative or declined, ten at a time with **Show more**), then **Found in email** (meetings suggested for that day). An empty day reads **No invitations today.** or **No invitations on this day.** |
+| Card header | Date tile (month, day; button **View {date} in Schedule** opens the Schedule on that day), event title (source spacing kept), **From {organizer}** (button **Original invitation from {organizer}**), **Requested time** (**Confirmed time** once accepted) with weekday and range in the owner's zone (no zone or offset label), the place (Meet, Zoom, Teams or location) and **Join**. |
+| From One | Heading **From One**. Free: **This time works for you** / **You’re free for all {n} minutes.** Busy: **You’re booked for {all }{n} minutes** / **{titles} overlap(s) this request.** (+ **No other opening found.** only when an offer could be made). Unread: **Some calendars couldn’t be checked** / **One won’t call this time free until every connected calendar has been read.** Passed: **The requested time has passed**. Waiting: **{day} · {range} is on hold** / **Kept free on your calendar until {first name} replies.** |
+| Checking | While the whole-interval check is on its way: **Checking every connected calendar for the full time…**; **Accept** is disabled. A failed check reads **This time couldn’t be checked** with **Try again**; it is never shown as free. |
+| Actions | **Offer another time** (or **Offer {time}** with the soonest full-length opening, **Find a time** when none) while new holds are on, **Decline**, **Accept** (**Accept {time}** when busy). Accept is absent once the request has started and disabled until the whole-interval check has answered. A calendar that only allows viewing shows **This calendar only allows viewing. Respond from your own Calendar invitation.** Waiting: **Withdraw offer**. Accepted: **✓ Accepted** and **View in Schedule**. Identical for a shared owner and a private agent. |
+| Compare times | Disclosure under the card: the day, **{n} overlap(s)** (opens **Overlapping meetings**), the requested time, each overlap, the soonest same-day opening and a later opening as **Next opening**. The requested time takes the dashed conflict styling only when something really overlaps it. No calendar count, calendar name or address is shown; a calendar that could not be read adds one plain line saying the comparison may be missing a meeting. Every connected calendar is still read by the backend. |
+| Sheets | **Original invitation** (organizer’s own words, When, Organizer, Where, overlaps), **Accept this invitation?** (**Accept anyway**), **Decline {title}** (**Reason (one line)**, **Draft reply**, **Decline without email**), **Suggest a time** (heading, the original invitation, **Date** and **Time** side by side with no zone label, one availability line, **Review suggestion**; the openings are read for the chosen date on every connected calendar through the decision door with `opening_date`, whatever the original's state, and each is the invitation's full length, never past, never the original slot, never over a held offer; while reading it says **Checking availability…**, a day with no room says **Nothing fits the full {n} minutes on this day. Choose another date.**, a day that could not be fully read or a read that failed says so with **Try again** and is never reported as no openings; the date starts on the invitation's day and cannot be a past day), **Review your reply** (From, To, Subject, an editable **Message**, **Decline & send** or **Send suggestion**, **Edit reason** or **Change time**), **Withdraw offer?**, **Meeting from email**. |
+| Email | One writes the email from the owner’s one line (the existing tool-free response writer; nothing is sent), the owner edits it, the exact email is prepared in their own Gmail log first so a Mail that cannot send is found before anything changes, then Calendar is answered with the reason and the email is sent. An offered time is held on the owner’s own calendar while the organizer decides, as a marked private busy event with no guests that nothing is mailed about. A failed or unconfirmed email after Calendar changed is reported as such with what did change. |
+| Consent | Calendar never asks for Mail access once an owner is inside it. A Mail that cannot send is a plain notice in the sheet (**Mail can’t send this email right now, so nothing was changed. You can still answer without an email.**), and answering without an email stays available. At onboarding the Calendar consent asks only for the Mail scopes the owner does not already hold. |
+| Found in email | Its own group below Responded, never mixed into the invitations: **Found in email**, one row per meeting an email proposed (title, day and time, **From {sender}**, **Review**). Shown only for a shared owner whose account has Mail follow-ups on, for a proposed meeting with a clear future start; a time, day or zone the email left open hides it, a missing length is asked for. **Meeting from email**: **Original email**, subject, sender, time, the original words, **Length**, **Add to Schedule** (opens the existing reviewed booking, which checks every connected calendar before anything is booked) and **Dismiss** (kept dismissed). A read that fails says **Meetings suggested by email couldn’t be checked right now.** A private agent has no source for these yet and shows none. |
+| Snapshot | A 60-second memory-only snapshot is shown when the tab is reopened; a confirmed Calendar change drops it. |
+
+## Conversation invitation review (list, filters, dates and rows)
+
+Mounted owner: [CalendarInvitations](../../components/calendar/calendar-invitations.tsx), used by
+the conversation handoff only. The workspace tab no longer mounts it (see above).
+The conversation passes owner ID, connected `google_email`,
 selected zone, current ID-token getter, connection revision and busy callbacks.
 It passes `onSend` for a confirmed Mail outcome to continue in the existing
 conversation. It does **not** pass the optional `onOfferTimes` callback: the
@@ -955,7 +1011,7 @@ any encrypted To-do information.
 | Missing conversation recovery | **Open the conversation containing your Calendar request to continue.** |
 | Optional generic clarification card | Question/options are dynamic. Default confirm **Yes**, selected-option commit **Confirm**, cancel **Cancel**; no built-in No button. Single option answers on tap; multi-select waits minimum selections/Confirm. Cancel clears directive and sends cancelled status. This is shared optional UI, not a guaranteed Calendar step. |
 
-Active ADK tools are `calendar_summary,calendar_invitations,open_calendar_invitation,calendar_calendars,calendar_events,calendar_event_detail,calendar_availability,calendar_free_slots,propose_calendar_event,propose_calendar_reschedule,propose_calendar_cancellation`.
+Active ADK tools are `calendar_summary,calendar_insights,calendar_changes,calendar_meeting_notes,calendar_evidence_check,calendar_invitations,open_calendar_invitation,calendar_calendars,calendar_events,calendar_event_detail,calendar_availability,calendar_free_slots,propose_calendar_event,propose_calendar_reschedule,propose_calendar_cancellation`.
 They call backend services directly, not the connected-tab HTTP read helpers.
 Exact tools/manifest own dynamic question policy and25-second read bound.
 Proposal tool malformed response: **Could not prepare that calendar change.

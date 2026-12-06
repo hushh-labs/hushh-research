@@ -17,7 +17,7 @@ export function receiptSyncStatus({ snapshot, refreshing, restoring, progress, e
 }) {
   return restoring ? "Opening saved receipts…" : refreshing
     ? progress?.phase === "opening" ? "Opening saved receipts…" : progress?.phase === "saving" ? `Saving ${progress.found} receipt${progress.found === 1 ? "" : "s"}…`
-      : progress?.checked ? `${progress.checked} mail messages checked · ${progress.found} receipts found` : "Checking Mail for receipts…"
+      : progress?.checked ? `${progress.checked} mail message${progress.checked === 1 ? "" : "s"} checked · ${progress.found} receipt${progress.found === 1 ? "" : "s"} found` : "Checking Mail for receipts…"
     : error || (disabled ? "New receipt updates aren’t available with this setup yet."
       : snapshot ? `${snapshot.coverage.partial ? "Some Mail remains unchecked · " : ""}Updated ${formatLocalDateTime(snapshot.freshness, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
       : "Ready to check for receipts.");
@@ -38,7 +38,7 @@ export function ReceiptSyncToolbar({ snapshot, refreshing, error, disabled, onRe
   useEffect(() => { if (!active) setDetailsOpen(false); }, [active, setDetailsOpen]);
   const status = receiptSyncStatus({ snapshot, refreshing, restoring, progress, error, disabled });
   const retry = onRestore ?? onRefresh;
-  return <Dialog open={active && detailsOpen} onOpenChange={open => { openingSettings.current = false; setDetailsOpen(open); }}>
+  return <Dialog modal open={active && detailsOpen} onOpenChange={open => { openingSettings.current = false; setDetailsOpen(open); }}>
   <div className={compact ? "flex min-h-11 items-center justify-between gap-3" : "flex min-h-20 items-center justify-between gap-3"} data-no-auto-fade="true" data-testid="receipt-sync-toolbar" aria-busy={refreshing || restoring}>
     <div className="min-w-0 flex-1" role="status" aria-live="polite">
       {compact ? <div className="flex flex-wrap items-baseline gap-x-2">

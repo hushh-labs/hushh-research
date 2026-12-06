@@ -1,13 +1,29 @@
 "use client";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
+import type { PrivateReceiptMailbox } from "@/lib/services/gmail-receipts-service";
 import { SecureDurableResourceService, type DurableVersion } from "@/lib/services/secure-durable-resource-service";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { analyzeReceipts, type ReceiptFunction } from "./receipt-analysis";
 import { ReceiptSnapshotMissingError } from "./receipt-availability";
-import { receiptAccountBinding, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX, type ReceiptSnapshot } from "./receipt-snapshot";
+import { loadReceiptPreferences } from "./receipt-preferences";
+import {
+  receiptAccountBinding,
+  validateReceiptSnapshot,
+  RECEIPT_SNAPSHOT_PREFIX,
+  RECEIPT_SNAPSHOT_V2_PREFIX,
+  LEGACY_RECEIPT_SNAPSHOT_PREFIX,
+  type ReceiptSnapshot,
+} from "./receipt-snapshot";
 
-export type ReceiptStoreSession = { userId: string; vaultKey: string; vaultOwnerToken: string; isCurrent?: () => boolean; signal?: AbortSignal };
+export type ReceiptStoreSession = {
+  userId: string;
+  vaultKey: string;
+  vaultOwnerToken: string;
+  isCurrent?: () => boolean;
+  signal?: AbortSignal;
+  privateMailbox?: PrivateReceiptMailbox;
+};
 export function receiptStoreGuard(session: ReceiptStoreSession) {
   const owner = snapshotValidatedAuthSessionOwner(); const epoch = snapshotVaultSessionEpoch();
   return () => Boolean(session.vaultKey && session.vaultOwnerToken && owner?.userId === session.userId && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch) && (session.isCurrent?.() ?? true));
@@ -28,9 +44,9 @@ export async function writeReceiptSnapshot(session: ReceiptStoreSession, snapsho
 type StoredReceipt = DurableVersion & { value: ReceiptSnapshot; source: DurableVersion & { resourceKey: string } };
 async function readSnapshot(session: ReceiptStoreSession, key: string, prefix: string, isCurrent: () => boolean): Promise<StoredReceipt | null> {
   const targetKey = RECEIPT_SNAPSHOT_PREFIX + key.slice(prefix.length);
-  // Capture before the legacy read: a concurrent V2 commit must reject a stale
-  // migration rather than lend its revision to an older display snapshot.
-  const target = prefix === LEGACY_RECEIPT_SNAPSHOT_PREFIX
+  // Capture before any fallback read: a concurrent V3 commit must reject a stale
+  // migration rather than lend its revision to an older v2/v1 display snapshot.
+  const target = prefix !== RECEIPT_SNAPSHOT_PREFIX
     ? await SecureDurableResourceService.version(session.userId, targetKey) : null;
   if (target?.revision) return readSnapshot(session, targetKey, RECEIPT_SNAPSHOT_PREFIX, isCurrent);
   const item = await SecureDurableResourceService.read<ReceiptSnapshot>(session.userId, key, session.vaultKey, isCurrent);
@@ -43,9 +59,10 @@ async function readSnapshot(session: ReceiptStoreSession, key: string, prefix: s
 export async function loadReceiptSnapshot(session: ReceiptStoreSession, account: string | null): Promise<StoredReceipt | null> {
   const isCurrent = receiptStoreGuard(session); if (!isCurrent()) throw new Error("Unlock your vault to read saved receipts.");
   const binding = account ? await receiptAccountBinding(account) : null;
-  // V2 is authoritative once present. Keep V1 untouched for old bundles and
-  // rollback; their later writes cannot replace accumulated V2 receipts.
-  for (const prefix of [RECEIPT_SNAPSHOT_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX]) {
+  // V3 is authoritative once present. Keep V2 and V1 untouched for older
+  // bundles and instant zero-data-loss UAT rollback; their writes cannot
+  // replace accumulated V3 receipts.
+  for (const prefix of [RECEIPT_SNAPSHOT_PREFIX, RECEIPT_SNAPSHOT_V2_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX]) {
     const keys = binding ? [prefix + binding] : await SecureDurableResourceService.list(session.userId, prefix);
     const values: StoredReceipt[] = [];
     for (const key of keys) {
@@ -59,11 +76,29 @@ export async function loadReceiptSnapshot(session: ReceiptStoreSession, account:
   }
   return null;
 }
-export async function runReceiptFunction(session: ReceiptStoreSession, operation: ReceiptFunction, request: unknown, account: string | null = null) {
+export async function runReceiptFunction(
+  session: ReceiptStoreSession,
+  operation: ReceiptFunction,
+  request: unknown,
+  account: string | null = null,
+  options?: { privateMailbox?: PrivateReceiptMailbox },
+) {
   const isCurrent = receiptStoreGuard(session);
   const snapshot = await loadReceiptSnapshot({ ...session, isCurrent }, account);
   if (!snapshot) throw new ReceiptSnapshotMissingError();
-  const result = analyzeReceipts(operation, request, snapshot.value, snapshot.source.revision);
+  const prefs = await loadReceiptPreferences(
+    { ...session, isCurrent },
+    snapshot.value.account_binding,
+    { alreadyBound: true, privateMailbox: options?.privateMailbox ?? session.privateMailbox },
+  );
+  const result = analyzeReceipts(
+    operation,
+    request,
+    snapshot.value,
+    snapshot.source.revision,
+    Date.now(),
+    prefs,
+  );
   if (!isCurrent()) throw new Error("Receipt authority changed.");
   const current = await SecureDurableResourceService.version(session.userId, RECEIPT_SNAPSHOT_PREFIX + snapshot.value.account_binding);
   if (!isCurrent()) throw new Error("Receipt authority changed.");

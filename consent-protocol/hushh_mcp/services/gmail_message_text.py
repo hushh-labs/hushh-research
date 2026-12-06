@@ -69,12 +69,15 @@ def _is_hidden_attrs(attrs: list[tuple[str, str | None]]) -> bool:
 
 
 class _HtmlText(HTMLParser):
-    def __init__(self, *, preserve_links: bool = False) -> None:
+    def __init__(self, *, preserve_links: bool = False, preserve_tables: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self._chunks: list[str] = []
         self._skipping = 0
         self._hidden_stack: list[str] = []
         self._preserve_links = preserve_links
+        self._preserve_tables = preserve_tables
+        self._row_has_cell: list[bool] = []
+        self._cell_stack: list[tuple[int, bool]] = []
         self._anchors: list[tuple[str | None, int]] = []
         self.links: list[dict[str, str]] = []
 
@@ -90,6 +93,16 @@ class _HtmlText(HTMLParser):
         elif tag == "a" and self._preserve_links:
             href = next((value for name, value in attrs if name.lower() == "href"), None)
             self._anchors.append((_safe_mail_link(href), len(self._chunks)))
+        elif self._preserve_tables and tag == "table":
+            if self._cell_stack:
+                start, _nested = self._cell_stack[-1]
+                self._cell_stack[-1] = (start, True)
+            self._chunks.append("\n")
+        elif self._preserve_tables and tag == "tr":
+            self._row_has_cell.append(False)
+            self._chunks.append("\n")
+        elif self._preserve_tables and tag in {"td", "th"}:
+            self._cell_stack.append((len(self._chunks), False))
         elif tag in _BLOCK_TAGS:
             self._chunks.append("\n")
 
@@ -110,6 +123,21 @@ class _HtmlText(HTMLParser):
             if href and full_text and len(self.links) < 8:
                 self._chunks[start:] = [f"[{_markdown_link_label(full_text)}]({href})"]
                 self.links.append({"text": full_text[:120], "url": href})
+        elif self._preserve_tables and tag in {"td", "th"} and self._cell_stack:
+            start, has_nested_table = self._cell_stack.pop()
+            if not has_nested_table:
+                cell_text = " ".join("".join(self._chunks[start:]).split())
+                if cell_text:
+                    prefix = " | " if (self._row_has_cell and self._row_has_cell[-1]) else ""
+                    self._chunks[start:] = [f"{prefix}{cell_text}"]
+                    if self._row_has_cell:
+                        self._row_has_cell[-1] = True
+                else:
+                    self._chunks[start:] = []
+        elif self._preserve_tables and tag == "tr":
+            if self._row_has_cell:
+                self._row_has_cell.pop()
+            self._chunks.append("\n")
         elif tag in _BLOCK_TAGS:
             self._chunks.append("\n")
 
@@ -121,8 +149,8 @@ class _HtmlText(HTMLParser):
         return "".join(self._chunks)
 
 
-def _html_to_text(markup: str) -> str:
-    parser = _HtmlText()
+def _html_to_text(markup: str, *, preserve_tables: bool = False) -> str:
+    parser = _HtmlText(preserve_tables=preserve_tables)
     try:
         parser.feed(markup)
         parser.close()
@@ -131,9 +159,11 @@ def _html_to_text(markup: str) -> str:
     return parser.text()
 
 
-def _html_to_text_and_links(markup: str) -> tuple[str, list[dict[str, str]]]:
+def _html_to_text_and_links(
+    markup: str, *, preserve_tables: bool = False
+) -> tuple[str, list[dict[str, str]]]:
     """Keep bounded HTTP(S) anchors from a requested HTML body; never fetch them."""
-    parser = _HtmlText(preserve_links=True)
+    parser = _HtmlText(preserve_links=True, preserve_tables=preserve_tables)
     try:
         parser.feed(markup)
         parser.close()
@@ -185,7 +215,7 @@ def _normalize(text: str) -> str:
 
 
 def _message_text_projection(
-    payload: Any, *, preserve_links: bool
+    payload: Any, *, preserve_links: bool, preserve_tables: bool = False
 ) -> tuple[str, list[dict[str, str]]]:
     """Read an authorized body once, optionally retaining bounded HTML links."""
     if not isinstance(payload, dict):
@@ -215,19 +245,31 @@ def _message_text_projection(
         elif mime_type == "text/html":
             decoded = _decode(part)
             if preserve_links:
-                cleaned, extracted = _html_to_text_and_links(decoded)
+                cleaned, extracted = _html_to_text_and_links(
+                    decoded, preserve_tables=preserve_tables
+                )
                 html.append(cleaned)
                 for link in extracted:
                     if link not in links and len(links) < 8:
                         links.append(link)
             else:
-                html.append(_html_to_text(decoded))
-    return _normalize("\n\n".join(plain if any(p.strip() for p in plain) else html)), links
+                html.append(_html_to_text(decoded, preserve_tables=preserve_tables))
+    plain_text = _normalize("\n\n".join(plain)) if any(p.strip() for p in plain) else ""
+    html_text = _normalize("\n\n".join(html)) if any(h.strip() for h in html) else ""
+    chosen = (
+        html_text
+        if html_text
+        and (not plain_text or (len(plain_text) < 200 and len(html_text) > len(plain_text) * 3))
+        else plain_text or html_text
+    )
+    return chosen, links
 
 
-def message_text(payload: Any) -> str:
+def message_text(payload: Any, *, preserve_tables: bool = False) -> str:
     """Return the readable body of one message payload, or "" when it has none."""
-    return _message_text_projection(payload, preserve_links=False)[0]
+    return _message_text_projection(payload, preserve_links=False, preserve_tables=preserve_tables)[
+        0
+    ]
 
 
 def message_text_with_links(payload: Any) -> tuple[str, list[dict[str, str]]]:

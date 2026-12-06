@@ -25,6 +25,7 @@ import {
   resolveOnboardingCapabilityForRoute,
   ROUTES,
 } from "@/lib/navigation/routes";
+import { goalHref } from "@/lib/goals/goal-navigation";
 import { getOneSetupCapability } from "@/lib/onboarding/one-capabilities";
 import { resolvePublicKnowledgeTopShellTabSet } from "@/lib/navigation/top-shell-tabs";
 import {
@@ -179,6 +180,7 @@ export function profileOriginCrumbLabel(backHref: string): string {
     [ROUTES.GMAIL]: "Mail",
     [ROUTES.PKM]: "Memory",
     [ROUTES.PKM_RECENT]: "Recently learned",
+    [ROUTES.PKM_LOGINS]: "Website logins",
     [ROUTES.PKM_LOCATION]: "Location",
     [ROUTES.PKM_LOCATION_DETAIL]: "Detail",
     [ROUTES.ONE_MARKETPLACE]: "Marketplace",
@@ -988,12 +990,13 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     resolve: (pathname, searchParams) => {
       if (pathname !== ROUTES.ONE_TASKS) return undefined;
       const fromGoals = searchParams?.get("from") === "goals";
+      const goalReturnHref = goalHref(searchParams?.get("goal"));
       return {
-        backHref: fromGoals ? ROUTES.ONE_GOALS : ROUTES.ONE_HOME,
+        backHref: fromGoals ? goalReturnHref : ROUTES.ONE_HOME,
         width: "profile",
         align: "center",
         items: fromGoals
-          ? [{ label: "Goals", href: ROUTES.ONE_GOALS }, { label: "Tasks" }]
+          ? [{ label: "Goals", href: goalReturnHref }, { label: "Tasks" }]
           : [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Tasks" }],
       };
     },
@@ -1045,6 +1048,15 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
           { label: "Recently learned" },
         ],
       };
+    },
+  },
+  {
+    id: "pkm-logins",
+    resolve: (pathname) => {
+      if (pathname !== ROUTES.PKM_LOGINS) return undefined;
+      return { backHref: ROUTES.PKM, width: "profile", align: "center", items: [
+        { label: "One", href: ROUTES.ONE_HOME }, { label: "Memory", href: ROUTES.PKM }, { label: "Website logins" },
+      ] };
     },
   },
   {

@@ -24,12 +24,15 @@ function classNameConstant(source: string, name: string): string {
 describe("connect sticky header contract", () => {
   const source = read("app/connect/page-client.tsx");
 
-  it("pins tabs to the solid chrome edge and search beneath them", () => {
-    expect(source).toContain(
-      "sticky top-[var(--top-shell-mask-solid-height,0px)] z-20",
+  it("attaches the unified Connect switcher and active search directly into the layout-level TopBarRouteExtension slot", () => {
+    expect(source).toContain('<TopBarRouteExtension width="connect">');
+    expect(source).toContain('data-testid="connect-sticky-header"');
+    expect(source).toContain('data-testid="connect-search-row"');
+    expect(classNameConstant(source, "CONNECT_STICKY_HEADER_CLASSNAME")).not.toContain(
+      "sticky ",
     );
-    expect(source).toContain(
-      "sticky top-[calc(var(--top-shell-mask-solid-height,0px)+var(--connect-sticky-header-height,0px))]",
+    expect(classNameConstant(source, "CONNECT_STICKY_SEARCH_CLASSNAME")).not.toContain(
+      "sticky ",
     );
   });
 
@@ -38,13 +41,16 @@ describe("connect sticky header contract", () => {
     expect(source).toContain("new ResizeObserver(publish)");
   });
 
-  it("paints both sticky bands opaque", () => {
+  it("delegates the opaque top curtain to AppTopShell's edge-to-edge mask without translucent per-route hacks", () => {
     for (const name of [
       "CONNECT_STICKY_HEADER_CLASSNAME",
       "CONNECT_STICKY_SEARCH_CLASSNAME",
     ]) {
       expect(classNameConstant(source, name)).not.toMatch(/bg-background\//);
     }
+    const hostSource = read("components/app-ui/top-bar-route-extension.tsx");
+    expect(hostSource).toContain("--top-shell-extension-h");
+    expect(hostSource).toContain("topShellHasExtension");
   });
 
   it("uses the tab surface itself as the fade-tail cover without a JS race", () => {

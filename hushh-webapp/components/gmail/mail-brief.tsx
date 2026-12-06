@@ -1,13 +1,16 @@
 "use client";
 
+import { useState } from "react";
 import {
-  ArrowUpRight,
+  ArrowRightLeft,
+  Check,
   CheckCircle2,
   ChevronRight,
   FileText,
   Loader2,
-  Mail,
+  MoreHorizontal,
   PenLine,
+  Star,
   TrendingUp,
   Workflow,
 } from "@/components/icons";
@@ -15,27 +18,33 @@ import type { ReactNode } from "react";
 
 import type {
   AttentionItem,
-  CompletedItem,
+  BriefEvidence,
+  BriefPriority,
+  BriefSignals,
   MailBrief,
-  MailCompleted,
+  Obligation,
+  ScanWindowDays,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
+import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
 import {
-  formatSentStamp,
-  formatUpdatedTime,
   mailBriefFailureCopy,
   type MailFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
 import type { ReceiptPriceUpdate } from "@/lib/mail/receipt-price-update";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import styles from "./mail-brief.module.css";
+import { MailCardMenu, type CardActions } from "./mail-card-menu";
+import { MailReminders, type ReminderActions } from "./mail-reminders";
+import { MailOriginTag } from "./mail-origin-tag";
+import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
 export type DraftRequest = { key: string; sourceId: string; draft: string | null };
 
-/** How many attention cards the Overview shows before "All N in Follow-ups". */
-export const OVERVIEW_ATTENTION_LIMIT = 3;
+/** How many attention cards the Overview shows before "Show all N": two full rows of two. */
+export const OVERVIEW_ATTENTION_LIMIT = 4;
 
 function initials(name: string): string {
   const parts = name.replace(/[<>"]/g, "").trim().split(/\s+/).filter(Boolean);
@@ -50,7 +59,36 @@ function firstName(name: string): string {
   return head || "them";
 }
 
+/** What the owner's own mailbox says about the conversation, as short lines. Only ever a hint. */
+function signalLines(signals: BriefSignals | undefined): { key: string; star: boolean; text: string }[] {
+  if (!signals) return [];
+  const lines: { key: string; star: boolean; text: string }[] = [];
+  if (signals.starred) lines.push({ key: "starred", star: true, text: "Starred" });
+  else if (signals.important) lines.push({ key: "important", star: false, text: "Marked important" });
+  if (signals.reaction) lines.push({ key: "reaction", star: false, text: `${firstName(signals.reaction.by)} reacted ${signals.reaction.emoji}` });
+  return lines;
+}
+
+/** Only what the product justified is marked: urgent and important, each with the reason it gave. */
+function markedPriority(priority: BriefPriority | undefined): { level: "urgent" | "important"; label: string; why: string } | null {
+  if (!priority || !priority.why) return null;
+  if (priority.level === "urgent") return { level: "urgent", label: "Urgent", why: priority.why };
+  if (priority.level === "important") return { level: "important", label: "Important", why: priority.why };
+  return null;
+}
+
 const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Draft follow-up" } as const;
+
+/** The proof behind some obligations, each message and quote once. A settled one adds what settled it. */
+function obligationEvidence(obligations: Obligation[]): BriefEvidence[] {
+  const seen = new Set<string>();
+  return obligations
+    .flatMap(obligation => [...obligation.evidence, ...(obligation.resolution ? [obligation.resolution] : [])])
+    .filter(row => {
+      const key = `${row.sourceId}\u0000${row.quote}`;
+      return seen.has(key) ? false : (seen.add(key), true);
+    });
+}
 
 export function AttentionCard({
   scope,
@@ -61,6 +99,7 @@ export function AttentionCard({
   failure,
   onWhy,
   onDraft,
+  onMore,
 }: {
   /** Which surface this card is on, so the same item on two retained panes never shares an id. */
   scope: "overview" | "followups";
@@ -71,61 +110,145 @@ export function AttentionCard({
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  /** Opens the card's "…" menu. Surfaces that offer none leave it out and the card is unchanged. */
+  onMore?: (item: AttentionItem) => void;
 }) {
   const label = item.context
     ? `${item.context} · ${item.kind === "follow_up" ? "Follow-up" : "Reply"}`
     : item.person;
-  const titleId = `brief-card-${scope}-${item.id}`;
-  const why = () => onWhy({ title: item.title, reason: item.reason, evidence: item.evidence });
+  const titleId = `brief-card-${scope}-${item.origin?.account ?? "one"}-${item.id}`;
+  // A conversation can hold several independent requests. They share one card; each keeps its own
+  // proof, due date and state, and settling one never removes the others.
+  const several = item.obligations.length > 1;
+  const open = item.obligations.filter(obligation => obligation.status === "open");
+  const openMail = () => {
+    const source = item.evidence.find(row => row.sourceId === item.action.sourceId);
+    onWhy(source ? { title: item.title, evidence: [source], openFirst: true } : { title: item.title, evidence: item.evidence });
+  };
+  const mark = markedPriority(item.priority);
+  const why = () =>
+    onWhy({
+      title: item.title,
+      reason: [
+        several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
+        mark ? `${mark.label}: ${mark.why}` : null,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      evidence: several ? obligationEvidence(open) : item.evidence,
+    });
   return (
     <li className={styles.cardItem}>
       <article className={styles.card} aria-labelledby={titleId} data-testid="attention-card">
         <p className={styles.cardLabel}>{label}</p>
+        <MailOriginTag origin={item.origin} />
         <h3 id={titleId} className={styles.cardTitle}>
           {item.title}
+          <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} />
         </h3>
         <hr className={styles.rule} />
+        {several ? (
+          <ul className={styles.obligations} data-testid="attention-obligations" aria-label="Requests in this conversation">
+            {item.obligations.map(obligation => (
+              <li
+                key={obligation.id}
+                className={styles.obligation}
+                data-status={obligation.status}
+                data-testid="attention-obligation"
+              >
+                <span className={styles.obligationMark} aria-hidden="true">
+                  {obligation.status === "resolved" ? <CheckCircle2 className="size-4" /> : <span className={styles.obligationDot} />}
+                </span>
+                <button
+                  type="button"
+                  className={styles.obligationText}
+                  onClick={() =>
+                    onWhy({
+                      title: obligation.title,
+                      reason: obligation.reason,
+                      evidence: obligationEvidence([obligation]),
+                    })
+                  }
+                  aria-label={`${obligation.status === "resolved" ? "Done" : "Open"}: ${obligation.title}. Why this?`}
+                >
+                  <span className={styles.obligationTitle}>{obligation.title}</span>
+                  <span className={styles.obligationNote}>
+                    {obligation.status === "resolved" ? "Done" : obligation.due?.label ?? obligation.term ?? "Open"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         <div className={styles.meta}>
-          <div className={styles.people} aria-hidden="true">
-            <span className={styles.person}>{initials(item.person)}</span>
-            <span className={styles.person}>{ownerInitial}</span>
-          </div>
           <div className={styles.facts}>
-            {item.due ? (
+            {!several && item.due ? (
               <span className={styles.fact} data-testid="attention-due">
                 <FileText aria-hidden="true" className="size-4 shrink-0" />
                 <span>{item.due.label}</span>
               </span>
             ) : null}
-            {item.term ? (
+            {!several && item.term ? (
               <span className={styles.fact} data-testid="attention-term">
                 {!item.due ? <FileText aria-hidden="true" className="size-4 shrink-0" /> : null}
                 <span>{item.term}</span>
               </span>
             ) : null}
+            {mark ? (
+              <span className={styles.fact} data-testid="attention-priority" data-level={mark.level}>
+                <span className={styles.priorityDot} aria-hidden="true" />
+                <span>{mark.label}</span>
+              </span>
+            ) : null}
+            {signalLines(item.signals).map(line => (
+              <span key={line.key} className={styles.fact} data-testid="attention-signal" data-signal={line.key}>
+                {line.star ? <Star aria-hidden="true" className="size-4 shrink-0" weight="fill" /> : <span className={styles.signalDot} aria-hidden="true" />}
+                <span>{line.text}</span>
+              </span>
+            ))}
+          </div>
+          <div className={styles.metaFoot}>
+            <div className={styles.people} aria-hidden="true" data-testid="attention-people">
+              <span className={styles.person}>{initials(item.person)}</span>
+              <span className={styles.person}>{ownerInitial}</span>
+            </div>
             <button type="button" className={styles.link} onClick={why} data-testid="why-this">
               <Workflow aria-hidden="true" className="size-4" />
               Why this?
             </button>
           </div>
         </div>
-        <button
-          type="button"
-          className={`${styles.pill} ${primary ? styles.pillPrimary : ""}`}
-          disabled={busy}
-          aria-busy={busy}
-          onClick={() =>
-            onDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })
-          }
-          data-testid="attention-action"
-        >
-          {busy ? (
-            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-          ) : (
-            <PenLine aria-hidden="true" className="size-4" />
-          )}
-          {busy ? "Preparing…" : DRAFT_LABEL[item.action.kind]}
-        </button>
+        <div className={styles.actionRow}>
+          <button
+            type="button"
+            className={`${styles.pill} ${primary ? styles.pillPrimary : ""}`}
+            disabled={busy}
+            aria-busy={busy}
+            onClick={() =>
+              onDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })
+            }
+            data-testid="attention-action"
+          >
+            {busy ? (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            ) : (
+              <PenLine aria-hidden="true" className="size-4" />
+            )}
+            {busy ? "Preparing…" : DRAFT_LABEL[item.action.kind]}
+          </button>
+          {onMore ? (
+            <button
+              type="button"
+              className={styles.moreButton}
+              aria-label={`More for ${item.title}`}
+              aria-haspopup="dialog"
+              onClick={() => onMore(item)}
+              data-testid="attention-more"
+            >
+              <MoreHorizontal aria-hidden="true" className="size-5" />
+            </button>
+          ) : null}
+        </div>
         {failure ? (
           <p className={styles.fail} role="alert">
             {failure}
@@ -167,11 +290,12 @@ function SectionState({
   );
 }
 
+/** What the update is, drawn so it can be told apart at a glance: a tick, a change, a document. */
 const UPDATE_ICON = {
-  approval: CheckCircle2,
-  confirmation: CheckCircle2,
-  change: ArrowUpRight,
-  received: Mail,
+  approval: Check,
+  confirmation: Check,
+  change: ArrowRightLeft,
+  received: FileText,
 } as const;
 
 function UpdateRow({
@@ -188,24 +312,37 @@ function UpdateRow({
   onDraft: (request: DraftRequest) => void;
 }) {
   const Icon = UPDATE_ICON[item.kind];
+  const mark = markedPriority(item.priority);
   const thank = item.action.kind === "thank" ? item.action : null;
+  // The message the update is about, shown as the owner's own mail. The line above already says why.
+  const source = item.evidence[0];
   return (
     <li className={styles.row} data-testid="update-row">
-      <span className={styles.rowIcon} aria-hidden="true">
+      <span className={styles.rowIcon} data-kind={item.kind} aria-hidden="true">
         <Icon className="size-5" />
       </span>
       <div className={styles.rowText}>
         <h3 className={styles.rowTitle}>{item.title}</h3>
         <p className={styles.rowLine}>{item.line}</p>
-        <button
-          type="button"
-          className={styles.link}
-          onClick={() => onWhy({ title: item.title, reason: item.line, evidence: item.evidence })}
-          data-testid="why-this"
-        >
-          <Workflow aria-hidden="true" className="size-4" />
-          Why this?
-        </button>
+        <MailOriginTag origin={item.origin} />
+        {mark ? (
+          <p className={styles.priorityNote} data-testid="update-priority" data-level={mark.level}>
+            <span className={styles.priorityDot} aria-hidden="true" />
+            <span>
+              {mark.label} · {mark.why}
+            </span>
+          </p>
+        ) : null}
+        {source ? (
+          <button
+            type="button"
+            className={styles.link}
+            onClick={() => onWhy({ title: item.title, reason: item.line, evidence: [source], openFirst: true })}
+            data-testid="update-view-email"
+          >
+            View email
+          </button>
+        ) : null}
         {failure ? (
           <p className={styles.fail} role="alert">
             {failure}
@@ -266,32 +403,9 @@ function ReceiptUpdateRow({
   );
 }
 
-function CompletedRow({ item, onView }: { item: CompletedItem; onView: (item: CompletedItem) => void }) {
-  return (
-    <li className={styles.row} data-testid="completed-row">
-      <span className={`${styles.rowIcon} ${styles.rowDone}`} aria-hidden="true">
-        <CheckCircle2 className="size-5" />
-      </span>
-      <div className={styles.rowText}>
-        <h3 className={styles.rowTitle}>{item.title}</h3>
-        {item.line ? <p className={styles.rowLine}>{item.line}</p> : null}
-        <p className={styles.rowStamp}>{formatSentStamp(item.sentAt)}</p>
-        <button
-          type="button"
-          className={styles.link}
-          onClick={() => onView(item)}
-          data-testid="view-sent-email"
-        >
-          {item.viewLabel ?? "View sent email"}
-        </button>
-      </div>
-    </li>
-  );
-}
-
 export type MailBriefSectionsProps = {
+  inlineSuggestions?: boolean;
   brief: BriefPart<MailBrief>;
-  completed: BriefPart<MailCompleted>;
   receiptUpdates: ReceiptPriceUpdate[];
   ownerInitial: string;
   /** The draft being prepared, by card key. Only one runs at a time. */
@@ -300,25 +414,67 @@ export type MailBriefSectionsProps = {
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
   onOpenReceipt: (findingId: string) => void;
-  onViewSent: (item: CompletedItem) => void;
   onOpenFollowups: () => void;
   onRetry: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
+  /**
+   * The cards to show, already ranked, with what the owner snoozed or dismissed taken out. Without
+   * it every card in the brief is shown.
+   */
+  attention?: AttentionItem[];
+  /** The owner's "…" menu on each card. Without it a card has none. */
+  cardActions?: CardActions;
+  /** Reminders and what can be done with them. Without it there is no Reminders section. */
+  reminders?: { rows: ReminderRow[]; actions: ReminderActions; canWrite: boolean };
+  /** The one-time "How far back should One look?" answer, for a mailbox that is waiting for it. */
+  scanWindow?: { onChoose: (days: ScanWindowDays) => void; updating: boolean };
+  /** The time the menus count from. Defaults to the moment of rendering. */
+  now?: Date;
 };
 
+/** While a mailbox is read for the first time: how far it has got, when the size is known. */
+export function scanLine(brief: MailBrief): string {
+  const progress = brief.scanProgress;
+  if (!progress || progress.checked <= 0) return "Checking…";
+  const done = progress.checked.toLocaleString("en-US");
+  // The server sends no total for the whole mailbox: only the recent window is read, and a total
+  // would promise far more than the check will ever reach.
+  return progress.total
+    ? `Checking… ${done} of about ${progress.total.toLocaleString("en-US")} conversations`
+    : `Checking… ${done} conversations read`;
+}
+
 export function MailBriefSections(props: MailBriefSectionsProps) {
-  const { brief, completed, receiptUpdates } = props;
+  const { brief, receiptUpdates } = props;
   const failureOf = (part: BriefPart<unknown>) =>
     part.error ? mailBriefFailureCopy(part.error, { kept: Boolean(part.data) }) : null;
   const briefFailure = failureOf(brief);
-  const completedFailure = failureOf(completed);
-  const attention = brief.data?.attention ?? [];
+  const attention = props.attention ?? brief.data?.attention ?? [];
   const updates = brief.data?.updates ?? [];
-  const shown = attention.slice(0, OVERVIEW_ATTENTION_LIMIT);
+  const [expanded, setExpanded] = useState(false);
+  const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
+  const [chosen, setChosen] = useState(false);
+  const shown = props.inlineSuggestions && expanded ? attention : attention.slice(0, OVERVIEW_ATTENTION_LIMIT);
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
   const briefLoading = brief.status === "loading" && !brief.data;
-  const fetchedAt = Math.min(brief.fetchedAt || Infinity, completed.fetchedAt || Infinity);
+
+  // A mailbox that was just connected is not read until the owner says how far back to look.
+  if (brief.data?.window?.needed && props.scanWindow) {
+    const { onChoose, updating } = props.scanWindow;
+    return (
+      <div className={styles.brief} data-testid="mail-brief">
+        <MailScanWindowChoice
+          busy={chosen && updating}
+          onChoose={(days) => {
+            setChosen(true);
+            onChoose(days);
+          }}
+        />
+        {briefFailure ? <SectionState failure={briefFailure} {...state} /> : null}
+      </div>
+    );
+  }
 
   return (
     <div className={styles.brief} data-testid="mail-brief">
@@ -331,27 +487,34 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             <button
               type="button"
               className={styles.link}
-              onClick={props.onOpenFollowups}
+              onClick={props.inlineSuggestions ? () => setExpanded(!expanded) : props.onOpenFollowups}
+              aria-expanded={props.inlineSuggestions ? expanded : undefined}
               data-testid="all-in-followups"
             >
-              All {attention.length} in Follow-ups
+              {props.inlineSuggestions ? (expanded ? "Show fewer" : `Show all ${attention.length}`) : `All ${attention.length} in Follow-ups`}
             </button>
           ) : null}
         </div>
+        {brief.data?.scanInProgress && !briefFailure && !attention.length ? <p className={styles.state} role="status">{scanLine(brief.data)}</p> : null}
         {briefLoading ? (
-          <div className={styles.skeleton} aria-busy="true" aria-label="Checking your recent mail" />
+          <p className={styles.state} role="status" aria-label="Checking recent mail">Checking recent mail…</p>
         ) : null}
         {briefFailure && !brief.data ? <SectionState failure={briefFailure} {...state} /> : null}
         {briefFailure && brief.data ? (
-          <p className={styles.fail} role="alert">
-            {briefFailure.message}
+          <p className={styles.note} role="status" data-testid="brief-kept-note">
+            <span>{briefFailure.message}</span>
+            {briefFailure.action === "retry" ? (
+              <button type="button" className={styles.link} onClick={props.onRetry}>
+                Try again
+              </button>
+            ) : null}
           </p>
         ) : null}
         {brief.data && shown.length ? (
           <ul className={styles.cards} data-testid="attention-list">
             {shown.map((item, index) => (
               <AttentionCard
-                key={item.id}
+                key={`${item.origin?.account ?? ""}/${item.id}`}
                 scope="overview"
                 item={item}
                 ownerInitial={props.ownerInitial}
@@ -360,22 +523,32 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                 failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                 onWhy={props.onWhy}
                 onDraft={props.onDraft}
+                {...(props.cardActions ? { onMore: setMenuCard } : {})}
               />
             ))}
           </ul>
         ) : null}
-        {brief.data && !attention.length ? (
+        {brief.data?.incomplete?.includes("attention") ? (
           <SectionState {...state}>
-            {brief.data.coverage.messages === 0
-              ? "No recent mail to check yet."
-              : `Nothing needs a reply or a follow-up. One checked ${brief.data.coverage.messages} recent ${
-                  brief.data.coverage.messages === 1 ? "message" : "messages"
-                } from the last ${brief.data.coverage.windowDays} days${
-                  brief.data.coverage.mayBePartial ? ", the newest of a larger set" : ""
-                }.`}
+            {brief.data.verification?.recovering ? "Checking some actions again." : "Some actions could not be verified."}
+          </SectionState>
+        ) : null}
+        {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !attention.length ? (
+          <SectionState {...state}>
+            {brief.data.coverage.messages === 0 ? "No recent mail to check yet." : "No action found."}
           </SectionState>
         ) : null}
       </section>
+
+      {props.reminders && brief.data ? (
+        <MailReminders
+          rows={props.reminders.rows}
+          now={props.now ?? new Date()}
+          actions={props.reminders.actions}
+          canWrite={props.reminders.canWrite}
+          onUnlock={props.onUnlock}
+        />
+      ) : null}
 
       <div className={styles.lower}>
         <section className={styles.section} aria-labelledby="brief-updates-title">
@@ -384,13 +557,19 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
               Recent updates
             </h2>
           </div>
-          {briefLoading ? <div className={styles.skeleton} aria-busy="true" aria-label="Checking for changes" /> : null}
+
           {briefFailure && !brief.data ? <SectionState failure={briefFailure} {...state} /> : null}
+          {!briefFailure && ((briefLoading && !receiptUpdates.length) || (brief.data?.scanInProgress && !updates.length && !receiptUpdates.length)) ? (
+            <p className={styles.state} role="status">Checking…</p>
+          ) : null}
+          {briefFailure && brief.data?.scanInProgress && !updates.length && !receiptUpdates.length ? (
+            <SectionState failure={{ message: "Not checked yet.", action: "retry" }} {...state} />
+          ) : null}
           {(brief.data || receiptUpdates.length) && (updates.length || receiptUpdates.length) ? (
             <ul className={styles.panel} data-testid="updates-list">
               {updates.map((item) => (
                 <UpdateRow
-                  key={item.id}
+                  key={`${item.origin?.account ?? ""}/${item.id}`}
                   item={item}
                   busy={props.draftBusy === item.id}
                   failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
@@ -403,48 +582,27 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
               ))}
             </ul>
           ) : null}
-          {brief.data && !updates.length && !receiptUpdates.length ? (
+          {brief.data?.incomplete?.includes("updates") ? (
+            <SectionState {...state}>
+              {brief.data.verification?.recovering ? "Checking some updates again." : "Some updates could not be verified."}
+            </SectionState>
+          ) : null}
+          {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates") && !updates.length && !receiptUpdates.length ? (
             <SectionState {...state}>No changes to report.</SectionState>
           ) : null}
         </section>
 
-        <section className={styles.section} aria-labelledby="brief-completed-title">
-          <div className={styles.head}>
-            <h2 id="brief-completed-title" className={styles.h2}>
-              Recently completed
-            </h2>
-          </div>
-          {completed.status === "loading" && !completed.data ? (
-            <div className={styles.skeleton} aria-busy="true" aria-label="Checking what was sent" />
-          ) : null}
-          {completedFailure && !completed.data ? <SectionState failure={completedFailure} {...state} /> : null}
-          {completed.data?.items.length ? (
-            <ul className={styles.panel} data-testid="completed-list">
-              {completed.data.items.map((item) => (
-                <CompletedRow key={item.id} item={item} onView={props.onViewSent} />
-              ))}
-            </ul>
-          ) : null}
-          {completed.data && !completed.data.items.length ? (
-            <SectionState {...state}>Nothing sent through One in the last 30 days.</SectionState>
-          ) : null}
-        </section>
       </div>
 
-      {Number.isFinite(fetchedAt) ? (
-        <p className={styles.updated} data-testid="brief-updated">
-          Updated {formatUpdatedTime(fetchedAt)}
-          {" · "}
-          <button
-            type="button"
-            className={styles.link}
-            onClick={props.onRetry}
-            disabled={brief.refreshing || completed.refreshing}
-            data-testid="brief-refresh"
-          >
-            {brief.refreshing || completed.refreshing ? "Refreshing…" : "Refresh"}
-          </button>
-        </p>
+      {props.cardActions ? (
+        <MailCardMenu
+          card={menuCard}
+          now={props.now ?? new Date()}
+          actions={props.cardActions}
+          canWrite={props.reminders?.canWrite ?? true}
+          onUnlock={props.onUnlock}
+          onClose={() => setMenuCard(null)}
+        />
       ) : null}
     </div>
   );

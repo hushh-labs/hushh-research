@@ -1,5 +1,6 @@
 "use client";
 
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { marketNewsArticleUrl } from "@/lib/kai/market-news-diversity";
 import { Browser } from "@capacitor/browser";
 import { usePathname } from "next/navigation";
@@ -121,6 +122,7 @@ export function KaiMarketNewsPage() {
 }
 
 function UsMarketNewsPage() {
+  useInterfaceRevision();
   const { user, userId: ownerId, loading: authLoading } = useAuth();
   const { vaultOwnerToken, isVaultUnlocked } = useVault();
   const nativeFrame = useRef<HTMLDivElement | null>(null);
@@ -241,7 +243,7 @@ function UsMarketNewsPage() {
   const content = (
     <AppPageShell ref={nativeFrame}
       width="reading"
-      className="app-type-compact pb-32"
+      className="app-type-compact"
       nativeTest={{
         routeId: ROUTES.KAI_NEWS,
         marker: "native-route-kai-news",
@@ -358,7 +360,7 @@ function KaiIndiaMarketNewsPage() {
   return (
     <AppPageShell
       width="reading"
-      className="app-type-compact pb-32"
+      className="app-type-compact"
       nativeTest={{ routeId: ROUTES.KAI_NEWS, marker: "native-route-kai-news", authState: "authenticated", dataState }}
     >
       <KaiWorkspaceHeader

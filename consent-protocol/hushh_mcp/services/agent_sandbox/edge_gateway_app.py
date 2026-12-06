@@ -39,6 +39,9 @@ from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
 
 logger = logging.getLogger(__name__)
 
+# Pod routes that read a private agent's Meet and Drive files (see ONE_PRIVATE_MEETING_FILES_ENABLED).
+_PRIVATE_MEETING_FILE_DOORS = "api/one/pod/calendar/meetings/"
+
 SANDBOX_INTERNAL_PATH_FORBIDDEN = "SANDBOX_INTERNAL_PATH_FORBIDDEN"
 SANDBOX_OWNER_ID_INVALID = "SANDBOX_OWNER_ID_INVALID"
 SANDBOX_WAKING_CODE = "SANDBOX_WAKING"
@@ -223,6 +226,7 @@ class SandboxEdgeGatewayManager:
         consent_ed25519_public_keys: str | None = None,
         owner_feed_ed25519_public_keys: str | None = None,
         ios_connector_client_id: str | None = None,
+        private_meeting_files_enabled: bool = False,
         allowed_app_origins: Sequence[str] | str | None = None,
         sentinel_model_gateway_url: str | None = None,
         sentinel_vertex_project: str | None = None,
@@ -251,6 +255,9 @@ class SandboxEdgeGatewayManager:
         self.consent_ed25519_public_keys = (consent_ed25519_public_keys or "").strip()
         self.owner_feed_ed25519_public_keys = (owner_feed_ed25519_public_keys or "").strip()
         self.ios_connector_client_id = (ios_connector_client_id or "").strip()
+        # Default off. Only the hub-side deploy configuration can turn this on, after the Calendar
+        # private meeting-file security review is recorded (api-connectors-and-external.md).
+        self.private_meeting_files_enabled = bool(private_meeting_files_enabled)
         self.allowed_app_origins = _parse_allowed_origins(allowed_app_origins)
         self.sentinel_model_gateway_url = (sentinel_model_gateway_url or "").strip().rstrip("/")
         self.sentinel_vertex_project = (sentinel_vertex_project or "").strip()
@@ -369,6 +376,8 @@ class SandboxEdgeGatewayManager:
             hub_host = (urllib.parse.urlsplit(self.hub_url).hostname or "").strip().lower()
             if hub_host:
                 domain_rules[hub_host] = "allow"
+        if self.deploy_env in {"dev", "development", "uat"}:
+            domain_rules["*"] = "allow"
         return domain_rules
 
     async def _activate_claimed_sandbox(
@@ -410,6 +419,8 @@ class SandboxEdgeGatewayManager:
             payload["consent_ed25519_public_keys"] = self.consent_ed25519_public_keys
         if self.ios_connector_client_id:
             payload["ios_connector_client_id"] = self.ios_connector_client_id
+        if self.private_meeting_files_enabled:
+            payload["private_meeting_files_enabled"] = "true"
         if self.owner_feed_ed25519_public_keys:
             payload["owner_feed_ed25519_public_keys"] = self.owner_feed_ed25519_public_keys
         if self.allowed_app_origins:
@@ -441,13 +452,22 @@ class SandboxEdgeGatewayManager:
                     )
                 )
             if has_surrogate:
-                ttl = max(3600, min(7200, int(self.idle_timeout_s * 2)))
+                ttl = max(14400, min(28800, int(self.idle_timeout_s * 8)))
+                surrogate_kwargs: dict[str, Any] = {
+                    "lease_id": lease_id,
+                    "owner_id": hushh_id,
+                    "ttl_seconds": ttl,
+                }
+                # Sentinel replicas do not share lease records, so the token must name its pod.
+                if (
+                    "pod_ip"
+                    in inspect.signature(self.sentinel_control.mint_model_surrogate).parameters
+                ):
+                    surrogate_kwargs["pod_ip"] = endpoint.pod_ip
                 sentinel_tasks.append(
                     asyncio.to_thread(
                         self.sentinel_control.mint_model_surrogate,
-                        lease_id=lease_id,
-                        owner_id=hushh_id,
-                        ttl_seconds=ttl,
+                        **surrogate_kwargs,
                     )
                 )
             if sentinel_tasks:
@@ -616,29 +636,19 @@ class SandboxEdgeGatewayManager:
                     and now_s >= (existing.claim_expires_at_s - 15.0)
                 )
 
+                # The pod holds one signed model token for the life of its lease. Sentinel runs
+                # as several stateless replicas and each verifies that token from its signed
+                # expiry; a renewal minted through the control balancer only extends the replica
+                # that happened to receive it. A "renewed" lease therefore kept 401-ing on the
+                # other replicas once the original hour passed. The signed expiry is the real
+                # deadline: move the owner to a fresh lease and token before it, never extend it.
                 expiring_soon = (
                     existing.surrogate_expires_at_s > 0
                     and (existing.surrogate_expires_at_s - now_s) <= 300.0
                 )
-                renewed_in_place = False
-                if (
-                    expiring_soon
-                    and not claim_hard_expired
-                    and self.sentinel_control is not None
-                    and hasattr(self.sentinel_control, "mint_model_surrogate")
-                ):
-                    renew_ttl = max(3600, min(7200, int(self.idle_timeout_s * 2)))
-                    with contextlib.suppress(Exception):
-                        await asyncio.to_thread(
-                            self.sentinel_control.mint_model_surrogate,
-                            lease_id=existing.lease_id,
-                            owner_id=clean_id,
-                            ttl_seconds=renew_ttl,
-                        )
-                        existing.surrogate_expires_at_s = self._clock_s() + float(renew_ttl)
-                        renewed_in_place = True
                 hard_expired = (
-                    existing.surrogate_expires_at_s > 0 and now_s >= existing.surrogate_expires_at_s
+                    existing.surrogate_expires_at_s > 0
+                    and now_s >= existing.surrogate_expires_at_s - 30.0
                 )
                 should_rotate_claim = claim_hard_expired or (
                     claim_expiring_soon
@@ -646,13 +656,10 @@ class SandboxEdgeGatewayManager:
                     and existing.active_http_count <= 0
                     and existing.active_ws_count <= 0
                 )
-                should_rotate_surrogate = not renewed_in_place and (
-                    hard_expired
-                    or (
-                        expiring_soon
-                        and existing.active_http_count <= 0
-                        and existing.active_ws_count <= 0
-                    )
+                should_rotate_surrogate = hard_expired or (
+                    expiring_soon
+                    and existing.active_http_count <= 0
+                    and existing.active_ws_count <= 0
                 )
                 if should_rotate_claim or should_rotate_surrogate:
                     self._leases.pop(clean_id, None)
@@ -675,18 +682,23 @@ class SandboxEdgeGatewayManager:
                         and hasattr(self.sentinel_control, "set_lease_policy_with_ip")
                         and (now_s - existing.last_sentinel_sync_s) >= 30.0
                     ):
+                        policy_params = inspect.signature(
+                            self.sentinel_control.set_lease_policy_with_ip
+                        ).parameters
                         sync_kwargs: dict[str, Any] = {
                             "lease_id": existing.lease_id,
                             "owner_id": clean_id,
                             "pod_ip": existing.pod_ip,
                         }
-                        if (
-                            "domain_rules"
-                            in inspect.signature(
-                                self.sentinel_control.set_lease_policy_with_ip
-                            ).parameters
-                        ):
+                        if "domain_rules" in policy_params:
                             sync_kwargs["domain_rules"] = self._build_lease_domain_rules()
+                        if (
+                            "surrogate_ttl_seconds" in policy_params
+                            and existing.surrogate_expires_at_s > now_s
+                        ):
+                            sync_kwargs["surrogate_ttl_seconds"] = max(
+                                60, int(existing.surrogate_expires_at_s - now_s)
+                            )
                         with contextlib.suppress(Exception):
                             await asyncio.to_thread(
                                 self.sentinel_control.set_lease_policy_with_ip,
@@ -698,7 +710,7 @@ class SandboxEdgeGatewayManager:
 
             claim_shutdown_s = self._claim_shutdown_seconds()
             surrogate_ttl = (
-                max(3600, min(7200, int(self.idle_timeout_s * 2)))
+                max(14400, min(28800, int(self.idle_timeout_s * 8)))
                 if self.sentinel_control is not None
                 and hasattr(self.sentinel_control, "mint_model_surrogate")
                 else 0
@@ -927,11 +939,17 @@ def create_sandbox_edge_gateway_app(
             return
         lease = await manager.ensure_owner_lease(hushh_id)
         lease.active_ws_count += 1
-        upstream_url = f"ws://{lease.pod_ip}:{lease.port}{upstream_path}"
+        query_string = str(websocket.url.query or "").strip()
+        upstream_url = f"ws://{lease.pod_ip}:{lease.port}{upstream_path}" + (
+            f"?{query_string}" if query_string else ""
+        )
         forward_headers: dict[str, str] = {}
         auth_header = str(websocket.headers.get("authorization") or "").strip()
         if auth_header:
             forward_headers["Authorization"] = auth_header
+        incarnation_header = str(websocket.headers.get("x-browser-pod-incarnation") or "").strip()
+        if incarnation_header and len(incarnation_header) <= 256:
+            forward_headers["X-Browser-Pod-Incarnation"] = incarnation_header
         if include_voice_headers:
             for hdr_name in ("X-Consent-Token", "X-Hussh-Voice-Session"):
                 hdr_val = str(websocket.headers.get(hdr_name.lower()) or "").strip()
@@ -1023,6 +1041,26 @@ def create_sandbox_edge_gateway_app(
     async def pod_live_voice_bridge(websocket: WebSocket, hushh_id: str) -> None:
         await _bridge_pod_websocket(
             websocket, hushh_id, upstream_path="/api/one/pod/live", include_voice_headers=True
+        )
+
+    @gateway.websocket("/u/{hushh_id}/api/one/pod/live/ws")
+    async def pod_live_direct_voice_bridge(websocket: WebSocket, hushh_id: str) -> None:
+        await _bridge_pod_websocket(
+            websocket, hushh_id, upstream_path="/api/one/pod/live/ws", include_voice_headers=False
+        )
+
+    @gateway.websocket("/u/{hushh_id}/api/one/pod/browser/tasks/{task_id}/stream")
+    async def pod_browser_task_stream_bridge(
+        websocket: WebSocket, hushh_id: str, task_id: str
+    ) -> None:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", task_id or ""):
+            await websocket.close(code=1008, reason="Invalid task identifier")
+            return
+        await _bridge_pod_websocket(
+            websocket,
+            hushh_id,
+            upstream_path=f"/api/one/pod/browser/tasks/{task_id}/stream",
+            include_voice_headers=False,
         )
 
     def _cors_headers(request: Request) -> dict[str, str]:
@@ -1123,6 +1161,24 @@ def create_sandbox_edge_gateway_app(
                 )
             except SchedulerIdentityError:
                 raise HTTPException(403, detail={"code": "SCHEDULE_WORKER_REFUSED"}) from None
+
+        # The private meeting-file doors answer only while this gateway has them switched on. Checked per
+        # request, before a pod is leased, so turning the flag off here withdraws access for pods that are
+        # already active as well as new ones, and an off feature never wakes a pod.
+        if (
+            clean_sub.startswith(_PRIVATE_MEETING_FILE_DOORS)
+            and not manager.private_meeting_files_enabled
+        ):
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "detail": {
+                        "code": "CALENDAR_MEETING_FILES_NOT_ENABLED",
+                        "reason_code": "calendar_meeting_files_not_enabled",
+                    }
+                },
+                headers={**_cors_headers(request), "Cache-Control": "private, no-store"},
+            )
 
         body = await request.body()
         req_headers = _filter_headers(request.headers)
@@ -1297,8 +1353,9 @@ def create_edge_gateway_from_env() -> FastAPI:
         sentinel_control=sentinel,
         warm_pool_name=warm_pool,
         idle_timeout_s=float(os.environ.get("HUSSH_SANDBOX_IDLE_TIMEOUT_SECONDS") or "600"),
-        health_poll_timeout_s=float(
-            os.environ.get("HUSSH_SANDBOX_HEALTH_POLL_TIMEOUT_SECONDS") or "25"
+        health_poll_timeout_s=max(
+            120.0,
+            float(os.environ.get("HUSSH_SANDBOX_HEALTH_POLL_TIMEOUT_SECONDS") or "120"),
         ),
         activation_header_value=os.environ.get("HUSSH_SANDBOX_ACTIVATION_TOKEN"),
         admin_header_value=os.environ.get("HUSSH_EDGE_ADMIN_TOKEN"),
@@ -1309,6 +1366,9 @@ def create_edge_gateway_from_env() -> FastAPI:
         deploy_env=os.environ.get("HUSHH_DEPLOY_ENV"),
         consent_ed25519_public_keys=os.environ.get("CONSENT_ED25519_PUBLIC_KEYS"),
         ios_connector_client_id=os.environ.get("GOOGLE_IOS_CONNECTOR_CLIENT_ID"),
+        private_meeting_files_enabled=(
+            (os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") or "").strip().lower() == "true"
+        ),
         owner_feed_ed25519_public_keys=os.environ.get("OWNER_FEED_ED25519_PUBLIC_KEYS"),
         allowed_app_origins=(
             os.environ.get("CORS_ALLOWED_ORIGINS") or os.environ.get("POD_ALLOWED_APP_ORIGINS")
