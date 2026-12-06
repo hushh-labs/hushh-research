@@ -36,6 +36,39 @@ export function requestOtherSidePanesClose(openingSide: SidePaneSide): void {
 const POINTER_ACTIVATION_DEDUP_MS = 450;
 const SCRIM_SAME_GESTURE_GUARD_MS = 220;
 
+const lastSidePanePointerToggleAt: Record<SidePaneSide, number> = {
+  left: 0,
+  right: 0,
+};
+
+/**
+ * Record a pointer-driven open or close transition for a side edge so a
+ * trailing synthetic `click` falling through onto an overlapping opener/close
+ * button underneath cannot immediately bounce the drawer back.
+ */
+export function recordSidePanePointerToggle(side: SidePaneSide): number {
+  const ts = nowSidePaneTimestamp();
+  lastSidePanePointerToggleAt[side] = ts;
+  return ts;
+}
+
+/**
+ * True when a pointer `click` (`detail > 0`) arrives right after the opposite
+ * control on the same side edge toggled on `pointerdown`. Keyboard and
+ * synthetic unit-test clicks (`detail === 0`) always pass through.
+ */
+export function isCrossControlSidePaneGhostClick(
+  event: Pick<MouseEvent<HTMLElement>, "detail">,
+  side: SidePaneSide,
+): boolean {
+  const lastToggleAt = lastSidePanePointerToggleAt[side];
+  return (
+    event.detail > 0 &&
+    lastToggleAt > 0 &&
+    nowSidePaneTimestamp() - lastToggleAt < POINTER_ACTIVATION_DEDUP_MS
+  );
+}
+
 /** Shared backdrop scrim classes matching SheetOverlay and AgentConnectionsDrawer. */
 export const SIDE_PANE_SCRIM_MOTION_CLASSNAME =
   "duration-(--motion-sheet-enter-duration) ease-(--motion-sheet-enter-ease)";

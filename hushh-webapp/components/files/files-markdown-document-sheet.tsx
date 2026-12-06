@@ -19,13 +19,10 @@ import { NativeFeatureBack, NativeFeaturePage } from "@/components/app-ui/native
 import {
   Check,
   ChevronDown,
-  Code2,
   Copy,
   Download,
-  Eye,
   FileText,
   Loader2,
-  PencilLine,
   Search,
   X,
 } from "@/components/icons";
@@ -49,6 +46,7 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import type { FileEntry, WikiPageDetail } from "@/lib/files/service";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import type { CoreAgentMarkdownId } from "@/lib/pkm/agent-core-markdown-files";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -422,58 +420,17 @@ export function FilesMarkdownDocumentSheet({
 
           {/* Row 2: Clean segmented view switcher + Copy / Download utility actions. */}
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-0.5 rounded-xl bg-foreground/[0.05] p-0.5">
-              <Button
-                type="button"
-                variant={mode === "preview" ? "secondary" : "ghost"}
-                size="compact"
-                onClick={() => setMode("preview")}
-                aria-pressed={mode === "preview"}
-                className={cn(
-                  "h-7 rounded-[9px] px-2.5 text-[12.5px] font-medium shadow-none",
-                  mode === "preview"
-                    ? "bg-[color:var(--app-card-surface-default-solid)] text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Eye className="mr-1.5 size-3.5" aria-hidden="true" />
-                Preview
-              </Button>
-              <Button
-                type="button"
-                variant={mode === "source" ? "secondary" : "ghost"}
-                size="compact"
-                onClick={() => setMode("source")}
-                aria-pressed={mode === "source"}
-                className={cn(
-                  "h-7 rounded-[9px] px-2.5 text-[12.5px] font-medium shadow-none",
-                  mode === "source"
-                    ? "bg-[color:var(--app-card-surface-default-solid)] text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Code2 className="mr-1.5 size-3.5" aria-hidden="true" />
-                Source
-              </Button>
-              {editable ? (
-                <Button
-                  type="button"
-                  variant={mode === "edit" ? "secondary" : "ghost"}
-                  size="compact"
-                  onClick={() => setMode("edit")}
-                  aria-pressed={mode === "edit"}
-                  className={cn(
-                    "h-7 rounded-[9px] px-2.5 text-[12.5px] font-medium shadow-none",
-                    mode === "edit"
-                      ? "bg-[color:var(--app-card-surface-default-solid)] text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <PencilLine className="mr-1.5 size-3.5" aria-hidden="true" />
-                  Edit
-                </Button>
-              ) : null}
-            </div>
+            <SegmentedTabs
+              value={mode}
+              onValueChange={(next) => setMode(next as typeof mode)}
+              ariaLabel="Document view mode"
+              className="w-auto min-w-[180px]"
+              options={[
+                { value: "preview", label: "Preview" },
+                { value: "source", label: "Source" },
+                ...(editable ? [{ value: "edit", label: "Edit" }] : []),
+              ]}
+            />
 
             <div className="flex shrink-0 items-center gap-0.5">
               <Button

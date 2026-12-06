@@ -16,6 +16,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import type {
   OneLocationCircleSummary,
@@ -234,34 +235,13 @@ export function SmsContactsFlow({
             button on each row rather than the list, which left the screen with
             a "Contacts" list and an "Add contacts" list that were the same
             people in two states. */}
-        <div
-          role="tablist"
-          aria-label="Contact sources"
-          className="mt-6 flex gap-1.5 rounded-full bg-[color:var(--app-neutral-fill-strong)] p-1"
-        >
-          {TABS.map((entry) => {
-            const active = entry.value === tab;
-            return (
-              <button
-                key={entry.value}
-                type="button"
-                role="tab"
-                id={"sms-tab-" + entry.value}
-                aria-selected={active}
-                aria-controls={"sms-panel-" + entry.value}
-                onClick={() => setTab(entry.value)}
-                className={cn(
-                  "ui-text-agent-tab-label min-h-11 flex-1 rounded-full px-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  active
-                    ? "bg-[color:var(--app-card-surface-default-solid)] text-foreground shadow-sm"
-                    : "text-muted-foreground [@media(hover:hover)]:hover:bg-[color:var(--app-secondary-fill)]",
-                )}
-              >
-                {entry.label}
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedTabs
+          className="mt-6"
+          value={tab}
+          onValueChange={(next) => setTab(next as typeof tab)}
+          ariaLabel="Contact sources"
+          options={TABS.map((entry) => ({ value: entry.value, label: entry.label }))}
+        />
 
         <div className="mt-4">
           {tab === "circles" ? (

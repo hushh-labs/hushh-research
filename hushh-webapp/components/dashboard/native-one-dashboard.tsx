@@ -8,9 +8,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
 import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type OneAgentRosterProps } from "./one-agent-roster";
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
-import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
-import { areGoalsAvailable } from "@/lib/goals/availability";
-import { ScheduledTasksPanelBody, scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { WalletEntryWarmup } from "@/components/wallet/wallet-entry-warmup";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -39,7 +37,7 @@ function LauncherOwner(props: OneAgentRosterProps) {
   const frame = useRef<HTMLDivElement>(null);
   const fallback = <>
     <PublicProfileDiscoveryEntryBody model={discovery} />
-    <OneAgentRosterBody model={roster} scheduledContent={props.userId ? <ScheduledTasksPanelBody model={tasks} /> : null} />
+    <OneAgentRosterBody model={roster} />
   </>;
   return <AppPageShell as="main" width="reading" fitContent ref={frame}
     className="relative isolate bg-[color:var(--one-launcher-background)] [--app-page-content-bottom-gap:12px]" data-one-launcher-root="true"
@@ -157,8 +155,6 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
     ]);
   } else {
     section("utilities", [
-      ...(!areGoalsAvailable() && areScheduledTasksAvailable()
-        ? [row("scheduled", "Scheduled tasks", () => tasks.changeOpen(true), { symbol: "calendar.badge.clock", chevron: true })] : []),
       ...(discovery.visible ? [row("discovery", discovery.ready ? "Review your profile" : "Claim your profile",
         () => discovery.ready ? router.push(ROUTES.ONE_PROFILE_DISCOVERY) : openDiscovery(), { chevron: true })] : []),
     ]);

@@ -441,14 +441,19 @@ export function AgentAttachmentLeadingControls({
     }
   }, [atLimit, disabled, ensureUnlocked, onSelectLocalFiles, ownerId, vaultKey, vaultOwnerToken]);
 
+  const keyboardModuleRef = useRef<typeof import("@capacitor/keyboard") | null>(null);
   useEffect(() => {
-    const nextSignal = openSignal ?? 0;
-    if (nextSignal === handledOpenSignalRef.current) return;
-    handledOpenSignalRef.current = nextSignal;
-    if (nextSignal > 0 && !disabled) {
-      setMenuOpen(true);
-    }
-  }, [disabled, openSignal]);
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    void import("@capacitor/keyboard")
+      .then((mod) => {
+        if (active) keyboardModuleRef.current = mod;
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const dismissKeyboardForAttachment = useCallback(() => {
     if (typeof document !== "undefined") {
@@ -463,11 +468,39 @@ export function AgentAttachmentLeadingControls({
       }
     }
     if (Capacitor.isNativePlatform()) {
-      void import("@capacitor/keyboard")
-        .then(({ Keyboard }) => Keyboard.hide())
-        .catch(() => undefined);
+      const loaded = keyboardModuleRef.current;
+      if (loaded) {
+        void loaded.Keyboard.hide().catch(() => undefined);
+      } else {
+        void import("@capacitor/keyboard")
+          .then((mod) => {
+            keyboardModuleRef.current = mod;
+            return mod.Keyboard.hide();
+          })
+          .catch(() => undefined);
+      }
     }
   }, []);
+
+  const handleMenuOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) {
+        dismissKeyboardForAttachment();
+      }
+      setMenuOpen(nextOpen);
+    },
+    [dismissKeyboardForAttachment],
+  );
+
+  useEffect(() => {
+    const nextSignal = openSignal ?? 0;
+    if (nextSignal === handledOpenSignalRef.current) return;
+    handledOpenSignalRef.current = nextSignal;
+    if (nextSignal > 0 && !disabled) {
+      dismissKeyboardForAttachment();
+      setMenuOpen(true);
+    }
+  }, [disabled, dismissKeyboardForAttachment, openSignal]);
 
   useEffect(() => {
     if (!nativeAttachRequest) return;
@@ -553,16 +586,17 @@ export function AgentAttachmentLeadingControls({
         if (disabled) return;
         if (event.pointerType === "mouse" && event.button !== 0) return;
         if (event.button > 0) return;
-        // Dismiss any active soft keyboard before opening the attachment sheet
-        // so tapping + never keeps or toggles the virtual keyboard on top.
+        // Dismiss any active soft keyboard synchronously BEFORE toggling the
+        // sheet (never inside React's state updater) so tapping + closes the
+        // keyboard cleanly instead of leaving or re-popping it.
         triggerPointerActivatedAtRef.current = Date.now();
         event.preventDefault();
         event.stopPropagation();
-        setMenuOpen((prev) => {
-          const next = !prev;
-          if (next) dismissKeyboardForAttachment();
-          return next;
-        });
+        const nextOpen = !menuOpen;
+        if (nextOpen) {
+          dismissKeyboardForAttachment();
+        }
+        setMenuOpen(nextOpen);
       }}
       onClick={(event) => {
         event.stopPropagation();
@@ -859,13 +893,14 @@ export function AgentAttachmentLeadingControls({
   return (
     <div className={hideTrigger ? "contents" : "flex shrink-0 items-center"}>
       {isMobile ? (
-        <Sheet open={menuOpen} onOpenChange={setMenuOpen} modal>
+        <Sheet open={menuOpen} onOpenChange={handleMenuOpenChange} modal>
           {hideTrigger ? null : <SheetTrigger asChild>{triggerButton}</SheetTrigger>}
           <SheetContent
             side="bottom"
             data-testid="agent-chat-attach-sheet"
             overlayClassName="[--app-scrim-filter:none]"
             onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
             className="mx-auto gap-2 rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))] px-4 pb-6 pt-1 shadow-[0_-18px_48px_-24px_rgba(15,23,42,0.28)] [contain:layout_style_paint] sm:max-w-lg"
           >
             <SheetHeader className={cn("pb-1.5 text-left", inSubmenu && "sr-only")}>
@@ -888,7 +923,7 @@ export function AgentAttachmentLeadingControls({
           </SheetContent>
         </Sheet>
       ) : (
-        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <Popover open={menuOpen} onOpenChange={handleMenuOpenChange}>
           {hideTrigger ? null : <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>}
           <PopoverContent
             data-testid="agent-chat-attach-popover"

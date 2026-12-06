@@ -119,16 +119,12 @@ export function SecretFragmentLinkShare({
 
   return (
     <div
-      className="space-y-3 border-t border-border/60 pt-4"
+      className="space-y-3"
       data-testid="secret-fragment-link-share"
     >
-      <div className="space-y-1">
-        <h3 className="text-sm font-medium">Zero-knowledge share link</h3>
-        <HelperText>
-          Encrypts this login on your device with a one-time key kept strictly in the link
-          fragment. Hussh never sees plaintext and deleting this login wipes all active links.
-        </HelperText>
-      </div>
+      <HelperText>
+        Encrypted on your device with a one-time key kept strictly inside the link. hussh cannot read it, and removing this login revokes every active link.
+      </HelperText>
 
       {error ? (
         <p role="alert" className="text-xs text-destructive">
@@ -137,12 +133,12 @@ export function SecretFragmentLinkShare({
       ) : null}
 
       {shareUrl ? (
-        <div className="space-y-2 rounded-lg border border-border/60 p-3">
+        <div className="space-y-2 rounded-[var(--app-card-radius-compact)] bg-[color:var(--app-neutral-fill)]/70 p-3">
           <p className="break-all font-mono text-xs text-foreground" data-testid="secret-share-url">
             {shareUrl}
           </p>
-          <Button type="button" size="sm" variant="secondary" onClick={() => void handleCopy()}>
-            {copied ? "Copied link" : "Copy zero-knowledge link"}
+          <Button type="button" size="compact" variant="secondary" onClick={() => void handleCopy()}>
+            {copied ? "Copied link" : "Copy private link"}
           </Button>
         </div>
       ) : null}
@@ -150,16 +146,15 @@ export function SecretFragmentLinkShare({
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
-          size="sm"
-          variant="secondary"
+          size="compact"
           disabled={disabled || busy}
           onClick={() => void handleCreateLink()}
         >
-          {busy ? "Sealing…" : "Create zero-knowledge share link"}
+          {busy ? "Creating…" : "Create private link"}
         </Button>
         <Button
           type="button"
-          size="sm"
+          size="compact"
           variant="ghost"
           disabled={disabled || busy}
           onClick={() => void handleLoadActive()}
@@ -169,28 +164,38 @@ export function SecretFragmentLinkShare({
       </div>
 
       {shares && shares.length > 0 ? (
-        <ul className="space-y-2 text-xs" aria-label="Active secret share links">
-          {shares.map((share) => (
-            <li
-              key={share.share_id}
-              className="flex items-center justify-between gap-2 rounded-md border border-border/50 px-2.5 py-2"
-            >
-              <span className="truncate text-muted-foreground">
-                {share.status} · {share.view_count}/{share.max_views} views
-              </span>
-              {share.status === "active" ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void handleRevoke(share.share_id)}
-                >
-                  Revoke
-                </Button>
-              ) : null}
-            </li>
-          ))}
+        <ul className="divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] text-xs" aria-label="Active secret share links">
+          {shares.map((share) => {
+            const labelStatus =
+              share.status === "active"
+                ? "Active"
+                : share.status === "revoked"
+                  ? "Revoked"
+                  : share.status === "expired"
+                    ? "Expired"
+                    : share.status.charAt(0).toUpperCase() + share.status.slice(1);
+            return (
+              <li
+                key={share.share_id}
+                className="flex items-center justify-between gap-2 px-3 py-2"
+              >
+                <span className="truncate text-muted-foreground">
+                  {labelStatus} · {share.view_count}/{share.max_views} views
+                </span>
+                {share.status === "active" ? (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void handleRevoke(share.share_id)}
+                  >
+                    Revoke
+                  </Button>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       ) : shares && shares.length === 0 ? (
         <HelperText>No active share links for this login.</HelperText>
