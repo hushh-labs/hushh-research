@@ -83,8 +83,6 @@ export function OneMarketNewsCover({ row, className, thumbnail = false }: { row:
   const [failedUrls, setFailedUrls] = useState<string[]>([]);
   const source = marketNewsCoverSources(row, thumbnail).find((url) => !failedUrls.includes(url));
   const isLogo = source === publisherLogo || source === logo;
-  const publisherWords = row.source_name?.match(/[\p{L}\p{N}]+/gu) ?? [];
-  const initials = publisherWords.slice(0, 2).map(word => Array.from(word)[0]).join("").toLocaleUpperCase() || "MN";
   useEffect(() => { setFailedUrls([]); }, [articleImage, thumbnailImage, logo, publisherLogo]);
   return (
     <div className={cn("relative flex items-center justify-center overflow-hidden bg-muted text-muted-foreground", className || "h-[140px]")}>
@@ -94,7 +92,15 @@ export function OneMarketNewsCover({ row, className, thumbnail = false }: { row:
           data-publisher-logo={isLogo ? "true" : undefined}
           className={isLogo ? "h-12 w-12 object-contain" : "h-full w-full object-cover"}
           onError={() => setFailedUrls((current) => [...current, source])} />
-      ) : <span aria-hidden="true" className="text-base font-semibold tracking-wide">{initials}</span>}
+      ) : (
+        <svg data-news-fallback aria-hidden="true" viewBox="0 0 64 64" className="h-full w-full" preserveAspectRatio="xMidYMid slice">
+          <rect width="64" height="64" fill="var(--muted)" />
+          <rect x="12" y="14" width="40" height="36" rx="5" fill="var(--background)" />
+          <rect x="17" y="19" width="30" height="4" rx="2" fill="var(--muted-foreground)" opacity=".65" />
+          <rect x="17" y="27" width="13" height="15" rx="2" fill="var(--muted-foreground)" opacity=".25" />
+          <path d="M34 28h13M34 33h13M34 38h10M17 46h30" stroke="var(--muted-foreground)" strokeWidth="2.5" strokeLinecap="round" opacity=".45" />
+        </svg>
+      )}
     </div>
   );
 }

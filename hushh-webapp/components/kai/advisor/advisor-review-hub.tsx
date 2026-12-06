@@ -19,6 +19,7 @@ import { AdvisorReviewService } from "@/lib/advisor-review/service";
 import { AdvisorWorkspace } from "./advisor-workspace";
 import { AdvisorRequestFlow } from "./advisor-request-flow";
 import { PortfolioAgentReview } from "./portfolio-agent-review";
+import { usePortfolioReview, type PortfolioReviewController } from "@/lib/finance-sharing/use-portfolio-review";
 import styles from "./advisor-review.module.css";
 
 const requestPaymentLabel = (payment: NonNullable<AdvisorReview["payment"]>) =>
@@ -35,10 +36,12 @@ export function AdvisorReviewHub({
   source,
   advisor = false,
   model,
+  portfolioReview,
 }: {
   source?: FinanceSource;
   advisor?: boolean;
   model?: DashboardViewModel;
+  portfolioReview?: PortfolioReviewController;
 }) {
   const { capture, ready, session } = useFinanceShareContext();
   const [generation, setGeneration] = useState(0);
@@ -54,6 +57,7 @@ export function AdvisorReviewHub({
     context: typeof context;
     items: AdvisorReview[];
   } | null>(null);
+  const localPortfolioReview = usePortfolioReview(portfolioReview || advisor ? null : context, source);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
   const pathname = usePathname();
@@ -195,8 +199,8 @@ export function AdvisorReviewHub({
         <PortfolioAgentReview
           key={workspaceKey}
           context={context}
-          source={source}
-          scope={session}
+          controller={portfolioReview ?? localPortfolioReview}
+          onConnectAdvisor={() => setCreating(true)}
         />
       ) : !advisor && source && model ? (
         <>

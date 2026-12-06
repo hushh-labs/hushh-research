@@ -12,6 +12,56 @@
   gap: var(--space-4, 1rem);
   min-width: 0;
 }
+.advisorRecommendationStack {
+  isolation: isolate;
+}
+.recommendationReviewCard {
+  position: relative;
+  z-index: 1;
+}
+.advisorRecommendation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  column-gap: 0.375rem;
+  margin-top: -0.875rem;
+  padding: 0.9375rem 0.5rem 0.1875rem;
+  border: 1px solid var(--app-accent-border);
+  border-radius: 0 0 var(--app-radius-md) var(--app-radius-md);
+  background: var(--app-accent-surface);
+}
+.advisorRecommendationLabel {
+  font-size: 0.6875rem;
+  font-weight: 650;
+}
+.advisorRecommendationAction.advisorRecommendationAction {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  flex: none;
+  color: var(--app-accent);
+  padding: 0 0.1875rem;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.advisorRecommendationPill {
+  display: inline-flex;
+  min-height: 1.75rem;
+  align-items: center;
+  padding-inline: 0.4375rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  box-shadow: 0 0 0.5rem color-mix(in srgb, var(--app-accent) 32%, transparent);
+}
+.advisorRecommendationAction:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 999px;
+}
 .discoveryAction.discoveryAction {
   font-family: var(--font-app-body);
   font-size: var(--type-row-label-size);

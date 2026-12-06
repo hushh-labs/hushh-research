@@ -92,15 +92,17 @@ export class FinanceSetupDraftService {
     userId: string;
     vaultKey: string;
     vaultOwnerToken: string;
+    onStatementCommitted?: (snapshotId: string) => void;
   }): Promise<boolean> {
     const draft = await this.load(params.userId);
     if (!draft) return false;
 
-    await commitStatementPortfolio({
+    const snapshotId = await commitStatementPortfolio({
       ...params,
       portfolio: draft.portfolio,
       setupStagedAt: draft.stagedAt,
     });
+    if (snapshotId) params.onStatementCommitted?.(snapshotId);
     await this.clear(params.userId);
     return true;
   }

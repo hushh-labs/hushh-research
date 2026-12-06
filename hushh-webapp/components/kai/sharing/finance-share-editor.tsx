@@ -240,7 +240,7 @@ export function FinanceShareEditor({
                     type="number"
                     min={1}
                     step={1}
-                    max={604800 / customUnit}
+                    className="min-w-0"
                     value={customValue}
                     aria-invalid={!durationValid}
                     onChange={(e) => setCustomValue(e.target.value)}
@@ -256,10 +256,9 @@ export function FinanceShareEditor({
                     <option value={86400}>Days</option>
                   </DurationSelect>
                 </div>
-                <p className={styles.caption}>Choose 1 minute to 7 days.</p>
                 {!durationValid ? (
                   <p role="alert" className="text-sm text-destructive">
-                    Enter a whole number from 1 minute to 7 days.
+                    Enter a valid whole-number duration.
                   </p>
                 ) : null}
               </fieldset>
