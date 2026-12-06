@@ -94,6 +94,7 @@ def production_release_tools(root: Path, old_paths: tuple[str, ...]) -> list[str
         "scripts/ops/upsert_gcp_secret.py",
         *(f"deploy/{name}/bind_secrets.sh" for name in ("email-auth", "plg")),
         "scripts/ci/verify-prod-places-readiness.py",
+        "scripts/ci/verify_release_cycle_guard.py",
         "scripts/ci/cloudrun-retention.py",
         "scripts/ci/process_group.py",
         "scripts/ci/cloudrun-rollback.sh",

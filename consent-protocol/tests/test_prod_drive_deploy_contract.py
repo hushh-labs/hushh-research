@@ -568,6 +568,7 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
                 "promotion_approval.py",
                 "resolve-cloud-run-serving-state.py",
                 "verify-prod-places-readiness.py",
+                "verify_release_cycle_guard.py",
                 "passkey-domain-aliases.json",
             )
         ):
@@ -638,6 +639,9 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
     )
     assert (runner / "release-tools/verify-prod-places-readiness.py").read_text() == (
         ROOT / "scripts/ci/verify-prod-places-readiness.py"
+    ).read_text()
+    assert (runner / "release-tools/verify_release_cycle_guard.py").read_text() == (
+        ROOT / "scripts/ci/verify_release_cycle_guard.py"
     ).read_text()
     assert (repo / "scripts/ci/process_group.py").read_text() == (
         ROOT / "scripts/ci/process_group.py"
