@@ -21,6 +21,7 @@ from hushh_mcp.services import pod_mail_sync_state as state
 from hushh_mcp.services import private_mail_brief_batches as batches
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.mail_overview import MailHistoryExpired, MailOverviewError
+from hushh_mcp.services.mail_overview_brief import CORRECTION_TEXT
 from hushh_mcp.services.pod_mail_sync_state import (
     LEDGER_KEY,
     SealedStore,
@@ -962,6 +963,47 @@ async def test_a_conversation_that_could_not_be_verified_is_assessed_again_later
     last = (await sync(box, store, **options))[-1]
     assert model.messages == 12
     assert last["verification"]["recovering"] is False  # attempts used up: now it is said plainly
+
+
+@pytest.mark.asyncio
+async def test_the_repeat_ask_names_what_code_rejected_and_a_fixed_answer_leaves_nothing_unverified(
+    monkeypatch,
+):
+    prompts = []
+
+    async def model(prompt, *args, **kwargs):
+        payload = json.loads(prompt)
+        prompts.append(payload)
+        message = payload["messages"][0]
+        # The first answer states a number its quote does not carry; once told, it copies it right.
+        line = "The 7 parcels arrived." if "corrections" not in payload else "The parcel arrived."
+        return {
+            "none_reason": "",
+            "reminders": [],
+            "threads": [{"thread": message["thread"], "verdict": "update"}],
+            "updates": [
+                {
+                    "thread": message["thread"],
+                    "kind": "received",
+                    "after": {"ref": message["ref"], "quote": "Delivery confirmed"},
+                    "title": "Delivered",
+                    "line": line,
+                }
+            ],
+            "attention": [],
+        }
+
+    monkeypatch.setattr(batches.brief, "_run_gene", model)
+    box, (_log, store) = Mailbox(), pod()
+    box.add("fresh-update", "tFresh", days=2, text="Delivery confirmed")
+    last = (await sync(box, store))[-1]
+
+    assert len(prompts) == 2
+    assert "corrections" not in prompts[0]
+    assert prompts[1]["corrections"][0]["fix"] == [CORRECTION_TEXT["number_not_in_quote"]]
+    # Nothing the owner could be told "could not be verified" about: the update stands.
+    assert last["incomplete"] == [] and last["verification"]["threads"] == 0
+    assert [row["title"] for row in last["updates"]] == ["Delivered"]
 
 
 @pytest.mark.asyncio
