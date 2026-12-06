@@ -1594,10 +1594,6 @@ article[data-message-role="peer"] .messageCluster {
   --one-chat-row-active: var(--chat-row-active);
   background: #ffffff;
 }
-/* Keep the retained composer and navigation on the conversation's white canvas. */
-:global(body:has([data-direct-message-page][data-theme="light"]) [data-messages-dock]) {
-  background: #fff;
-}
 .page[data-theme="dark"] {
   --chat-accent: var(--chat-ios-accent);
   --chat-surface: #14161b;
