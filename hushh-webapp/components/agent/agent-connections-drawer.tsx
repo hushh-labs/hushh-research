@@ -32,6 +32,7 @@ import {
   isOpeningScrimSameGesture,
   isPrimarySidePanePointerDown,
   nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
   sidePaneRetainedClassName,
 } from "@/components/app-ui/side-pane-surface";
 import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-presentation";
@@ -345,7 +346,9 @@ export function AgentConnectionsDrawer({
               ) {
                 return;
               }
-              historyScrimPointerActivationRef.current = nowSidePaneTimestamp();
+              event.preventDefault();
+              event.stopPropagation();
+              historyScrimPointerActivationRef.current = recordSidePanePointerToggle("left");
               onOpenChange(false);
             }}
             onClick={(event) => {

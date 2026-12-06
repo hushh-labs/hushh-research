@@ -2595,10 +2595,12 @@ function MailPageContent({
           ) : null}
 
           {journeyVariant === "workspace" && !standaloneKyc ? (
-            <GmailWorkspaceNavigation
-              value={workspace}
-              onValueChange={setWorkspace}
-            />
+            <NativeMailReactOnly>
+              <GmailWorkspaceNavigation
+                value={workspace}
+                onValueChange={setWorkspace}
+              />
+            </NativeMailReactOnly>
           ) : null}
 
           {journeyVariant === "onboarding" ? mailStatusPanel : null}

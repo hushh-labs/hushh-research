@@ -1135,6 +1135,7 @@ export default function PkmAgentLabPageClient() {
       >
         <SurfaceInset className="space-y-4 px-4 py-4">
           <SegmentedTabs
+            tabSetId="pkm-agent-lab"
             value={activeTab}
             onValueChange={(v) => setActiveTab(v as typeof activeTab)}
             options={pkmAgentLabTabOptions}

@@ -1,6 +1,6 @@
 "use client";
 
-import { NativeFinanceRoute } from "./native-finance-workspace";
+import { NativeFinanceReactOnly, NativeFinanceRoute } from "./native-finance-workspace";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -10,6 +10,7 @@ import {
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { KaiFlow, type FlowState } from "@/components/kai/kai-flow";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
@@ -153,10 +154,16 @@ export function KaiMarketHubPage() {
           titleRole="agent"
           titleVisuallyHidden
         />
-        <TopShellTabs
-          tabSet={{ ...FINANCE_TAB_DEFINITION, activeValue: visibleTab }}
-          onValueChange={(value) => selectTab(value as PortfolioTab)}
-        />
+        <NativeFinanceReactOnly>
+          <TopBarRouteExtension width="agent">
+            <div data-top-chrome-collapse-consumer="">
+              <TopShellTabs
+                tabSet={{ ...FINANCE_TAB_DEFINITION, activeValue: visibleTab }}
+                onValueChange={(value) => selectTab(value as PortfolioTab)}
+              />
+            </div>
+          </TopBarRouteExtension>
+        </NativeFinanceReactOnly>
       </AppPageHeaderRegion>
       <KaiMarketHomeProvider>
       <SwipeViews

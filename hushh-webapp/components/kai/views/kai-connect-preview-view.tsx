@@ -25,6 +25,7 @@ import {
   kaiPreviewSectionTitleClassName,
   marketSurfaceVariablesClassName,
 } from "@/components/kai/shared/market-surface-theme";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 
 type ConnectTone = "indigo" | "teal" | "orange" | "purple" | "blue";
@@ -763,29 +764,19 @@ export function KaiConnectPreviewView() {
 
           <section className="mt-8">
             <SectionHeader title="Registered advisors" icon={UsersRound} tone="teal" />
-            <div className="mb-3.5 grid grid-cols-2 rounded-xl bg-[color:var(--one-surface)] p-[3px]">
-              {[
-                { id: "advisors" as const, label: "Advisors" },
-                { id: "firms" as const, label: "Firms" },
-              ].map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setDirectoryMode(item.id);
-                    if (searchQuery.trim()) setSearchQuery("");
-                  }}
-                  aria-pressed={directoryMode === item.id}
-                  className={cn(
-                    "rounded-[10px] px-2 py-2 text-[13px] font-semibold text-[color:var(--one-fg2)] transition-colors",
-                    directoryMode === item.id &&
-                      "bg-[color:var(--one-card)] text-[color:var(--one-fg)] shadow-[0_1px_4px_rgba(0,0,0,0.14)]"
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              className="mb-3.5"
+              value={directoryMode}
+              onValueChange={(next) => {
+                setDirectoryMode(next as "advisors" | "firms");
+                if (searchQuery.trim()) setSearchQuery("");
+              }}
+              ariaLabel="Registered advisors view"
+              options={[
+                { value: "advisors", label: "Advisors" },
+                { value: "firms", label: "Firms" },
+              ]}
+            />
             <div className="overflow-hidden rounded-[var(--app-card-radius-standard)] bg-[color:var(--one-card)] shadow-[var(--app-card-shadow-standard)]">
               {visibleProfiles.map((profile) => (
                 <AdvisorRow key={profile.id} profile={profile} onOpen={setSelectedProfile} />
