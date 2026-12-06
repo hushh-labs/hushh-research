@@ -722,6 +722,7 @@ async def _stream_one_text_turn_once(
         user_id=session_key,
         session_id=f"chat_{uuid.uuid4().hex}",
         state={
+            "temp:hussh:split_dynamic_context": True,
             "temp:hussh:turn_started_at": turn_started_at
             if turn_started_at is not None
             else time.time(),

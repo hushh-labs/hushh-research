@@ -34,6 +34,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from email.utils import getaddresses
 from typing import Any
 
 from cryptography.exceptions import InvalidTag
@@ -71,6 +72,7 @@ from hushh_mcp.services.gmail_reply_source_service import (
     seal_reply_source_ref,
 )
 from hushh_mcp.services.gmail_semantic_ranker import clean_snippet
+from hushh_mcp.services.mail_reaction import reaction_in
 
 _PURPOSE = b"one-mail-overview-source-v1"
 _REF_PREFIX = "ms1."
@@ -110,6 +112,12 @@ _THREAD_MEMBER_PAGE = 50
 _THREAD_CONCURRENCY = 4
 _HISTORY_PAGE_SIZE = 500
 _HISTORY_TYPES = ("messageAdded", "messageDeleted", "labelAdded", "labelRemoved")
+# A label change matters to what One shows only when it is one of these: the two importance marks
+# the owner (or Gmail) puts on a message, or a label that takes a message out of or back into the
+# conversation. Reading, archiving, categories and every other label change the mailbox, not what
+# a conversation says, so they cost no Gmail read and no model call.
+IMPORTANCE_LABELS = frozenset({"STARRED", "IMPORTANT"})
+_RELEVANT_LABELS = IMPORTANCE_LABELS | _NOT_IN_CONVERSATION
 _HISTORY_ID = re.compile(r"\d{1,30}\Z")
 _ATTACHMENT_NAME_BYTES = 120
 _NO_SUBJECT = "(no subject)"
@@ -495,7 +503,17 @@ class OverviewMailReader(GmailMetadataReader):
                     at = int(message.get("internalDate") or 0) // 1000
                 except (TypeError, ValueError):
                     at = 0
-                members.append({"id": identity, "at": at, "sent": "SENT" in labels})
+                members.append(
+                    {
+                        "id": identity,
+                        "at": at,
+                        "sent": "SENT" in labels,
+                        # The owner's own marks. They are part of what a conversation is to the owner,
+                        # so a change in either is a change in the conversation.
+                        "starred": "STARRED" in labels,
+                        "important": "IMPORTANT" in labels,
+                    }
+                )
             states[thread_id] = {"members": members or None}
         return states
 
@@ -515,7 +533,14 @@ class OverviewMailReader(GmailMetadataReader):
                 "startHistoryId": start,
                 "historyTypes": list(_HISTORY_TYPES),
                 "maxResults": _HISTORY_PAGE_SIZE,
-                "fields": "history(messages(id,threadId)),nextPageToken,historyId",
+                "fields": (
+                    "history(messages(id,threadId),"
+                    "messagesAdded(message(id,threadId)),"
+                    "messagesDeleted(message(id,threadId)),"
+                    "labelsAdded(message(id,threadId),labelIds),"
+                    "labelsRemoved(message(id,threadId),labelIds)),"
+                    "nextPageToken,historyId"
+                ),
             }
             if page_token:
                 params["pageToken"] = page_token
@@ -532,14 +557,52 @@ class OverviewMailReader(GmailMetadataReader):
             ):
                 raise GmailMetadataError("invalid_response")
             threads: list[str] = []
+            starred: set[str] = set()
+            ignored = 0
+
+            def thread_of(message: Any) -> str:
+                thread = (message or {}).get("threadId") or (message or {}).get("id")
+                if not isinstance(thread, str) or not _ID.fullmatch(thread):
+                    raise GmailMetadataError("invalid_response")
+                return thread
+
+            def note(thread: str) -> None:
+                if thread not in threads:
+                    threads.append(thread)
+
             for record in page.get("history") or []:
-                for message in (record or {}).get("messages") or []:
-                    thread = (message or {}).get("threadId") or (message or {}).get("id")
-                    if not isinstance(thread, str) or not _ID.fullmatch(thread):
-                        raise GmailMetadataError("invalid_response")
-                    if thread not in threads:
-                        threads.append(thread)
-            return {"threads": threads, "history_id": newest, "next": following or None}
+                record = record or {}
+                typed = False
+                for key in ("messagesAdded", "messagesDeleted"):
+                    for entry in record.get(key) or []:
+                        typed = True
+                        note(thread_of((entry or {}).get("message")))
+                for key in ("labelsAdded", "labelsRemoved"):
+                    for entry in record.get(key) or []:
+                        typed = True
+                        thread = thread_of((entry or {}).get("message"))
+                        labels = (entry or {}).get("labelIds") or []
+                        if not isinstance(labels, list):
+                            raise GmailMetadataError("invalid_response")
+                        if _RELEVANT_LABELS.intersection(labels):
+                            note(thread)
+                            if IMPORTANCE_LABELS.intersection(labels):
+                                starred.add(thread)
+                        else:
+                            ignored += 1
+                if not typed:
+                    # A record that names its messages and no change type: any of them may have changed.
+                    for message in record.get("messages") or []:
+                        note(thread_of(message))
+            return {
+                "threads": threads,
+                "history_id": newest,
+                "next": following or None,
+                # Conversations whose importance marks changed, and how many label changes could not
+                # affect any conversation. Counts only; nothing here is mail content.
+                "marked": sorted(starred),
+                "ignored": ignored,
+            }
 
         return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=30.0)
 
@@ -624,9 +687,17 @@ class OverviewMailReader(GmailMetadataReader):
             text = message_text(payload["payload"])
         except MessageTextError:
             raise GmailMetadataError("invalid_response") from None
+        # A Gmail reaction is a message in the conversation, but it is not a request, an answer or a
+        # thing anyone wrote: it is who reacted, with what, to which message. It carries no text.
+        reaction = reaction_in(payload.get("payload"))
+        if reaction is not None:
+            text = ""
         text, text_cut = cap_utf8(text, text_bytes or BRIEF_TEXT_BYTES)
         subject, _ = _label(headers.get("subject"), 320)
         details = _extract_attachment_details(payload.get("payload"))
+        to_addresses = _addresses(headers.get("to", ""))
+        cc_addresses = _addresses(headers.get("cc", ""))
+        me = (self._account_email or "").strip().lower()
         return {
             "message_id": str(payload["id"]),
             "thread_id": str(payload.get("threadId") or ""),
@@ -634,9 +705,26 @@ class OverviewMailReader(GmailMetadataReader):
             "from_name": _label(name, 160)[0] or None,
             "from_address": (address or "").strip().lower() or None,
             "to": _recipient_label(headers.get("to", "")) or None,
+            # Whether the owner was written to or only copied, and who else was on it. The addresses
+            # only feed the owner's own contact counts; they are never shown or sent to the model.
+            "audience": (
+                "direct"
+                if me and me in to_addresses
+                else "copied"
+                if me and me in cc_addresses
+                else None
+            ),
+            "recipients": len(to_addresses | cc_addresses),
+            "to_addresses": sorted(to_addresses)[:8],
             "subject": _field(subject, _NO_SUBJECT),
             "received_at": received.isoformat(),
             "unread": "UNREAD" in labels,
+            "starred": "STARRED" in labels,
+            "important": "IMPORTANT" in labels,
+            "reaction": reaction,
+            # Only to tell which message a reaction is about; never shown and never sent on.
+            "header_id": _header_id(headers.get("message-id")),
+            "reply_to_header": _header_id(headers.get("in-reply-to")),
             "text": text,
             "text_cut": text_cut,
             "attachments": [
@@ -706,6 +794,25 @@ class OverviewMailReader(GmailMetadataReader):
 
         result: list[dict[str, Any]] = await self._session(body, reads_bodies=True)
         return result
+
+
+def _addresses(value: Any) -> set[str]:
+    """The lowercase addresses in a To or Cc header. Never more than 40, never a name."""
+    if not isinstance(value, str) or len(value) > 8000:
+        return set()
+    return {
+        address.strip().lower()
+        for _, address in getaddresses([value])[:40]
+        if address and "@" in address
+    }
+
+
+def _header_id(value: Any) -> str | None:
+    """An RFC 5322 message id as written between its angle brackets, or None."""
+    if not isinstance(value, str):
+        return None
+    found = re.search(r"<([^<>\s]{1,300})>", value)
+    return found.group(1) if found else None
 
 
 RequireAccess = Callable[[], Awaitable[None]]

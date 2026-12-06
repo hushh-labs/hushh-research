@@ -114,6 +114,7 @@ const briefOf = (items: AttentionItem[] = [], updates: UpdateItem[] = [], messag
   coverage: { messages, windowDays: 21, mayBePartial: false },
   attention: items,
   updates,
+  reminders: [],
 });
 
 function props(over: Partial<MailBriefSectionsProps> = {}): MailBriefSectionsProps {
@@ -175,27 +176,27 @@ describe("Needs your attention", () => {
     expect(classes.map((value) => value.includes("pillPrimary"))).toEqual([true, false, false]);
   });
 
-  it("shows at most three and links to Follow-ups with the real count", () => {
+  it("shows at most four, two rows of two, and links to Follow-ups with the real count", () => {
     const onOpenFollowups = vi.fn();
-    const items = ["a", "b", "c", "d", "e"].map((name) => attention(name));
+    const items = ["a", "b", "c", "d", "e", "f"].map((name) => attention(name));
     render(<MailBriefSections {...props({ brief: part(briefOf(items)), onOpenFollowups })} />);
 
-    expect(screen.getAllByTestId("attention-card")).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: "All 5 in Follow-ups" }));
+    expect(screen.getAllByTestId("attention-card")).toHaveLength(4);
+    fireEvent.click(screen.getByRole("button", { name: "All 6 in Follow-ups" }));
     expect(onOpenFollowups).toHaveBeenCalledOnce();
   });
 
-  it("opens the chosen card’s email and reveals the fourth private suggestion in place", () => {
+  it("opens the chosen card’s email and reveals the fifth private suggestion in place", () => {
     const onWhy = vi.fn();
     const onDraft = vi.fn();
-    const items = ["a", "b", "c", "d"].map(name => attention(name));
+    const items = ["a", "b", "c", "d", "e"].map(name => attention(name));
     render(<MailBriefSections {...props({inlineSuggestions: true, brief: part(briefOf(items)), onWhy, onDraft})} />);
     fireEvent.click(screen.getByRole("button", {name: "Open email: Task b"}));
     expect(onWhy).toHaveBeenCalledWith({title: "Task b", evidence: items[1]!.evidence, openFirst: true});
     expect(onDraft).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", {name: "Show all 4"}));
-    fireEvent.click(within(screen.getAllByTestId("attention-card")[3]!).getByTestId("attention-action"));
-    expect(onDraft).toHaveBeenCalledWith({key: "att_d", sourceId: sid("d"), draft: null});
+    fireEvent.click(screen.getByRole("button", {name: "Show all 5"}));
+    fireEvent.click(within(screen.getAllByTestId("attention-card")[4]!).getByTestId("attention-action"));
+    expect(onDraft).toHaveBeenCalledWith({key: "att_e", sourceId: sid("e"), draft: null});
   });
 
   it("offers no Follow-ups link when everything is already on screen", () => {
@@ -252,6 +253,16 @@ describe("one card for a conversation with several requests", () => {
     expect(rows[1]).toHaveTextContent("Needed by 6 December");
     expect(rows[2]).toHaveTextContent("Send the signed NDA");
     expect(rows[2]).toHaveTextContent("Done");
+  });
+
+  it("says a request was withdrawn, not done, when a later email in another conversation cancelled it", () => {
+    const item = severalRequests();
+    item.obligations[2] = { ...item.obligations[2]!, closedBy: { outcome: "cancelled" } };
+    render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
+    const rows = screen.getAllByTestId("attention-obligation");
+    expect(rows[2]).toHaveTextContent("Withdrawn");
+    expect(rows[2]).not.toHaveTextContent("Done");
+    expect(screen.getByRole("button", { name: "Withdrawn: Send the signed NDA. Why this?" })).toBeVisible();
   });
 
   it("opens the proof of one request, including what settled it, without opening the others", () => {
@@ -432,14 +443,14 @@ describe("Recent updates", () => {
     expect(onDraft).toHaveBeenCalledWith({ key: "upd_1", sourceId: sid("yes"), draft: "Thank you, Priya." });
   });
 
-  it("offers no draft for an update that does not call for one, and still shows why", () => {
+  it("offers no draft for an update that does not call for one, and still opens the email behind it", () => {
     const onWhy = vi.fn();
     const quiet = update({ kind: "change", action: { kind: "none", sourceId: null, draft: null } });
     render(<MailBriefSections {...props({ brief: part(briefOf([], [quiet])), onWhy })} />);
 
     expect(screen.queryByTestId("update-action")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Why this?" }));
-    expect(onWhy).toHaveBeenCalledWith({ title: "Proposal approved", reason: quiet.line, evidence: quiet.evidence });
+    fireEvent.click(screen.getByRole("button", { name: "View email" }));
+    expect(onWhy).toHaveBeenCalledWith({ title: "Proposal approved", reason: quiet.line, evidence: [quiet.evidence[0]], openFirst: true });
   });
 
   it("shows a saved price rise and opens its exact Receipts finding", () => {
@@ -464,6 +475,52 @@ describe("Recent updates", () => {
     expect(screen.getByRole("heading", { name: "Netflix renewal increases by ₹600" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /Open in Receipts/ }));
     expect(onOpenReceipt).toHaveBeenCalledWith("f_price_1");
+  });
+});
+
+describe("what matters most", () => {
+  it("marks only what the product justified, and says why in Why this?", () => {
+    const onWhy = vi.fn();
+    const urgent = attention("u", { priority: { level: "urgent", why: "A payment is due tomorrow." } });
+    const routine = attention("r", { priority: { level: "routine", why: null } });
+    const plain = attention("p");
+    render(<MailBriefSections {...props({ brief: part(briefOf([urgent, routine, plain])), onWhy })} />);
+
+    const marks = screen.getAllByTestId("attention-priority");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveTextContent("Urgent");
+    expect(marks[0]).toHaveAttribute("data-level", "urgent");
+    fireEvent.click(within(screen.getAllByTestId("attention-card")[0]!).getByRole("button", { name: "Why this?" }));
+    expect(onWhy.mock.calls[0]![0].reason).toContain("Urgent: A payment is due tomorrow.");
+  });
+
+  it("marks an important update with its reason and none that is routine", () => {
+    const important = update({ id: "upd_i", priority: { level: "important", why: "The meeting time changed." } });
+    const routine = update({ id: "upd_r", title: "Order shipped" });
+    render(<MailBriefSections {...props({ brief: part(briefOf([], [important, routine])) })} />);
+    const notes = screen.getAllByTestId("update-priority");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toHaveTextContent("Important · The meeting time changed.");
+  });
+
+  it("draws each kind of update differently: a tick, a change, a document", () => {
+    const kinds = ["approval", "confirmation", "change", "received"] as const;
+    render(
+      <MailBriefSections
+        {...props({ brief: part(briefOf([], kinds.map(kind => update({ id: `upd_${kind}`, kind, title: `Update ${kind}`, action: { kind: "none", sourceId: null, draft: null } })))) })}
+      />,
+    );
+    const icons = screen.getAllByTestId("update-row").map(row => row.querySelector("[data-kind]")?.getAttribute("data-kind"));
+    expect(icons).toEqual([...kinds]);
+  });
+
+  it("says unchecked updates are being checked again while recovery is under way, and otherwise that they could not be verified", () => {
+    const base = briefOf([], [update()]);
+    const { rerender } = render(<MailBriefSections {...props({ brief: part({ ...base, incomplete: ["updates"], verification: { threads: 1, recovering: true } }) })} />);
+    expect(screen.getByText("Checking some updates again.")).toBeVisible();
+    rerender(<MailBriefSections {...props({ brief: part({ ...base, incomplete: ["updates"], verification: { threads: 1, recovering: false } }) })} />);
+    expect(screen.getByText("Some updates could not be verified.")).toBeVisible();
+    expect(screen.queryByText("Checking some updates again.")).toBeNull();
   });
 });
 

@@ -152,6 +152,24 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  it("delivers the first valid native goal draft once through the review handler", async () => {
+    const proposal = { status: "proposal_ready", type: "goals.plan", title: "Plan launch",
+      outcome: "Agenda approved", category: null, steps: ["Draft agenda"], taskIds: ["untrusted"] };
+    const frame = (response: typeof proposal) => `data: ${JSON.stringify({ author: "one", content: { parts: [
+      { functionResponse: { name: "propose_goal_plan", response } },
+    ] } })}\n\n`;
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame({ ...proposal, steps: [""] }) +
+      frame(proposal) + frame(proposal) + 'event: done\ndata: {}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const onGoalPlanProposal = vi.fn();
+    await streamAgentChat({ ...input, mainChat: true, message: "Help me plan the launch", handlers: { onGoalPlanProposal } });
+    expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ title: "Plan launch", outcome: "Agenda approved",
+      category: null, steps: ["Draft agenda"], taskIds: [] });
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
   it("uses the inline-capable AG-UI transport on a pod that only supports native text and visuals", async () => {
     await streamAgentChat({ ...input, locationChatReview: true });
     expect(mockTransport.runAgent.mock.calls[0][0].forwardedProps).toMatchObject({ locationChatReview: true });
@@ -2194,6 +2212,77 @@ describe("AG-UI Agent One client", () => {
         personRef: "person_1234567890123456",
         scopeRefs: ["opaque_scope"],
       },
+    });
+  });
+
+  it("deduplicates a parked action directive emitted via both TOOL_CALL_RESULT and STATE_DELTA", async () => {
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent?.({
+        event: {
+          type: "TOOL_CALL_START",
+          toolCallId: "tc-nav-1",
+          toolCallName: "run_app_action",
+        },
+      });
+      subscriber.onToolCallResultEvent?.({
+        event: {
+          type: "TOOL_CALL_RESULT",
+          toolCallId: "tc-nav-1",
+          messageId: "msg-nav-1",
+          content: JSON.stringify({
+            status: "ready_to_run",
+            directive: {
+              actionId: "route.profile",
+              slots: {},
+              needsConfirmation: false,
+              trustedActivationRequired: false,
+            },
+            message: "Opening Profile.",
+          }),
+        },
+      });
+      subscriber.onStateDeltaEvent?.({
+        event: {
+          type: "STATE_DELTA",
+          delta: [
+            {
+              op: "add",
+              path: "/hussh:pending_directive:route.profile",
+              value: {
+                kind: "action",
+                payload: {
+                  actionId: "route.profile",
+                  slots: {},
+                  needsConfirmation: false,
+                  trustedActivationRequired: false,
+                },
+              },
+            },
+          ],
+        },
+      });
+      subscriber.onRunFinishedEvent?.({
+        event: { type: "RUN_FINISHED" },
+        outcome: "success",
+      } as never);
+    };
+
+    const waiting: Array<Record<string, unknown>> = [];
+    await streamAgentChat({
+      vaultKey: TEST_VAULT_KEY,
+      userId: "user-1",
+      message: "Open my profile",
+      conversationId: "thread-dedupe-nav",
+      vaultOwnerToken: "owner-token",
+      handlers: {
+        onToolWaiting: (event) => waiting.push(event as unknown as Record<string, unknown>),
+      },
+    });
+
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({
+      actionId: "route.profile",
+      callId: "tc-nav-1:directive",
     });
   });
 

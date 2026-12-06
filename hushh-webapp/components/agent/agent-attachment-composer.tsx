@@ -112,6 +112,14 @@ const ACCEPTED_DEVICE_FILES = [
   ".js",
   ".jsx",
   ".sql",
+  ".sh",
+  ".swift",
+  ".kt",
+  ".go",
+  ".rs",
+  ".java",
+  ".log",
+  ".html",
 ].join(",");
 
 export function AgentAttachmentLeadingControls({
@@ -433,20 +441,73 @@ export function AgentAttachmentLeadingControls({
     }
   }, [atLimit, disabled, ensureUnlocked, onSelectLocalFiles, ownerId, vaultKey, vaultOwnerToken]);
 
+  const keyboardModuleRef = useRef<typeof import("@capacitor/keyboard") | null>(null);
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    void import("@capacitor/keyboard")
+      .then((mod) => {
+        if (active) keyboardModuleRef.current = mod;
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const dismissKeyboardForAttachment = useCallback(() => {
+    if (typeof document !== "undefined") {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (active.tagName === "TEXTAREA" ||
+          active.tagName === "INPUT" ||
+          active.isContentEditable)
+      ) {
+        active.blur();
+      }
+    }
+    if (Capacitor.isNativePlatform()) {
+      const loaded = keyboardModuleRef.current;
+      if (loaded) {
+        void loaded.Keyboard.hide().catch(() => undefined);
+      } else {
+        void import("@capacitor/keyboard")
+          .then((mod) => {
+            keyboardModuleRef.current = mod;
+            return mod.Keyboard.hide();
+          })
+          .catch(() => undefined);
+      }
+    }
+  }, []);
+
+  const handleMenuOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) {
+        dismissKeyboardForAttachment();
+      }
+      setMenuOpen(nextOpen);
+    },
+    [dismissKeyboardForAttachment],
+  );
+
   useEffect(() => {
     const nextSignal = openSignal ?? 0;
     if (nextSignal === handledOpenSignalRef.current) return;
     handledOpenSignalRef.current = nextSignal;
     if (nextSignal > 0 && !disabled) {
+      dismissKeyboardForAttachment();
       setMenuOpen(true);
     }
-  }, [disabled, openSignal]);
+  }, [disabled, dismissKeyboardForAttachment, openSignal]);
 
   useEffect(() => {
     if (!nativeAttachRequest) return;
     if (nativeAttachRequest.seq === handledAttachSeqRef.current) return;
     handledAttachSeqRef.current = nativeAttachRequest.seq;
     if (disabled) return;
+    dismissKeyboardForAttachment();
     if (atLimit) {
       toast.error(`Up to ${MAX_CHAT_ATTACHMENTS} files can be attached per message.`);
       return;
@@ -474,6 +535,7 @@ export function AgentAttachmentLeadingControls({
   }, [
     atLimit,
     disabled,
+    dismissKeyboardForAttachment,
     ensureUnlocked,
     loadOneFilesEntries,
     nativeAttachRequest,
@@ -524,13 +586,20 @@ export function AgentAttachmentLeadingControls({
         if (disabled) return;
         if (event.pointerType === "mouse" && event.button !== 0) return;
         if (event.button > 0) return;
-        // Start attachment sheet/popover animation on Frame 1 (0ms pointerdown)
-        // instead of waiting 80-150ms for finger release.
+        // Dismiss any active soft keyboard synchronously BEFORE toggling the
+        // sheet (never inside React's state updater) so tapping + closes the
+        // keyboard cleanly instead of leaving or re-popping it.
         triggerPointerActivatedAtRef.current = Date.now();
         event.preventDefault();
-        setMenuOpen((prev) => !prev);
+        event.stopPropagation();
+        const nextOpen = !menuOpen;
+        if (nextOpen) {
+          dismissKeyboardForAttachment();
+        }
+        setMenuOpen(nextOpen);
       }}
       onClick={(event) => {
+        event.stopPropagation();
         if (
           event.detail > 0 &&
           triggerPointerActivatedAtRef.current > 0 &&
@@ -539,6 +608,7 @@ export function AgentAttachmentLeadingControls({
           event.preventDefault();
           return;
         }
+        if (!menuOpen) dismissKeyboardForAttachment();
       }}
       className={cn(
         "group !border-0 !shadow-none !bg-transparent relative size-11 shrink-0 rounded-full text-foreground/80 hover:text-foreground dark:text-white/85 dark:hover:text-white",
@@ -823,13 +893,14 @@ export function AgentAttachmentLeadingControls({
   return (
     <div className={hideTrigger ? "contents" : "flex shrink-0 items-center"}>
       {isMobile ? (
-        <Sheet open={menuOpen} onOpenChange={setMenuOpen} modal>
+        <Sheet open={menuOpen} onOpenChange={handleMenuOpenChange} modal>
           {hideTrigger ? null : <SheetTrigger asChild>{triggerButton}</SheetTrigger>}
           <SheetContent
             side="bottom"
             data-testid="agent-chat-attach-sheet"
             overlayClassName="[--app-scrim-filter:none]"
             onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
             className="mx-auto gap-2 rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))] px-4 pb-6 pt-1 shadow-[0_-18px_48px_-24px_rgba(15,23,42,0.28)] [contain:layout_style_paint] sm:max-w-lg"
           >
             <SheetHeader className={cn("pb-1.5 text-left", inSubmenu && "sr-only")}>
@@ -852,7 +923,7 @@ export function AgentAttachmentLeadingControls({
           </SheetContent>
         </Sheet>
       ) : (
-        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <Popover open={menuOpen} onOpenChange={handleMenuOpenChange}>
           {hideTrigger ? null : <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>}
           <PopoverContent
             data-testid="agent-chat-attach-popover"
@@ -1084,9 +1155,23 @@ export function AgentAttachmentDraftTray({
         const isBusy =
           item.status === "optimizing" || isWaking || item.status === "uploading";
         const isError = item.status === "error";
-        const canPromote = Boolean(
-          item.status === "ready" && item.fileId && onPromote,
+        const isCoreMarkdown = (CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(
+          item.name.toLowerCase(),
         );
+        const isAlreadySavedInLibrary =
+          item.source === "one_files" || Boolean(item.promoted);
+        const canPromote = Boolean(
+          item.status === "ready" &&
+            item.fileId &&
+            onPromote &&
+            !isCoreMarkdown &&
+            item.source !== "one_files",
+        );
+        const readyLabel = isCoreMarkdown
+          ? "Core file"
+          : isAlreadySavedInLibrary
+            ? "In One Files"
+            : "Encrypted 90d";
         const subtitle = isBusy ? (
           <>
             <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
@@ -1107,8 +1192,7 @@ export function AgentAttachmentDraftTray({
           <>
             <Check className="size-3 shrink-0 text-emerald-500" aria-hidden="true" />
             <span className="truncate">
-              {formatAttachmentSize(item.byteSize)} ·{" "}
-              {item.promoted ? "Saved in Files" : "Encrypted 90d"}
+              {formatAttachmentSize(item.byteSize)} · {readyLabel}
             </span>
           </>
         );

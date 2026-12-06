@@ -112,6 +112,7 @@ import {
 import { requestAgentConversationAfterRoute } from "@/lib/agent/agent-voice-settings";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
@@ -1874,12 +1875,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }
 
   const laneSwitcher = (
-    <div className={styles.laneSwitcher} role="tablist" aria-label="Message lanes">
-      <button type="button" role="tab" aria-selected={lane === "people"}
-        onClick={() => chooseLane("people")}>People <span className={styles.laneCount}>{inboxItems.length}</span></button>
-      <button type="button" role="tab" aria-selected={lane === "circles"}
-        onClick={() => chooseLane("circles")}>Circles <span className={styles.laneCount}>{circleCount}</span></button>
-    </div>
+    <SegmentedTabs
+      value={lane}
+      onValueChange={(next) => chooseLane(next as "people" | "circles")}
+      ariaLabel="Message lanes"
+      options={[
+        {
+          value: "people",
+          label: "People",
+          accessibleLabel: `People ${inboxItems.length}`,
+          badge: inboxItems.length,
+        },
+        {
+          value: "circles",
+          label: "Circles",
+          accessibleLabel: `Circles ${circleCount}`,
+          badge: circleCount,
+        },
+      ]}
+    />
   );
   const themeToggle = (
     <button type="button" className={styles.refreshButton}

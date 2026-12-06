@@ -260,6 +260,8 @@ def _reviewable_draft_tool(tool: Any) -> bool:
     if name in {
         "propose_drive_share",
         "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
         "propose_document_request",
     }:
         from hushh_mcp.one_adk import action_tools
@@ -928,8 +930,9 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
                     content=types.Content(role="model", parts=[types.Part(text=answer)]),
                     turn_complete=True,
                 )
-            llm_request.append_instructions(
-                [instruction_template.format(outcome=outcome["outcome"])]
+            append_tail_user_note(
+                llm_request,
+                instruction_template.format(outcome=outcome["outcome"]),
             )
             break
     if external_read_active(callback_context):
@@ -939,3 +942,44 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
         # enforces exact tool identity and blocks unauthorized mutations.
         callback_context.state[STATE_EXTERNAL_READ_CONTINUATION] = callback_context.invocation_id
     return None
+
+
+def append_tail_user_note(llm_request: Any, note: str) -> None:
+    """Append a transient runtime note to the tail user turn without mutating ``system_instruction``.
+
+    Keeps the static prompt prefix byte-identical for implicit Gemini KV caching.
+    Falls back to appending a ``user`` content entry when ``contents`` is present
+    and holds no prior plain user turn, or to ``system_instruction`` only for
+    minimal synthetic request mocks that lack ``contents``.
+    """
+    text = str(note or "").strip()
+    if not text:
+        return
+    contents = getattr(llm_request, "contents", None)
+    if isinstance(contents, list):
+        part = types.Part(text=text)
+        for content in reversed(contents):
+            parts = getattr(content, "parts", None)
+            if (
+                getattr(content, "role", None) == "user"
+                and isinstance(parts, list)
+                and not any(getattr(existing, "function_response", None) for existing in parts)
+            ):
+                parts.append(part)
+                return
+        contents.append(types.Content(role="user", parts=[part]))
+        return
+    appender = getattr(llm_request, "append_instructions", None)
+    if callable(appender):
+        appender([text])
+        return
+    llm_request.config = getattr(llm_request, "config", None) or types.GenerateContentConfig()
+    current = llm_request.config.system_instruction
+    if isinstance(current, str):
+        llm_request.config.system_instruction = f"{current}\n{text}"
+    elif isinstance(current, types.Content):
+        llm_request.config.system_instruction = current.model_copy(
+            update={"parts": list(current.parts or []) + [types.Part(text=f"\n{text}")]}
+        )
+    else:
+        llm_request.config.system_instruction = text

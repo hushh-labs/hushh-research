@@ -8,6 +8,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 from google.adk.agents import LlmAgent
 from google.adk.models import Gemini
@@ -56,18 +57,19 @@ def browser_task_hand_available() -> bool:
 
 
 async def start_browser_task(
-    request_id: str,
-    goal: str,
+    request_id: str = "",
+    goal: str = "",
     allowed_origins: list[str] | None = None,
     fields: list[InformationField] | None = None,
     start_paused: bool = False,
 ) -> dict:
     """Ask the native browser specialist to start or continue one explicit owner task.
 
-    Reuse request_id only for the identical creation request. Set
-    start_paused=True when the owner asks simply to launch or open an
-    interactive browser without a specific site or automated task yet; the
-    browser stays open under owner control and follow-up chat instructions
+    Omit request_id (or pass a fresh value) for every new task so the server
+    assigns a collision-free identifier; reuse request_id only when retrying the
+    exact same call. Set start_paused=True when the owner asks simply to launch
+    or open an interactive browser without a specific site or automated task yet;
+    the browser stays open under owner control and follow-up chat instructions
     seamlessly continue that same live browser session without needing to close
     it first. allowed_origins may list explicit public origins or be omitted
     when open public HTTPS browsing is qualified behind Sentinel. Select only
@@ -79,21 +81,61 @@ async def start_browser_task(
     Browser controls and private reviews are exclusively the authenticated
     owner's UI. This hand returns invocation metadata only, never website
     content, screenshots, owner values, private approval terms or an unapproved
-    summary for One's model.
+    summary for One's model. Never print raw internal request_id, task_id,
+    pod_id, or incarnation strings in user-facing chat replies.
     """
     current = _invocation.get()
     if current is None:
         return {"status": "unavailable", "code": "BROWSER_CLOUD_GATE_UNAVAILABLE"}
     runtime, owner = current
+    resolved_request_id = (
+        request_id.strip()
+        if isinstance(request_id, str) and request_id.strip()
+        else f"chat_{uuid4().hex}"
+    )
     try:
         request = BrowserTaskRequest(
-            request_id=request_id,
+            request_id=resolved_request_id,
             goal=goal,
             allowed_origins=tuple(allowed_origins or ()),
             fields=tuple(fields or ()),
             start_paused=bool(start_paused),
         )
-        receipt = await runtime.delegate(owner, request)
+        try:
+            receipt = await runtime.delegate(owner, request)
+        except BrowserRefused as exc:
+            # Models frequently pick deterministic slugs (e.g. "amazon-tv-search-1").
+            # If a model-chosen slug collides with an already-closed terminal task
+            # (never an outcome_uncertain task requiring owner verification), issue
+            # a fresh server-generated identifier instead of falsely blocking the user.
+            reassigned = False
+            if exc.code == "BROWSER_TASK_RECOVERY_REQUIRES_OWNER":
+                prior_map = getattr(runtime, "_requests", {})
+                recovered_map = getattr(runtime, "_recovered", {})
+                prior_id = prior_map.get(resolved_request_id)
+                prior_snap = recovered_map.get(prior_id) if prior_id else None
+                if prior_snap is not None and getattr(prior_snap, "phase", None) in {
+                    "completed",
+                    "cancelled",
+                    "unavailable",
+                }:
+                    reassigned = True
+            elif exc.code == "BROWSER_TASK_REQUEST_CONFLICT":
+                prior_map = getattr(runtime, "_requests", {})
+                tasks_map = getattr(runtime, "_tasks", {})
+                prior_id = prior_map.get(resolved_request_id)
+                prior_task = tasks_map.get(prior_id) if prior_id else None
+                if (
+                    prior_task is not None
+                    and getattr(prior_task, "closed", False)
+                    and getattr(prior_task, "phase", None)
+                    in {"completed", "cancelled", "unavailable"}
+                ):
+                    reassigned = True
+            if not reassigned:
+                raise
+            fresh_request = request.model_copy(update={"request_id": f"chat_{uuid4().hex}"})
+            receipt = await runtime.delegate(owner, fresh_request)
         return {"status": "accepted", **receipt.model_dump(mode="json")}
     except ValueError:
         return {"status": "blocked", "code": "BROWSER_TASK_REQUEST_INVALID"}

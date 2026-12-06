@@ -7,9 +7,10 @@ import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { requestProfilePaneOpen, requestProfilePanePrewarm } from "@/lib/navigation/profile-pane";
 import { ShellActionSurface } from "./shell-action-surface";
 import {
+  isCrossControlSidePaneGhostClick,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
-  nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
 } from "./side-pane-surface";
 
 /** The signed-in Profile trigger shared by the top shell and route-owned headers. */
@@ -26,12 +27,20 @@ export function OpenProfileAction({ avatarUrl, displayName }: {
     onFocus={requestProfilePanePrewarm}
     onPointerDown={(event) => {
       if (!isPrimarySidePanePointerDown(event)) return;
-      lastPointerActivationRef.current = nowSidePaneTimestamp();
+      event.preventDefault();
+      event.stopPropagation();
+      lastPointerActivationRef.current = recordSidePanePointerToggle("right");
       appHaptic("light");
       requestProfilePaneOpen("tap", event.currentTarget);
     }}
     onClick={(event) => {
-      if (isDuplicateSidePaneClick(event, lastPointerActivationRef.current)) return;
+      if (
+        isDuplicateSidePaneClick(event, lastPointerActivationRef.current) ||
+        isCrossControlSidePaneGhostClick(event, "right")
+      ) {
+        event.preventDefault();
+        return;
+      }
       appHaptic("light");
       requestProfilePaneOpen("tap", event.currentTarget);
     }}

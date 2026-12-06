@@ -81,6 +81,8 @@ describe("SettingsService", () => {
     it("keeps experimental native rendering off by default and retains the device choice across unrelated writes and reset", async () => {
       expect(DEFAULT_SETTINGS.experimentalNativeInterface).toBe(false);
       expect(PRODUCTION_SETTINGS.experimentalNativeInterface).toBe(false);
+      expect(DEFAULT_SETTINGS.showAgentTrace).toBe(false);
+      expect(PRODUCTION_SETTINGS.showAgentTrace).toBe(false);
       await SettingsService.updateSettings({ experimentalNativeInterface: true });
       await SettingsService.updateSettings({ theme: "dark" });
       expect(JSON.parse(mockPreferences.set.mock.calls.at(-1)![0].value)).toMatchObject({ experimentalNativeInterface: true, theme: "dark" });

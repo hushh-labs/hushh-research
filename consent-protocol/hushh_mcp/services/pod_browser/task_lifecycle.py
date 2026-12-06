@@ -7,6 +7,7 @@ update admission. BrowserTaskRuntime retains authenticated owner operations.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 
 from hushh_mcp.one_adk.computer_use_agent import BrowserTaskResultV1
@@ -22,6 +23,24 @@ from .task_contracts import (
     Phase,
 )
 from .task_state import BrowserTaskState
+
+logger = logging.getLogger(__name__)
+
+# Benign model-action or turn-budget stop codes where the browser process itself
+# is healthy and no uncertain side effect occurred. Pause under owner control so
+# the live page remains open for manual takeover or follow-up instead of wiping
+# the pane into a blank terminal state. Security, consent, SSRF, destination,
+# auth, rate-limit, and uncertain-outcome refusals still fail closed and close.
+_RECOVERABLE_OWNER_PAUSE_CODES: frozenset[str] = frozenset(
+    {
+        "BROWSER_NATIVE_ACTION_UNSUPPORTED",
+        "BROWSER_COORDINATES_INVALID",
+        "BROWSER_ACTION_INVALID",
+        "BROWSER_WAIT_LIMIT",
+        "BROWSER_MODEL_RESULT_MISSING",
+        "BROWSER_CONTINUATION_LIMIT",
+    }
+)
 
 
 class BrowserTaskLifecycle:
@@ -160,8 +179,29 @@ class BrowserTaskLifecycle:
                 "BROWSER_CREDENTIAL_VAULT_REQUIRED",
             }:
                 task.phase = "needs_owner"
+            elif (
+                code in _RECOVERABLE_OWNER_PAUSE_CODES
+                and task.control is not None
+                and task.control.control_owner in {"agent", "owner"}
+                and task.control.latest_frame is not None
+            ):
+                try:
+                    if task.control.control_owner == "agent":
+                        await task.control.take_control()
+                    task.phase = "needs_owner"
+                except Exception:
+                    task.phase = "unavailable"
             else:
                 task.phase = "unavailable"
+            # Metadata-only warning: never include URLs, goals, screenshots, or summaries.
+            # Use `reason=` rather than `code=` so OAuth `code=` log redaction preserves safe enum codes.
+            logger.warning(
+                "pod_browser.worker_stopped reason=%s phase=%s task_id=%s exc_type=%s",
+                code,
+                task.phase,
+                task.binding.task_id,
+                type(exc).__name__,
+            )
             close = task.phase in {"unavailable", "outcome_uncertain"}
             if not close:
                 await self._checkpoint(task)

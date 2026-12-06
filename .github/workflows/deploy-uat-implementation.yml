@@ -511,6 +511,7 @@ jobs:
           cp deploy/drive/resolve_protected_document_release.py "${RUNNER_TEMP}/release-tools/"
           cp deploy/drive/document_reader_compatibility.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/cloudrun-rollback.sh "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/verify_release_cycle_guard.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/process_group.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/await-prebuilt-image.sh "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/resolve-uat-verification-plan.py "${RUNNER_TEMP}/release-tools/"
@@ -657,6 +658,14 @@ jobs:
             printf '\n!deploy/email-auth/bind_secrets.sh\n' >> .gcloudignore
             printf '\n!deploy/plg/bind_secrets.sh\n!scripts/deploy/backend-capacity-settings.sh\n!scripts/deploy/backend-app-surface-settings.sh\n' >> .gcloudignore
           fi
+
+      - name: Enforce active YY.M.N release cycle alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "${RUNNER_TEMP}/release-tools/verify_release_cycle_guard.py" \
+            --manifest config/release-version.json \
+            --environment uat
 
       - name: Decide account generation admission before the deletion fence
         id: generation-admission
@@ -939,7 +948,6 @@ jobs:
 
       - name: Detect retired standalone Drive workers in UAT
         id: detect-drive-workers
-        if: steps.scope.outputs.deploy_backend == 'true'
         shell: bash
         run: |
           set -euo pipefail

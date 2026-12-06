@@ -6,6 +6,9 @@ import { isCashEquivalentHolding } from "@/lib/kai/holding-validation";
 import type { RecipientPayloadEnvelope } from "@/lib/one-location/encryption";
 
 export const financeSections = ["allocation", "performance", "holdings", "note"] as const;
+// Keep in sync with the backend Finance sharing policy. This is an input guard.
+export const FINANCE_SHARE_MAX_DURATION_SECONDS = 36_525 * 86_400;
+const financeShareDuration = z.number().int().min(60).max(FINANCE_SHARE_MAX_DURATION_SECONDS).nullable();
 export type FinanceSection = typeof financeSections[number];
 export type FinanceSelection = { sections: FinanceSection[]; holdingSymbols: string[]; showAmounts: boolean; note: string };
 export type FinanceSource = { kind: "statement" | "plaid"; snapshotId: string | null; representation?: "current-v7" };
@@ -43,7 +46,7 @@ export const recipientEnvelopeSchema = z.object({
 const financePolicyV1Schema = z.object({
   version: z.literal(1), mode: z.enum(["snapshot", "ongoing"]), sections: z.array(z.enum(financeSections)).min(1).max(4), selectionHash: hexHash,
   showAmounts: z.boolean(), model_processing: z.object({ version: z.literal(1), allowed: z.boolean() }).strict(),
-  durationSeconds: z.number().int().min(60).max(604800).nullable(),
+  durationSeconds: financeShareDuration,
 }).strict().refine(p => new Set(p.sections).size === p.sections.length && (p.mode !== "snapshot" || p.durationSeconds !== null));
 const financePolicyV2Schema = z.object({
   version: z.literal(2), purpose: z.literal("verified_ria_review"), mode: z.enum(["snapshot", "ongoing"]),
@@ -55,7 +58,7 @@ const financePolicyV3Schema = z.object({
   version: z.literal(3), purpose: z.literal("verified_ria_share"), mode: z.enum(["snapshot", "ongoing"]),
   sections: z.array(z.enum(financeSections)).min(1).max(4), selectionHash: hexHash,
   showAmounts: z.boolean(), model_processing: z.object({ version: z.literal(1), allowed: z.boolean() }).strict(),
-  durationSeconds: z.number().int().min(60).max(604800).nullable(),
+  durationSeconds: financeShareDuration,
 }).strict().refine(p => new Set(p.sections).size === p.sections.length);
 export const financePolicySchema = z.union([financePolicyV1Schema, financePolicyV2Schema, financePolicyV3Schema]);
 export const financeGrantSchema = z.object({

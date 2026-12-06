@@ -1995,7 +1995,10 @@
     {
       "data_class": "personal_encrypted",
       "exact_tables": [
-        "pkm_answer_deliveries"
+        "pkm_answer_deliveries",
+        "shared_cipher_envelopes",
+        "shared_cipher_objects",
+        "shared_file_grants"
       ],
       "id": "pkm_answer_deliveries",
       "lifecycle_status": "customer0",
@@ -7580,13 +7583,13 @@
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "7e64b273731d9b35429996539cb321ab17431df9d6b21d5bf7f2eeafa775cf0c",
-    "agent_registry": "442821d95105997f688ae7b078e7136c1234ef6ab4cd851c665e2410b9a6d7c4",
+    "agent_registry": "c2ea18a1f9421e480d8dbe1408d25121138871091c38e0c7fe49d67022c96c44",
     "cache_manifest": "516007b6fb7780078f954de203d5788928cfcabd730ff2e4eb286dbde8cbc982",
-    "data_plane": "cbf3ef286020f961a17329ef61a7c8a805574683dd5cb82c1b64e32c1a23cf03",
+    "data_plane": "9a9ff8bd28d506a26dee241829711e426e07d41bca57f42bb78b1c94adbd706f",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "31e9eb285d74dd8397d8e69cef5ab1c41b92d20d42ebd0a88184ad659ca48cd0",
+    "one_specialist_tools": "630ad432913303011c8b3d20b5799b04adc28ab07992f6d5fc8093a02b79d573",
     "route_index": "a6a286221a8823e417d06477d1df777f47b37709ce5b15d500e5275ee1df6db0",
-    "route_layout": "95e9d43abf122ac3bc9a2b9d0a2915e0ea3e19a82a9799828f3d866d34cf7d84",
+    "route_layout": "d03e7f793c484e508e3d3bf84dcac0a40b0c6f233cd6c0d46115f4b333c9e7e0",
     "surface_map": "0fc8d7244b38f1f8d0aadb951ceb911b7b3c1640bbd38784eb304ef62df1c375",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"

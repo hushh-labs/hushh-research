@@ -10,6 +10,7 @@ import ui from "./mail-followup-dialog.module.css";
 import { MailFollowupDocument } from "./mail-followup-document";
 import { MailFollowupNextStep } from "./mail-followup-next-step";
 import { MailDraftRecipients } from "./mail-draft-recipients";
+import { MailDraftAttachments } from "./mail-draft-attachments";
 import { MailSmartReplies } from "./mail-smart-replies";
 import { MailTrackDialog } from "./mail-track-dialog";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -20,6 +21,7 @@ import { checkMailFollowup, confirmArrivedMailFollowup, useSettledMailTasks } fr
 import {
   type FollowupMailbox,
   type FollowupSend,
+  type MailAttachment,
   type MailFollowup,
   evidenceSchema,
   followupSend,
@@ -27,6 +29,7 @@ import {
 import { MailFollowupsService, SendRefused, SendUnconfirmed, type DraftNotes, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
 import { usableSavedDraft } from "@/lib/mail/mail-draft-text";
 import { forgetAttempt, recallAttempt, rememberAttempt } from "@/lib/mail/mail-send-attempts";
+import { attemptWords, chosenFiles, sentFiles } from "@/lib/mail/mail-attachments";
 import {
   TodoListPkmService as tasks,
   type TodoItem,
@@ -122,6 +125,9 @@ export function MailFollowupsScreen({
   const [activeTask, setActiveTask] = useState<TodoItem>();
   const [downloaded, setDownloaded] = useState(false);
   const [draft, setDraft] = useState<MailFollowup["draft"]>();
+  // Files still on their way to the pod: nothing is sent or saved until they have arrived.
+  const [attaching, setAttaching] = useState(false);
+  const onScreen = useRef<string[]>([]);
   // What the writer asks the owner beside the draft. It belongs to this screen, never to a stored draft.
   // The message as the writer produced it, so a suggestion never silently replaces the owner's edits.
   const generatedBody = useRef("");
@@ -355,6 +361,19 @@ export function MailFollowupsScreen({
       }
     });
   }
+  /**
+   * The owner removes a finished conversation from Done (the Feed's swipe). It is the Tasks soft delete,
+   * so it stays gone, and a failure is thrown to the row so it can say so and stay where it was.
+   */
+  async function removeDone(task: TodoItem) {
+    if (task.status !== "done") return;
+    const result = await tasks.remove({ ...session, task });
+    if (!result.success) throw new Error("The conversation could not be removed.");
+    const saved = await tasks.load(session);
+    if (!isVaultSessionEpochCurrent(epoch)) return;
+    setItems(saved.tasks);
+    setActiveTask((previous) => (previous?.id === task.id ? undefined : previous));
+  }
   /** Tasks tracked before watching became automatic start here, on the owner's say-so. */
   function watch(task: TodoItem) {
     void run(
@@ -461,7 +480,8 @@ export function MailFollowupsScreen({
       (signal) => mail.draft(box, source, expectation, signal, { obligations: draftRequest?.obligations, onNotes: setDraftNotes, signer: ownerName, fresh: true }),
       (fresh) => {
         generatedBody.current = fresh.body;
-        editDraft({ ...fresh, draftedAt: new Date().toISOString() });
+        // The owner's files stay on the reply: a new text is never a reason to lose an attachment.
+        editDraft({ ...fresh, draftedAt: new Date().toISOString(), ...(draft?.attachments?.length ? { attachments: draft.attachments } : {}) });
       },
     );
   }
@@ -658,32 +678,39 @@ export function MailFollowupsScreen({
     try {
       let outcome: { source: string | null } | null = null;
       // Words sent before whose outcome was never learned: settled first, never sent over.
-      const earlier = recallAttempt(owner, mailbox.connection, source, reviewed.body);
+      const words = attemptWords(reviewed.body, reviewed.attachments);
+      const files = sentFiles(reviewed.attachments);
+      const earlier = recallAttempt(owner, mailbox.connection, source, words);
       if (earlier) {
-        const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since: earlier.since }, controller.signal)
+        const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since: earlier.since, files }, controller.signal)
           .catch(() => { throw new SendUnconfirmed(lost); });
         if (found.state === "sent") outcome = { source: found.source ?? null };
       }
       if (!outcome) {
         const since = Math.floor(Date.now() / 1000);
-        rememberAttempt(owner, mailbox.connection, source, reviewed.body, since);
+        rememberAttempt(owner, mailbox.connection, source, words, since);
         try {
-          outcome = await mail.sendReply(mailbox, { source, draft: reviewed }, controller.signal);
+          outcome = await mail.sendReply(mailbox, {
+            source,
+            draft: reviewed,
+            // The pod had lost the files and they were put back: the draft carries the new ones.
+            onRestaged: (files) => setDraft((current) => (current ? { ...current, attachments: files } : current)),
+          }, controller.signal);
         } catch (cause) {
           if (cause instanceof SendRefused) {
-            forgetAttempt(owner, mailbox.connection, source, reviewed.body);
+            forgetAttempt(owner, mailbox.connection, source, words);
             throw cause;
           }
           if (!(cause instanceof SendUnconfirmed)) {
             // Nothing was asked of Gmail: an abort or a failure before confirmation.
-            forgetAttempt(owner, mailbox.connection, source, reviewed.body);
+            forgetAttempt(owner, mailbox.connection, source, words);
             throw cause;
           }
-          const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since }, new AbortController().signal)
+          const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since, files }, new AbortController().signal)
             .catch(() => null);
           if (found?.state === "sent") outcome = { source: found.source ?? null };
           else if (found?.state === "not_found") {
-            forgetAttempt(owner, mailbox.connection, source, reviewed.body);
+            forgetAttempt(owner, mailbox.connection, source, words);
             throw new SendRefused("It is not in your Sent mail, so it was not sent. You can send it again.");
           } else throw new SendUnconfirmed(lost);
         }
@@ -698,12 +725,13 @@ export function MailFollowupsScreen({
         } catch { /* The reply is already out; a stale review is cleaned up next time it is opened. */ }
       }
       mail.forgetDrafts(source);
+      chosenFiles.forget((reviewed.attachments ?? []).map((file) => file.id));
       const sent = { source: outcome.source, at: new Date().toISOString(), keepOpen: wait };
       // The email is out. Putting it on the card is bookkeeping, built from what is already known (no
       // model) and retried quietly. If it still cannot be saved the attempt stays on record, so the next
       // Send now finds the delivered email, records it and never sends it again.
       const recorded = await recordQuietly(mailbox, reviewed, sent, controller.signal);
-      if (recorded.done) forgetAttempt(owner, mailbox.connection, source, reviewed.body);
+      if (recorded.done) forgetAttempt(owner, mailbox.connection, source, words);
       if (isVaultSessionEpochCurrent(epoch)) settled(recorded.saved, reviewed, wait ? "Sent. Waiting for their reply." : "Sent.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "This reply could not be sent. Nothing was sent. Try again.");
@@ -756,6 +784,19 @@ export function MailFollowupsScreen({
     setView("board");
     return true;
   });
+
+  // Files held for a draft the owner leaves without saving are let go; saved ones stay for the Task.
+  useEffect(() => {
+    if (view === "draft") {
+      onScreen.current = (draft?.attachments ?? []).map((file) => file.id);
+      return;
+    }
+    const kept = new Set(items.flatMap((row) => row.mailFollowup?.draft?.attachments ?? []).map((file) => file.id));
+    const left = onScreen.current.filter((id) => !kept.has(id));
+    onScreen.current = [];
+    chosenFiles.forget(left);
+    if (left.length) void mail.discardAttachments(left);
+  }, [view, draft, items, mail]);
 
   // A draft the Overview asked for opens for review here. It creates nothing until it is saved.
   const [draftAttempt, setDraftAttempt] = useState(0);
@@ -974,14 +1015,38 @@ export function MailFollowupsScreen({
                 onChange={e => editDraft({ ...draft, subject: e.target.value.replace(/[\r\n]+/g, " ") })}
               />
             </div>
-            <textarea
-              aria-label="Message"
-              className={styles.letterBody}
-              rows={5}
-              maxLength={12000}
-              value={draft.body}
-              onChange={e => editDraft({ ...draft, body: e.target.value })}
-            />
+            <MailDraftAttachments
+              attachments={draft.attachments ?? []}
+              disabled={busy || sendingNow}
+              addDisabled={scheduleMode}
+              notice={
+                scheduleMode
+                  ? draft.attachments?.length
+                    ? "A scheduled send cannot carry files. Remove them to schedule."
+                    : "A scheduled send cannot carry files."
+                  : undefined
+              }
+              upload={mail.attach}
+              discard={(ids) => void mail.discardAttachments(ids)}
+              onAdd={(file: MailAttachment) =>
+                setDraft((current) => (current ? { ...current, attachments: [...(current.attachments ?? []), file].slice(0, 10) } : current))}
+              onRemove={(id) =>
+                setDraft((current) => {
+                  if (!current) return current;
+                  const rest = (current.attachments ?? []).filter((file) => file.id !== id);
+                  return { ...current, attachments: rest.length ? rest : undefined };
+                })}
+              onBusyChange={setAttaching}
+            >
+              <textarea
+                aria-label="Message"
+                className={styles.letterBody}
+                rows={5}
+                maxLength={12000}
+                value={draft.body}
+                onChange={e => editDraft({ ...draft, body: e.target.value })}
+              />
+            </MailDraftAttachments>
           </div>
           {scheduleMode && activeTask && (
             <label className={ui.field}>
@@ -1004,6 +1069,8 @@ export function MailFollowupsScreen({
                 className={ui.cta}
                 disabled={
                   busy ||
+                  attaching ||
+                  Boolean(draft.attachments?.length) ||
                   !draft.body.trim() ||
                   activeTask.status !== "pending" ||
                   !(Date.parse(sendAt) > Date.now())
@@ -1033,7 +1100,7 @@ export function MailFollowupsScreen({
               <button
                 type="button"
                 className={ui.cta}
-                disabled={busy || !draft.body.trim()}
+                disabled={busy || attaching || !draft.body.trim()}
                 onClick={() =>
                   void run(
                     async (signal) => {
@@ -1058,7 +1125,7 @@ export function MailFollowupsScreen({
                 <button
                   type="button"
                   className={ui.link}
-                  disabled={busy || sendingNow || !draft.body.trim()}
+                  disabled={busy || sendingNow || attaching || !draft.body.trim()}
                   aria-busy={sendingNow}
                   onClick={() => void sendNow()}
                 >
@@ -1106,6 +1173,7 @@ export function MailFollowupsScreen({
           onEvidence={openEvidence}
           onAction={plan}
           onDraft={(task) => startDraft(task)}
+          onRemoveDone={removeDone}
           sends={sends}
         />
       )}

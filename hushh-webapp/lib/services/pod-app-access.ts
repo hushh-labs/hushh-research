@@ -120,6 +120,8 @@ const OWNER_POD_ROUTES = new Set([
   "ai-selection/activate",
   "ai-selection/deactivate",
   "actions/gmail/proposals",
+  "actions/gmail/attachments",
+  "actions/gmail/attachments/discard",
   "actions/calendar/proposals",
   "actions/calendar/invitation-response",
   "actions/calendar/invitation-offer",
@@ -256,6 +258,8 @@ export async function ownerPodRequest(
   const transport = await ports.transport();
   const chatTurn =
     route === "agent-chat" && init.method?.toUpperCase() === "POST";
+  const liveSessionMint =
+    route === "live/session" && init.method?.toUpperCase() === "POST";
   // Admission is shared, so a cancelled caller stops waiting without cancelling it.
   const connect = async () => {
     const pinned = await ownerPod.loadPinnedEndpoint(uid);
@@ -322,6 +326,7 @@ export async function ownerPodRequest(
   if (!podOwnerIsCurrent(admittedOwner))
     throw new Error("POD_OWNER_CHANGED");
   let body = init.body;
+  let liveConsentToken: string | null = null;
   if (chatTurn) {
     if (typeof body !== "string") throw new Error("POD_CHAT_REQUEST_INVALID");
     const turn = JSON.parse(body) as Record<string, unknown>;
@@ -341,9 +346,50 @@ export async function ownerPodRequest(
       dataDoorGrants: admitted.grants,
     };
     body = JSON.stringify(turn);
+  } else if (liveSessionMint) {
+    if (session.role !== "app" || !session.scopes.includes("pkm.read")) {
+      throw new Error("POD_LIVE_SESSION_REFUSED");
+    }
+    const admitted = await liveGrantsFollowingEndpoint(
+      uid,
+      connection,
+      transport,
+      init.signal,
+    );
+    ({ endpoint, session, directVerifiedAt } = admitted);
+    if (!podOwnerIsCurrent(admittedOwner))
+      throw new Error("POD_OWNER_CHANGED");
+    if (session.role !== "app" || !session.scopes.includes("pkm.read")) {
+      throw new Error("POD_LIVE_SESSION_REFUSED");
+    }
+    liveConsentToken = admitted.consentToken;
+    let payload: Record<string, unknown> = {};
+    if (typeof body === "string" && body.trim().length > 0) {
+      const parsed = JSON.parse(body) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("POD_LIVE_SESSION_INVALID");
+      }
+      payload = { ...(parsed as Record<string, unknown>) };
+    } else if (body != null) {
+      throw new Error("POD_LIVE_SESSION_INVALID");
+    }
+    const existingGrants =
+      payload.data_door_grants &&
+      typeof payload.data_door_grants === "object" &&
+      !Array.isArray(payload.data_door_grants)
+        ? (payload.data_door_grants as Record<string, unknown>)
+        : {};
+    payload.data_door_grants = {
+      ...admitted.grants,
+      ...existingGrants,
+    };
+    body = JSON.stringify(payload);
   }
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${session.session}`);
+  if (liveConsentToken) {
+    headers.set("X-Consent-Token", liveConsentToken);
+  }
   const method = (init.method ?? "GET").toUpperCase();
   if (route.startsWith("plaid/vault/")) {
     if (
@@ -881,6 +927,121 @@ async function directChatGrants(
     throw new Error("POD_CHAT_GRANTS_INVALID");
   }
   return grants as Record<string, string>;
+}
+
+type DirectLiveGrantsPayload = {
+  consentToken: string;
+  grants: Record<string, string>;
+};
+
+async function liveGrantsFollowingEndpoint(
+  uid: string,
+  connection: PodConnection,
+  transport: OwnerPodTransport,
+  signal?: AbortSignal | null,
+): Promise<PodConnection & DirectLiveGrantsPayload> {
+  try {
+    const live = await directLiveGrants(connection.endpoint, transport, signal);
+    return {
+      ...connection,
+      ...live,
+    };
+  } catch (error) {
+    if (!(error instanceof EndpointAdvancedError)) throw error;
+    const ownerPod = await import("./owner-pod-endpoint");
+    const next = await beforeTurnIsSent(async () => {
+      await untilCancelled(
+        ownerPod.refreshEndpointFromHub(uid, transport),
+        signal,
+      );
+      return untilCancelled(
+        ownerPod.currentPodConnection(uid, transport),
+        signal,
+      );
+    });
+    if (
+      next.endpoint.hushhId !== connection.endpoint.hushhId ||
+      next.endpoint.endpointVersion !== error.endpointVersion
+    ) {
+      throw new Error("POD_ASSIGNMENT_CHANGED");
+    }
+    const live = await directLiveGrants(next.endpoint, transport, signal);
+    return {
+      ...next,
+      ...live,
+    };
+  }
+}
+
+async function directLiveGrants(
+  endpoint: PinnedEndpoint,
+  transport: OwnerPodTransport,
+  signal?: AbortSignal | null,
+): Promise<DirectLiveGrantsPayload> {
+  let response: Response;
+  try {
+    response = await transport.hub(
+      `/api/one/u/${encodeURIComponent(endpoint.hushhId)}/live-grants`,
+      { method: "POST", cache: "no-store", signal },
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error("POD_LIVE_GRANTS_UNAVAILABLE");
+  }
+  if (response.status >= 500) {
+    throw new Error("POD_LIVE_GRANTS_UNAVAILABLE");
+  }
+  if (!response.ok) throw await chatAuthorityRefusal(response);
+  const value = (await response.json()) as {
+    endpoint?: Record<string, unknown>;
+    consentToken?: unknown;
+    dataDoorGrants?: Record<string, unknown>;
+  };
+  const candidate = value.endpoint;
+  if (!candidate) throw new Error("POD_LIVE_GRANTS_INVALID");
+  const { signature, ...signed } = candidate;
+  const { verifyHubSignature } = await import("./owner-pod-crypto");
+  await verifyHubSignature(signed, String(signature ?? ""), transport);
+  const version = candidate.endpointVersion;
+  if (
+    candidate.hushhId === endpoint.hushhId &&
+    candidate.environment === endpoint.environment &&
+    Number.isInteger(version) &&
+    Number(version) > endpoint.endpointVersion
+  ) {
+    throw new EndpointAdvancedError(Number(version));
+  }
+  for (const key of [
+    "hushhId",
+    "url",
+    "podKeyId",
+    "environment",
+    "endpointVersion",
+  ] as const) {
+    if (candidate[key] !== endpoint[key])
+      throw new Error("POD_ASSIGNMENT_CHANGED");
+  }
+  const consentToken =
+    typeof value.consentToken === "string" ? value.consentToken.trim() : "";
+  if (!consentToken || consentToken.length > 4096) {
+    throw new Error("POD_LIVE_GRANTS_INVALID");
+  }
+  const grants = value.dataDoorGrants;
+  if (
+    !grants ||
+    typeof grants !== "object" ||
+    Array.isArray(grants) ||
+    Object.keys(grants).length > 16 ||
+    Object.values(grants).some(
+      (entry) => typeof entry !== "string" || entry.length > 12000,
+    )
+  ) {
+    throw new Error("POD_LIVE_GRANTS_INVALID");
+  }
+  return {
+    consentToken,
+    grants: grants as Record<string, string>,
+  };
 }
 
 export async function reconnectOwnerPod(

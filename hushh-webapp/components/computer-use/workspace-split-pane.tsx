@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   isComputerUseActivelyStreaming,
+  isComputerUseTerminal,
   type BrowserTabInfo,
   type ComputerUseSnapshot,
 } from "@/lib/computer-use/contracts";
@@ -118,7 +119,7 @@ export const WorkspaceSplitPaneDock = memo(function WorkspaceSplitPaneDock() {
     <aside
       data-testid="workspace-split-pane-dock"
       data-workspace-split-pane="true"
-      className="hidden h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-[color:var(--app-separator)] bg-background p-0 md:flex"
+      className="hidden h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-[color:var(--app-separator)] bg-background p-0 lg:flex"
       aria-label="Browser preview"
     >
       {pane.render()}
@@ -535,6 +536,20 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
 
         {/* Unmistakable Control Ownership Pill + primary controls */}
         <div className="mb-1 flex shrink-0 items-center gap-1.5">
+          {showMobileHeaderClose ? (
+            <button
+              type="button"
+              data-testid="browser-back-to-chat-pill"
+              onClick={() => {
+                setFullscreen(false);
+                onClose();
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded-full border border-[color:var(--app-separator)] bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ArrowLeft className="size-3" aria-hidden />
+              Chat
+            </button>
+          ) : null}
           <span className="sr-only" role="status">
             {statusMessage.replace(/\.$/, "").trim().toLowerCase() ===
             subtitle.replace(/\.$/, "").trim().toLowerCase()
@@ -668,7 +683,11 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
           </div>
         ) : (
           <div className="min-w-0 flex-1 truncate px-1.5 text-xs text-muted-foreground">
-            {statusMessage}
+            {!canPreview
+              ? snapshot && isComputerUseTerminal(snapshot.phase)
+                ? "No active page"
+                : "Waiting for page…"
+              : statusMessage}
           </div>
         )}
 
@@ -791,6 +810,24 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
                 <Code2 className="size-3.5" aria-hidden />
                 Sandbox terminal
               </DropdownMenuItem>
+              {typeof window !== "undefined" &&
+              (window.location.hostname === "localhost" ||
+                window.location.hostname === "127.0.0.1") ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel
+                    data-testid="browser-dev-pod-target"
+                    className="flex items-center justify-between px-2 py-1 text-[11px] font-normal text-muted-foreground"
+                  >
+                    <span>Pod target</span>
+                    <span className="font-mono text-[10.5px] text-foreground">
+                      {process.env.NEXT_PUBLIC_LOCAL_SANDBOX_EDGE_URL?.trim()
+                        ? "Local pod"
+                        : "Dev cloud pod"}
+                    </span>
+                  </DropdownMenuLabel>
+                </>
+              ) : null}
               {onEndSession ? (
                 <>
                   <DropdownMenuSeparator />
@@ -867,6 +904,21 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
         {loginCaptureBanner}
         {canPreview ? (
           <>
+            {snapshot?.phase === "needs_owner" &&
+            (snapshot.code === "BROWSER_NATIVE_ACTION_UNSUPPORTED" ||
+              snapshot.code === "BROWSER_COORDINATES_INVALID" ||
+              snapshot.code === "BROWSER_ACTION_INVALID" ||
+              snapshot.code === "BROWSER_WAIT_LIMIT" ||
+              snapshot.code === "BROWSER_MODEL_RESULT_MISSING" ||
+              snapshot.code === "BROWSER_CONTINUATION_LIMIT") ? (
+              <div
+                role="status"
+                data-testid="browser-recoverable-pause-banner"
+                className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color:var(--app-separator)] bg-amber-500/[0.08] px-3 py-1.5 text-xs text-muted-foreground"
+              >
+                <span>{statusMessage}</span>
+              </div>
+            ) : null}
             {!activeStreaming &&
             snapshot?.phase === "needs_owner" &&
             !(

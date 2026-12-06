@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Search } from "@/components/icons";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
+import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import {
   AppPageContentRegion,
@@ -153,7 +157,6 @@ export function FilesWorkspace({
       )
       .slice(0, 5);
   }, [inWikiFolder, trash, trimmedQuery, userId]);
-  const filesSectionPointerRef = useRef(0);
   const switchFilesSection = useCallback((value: "files" | "wiki") => {
     setSelectMode(false);
     setSelectedIds(new Set());
@@ -553,69 +556,46 @@ export function FilesWorkspace({
                   </div>
                 </div>
               ) : null}
+              <TopBarRouteExtension width="reading">
               <div
                 data-testid="files-section-switcher"
                 data-top-chrome-collapse-consumer=""
-                className="sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 -mx-[var(--page-inline-gutter-standard)] mb-2 bg-background px-[var(--page-inline-gutter-standard)] pb-2 pt-1 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-4 after:bg-gradient-to-b after:from-background after:to-transparent"
+                className="space-y-1.5"
               >
-                <div
-                  role="tablist"
-                  aria-label="Files sections navigation"
-                  className="relative grid h-9 w-full grid-cols-2 items-center rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0.5 left-0.5 z-0 w-[calc(50%-2px)] rounded-[8px] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(0,0,0,0.10)] transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none dark:bg-white/[0.13]"
-                    style={{
-                      transform: `translate3d(${inWikiFolder ? "100%" : "0%"}, 0, 0)`,
-                    }}
-                  />
-                  {(
-                    [
-                      ["files", "Files"],
-                      ["wiki", "Personal wiki"],
-                    ] as const
-                  ).map(([value, label]) => {
-                    const active = (value === "wiki") === inWikiFolder;
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        disabled={busy || Boolean(edit)}
-                        onPointerDown={(event) => {
-                          if (event.button !== 0 || (event.pointerType && !event.isPrimary)) return;
-                          filesSectionPointerRef.current =
-                            typeof performance !== "undefined" ? performance.now() : Date.now();
-                          switchFilesSection(value);
-                        }}
-                        onClick={(event) => {
-                          const now =
-                            typeof performance !== "undefined" ? performance.now() : Date.now();
-                          if (
-                            event.detail > 0 &&
-                            filesSectionPointerRef.current > 0 &&
-                            now - filesSectionPointerRef.current < 450
-                          ) {
-                            return;
-                          }
-                          switchFilesSection(value);
-                        }}
-                        className={`relative z-10 flex h-full items-center justify-center rounded-[8px] px-3 text-[13px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] ${
-                          active
-                            ? "font-semibold text-[color:var(--app-accent)]"
-                            : "font-medium text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <TopShellTabs
+                  disabled={busy || Boolean(edit)}
+                  tabSet={{
+                    id: "files",
+                    label: "Files sections navigation",
+                    queryParam: null,
+                    activeValue: inWikiFolder ? "wiki" : "files",
+                    tabs: [
+                      { value: "files", label: "Files", href: "/one/files" },
+                      { value: "wiki", label: "Personal wiki", href: "/one/files?folder=personal-wiki" },
+                    ],
+                  }}
+                  onValueChange={(next) => switchFilesSection(next as "files" | "wiki")}
+                />
+                {!inWikiFolder ? (
+                  <div className="relative min-w-0">
+                    <Search
+                      className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      aria-label="Search files and wiki"
+                      placeholder="Search files and wiki"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-4 text-[16px] shadow-none sm:text-[14px]"
+                    />
+                  </div>
+                ) : null}
               </div>
+              </TopBarRouteExtension>
               {!inWikiFolder ? (
               <FilesToolbar
+                hideSearch
                 folders={folders}
                 trash={trash}
                 query={query}

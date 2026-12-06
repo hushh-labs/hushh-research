@@ -1,0 +1,37 @@
+.picker {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.label {
+  margin: 0;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.option {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 16px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--app-fill, rgba(128, 128, 128, 0.12));
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.option[aria-pressed="true"] {
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+}

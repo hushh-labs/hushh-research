@@ -50,6 +50,51 @@ const ONE_STREAM_TIMEOUT_MS = resolveSlowRequestTimeoutMs(285_000, {
 
 const CIRCLE_CHAT_MAX_REQUEST_BYTES = 9_000_000;
 const DIRECT_MESSAGE_MAX_REQUEST_BYTES = 7_054_508;
+const SHARED_CIPHER_MAX_REQUEST_BYTES = 26_345_472; // 25 MB + 128 KB overhead
+
+async function readBoundedBinaryBody(
+  request: NextRequest,
+  maximum: number,
+): Promise<Uint8Array> {
+  const declared = request.headers.get("content-length");
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) > maximum)) {
+    throw new RangeError("Encrypted payload exceeds the 25 MB maximum size.");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    void reader.cancel();
+  }, 60_000);
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > maximum) {
+        throw new RangeError("Encrypted payload exceeds the 25 MB maximum size.");
+      }
+      chunks.push(chunk.value);
+    }
+    if (timedOut) {
+      throw new DOMException("Encrypted upload timed out", "TimeoutError");
+    }
+    const out = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
+  } finally {
+    clearTimeout(timeout);
+    await reader.cancel();
+    reader.releaseLock();
+  }
+}
 async function readCircleChatBody(
   request: NextRequest,
   maximum = CIRCLE_CHAT_MAX_REQUEST_BYTES,
@@ -257,30 +302,49 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
         if (value) headers.set(name, value);
       }
     }
+    const isSharedCipherUpload =
+      path === "answer-requests/shared-objects" && request.method === "POST";
+    if (isSharedCipherUpload) {
+      for (const name of [
+        "X-Cipher-Sha256",
+        "X-Cipher-Plaintext-Bytes",
+        "X-Cipher-Mime-Type",
+        "X-Cipher-Ttl-Seconds",
+      ]) {
+        const value = request.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+    }
 
     let body: BodyInit | undefined;
     if (request.method !== "GET" && request.method !== "HEAD") {
-      headers.set("Content-Type", contentType || "application/json");
-      body =
-        (await (/^circles\/[^/]+\/photo$/.test(path)
-          ? readCircleChatBody(request, 430000)
-          : /^circles\/[^/]+\/chat(?:\/|$)/.test(path)
-            ? readCircleChatBody(request)
-            : path === "messages" && request.method === "POST"
-              ? readCircleChatBody(request, DIRECT_MESSAGE_MAX_REQUEST_BYTES)
-              : path.startsWith("wallet/card-access")
-                ? readCircleChatBody(request, 16384)
-                : path.startsWith("finance/shares")
-                  ? readCircleChatBody(request, 4_000_000)
-                : path === "information-exchange/envelopes/allow"
-                  ? readCircleChatBody(request, 6_000_000)
-                : /^files\/objects\/[a-f0-9]{64}\/[a-f0-9]{64}$/.test(path)
-                  ? readCircleChatBody(request, 5_770_000)
-                  : path === "files/analyze"
-                    ? readCircleChatBody(request, 393216)
-                    : path === "files/storage"
-                      ? readCircleChatBody(request, 512)
-                      : request.text())) || undefined;
+      if (isSharedCipherUpload) {
+        headers.set("Content-Type", "application/octet-stream");
+        const bytes = await readBoundedBinaryBody(request, SHARED_CIPHER_MAX_REQUEST_BYTES);
+        body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      } else {
+        headers.set("Content-Type", contentType || "application/json");
+        body =
+          (await (/^circles\/[^/]+\/photo$/.test(path)
+            ? readCircleChatBody(request, 430000)
+            : /^circles\/[^/]+\/chat(?:\/|$)/.test(path)
+              ? readCircleChatBody(request)
+              : path === "messages" && request.method === "POST"
+                ? readCircleChatBody(request, DIRECT_MESSAGE_MAX_REQUEST_BYTES)
+                : path.startsWith("wallet/card-access")
+                  ? readCircleChatBody(request, 16384)
+                  : path.startsWith("finance/shares")
+                    ? readCircleChatBody(request, 4_000_000)
+                  : path === "information-exchange/envelopes/allow"
+                    ? readCircleChatBody(request, 6_000_000)
+                  : /^files\/objects\/[a-f0-9]{64}\/[a-f0-9]{64}$/.test(path)
+                    ? readCircleChatBody(request, 5_770_000)
+                    : path === "files/analyze"
+                      ? readCircleChatBody(request, 393216)
+                      : path === "files/storage"
+                        ? readCircleChatBody(request, 512)
+                        : request.text())) || undefined;
+      }
     }
 
     const response = await fetch(url, {
@@ -326,6 +390,22 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
       headers.set("X-Content-Type-Options", "nosniff");
       headers.set("x-request-id", requestId);
       return new Response(response.body, { status: response.status, headers });
+    }
+    if (
+      request.method === "GET" &&
+      /^answer-requests\/[^/]+\/shared-object$/.test(path) &&
+      response.ok
+    ) {
+      const cipherHeaders = privateResponseHeaders(response);
+      cipherHeaders.set("Content-Type", "application/octet-stream");
+      cipherHeaders.set("Content-Disposition", "attachment");
+      cipherHeaders.set("X-Content-Type-Options", "nosniff");
+      cipherHeaders.set("x-request-id", requestId);
+      for (const name of ["x-cipher-object-id", "x-cipher-sha256", "x-cipher-plaintext-bytes"]) {
+        const value = response.headers.get(name);
+        if (value) cipherHeaders.set(name, value);
+      }
+      return new Response(response.body, { status: response.status, headers: cipherHeaders });
     }
     if (responseContentType?.includes("text/event-stream")) {
       return new Response(response.body, {

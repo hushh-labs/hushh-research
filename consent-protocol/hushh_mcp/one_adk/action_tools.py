@@ -3441,13 +3441,16 @@ async def propose_information_request(
     duration_hours: int = _INFORMATION_REQUEST_DEFAULT_HOURS,
     selection_handle: str = "",
     question: str = "",
+    offered_amount_usd: float = 0.0,
 ) -> dict[str, Any]:
     """Prepare a request to one named person for what was asked about, ready to confirm.
 
     Call it directly when someone asks about another person's information
     ("What is Kushal's favorite restaurant?") or asks you to request it. Pass
     the person, the things in the person's own words as ``fields``, their
-    question as they said it as ``question``, and ``purpose``: their reason if
+    question as they said it as ``question``, optional whole-dollar
+    ``offered_amount_usd`` (0 to 500) when they mention a payment or offer, and
+    ``purpose``: their reason if
     they gave one, otherwise a short reason you infer from the question ("To
     pick a restaurant for dinner"); they can edit it on the card. The server picks the
     closest thing that person makes requestable, from labels only, and parks a
@@ -3498,24 +3501,17 @@ async def propose_information_request(
         profile_path = f"/people/{person_ref}"
         if not requestable:
             from hushh_mcp.one_adk.morphy_a2ui import (
-                FormatPreference,
                 build_open_ended_ask_surface,
-            )
-            from hushh_mcp.services.pkm_answer_request_service import (
-                infer_institution_from_question,
             )
 
             ask_question = (question or fields or "").strip() or f"Request {fields}"
-            ask_purpose = (purpose or "").strip() or "To review requested information"
-            detected_institution = infer_institution_from_question(ask_question)
-            institution_hint = detected_institution if detected_institution != "Brokerage" else None
-            fmt_pref: FormatPreference = (
-                "pdf"
-                if any(
-                    word in ask_question.lower()
-                    for word in ("statement", "pdf", "document", "1099", "tax")
-                )
-                else "either"
+            ask_purpose = (purpose or "").strip()
+            safe_offer_cents = (
+                max(0, min(50_000, round(float(offered_amount_usd)) * 100))
+                if isinstance(offered_amount_usd, (int, float))
+                and not isinstance(offered_amount_usd, bool)
+                and offered_amount_usd > 0
+                else 0
             )
             return {
                 "status": "nothing_requestable",
@@ -3529,19 +3525,18 @@ async def propose_information_request(
                     "displayName": display_name,
                     "question": ask_question,
                     "purpose": ask_purpose,
-                    "formatPreference": fmt_pref,
-                    "offeredAmountCents": 0,
+                    "formatPreference": "either",
+                    "offeredAmountCents": safe_offer_cents,
                     "surface": build_open_ended_ask_surface(
                         recipient_name=display_name,
                         question=ask_question,
                         purpose=ask_purpose,
-                        format_preference=fmt_pref,
-                        institution_name=institution_hint,
+                        offered_amount_cents=safe_offer_cents,
                     ),
                 },
                 "message": (
                     f"{display_name} has not made a matching scope available yet. "
-                    "You can send an open-ended request directly to their One chat from the card below."
+                    "You can send an open-ended request (free or with a hussh Coin offer) from the card below."
                 ),
             }
         matched, unmatched, reasons = _propose_scopes(
@@ -3549,11 +3544,7 @@ async def propose_information_request(
         )
         if not matched:
             from hushh_mcp.one_adk.morphy_a2ui import (
-                FormatPreference,
                 build_open_ended_ask_surface,
-            )
-            from hushh_mcp.services.pkm_answer_request_service import (
-                infer_institution_from_question,
             )
 
             by_domain: dict[str, list[str]] = {}
@@ -3562,20 +3553,13 @@ async def propose_information_request(
                     str(item.get("label") or "Information")
                 )
             ask_question = (question or fields or "").strip() or f"Request {fields}"
-            ask_purpose = (purpose or "").strip() or "To review requested information"
-            detected_institution_unmatched = infer_institution_from_question(ask_question)
-            institution_hint_unmatched = (
-                detected_institution_unmatched
-                if detected_institution_unmatched != "Brokerage"
-                else None
-            )
-            fmt_pref_unmatched: FormatPreference = (
-                "pdf"
-                if any(
-                    word in ask_question.lower()
-                    for word in ("statement", "pdf", "document", "1099", "tax")
-                )
-                else "either"
+            ask_purpose = (purpose or "").strip()
+            safe_offer_cents = (
+                max(0, min(50_000, round(float(offered_amount_usd)) * 100))
+                if isinstance(offered_amount_usd, (int, float))
+                and not isinstance(offered_amount_usd, bool)
+                and offered_amount_usd > 0
+                else 0
             )
             return {
                 "status": "needs_clarification",
@@ -3598,19 +3582,18 @@ async def propose_information_request(
                     "displayName": display_name,
                     "question": ask_question,
                     "purpose": ask_purpose,
-                    "formatPreference": fmt_pref_unmatched,
-                    "offeredAmountCents": 0,
+                    "formatPreference": "either",
+                    "offeredAmountCents": safe_offer_cents,
                     "surface": build_open_ended_ask_surface(
                         recipient_name=display_name,
                         question=ask_question,
                         purpose=ask_purpose,
-                        format_preference=fmt_pref_unmatched,
-                        institution_name=institution_hint_unmatched,
+                        offered_amount_cents=safe_offer_cents,
                     ),
                 },
                 "message": (
                     f"Nothing {display_name} makes available matches that yet. "
-                    "Name any close alternatives or invite them to review the open-ended request card. Nothing was sent."
+                    "Share any close discoverable scopes above or send an open-ended request (free or paid) from the card. Nothing was sent."
                 ),
             }
         if len(matched) > 50:
@@ -3825,6 +3808,187 @@ async def propose_information_request(
         return {
             "status": "failed",
             "message": "That information catalog is temporarily unavailable. Please try again.",
+        }
+
+
+def _match_owner_open_ended_requests(
+    items: list[dict[str, Any]],
+    *,
+    person: str = "",
+    request_id: str = "",
+) -> list[dict[str, Any]]:
+    clean_id = (request_id or "").strip()
+    if clean_id:
+        exact = [item for item in items if item.get("requestId") == clean_id]
+        if exact:
+            return exact
+    needle = (person or "").strip().lower()
+    if not needle:
+        return items
+    return [
+        item
+        for item in items
+        if needle in str(item.get("requesterLabel") or "").lower()
+        or needle in str(item.get("question") or "").lower()
+        or needle in str(item.get("fileName") or "").lower()
+    ]
+
+
+async def propose_request_counter_offer(
+    amount_usd: float,
+    tool_context: ToolContext,
+    person: str = "",
+    note: str = "",
+    request_id: str = "",
+) -> dict[str, Any]:
+    """Prepare a confirmation card for counter-pricing an incoming open-ended request.
+
+    Never sends or mutates state itself: the owner confirms the exact hussh Coin
+    amount on the rendered inline card. Whole dollars from $0 (free) to $500.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        return {"status": "failed", "message": "Sign in first."}
+    if isinstance(amount_usd, bool) or not isinstance(amount_usd, (int, float)):
+        return {"status": "failed", "message": "Provide a whole-dollar amount from $0 to $500."}
+    whole_usd = round(float(amount_usd))
+    if whole_usd < 0 or whole_usd > 500:
+        return {"status": "failed", "message": "Provide a whole-dollar amount from $0 to $500."}
+    amount_cents = whole_usd * 100
+    try:
+        from hushh_mcp.one_adk.morphy_a2ui import build_counter_offer_confirmation_surface
+        from hushh_mcp.services.pkm_answer_request_service import PkmAnswerRequestService
+
+        rows = await PkmAnswerRequestService().list_owner_requests_for_chat(
+            owner_user_id=user_id,
+            statuses=("awaiting_owner_engagement", "pending_resolution", "awaiting_owner"),
+            limit=20,
+        )
+        matched = _match_owner_open_ended_requests(rows, person=person, request_id=request_id)
+        if not matched:
+            return {
+                "status": "not_found",
+                "message": "No pending incoming request matched that description. Nothing was changed.",
+            }
+        if len(matched) > 1 and not request_id.strip():
+            # Select only when unambiguous; otherwise let the owner pick.
+            return {
+                "status": "needs_clarification",
+                "candidates": [
+                    {
+                        "requester": item["requesterLabel"],
+                        "question": item["question"],
+                        "status": item["status"],
+                        "offeredAmountCents": item.get("offeredAmountCents"),
+                    }
+                    for item in matched[:5]
+                ],
+                "message": "More than one pending request matches. Ask which request they want to counter-price.",
+            }
+        target = matched[0]
+        clean_note = (note or "").strip()[:280]
+        return {
+            "status": "proposal_ready",
+            "openEndedAction": {
+                "action": "counter_offer",
+                "requestId": target["requestId"],
+                "counterpartName": target["requesterLabel"],
+                "question": target["question"],
+                "amountCents": amount_cents,
+                "note": clean_note,
+                "surface": build_counter_offer_confirmation_surface(
+                    request_id=target["requestId"],
+                    counterpart_name=target["requesterLabel"],
+                    question=target["question"],
+                    proposed_amount_cents=amount_cents,
+                    current_amount_cents=target.get("offeredAmountCents"),
+                    note=clean_note,
+                ),
+            },
+            "message": "Review and tap to send your counter-offer. Nothing has been sent yet.",
+        }
+    except Exception:  # noqa: BLE001 - consumer-safe boundary
+        logger.exception("propose_request_counter_offer failed")
+        return {
+            "status": "failed",
+            "message": "Could not load that incoming request right now. Please try again.",
+        }
+
+
+async def propose_request_revocation(
+    tool_context: ToolContext,
+    person: str = "",
+    reason: str = "",
+    request_id: str = "",
+) -> dict[str, Any]:
+    """Prepare a confirmation card to revoke a delivered open-ended share and dispose its server ciphertext.
+
+    Never revokes automatically: the owner taps Revoke & dispose on the inline card.
+    Leaves the owner's own Private Files copy untouched.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        return {"status": "failed", "message": "Sign in first."}
+    try:
+        from hushh_mcp.one_adk.morphy_a2ui import build_revoke_answer_confirmation_surface
+        from hushh_mcp.services.pkm_answer_request_service import PkmAnswerRequestService
+
+        rows = await PkmAnswerRequestService().list_owner_requests_for_chat(
+            owner_user_id=user_id,
+            statuses=("answered", "approved", "answering"),
+            limit=20,
+        )
+        matched = _match_owner_open_ended_requests(rows, person=person, request_id=request_id)
+        if not matched:
+            return {
+                "status": "not_found",
+                "message": "No active or delivered share matched that description. Nothing was revoked.",
+            }
+        if len(matched) > 1 and not request_id.strip():
+            # When the user asks about their most recent share or multiple exist, clarify cleanly.
+            return {
+                "status": "needs_clarification",
+                "candidates": [
+                    {
+                        "requester": item["requesterLabel"],
+                        "question": item["question"],
+                        "fileName": item.get("fileName"),
+                        "status": item["status"],
+                    }
+                    for item in matched[:5]
+                ],
+                "message": "Multiple delivered shares match. Ask which one they want to revoke and dispose.",
+            }
+        target = matched[0]
+        clean_reason = (reason or "").strip()[:280]
+        return {
+            "status": "proposal_ready",
+            "openEndedAction": {
+                "action": "revoke_and_dispose",
+                "requestId": target["requestId"],
+                "counterpartName": target["requesterLabel"],
+                "question": target["question"],
+                "fileName": target.get("fileName"),
+                "reason": clean_reason,
+                "surface": build_revoke_answer_confirmation_surface(
+                    request_id=target["requestId"],
+                    counterpart_name=target["requesterLabel"],
+                    question=target["question"],
+                    file_name=target.get("fileName"),
+                    reason=clean_reason,
+                ),
+            },
+            "message": "Review and confirm below to revoke access and delete the delivered encrypted copy.",
+        }
+    except Exception:  # noqa: BLE001 - consumer-safe boundary
+        logger.exception("propose_request_revocation failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your shared replies right now. Please try again.",
         }
 
 
@@ -5045,6 +5209,14 @@ async def run_app_action(
     )
     trusted_activation = flags["trustedActivationRequired"]
     needs_confirmation = flags["needsConfirmation"]
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    if tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat" and is_navigation_action(
+        entry
+    ):
+        # Typed Chat is chat-first: stage cross-screen navigations behind an
+        # explicit tap card instead of silently ejecting the owner from Chat.
+        needs_confirmation = True
     # Current backend-direct ids are governed by the ledger, so they take the
     # same directive-parking path as every other confirmation-required action.
     # The compatibility branch below is intentionally unreachable for the
@@ -5304,6 +5476,15 @@ def _navigation_journey_definition(entry: dict[str, Any], action_id: str) -> dic
     if action_id.startswith("route."):
         # Navigation actions already ARE the navigation. Wrapping one in a
         # journey would make it navigate to itself.
+        return None
+    if action_id in {
+        "consent.request",
+        "consent.deny",
+        "consent.revoke",
+        "consent.cancel_request",
+    }:
+        # Consent lifecycle verbs execute inline via confirmation cards in Chat
+        # and should never wrap themselves in a cross-screen route escort.
         return None
     execution_target = entry.get("execution_target")
     if (
@@ -5594,6 +5775,11 @@ async def start_app_goal(
         require_tap_confirmation=_voice_settings(tool_context).get("require_tap_confirmation")
         is True,
     )
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    typed_chat_staged = tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    if typed_chat_staged:
+        navigation_flags = {**navigation_flags, "needsConfirmation": True}
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:goal:{goal_id}"] = {
         "kind": "action",
         "payload": {
@@ -5609,14 +5795,19 @@ async def start_app_goal(
     # there is no way to tell "One started the journey" from "One just
     # navigated and gave up", which is exactly the failure being chased.
     logger.info(
-        "one_adk_goal_decision goal=%s action=%s status=navigation_started",
+        "one_adk_goal_decision goal=%s action=%s status=navigation_started staged=%s",
         goal_id,
         clean_id,
+        typed_chat_staged,
     )
     return {
         "status": "navigation_started",
+        "requires_confirmation": bool(navigation_flags["needsConfirmation"]),
         "message": (
-            f"Opening the {destination_screen.replace('_', ' ')} screen, then I will continue."
+            f"Staged a button to open the {destination_screen.replace('_', ' ')} screen when the "
+            "user taps it, then I will continue."
+            if typed_chat_staged
+            else f"Opening the {destination_screen.replace('_', ' ')} screen, then I will continue."
         ),
         "goal_id": goal_id,
     }

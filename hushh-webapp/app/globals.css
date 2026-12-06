@@ -942,8 +942,8 @@ html.native-keyboard-inset.kb-open
    * content through --top-shell-live-height. */
   --top-shell-mask-tabs-gap: 0px;
   --top-shell-mask-solid-height: calc(
-    var(--top-shell-reserved-height) - var(--top-shell-mask-tabs-gap) -
-      var(--top-chrome-collapse-px, 0px)
+    var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) -
+      var(--top-shell-mask-tabs-gap) - var(--top-chrome-collapse-px, 0px)
   );
   --top-shell-mask-visible-height: calc(
     var(--top-shell-mask-solid-height) + var(--top-fade-active)
@@ -1366,8 +1366,8 @@ html.native-keyboard-inset.kb-open
     var(--top-shell-visual-height) - var(--top-chrome-collapse-px, 0px)
   );
   --top-shell-mask-solid-height: calc(
-    var(--top-shell-reserved-height) - var(--top-shell-mask-tabs-gap) -
-      var(--top-chrome-collapse-px, 0px)
+    var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) -
+      var(--top-shell-mask-tabs-gap) - var(--top-chrome-collapse-px, 0px)
   );
   --top-shell-mask-visible-height: calc(
     var(--top-shell-mask-solid-height) + var(--top-fade-active)
@@ -2595,8 +2595,8 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 /* Native iOS / non-resizing mobile WebView: shrink the history drawer cleanly
    above the software keyboard so bottom search controls lift in sync with the
    keyboard (matching the main chat composer) and results stay scrollable. */
-html.native-keyboard-inset [data-agent-history-drawer],
-html.kb-open:not(.kb-resizes) [data-agent-history-drawer] {
+html.native-keyboard-inset [data-agent-history-drawer][data-state="open"],
+html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="open"] {
   --app-side-pane-kb-bottom: max(
     var(--app-side-pane-bottom-inset),
     var(--kb-height, 0px)
@@ -2618,6 +2618,26 @@ html.kb-open:not(.kb-resizes) [data-agent-history-drawer] {
     var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
     var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
     linear !important;
+  transition-delay: 0s, 0s, 0s, 0s, 0s !important;
+}
+
+html.native-keyboard-inset [data-agent-history-drawer][data-state="closed"],
+html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="closed"] {
+  visibility: hidden;
+  transition-property: transform, translate, bottom, height, visibility !important;
+  transition-duration:
+    var(--motion-side-pane-exit-duration),
+    var(--motion-side-pane-exit-duration),
+    var(--kb-motion-duration, 250ms),
+    var(--kb-motion-duration, 250ms),
+    0s !important;
+  transition-timing-function:
+    var(--motion-side-pane-exit-ease),
+    var(--motion-side-pane-exit-ease),
+    var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
+    var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
+    linear !important;
+  transition-delay: 0s, 0s, 0s, 0s, var(--motion-side-pane-exit-duration) !important;
 }
 
 html.kb-open [data-agent-history-drawer] [data-agent-history-search-controls] {
@@ -4077,6 +4097,15 @@ body:has([data-one-launcher-root="true"]) .foundation-public-ambient {
   pointer-events: none;
 }
 
+/* When a signed-in route attaches segmented tabs and/or search natively inside
+ * AppTopShell's layout-level extension slot, clear the measured header stack
+ * plus a tight 8px breathing cushion rather than stacking a dead 32px gap. */
+html[data-top-shell-has-extension="true"]
+  [data-app-scroll-root="true"]
+  > [data-app-shell-top-spacer="true"] {
+  height: calc(var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) + 8px);
+}
+
 /* Direct messages already has a compact split-view header immediately below
  * the persistent top shell. The standard route contract adds a 32px body
  * start gap for page heroes; keeping that gap here creates the unexplained
@@ -4270,6 +4299,13 @@ body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app
 .app-page-header-region + .surface-stack,
 .app-page-shell > .surface-stack:first-of-type {
   margin-top: var(--page-header-section-gap);
+}
+
+/* Screen-reader-only page headers own zero visible height; do not add a
+ * phantom section gap below them above route lists or attached tabs. */
+.app-page-header-region:has(> .sr-only:only-child) + .app-page-content-region,
+.app-page-header-region:has(> .sr-only:only-child) + .surface-stack {
+  margin-top: 0;
 }
 
 /*
@@ -5651,10 +5687,10 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
   /* The raised pill has to read as raised against a dark track, and a shadow
      alone cannot do that in dark mode -- so here the lift comes from the
      surface being lighter than the track, not from the shadow. */
-  --app-segmented-active-surface: var(--app-card-surface-default-solid);
+  --app-segmented-active-surface: rgba(255, 255, 255, 0.13);
   --app-segmented-active-foreground: var(--app-accent);
   --app-segmented-active-border: transparent;
-  --app-segmented-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --app-segmented-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
   --app-shell-surface-bg: var(--app-glass-surface);
   --app-shell-surface-bg-hover: rgba(48, 48, 52, 0.96);
   --app-shell-surface-border: rgba(255, 255, 255, 0.08);
@@ -6837,6 +6873,51 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   );
 }
 
+/* Cohesive full-width solid-to-fade mask when a route attaches tabs and/or
+ * search into TopBarRouteExtensionHost: stay opaque from y=0 all the way past
+ * the attached control bottom edge so scrolled rows never bleed between the
+ * app bar and tabs, then dissolve softly across the trailing fade skirt only. */
+html[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top {
+  background: var(--background);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - var(--top-fade-active, 22px)),
+    rgba(0, 0, 0, 0.78) calc(100% - (var(--top-fade-active, 22px) * 0.62)),
+    rgba(0, 0, 0, 0.34) calc(100% - (var(--top-fade-active, 22px) * 0.28)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - var(--top-fade-active, 22px)),
+    rgba(0, 0, 0, 0.78) calc(100% - (var(--top-fade-active, 22px) * 0.62)),
+    rgba(0, 0, 0, 0.34) calc(100% - (var(--top-fade-active, 22px) * 0.28)),
+    transparent 100%
+  );
+}
+
+html.dark[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top {
+  background: var(--background);
+}
+
+html[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top::before,
+html.dark[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top::before {
+  height: calc(100% - var(--top-fade-active, 22px));
+  background: var(--background);
+}
+
+/* Keep segmented tab strips flush when mounted in the top-bar extension slot. */
+[data-top-bar-extension-content="true"] {
+  --top-tabs-h: 2.25rem;
+}
+[data-top-bar-extension-content="true"] [data-ui-role="agent-tab-bar"] {
+  height: auto !important;
+  min-height: 0 !important;
+}
+
 /* Top and bottom .ambient-chrome-mask elements own edge dissolve directly; keep
  * [data-app-scroll-root="true"] unmasked so scrolling never forces full-viewport
  * offscreen alpha mask compositing on every pixel of the page. */
@@ -7354,22 +7435,24 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 
 /* The retained Agent Bar owns the material in both modes. Chat projects its
  * existing form into that bar, not another glass pill or another text box. */
+/* Equal twin 48px / 48px bottom capsule geometry: Agent Bar matches the bottom
+ * navigation pill height while retaining full 44px touch targets inside. */
 :root {
-  --agent-dock-resting-height: 3.75rem;
+  --agent-dock-resting-height: 3rem;
 }
 
 [data-agent-dock-surface="text"] {
   display: block;
   min-width: 0;
   overflow: visible;
-  border-radius: 1.875rem;
+  border-radius: 1.5rem;
 }
 
 [data-agent-dock-surface="voice"] {
-  /* Same resting 60px / 30px pure-capsule frame as the one-line composer:
+  /* Same resting 48px / 24px pure-capsule frame as the one-line composer:
    * only content changes on route navigation. Taller drafts still grow inside
-   * the bounded editor with clean 30px rounded ends. */
-  border-radius: 1.875rem;
+   * the bounded editor with clean 24px rounded ends. */
+  border-radius: 1.5rem;
   padding-block: 0;
 }
 
@@ -7407,16 +7490,16 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 }
 
 .agent-chat-composer-compact {
-  min-height: calc(var(--agent-dock-resting-height, 3.75rem) - 2px);
-  border-radius: 1.875rem;
-  padding: 0.4375rem;
+  min-height: calc(var(--agent-dock-resting-height, 3rem) - 2px);
+  border-radius: 1.5rem;
+  padding: 0.0625rem 0.25rem;
 }
 .agent-chat-composer-compact:not(:has(> .agent-chat-composer-actions:first-child)) {
-  padding-left: 1.125rem;
+  padding-left: 1rem;
 }
 .agent-chat-composer-field {
   box-sizing: border-box;
-  font-size: 0.96875rem;
+  font-size: 0.9375rem;
   min-height: 2.75rem;
   max-height: min(10rem, 24dvh);
   border-radius: 0;
@@ -7489,6 +7572,10 @@ html.kb-open [data-messages-dock]:not([data-command-active="true"]):not(:has([da
   [data-messages-dock] {
     padding-inline-start: calc(var(--app-messages-sidebar-width) + var(--app-bottom-shell-inline-inset));
   }
+}
+/* Keep the retained composer and navigation on the light conversation canvas (global rule so CSS modules stay pure for native webpack builds). */
+body:has([data-direct-message-page][data-theme="light"]) [data-messages-dock] {
+  background: #fff;
 }
 html.kb-open :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-motion-stack] {
   transform: none !important;
@@ -7773,8 +7860,8 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 }
 
 .kai-bottom-nav-pill {
-  min-height: 56px !important;
-  padding: 4px !important;
+  min-height: 48px !important;
+  padding: 2px !important;
 }
 
 .kai-bottom-nav-pill > div {
@@ -7784,8 +7871,8 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
 .kai-bottom-nav-pill [data-segment-indicator] {
   display: block;
-  top: 4px;
-  bottom: 4px;
+  top: 2px;
+  bottom: 2px;
   background: color-mix(in srgb, var(--app-accent) 12%, rgba(255, 255, 255, 0.96)) !important;
   border: 0.5px solid color-mix(in srgb, var(--app-accent) 26%, rgba(15, 23, 42, 0.06));
   box-shadow:
@@ -7818,9 +7905,9 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
 .kai-bottom-nav-pill [role="radio"] {
   color: #6e6e73 !important;
-  min-height: 44px;
-  gap: 2px !important;
-  padding: 3px 2px !important;
+  min-height: 42px;
+  gap: 1px !important;
+  padding: 2px 2px !important;
   letter-spacing: 0;
 }
 
@@ -7846,8 +7933,8 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 }
 
 .kai-bottom-nav-pill [role="radio"] svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   opacity: 0.88;
   stroke-width: 1.9;
   transform: translateY(0);
@@ -7864,9 +7951,9 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
 .kai-bottom-nav-pill [role="radio"] > span:last-of-type {
   max-width: 100%;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
-  line-height: 12px;
+  line-height: 11px;
   letter-spacing: 0.004em;
   text-wrap: nowrap;
   opacity: 0.9;
@@ -7877,30 +7964,30 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   opacity: 1;
 }
 
-/* Desktop & tablet: keep exact symmetric 56px outer dock height across stacked
-   mobile and inline desktop styles (concentric 46px active pill + 4px inset),
-   harmonizing cleanly beneath the 60px primary Agent Bar capsule at every width. */
+/* Desktop & tablet: keep exact symmetric 48px outer dock height across stacked
+   mobile and inline desktop styles (concentric 42px active pill + 2px inset),
+   matching the 48px Agent Bar capsule cleanly at every viewport width. */
 @media (min-width: 640px) {
   .kai-bottom-nav-pill {
-    min-height: 56px !important;
-    padding: 4px !important;
+    min-height: 48px !important;
+    padding: 2px !important;
   }
 
   .kai-bottom-nav-pill [role="radio"] {
     flex-direction: row !important;
-    min-height: 46px;
-    gap: 8px !important;
-    padding: 0 14px !important;
+    min-height: 42px;
+    gap: 6px !important;
+    padding: 0 12px !important;
   }
 
   .kai-bottom-nav-pill [role="radio"] svg {
-    width: 17px;
-    height: 17px;
+    width: 16px;
+    height: 16px;
   }
 
   .kai-bottom-nav-pill [role="radio"] > span:last-of-type {
-    font-size: 13.5px !important;
-    line-height: 18px !important;
+    font-size: 13px !important;
+    line-height: 16px !important;
     letter-spacing: -0.01em !important;
   }
 }
@@ -8997,9 +9084,9 @@ html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has
   [data-slot="sheet-content"][data-sheet-side="left"],
   [data-slot="sheet-content"][data-sheet-side="right"]
 ) {
-  top: var(--native-overlay-top, 0px);
-  bottom: var(--native-overlay-bottom, 0px);
-  height: auto;
+  top: var(--native-overlay-top, 0px) !important;
+  bottom: var(--native-overlay-bottom, 0px) !important;
+  height: auto !important;
 }
 html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not([data-session-check-active]) :is(
   [data-slot="dialog-content"]:not(.native-feature-page), [data-slot="alert-dialog-content"]
@@ -9106,6 +9193,7 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
   }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner,
   html.native-full-window-overlays :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner {
+    padding-top: calc(var(--agent-chat-header-control-top, 8px) + var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px))) !important;
     padding-right: max(16px, env(safe-area-inset-right, 0px)) !important;
   }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-close,
@@ -9117,16 +9205,26 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
 @media (max-width: 639px), (pointer: coarse) and (max-height: 639px) and (max-width: 959px) {
   html:not(.native-reserved-chrome) [data-agent-history-sidebar="drawer"],
   html.native-full-window-overlays [data-agent-history-sidebar="drawer"] {
-    padding-top: var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px));
-    padding-bottom: var(--app-safe-area-bottom-effective, env(safe-area-inset-bottom, 0px));
+    /* Header owns the single safe-area top offset (matching .profile-pane-header) so
+       iOS never double-counts safe-area-inset-top + --agent-chat-header-safe-top. */
+    padding-top: 0;
+    padding-bottom: max(
+      var(--app-safe-area-bottom-effective, 0px),
+      env(safe-area-inset-bottom, 0px)
+    );
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
   }
+  html.kb-open:not(.kb-resizes) [data-agent-history-sidebar="drawer"] {
+    padding-bottom: 0;
+  }
+  html.kb-open:not(.kb-resizes).native-reserved-chrome.native-full-window-overlays:not([data-session-check-active]) [data-agent-history-drawer][data-state="open"],
+  html.kb-open:not(.kb-resizes):not(.native-reserved-chrome) [data-agent-history-drawer][data-state="open"] {
+    bottom: var(--kb-height, 0px) !important;
+    height: calc(100dvh - var(--kb-height, 0px)) !important;
+  }
   html:not(.native-reserved-chrome) [data-agent-history-sidebar="drawer"] [data-agent-history-header],
   html.native-full-window-overlays [data-agent-history-sidebar="drawer"] [data-agent-history-header] {
-    /* The drawer owns the safe area; its header has one action row and stays
-       transparent so the status bar never reads as a darker band above a wash. */
-    height: 60px;
     background: transparent;
   }
 }
@@ -9553,24 +9651,27 @@ html.native-android [data-app-pane-material="profile"] {
  * ========================================================================== */
 .app-collapsible-content {
   overflow: hidden;
+  will-change: height, opacity, transform;
 }
 
 .app-collapsible-content[data-state="open"] {
-  animation: app-collapsible-down var(--motion-duration-lg) var(--ease-out);
+  animation: app-collapsible-down 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .app-collapsible-content[data-state="closed"] {
-  animation: app-collapsible-up var(--motion-duration-sm) var(--motion-ease-accelerate);
+  animation: app-collapsible-up 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes app-collapsible-down {
   from {
     height: 0;
     opacity: 0;
+    transform: translate3d(0, -3px, 0);
   }
   to {
     height: var(--radix-collapsible-content-height);
     opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -9578,10 +9679,12 @@ html.native-android [data-app-pane-material="profile"] {
   from {
     height: var(--radix-collapsible-content-height);
     opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
   to {
     height: 0;
     opacity: 0;
+    transform: translate3d(0, -3px, 0);
   }
 }
 
@@ -10252,7 +10355,7 @@ body[data-persona-surface="ria"] {
 }
 
 [role="tab"][aria-selected="false"] :is(.ui-text-agent-tab-label) {
-  color: var(--app-label) !important;
+  color: var(--app-secondary-label) !important;
 }
 
 :is(.ui-text-caption) {
@@ -11590,10 +11693,17 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   will-change: opacity;
 }
 
-/* Long-lived persistent stream performance: skip off-screen layout/paint for settled history rows. */
+/* Long-lived persistent stream performance: skip off-screen layout/paint for settled history rows.
+   Disabled on native iOS WKWebView because WebKit lacks CSS overflow-anchor: scrolling UP into
+   unmeasured 88px intrinsic rows above the viewport caused synchronous height mutations and jank. */
 [data-agent-settled-row="true"] {
   content-visibility: auto;
   contain-intrinsic-size: auto 88px;
+}
+
+html.native-ios [data-agent-settled-row="true"] {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
 }
 
 /* Apple iOS 26 floating top chrome: true transparent progressive liquid-glass
@@ -11648,6 +11758,36 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
     rgba(0, 0, 0, 0.08) 94%,
     transparent 100%
   );
+}
+
+/* Native iOS WKWebView: replace dual full-width masked 26-28px Gaussian
+   backdrop-filter layers with GPU-cheap alpha gradients for locked 120Hz scroll. */
+html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: linear-gradient(
+    to bottom,
+    var(--one-chat-canvas) 0%,
+    color-mix(in srgb, var(--one-chat-canvas) 94%, transparent) 48%,
+    color-mix(in srgb, var(--one-chat-canvas) 52%, transparent) 78%,
+    transparent 100%
+  );
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: linear-gradient(
+    to top,
+    var(--ambient-chrome-material-bg) 0%,
+    color-mix(in srgb, var(--ambient-chrome-material-bg) 92%, transparent) 46%,
+    color-mix(in srgb, var(--ambient-chrome-material-bg) 48%, transparent) 78%,
+    transparent 100%
+  );
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {

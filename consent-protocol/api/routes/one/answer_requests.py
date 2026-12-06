@@ -60,6 +60,15 @@ from hushh_mcp.services.pkm_answer_request_service import (
 )
 from hushh_mcp.services.pkm_packet_order_service import PacketOrderError
 from hushh_mcp.services.pkm_payout_service import PkmPayoutService
+from hushh_mcp.services.shared_cipher_relay_service import (
+    MAX_UNIFIED_CIPHERTEXT_BYTES,
+    SharedCipherError,
+    SharedCipherRelayService,
+    unified_shared_cipher_enabled,
+)
+from hushh_mcp.services.shared_cipher_relay_service import (
+    availability_metadata as shared_cipher_availability,
+)
 from hushh_mcp.services.stripe_mode import configured_connect_mode
 
 logger = logging.getLogger(__name__)
@@ -78,6 +87,15 @@ _STATUS = {
     "invalid_engagement_mode": 422,
     "invalid_format_preference": 422,
     "invalid_vault_blob": 422,
+    "invalid_share_mode": 422,
+    "live_file_grants_not_enabled": 503,
+    "invalid_shared_object": 422,
+    "payload_too_large": 413,
+    "shared_quota_exceeded": 429,
+    "recipient_limit_exceeded": 429,
+    "shared_object_unavailable": 404,
+    "shared_object_expired": 410,
+    "shared_cipher_unavailable": 503,
     "invalid_amount": 422,
     "invalid_browser_task": 422,
     "self_escrow_forbidden": 422,
@@ -95,6 +113,7 @@ _STATUS = {
     "insufficient_wallet_balance": 402,
     "composer_not_enabled": 503,
     "request_not_declinable": 409,
+    "request_not_revocable": 409,
     "request_not_cancellable": 409,
     "request_not_answerable": 409,
     "request_not_resolvable": 409,
@@ -121,15 +140,26 @@ _DETAIL = {
     402: "This answer has not been paid for.",
     404: "This request is unavailable.",
     409: "This request cannot change state right now.",
+    410: "This shared file has expired.",
+    413: "File exceeds the maximum encrypted share size (25 MB).",
     422: "Check the request details.",
+    429: "Active encrypted share quota or recipient limit reached.",
 }
 
 
 def _http(error: Exception) -> HTTPException:
-    code = str(error) if isinstance(error, (AnswerRequestError, AnswerPaymentError)) else ""
+    code = (
+        str(error)
+        if isinstance(error, (AnswerRequestError, AnswerPaymentError, SharedCipherError))
+        else ""
+    )
     status = _STATUS.get(code, 503)
     detail = _DETAIL.get(status, "Answers are temporarily unavailable.")
     return HTTPException(status_code=status, detail=detail, headers={"Cache-Control": "no-store"})
+
+
+def _shared_relay() -> SharedCipherRelayService:
+    return SharedCipherRelayService()
 
 
 def _requests() -> PkmAnswerRequestService:
@@ -200,7 +230,7 @@ def _require_requests_enabled() -> None:
 async def answer_requests_available(
     response: Response,
     _user_id: str = Depends(require_firebase_auth_read_only),
-) -> dict[str, bool]:
+) -> dict[str, Any]:
     """The two independent gates, reported separately.
 
     `requests` admits the question form and the owner's review. `payments`
@@ -224,6 +254,7 @@ async def answer_requests_available(
         "requests": answer_requests_enabled(),
         "payments": payments,
         "payouts": _payout_mode_allowed(),
+        **shared_cipher_availability(),
     }
 
 
@@ -405,6 +436,90 @@ async def engage_answer_request(
         raise _http(error) from None
 
 
+@router.post("/shared-objects")
+async def upload_shared_cipher_object(
+    request: Request,
+    response: Response,
+    owner_user_id: str = Depends(require_firebase_auth),
+    x_cipher_sha256: str = Header(..., alias="X-Cipher-Sha256"),
+    x_cipher_plaintext_bytes: int = Header(..., alias="X-Cipher-Plaintext-Bytes"),
+    x_cipher_mime_type: str | None = Header(default=None, alias="X-Cipher-Mime-Type"),
+    x_cipher_ttl_seconds: int | None = Header(default=None, alias="X-Cipher-Ttl-Seconds"),
+) -> dict[str, Any]:
+    """Upload opaque client-encrypted binary ciphertext (`<= 25 MB`) for shared relay."""
+    _require_requests_enabled()
+    response.headers["Cache-Control"] = "private, no-store"
+    if not unified_shared_cipher_enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Shared ciphertext object storage is not enabled.",
+            headers={"Cache-Control": "private, no-store"},
+        )
+    declared = request.headers.get("content-length")
+    if declared and declared.isdecimal() and int(declared) > MAX_UNIFIED_CIPHERTEXT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=_DETAIL[413],
+            headers={"Cache-Control": "private, no-store"},
+        )
+    buf = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > MAX_UNIFIED_CIPHERTEXT_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=_DETAIL[413],
+                headers={"Cache-Control": "private, no-store"},
+            )
+        buf.extend(chunk)
+    try:
+        return dict(
+            await _shared_relay().upload_staging_object(
+                owner_user_id=owner_user_id,
+                ciphertext=bytes(buf),
+                sha256=x_cipher_sha256,
+                plaintext_bytes=x_cipher_plaintext_bytes,
+                mime_type=x_cipher_mime_type,
+                ttl_seconds=x_cipher_ttl_seconds,
+            )
+        )
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.get("/{request_id}/shared-object")
+async def download_shared_cipher_object(
+    request_id: UUID,
+    requester_user_id: str = Depends(require_firebase_auth_read_only),
+) -> Response:
+    """Download raw opaque ciphertext bytes for an already-delivered request.
+
+    Deliberately ungated on the rollout write flag so recipients keep access to
+    files already delivered to them.
+    """
+    try:
+        result = await _shared_relay().download_ciphertext_for_request(
+            requester_user_id=requester_user_id,
+            request_id=str(request_id),
+        )
+    except Exception as error:
+        raise _http(error) from None
+    return Response(
+        content=result["ciphertext"],
+        media_type="application/octet-stream",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Pragma": "no-cache",
+            "Content-Disposition": "attachment",
+            "X-Content-Type-Options": "nosniff",
+            "X-Cipher-Object-Id": result["objectId"],
+            "X-Cipher-Sha256": result["sha256"],
+            "X-Cipher-Plaintext-Bytes": str(result["plaintextBytes"]),
+        },
+    )
+
+
 @router.post("/{request_id}/vault-blob-release")
 async def release_vault_blob_for_answer_request(
     request_id: UUID,
@@ -428,6 +543,12 @@ async def release_vault_blob_for_answer_request(
             release_kwargs["source_kind"] = str(body["sourceKind"])
         if body.get("linkedBrowserTaskId") is not None:
             release_kwargs["linked_browser_task_id"] = str(body["linkedBrowserTaskId"])
+        if body.get("sharedObjectId") is not None:
+            release_kwargs["shared_object_id"] = str(body["sharedObjectId"])
+        if body.get("shareMode") is not None:
+            release_kwargs["share_mode"] = str(body["shareMode"])
+        if body.get("sourceFileId") is not None:
+            release_kwargs["source_file_id"] = str(body["sourceFileId"])
         return dict(await _requests().stage_vault_blob_release(**release_kwargs))
     except Exception as error:
         raise _http(error) from None
@@ -597,11 +718,20 @@ async def answer_processing_runtime(
 @router.get("/inbox")
 async def owner_inbox(
     response: Response,
+    include_settled: bool = False,
+    settled_limit: int = 25,
     owner_user_id: str = Depends(require_firebase_auth_read_only),
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "private, no-store"
+    bounded_limit = max(1, min(int(settled_limit), 50))
     try:
-        return {"requests": await _requests().pending_for_owner(owner_user_id=owner_user_id)}
+        return {
+            "requests": await _requests().pending_for_owner(
+                owner_user_id=owner_user_id,
+                include_settled=bool(include_settled),
+                settled_limit=bounded_limit,
+            )
+        }
     except Exception as error:
         raise _http(error) from None
 
@@ -660,6 +790,27 @@ async def decline_answer_request(
     try:
         return dict(
             await _requests().decline(owner_user_id=owner_user_id, request_id=str(request_id))
+        )
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/revoke")
+async def revoke_answer_request(
+    request_id: UUID,
+    response: Response,
+    body: dict[str, Any] | None = Body(default=None),
+    owner_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"
+    reason = body.get("reason") if isinstance(body, dict) else None
+    try:
+        return dict(
+            await _requests().revoke_and_dispose(
+                owner_user_id=owner_user_id,
+                request_id=str(request_id),
+                reason=str(reason) if isinstance(reason, str) else None,
+            )
         )
     except Exception as error:
         raise _http(error) from None

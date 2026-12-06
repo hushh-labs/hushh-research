@@ -98,6 +98,8 @@ vi.mock("@/lib/services/owner-pod-endpoint", () => ({
 }));
 
 import { ApiService } from "@/lib/services/api-service";
+import { Kai } from "@/lib/capacitor/kai";
+import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mockFetch = global.fetch as ReturnType<typeof vi.fn>;
@@ -133,6 +135,19 @@ function json(body: unknown, status = 200) {
 }
 
 describe("ApiService owner-direct pod path", () => {
+  it("exposes a native import resume ending without a terminal event as a recoverable stream interruption", async () => {
+    capacitorMocks.isNativePlatform.mockReturnValue(true);
+    vi.mocked(Kai.addListener).mockResolvedValueOnce({ remove: vi.fn() } as never);
+    vi.mocked(Kai.streamPortfolioImportRun).mockResolvedValueOnce({ success: true } as never);
+    try {
+      const response = await ApiService.streamPortfolioImportRun({
+        runId: "synthetic-run", userId: "uid-owner", vaultOwnerToken: "synthetic-owner", cursor: 4,
+      });
+      await expect(consumeCanonicalKaiStream(response, () => undefined)).rejects.toThrow("Stream ended without terminal event");
+    } finally {
+      capacitorMocks.isNativePlatform.mockReturnValue(false);
+    }
+  });
   it("opens a Shared chat stream for a validated native-only session", async () => {
     vi.useRealTimers();
     capacitorMocks.isNativePlatform.mockReturnValue(true);
@@ -287,6 +302,58 @@ describe("ApiService owner-direct pod path", () => {
     mockFetch.mockResolvedValue(json({ endpoint: { ...PIN, podKeyId: "replacement" }, dataDoorGrants: {} }));
     await expect(ApiService.agentChatRequest("/api/one/agent-chat", init, true)).rejects.toThrow("POD_ASSIGNMENT_CHANGED");
     expect(stream).toHaveBeenCalledTimes(1);
+  });
+
+  it("mints scoped live-grants from the hub and attaches X-Consent-Token and data_door_grants to live/session", async () => {
+    ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(PIN);
+    ownerPodMocks.currentPodSession.mockResolvedValue(SESSION);
+    ownerPodMocks.verifyHubSignature.mockResolvedValue(undefined);
+    mockFetch
+      .mockResolvedValueOnce(
+        json({
+          endpoint: PIN,
+          consentToken: "HCT:synthetic-pkm-read",
+          dataDoorGrants: { invoke: "synthetic-invoke-grant" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        json({
+          ticket: "ticket-1",
+          session_id: "voice_1",
+          expires_at: 9999999999,
+          model: "gemini-3.8-live",
+        }),
+      );
+
+    const response = await ApiService.ownerPodRequest("live/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(response.ok).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[0][0]).toContain("/api/one/u/ha1_owner/live-grants");
+    expect(mockFetch.mock.calls[0][1].body).toBeUndefined();
+
+    const [podUrl, podInit] = mockFetch.mock.calls[1] as [string, RequestInit];
+    expect(podUrl).toBe(`${POD_URL}/api/one/pod/live/session`);
+    const podHeaders = new Headers(podInit.headers);
+    expect(podHeaders.get("Authorization")).toBe("Bearer pst1.claims.mac");
+    expect(podHeaders.get("X-Consent-Token")).toBe("HCT:synthetic-pkm-read");
+    expect(JSON.parse(String(podInit.body))).toEqual({
+      data_door_grants: { invoke: "synthetic-invoke-grant" },
+    });
+
+    mockFetch.mockResolvedValueOnce(
+      json({ endpoint: PIN, consentToken: "", dataDoorGrants: {} }),
+    );
+    await expect(
+      ApiService.ownerPodRequest("live/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+    ).rejects.toThrow("POD_LIVE_GRANTS_INVALID");
   });
 
   it("requires explicit Shared authority when no admitted pod is pinned", async () => {

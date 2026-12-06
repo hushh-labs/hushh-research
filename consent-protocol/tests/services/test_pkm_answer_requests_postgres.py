@@ -70,6 +70,18 @@ MIGRATIONS.append(
     / "db/migrations/475_open_ended_negotiation_escrow_and_push.sql"
 )
 
+MIGRATIONS.append(
+    Path(__file__).resolve().parents[2]
+    / "db/migrations/476_open_ended_answer_revocation_and_disposal.sql"
+)
+
+MIGRATIONS.append(
+    Path(__file__).resolve().parents[2]
+    / "db/migrations/477_unified_shared_ciphertext_envelopes.sql"
+)
+
+MIGRATIONS.append(Path(__file__).resolve().parents[2] / "db/migrations/478_live_file_grants.sql")
+
 # The owner's registry. attr.financial.holdings is deliberately present so a
 # resolver over-reach can be distinguished from a legitimate narrow answer.
 OWNER_SCOPES = [
@@ -1311,3 +1323,75 @@ class TestVaultBlobOpenEndedEscrow:
         assert fetched_paid["sourceKind"] == "vault_blob"
         assert fetched_paid["ciphertext"] == ENVELOPE["ciphertext"]
         assert fetched_paid["vaultBlobRef"]["institution"] == "Fidelity"
+
+
+async def test_migrations_469_and_475_replay_safely_with_not_found_and_unified_reply_rows(
+    answer_engine,
+):
+    """Sequential replay mode must never narrow superset CHECK constraints over live rows."""
+    service, request_id = await _ask(answer_engine, StubResolver(["attr.travel.trips"]))
+    with answer_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE pkm_answer_requests "
+                "SET status = 'not_found', not_found_reason = 'No matching statement', "
+                "amount_cents = 0 WHERE request_id = :r"
+            ),
+            {"r": request_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO pkm_answer_deliveries "
+                "(request_id, recipient_key_id, ciphertext, iv, "
+                "sender_ephemeral_public_key_jwk, has_content, source_kind) "
+                "VALUES (:r, 'key-1', 'c2VhbGVk', 'aXY=', CAST(:jwk AS JSONB), TRUE, 'unified_reply')"
+            ),
+            {
+                "r": request_id,
+                "jwk": json.dumps(ENVELOPE["senderEphemeralPublicKeyJwk"]),
+            },
+        )
+
+    migrations_dir = Path(__file__).resolve().parents[2] / "db" / "migrations"
+    sql_469 = (migrations_dir / "469_open_ended_fulfillment_and_vault_blob.sql").read_text(
+        encoding="utf-8"
+    )
+    sql_475 = (migrations_dir / "475_open_ended_negotiation_escrow_and_push.sql").read_text(
+        encoding="utf-8"
+    )
+    sql_476 = (migrations_dir / "476_open_ended_answer_revocation_and_disposal.sql").read_text(
+        encoding="utf-8"
+    )
+
+    raw = answer_engine.raw_connection()
+    try:
+        cursor = raw.cursor()
+        cursor.execute(sql_469)
+        cursor.execute(sql_475)
+        cursor.execute(sql_476)
+        raw.commit()
+    finally:
+        raw.close()
+
+    with answer_engine.begin() as connection:
+        status_row = connection.execute(
+            text("SELECT status, amount_cents FROM pkm_answer_requests WHERE request_id = :r"),
+            {"r": request_id},
+        ).one()
+        delivery_kind = connection.execute(
+            text("SELECT source_kind FROM pkm_answer_deliveries WHERE request_id = :r"),
+            {"r": request_id},
+        ).scalar_one()
+        status_check = connection.execute(
+            text(
+                "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c "
+                "WHERE c.conrelid = 'public.pkm_answer_requests'::regclass "
+                "AND c.conname = 'pkm_answer_requests_status_check'"
+            )
+        ).scalar_one()
+
+    assert status_row == ("not_found", 0)
+    assert delivery_kind == "unified_reply"
+    assert "not_found" in status_check
+    assert "awaiting_owner_engagement" in status_check
+    assert "revoked" in status_check

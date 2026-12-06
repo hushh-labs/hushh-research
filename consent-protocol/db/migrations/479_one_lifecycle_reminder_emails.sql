@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- SPDX-FileCopyrightText: 2026 Hussh
 --
--- Migration 476: Context-aware Lifecycle & Unfinished-Work Reminder Emails.
+-- Migration 479: Context-aware Lifecycle & Unfinished-Work Reminder Emails.
 --
 -- Privacy & anti-spam invariants:
 -- - Zero raw email addresses, GPS coordinates, street addresses, balances,

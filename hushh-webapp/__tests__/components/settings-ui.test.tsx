@@ -477,10 +477,12 @@ describe("SegmentedTabs", () => {
     expect(active.className).not.toContain("press-scale");
 
     // Preserve the unified quiet segmented material and the keyboard contract below.
+    const indicator = root?.querySelector('[data-testid="segmented-tabs-indicator"] > span');
     expect(root?.className).toContain("bg-[color:var(--app-segmented-track-surface)]");
     expect(root?.className).toContain("border-0");
     expect(root?.className).not.toContain("var(--app-card-surface-compact)");
-    expect(active.className).toContain("shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)]");
+    expect(indicator?.className).toContain("shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)]");
+    expect(indicator?.className).toContain("dark:bg-white/[0.13]");
     expect(active.className).toContain("border-transparent");
     expect(active.className).toContain("font-semibold");
     expect(active.className).not.toContain("font-normal");
@@ -547,11 +549,14 @@ describe("SegmentedTabs", () => {
     const active = screen.getByRole("tab", { name: "Overview" });
     const label = active.querySelector('[data-ui-contract="required-title"]');
 
+    const indicator = root?.querySelector('[data-testid="segmented-tabs-indicator"] > span');
     expect(root).toHaveAttribute("data-ui-variant", "agent-top");
     expect(root?.className).toContain("h-9");
     expect(root?.className).toContain("rounded-[10px]");
     expect(active.className).toContain("rounded-[8px]");
-    expect(active.className).toContain("mx-0.5");
+    expect(indicator?.className).toContain("w-[calc(100%-4px)]");
+    expect(indicator?.className).toContain("rounded-[8px]");
+    expect(indicator?.className).toContain("dark:bg-white/[0.13]");
     expect(label).toHaveClass("ui-text-agent-tab-label");
   });
 
@@ -762,6 +767,34 @@ describe("SettingsDetailPanel", () => {
     expect(document.querySelectorAll('[data-task-surface="sheet"]')).toHaveLength(1);
     expect(document.querySelector('[data-task-surface="dialog"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("opens a surface that asks for a dialog as a centred dialog on a phone, not a sheet or drawer", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("max-width"),
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    render(
+      <SettingsDetailPanel open onOpenChange={() => {}} title="Done" mobilePresentation="dialog">
+        <div>Content</div>
+      </SettingsDetailPanel>,
+    );
+
+    await waitFor(() => expect(document.querySelector('[data-task-surface="dialog"]')).toBeTruthy());
+    expect(document.querySelector('[data-task-surface="sheet"]')).toBeNull();
+    expect(document.querySelector('[data-slot="sheet-content"]')).toBeNull();
+    expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
   });
 });
 

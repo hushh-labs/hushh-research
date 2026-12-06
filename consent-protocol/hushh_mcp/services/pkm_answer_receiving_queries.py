@@ -10,7 +10,7 @@ PARTICIPANT_STATE = """SELECT r.owner_user_id, r.status, r.question,
                    r.amount_cents, r.offered_amount_cents, r.agreed_amount_cents,
                    r.negotiation_state, r.negotiation_round, r.negotiation_history,
                    r.escrow_id, r.owner_steering_prompt, r.linked_browser_task_id,
-                   r.not_found_reason,
+                   r.not_found_reason, r.revoked_at, r.disposed_at, r.revocation_reason,
                    COALESCE(d.vault_blob_ref, r.vault_blob_ref) AS vault_blob_ref,
                    d.source_kind AS delivery_source_kind,
                    EXISTS(SELECT 1 FROM marketplace_recipient_keys k

@@ -59,41 +59,24 @@ def validate_surface_message(message: dict[str, Any]) -> dict[str, Any]:
     return message
 
 
-_BROWSER_PORTAL_HINTS: tuple[str, ...] = (
+_BROWSER_WEB_HINTS: tuple[str, ...] = (
     "http://",
     "https://",
-    ".com",
-    ".org",
-    ".gov",
+    "www.",
     "website",
+    "web page",
+    "webpage",
     "browser",
     "portal",
     "log in",
     "login",
-    "download",
-    "statement",
-    "invoice",
-    "receipt",
-    "order history",
-    "tracking",
-    "booking",
-    "reservation",
-    "schwab",
-    "fidelity",
-    "vanguard",
-    "chase",
-    "robinhood",
-    "amazon",
-    "utility bill",
-    "tax transcript",
-    "irs",
 )
 
 
 def suggest_browser_for_request(question: str, steering_prompt: str | None = None) -> bool:
-    """Heuristically flag requests that can likely be resolved via Sandbox Browser."""
+    """Detect explicit web/browser cues without hardcoding brand or domain checklists."""
     hay = f"{question or ''} {steering_prompt or ''}".lower()
-    return any(hint in hay for hint in _BROWSER_PORTAL_HINTS)
+    return any(hint in hay for hint in _BROWSER_WEB_HINTS)
 
 
 def _format_offer_label(amount_cents: int) -> str:
@@ -106,7 +89,7 @@ def build_open_ended_ask_surface(
     *,
     recipient_name: str,
     question: str,
-    purpose: str,
+    purpose: str = "",
     format_preference: FormatPreference = "either",
     period_start: str | None = None,
     period_end: str | None = None,
@@ -114,92 +97,50 @@ def build_open_ended_ask_surface(
     institution_name: str | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose a requester's open-ended ask card when target scopes are not yet discovered."""
+    """Compose a minimal universal open-ended ask card when no scope matches.
+
+    Optional legacy parameters (`format_preference`, `period_start`, `period_end`,
+    `institution_name`) remain accepted for API compatibility without injecting
+    hardcoded format pickers, date pickers, brokerage badges, or recurring toggles.
+    """
+    _ = (period_start, period_end, institution_name)
     sid = surface_id or f"ask_{uuid4().hex[:16]}"
+    clean_purpose = purpose.strip()
+    summary_rows: list[dict[str, str]] = [{"label": "Request", "value": question}]
+    if clean_purpose and clean_purpose.lower() not in {
+        "to review requested information",
+        question.strip().lower(),
+    }:
+        summary_rows.append({"label": "Reason", "value": clean_purpose})
     components: list[dict[str, Any]] = [
         {
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Ask {recipient_name}",
-            "subtitle": "Send a private request directly to their One workspace. Nothing wakes their agent until they tap Check with One.",
+            "subtitle": "Sent privately. Their agent stays asleep until they check.",
             "capabilityAccent": "consent",
             "surfaceTone": "default",
-            **(
-                {
-                    "institutionBadge": {
-                        "name": institution_name,
-                        "monogram": institution_name[:2].upper(),
-                    }
-                }
-                if institution_name
-                and institution_name.lower() not in {"your records", "brokerage"}
-                else {}
-            ),
             "children": [
-                "recipient",
                 "request_summary",
-                "format_choice",
-                "period_range",
                 "bounty_offer",
-                "remind_monthly",
                 "actions",
             ],
         },
         {
-            "id": "recipient",
-            "component": "PersonBadge",
-            "name": recipient_name,
-            "subtitle": "Connected in One · Zero-wake arrival until they respond",
-            "initials": "".join(part[0].upper() for part in recipient_name.split()[:2]) or "ON",
-            "roleLabel": "Connection",
-            "semanticRole": "people",
-        },
-        {
             "id": "request_summary",
             "component": "KeyValueList",
-            "rows": [
-                {"label": "Request", "value": question},
-                {"label": "Purpose", "value": purpose},
-            ],
-        },
-        {
-            "id": "format_choice",
-            "component": "SegmentedFilter",
-            "fieldName": "formatPreference",
-            "label": "Reply format",
-            "defaultValue": format_preference,
-            "options": [
-                {"value": "pdf", "label": "File / PDF"},
-                {"value": "structured", "label": "Text / summary"},
-                {"value": "either", "label": "Either"},
-            ],
-        },
-        {
-            "id": "period_range",
-            "component": "DateRangeField",
-            "fieldName": "statementPeriod",
-            "label": "Time range (optional)",
-            **({"defaultStart": period_start} if period_start else {}),
-            **({"defaultEnd": period_end} if period_end else {}),
+            "rows": summary_rows,
         },
         {
             "id": "bounty_offer",
             "component": "CurrencyField",
             "fieldName": "offeredAmountUsd",
             "label": "Optional offer (USD / hussh Coins)",
-            "description": "Leave at $0 for free sharing, or propose $1 to $500 (100 hussh Coins = $1). Counter-offers stay open before release.",
+            "description": "Leave at $0 to ask free, or offer $1 to $500 (100 hussh Coins = $1).",
             "currency": "USD",
             "defaultAmount": round(max(0, min(50_000, offered_amount_cents)) / 100, 2),
             "min": 0,
             "max": 500,
-        },
-        {
-            "id": "remind_monthly",
-            "component": "SwitchRow",
-            "fieldName": "remindMonthly",
-            "label": "Request monthly updates",
-            "description": "Suggest a recurring monthly refresh once approved.",
-            "defaultChecked": False,
         },
         {
             "id": "actions",
@@ -210,7 +151,7 @@ def build_open_ended_ask_surface(
                     "label": "Cancel",
                     "intent": "cancel_open_ended_request",
                     "variant": "outline",
-                    "density": "compact",
+                    "density": "default",
                 },
                 {
                     "label": f"Send to {recipient_name}",
@@ -250,32 +191,19 @@ def build_owner_arrival_surface(
     local_vault_hint: str = "0 AI tokens used",
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose the recipient's zero-wake incoming request card."""
+    """Compose the recipient's minimal zero-wake incoming request card."""
+    _ = format_preference
     sid = surface_id or f"incoming_{request_id[:16]}"
-    format_label = {
-        "pdf": "File or PDF",
-        "structured": "Written summary",
-        "either": "Note, summary, or file",
-    }[format_preference]
     bounty_label = _format_offer_label(max(0, offered_amount_cents))
     components: list[dict[str, Any]] = [
         {
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Request from {requester_name}",
-            "subtitle": "Your agent stayed asleep on arrival. Tap Check with One to search your wiki, files, and connectors, or reply directly.",
+            "subtitle": "Your agent stayed asleep. Check with One or reply directly.",
             "capabilityAccent": "consent",
             "semanticRole": "warning",
-            "children": ["requester", "badges", "details", "actions"],
-        },
-        {
-            "id": "requester",
-            "component": "PersonBadge",
-            "name": requester_name,
-            "subtitle": "Active connection",
-            "initials": "".join(part[0].upper() for part in requester_name.split()[:2]) or "ON",
-            "roleLabel": "Connection",
-            "semanticRole": "people",
+            "children": ["badges", "details", "actions"],
         },
         {
             "id": "badges",
@@ -301,7 +229,6 @@ def build_owner_arrival_surface(
             "component": "KeyValueList",
             "rows": [
                 {"label": "Asked for", "value": question},
-                {"label": "Format", "value": format_label},
             ],
         },
         {
@@ -314,7 +241,7 @@ def build_owner_arrival_surface(
                     "intent": "decline_open_ended_request",
                     "variant": "outline",
                     "semanticRole": "danger",
-                    "density": "compact",
+                    "density": "default",
                 },
                 {
                     "label": "Check with One",
@@ -352,97 +279,37 @@ def build_fulfillment_choice_surface(
     suggest_browser: bool = False,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose the recipient's post-check fulfillment router card."""
+    """Compose the recipient's calm, first-principles post-check fulfillment card.
+
+    Avoids hardcoded tool/connector buttons (such as Browser or Plaid) and
+    multi-step tracker clutter so One inspects available sources naturally in
+    rolling chat and invokes Sandbox Browser only when a web portal is needed.
+    """
+    _ = (institution_name, format_preference)
     sid = surface_id or f"fulfill_{request_id[:16]}"
-    has_named_portal = bool(
-        institution_name and institution_name.strip().lower() not in {"your records", "brokerage"}
-    )
     actions: list[dict[str, Any]] = [
         {
-            "label": "Check in Browser"
-            if suggest_browser or has_named_portal
-            else "Fetch in Sandbox Browser",
-            "intent": "open_confidential_browser_task",
-            "variant": "primary" if (suggest_browser or has_named_portal) else "outline",
-            "semanticRole": "action",
-            "density": "default" if (suggest_browser or has_named_portal) else "compact",
-        },
-        {
-            "label": "Upload file from device",
+            "label": "Attach file",
             "intent": "open_statement_upload",
-            "variant": "outline" if (suggest_browser or has_named_portal) else "primary",
+            "variant": "outline",
             "semanticRole": "action",
-            "density": "compact" if (suggest_browser or has_named_portal) else "default",
+            "density": "default",
         },
-    ]
-    if has_named_portal:
-        actions.append(
-            {
-                "label": "Link via Plaid",
-                "intent": "open_plaid_link",
-                "variant": "secondary",
-                "density": "compact",
-            }
-        )
-    actions.append(
         {
             "label": "Mark not found ($0)",
             "intent": "mark_open_ended_not_found",
             "variant": "ghost",
-            "density": "compact",
-        }
-    )
+            "density": "default",
+        },
+    ]
     components: list[dict[str, Any]] = [
         {
             "id": "root",
             "component": "SurfaceCard",
-            "title": f"Choose how to fulfill for {requester_name}",
-            "subtitle": "Nothing is shared until you approve. Write a private reply, pick a saved file or wiki note, upload from this device, or check in Browser.",
+            "title": f"Respond to {requester_name}",
+            "subtitle": "Nothing is shared until you approve.",
             "capabilityAccent": "consent",
-            **(
-                {
-                    "institutionBadge": {
-                        "name": institution_name,
-                        "subtitle": "Suggested source",
-                        "monogram": institution_name[:2].upper(),
-                    }
-                }
-                if has_named_portal
-                else {}
-            ),
-            "children": ["steps", "notice", "monthly_toggle", "actions"],
-        },
-        {
-            "id": "steps",
-            "component": "StepTracker",
-            "steps": [
-                {"label": "Request received", "status": "completed"},
-                {"label": "Check sources", "status": "active"},
-                {"label": "Seal & release", "status": "pending"},
-            ],
-        },
-        {
-            "id": "notice",
-            "component": "AlertBanner",
-            "title": (
-                "File or PDF requested"
-                if format_preference == "pdf"
-                else "Written reply, summary, or file"
-            ),
-            "description": (
-                "Sandbox Browser can sign in with your takeover when a website or portal holds the record, and save verified downloads straight into Private Files."
-                if (suggest_browser or has_named_portal)
-                else "Pick any matching Private File or wiki note, write a reply below, upload a file, or close honestly as not found with zero charge."
-            ),
-            "semanticRole": "action",
-        },
-        {
-            "id": "monthly_toggle",
-            "component": "SwitchRow",
-            "fieldName": "remindMonthly",
-            "label": f"Remind me monthly for {requester_name}",
-            "description": "Adds a monthly Tasks reminder so next month takes one tap.",
-            "defaultChecked": False,
+            "children": ["actions"],
         },
         {
             "id": "actions",
@@ -460,9 +327,7 @@ def build_fulfillment_choice_surface(
                 "components": components,
                 "dataModel": {
                     "requestId": request_id,
-                    "institutionName": institution_name,
-                    "formatPreference": format_preference,
-                    "suggestBrowser": bool(suggest_browser or has_named_portal),
+                    "suggestBrowser": bool(suggest_browser),
                 },
             },
         }
@@ -478,11 +343,9 @@ def build_vault_blob_release_surface(
     offered_amount_cents: int = 0,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose the owner's encrypted artifact preview and hussh Coin price release card."""
+    """Compose the owner's minimal encrypted artifact preview and hussh Coin release card."""
+    _ = institution_name
     sid = surface_id or f"release_{request_id[:16]}"
-    has_named_portal = bool(
-        institution_name and institution_name.strip().lower() not in {"your records", "brokerage"}
-    )
     components: list[dict[str, Any]] = [
         {
             "id": "root",
@@ -491,24 +354,14 @@ def build_vault_blob_release_surface(
             "subtitle": "Saved privately in your encrypted Vault. Confirm your hussh Coin price and release a sealed copy.",
             "capabilityAccent": "consent",
             "semanticRole": "success",
-            "children": ["doc_tile", "price_field", "monthly_toggle", "actions"],
+            "children": ["doc_tile", "price_field", "actions"],
         },
         {
             "id": "doc_tile",
             "component": "DocumentPreviewTile",
             "fileName": file_name,
             "subtitle": "End-to-end encrypted in your Vault · Sealed to requester key",
-            "badge": "Encrypted artifact",
-            **(
-                {
-                    "institutionBadge": {
-                        "name": institution_name,
-                        "monogram": institution_name[:2].upper(),
-                    }
-                }
-                if has_named_portal
-                else {}
-            ),
+            "badge": "Encrypted file",
             "previewIntent": "preview_local_vault_blob",
         },
         {
@@ -527,14 +380,6 @@ def build_vault_blob_release_surface(
             "max": 500,
         },
         {
-            "id": "monthly_toggle",
-            "component": "SwitchRow",
-            "fieldName": "remindMonthly",
-            "label": f"Remind me monthly for {requester_name}",
-            "description": "Schedules a recurring monthly reminder in Tasks.",
-            "defaultChecked": False,
-        },
-        {
             "id": "actions",
             "component": "ActionRow",
             "align": "end",
@@ -543,7 +388,7 @@ def build_vault_blob_release_surface(
                     "label": "Share for free ($0)",
                     "intent": "release_vault_blob_free",
                     "variant": "outline",
-                    "density": "compact",
+                    "density": "default",
                 },
                 {
                     "label": "Confirm & release",
@@ -707,6 +552,160 @@ def build_deliverable_preview_surface(
                     "threadId": thread_id,
                     "promoted": promoted,
                     "retentionDays": retention_days,
+                },
+            },
+        }
+    )
+
+
+def build_counter_offer_confirmation_surface(
+    *,
+    request_id: str,
+    counterpart_name: str,
+    question: str,
+    proposed_amount_cents: int,
+    current_amount_cents: int | None = None,
+    note: str = "",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a symmetric inline A2UI card to confirm a hussh Coin counter-offer."""
+    sid = surface_id or f"counter_{request_id[:16]}"
+    safe_proposed = max(0, min(50_000, int(proposed_amount_cents)))
+    rows: list[dict[str, str]] = [{"label": "Request", "value": question}]
+    if isinstance(current_amount_cents, int) and current_amount_cents >= 0:
+        rows.append({"label": "Current offer", "value": _format_offer_label(current_amount_cents)})
+    if note.strip():
+        rows.append({"label": "Note", "value": note.strip()[:280]})
+    amount_label = "$0" if safe_proposed == 0 else f"${safe_proposed // 100}"
+    components: list[dict[str, Any]] = [
+        {
+            "id": "root",
+            "component": "SurfaceCard",
+            "title": f"Counter-offer to {counterpart_name}",
+            "subtitle": "Nothing is sent until you confirm. Whole dollars up to $500.",
+            "capabilityAccent": "consent",
+            "children": ["summary", "counter_amount", "actions"],
+        },
+        {
+            "id": "summary",
+            "component": "KeyValueList",
+            "rows": rows,
+        },
+        {
+            "id": "counter_amount",
+            "component": "CurrencyField",
+            "fieldName": "counterAmountUsd",
+            "label": "Proposed price (USD / hussh Coins)",
+            "description": "100 hussh Coins = $1. Enter $0 to share free or a whole dollar amount up to $500.",
+            "currency": "USD",
+            "defaultAmount": round(safe_proposed / 100, 2),
+            "min": 0,
+            "max": 500,
+        },
+        {
+            "id": "actions",
+            "component": "ActionRow",
+            "align": "end",
+            "actions": [
+                {
+                    "label": "Cancel",
+                    "intent": "cancel_open_ended_action",
+                    "variant": "outline",
+                    "density": "default",
+                },
+                {
+                    "label": f"Send counter ({amount_label})",
+                    "intent": "confirm_open_ended_counter_offer",
+                    "variant": "primary",
+                    "semanticRole": "action",
+                    "density": "default",
+                },
+            ],
+        },
+    ]
+    return validate_surface_message(
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": sid,
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": components,
+                "dataModel": {
+                    "requestId": request_id,
+                    "counterpartName": counterpart_name,
+                    "proposedAmountCents": safe_proposed,
+                },
+            },
+        }
+    )
+
+
+def build_revoke_answer_confirmation_surface(
+    *,
+    request_id: str,
+    counterpart_name: str,
+    question: str,
+    file_name: str | None = None,
+    reason: str = "",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a symmetric inline A2UI card to confirm revocation and ciphertext disposal."""
+    sid = surface_id or f"revoke_{request_id[:16]}"
+    rows: list[dict[str, str]] = [{"label": "Shared with", "value": counterpart_name}]
+    if file_name:
+        rows.append({"label": "File", "value": file_name})
+    rows.append({"label": "Request", "value": question})
+    if reason.strip():
+        rows.append({"label": "Note", "value": reason.strip()[:280]})
+    components: list[dict[str, Any]] = [
+        {
+            "id": "root",
+            "component": "SurfaceCard",
+            "title": "Revoke access & dispose file",
+            "subtitle": (
+                "Deletes the delivered encrypted copy immediately. Your own copy in Private Files "
+                "stays untouched. Any copy already downloaded stays local on that device."
+            ),
+            "capabilityAccent": "consent",
+            "semanticRole": "danger",
+            "children": ["summary", "actions"],
+        },
+        {
+            "id": "summary",
+            "component": "KeyValueList",
+            "rows": rows,
+        },
+        {
+            "id": "actions",
+            "component": "ActionRow",
+            "align": "end",
+            "actions": [
+                {
+                    "label": "Keep shared",
+                    "intent": "cancel_open_ended_action",
+                    "variant": "outline",
+                    "density": "default",
+                },
+                {
+                    "label": "Revoke & dispose",
+                    "intent": "confirm_open_ended_revoke",
+                    "variant": "destructive",
+                    "semanticRole": "danger",
+                    "density": "default",
+                },
+            ],
+        },
+    ]
+    return validate_surface_message(
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": sid,
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": components,
+                "dataModel": {
+                    "requestId": request_id,
+                    "counterpartName": counterpart_name,
                 },
             },
         }

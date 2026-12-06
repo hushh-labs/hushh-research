@@ -600,4 +600,21 @@ describe("Top app bar responsive contract", () => {
     const connect = read("app/connect/page-client.tsx");
     expect(connect.split("data-top-chrome-collapse-consumer").length - 1).toBe(2);
   });
+
+  it("elevates the active TopShellTabs pill distinctly in dark mode and pins hub tab strips", () => {
+    const source = read("components/app-ui/top-shell-tabs.tsx");
+    expect(source).toContain("dark:bg-white/[0.13]");
+    expect(read("app/globals.css")).toContain("--app-segmented-active-surface: rgba(255, 255, 255, 0.13)");
+    for (const file of [
+      "components/kai/kai-market-hub-page.tsx",
+      "components/wallet/wallet-workspace.tsx",
+      "components/one-location/redesign/location-redesign-hub.tsx",
+      "components/calendar/calendar-connected-workspace.tsx",
+      "components/gmail/gmail-workspace-navigation.tsx",
+      "components/ria/ria-page-shell.tsx",
+      "components/files/files-workspace.tsx",
+    ]) {
+      expect(read(file)).toContain("<TopBarRouteExtension");
+    }
+  });
 });

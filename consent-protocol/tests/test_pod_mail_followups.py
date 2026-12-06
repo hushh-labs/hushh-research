@@ -86,6 +86,7 @@ async def test_exact_request_and_received_attachment(
             offered_message_ids=lambda: ("abcd", "ef01"),
             offered_thread_ids=lambda: ("cafe", "cafe"),
             require_current=AsyncMock(),
+            search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
         )
 
     monkeypatch.setattr(mail, "GmailMetadataReader", reader)
@@ -125,8 +126,10 @@ async def test_exact_request_and_received_attachment(
 @pytest.fixture(autouse=True)
 def _forget_judged_replies():
     mail._CHECKED.clear()
+    mail._SEARCHED.clear()
     yield
     mail._CHECKED.clear()
+    mail._SEARCHED.clear()
 
 
 @pytest.mark.asyncio
@@ -153,6 +156,7 @@ async def test_replies_that_did_not_settle_a_promise_are_judged_once_until_somet
             offered_message_ids=lambda: ("abcd", *(f"ef0{n}" for n in range(1, len(rows)))),
             offered_thread_ids=lambda: ("cafe",) * len(rows),
             require_current=AsyncMock(),
+            search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
         )
 
     monkeypatch.setattr(mail, "GmailMetadataReader", reader)
@@ -212,6 +216,7 @@ async def _check_with_attachment(monkeypatch, *, mime, parser, content=b"%PDF fi
             offered_message_ids=lambda: ("abcd", "ef01"),
             offered_thread_ids=lambda: ("cafe", "cafe"),
             require_current=AsyncMock(),
+            search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
         )
 
     monkeypatch.setattr(mail, "GmailMetadataReader", reader)
@@ -253,21 +258,73 @@ async def test_a_file_that_cannot_be_read_here_stays_pending_for_the_owner_to_re
 
 
 @pytest.mark.asyncio
-async def test_the_real_reader_is_not_configured_in_a_uat_pod_so_the_file_waits_for_review(
+async def test_the_real_reader_in_a_uat_pod_is_the_isolated_in_pod_parser_not_the_retired_worker(
     monkeypatch,
 ):
-    """A claimed UAT pod gets HUSHH_DEPLOY_ENV and ENVIRONMENT from activation and nothing sets the
-    attachment worker origin, so the real parser refuses before any network call. Before this was
-    handled, that refusal reached the route as an unknown error and the check answered 503."""
+    """A claimed UAT pod used to refuse every PDF because it called the retired Drive worker. The
+    reader is now the pod's own isolated parser: no worker, no virus-scanner socket, bounded input."""
+    from hushh_mcp.services import drive_document_processor as processor
+    from hushh_mcp.services.drive_document_parser import ParsedText
+    from hushh_mcp.services.email_oss import attachment_worker
     from hushh_mcp.services.mail_attachment_parser import parse_mail_attachment
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     monkeypatch.setenv("ENVIRONMENT", "uat")
-    monkeypatch.delenv("HUSHH_EMAIL_ATTACHMENT_WORKER_ORIGIN", raising=False)
+    seen = []
+
+    async def parse(self, *, content, mime_type, live=False, raw_prefix=False):
+        seen.append((content, mime_type, live))
+        return ParsedText(("Agreement executed by Lab Contact",), False)
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("the retired worker or the scanner socket must not be used")
+
+    monkeypatch.setattr(processor.IsolatedDocumentParser, "parse", parse)
+    monkeypatch.setattr(processor.ClamAvScanner, "scan", forbidden)
+    monkeypatch.setattr(attachment_worker.WorkerAttachmentParser, "__call__", forbidden)
     result = await _check_with_attachment(
         monkeypatch, mime="application/pdf", parser=parse_mail_attachment
     )
+    assert result["source"] and "review" not in result and "arrived" not in result
+    assert seen == [(b"%PDF fixture", "application/pdf", True)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["no_extractable_text", "invalid_document", "file_too_large"])
+async def test_a_protected_scanned_or_damaged_pdf_stays_open_for_the_owner_to_review(
+    monkeypatch, code
+):
+    from hushh_mcp.services import drive_document_processor as processor
+    from hushh_mcp.services.google_drive_adapter import DriveReadError
+    from hushh_mcp.services.mail_attachment_parser import parse_mail_attachment
+
+    async def refuse(self, *, content, mime_type, live=False, raw_prefix=False):
+        raise DriveReadError(code)
+
+    monkeypatch.setattr(processor.IsolatedDocumentParser, "parse", refuse)
+    result = await _check_with_attachment(
+        monkeypatch, mime="application/pdf", parser=parse_mail_attachment
+    )
+    # Not read, so not settled: the file is reported as arrived and the obligation stays open.
     assert result["source"] is None and result["arrived"]["filename"] == "agreement.pdf"
+
+
+@pytest.mark.asyncio
+async def test_the_reader_refuses_a_file_it_does_not_read_or_one_that_is_too_large_before_parsing():
+    from hushh_mcp.services.google_drive_adapter import DriveReadError
+    from hushh_mcp.services.mail_attachment_parser import (
+        MAX_ATTACHMENT_BYTES,
+        InPodAttachmentParser,
+    )
+
+    parser = InPodAttachmentParser()
+    assert parser.available is True
+    with pytest.raises(DriveReadError):
+        await parser(content=b"x", mime_type="application/zip")
+    with pytest.raises(DriveReadError):
+        await parser(content=b"", mime_type="application/pdf")
+    with pytest.raises(DriveReadError):
+        await parser(content=b"x" * (MAX_ATTACHMENT_BYTES + 1), mime_type="application/pdf")
 
 
 @pytest.mark.asyncio
@@ -604,6 +661,7 @@ async def test_professor_promise_preserves_source_due_day_and_no_time(monkeypatc
         offered_message_ids=lambda: ("abcd",),
         offered_thread_ids=lambda: ("cafe",),
         require_current=AsyncMock(),
+        search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
     )
     finding = await mail.assess_mail(
         "track",
@@ -634,6 +692,7 @@ async def test_open_selected_email_read_only_summary_and_original(monkeypatch, s
         read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
         offered_message_ids=lambda: ("abcd",),
         require_current=AsyncMock(),
+        search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
     )
     model = object()
     gene = AsyncMock(
@@ -674,6 +733,7 @@ async def test_draft_model_authorization_is_distinct_from_mailbox_access(monkeyp
         offered_message_ids=lambda: ("abcd",),
         reply_source=AsyncMock(return_value={}),
         require_current=AsyncMock(),
+        search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
     )
     from hushh_mcp.services import gmail_reply_source_service
 
@@ -722,6 +782,7 @@ async def test_overview_thread_retains_selected_source_after_thread_truncation()
         ),
         offered_message_ids=lambda: ("abcd",),
         require_current=AsyncMock(),
+        search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
     )
     readers = iter((bounded, exact))
     result = await mail.assess_mail(
@@ -738,3 +799,215 @@ async def test_overview_thread_retains_selected_source_after_thread_truncation()
     assert result["truncated"] is True
     assert result["items"][0]["body"] == "The selected message."
     exact.read_threads.assert_awaited_once_with(message_ids=["abcd"], whole_thread=False)
+
+
+# --- the promised document arrives in another conversation -----------------------------------------
+
+
+def elsewhere_row(
+    ref="mail:1",
+    *,
+    sender="Lab Contact <lab@example.test>",
+    body="Signed agreement attached.",
+    date="2026-11-21T09:00:00Z",
+    files=("agreement.pdf",),
+    truncated=False,
+):
+    return dict(
+        source_ref=ref,
+        subject="Scan you asked for",
+        sender=sender,
+        received_at=date,
+        body=body,
+        body_truncated=truncated,
+        attachment_details=[{"filename": name, "size_bytes": 100} for name in files],
+    )
+
+
+class Elsewhere:
+    """A promise whose own conversation holds only the promise, and a mailbox that may hold the file."""
+
+    def __init__(self, monkeypatch, found=(), *, thread="beef", search_error=None):
+        self.found, self.thread, self.search_error = list(found), thread, search_error
+        self.promise_rows = [row("mail:1", REQUEST["quote"], "2026-11-19T11:00:00Z")]
+        held = SimpleNamespace(
+            credential_id="slot-c",
+            account_subject="subject-c",
+            account_id="mail-c",
+            status="connected",
+        )
+        monkeypatch.setattr(
+            mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
+        )
+        monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+        self.search = AsyncMock(side_effect=self._search)
+        self.readers = 0
+
+        def reader(**kwargs):
+            self.readers += 1
+            return SimpleNamespace(
+                get_attachment_bytes=AsyncMock(
+                    return_value={
+                        "status": "ok",
+                        "filename": "agreement.pdf",
+                        "mime_type": "text/plain",
+                        "content": b"Agreement executed by Lab Contact",
+                        "attachments": [{"filename": "agreement.pdf"}],
+                    }
+                ),
+                read_threads=AsyncMock(
+                    return_value={
+                        "untrusted_external_content": self.promise_rows,
+                        "truncated": False,
+                    }
+                ),
+                search_hybrid=self.search,
+                offered_message_ids=lambda: self._offered_ids(),
+                offered_thread_ids=lambda: self._offered_threads(),
+                require_current=AsyncMock(),
+            )
+
+        self._mode = "thread"
+        self._reader_type = reader
+        monkeypatch.setattr(mail, "GmailMetadataReader", reader)
+        monkeypatch.setattr(
+            "hushh_mcp.agents.email.chat_tools._loaded_embedding_client", lambda: None
+        )
+        self.gene = AsyncMock(side_effect=lambda **kwargs: self._answer(kwargs["prompt"]))
+        monkeypatch.setattr(mail, "run_email_gene", self.gene)
+        self.answers = {}
+
+    # the reader reports the promise's own conversation until a search has been made
+    def _offered_ids(self):
+        return ("zz99",) * len(self.found) if self._mode == "search" else ("abcd",)
+
+    def _offered_threads(self):
+        return (self.thread,) * len(self.found) if self._mode == "search" else ("cafe",)
+
+    async def _search(self, **kwargs):
+        self._mode = "search"
+        if self.search_error:
+            raise self.search_error
+        self.query = kwargs
+        return {"untrusted_external_content": self.found}
+
+    def _answer(self, prompt):
+        import json as _json
+
+        data = _json.loads(prompt)
+        if data["operation"] == "mail_verify_document":
+            return {"evidence": "executed by Lab Contact"}
+        refs = [reply["ref"] for reply in data["untrusted_replies"]]
+        self.asked = refs
+        return {
+            "match": {
+                "ref": refs[0],
+                "quote": "Signed agreement attached.",
+                "filename": "agreement.pdf",
+            }
+        }
+
+    async def check(self, **over):
+        self._mode = "thread"
+        return await mail.run_mail(
+            "check",
+            mail.Tracked(**{**REQUEST, **over}),
+            owner="owner",
+            check=AsyncMock(),
+            consent_token=None,
+            model_factory=lambda: object(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_promised_document_that_arrives_in_another_conversation_settles_the_promise(
+    monkeypatch,
+):
+    world = Elsewhere(monkeypatch, [elsewhere_row()])
+    result = await world.check()
+    assert result["source"] and result["filename"] == "agreement.pdf"
+    # The search asks for exactly the debtor, a file, and the time after the promise.
+    [query] = world.search.await_args.kwargs["queries"]
+    assert query.startswith("from:lab@example.test has:attachment after:")
+    assert world.search.await_args.kwargs["read_top_bodies"] == mail._ELSEWHERE_READ
+    # One question over the candidate, then the document itself read once.
+    assert world.asked == ["other:1"] and world.gene.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        dict(sender="Lab Contact <lab@example.test.evil>"),
+        dict(sender="lab-team@example.test"),
+        dict(sender="Lab <lab@example.test>, Other <x@example.test>"),
+        dict(date="2026-11-18T09:00:00Z"),
+        dict(files=()),
+        dict(truncated=True),
+    ],
+)
+async def test_only_a_file_from_exactly_the_debtor_after_the_promise_is_ever_considered(
+    monkeypatch, candidate
+):
+    world = Elsewhere(monkeypatch, [elsewhere_row(**candidate)])
+    result = await world.check()
+    assert result["source"] is None
+    world.gene.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_message_in_the_promises_own_conversation_is_not_an_arrival_elsewhere(monkeypatch):
+    world = Elsewhere(monkeypatch, [elsewhere_row()], thread="cafe")
+    assert (await world.check())["source"] is None
+    world.gene.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_search_is_made_once_in_a_while_and_what_was_judged_is_not_judged_again(
+    monkeypatch,
+):
+    world = Elsewhere(monkeypatch, [elsewhere_row(files=("brochure.pdf",))])
+    world.gene.side_effect = lambda **kwargs: {"match": None}
+    for _ in range(4):
+        assert (await world.check())["source"] is None
+    assert world.search.await_count == 1 and world.gene.await_count == 1
+    # Ten minutes on the search is made again, and the same candidate is not asked about again.
+    for key in list(mail._SEARCHED):
+        mail._SEARCHED[key] -= mail._ELSEWHERE_EVERY + 1
+    assert (await world.check())["source"] is None
+    assert world.search.await_count == 2 and world.gene.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_search_gmail_refuses_never_fails_the_check(monkeypatch):
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+
+    world = Elsewhere(monkeypatch, [], search_error=GmailMetadataError("rate_limited"))
+    assert (await world.check())["source"] is None
+    world.gene.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_promise_that_names_no_document_never_searches_other_conversations(monkeypatch):
+    world = Elsewhere(monkeypatch, [elsewhere_row()])
+    assert (await world.check(document=None))["source"] is None
+    world.search.assert_not_awaited()
+    world.gene.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_debtor_that_is_not_a_plain_address_is_never_put_in_a_search(monkeypatch):
+    world = Elsewhere(monkeypatch, [elsewhere_row()])
+    await world.check(debtor='lab@example.test" OR in:anywhere')
+    world.search.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_is_not_the_document_leaves_the_promise_open(monkeypatch):
+    world = Elsewhere(monkeypatch, [elsewhere_row()])
+    base = world.gene.side_effect
+    world.gene.side_effect = lambda **kwargs: (
+        {"evidence": None} if '"mail_verify_document"' in kwargs["prompt"] else base(**kwargs)
+    )
+    result = await world.check()
+    assert result["source"] is None

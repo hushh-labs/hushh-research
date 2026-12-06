@@ -3,26 +3,43 @@
 BEGIN;
 
 DO $$ DECLARE constraint_name TEXT; BEGIN
-  FOR constraint_name IN SELECT conname FROM pg_constraint
-    WHERE conrelid='hashcoin_ledger_entries'::regclass AND contype='c'
-      AND pg_get_constraintdef(oid) LIKE '%entry_kind%'
-  LOOP
-    EXECUTE format('ALTER TABLE hashcoin_ledger_entries DROP CONSTRAINT %I',constraint_name);
-  END LOOP;
+  -- Skip narrowing when equal or broader named constraints are already installed
+  -- (for example migration 475 adding escrow_hold/escrow_release/escrow_refund).
+  IF NOT (
+    EXISTS (
+      SELECT 1 FROM pg_constraint
+      WHERE conrelid='hashcoin_ledger_entries'::regclass AND contype='c'
+        AND conname='hashcoin_ledger_entry_kinds_check'
+        AND pg_get_constraintdef(oid) LIKE '%redemption_reversal%'
+    )
+    AND EXISTS (
+      SELECT 1 FROM pg_constraint
+      WHERE conrelid='hashcoin_ledger_entries'::regclass AND contype='c'
+        AND conname='hashcoin_ledger_entry_sign_check'
+        AND pg_get_constraintdef(oid) LIKE '%redemption_reversal%'
+    )
+  ) THEN
+    FOR constraint_name IN SELECT conname FROM pg_constraint
+      WHERE conrelid='hashcoin_ledger_entries'::regclass AND contype='c'
+        AND pg_get_constraintdef(oid) LIKE '%entry_kind%'
+    LOOP
+      EXECUTE format('ALTER TABLE hashcoin_ledger_entries DROP CONSTRAINT %I',constraint_name);
+    END LOOP;
+    ALTER TABLE hashcoin_ledger_entries
+      DROP CONSTRAINT IF EXISTS hashcoin_ledger_entry_kinds_check;
+    ALTER TABLE hashcoin_ledger_entries
+      ADD CONSTRAINT hashcoin_ledger_entry_kinds_check CHECK (entry_kind IN
+        ('earning','sandbox_earning','reversal','sandbox_reversal','redemption',
+          'redemption_reversal'));
+    ALTER TABLE hashcoin_ledger_entries
+      DROP CONSTRAINT IF EXISTS hashcoin_ledger_entry_sign_check;
+    ALTER TABLE hashcoin_ledger_entries
+      ADD CONSTRAINT hashcoin_ledger_entry_sign_check CHECK (
+        (entry_kind IN ('earning','sandbox_earning','redemption_reversal') AND amount_coins>0)
+        OR (entry_kind IN ('reversal','sandbox_reversal','redemption') AND amount_coins<0)
+      );
+  END IF;
 END $$;
-ALTER TABLE hashcoin_ledger_entries
-  DROP CONSTRAINT IF EXISTS hashcoin_ledger_entry_kinds_check;
-ALTER TABLE hashcoin_ledger_entries
-  ADD CONSTRAINT hashcoin_ledger_entry_kinds_check CHECK (entry_kind IN
-    ('earning','sandbox_earning','reversal','sandbox_reversal','redemption',
-      'redemption_reversal'));
-ALTER TABLE hashcoin_ledger_entries
-  DROP CONSTRAINT IF EXISTS hashcoin_ledger_entry_sign_check;
-ALTER TABLE hashcoin_ledger_entries
-  ADD CONSTRAINT hashcoin_ledger_entry_sign_check CHECK (
-    (entry_kind IN ('earning','sandbox_earning','redemption_reversal') AND amount_coins>0)
-    OR (entry_kind IN ('reversal','sandbox_reversal','redemption') AND amount_coins<0)
-  );
 
 ALTER TABLE hashcoin_redemptions
   DROP CONSTRAINT IF EXISTS hashcoin_redemptions_stripe_mode_check;

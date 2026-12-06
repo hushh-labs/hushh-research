@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 from typing import Any, Optional
 
 # A pod is a pod: assert pod-mode BEFORE importing app code that may read it.
@@ -130,7 +131,28 @@ from mcp_modules.log_redaction import (  # noqa: E402,PLC0415
     install_sensitive_log_filter as _install_pod_log_redaction,
 )
 
-logging.basicConfig(level=logging.INFO)
+
+class _MaxLevelFilter(logging.Filter):
+    """Route INFO/DEBUG to stdout so Cloud Logging keeps healthy pod logs off ERROR."""
+
+    def __init__(self, exclusive_upper: int) -> None:
+        super().__init__()
+        self._exclusive_upper = exclusive_upper
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno < self._exclusive_upper
+
+
+def _configure_pod_logging() -> None:
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setLevel(logging.DEBUG)
+    stdout_handler.addFilter(_MaxLevelFilter(logging.WARNING))
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setLevel(logging.WARNING)
+    logging.basicConfig(level=logging.INFO, handlers=[stdout_handler, stderr_handler])
+
+
+_configure_pod_logging()
 _install_pod_log_redaction()
 
 logger = logging.getLogger(__name__)

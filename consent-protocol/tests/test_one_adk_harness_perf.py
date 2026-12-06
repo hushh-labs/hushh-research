@@ -851,6 +851,30 @@ def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn
     assert encode_native_chat_output(malformed, location_chat_review=True) == b""
 
 
+def test_native_goal_plan_projects_only_valid_review_fields():
+    from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, propose_goal_plan
+
+    proposal = propose_goal_plan("Plan launch", "Agenda approved", ["Draft agenda"])
+
+    def event(result):
+        return Event(
+            author="one",
+            content=genai_types.Content(
+                parts=[
+                    genai_types.Part.from_function_response(name=GOAL_PLAN_TOOL, response=result)
+                ]
+            ),
+        )
+
+    source = event({"result": {**proposal, "taskIds": ["untrusted-id"]}})
+    projected = json.loads(encode_native_chat_output(source)[6:])
+    assert projected["content"]["parts"] == [
+        {"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}}
+    ]
+    assert encode_native_chat_output(event({**proposal, "steps": [""]})) == b""
+    assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
+
+
 @pytest.mark.parametrize("location_chat_review", [False, True])
 def test_native_browser_notice_composes_with_gated_location_and_visual_output(location_chat_review):
     from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, propose_location_action
@@ -908,14 +932,8 @@ def test_native_browser_notice_composes_with_gated_location_and_visual_output(lo
 
 
 def test_context_cache_config_targets_native_gemini_only(monkeypatch):
-    from hushh_mcp.one_adk import chat_adk_app
-
     monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST", "1")
     monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
-
-    if chat_adk_app.ContextCacheConfig is None or not chat_adk_app._APP_ACCEPTS_CONTEXT_CACHE:
-        assert _adk_context_cache_config(SimpleNamespace(model="gemini-2.5-flash")) is None
-        return
 
     assert _adk_context_cache_config(SimpleNamespace(model="gemini-2.5-flash")) is not None
     gemini_model = Gemini.model_construct(model="gemini-2.5-flash")

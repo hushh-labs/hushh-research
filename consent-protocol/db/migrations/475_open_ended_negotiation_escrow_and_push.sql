@@ -20,121 +20,200 @@ DECLARE
   con_name TEXT;
 BEGIN
   -- Extend status CHECK constraint to include 'not_found' (zero-charge close).
-  FOR con_name IN
-    SELECT c.conname
+  -- Skip when an equal or broader named constraint is already installed so replay never narrows.
+  IF NOT EXISTS (
+    SELECT 1
     FROM pg_constraint c
     WHERE c.conrelid = 'public.pkm_answer_requests'::regclass
       AND c.contype = 'c'
-      AND pg_get_constraintdef(c.oid) LIKE '%awaiting_owner_engagement%'
-      AND pg_get_constraintdef(c.oid) LIKE '%pending_resolution%'
-  LOOP
-    EXECUTE format('ALTER TABLE public.pkm_answer_requests DROP CONSTRAINT %I', con_name);
-  END LOOP;
+      AND c.conname = 'pkm_answer_requests_status_check'
+      AND pg_get_constraintdef(c.oid) LIKE '%not_found%'
+  ) THEN
+    FOR con_name IN
+      SELECT c.conname
+      FROM pg_constraint c
+      WHERE c.conrelid = 'public.pkm_answer_requests'::regclass
+        AND c.contype = 'c'
+        AND pg_get_constraintdef(c.oid) LIKE '%awaiting_owner_engagement%'
+        AND pg_get_constraintdef(c.oid) LIKE '%pending_resolution%'
+    LOOP
+      EXECUTE format('ALTER TABLE public.pkm_answer_requests DROP CONSTRAINT %I', con_name);
+    END LOOP;
 
-  ALTER TABLE public.pkm_answer_requests
-    DROP CONSTRAINT IF EXISTS pkm_answer_requests_status_check;
+    ALTER TABLE public.pkm_answer_requests
+      DROP CONSTRAINT IF EXISTS pkm_answer_requests_status_check;
 
-  ALTER TABLE public.pkm_answer_requests
-    ADD CONSTRAINT pkm_answer_requests_status_check CHECK (status IN (
-      'awaiting_owner_engagement', 'pending_resolution', 'awaiting_owner',
-      'approved', 'declined', 'answering', 'answered', 'not_found',
-      'expired', 'cancelled'
-    ));
+    ALTER TABLE public.pkm_answer_requests
+      ADD CONSTRAINT pkm_answer_requests_status_check CHECK (status IN (
+        'awaiting_owner_engagement', 'pending_resolution', 'awaiting_owner',
+        'approved', 'declined', 'answering', 'answered', 'not_found',
+        'expired', 'cancelled'
+      ));
+  END IF;
 
-  ALTER TABLE public.pkm_answer_requests
-    DROP CONSTRAINT IF EXISTS pkm_answer_requests_negotiation_state_check;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.pkm_answer_requests'::regclass
+      AND c.contype = 'c'
+      AND c.conname = 'pkm_answer_requests_negotiation_state_check'
+      AND pg_get_constraintdef(c.oid) LIKE '%countered_by_requester%'
+  ) THEN
+    ALTER TABLE public.pkm_answer_requests
+      DROP CONSTRAINT IF EXISTS pkm_answer_requests_negotiation_state_check;
 
-  ALTER TABLE public.pkm_answer_requests
-    ADD CONSTRAINT pkm_answer_requests_negotiation_state_check CHECK (
-      negotiation_state IN (
-        'none', 'proposed', 'countered_by_owner', 'countered_by_requester',
-        'accepted', 'declined'
-      )
-    );
+    ALTER TABLE public.pkm_answer_requests
+      ADD CONSTRAINT pkm_answer_requests_negotiation_state_check CHECK (
+        negotiation_state IN (
+          'none', 'proposed', 'countered_by_owner', 'countered_by_requester',
+          'accepted', 'declined'
+        )
+      );
+  END IF;
 
-  ALTER TABLE public.pkm_answer_requests
-    DROP CONSTRAINT IF EXISTS pkm_answer_requests_negotiation_round_check;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.pkm_answer_requests'::regclass
+      AND c.contype = 'c'
+      AND c.conname = 'pkm_answer_requests_negotiation_round_check'
+  ) THEN
+    ALTER TABLE public.pkm_answer_requests
+      ADD CONSTRAINT pkm_answer_requests_negotiation_round_check CHECK (
+        negotiation_round >= 0 AND negotiation_round <= 20
+      );
+  END IF;
 
-  ALTER TABLE public.pkm_answer_requests
-    ADD CONSTRAINT pkm_answer_requests_negotiation_round_check CHECK (
-      negotiation_round >= 0 AND negotiation_round <= 20
-    );
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.pkm_answer_requests'::regclass
+      AND c.contype = 'c'
+      AND c.conname = 'pkm_answer_requests_negotiation_history_check'
+  ) THEN
+    ALTER TABLE public.pkm_answer_requests
+      ADD CONSTRAINT pkm_answer_requests_negotiation_history_check CHECK (
+        jsonb_typeof(negotiation_history) = 'array'
+      );
+  END IF;
 
-  ALTER TABLE public.pkm_answer_requests
-    DROP CONSTRAINT IF EXISTS pkm_answer_requests_negotiation_history_check;
-
-  ALTER TABLE public.pkm_answer_requests
-    ADD CONSTRAINT pkm_answer_requests_negotiation_history_check CHECK (
-      jsonb_typeof(negotiation_history) = 'array'
-    );
-
-  ALTER TABLE public.pkm_answer_requests
-    DROP CONSTRAINT IF EXISTS pkm_answer_requests_agreed_amount_cents_check;
-
-  ALTER TABLE public.pkm_answer_requests
-    ADD CONSTRAINT pkm_answer_requests_agreed_amount_cents_check CHECK (
-      agreed_amount_cents IS NULL
-      OR agreed_amount_cents = 0
-      OR (agreed_amount_cents BETWEEN 100 AND 50000 AND agreed_amount_cents % 100 = 0)
-    );
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.pkm_answer_requests'::regclass
+      AND c.contype = 'c'
+      AND c.conname = 'pkm_answer_requests_agreed_amount_cents_check'
+  ) THEN
+    ALTER TABLE public.pkm_answer_requests
+      ADD CONSTRAINT pkm_answer_requests_agreed_amount_cents_check CHECK (
+        agreed_amount_cents IS NULL
+        OR agreed_amount_cents = 0
+        OR (agreed_amount_cents BETWEEN 100 AND 50000 AND agreed_amount_cents % 100 = 0)
+      );
+  END IF;
 
   -- Align offered_amount_cents ceiling with active whole-dollar answer pricing
   -- when newly inserted while preserving any historical rows gracefully via NOT VALID.
-  ALTER TABLE public.pkm_answer_requests
-    DROP CONSTRAINT IF EXISTS pkm_answer_requests_offered_amount_cents_check;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.pkm_answer_requests'::regclass
+      AND c.contype = 'c'
+      AND c.conname = 'pkm_answer_requests_offered_amount_cents_check'
+      AND pg_get_constraintdef(c.oid) LIKE '%50000%'
+  ) THEN
+    ALTER TABLE public.pkm_answer_requests
+      DROP CONSTRAINT IF EXISTS pkm_answer_requests_offered_amount_cents_check;
 
-  ALTER TABLE public.pkm_answer_requests
-    ADD CONSTRAINT pkm_answer_requests_offered_amount_cents_check CHECK (
-      offered_amount_cents IS NULL
-      OR offered_amount_cents = 0
-      OR (offered_amount_cents BETWEEN 100 AND 50000 AND offered_amount_cents % 100 = 0)
-    ) NOT VALID;
+    ALTER TABLE public.pkm_answer_requests
+      ADD CONSTRAINT pkm_answer_requests_offered_amount_cents_check CHECK (
+        offered_amount_cents IS NULL
+        OR offered_amount_cents = 0
+        OR (offered_amount_cents BETWEEN 100 AND 50000 AND offered_amount_cents % 100 = 0)
+      ) NOT VALID;
+  END IF;
 
   -- Allow unified_reply (composed text + optional encrypted file/artifact).
-  ALTER TABLE public.pkm_answer_deliveries
-    DROP CONSTRAINT IF EXISTS pkm_answer_deliveries_source_kind_check;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.pkm_answer_deliveries'::regclass
+      AND c.contype = 'c'
+      AND c.conname = 'pkm_answer_deliveries_source_kind_check'
+      AND pg_get_constraintdef(c.oid) LIKE '%unified_reply%'
+  ) THEN
+    ALTER TABLE public.pkm_answer_deliveries
+      DROP CONSTRAINT IF EXISTS pkm_answer_deliveries_source_kind_check;
 
-  ALTER TABLE public.pkm_answer_deliveries
-    ADD CONSTRAINT pkm_answer_deliveries_source_kind_check CHECK (
-      source_kind IN ('pkm_answer', 'vault_blob', 'unified_reply')
-    );
+    ALTER TABLE public.pkm_answer_deliveries
+      ADD CONSTRAINT pkm_answer_deliveries_source_kind_check CHECK (
+        source_kind IN ('pkm_answer', 'vault_blob', 'unified_reply')
+      );
+  END IF;
 
   -- Extend append-only hussh Coin (legacy hashcoin_ledger_entries) kinds for escrow.
   IF to_regclass('public.hashcoin_ledger_entries') IS NOT NULL THEN
-    ALTER TABLE public.hashcoin_ledger_entries
-      DROP CONSTRAINT IF EXISTS hashcoin_ledger_entry_kinds_check;
-    ALTER TABLE public.hashcoin_ledger_entries
-      ADD CONSTRAINT hashcoin_ledger_entry_kinds_check CHECK (entry_kind IN (
-        'earning', 'sandbox_earning', 'reversal', 'sandbox_reversal',
-        'redemption', 'redemption_reversal',
-        'escrow_hold', 'escrow_release', 'escrow_refund'
-      ));
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_constraint c
+      WHERE c.conrelid = 'public.hashcoin_ledger_entries'::regclass
+        AND c.contype = 'c'
+        AND c.conname = 'hashcoin_ledger_entry_kinds_check'
+        AND pg_get_constraintdef(c.oid) LIKE '%escrow_hold%'
+    ) THEN
+      ALTER TABLE public.hashcoin_ledger_entries
+        DROP CONSTRAINT IF EXISTS hashcoin_ledger_entry_kinds_check;
+      ALTER TABLE public.hashcoin_ledger_entries
+        ADD CONSTRAINT hashcoin_ledger_entry_kinds_check CHECK (entry_kind IN (
+          'earning', 'sandbox_earning', 'reversal', 'sandbox_reversal',
+          'redemption', 'redemption_reversal',
+          'escrow_hold', 'escrow_release', 'escrow_refund'
+        ));
+    END IF;
 
-    ALTER TABLE public.hashcoin_ledger_entries
-      DROP CONSTRAINT IF EXISTS hashcoin_ledger_entry_sign_check;
-    ALTER TABLE public.hashcoin_ledger_entries
-      ADD CONSTRAINT hashcoin_ledger_entry_sign_check CHECK (
-        (entry_kind IN (
-          'earning', 'sandbox_earning', 'redemption_reversal',
-          'escrow_release', 'escrow_refund'
-        ) AND amount_coins > 0)
-        OR (entry_kind IN (
-          'reversal', 'sandbox_reversal', 'redemption', 'escrow_hold'
-        ) AND amount_coins < 0)
-      );
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_constraint c
+      WHERE c.conrelid = 'public.hashcoin_ledger_entries'::regclass
+        AND c.contype = 'c'
+        AND c.conname = 'hashcoin_ledger_entry_sign_check'
+        AND pg_get_constraintdef(c.oid) LIKE '%escrow_hold%'
+    ) THEN
+      ALTER TABLE public.hashcoin_ledger_entries
+        DROP CONSTRAINT IF EXISTS hashcoin_ledger_entry_sign_check;
+      ALTER TABLE public.hashcoin_ledger_entries
+        ADD CONSTRAINT hashcoin_ledger_entry_sign_check CHECK (
+          (entry_kind IN (
+            'earning', 'sandbox_earning', 'redemption_reversal',
+            'escrow_release', 'escrow_refund'
+          ) AND amount_coins > 0)
+          OR (entry_kind IN (
+            'reversal', 'sandbox_reversal', 'redemption', 'escrow_hold'
+          ) AND amount_coins < 0)
+        );
+    END IF;
   END IF;
 
   -- Register answer_request in durable zero-PII system_push_outbox.
   IF to_regclass('public.system_push_outbox') IS NOT NULL THEN
-    ALTER TABLE public.system_push_outbox
-      DROP CONSTRAINT IF EXISTS system_push_outbox_source_kind_check;
-    ALTER TABLE public.system_push_outbox
-      ADD CONSTRAINT system_push_outbox_source_kind_check CHECK (
-        source_kind IN (
-          'share', 'location_request', 'circle_member',
-          'connection_request', 'calendar_email_followup', 'answer_request'
-        )
-      );
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_constraint c
+      WHERE c.conrelid = 'public.system_push_outbox'::regclass
+        AND c.contype = 'c'
+        AND c.conname = 'system_push_outbox_source_kind_check'
+        AND pg_get_constraintdef(c.oid) LIKE '%answer_request%'
+    ) THEN
+      ALTER TABLE public.system_push_outbox
+        DROP CONSTRAINT IF EXISTS system_push_outbox_source_kind_check;
+      ALTER TABLE public.system_push_outbox
+        ADD CONSTRAINT system_push_outbox_source_kind_check CHECK (
+          source_kind IN (
+            'share', 'location_request', 'circle_member',
+            'connection_request', 'calendar_email_followup', 'answer_request'
+          )
+        );
+    END IF;
   END IF;
 END $$;
 

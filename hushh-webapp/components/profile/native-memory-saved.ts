@@ -77,7 +77,14 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
   group("core-docs", CORE_AGENT_MARKDOWN_IDS.map((docId) => {
     const meta = CORE_AGENT_MARKDOWN_META[docId];
     const warm = model.ownerId ? peekCoreAgentMarkdownFile(model.ownerId, docId) : null;
-    const key = docId === "memory.md" ? "soul-edit" : docId === "identity.md" ? "identity-doc" : "soul-doc";
+    const key =
+      docId === "memory.md"
+        ? "soul-edit"
+        : docId === "identity.md"
+          ? "identity-doc"
+          : docId === "style.md"
+            ? "style-doc"
+            : "soul-doc";
     return row(
       key,
       meta.title,
@@ -89,24 +96,6 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
     );
   }), "Core files");
 
-  group("secrets", [row("secrets-open", "Secrets", "Only you can use or share saved passwords and keys.",
-    hand("secrets", () => openSecrets?.()), { chevron: true })], "Secrets");
-
-  if (commerce.user) {
-    const earnings = commerce.data?.earnings;
-    const hasEarnings = !!earnings && (earnings.pending_cents !== 0 || earnings.available_cents !== 0 || (earnings.debt_cents ?? 0) > 0 || (earnings.withdrawing_cents ?? 0) > 0);
-    const rows: NativeDrawerRow[] = [];
-    if (hasEarnings && earnings) {
-      rows.push(row("earnings-pending", "Pending earnings", formatCommerceMoney(earnings.pending_cents)));
-      rows.push(row("earnings-available", "Available earnings", formatCommerceMoney(earnings.available_cents)));
-      if ((earnings.debt_cents ?? 0) > 0) rows.push(row("earnings-debt", "Unrecovered costs", formatCommerceMoney(earnings.debt_cents!)));
-      if ((earnings.withdrawing_cents ?? 0) > 0) rows.push(row("earnings-withdrawal", "Withdrawal in progress", formatCommerceMoney(earnings.withdrawing_cents!)));
-    }
-    if (commerce.error || commerce.loading && !commerce.data) rows.push(row("earnings-status", commerce.error || "Checking earnings…"));
-    rows.push(row("earnings-open", commerce.data?.readiness?.capabilities.start_onboarding && !commerce.data.seller?.eligible ? "Set up payouts and view your wallet" : "View payments and earnings",
-      undefined, hand("payments", openPayments), { chevron: true }));
-    group("earnings", rows, hasEarnings ? "Memory earnings" : undefined);
-  }
   const category = (domain: NativeMemorySavedModel["categories"][number], index: number) => {
     const countLabel = `${domain.count} ${domain.count === 1 ? "memory" : "memories"}`;
     const manifest = domain.key !== "location" && !model.sharingManifestsLoading ? model.sharingManifests[domain.key] : null;
@@ -131,6 +120,25 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
       row("bootstrap-retry", "Try again", undefined, () => model.setRefreshNonce(value => value + 1))]);
     if (model.memoryCardsLoadError) group("refresh-error", [row("refresh-error", "Some saved details couldn’t be refreshed. Your available details are still here."),
       row("refresh-retry", "Retry", undefined, () => model.setMemoryCardsNonce(value => value + 1))]);
+  }
+
+  group("secrets", [row("secrets-open", "Secrets", "Encrypted website logins, keys, and ID numbers.",
+    hand("secrets", () => openSecrets?.()), { chevron: true })], "Secrets");
+
+  if (commerce.user) {
+    const earnings = commerce.data?.earnings;
+    const hasEarnings = !!earnings && (earnings.pending_cents !== 0 || earnings.available_cents !== 0 || (earnings.debt_cents ?? 0) > 0 || (earnings.withdrawing_cents ?? 0) > 0);
+    const rows: NativeDrawerRow[] = [];
+    if (hasEarnings && earnings) {
+      rows.push(row("earnings-pending", "Pending earnings", formatCommerceMoney(earnings.pending_cents)));
+      rows.push(row("earnings-available", "Available earnings", formatCommerceMoney(earnings.available_cents)));
+      if ((earnings.debt_cents ?? 0) > 0) rows.push(row("earnings-debt", "Unrecovered costs", formatCommerceMoney(earnings.debt_cents!)));
+      if ((earnings.withdrawing_cents ?? 0) > 0) rows.push(row("earnings-withdrawal", "Withdrawal in progress", formatCommerceMoney(earnings.withdrawing_cents!)));
+    }
+    if (commerce.error || commerce.loading && !commerce.data) rows.push(row("earnings-status", commerce.error || "Checking earnings…"));
+    rows.push(row("earnings-open", commerce.data?.readiness?.capabilities.start_onboarding && !commerce.data.seller?.eligible ? "Set up payouts and view your wallet" : "View payments and earnings",
+      undefined, hand("payments", openPayments), { chevron: true }));
+    group("earnings", rows, hasEarnings ? "Memory earnings" : undefined);
   }
   const sharingRows = [row("download", model.exportBusy ? "Preparing…" : "Download Memory", model.isVaultUnlocked ? "Readable file. Keep it private." : "Unlock to download.",
     () => model.handleExportMemory(), { enabled: model.isVaultUnlocked && !model.exportBusy, pending: model.exportBusy, chevron: true })];

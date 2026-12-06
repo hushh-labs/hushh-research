@@ -13,9 +13,10 @@ import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { AnimatedMenuCrossIcon } from "@/components/agent/animated-menu-cross-icon";
 import { ShellActionSurfaceBase as ShellActionSurface } from "./shell-action-surface-base";
 import {
+  isCrossControlSidePaneGhostClick,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
-  nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
 } from "./side-pane-surface";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { NativeChromeLease, chromeControlId, chromeOwnerEpoch, chromeLifecycleEventApplies, chromeInvalidationApplies, currentChromeInstallation, canResumeNativeChrome, suspendOwnedNativeChrome, peekNativeChromeCapabilities, getNativeChromeCapabilities, hasOutstandingNativeChrome, supportsNativeChrome, nativeChrome, retireNativeChrome, retireOwnedNativeChrome, measureNativeChromeGeometry, type ChromeChoice, type ChromeChoiceOutcome, type ChromeControl } from "@/lib/capacitor/native-chrome";
@@ -770,12 +771,20 @@ export function NativeHistoryOpener({ owner, context, eligible, open, pendingAtt
       // keyboard and synthetic activation fall through cleanly to onClick.
       onPointerDown={(event) => {
         if (!isPrimarySidePanePointerDown(event)) return;
-        lastPointerActivationRef.current = nowSidePaneTimestamp();
+        event.preventDefault();
+        event.stopPropagation();
+        lastPointerActivationRef.current = recordSidePanePointerToggle("left");
         appHaptic("light");
         onActivate(true, event.currentTarget);
       }}
       onClick={(event) => {
-        if (isDuplicateSidePaneClick(event, lastPointerActivationRef.current)) return;
+        if (
+          isDuplicateSidePaneClick(event, lastPointerActivationRef.current) ||
+          isCrossControlSidePaneGhostClick(event, "left")
+        ) {
+          event.preventDefault();
+          return;
+        }
         appHaptic("light");
         onActivate(event.detail > 0, event.currentTarget);
       }}
@@ -804,12 +813,21 @@ export function NativeHistoryClose({ onClose }: {
     <ShellActionSurface variant="icon" aria-label="Close chat history" title="Close chat history"
       onPointerDown={(event) => {
         if (!isPrimarySidePanePointerDown(event)) return;
-        lastPointerActivationRef.current = nowSidePaneTimestamp();
+        event.preventDefault();
+        event.stopPropagation();
+        lastPointerActivationRef.current = recordSidePanePointerToggle("left");
         appHaptic("light");
         onClose();
       }}
       onClick={(event) => {
-        if (isDuplicateSidePaneClick(event, lastPointerActivationRef.current)) return;
+        if (
+          isDuplicateSidePaneClick(event, lastPointerActivationRef.current) ||
+          isCrossControlSidePaneGhostClick(event, "left")
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         appHaptic("light");
         onClose();
       }} className="size-11 !border-0 !bg-transparent !shadow-none text-foreground">

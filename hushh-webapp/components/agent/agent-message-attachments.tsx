@@ -25,6 +25,7 @@ import {
   promoteChatAttachmentToFiles,
   type AgentMediaAttachment,
 } from "@/lib/agent/chat-attachments";
+import { CORE_AGENT_MARKDOWN_IDS } from "@/lib/pkm/agent-core-markdown-files";
 import {
   formatTextAttachmentSize,
   type AgentTextAttachment,
@@ -153,7 +154,13 @@ function AgentMessageMediaChip({
         <span className="block truncate text-sm font-medium leading-tight">{attachment.name}</span>
         <span className="block truncate text-xs opacity-80">
           {formatAttachmentSize(attachment.byteSize)} ·{" "}
-          {promoted ? "Saved in Files" : "Encrypted 90d"}
+          {(CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(attachment.name.toLowerCase())
+            ? "Core file"
+            : attachment.source === "one_files"
+              ? "In One Files"
+              : promoted
+                ? "Saved in Files"
+                : "Encrypted 90d"}
         </span>
       </span>
       <button
@@ -169,23 +176,26 @@ function AgentMessageMediaChip({
           <Download className="size-3.5" aria-hidden="true" />
         )}
       </button>
-      <button
-        type="button"
-        data-testid="agent-attachment-save-to-files"
-        aria-label={promoted ? `${attachment.name} saved to Files` : `Save ${attachment.name} to Files`}
-        title={promoted ? "Saved in One Files" : "Save to Files"}
-        disabled={promoted || saving}
-        onClick={() => void handleSaveToFiles()}
-        className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-80"
-      >
-        {saving ? (
-          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-        ) : promoted ? (
-          <Check className="size-3.5" aria-hidden="true" />
-        ) : (
-          <FolderLock className="size-3.5" aria-hidden="true" />
-        )}
-      </button>
+      {!(CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(attachment.name.toLowerCase()) &&
+      attachment.source !== "one_files" ? (
+        <button
+          type="button"
+          data-testid="agent-attachment-save-to-files"
+          aria-label={promoted ? `${attachment.name} saved to Files` : `Save ${attachment.name} to Files`}
+          title={promoted ? "Saved in One Files" : "Save to Files"}
+          disabled={promoted || saving}
+          onClick={() => void handleSaveToFiles()}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-80"
+        >
+          {saving ? (
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+          ) : promoted ? (
+            <Check className="size-3.5" aria-hidden="true" />
+          ) : (
+            <FolderLock className="size-3.5" aria-hidden="true" />
+          )}
+        </button>
+      ) : null}
     </div>
   );
 }

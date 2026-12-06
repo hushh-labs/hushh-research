@@ -89,6 +89,7 @@ import presentationStyles from "@/components/wallet/wallet-connect-presentation.
 import { WalletSharing } from "@/components/wallet/wallet-sharing";
 import { useAuth } from "@/hooks/use-auth";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import { trackEvent } from "@/lib/observability/client";
@@ -1158,17 +1159,23 @@ export function WalletWorkspace() {
                 <Button ref={addTrigger} size="compact" disabled={!ready || Boolean(currentSave)} onClick={() => selectTab("add")} aria-label="Add a card" data-testid="one-wallet-add"><Plus aria-hidden="true" className="size-4" />Add card</Button>
               </div>
             </div> : null}
-            <TopShellTabs
-              tabSet={{
-                id: "wallet",
-                label: "Wallet",
-                queryParam: "view",
-                activeValue: collectionTab,
-                tabs: walletTabs.map((option) => ({ ...option, href: pathname })),
-              }}
-              onValueChange={selectTab}
-              disabled={!ready}
-            />
+            {!nativeWorkspaceOwnsWalletSurface ? (
+              <TopBarRouteExtension width="wallet">
+                <div data-top-chrome-collapse-consumer="">
+                  <TopShellTabs
+                    tabSet={{
+                      id: "wallet",
+                      label: "Wallet",
+                      queryParam: "view",
+                      activeValue: collectionTab,
+                      tabs: walletTabs.map((option) => ({ ...option, href: pathname })),
+                    }}
+                    onValueChange={selectTab}
+                    disabled={!ready}
+                  />
+                </div>
+              </TopBarRouteExtension>
+            ) : null}
           </div>
           <div className="-mx-[var(--page-inline-gutter-standard)]"
             aria-hidden={nativeWorkspaceOwnsWalletSurface}

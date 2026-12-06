@@ -11,9 +11,10 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
   SIDE_PANE_SHEET_OVERLAY_CLASSNAME,
   SIDE_PANE_SHEET_SURFACE_CLASSNAME,
+  isCrossControlSidePaneGhostClick,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
-  nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
 } from "@/components/app-ui/side-pane-surface";
 import headerStyles from "./profile-pane-header-controls.module.css";
 import { presentationMotionDuration, renderedDrawerOffset } from "@/components/app-ui/drawer-motion";
@@ -34,6 +35,7 @@ import { prewarmPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-sta
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import {
   PROFILE_PANE_PREWARM_EVENT,
+  PROFILE_PANE_ROOT_LOCATION,
   PROFILE_PANE_SHOWN_EVENT,
   PROFILE_PANE_PREVIEW_EVENT,
   type ProfilePanePreview,
@@ -234,6 +236,7 @@ const RetainedProfilePaneSurface = memo(function RetainedProfilePaneSurface({
 type ProfilePaneProps = {
   open: boolean;
   owner?: string | null;
+  pendingLocation?: ProfilePaneLocation | null;
   onOpenChange: (open: boolean) => void;
   returnFocusRef?: RefObject<{ owner: string | null; target: HTMLElement } | null>;
 };
@@ -275,7 +278,7 @@ function NativeProfilePane({ open, onOpenChange }: ProfilePaneProps) {
     onNativeMenuClose={() => onOpenChange(false)} nativeControlsEligible={false} /></VoiceSurfaceActivityBoundary>;
 }
 
-const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange, returnFocusRef }: ProfilePaneProps) {
+const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocation, onOpenChange, returnFocusRef }: ProfilePaneProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const semanticRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -424,16 +427,37 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
   // root in the same commit that starts the exit slide. Showing that reset
   // meant closing from a sub-panel retitled the header to "Profile" and slid
   // the inner stack back while the sheet slid out: two motions and a flicker.
-  // Hold the last open location until the pane is open again.
+  // Hold the last open location ONLY during the exit slide so closing from a
+  // sub-panel doesn't jump to "Profile" mid-exit, then reset cleanly to root
+  // once invisible so reopening never flashes a stale submenu or triggers a
+  // mid-entrance back-pop slide.
   const [heldLocation, setHeldLocation] = useState(paneState.location);
+  const resolvedOpenLocation = paneState.open
+    ? paneState.location
+    : open && pendingLocation
+      ? pendingLocation
+      : null;
   if (
-    paneState.open &&
-    profilePaneLocationKey(paneState.location) !==
+    resolvedOpenLocation &&
+    profilePaneLocationKey(resolvedOpenLocation) !==
       profilePaneLocationKey(heldLocation)
   ) {
-    setHeldLocation(paneState.location);
+    setHeldLocation(resolvedOpenLocation);
   }
-  const location = paneState.open ? paneState.location : heldLocation;
+  useEffect(() => {
+    if (open || paneState.open) return;
+    if (
+      profilePaneLocationKey(heldLocation) ===
+      profilePaneLocationKey(PROFILE_PANE_ROOT_LOCATION)
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setHeldLocation(PROFILE_PANE_ROOT_LOCATION);
+    }, presentationMotionDuration("--motion-side-pane-exit-duration", 190) + 20);
+    return () => window.clearTimeout(timer);
+  }, [open, paneState.open, heldLocation]);
+  const location = resolvedOpenLocation ?? heldLocation;
   // Both header slots belong to the outer pane, not its sliding inner stack.
   // Back keeps location-bound action authority without an artificial admission
   // delay on each settings change. Content controls still wait for settlement.
@@ -610,13 +634,19 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
           aria-label="Close Profile"
           onPointerDown={(event) => {
             if (!isPrimarySidePanePointerDown(event)) return;
-            closePointerActivationRef.current = nowSidePaneTimestamp();
+            event.preventDefault();
+            event.stopPropagation();
+            closePointerActivationRef.current = recordSidePanePointerToggle("right");
             appHaptic("light");
             onOpenChange(false);
           }}
           onClick={(event) => {
-            if (isDuplicateSidePaneClick(event, closePointerActivationRef.current)) {
+            if (
+              isDuplicateSidePaneClick(event, closePointerActivationRef.current) ||
+              isCrossControlSidePaneGhostClick(event, "right")
+            ) {
               event.preventDefault();
+              event.stopPropagation();
               return;
             }
             appHaptic("light");

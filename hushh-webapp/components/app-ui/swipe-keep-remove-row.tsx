@@ -1,0 +1,296 @@
+"use client";
+
+import {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { toast } from "sonner";
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+
+import styles from "./swipe-keep-remove-row.module.css";
+
+// The same gesture the Feed row uses: swipe one way to remove, the other way to keep, or press and hold
+// (or press Delete) to confirm a removal. Thresholds are the Feed's, so the two feel identical.
+const SWIPE_LIMIT_PX = 132;
+const SWIPE_COMMIT_PX = 84;
+const SWIPE_AXIS_LOCK_PX = 10;
+const WHEEL_IDLE_MS = 140;
+const HOLD_TO_CONFIRM_MS = 600;
+// Momentum can continue after a removed row leaves the list. The next row must not inherit its tail.
+let wheelCommitCooldownUntil = 0;
+
+type Gesture = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  dx: number;
+  axis: "pending" | "horizontal" | "vertical";
+  held: boolean;
+};
+
+/**
+ * A row that opens when tapped and can be swiped to keep or remove. Keeping changes nothing: the row
+ * slides back exactly as it was. Removing asks the caller, and only the caller changes the list.
+ */
+export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
+  label,
+  confirmTitle,
+  onOpen,
+  onRemove,
+  onKeep,
+  removeDirection = "left",
+  surfaceClassName,
+  children,
+}: {
+  /** What the row is, for assistive technology and the confirmation. */
+  label: string;
+  confirmTitle: string;
+  onOpen: () => void;
+  onRemove: () => void | Promise<void>;
+  onKeep?: () => void;
+  removeDirection?: "left" | "right";
+  surfaceClassName?: string;
+  children: ReactNode;
+}) {
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  const surfaceRef = useRef<HTMLButtonElement | null>(null);
+  const keepRevealRef = useRef<HTMLDivElement | null>(null);
+  const removeRevealRef = useRef<HTMLDivElement | null>(null);
+  const gestureRef = useRef<Gesture | null>(null);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressClickRef = useRef(false);
+  const removingRef = useRef(false);
+  const cancelWheelRef = useRef<() => void>(() => undefined);
+  const hintId = useId();
+  const removeSign = removeDirection === "left" ? -1 : 1;
+
+  const clearHold = () => {
+    if (holdTimerRef.current !== null) clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = null;
+  };
+  useEffect(() => () => clearHold(), []);
+
+  const paint = (offset: number) => {
+    if (surfaceRef.current) surfaceRef.current.style.transform = `translate3d(${offset}px,0,0)`;
+    if (removeRevealRef.current)
+      removeRevealRef.current.style.opacity = String(Math.max(0, Math.min(1, (offset * removeSign) / SWIPE_COMMIT_PX)));
+    if (keepRevealRef.current)
+      keepRevealRef.current.style.opacity = String(Math.max(0, Math.min(1, (-offset * removeSign) / SWIPE_COMMIT_PX)));
+  };
+  const instant = (on: boolean) => {
+    if (surfaceRef.current) surfaceRef.current.style.transition = on ? "none" : "";
+  };
+  const resetGesture = () => {
+    clearHold();
+    gestureRef.current = null;
+    instant(false);
+    paint(0);
+  };
+
+  const runRemove = async () => {
+    if (busy || removingRef.current) return;
+    removingRef.current = true;
+    setBusy(true);
+    try {
+      await onRemove();
+    } catch {
+      toast.error("Couldn't remove this. Try again.");
+    } finally {
+      removingRef.current = false;
+      setBusy(false);
+      setConfirmOpen(false);
+    }
+  };
+
+  const latest = useRef({ paint, remove: runRemove, keep: () => onKeep?.() });
+  latest.current = { paint, remove: runRemove, keep: () => onKeep?.() };
+
+  // Trackpads send sideways scrolling as wheel events: the row follows it and settles like a swipe.
+  useEffect(() => {
+    const node = rowRef.current;
+    if (!node || busy) return;
+    let offset = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      offset = 0;
+      if (surfaceRef.current) surfaceRef.current.style.transition = "";
+      latest.current.paint(0);
+    };
+    cancelWheelRef.current = cancel;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || gestureRef.current || !event.deltaX || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.15) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (Date.now() < wheelCommitCooldownUntil) return;
+      const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientWidth : 1;
+      offset = Math.max(-SWIPE_LIMIT_PX, Math.min(SWIPE_LIMIT_PX, offset - event.deltaX * units));
+      if (surfaceRef.current) surfaceRef.current.style.transition = "none";
+      latest.current.paint(offset);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const settled = offset;
+        cancel();
+        if (Math.abs(settled) < SWIPE_COMMIT_PX || Date.now() < wheelCommitCooldownUntil) return;
+        wheelCommitCooldownUntil = Date.now() + 450;
+        if (settled * removeSign > 0) void latest.current.remove();
+        else latest.current.keep();
+      }, WHEEL_IDLE_MS);
+    };
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      node.removeEventListener("wheel", onWheel);
+      cancel();
+      cancelWheelRef.current = () => undefined;
+    };
+  }, [busy, removeSign]);
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (busy || event.isPrimary === false) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    cancelWheelRef.current();
+    suppressClickRef.current = false;
+    // The native iOS edge gesture owns the first 28px of the viewport.
+    if (event.pointerType === "touch" && event.clientX <= 28) return;
+    gestureRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dx: 0, axis: "pending", held: false };
+    clearHold();
+    holdTimerRef.current = setTimeout(() => {
+      const gesture = gestureRef.current;
+      if (!gesture || gesture.axis !== "pending") return;
+      gesture.held = true;
+      suppressClickRef.current = true;
+      setConfirmOpen(true);
+    }, HOLD_TO_CONFIRM_MS);
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId || gesture.held) return;
+    const deltaX = event.clientX - gesture.startX;
+    const deltaY = event.clientY - gesture.startY;
+    if (gesture.axis === "pending") {
+      if (Math.hypot(deltaX, deltaY) < SWIPE_AXIS_LOCK_PX) return;
+      clearHold();
+      gesture.axis = Math.abs(deltaX) > Math.abs(deltaY) ? "horizontal" : "vertical";
+      if (gesture.axis === "vertical") return;
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Implicit touch capture still carries the gesture on WebKit.
+      }
+      instant(true);
+    }
+    if (gesture.axis !== "horizontal") return;
+    gesture.dx = Math.max(-SWIPE_LIMIT_PX, Math.min(SWIPE_LIMIT_PX, deltaX));
+    paint(gesture.dx);
+  };
+
+  const onPointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const { axis, dx, held } = gesture;
+    resetGesture();
+    if (held || axis === "vertical") {
+      suppressClickRef.current = true;
+      return;
+    }
+    if (axis !== "horizontal") return;
+    suppressClickRef.current = true;
+    if (dx * removeSign >= SWIPE_COMMIT_PX) void runRemove();
+    else if (dx * removeSign <= -SWIPE_COMMIT_PX) onKeep?.();
+  };
+
+  const onPointerCancel = () => {
+    // A cancelled gesture is always a no-op, even when it passed the threshold.
+    if (gestureRef.current) suppressClickRef.current = true;
+    resetGesture();
+  };
+
+  return (
+    <li ref={rowRef} className={styles.row} data-swipe-direction={removeDirection} data-no-route-swipe="">
+      <div ref={keepRevealRef} aria-hidden="true" style={{ opacity: 0 }} className={`${styles.reveal} ${styles.keep}`} data-align={removeDirection === "left" ? "start" : "end"} data-slot="swipe-keep">
+        <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 12.5 5 5 10-11" /></svg>
+        Keep
+      </div>
+      <div ref={removeRevealRef} aria-hidden="true" style={{ opacity: 0 }} className={`${styles.reveal} ${styles.remove}`} data-align={removeDirection === "left" ? "end" : "start"} data-slot="swipe-remove">
+        Remove
+        <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+      </div>
+      <button
+        ref={surfaceRef}
+        type="button"
+        disabled={busy}
+        aria-label={label}
+        aria-describedby={hintId}
+        aria-keyshortcuts="Delete Backspace"
+        className={`${styles.surface} ${surfaceClassName ?? ""}`}
+        style={{ transform: "translate3d(0px,0,0)" }}
+        onClick={(event) => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            event.preventDefault();
+            return;
+          }
+          onOpen();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") suppressClickRef.current = false;
+          if (event.key !== "Delete" && event.key !== "Backspace") return;
+          event.preventDefault();
+          setConfirmOpen(true);
+        }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setConfirmOpen(true);
+        }}
+      >
+        {children}
+      </button>
+      <span id={hintId} className={styles.hint}>
+        Swipe {removeDirection} to remove, swipe {removeDirection === "left" ? "right" : "left"} to keep, or press and hold to confirm removal.
+      </span>
+      <AlertDialog
+        open={confirmOpen}
+        onOpenChange={(open) => {
+          setConfirmOpen(open);
+          if (!open) suppressClickRef.current = false;
+        }}
+      >
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{label}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={busy} onClick={() => void runRemove()}>
+              Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </li>
+  );
+});

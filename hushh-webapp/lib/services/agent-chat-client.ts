@@ -476,6 +476,24 @@ type ParkedAppActionDirective = {
   message: string;
 };
 
+function stableSerializeDirectiveValue(value: unknown): string {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return JSON.stringify(value ?? null);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerializeDirectiveValue).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${stableSerializeDirectiveValue(record[key])}`)
+    .join(",")}}`;
+}
+
+function parkedDirectiveDedupeKey(actionId: string, slots: Record<string, unknown>): string {
+  return `${actionId}:${stableSerializeDirectiveValue(slots)}`;
+}
+
 function parseStateActionDirective(
   path: string,
   value: unknown,
@@ -605,6 +623,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Information request",
     message: "Preparing an information request for your confirmation.",
     activity: "Preparing a request",
+  },
+  propose_request_counter_offer: {
+    label: "Counter-offer",
+    message: "Preparing a counter-offer card for your confirmation.",
+    activity: "Preparing a counter-offer",
+  },
+  propose_request_revocation: {
+    label: "Revoke shared answer",
+    message: "Preparing a revocation and disposal confirmation card.",
+    activity: "Preparing revocation",
   },
   list_my_connections: {
     label: "Connections",
@@ -2459,6 +2487,7 @@ async function streamAgentChatAttempt(input: {
   const wikiArgs = new Map<string, string>();
   const publishedMcpReviews = new Set<string>();
   const emittedStateDirectivePaths = new Set<string>();
+  const emittedParkedDirectiveKeys = new Set<string>();
   const toolPayload = (callId: string, name: string, args: Record<string, unknown> = {}): AgentChatToolEvent => {
     const actionId = tools.find((tool) => tool.name === name)?.metadata?.actionId;
     const action = getKaiActionById(typeof actionId === "string" ? actionId : null);
@@ -3160,46 +3189,50 @@ async function streamAgentChatAttempt(input: {
       // the workspace stages it or routes it through the governed executor.
       const parked = parseParkedAppActionDirective(event.content);
       if (parked) {
-        const action = getKaiActionById(parked.actionId);
-        const parkedLabel = action?.label || parked.actionId;
-        const parkedRequiresConfirmation =
-          parked.needsConfirmation || action?.execution_policy === "confirm_required";
-        const parkedTrustedActivationRequired =
-          parked.trustedActivationRequired ||
-          action?.activation_policy === "trusted_activation_required";
-        handlers.onToolWaiting?.({
-          callId: `${event.toolCallId}:directive`,
-          directiveId: event.toolCallId,
-          conversationId: threadId,
-          contextRevision: null,
-          expiresAt: null,
-          actionId: parked.actionId,
-          label: parkedLabel,
-          execution: "frontend",
-          slots: parked.slots,
-          // A parked directive that owes no confirmation runs at once in the
-          // workspace, so the sentence may only promise a pause when one is owed.
-          message: action
-            ? describeDirectiveForOwner(parked.actionId, parkedLabel, parked.slots, {
-                requiresConfirmation:
-                  parkedRequiresConfirmation || parkedTrustedActivationRequired,
-              })
-            : parked.message || "One is ready to continue.",
-          requiresConfirmation: parkedRequiresConfirmation,
-          trustedActivationRequired: parkedTrustedActivationRequired,
-          raw: {
-            protocol: "ag-ui",
-            toolName,
-            args: {},
-            parked: true,
-            // The run does not pause for a parked directive; there is no
-            // interrupt to resume. The workspace still needs a resume hook to
-            // treat this like any other staged frontend action.
-            resume: async () => undefined,
-          },
-        });
-        if (parkedRequiresConfirmation || parkedTrustedActivationRequired) {
-          stopAfterConfirmation();
+        const dedupeKey = parkedDirectiveDedupeKey(parked.actionId, parked.slots);
+        if (!emittedParkedDirectiveKeys.has(dedupeKey)) {
+          emittedParkedDirectiveKeys.add(dedupeKey);
+          const action = getKaiActionById(parked.actionId);
+          const parkedLabel = action?.label || parked.actionId;
+          const parkedRequiresConfirmation =
+            parked.needsConfirmation || action?.execution_policy === "confirm_required";
+          const parkedTrustedActivationRequired =
+            parked.trustedActivationRequired ||
+            action?.activation_policy === "trusted_activation_required";
+          handlers.onToolWaiting?.({
+            callId: `${event.toolCallId}:directive`,
+            directiveId: event.toolCallId,
+            conversationId: threadId,
+            contextRevision: null,
+            expiresAt: null,
+            actionId: parked.actionId,
+            label: parkedLabel,
+            execution: "frontend",
+            slots: parked.slots,
+            // A parked directive that owes no confirmation runs at once in the
+            // workspace, so the sentence may only promise a pause when one is owed.
+            message: action
+              ? describeDirectiveForOwner(parked.actionId, parkedLabel, parked.slots, {
+                  requiresConfirmation:
+                    parkedRequiresConfirmation || parkedTrustedActivationRequired,
+                })
+              : parked.message || "One is ready to continue.",
+            requiresConfirmation: parkedRequiresConfirmation,
+            trustedActivationRequired: parkedTrustedActivationRequired,
+            raw: {
+              protocol: "ag-ui",
+              toolName,
+              args: {},
+              parked: true,
+              // The run does not pause for a parked directive; there is no
+              // interrupt to resume. The workspace still needs a resume hook to
+              // treat this like any other staged frontend action.
+              resume: async () => undefined,
+            },
+          });
+          if (parkedRequiresConfirmation || parkedTrustedActivationRequired) {
+            stopAfterConfirmation();
+          }
         }
       }
       const experience = parseAgentToolResultExperience(
@@ -3300,6 +3333,12 @@ async function streamAgentChatAttempt(input: {
           const actionEvent = parseStateActionDirective(op.path, op.value, threadId);
           if (actionEvent) {
             emittedStateDirectivePaths.add(op.path);
+            const dedupeKey = parkedDirectiveDedupeKey(
+              actionEvent.actionId || "",
+              actionEvent.slots || {},
+            );
+            if (emittedParkedDirectiveKeys.has(dedupeKey)) continue;
+            emittedParkedDirectiveKeys.add(dedupeKey);
             handlers.onToolWaiting?.(actionEvent);
             if (
               actionEvent.requiresConfirmation ||

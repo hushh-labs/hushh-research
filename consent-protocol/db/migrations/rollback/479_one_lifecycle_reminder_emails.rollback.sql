@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- SPDX-FileCopyrightText: 2026 Hussh
--- Rollback for migration 476: Context-aware Lifecycle & Unfinished-Work Reminder Emails.
+-- Rollback for migration 479: Context-aware Lifecycle & Unfinished-Work Reminder Emails.
 
 DROP TRIGGER IF EXISTS one_lifecycle_email_reset ON one_product_activity_epochs;
 DROP FUNCTION IF EXISTS public.reset_one_lifecycle_email_state();

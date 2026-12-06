@@ -33,11 +33,11 @@ import { readLabelledSoulFacts } from "@/lib/pkm/soul-labelled-facts";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-export const CORE_AGENT_MARKDOWN_IDS = ["memory.md", "identity.md", "soul.md"] as const;
+export const CORE_AGENT_MARKDOWN_IDS = ["memory.md", "identity.md", "soul.md", "style.md"] as const;
 export type CoreAgentMarkdownId = (typeof CORE_AGENT_MARKDOWN_IDS)[number];
 
 export function isCoreAgentMarkdownId(value: string | null | undefined): value is CoreAgentMarkdownId {
-  return value === "memory.md" || value === "identity.md" || value === "soul.md";
+  return value === "memory.md" || value === "identity.md" || value === "soul.md" || value === "style.md";
 }
 
 export const CORE_AGENT_MARKDOWN_META: Record<
@@ -57,7 +57,12 @@ export const CORE_AGENT_MARKDOWN_META: Record<
   "soul.md": {
     id: "soul.md",
     title: "soul.md",
-    subtitle: "Agent persona, tone, and operating principles.",
+    subtitle: "Agent persona and operating principles.",
+  },
+  "style.md": {
+    id: "style.md",
+    title: "style.md",
+    subtitle: "How One formats and writes chat replies.",
   },
 };
 
@@ -183,12 +188,35 @@ export function defaultCoreAgentMarkdown(
   const tone = style?.tone ? OWNER_STYLE_TONE_LABEL[style.tone] : "Warm";
   const length = style?.length ? OWNER_STYLE_LENGTH_LABEL[style.length] : "Balanced";
   const language = style?.language ? OWNER_STYLE_LANGUAGE_LABEL[style.language] : "Automatic";
+  const avoidEmDashes = style?.avoid_em_dashes ? "Yes" : "No";
   const extraStyle = style?.owner_style_note?.trim() ? `\n- Standing note: ${style.owner_style_note.trim()}` : "";
+
+  if (id === "style.md") {
+    const standingLine = style?.owner_style_note?.trim()
+      ? style.owner_style_note.trim()
+      : "Lead with clear answers, avoid internal IDs or jargon, and keep formatting scannable.";
+    return `# Style
+
+## Voice & Pacing
+- Tone: ${tone}
+- Response length: ${length}
+- Language: ${language}
+
+## Formatting & Punctuation
+- Avoid em dashes: ${avoidEmDashes}
+- Standing note: ${standingLine}
+
+## Notes
+- Supported tones: Direct, Warm, Casual, Formal, Executive.
+- Supported lengths: Short, Balanced, Detailed.
+- Saved values compile into your closed style settings so ADK keeps prompt caching fast and never lets freeform text override consent or tool rules.
+`;
+  }
 
   return `# Soul
 
 ## Persona
-You are One — a discreet, loyal personal agent working exclusively for the person whose life you touch.
+You are One, a discreet, loyal personal agent working exclusively for the person whose life you touch.
 
 ## Voice & Style
 - Tone: ${tone}
@@ -228,11 +256,19 @@ function lookupEnumByLabel<T extends string>(
   return undefined;
 }
 
+function parseBooleanField(raw: string | undefined): boolean | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (["yes", "true", "on", "1", "avoid", "enabled"].includes(normalized)) return true;
+  if (["no", "false", "off", "0", "allow", "disabled"].includes(normalized)) return false;
+  return undefined;
+}
+
 async function syncClosedStyleChannelFromMarkdown(params: {
   userId: string;
   vaultKey: string;
   vaultOwnerToken: string;
-  docId: "identity.md" | "soul.md";
+  docId: "identity.md" | "soul.md" | "style.md";
   markdown: string;
 }): Promise<void> {
   const fields = parseBulletFields(params.markdown);
@@ -259,7 +295,7 @@ async function syncClosedStyleChannelFromMarkdown(params: {
     }
   }
 
-  if (params.docId === "soul.md") {
+  if (params.docId === "soul.md" || params.docId === "style.md") {
     const tone = lookupEnumByLabel<OwnerStyleTone>(OWNER_STYLE_TONE_LABEL, fields["tone"]);
     if (tone && tone !== base.tone) {
       next.tone = tone;
@@ -275,7 +311,12 @@ async function syncClosedStyleChannelFromMarkdown(params: {
       next.language = language;
       changed = true;
     }
-    const rawNote = fields["standing note"];
+    const avoidEm = parseBooleanField(fields["avoid em dashes"] ?? fields["no em dashes"]);
+    if (avoidEm !== undefined && avoidEm !== base.avoid_em_dashes) {
+      next.avoid_em_dashes = avoidEm;
+      changed = true;
+    }
+    const rawNote = fields["standing note"] ?? fields["style note"] ?? fields["formatting"];
     if (rawNote) {
       const cleanNote = sanitizeStyleText(rawNote).slice(0, STYLE_NOTE_MAX);
       if (cleanNote && !containsSecretSpan(cleanNote) && cleanNote !== base.owner_style_note) {
@@ -308,7 +349,9 @@ export function peekCoreAgentMarkdownFile(
       ? memory.markdown
       : docId === "identity.md"
         ? (memory.identityMarkdown ?? "")
-        : (memory.soulMarkdown ?? "");
+        : docId === "style.md"
+          ? (memory.styleMarkdown ?? "")
+          : (memory.soulMarkdown ?? "");
   if (!stored.trim()) return null;
   return {
     id: docId,
@@ -361,7 +404,9 @@ export async function loadCoreAgentMarkdownFile(params: {
       ? (memory?.markdown ?? "")
       : params.docId === "identity.md"
         ? (memory?.identityMarkdown ?? "")
-        : (memory?.soulMarkdown ?? "");
+        : params.docId === "style.md"
+          ? (memory?.styleMarkdown ?? "")
+          : (memory?.soulMarkdown ?? "");
 
   const styleSettings = styleSnapshot
     ? ownerStyleFromBranch(styleSnapshot.data?.[OWNER_STYLE_BRANCH])
@@ -439,7 +484,12 @@ export async function saveCoreAgentMarkdownFile(params: {
     return { success: true, document: doc };
   }
 
-  const fieldName = params.docId === "identity.md" ? "identity_markdown" : "soul_markdown";
+  const fieldName =
+    params.docId === "identity.md"
+      ? "identity_markdown"
+      : params.docId === "style.md"
+        ? "style_markdown"
+        : "soul_markdown";
   let conflict = false;
   const result = await PkmWriteCoordinator.savePreparedDomain({
     userId: params.userId,

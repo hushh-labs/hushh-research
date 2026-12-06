@@ -23,6 +23,33 @@ def test_extract_holdings_list_prefers_canonical_key():
     assert holdings[0]["symbol"] == "AAPL"
 
 
+def test_omitted_unknown_holding_fields_match_explicit_nulls():
+    position = {"symbol": "AAPL", "quantity": 10, "price": 185, "market_value": 1850}
+    unknown = {
+        key: None
+        for key in (
+            "ticker",
+            "symbol_cusip",
+            "cusip",
+            "security_id",
+            "name",
+            "description",
+            "cost_basis",
+            "unrealized_gain_loss",
+            "unrealized_gain_loss_pct",
+            "asset_type",
+            "sector",
+            "industry",
+            "account_id",
+            "currency",
+            "acquisition_date",
+        )
+    }
+    assert _normalize_raw_holding_row(position, 0) == _normalize_raw_holding_row(
+        {**position, **unknown}, 0
+    )
+
+
 def test_extract_holdings_list_supports_alias_and_nested_shapes():
     payload = {
         "portfolio": {

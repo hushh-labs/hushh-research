@@ -943,6 +943,121 @@ async def direct_chat_grants_route(
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+async def direct_live_grants(
+    *,
+    hushh_id: str,
+    user_id: str,
+    registry=None,
+    audit=None,
+    bindings=None,
+    issuer=None,
+    consent_issuer=None,
+) -> dict:
+    """Issue a scoped standing pkm.read grant and data-door grants for direct pod Live Voice.
+
+    Browsers only hold the master ``vault.owner`` token, which must never be forwarded
+    to a personal pod. This body-less owner door reuses the same assignment-race fencing
+    and single audit entry as ``direct_chat_grants`` while minting the server-scoped
+    ``pkm.read`` grant required by ``PodLiveSession.require_access``.
+    """
+    from hushh_mcp.services.pod_access_audit import _owner_binding_denials
+    from hushh_mcp.services.pod_binding_service import PodBindingError, PodBindingService
+
+    _require_enabled()
+    repo = registry or PersonalAgentRegistryRepo()
+    auditor = audit or PodAccessAuditService(registry=repo)
+    try:
+        if audit is None:
+            _, before_row = await auditor.authorize_owner_read_with_row(
+                user_id=user_id,
+                agent_id=PERSONAL_AGENT_ID,
+                scope=ConsentScope.PKM_READ.value,
+                hushh_id=hushh_id,
+                request_id=f"live-grants:{hushh_id}",
+            )
+            before = before_row or {}
+        else:
+            await auditor.authorize_owner_read(
+                user_id=user_id,
+                agent_id=PERSONAL_AGENT_ID,
+                scope=ConsentScope.PKM_READ.value,
+                hushh_id=hushh_id,
+                request_id=f"live-grants:{hushh_id}",
+            )
+            before = await repo.get(user_id) or {}
+    except PodAccessDenied:
+        raise HTTPException(403, detail={"code": "POD_OWNER_REQUIRED"}) from None
+    uid = (before.get("backend_metadata") or {}).get("serviceUid")
+    if _owner_binding_denials(before, hushh_id) or not uid:
+        raise _not_ready(str(before.get("status") or ""))
+    try:
+        if bindings is None:
+            endpoint = await PodBindingService(registry=repo, audit=auditor).endpoint(
+                user_id=user_id,
+                authorized_row=before,
+            )
+        else:
+            endpoint = await bindings.endpoint(user_id=user_id)
+    except PodBindingError as exc:
+        raise HTTPException(exc.status, detail={"code": exc.code}) from None
+
+    pkm_issuer = consent_issuer
+    if pkm_issuer is None:
+        from hushh_mcp.services.personal_agent_grant_service import (  # noqa: PLC0415
+            PersonalAgentGrantService,
+        )
+
+        pkm_issuer = PersonalAgentGrantService().issue_or_reuse_standing_pkm_read
+    try:
+        pkm_grant = await pkm_issuer(user_id)
+    except PersonalAgentDisabledError as exc:
+        raise HTTPException(404, detail={"code": "PERSONAL_AGENT_UNAVAILABLE"}) from exc
+    except Exception as exc:  # noqa: BLE001 - fail closed without a verified pkm.read grant
+        logger.warning("pod_relay.live_grant_failed %s", type(exc).__name__)
+        raise HTTPException(503, detail={"code": "POD_LIVE_CONSENT_UNAVAILABLE"}) from exc
+    consent_token = str((pkm_grant or {}).get("token") or "").strip()
+    if not consent_token:
+        raise HTTPException(503, detail={"code": "POD_LIVE_CONSENT_UNAVAILABLE"})
+
+    if issuer is None:
+        grants = await issue_pod_data_door_grants(user_id, observed_row=before)
+    else:
+        grants = await issuer(user_id)
+    after = await repo.get(user_id) or {}
+    metadata = after.get("backend_metadata") or {}
+    if (
+        _owner_binding_denials(after, hushh_id)
+        or metadata.get("serviceUid") != uid
+        or metadata.get("directReadiness")
+        != (before.get("backend_metadata") or {}).get("directReadiness")
+        or metadata.get("ingress") != "direct"
+        or after.get("pod_key_id") != endpoint.get("podKeyId")
+        or _canonical_pod_url(after) != endpoint.get("url")
+    ):
+        raise HTTPException(409, detail={"code": "POD_ASSIGNMENT_CHANGED"})
+    return {
+        "endpoint": endpoint,
+        "consentToken": consent_token,
+        "dataDoorGrants": grants,
+    }
+
+
+@router.post("/{hushh_id}/live-grants")
+async def direct_live_grants_route(
+    request: Request,
+    hushh_id: str = Path(..., min_length=1, max_length=128),
+    user_id: str = Depends(require_firebase_auth),
+):
+    from fastapi.responses import JSONResponse
+
+    # Body-less owner door: never accepts a prompt, audio, key, or caller-chosen scope.
+    async for chunk in request.stream():
+        if chunk:
+            raise HTTPException(400, detail={"code": "POD_LIVE_GRANTS_BODY_REFUSED"})
+    result = await direct_live_grants(hushh_id=hushh_id, user_id=user_id)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 # -- the learning loop's doors, beside the turn ----------------------------------
 #
 # Same three guards as the turn, same server-minted pkm.read grant, same URL

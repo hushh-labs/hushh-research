@@ -446,13 +446,10 @@
     transition: none;
   }
 }
-/* Continuous opaque top curtain above the pinned 3-segment switcher so scrolled
-   rows never peek through the translucent top-bar fade above y=84px. */
+/* TopBarRouteExtensionHost mounts Connect tabs + search directly inside AppTopShell's
+   edge-to-edge progressive mask, so no column-width upward shadow curtain is needed. */
 .workspace :global([data-testid="connect-sticky-header"]) {
-  box-shadow:
-    0 -44px 0 0 var(--background),
-    0 -88px 0 0 var(--background),
-    0 -132px 0 0 var(--background);
+  box-shadow: none;
 }
 
 /* Keep list toolbars and search rows cleanly in-flow so scrolling gives 85%+ viewport to results. */

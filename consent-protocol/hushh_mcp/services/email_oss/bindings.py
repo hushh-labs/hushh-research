@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 from contextlib import asynccontextmanager
 from functools import partial
 from typing import Any
 
 from hushh_mcp.runtime_providers.lifecycle import finish_owned_cleanup
+from hushh_mcp.services.mail_attachment_parser import InPodAttachmentParser
 
-from .attachment_worker import WorkerAttachmentParser
 from .binding_helpers import (
     approved_mail_model_policy,
     build_email_model,
@@ -231,9 +230,7 @@ async def owner_email_runtime(
                 memory_port=memory,
                 review_port=review_port or ExistingReviewPort(execution, pending_email_draft),
                 connection_status_port=status,
-                attachment_scan_parse=(
-                    WorkerAttachmentParser() if os.getenv("HUSHH_DEPLOY_ENV") == "uat" else None
-                ),
+                attachment_scan_parse=InPodAttachmentParser(),
                 router=select_email_tools,
                 supports_email_reviews=supports_email_reviews,
             ),

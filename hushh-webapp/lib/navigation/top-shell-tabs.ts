@@ -25,8 +25,8 @@ export interface TopShellTabDefinition {
 }
 
 export interface TopShellTabSet {
-  /** Wallet and Calendar also use local controlled pagers. */
-  id: TopShellTabSetId | "wallet" | "calendar" | "connect-views";
+  /** Signed-in hubs share one canonical TopShellTabs primitive and local controlled pagers. */
+  id: TopShellTabSetId | "wallet" | "calendar" | "connect-views" | "files" | "gmail-workspace";
   label: string;
   queryParam: "view" | "tab" | null;
   activeValue: string;

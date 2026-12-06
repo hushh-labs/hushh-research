@@ -209,6 +209,8 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
     "consent_and_connections": (
         "discover_person_information",
         "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
         "list_my_connections",
         "list_pending_connection_requests",
         "list_pending_information_requests",
@@ -684,6 +686,21 @@ def deduplicate_root_roster_tools(tools: list[Any]) -> list[Any]:
             seen_singleton_toolsets.add(key)
             if key == "SkillToolset":
                 seen_names.update(getattr(tool, "exposed_tool_names", ()))
+            deduped.append(tool)
+            continue
+        if cls_name in {
+            "WorkspaceDomainToolset",
+            "CalendarToolset",
+            "GmailToolset",
+            "DriveToolset",
+            "ContactsToolset",
+        }:
+            provider = str(getattr(tool, "provider", cls_name))
+            key = f"WorkspaceDomainToolset:{provider}"
+            if key in seen_singleton_toolsets:
+                continue
+            seen_singleton_toolsets.add(key)
+            seen_names.update(getattr(tool, "declared_names", ()))
             deduped.append(tool)
             continue
         if cls_name == "AGUIToolset":

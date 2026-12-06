@@ -3,7 +3,7 @@
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { NativeWorkspaceRoute, type NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
 import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
@@ -12,6 +12,7 @@ import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalStatus } from "@/lib/goals/goal-model";
+import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@/lib/morphy-ux/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -48,6 +49,7 @@ function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
 
 export function GoalsWorkspace() {
   const { userId } = useAuth();
+  const requestedId = readGoalLinkId(useSearchParams()?.get("goal"));
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const credentials = useMemo(() => userId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId, vaultKey, vaultOwnerToken } : null, [userId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
@@ -57,16 +59,17 @@ export function GoalsWorkspace() {
       <SurfaceCard className="p-4"><HelperText>Unlock your vault to view and edit your goals.</HelperText></SurfaceCard>
     </GoalsShell>
   );
-  return <OwnerGoalsWorkspace key={credentials.userId} credentials={credentials} />;
+  return <OwnerGoalsWorkspace key={`${credentials.userId}:${requestedId ?? ""}`}
+    credentials={credentials} requestedId={requestedId} />;
 }
 
-function OwnerGoalsWorkspace({ credentials }: { credentials: TodoWriteParams }) {
+function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWriteParams; requestedId: string | null }) {
   useInterfaceRevision();
   const router = useRouter();
   const frame = useRef<HTMLDivElement>(null);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState(requestedId);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,10 +114,15 @@ function OwnerGoalsWorkspace({ credentials }: { credentials: TodoWriteParams }) 
     setError(null);
   }
 
+  function showAllGoals() {
+    setSelectedId(null);
+    if (requestedId) router.replace(ROUTES.ONE_GOALS, { scroll: false });
+  }
+
   useBackLayer(ROUTES.ONE_GOALS, draft || selectedId ? 2 : 0, () => {
     if (inFlight.current) return true;
     if (draft) cancelDraft();
-    else setSelectedId(null);
+    else showAllGoals();
     return true;
   });
 
@@ -175,9 +183,10 @@ function OwnerGoalsWorkspace({ credentials }: { credentials: TodoWriteParams }) 
     }, () => undefined);
   }
 
-  const tasksHref = `${ROUTES.ONE_TASKS}?from=goals`;
+  const tasksHref = goalTasksHref(selected?.id);
   const selectGoal = (goal: Goal) => { setError(null); setSelectedId(goal.id); };
   const statusLabel = (goal: Goal) => goal.status === "deleted" ? "Unavailable" : STATUS_LABEL[goal.status];
+  const completedSteps = (goal: Goal) => goal.taskIds.filter(id => tasksById.get(id)?.status === "done").length;
   const changeStatusLabel = selected?.status === "active" ? "Mark goal complete" : "Reopen goal";
   const title = draft ? (draft.goal ? "Edit goal" : "New goal") : selected ? selected.title : "Goals";
   const content = (
@@ -209,11 +218,14 @@ function OwnerGoalsWorkspace({ credentials }: { credentials: TodoWriteParams }) 
           </div>
           <p className="whitespace-pre-wrap break-words">{selected.outcome}</p>
           <div className="space-y-2">
-            <h2 className="text-sm font-medium">Linked tasks</h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-medium">Linked tasks</h2>
+              {selected.taskIds.length ? <HelperText>{completedSteps(selected)} of {selected.taskIds.length} done</HelperText> : null}
+            </div>
             {selected.taskIds.length ? <ul className="space-y-2">{selected.taskIds.map(id => (
               <li key={id} className="flex flex-wrap justify-between gap-2 text-sm">
-                <span className="break-all">{tasksById.get(id)?.title ?? "Unavailable task"}</span>
-                {tasksById.get(id)?.status === "done" ? <span className="text-muted-foreground">Done</span> : null}
+                <span className="min-w-0 break-words">{tasksById.get(id)?.title ?? "Unavailable task"}</span>
+                {tasksById.has(id) ? <span className="text-muted-foreground">{tasksById.get(id)?.status === "done" ? "Done" : "To do"}</span> : null}
               </li>
             ))}</ul> : <HelperText>No tasks linked yet.</HelperText>}
             <Link href={tasksHref} className="inline-flex min-h-11 items-center text-sm text-primary underline-offset-4 hover:underline">
@@ -229,10 +241,10 @@ function OwnerGoalsWorkspace({ credentials }: { credentials: TodoWriteParams }) 
             </Button>
           </div>
         </SurfaceCard>
-      ) : selectedId ? (
+      ) : selectedId && (workspace || loadError) ? (
         <SurfaceCard className="space-y-2 p-4">
           <HelperText role="status">{loadError ? "Refresh to check your goal." : "This goal is unavailable."}</HelperText>
-          <Button variant="none" onClick={() => setSelectedId(null)}>All goals</Button>
+          <Button variant="none" onClick={showAllGoals}>All goals</Button>
         </SurfaceCard>
       ) : goals.length ? (
         <ul className="space-y-2">{goals.map(goal => (
@@ -241,7 +253,7 @@ function OwnerGoalsWorkspace({ credentials }: { credentials: TodoWriteParams }) 
               className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2">
               <SurfaceCard className="space-y-1 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <span className="min-w-0 break-all font-medium">{goal.title}</span>
+                  <span className="min-w-0 break-words font-medium">{goal.title}</span>
                   <span className="text-sm text-muted-foreground">{statusLabel(goal)}</span>
                 </div>
                 <p className="line-clamp-2 text-sm text-muted-foreground">{goal.outcome}</p>
@@ -268,9 +280,10 @@ function OwnerGoalsWorkspace({ credentials }: { credentials: TodoWriteParams }) 
   if (!rich && selected) {
     sections.push({ key: "outcome", rows: [{ key: "outcome", label: selected.outcome,
       detail: [statusLabel(selected), selected.category].filter(Boolean).join(" · ") }] });
-    sections.push({ key: "linked", title: "Linked tasks", rows: selected.taskIds.length
+    sections.push({ key: "linked", title: selected.taskIds.length
+      ? `Linked tasks · ${completedSteps(selected)} of ${selected.taskIds.length} done` : "Linked tasks", rows: selected.taskIds.length
       ? selected.taskIds.map(id => ({ key: `task:${id}`, label: tasksById.get(id)?.title ?? "Unavailable task",
-          trailing: tasksById.get(id)?.status === "done" ? "Done" : undefined }))
+          trailing: tasksById.has(id) ? tasksById.get(id)?.status === "done" ? "Done" : "To do" : undefined }))
       : [{ key: "none-linked", label: "No tasks linked yet." }] });
     if (error) sections.push({ key: "error", rows: [{ key: "save-error", label: error }] });
     sections.push({ key: "actions", rows: [
@@ -281,7 +294,7 @@ function OwnerGoalsWorkspace({ credentials }: { credentials: TodoWriteParams }) 
     ] });
   } else if (!rich && selectedId) {
     sections.push({ key: "unavailable", rows: [{ key: "notice", label: "This goal is unavailable." },
-      { key: "return", label: "All goals", run: () => setSelectedId(null) }] });
+      { key: "return", label: "All goals", run: showAllGoals }] });
   } else if (!rich) {
     sections.push({ key: "actions", rows: [
       { key: "tasks", label: "Tasks", run: () => router.push(tasksHref) },

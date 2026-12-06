@@ -377,3 +377,67 @@ async def test_direct_chat_grants_writes_single_audit_and_reuses_before_row(monk
     assert len(audit_inserts) == 1
     assert registry.endpoint_calls == 1
     assert registry.get_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_direct_live_grants_issues_scoped_consent_and_refuses_races():
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from api.routes.one.pod_relay import direct_live_grants
+
+    row = {
+        "user_id": _OWNER,
+        "hushh_id": _HUSHH,
+        "status": "provisioned",
+        "pod_key_id": "synthetic-key",
+        "backend_metadata": {
+            "url": _POD_URL,
+            "serviceUid": "synthetic-incarnation",
+            "ingress": "direct",
+        },
+    }
+    registry = _FakeRegistry({_OWNER: row})
+    endpoint = {"hushhId": _HUSHH, "url": _POD_URL, "podKeyId": "synthetic-key"}
+    bindings = type("Bindings", (), {"endpoint": AsyncMock(return_value=endpoint)})()
+    issuer = AsyncMock(return_value={"invoke": "synthetic-invoke-grant"})
+    consent_issuer = AsyncMock(return_value={"token": "synthetic-pkm-read-token"})
+    arguments = dict(
+        hushh_id=_HUSHH,
+        user_id=_OWNER,
+        registry=registry,
+        bindings=bindings,
+        issuer=issuer,
+        consent_issuer=consent_issuer,
+    )
+    with pytest.raises(HTTPException) as error:
+        await direct_live_grants(**arguments, audit=_RecordingAudit(allow=False))
+    assert error.value.status_code == 403
+    consent_issuer.assert_not_awaited()
+    issuer.assert_not_awaited()
+
+    assert await direct_live_grants(**arguments, audit=_RecordingAudit(allow=True)) == {
+        "endpoint": endpoint,
+        "consentToken": "synthetic-pkm-read-token",
+        "dataDoorGrants": {"invoke": "synthetic-invoke-grant"},
+    }
+
+    with pytest.raises(HTTPException) as empty_err:
+        await direct_live_grants(
+            **{**arguments, "consent_issuer": AsyncMock(return_value={"token": ""})},
+            audit=_RecordingAudit(allow=True),
+        )
+    assert empty_err.value.status_code == 503
+
+    async def replace_pod(user_id):
+        registry.rows[_OWNER] = {
+            **row,
+            "backend_metadata": {**row["backend_metadata"], "serviceUid": "replacement"},
+        }
+        return {"invoke": "synthetic-invoke-grant"}
+
+    issuer.side_effect = replace_pod
+    with pytest.raises(HTTPException) as race_err:
+        await direct_live_grants(**arguments, audit=_RecordingAudit(allow=True))
+    assert race_err.value.detail["code"] == "POD_ASSIGNMENT_CHANGED"

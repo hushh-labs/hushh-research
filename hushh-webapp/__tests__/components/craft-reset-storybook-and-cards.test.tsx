@@ -52,7 +52,12 @@ describe("Core design system craft reset & Reference-Design Storybook", () => {
     );
 
     const card = screen.getByTestId("one-stream-event-card");
-    expect(card).toHaveClass("sm:flex-row", "sm:items-center", "sm:justify-between");
+    expect(card).toHaveClass("@container");
+    expect(card.firstElementChild).toHaveClass(
+      "@[460px]:flex-row",
+      "@[460px]:items-center",
+      "@[460px]:justify-between",
+    );
     expect(screen.getByTestId("one-stream-event-badge")).toHaveTextContent("Encrypted");
     expect(screen.getByText("Kushal Trivedi shared access")).toBeVisible();
     expect(

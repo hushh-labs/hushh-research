@@ -143,7 +143,9 @@ export function BootScene({
   contained = false,
 }: BootSceneProps) {
   const titleId = useId();
-  const wakeMessage = useRotatingWakeMessage(active && !stuck);
+  // Keep rotating witty wake messages continuously while active so long microVM
+  // cold wakes never freeze mid-flight even when the optional Retry button appears.
+  const wakeMessage = useRotatingWakeMessage(active);
   const [displayMessage, setDisplayMessage] = useState(wakeMessage);
   const [messageVisible, setMessageVisible] = useState(true);
   const hasSnappedInitialRef = useRef(false);
@@ -151,10 +153,6 @@ export function BootScene({
   useIsomorphicLayoutEffect(() => {
     if (!active) {
       hasSnappedInitialRef.current = false;
-      setMessageVisible(true);
-      return;
-    }
-    if (stuck) {
       setMessageVisible(true);
       return;
     }
@@ -176,7 +174,7 @@ export function BootScene({
       setMessageVisible(true);
     }, 110);
     return () => window.clearTimeout(timer);
-  }, [active, stuck, wakeMessage, displayMessage]);
+  }, [active, wakeMessage, displayMessage]);
 
   return (
     <section

@@ -33,7 +33,29 @@ export type BriefEvidence = {
   direction: "sent" | "received";
   /** Words copied from that message; the server checked they are really in it. */
   quote: string;
+  /**
+   * Set when a later email in another conversation changed what an earlier one said: the email that
+   * first said it is the `original`, the one that changed it is the `update`. Absent otherwise.
+   */
+  role?: "original" | "update";
 };
+
+/**
+ * What the owner's own mailbox says about a conversation: a star, Gmail's important mark, the newest
+ * emoji reaction. These only help the owner see what to look at first. They are never a request, an
+ * approval or a completion.
+ */
+export type BriefSignals = {
+  starred?: true;
+  important?: true;
+  reaction?: { emoji: string; by: string };
+};
+
+/**
+ * Which mailbox an item belongs to. Set only when several mailboxes are shown together (All Mail); an
+ * item shown from one mailbox carries none, because every item there is that mailbox's.
+ */
+export type MailOrigin = { account: string; connection: string; address: string };
 
 export type AttentionKind = "reply" | "follow_up";
 export type DueRole = "promised" | "needed_by" | "due";
@@ -44,7 +66,7 @@ export type Obligation = {
   kind: AttentionKind;
   title: string;
   reason: string;
-  due: { date: string; role: DueRole; label: string } | null;
+  due: { date: string; role: DueRole; label: string; revisedFrom?: string } | null;
   term: string | null;
   /** `resolved` only when a later message that really does the thing is quoted in `resolution`. */
   status: "open" | "resolved";
@@ -52,17 +74,28 @@ export type Obligation = {
   evidence: BriefEvidence[];
   /** The mail that settled it, when it is settled. */
   resolution: BriefEvidence | null;
+  /** Set when a later email in another conversation closed it: done, or withdrawn by the sender. */
+  closedBy?: { outcome: "completed" | "cancelled" };
 };
+
+/**
+ * How much a conversation matters to the owner, as One read it from the whole conversation. Only a level
+ * above routine carries a reason, and only those are labelled on the screen.
+ */
+export type PriorityLevel = "urgent" | "important" | "routine" | "low";
+export type BriefPriority = { level: PriorityLevel; why: string | null };
 
 export type AttentionItem = {
   id: string;
   kind: AttentionKind;
   title: string;
   reason: string;
+  /** Absent on a finding saved before levels existed: it counts as routine. */
+  priority?: BriefPriority;
   context: string | null;
   /** Who it is with, from the message header. */
   person: string;
-  due: { date: string; role: DueRole; label: string } | null;
+  due: { date: string; role: DueRole; label: string; revisedFrom?: string } | null;
   /** A term the message states exactly, e.g. "30 to 45 days". */
   term: string | null;
   action: {
@@ -75,6 +108,8 @@ export type AttentionItem = {
   evidence: BriefEvidence[];
   /** Every obligation of this conversation, open ones first. At least the one this card leads with. */
   obligations: Obligation[];
+  signals?: BriefSignals;
+  origin?: MailOrigin;
 };
 
 export type UpdateKind = "approval" | "confirmation" | "change" | "received";
@@ -84,12 +119,52 @@ export type UpdateItem = {
   kind: UpdateKind;
   title: string;
   line: string;
+  priority?: BriefPriority;
   person: string;
   on: string;
   action:
     | { kind: "none"; sourceId: null; draft: null }
     | { kind: "thank"; sourceId: string; draft: string | null };
   evidence: BriefEvidence[];
+  signals?: BriefSignals;
+  origin?: MailOrigin;
+};
+
+export type ReminderKind = "deadline" | "expiry" | "event" | "expected" | "delivery";
+
+/**
+ * A date the mail itself states that is still ahead (a passport that expires, an offer to return, a
+ * document a vendor promised, a delivery). The quote in `evidence` says the date. `remindOn` is the
+ * day One suggests bringing it back, set by the product from what the date is.
+ */
+export type BriefReminder = {
+  id: string;
+  kind: ReminderKind;
+  title: string;
+  reason: string;
+  person: string;
+  /** The day the mail says, `YYYY-MM-DD`. */
+  eventDate: string;
+  /** The words the mail used for that day, e.g. "14 March 2027". */
+  dateText: string;
+  /** `YYYY-MM-DD`: the day to bring this back. Never before today. */
+  remindOn: string;
+  evidence: BriefEvidence[];
+  signals?: BriefSignals;
+  /** Set when a later email moved the date: the day it said before, and the words that gave it. */
+  revised?: { from: string; fromText: string | null };
+};
+
+/** How far back a mailbox's first scan reads, in days. The owner chooses once. */
+export const SCAN_WINDOW_CHOICES = [1, 7, 30, 90] as const;
+export type ScanWindowDays = (typeof SCAN_WINDOW_CHOICES)[number];
+export const RECOMMENDED_SCAN_WINDOW: ScanWindowDays = 7;
+
+export type ScanWindow = {
+  /** The window this mailbox is read with. Null while it is waiting for the owner's choice. */
+  days: number | null;
+  /** True for a mailbox that was just connected: nothing is read until the owner chooses. */
+  needed: boolean;
 };
 
 export type MailBrief = {
@@ -106,7 +181,21 @@ export type MailBrief = {
   coverage: { messages: number; windowDays: number; mayBePartial: boolean };
   attention: AttentionItem[];
   updates: UpdateItem[];
-  incomplete?: ("attention" | "updates")[];
+  /** Upcoming dates the mail states. Empty from a source that does not offer them. */
+  reminders: BriefReminder[];
+  /** Present for a private mailbox: how far back it is read, and whether it is still waiting to be told. */
+  window?: ScanWindow;
+  incomplete?: ("attention" | "updates" | "reminders")[];
+  /**
+   * Reminders a later email closed (the delivery arrived, the request was withdrawn). A reminder the
+   * owner set for one is lifted: it must not ring for something that is over.
+   */
+  closedReminders?: { id: string; outcome: "completed" | "cancelled" }[];
+  /**
+   * What could not be verified and whether One is still looking at it again. While it is, the screen
+   * says so; only once the attempts are used does it say that something could not be verified.
+   */
+  verification?: { threads: number; recovering: boolean };
 };
 
 export type CompletedItem = {
@@ -146,7 +235,8 @@ function parseEvidence(value: unknown): BriefEvidence {
   ) {
     throw malformed();
   }
-  return { sourceId, from, on, direction: row.direction, quote };
+  const role = row.role === "original" || row.role === "update" ? row.role : undefined;
+  return { sourceId, from, on, direction: row.direction, quote, ...(role && { role }) };
 }
 
 function parseEvidenceList(value: unknown): BriefEvidence[] {
@@ -167,7 +257,17 @@ function parseDue(value: unknown): Obligation["due"] {
   ) {
     throw malformed();
   }
-  return { date: due.date, role: due.role, label };
+  return { date: due.date, role: due.role, label, ...revisedFromOf(due) };
+}
+
+/** How a later email closed something: it was done, or the sender withdrew it. Anything else is not a closing. */
+function outcomeOf(value: unknown): "completed" | "cancelled" | null {
+  return value === "completed" || value === "cancelled" ? value : null;
+}
+
+/** The day a later email moved a request away from. Decoration: anything else is left out, never an error. */
+function revisedFromOf(due: Record<string, unknown>): { revisedFrom?: string } {
+  return typeof due.revised_from === "string" && DAY.test(due.revised_from) ? { revisedFrom: due.revised_from } : {};
 }
 
 function parseObligation(value: unknown): Obligation {
@@ -189,6 +289,8 @@ function parseObligation(value: unknown): Obligation {
   }
   const resolution = item.resolution === null || item.resolution === undefined ? null : parseEvidence(item.resolution);
   if (item.status === "resolved" && !resolution) throw malformed();
+  const outcome = item.status === "resolved" ? outcomeOf(record(item.closed_by)?.outcome) : null;
+  const closedBy = outcome ? { outcome } : undefined;
   return {
     id,
     kind: item.kind,
@@ -199,6 +301,7 @@ function parseObligation(value: unknown): Obligation {
     status: item.status,
     evidence: parseEvidenceList(item.evidence),
     resolution,
+    ...(closedBy && { closedBy }),
   };
 }
 
@@ -242,7 +345,7 @@ function parseAttention(value: unknown): AttentionItem {
     ) {
       throw malformed();
     }
-    parsedDue = { date: due.date, role: due.role, label };
+    parsedDue = { date: due.date, role: due.role, label, ...revisedFromOf(due) };
   }
   const evidence = parseEvidenceList(item.evidence);
   const kind: AttentionKind = item.kind;
@@ -262,6 +365,8 @@ function parseAttention(value: unknown): AttentionItem {
     action: { kind: action.kind, sourceId, draft },
     evidence,
     obligations,
+    ...priorityOf(item),
+    ...signalsOf(item),
   };
 }
 
@@ -303,7 +408,106 @@ function parseUpdate(value: unknown): UpdateItem {
     on,
     action: parsedAction,
     evidence: parseEvidenceList(item.evidence),
+    ...priorityOf(item),
+    ...signalsOf(item),
   };
+}
+
+const PRIORITY_LEVELS: readonly string[] = ["urgent", "important", "routine", "low"];
+
+/** A level the product did not send is left out (the item counts as routine), never an error. */
+function priorityOf(item: Record<string, unknown>): { priority?: BriefPriority } {
+  const row = record(item.priority);
+  const level = typeof row?.level === "string" && PRIORITY_LEVELS.includes(row.level) ? (row.level as PriorityLevel) : null;
+  if (!level) return {};
+  const why = typeof row?.why === "string" && row.why.trim() ? text(row.why, 140) : null;
+  // A level above routine is only believed with its reason.
+  if ((level === "urgent" || level === "important") && !why) return {};
+  return { priority: { level, why: level === "urgent" || level === "important" ? why : null } };
+}
+
+function signalsOf(item: Record<string, unknown>): { signals?: BriefSignals } {
+  const signals = parseSignals(item.signals);
+  return signals ? { signals } : {};
+}
+
+/** Marks are decoration: a value that is not exactly what the product sends is left out, never an error. */
+function parseSignals(value: unknown): BriefSignals | undefined {
+  const row = record(value);
+  if (!row) return undefined;
+  const out: BriefSignals = {};
+  if (row.starred === true) out.starred = true;
+  if (row.important === true) out.important = true;
+  const reaction = record(row.reaction);
+  const emoji = text(reaction?.emoji, 32);
+  const by = text(reaction?.by, 160);
+  if (emoji && by) out.reaction = { emoji, by };
+  return Object.keys(out).length ? out : undefined;
+}
+
+const REMINDER_KINDS: readonly string[] = ["deadline", "expiry", "event", "expected", "delivery"];
+
+/** One reminder, or nothing. A reminder the product could not have verified is not shown. */
+function parseReminder(value: unknown): BriefReminder | null {
+  const item = record(value);
+  const id = text(item?.id, 64);
+  const title = text(item?.title, 120);
+  const reason = text(item?.reason, 240);
+  const person = text(item?.person, 160);
+  const dateText = text(item?.date_text, 60);
+  const eventDate = typeof item?.event_date === "string" ? item.event_date : "";
+  const remindOn = typeof item?.remind_on === "string" ? item.remind_on : "";
+  if (
+    !item ||
+    !id ||
+    !title ||
+    !reason ||
+    !person ||
+    !dateText ||
+    !DAY.test(eventDate) ||
+    !DAY.test(remindOn) ||
+    !REMINDER_KINDS.includes(String(item.kind))
+  ) {
+    return null;
+  }
+  let evidence: BriefEvidence[];
+  try {
+    evidence = parseEvidenceList(item.evidence);
+  } catch {
+    return null;
+  }
+  const signals = parseSignals(item.signals);
+  const moved = record(item.revised);
+  const revised =
+    moved && typeof moved.from === "string" && DAY.test(moved.from)
+      ? { from: moved.from, fromText: nullableText(moved.from_text) ?? null }
+      : undefined;
+  return {
+    id,
+    kind: item.kind as ReminderKind,
+    title,
+    reason,
+    person,
+    eventDate,
+    dateText,
+    remindOn,
+    evidence,
+    ...(signals && { signals }),
+    ...(revised && { revised }),
+  };
+}
+
+function parseWindow(value: unknown): ScanWindow | undefined {
+  const row = record(value);
+  if (!row || typeof row.needed !== "boolean") return undefined;
+  // A mailbox read before the choice existed reports the window it was read with (21 days).
+  const days = typeof row.days === "number" && Number.isInteger(row.days) && row.days > 0 && row.days <= 365 ? row.days : null;
+  return { days, needed: row.needed };
+}
+
+function windowOf(root: Record<string, unknown>): { window?: ScanWindow } {
+  const window = parseWindow(root.window);
+  return window ? { window } : {};
 }
 
 function unique<T extends { id: string }>(items: T[]): T[] {
@@ -347,10 +551,38 @@ export function parseMailBrief(body: unknown): MailBrief {
       windowDays: coverage.window_days,
       mayBePartial: coverage.may_be_partial,
     },
-    incomplete: Array.isArray(root.incomplete) ? root.incomplete.filter((key): key is "attention" | "updates" => key === "attention" || key === "updates") : [],
+    incomplete: Array.isArray(root.incomplete)
+      ? root.incomplete.filter((key): key is "attention" | "updates" | "reminders" => key === "attention" || key === "updates" || key === "reminders")
+      : [],
     attention: unique(root.attention.map(parseAttention)),
     updates: unique(root.updates.map(parseUpdate)),
+    reminders: unique(
+      (Array.isArray(root.reminders) ? root.reminders : []).flatMap((value) => {
+        const reminder = parseReminder(value);
+        return reminder ? [reminder] : [];
+      }),
+    ),
+    ...closedRemindersOf(root),
+    ...windowOf(root),
+    ...verificationOf(root),
   };
+}
+
+function closedRemindersOf(root: Record<string, unknown>): Pick<MailBrief, "closedReminders"> {
+  if (!Array.isArray(root.closed)) return {};
+  const items = root.closed.flatMap((value) => {
+    const row = record(value);
+    const id = text(row?.id, 64);
+    const outcome = outcomeOf(row?.outcome);
+    return id && outcome ? [{ id, outcome }] : [];
+  });
+  return items.length ? { closedReminders: items } : {};
+}
+
+function verificationOf(root: Record<string, unknown>): { verification?: { threads: number; recovering: boolean } } {
+  const row = record(root.verification);
+  if (!row || typeof row.recovering !== "boolean" || typeof row.threads !== "number" || row.threads < 0) return {};
+  return { verification: { threads: Math.floor(row.threads), recovering: row.recovering } };
 }
 
 export function parseMailCompleted(body: unknown): MailCompleted {

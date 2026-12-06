@@ -4,14 +4,14 @@
  * caused it, and a draft the Overview asked for creates nothing until it is saved.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupsScreen, type MailDraftRequest } from "@/components/gmail/mail-followups-screen";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 import { SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
-const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn() }));
+const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn(), remove: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: todos }));
 // Whether the pod can send later, and what it was asked to send.
 const pod = vi.hoisted(() => {
@@ -53,7 +53,15 @@ function services() {
     sendReply: vi.fn(async () => ({ proposalId: "gmod_synthetic_proposal_1", source: sid("sentmail") })),
     reconcileSend: vi.fn(async () => ({ state: "not_found" as const })),
     forgetDrafts: vi.fn(),
+    attach: vi.fn(async (file: File) => held(file)),
+    discardAttachments: vi.fn(async () => undefined),
   };
+}
+let heldCount = 0;
+/** What the pod answers when it holds a file: the file named by digest, never its bytes. */
+function held(file: File) {
+  heldCount += 1;
+  return { id: `att_${String(heldCount).padStart(24, "A")}`, name: file.name, mime: file.type || "application/pdf", size: file.size, sha256: String(heldCount).padStart(64, "a") };
 }
 function mount(mail = services(), draftRequest: MailDraftRequest | null = request) {
   const tree = (saved: Promise<{ tasks: unknown[] }>, req = draftRequest ?? undefined) => (
@@ -72,6 +80,7 @@ beforeEach(() => {
   todos.load.mockReset().mockResolvedValue({ tasks: [] });
   todos.trackMail.mockReset().mockResolvedValue({ success: true });
   todos.updateMail.mockReset().mockResolvedValue({ success: true });
+  todos.remove.mockReset().mockResolvedValue({ success: true });
 });
 afterEach(cleanup);
 
@@ -649,6 +658,49 @@ describe("a saved draft is never reused behind the owner's back", () => {
   });
 });
 
+describe("removing a finished conversation from Done", () => {
+  const done = {
+    id: `gmail_mail_thread:${KEY}`, title: "Send the pricing sheet", status: "done", sourceAgent: "gmail", revision: 2,
+    mailFollowup: { ...finding, waiting_on: "participant", watching: false },
+  };
+  const swipeLeft = (row: Element) => {
+    const fire = (type: string, x: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 60 });
+      Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "touch" }, isPrimary: { value: true } });
+      fireEvent(row, event);
+    };
+    fire("pointerdown", 200);
+    fire("pointermove", 100);
+    fire("pointerup", 100);
+  };
+  function openDone() {
+    todos.load.mockResolvedValue({ tasks: [done] });
+    render(<MailFollowupsScreen mail={services() as never} session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [done] }) as never} />);
+  }
+
+  it("writes the Tasks removal, reloads, and the conversation leaves Done", async () => {
+    openDone();
+    fireEvent.click(await screen.findByRole("button", { name: "View Done conversations" }));
+    const dialog = screen.getByRole("dialog", { name: "Done" });
+    todos.load.mockResolvedValue({ tasks: [{ ...done, status: "deleted", deletedAt: "2026-12-05T00:00:00.000Z" }] });
+    swipeLeft(within(dialog).getByRole("button", { name: "Send the pricing sheet" }));
+    await waitFor(() => expect(todos.remove).toHaveBeenCalledWith({ ...session, task: done }));
+    await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Done" })).queryByText("Send the pricing sheet")).toBeNull());
+    expect(todos.load).toHaveBeenCalled();
+  });
+
+  it("keeps the conversation in Done when the removal cannot be saved", async () => {
+    todos.remove.mockResolvedValue({ success: false });
+    openDone();
+    fireEvent.click(await screen.findByRole("button", { name: "View Done conversations" }));
+    const dialog = screen.getByRole("dialog", { name: "Done" });
+    swipeLeft(within(dialog).getByRole("button", { name: "Send the pricing sheet" }));
+    await waitFor(() => expect(todos.remove).toHaveBeenCalledOnce());
+    expect(within(screen.getByRole("dialog", { name: "Done" })).getByRole("button", { name: "Send the pricing sheet" })).toBeEnabled();
+  });
+});
+
 describe("Smart Reply", () => {
   function withSuggestions() {
     const mail = services();
@@ -696,5 +748,122 @@ describe("Smart Reply", () => {
     mount();
     await screen.findByRole("heading", { name: "Review draft" });
     expect(screen.queryByTestId("smart-replies")).toBeNull();
+  });
+});
+
+
+describe("files on a reply", () => {
+  // A send whose outcome was never learned is remembered for the tab; these start with none.
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    // Filing a confirmed send on its card: the same stored task the plain send test uses.
+    const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+    const stored = { ...task, revision: 2, mailFollowup: { ...finding, draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } } };
+    todos.load.mockResolvedValueOnce({ tasks: [task] }).mockResolvedValue({ tasks: [stored] });
+  });
+  const pdf = () => new File(["%PDF-1.4 synthetic"], "Plan.pdf", { type: "application/pdf" });
+  const choose = (...files: File[]) => fireEvent.change(screen.getByTestId("attach-input"), { target: { files } });
+
+  it("attaches a chosen file, shows it as a compact row and sends it with the reviewed words", async () => {
+    const { mail } = mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    choose(pdf());
+    const row = await screen.findByTestId("attachment-row");
+    expect(row).toHaveTextContent("Plan.pdf");
+    expect(row).toHaveTextContent("PDF · 18 B");
+    expect(mail.attach).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    const sent = mail.sendReply.mock.calls[0]![1] as { draft: { attachments: { name: string }[] } };
+    expect(sent.draft.attachments).toEqual([expect.objectContaining({ name: "Plan.pdf", size: 18 })]);
+  });
+
+  it("does not send or save while a file is still on its way", async () => {
+    const mail = services();
+    let arrive: (value: ReturnType<typeof held>) => void = () => undefined;
+    mail.attach.mockImplementationOnce((file: File) => new Promise((resolve) => { arrive = (value) => resolve({ ...value, name: file.name }); }));
+    mount(mail);
+    await screen.findByRole("heading", { name: "Review draft" });
+    choose(pdf());
+    expect(await screen.findByTestId("attachment-pending")).toHaveTextContent("Attaching…");
+    expect(screen.getByRole("button", { name: "Send now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save for review" })).toBeDisabled();
+    arrive(held(pdf()));
+    await screen.findByTestId("attachment-row");
+    expect(screen.getByRole("button", { name: "Send now" })).toBeEnabled();
+  });
+
+  it("removes a file from the reply and lets the pod release it", async () => {
+    const { mail } = mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    choose(pdf());
+    await screen.findByTestId("attachment-row");
+    fireEvent.click(screen.getByRole("button", { name: "Remove Plan.pdf" }));
+    expect(screen.queryByTestId("attachment-row")).toBeNull();
+    expect(mail.discardAttachments).toHaveBeenCalledWith([expect.stringMatching(/^att_/)]);
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalled());
+    expect((mail.sendReply.mock.calls[0]![1] as { draft: { attachments?: unknown } }).draft.attachments).toBeUndefined();
+  });
+
+  it("says why a file cannot be attached and never skips it silently", async () => {
+    const { mail } = mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    choose(new File(["MZ"], "setup.exe"), new File([new Uint8Array(4 * 1024 * 1024)], "Big.pdf", { type: "application/pdf" }));
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((node) => node.textContent).join(" ")).toMatch(/setup\.exe was not attached\. Gmail does not accept this type of file\./);
+    expect(alerts.map((node) => node.textContent).join(" ")).toMatch(/Big\.pdf was not attached\. This file is larger than 3 MB\./);
+    expect(mail.attach).not.toHaveBeenCalled();
+  });
+
+  it("attaches files dropped on the message", async () => {
+    const { mail } = mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    fireEvent.drop(screen.getByTestId("draft-attachments"), { dataTransfer: { files: [pdf()], types: ["Files"] } });
+    expect(await screen.findByTestId("attachment-row")).toHaveTextContent("Plan.pdf");
+    expect(mail.attach).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the files with the draft for review", async () => {
+    const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", revision: 1, mailFollowup: finding };
+    todos.trackMail.mockResolvedValue({ success: true });
+    todos.load.mockResolvedValue({ tasks: [task] });
+    mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    choose(pdf());
+    await screen.findByTestId("attachment-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save for review" }));
+    await waitFor(() => expect(screen.getByText("Draft saved for review.")).toBeVisible());
+    const saved = todos.trackMail.mock.calls[0]![1] as { draft: { attachments: { name: string }[] } };
+    expect(saved.draft.attachments).toEqual([expect.objectContaining({ name: "Plan.pdf" })]);
+  });
+
+  it("settles an unknown outcome against sent mail that carries the same files, never sending again", async () => {
+    const { mail } = mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    choose(pdf());
+    await screen.findByTestId("attachment-row");
+    mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out."));
+    mail.reconcileSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    expect(mail.reconcileSend.mock.calls[0]![1]).toMatchObject({ body: "Thirty days works for us.", files: [{ name: "Plan.pdf", size: 18 }] });
+  });
+
+  it("keeps the same words with other files apart from a send whose outcome is unknown", async () => {
+    const { mail } = mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    choose(pdf());
+    await screen.findByTestId("attachment-row");
+    mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("lost"));
+    mail.reconcileSend.mockRejectedValue(new Error("unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await screen.findByText(/Check your Sent mail before sending again/);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Plan.pdf" }));
+    mail.reconcileSend.mockReset().mockResolvedValue({ state: "not_found" });
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(2));
+    expect(mail.reconcileSend).not.toHaveBeenCalled();
   });
 });

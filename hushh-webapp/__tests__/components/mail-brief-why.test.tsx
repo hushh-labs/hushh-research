@@ -66,6 +66,20 @@ describe("the evidence", () => {
     expect(client.openMailMessage).not.toHaveBeenCalled();
   });
 
+  it("says which email said it first and which email changed it, when two conversations are behind a finding", () => {
+    mount(
+      target({
+        evidence: [
+          { sourceId: sid("order"), from: "Northwind", on: "2026-11-30", direction: "received", quote: "delivered on 16 Dec 2026", role: "original" },
+          { sourceId: sid("moved"), from: "Northwind", on: "2026-12-05", direction: "received", quote: "will now arrive on 21 Dec 2026", role: "update" },
+        ],
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Original email · Northwind · 30 Nov 2026")).toBeVisible();
+    expect(within(dialog).getByText("Later email · Northwind · 5 Dec 2026")).toBeVisible();
+  });
+
   it("reads nothing until a message is asked for", () => {
     mount(null);
     expect(screen.queryByRole("dialog")).toBeNull();

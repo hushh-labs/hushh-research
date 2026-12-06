@@ -215,7 +215,7 @@ def test_no_schema_object_decodes_to_an_empty_dict(schema):
 
 def test_holding_rows_declare_every_key_the_prompt_asks_for():
     prompt = build_statement_extract_prompt_v2()
-    block = re.search(r"preferred keys:\s*(.*?)\n\s*- if unknown", prompt, re.S)
+    block = re.search(r"preferred keys:\s*(.*?)\n\s*- omit unknown", prompt, re.S)
     assert block, "prompt_v2 no longer lists preferred holding keys"
     asked = {key.strip() for key in block.group(1).replace("\n", ",").split(",") if key.strip()}
     declared = set(_EXTRACTION_SCHEMA["properties"]["detailed_holdings"]["items"]["properties"])
