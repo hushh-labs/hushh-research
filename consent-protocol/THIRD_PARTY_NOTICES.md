@@ -7,7 +7,7 @@ Regenerate it with `python3 scripts/licenses/generate_third_party_notices.py`.
 
 ## Python packages
 
-Package count: 255
+Package count: 252
 
 ### License summary
 
@@ -36,8 +36,7 @@ Package count: 255
 - `ISC License (ISCL)`: 1
 - `LGPL-2.1-only`: 1
 - `MIT`: 61
-- `MIT AND PSF-2.0`: 1
-- `MIT License`: 43
+- `MIT License`: 42
 - `MIT License
 
 Copyright (c) 2022 OpenAI, Shantanu Jain
@@ -65,7 +64,7 @@ SOFTWARE.
 - `MPL-2.0 AND (Apache-2.0 OR MIT)`: 1
 - `MPL-2.0 AND MIT`: 1
 - `PSF-2.0`: 1
-- `Python Software Foundation License`: 3
+- `Python Software Foundation License`: 2
 - `UNKNOWN`: 3
 
 ### Package inventory
@@ -147,7 +146,6 @@ SOFTWARE.
 - `google-resumable-media` `2.8.2` — Apache Software License
 - `googleapis-common-protos` `1.74.0` — Apache Software License
 - `graphviz` `0.21` — MIT
-- `greenlet` `3.4.0` — MIT AND PSF-2.0
 - `grpc-google-iam-v1` `0.14.5` — Apache Software License
 - `grpcio` `1.76.0` — Apache Software License
 - `grpcio-status` `1.76.0` — Apache Software License
@@ -265,7 +263,6 @@ SOFTWARE.
 - `python-dotenv` `1.2.2` — BSD-3-Clause
 - `python-multipart` `0.0.34` — Apache-2.0
 - `pytz` `2026.1.post1` — MIT License
-- `pywin32` `311` — Python Software Foundation License
 - `PyYAML` `6.0.3` — MIT License
 - `redis` `5.3.1` — MIT License
 - `referencing` `0.37.0` — MIT
@@ -319,7 +316,7 @@ SOFTWARE.
 
 - `tokenizers` `0.22.2` — Apache Software License
 - `toolz` `1.2.0` — BSD-3-Clause
-- `torch` `2.14.0+cpu` — Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT
+- `torch` `2.14.0` — Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT
 - `tornado` `6.6.1` — Apache Software License
 - `tqdm` `4.67.3` — MPL-2.0 AND MIT
 - `transformers` `5.10.1` — Apache 2.0 License
@@ -339,7 +336,6 @@ SOFTWARE.
 - `webauthn` `3.0.1` — BSD-3-Clause
 - `websockets` `15.0.1` — BSD License
 - `Werkzeug` `3.1.9` — BSD-3-Clause
-- `win32_setctime` `1.2.1` — MIT License
 - `workos` `10.9.0` — MIT
 - `wrapt` `1.17.3` — BSD License
 - `xxhash` `3.6.0` — BSD License
@@ -370,6 +366,6 @@ Package count: 3
 
 ### Package inventory
 
-- `theposch/gmail-mcp` `f4c8affe8c08b0fb3deb33570251ed0596e73d9d` — GPL-3.0-only; [License](consent-protocol\hushh_mcp\services\email_oss\vendor\theposch\original\LICENSE); [Upstream notice](consent-protocol\hushh_mcp\services\email_oss\vendor\PROVENANCE.md)
-- `langchain-ai/executive-ai-assistant` `758db7174223da7864feea7c9f8d1aba12923037` — MIT; [License](consent-protocol\hushh_mcp\services\email_oss\vendor\eaia\original\LICENSE); [Upstream notice](consent-protocol\hushh_mcp\services\email_oss\vendor\PROVENANCE.md)
-- `langchain-ai/agents-from-scratch` `603fc7a4ac6119004f43894395e504a1fefcc6c0` — MIT; [License](consent-protocol\hushh_mcp\services\email_oss\vendor\agents_from_scratch\original\LICENSE); [Upstream notice](consent-protocol\hushh_mcp\services\email_oss\vendor\PROVENANCE.md)
+- `theposch/gmail-mcp` `f4c8affe8c08b0fb3deb33570251ed0596e73d9d` — GPL-3.0-only; [License](consent-protocol/hushh_mcp/services/email_oss/vendor/theposch/original/LICENSE); [Upstream notice](consent-protocol/hushh_mcp/services/email_oss/vendor/PROVENANCE.md)
+- `langchain-ai/executive-ai-assistant` `758db7174223da7864feea7c9f8d1aba12923037` — MIT; [License](consent-protocol/hushh_mcp/services/email_oss/vendor/eaia/original/LICENSE); [Upstream notice](consent-protocol/hushh_mcp/services/email_oss/vendor/PROVENANCE.md)
+- `langchain-ai/agents-from-scratch` `603fc7a4ac6119004f43894395e504a1fefcc6c0` — MIT; [License](consent-protocol/hushh_mcp/services/email_oss/vendor/agents_from_scratch/original/LICENSE); [Upstream notice](consent-protocol/hushh_mcp/services/email_oss/vendor/PROVENANCE.md)
