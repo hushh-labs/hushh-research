@@ -72,6 +72,26 @@ export function admit(
   return { accepted, refused };
 }
 
+/**
+ * The files the owner chose in this tab, by the id the pod gave each one. The pod holds a file in
+ * memory only, so a restart of the pod loses it; with the file still here, the send puts it back
+ * once (same bytes, checked by digest) instead of asking the owner to choose it again. It lives in
+ * this tab's memory alone, is let go with the file's removal, and is bounded.
+ */
+const CHOSEN_MAX = 24;
+const chosen = new Map<string, File>();
+export const chosenFiles = {
+  keep(id: string, file: File): void {
+    chosen.delete(id);
+    chosen.set(id, file);
+    while (chosen.size > CHOSEN_MAX) chosen.delete(chosen.keys().next().value as string);
+  },
+  find: (id: string): File | undefined => chosen.get(id),
+  forget(ids: Iterable<string>): void {
+    for (const id of ids) chosen.delete(id);
+  },
+};
+
 /** The base64 of a file's bytes, with no `data:` prefix. */
 export function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

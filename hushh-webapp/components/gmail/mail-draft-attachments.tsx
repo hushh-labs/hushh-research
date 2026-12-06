@@ -8,6 +8,7 @@ import {
   MAX_ATTACHMENT_TOTAL_BYTES,
   admit,
   canPreview,
+  chosenFiles,
   formatBytes,
   typeLabel,
 } from "@/lib/mail/mail-attachments";
@@ -89,6 +90,7 @@ export function MailDraftAttachments({
             return;
           }
           setLocal((current) => new Map(current).set(held.id, file));
+          chosenFiles.keep(held.id, file);
           onAdd(held);
         })
         .catch((error: unknown) => {
@@ -109,6 +111,7 @@ export function MailDraftAttachments({
       next.delete(id);
       return next;
     });
+    chosenFiles.forget([id]);
     onRemove(id);
     discard([id]);
   }
