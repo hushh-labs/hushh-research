@@ -32,7 +32,7 @@ export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, on
                 <p className="text-muted-foreground">
                   {entry.costBasis == null ? "Cost basis missing" : `Cost basis ${formatCurrency(entry.costBasis, entry.currency)}`}
                   {entry.acquisitionDate && /^\d{4}-\d{2}-\d{2}$/.test(entry.acquisitionDate)
-                    ? ` · Acquired ${entry.acquisitionDate}` : null}
+                    ? <> <span aria-hidden="true">·</span> <span>Acquired {entry.acquisitionDate}</span></> : null}
                 </p>
               </> : null}
             </div>
