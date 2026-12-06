@@ -40,7 +40,7 @@ def test_existing_plan_rechecks_actual_revision_and_propagates_identity(release_
     assert (result["revision"], result["source"], result["image"]) == (REVISION, FALLBACK, IMAGE)
     assert result["probe"] == prepared["probe"]
     assert _verify_args(state).github_output.read_text() == f"revision={REVISION}\n"
-    assert sum(command[:3] == ["gh", "run", "download"] for command in state.calls) == 2
+    assert sum(command[-1].endswith("/artifacts/4/zip") for command in state.calls) == 2
 
 
 @pytest.mark.parametrize(
@@ -387,3 +387,308 @@ def test_failed_cold_qualification_prevents_the_shell_primary_deploy():
     assert result.returncode != 0
     assert "primary-deployed" not in result.stdout
     assert "Phone fallback staging refused" in result.stderr
+
+
+def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(release_plan, monkeypatch):
+    from urllib.error import URLError
+
+    import revision_qualification
+
+    state = release_plan
+    cold_name = "consent-protocol-00002-def"
+    state.revision["metadata"]["name"] = cold_name
+    state.revision["metadata"]["labels"].update(
+        {"deploy-source": "deploy-production-phone-rollback", "github-run-id": "42"}
+    )
+    values = state.revision["spec"]["containers"][0]["env"]
+    for row in values:
+        if row["name"] == "HUSHH_DEPLOY_SOURCE":
+            row["value"] = "deploy-production-phone-rollback"
+        elif row["name"] == "HUSHH_DEPLOY_RUN_ID":
+            row["value"] = "42"
+    values.extend(
+        [
+            {"name": "AUTH_PHONE_RECOVERY_ENABLED", "value": "false"},
+            {"name": "WORKOS_SSO_ENABLED", "value": "false"},
+        ]
+    )
+    state.service["status"]["traffic"].append(
+        {
+            "tag": "phone-rollback-42",
+            "revisionName": cold_name,
+            "percent": 0,
+            "url": "https://phone-rollback-42---consent-protocol-example-uc.a.run.app",
+        }
+    )
+    monkeypatch.setattr(revision_qualification, "COLD_HEALTH_RETRY_DELAY", 0.0)
+    ok_ctx = MagicMock()
+    ok_ctx.__enter__.return_value.status = 200
+    opener = MagicMock()
+    opener.open.side_effect = [URLError("Name or service not known"), ok_ctx]
+    monkeypatch.setattr(revision_qualification, "build_opener", lambda _handler: opener)
+    receipt = revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
+    assert receipt["health"] == "passed"
+    assert opener.open.call_count == 2
+
+
+def _dark_hold_schema_bytes(version: int, *, extra_col: str | None = None, drop_col: bool = False):
+    cols = ["id"] if drop_col else ["id", "event_id"]
+    if extra_col:
+        cols.append(extra_col)
+    return json.dumps(
+        {
+            "expected_migration_version": version,
+            "expected_schema_head": version,
+            "migration_version_policy": "exact",
+            "required_tables": {"one_product_activity_observations": cols},
+            "required_functions": ["verify_fn"],
+        }
+    ).encode("utf-8")
+
+
+def _dark_hold_runtime_bytes(
+    *,
+    extra_entries: dict[str, str] | None = None,
+    extra_code: str = "",
+    drop_existing: bool = False,
+) -> bytes:
+    entries = {} if drop_existing else {"existing_key": "EXISTING_KEY"}
+    if extra_entries:
+        entries.update(extra_entries)
+    items = ",\n".join(f'    "{k}": "{v}"' for k, v in entries.items())
+    return (
+        "def helper() -> int:\n"
+        "    return 1\n\n"
+        "_BACKEND_RUNTIME_ENV_MAP: dict[str, str] = {\n"
+        f"{items},\n"
+        "}\n"
+        f"{extra_code}\n"
+    ).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        None,
+        "no_dark_hold",
+        "baseline_mismatch",
+        "auth_module_changed",
+        "schema_downgrade",
+        "schema_dropped_column",
+        "schema_unreviewed_column",
+        "runtime_logic_changed",
+        "runtime_dropped_key",
+        "runtime_forbidden_auth_key",
+        "runtime_unreviewed_key",
+    ],
+)
+def test_dark_hold_emergency_continuity_preserves_security_locks(release_plan, monkeypatch, defect):
+    compat = release_plan.compat
+    fallback, primary = "a" * 40, "e" * 40
+    original = compat._source
+
+    prev_schema = _dark_hold_schema_bytes(448)
+    curr_schema = _dark_hold_schema_bytes(465, extra_col="event_result")
+    main_schema = _dark_hold_schema_bytes(465, extra_col="event_result")
+
+    prev_runtime = _dark_hold_runtime_bytes()
+    added_key = "one_metrics_feature_observations_binding_json"
+    added_env = "ONE_METRICS_FEATURE_OBSERVATIONS_BINDING_JSON"
+    curr_runtime = _dark_hold_runtime_bytes(extra_entries={added_key: added_env})
+    main_runtime = _dark_hold_runtime_bytes(
+        extra_entries={added_key: added_env, "other_main_key": "OTHER_MAIN_KEY"}
+    )
+
+    if defect == "schema_downgrade":
+        curr_schema = _dark_hold_schema_bytes(447)
+    elif defect == "schema_dropped_column":
+        curr_schema = _dark_hold_schema_bytes(465, extra_col="event_result", drop_col=True)
+    elif defect == "schema_unreviewed_column":
+        curr_schema = _dark_hold_schema_bytes(465, extra_col="unreviewed_col")
+    elif defect == "runtime_logic_changed":
+        curr_runtime = _dark_hold_runtime_bytes(
+            extra_entries={added_key: added_env}, extra_code="EXTRA_FLAG = True"
+        )
+    elif defect == "runtime_dropped_key":
+        curr_runtime = _dark_hold_runtime_bytes(
+            extra_entries={added_key: added_env}, drop_existing=True
+        )
+    elif defect == "runtime_forbidden_auth_key":
+        bad_key, bad_env = "custom_auth_bypass_key", "CUSTOM_AUTH_BYPASS_KEY"
+        curr_runtime = _dark_hold_runtime_bytes(extra_entries={bad_key: bad_env})
+        main_runtime = _dark_hold_runtime_bytes(extra_entries={bad_key: bad_env})
+    elif defect == "runtime_unreviewed_key":
+        curr_runtime = _dark_hold_runtime_bytes(
+            extra_entries={"one_metrics_unreviewed_key": "ONE_METRICS_UNREVIEWED_KEY"}
+        )
+
+    def source(sha, path):
+        if path == compat.DARK_HOLD_SCHEMA_PATH:
+            return {fallback: prev_schema, primary: curr_schema, "origin/main": main_schema}[sha]
+        if path == compat.DARK_HOLD_RUNTIME_SETTINGS_PATH:
+            return {fallback: prev_runtime, primary: curr_runtime, "origin/main": main_runtime}[sha]
+        if defect == "auth_module_changed" and path == "api/utils/firebase_auth.py":
+            return b"mutated-auth" if sha == primary else b"baseline-auth"
+        return original(FALLBACK, path)
+
+    monkeypatch.setattr(compat, "_source", source)
+    dark_hold = (
+        None
+        if defect == "no_dark_hold"
+        else {
+            "train": "train-2026-11-49-one-agentic-os",
+            "live_baseline_sha": ("f" * 40) if defect == "baseline_mismatch" else fallback,
+            "emergency_sha": primary,
+        }
+    )
+
+    if defect is not None:
+        with pytest.raises(ValueError, match="consumer_change_unqualified"):
+            compat.qualify_consumers(fallback, primary, dark_hold_emergency=dark_hold)
+        return
+
+    proof = compat.qualify_consumers(fallback, primary, dark_hold_emergency=dark_hold)
+    assert set(proof["source_sha256"]) == {*compat.UNCHANGED, *compat.REVIEWED_EXCEPTIONS}
+    assert proof["dark_hold_continuity"] == {
+        "train": "train-2026-11-49-one-agentic-os",
+        "live_baseline_sha": fallback,
+        "added_runtime_keys": [added_key],
+    }
+
+
+def test_plan_prepare_and_verify_bind_dark_hold_continuity_only_for_active_emergency(
+    release_plan, monkeypatch, tmp_path
+):
+    state = release_plan
+    hold_dir = tmp_path / "deploy"
+    hold_dir.mkdir()
+    hold_file = hold_dir / "production-dark-stage-hold.json"
+    hold_file.write_text(
+        json.dumps(
+            {
+                "active": True,
+                "train": "train-2026-11-49-one-agentic-os",
+                "live_baseline_sha": FALLBACK,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(state.plan, "ROOT", tmp_path)
+    monkeypatch.setattr(state.plan, "validate_emergency_receipt", lambda _path, *, root: PRIMARY)
+
+    captured = []
+
+    def fake_qualify(fallback, primary, *, dark_hold_emergency=None):
+        captured.append(dark_hold_emergency)
+        assert dark_hold_emergency == {
+            "train": "train-2026-11-49-one-agentic-os",
+            "live_baseline_sha": FALLBACK,
+            "emergency_sha": PRIMARY,
+        }
+        return {
+            "fallback": fallback,
+            "primary": primary,
+            "source_sha256": {},
+            "dark_hold_continuity": {
+                "train": dark_hold_emergency["train"],
+                "live_baseline_sha": FALLBACK,
+                "added_runtime_keys": ["one_metrics_feature_observations_binding_json"],
+            },
+        }
+
+    monkeypatch.setattr(state.plan, "qualify_consumers", fake_qualify)
+    prepared = state.plan.prepare(state.args)
+    assert (
+        prepared["consumer_compatibility"]["dark_hold_continuity"]["live_baseline_sha"] == FALLBACK
+    )
+    verified = state.plan.verify(_verify_args(state))
+    assert verified["revision"] == REVISION
+    assert len(captured) == 2
+
+    # When hold becomes inactive, verify() must not silently reuse dark-hold continuity.
+    hold_file.write_text(
+        json.dumps(
+            {
+                "active": False,
+                "train": "train-2026-11-49-one-agentic-os",
+                "live_baseline_sha": FALLBACK,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        state.plan,
+        "qualify_consumers",
+        lambda fallback, primary: {"fallback": fallback, "primary": primary, "source_sha256": {}},
+    )
+    with pytest.raises(ValueError, match="preparation_evidence_mismatch"):
+        state.plan.verify(_verify_args(state))
+
+
+def test_plan_admits_chained_published_hotfix_and_subtractive_leaf_dep_removal(
+    release_plan, monkeypatch, tmp_path
+):
+    import subprocess as sp
+
+    state = release_plan
+    hold_anchor = "9" * 40
+    hold_dir = tmp_path / "deploy"
+    hold_dir.mkdir()
+    (hold_dir / "production-dark-stage-hold.json").write_text(
+        json.dumps(
+            {
+                "active": True,
+                "train": "train-2026-11-49-one-agentic-os",
+                "live_baseline_sha": hold_anchor,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(state.plan, "ROOT", tmp_path)
+    monkeypatch.setattr(state.plan, "validate_emergency_receipt", lambda _path, *, root: PRIMARY)
+    monkeypatch.setattr(
+        state.plan, "published_production_tag_shas", lambda _root: frozenset({FALLBACK})
+    )
+
+    def fake_git(cmd, **_kwargs):
+        pair = (cmd[3], cmd[4]) if len(cmd) >= 5 else ()
+        rc = 0 if pair in {(hold_anchor, FALLBACK), (FALLBACK, PRIMARY)} else 1
+        return sp.CompletedProcess(cmd, rc, "", "")
+
+    monkeypatch.setattr(state.plan.subprocess, "run", fake_git)
+    ctx = state.plan._dark_hold_continuity(PRIMARY, FALLBACK, PRIMARY, mode="existing")
+    assert ctx == {
+        "train": "train-2026-11-49-one-agentic-os",
+        "live_baseline_sha": FALLBACK,
+        "emergency_sha": PRIMARY,
+    }
+
+    # Negative control: untagged fallback_sha must be rejected even if ancestral.
+    monkeypatch.setattr(state.plan, "published_production_tag_shas", lambda _root: frozenset())
+    assert state.plan._dark_hold_continuity(PRIMARY, FALLBACK, PRIMARY, mode="existing") is None
+
+    compat = state.compat
+    prev_py = b'[project]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\ndependencies = ["fastapi>=0.115", "pytesseract>=0.3.10"]\n'
+    curr_py = b'[project]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\ndependencies = ["fastapi>=0.115"]\n'
+    bad_py = b'[project]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\ndependencies = []\n'
+    assert compat._dark_hold_subtractive_pyproject(prev_py, curr_py, curr_py) == ["pytesseract"]
+    assert compat._dark_hold_subtractive_pyproject(prev_py, bad_py, bad_py) is None
+
+    prev_lock = (
+        b"version = 1\n"
+        b'[[package]]\nname = "fastapi"\nversion = "0.115.0"\n'
+        b'[[package]]\nname = "pytesseract"\nversion = "0.3.13"\n'
+        b'[[package]]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\nsource = { virtual = "." }\n'
+        b'dependencies = [{ name = "fastapi" }, { name = "pytesseract" }]\n'
+        b'[package.metadata]\nrequires-dist = [{ name = "fastapi" }, { name = "pytesseract" }]\n'
+    )
+    curr_lock = (
+        b"version = 1\n"
+        b'[[package]]\nname = "fastapi"\nversion = "0.115.0"\n'
+        b'[[package]]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\nsource = { virtual = "." }\n'
+        b'dependencies = [{ name = "fastapi" }]\n'
+        b'[package.metadata]\nrequires-dist = [{ name = "fastapi" }]\n'
+    )
+    bumped_lock = curr_lock.replace(b'version = "0.115.0"', b'version = "0.116.0"')
+    assert compat._dark_hold_subtractive_uv_lock(prev_lock, curr_lock, curr_lock) == ["pytesseract"]
+    assert compat._dark_hold_subtractive_uv_lock(prev_lock, bumped_lock, bumped_lock) is None

@@ -29,6 +29,17 @@ describe("FeedService", () => {
 
   afterEach(() => cache.clear());
 
+  it("sends full-history criteria and an opaque cursor without changing browse unread", async () => {
+    const key=CACHE_KEYS.FEED_LIST("search-owner");
+    cache.set(key,{items:[],next_cursor:null,unread_count:7});
+    const criteria={query:"Singh Ank",scope:"location",persona:"investor" as const,cursor:"signed-opaque-page",limit:20};
+    mockApiFetch.mockResolvedValue(jsonResponse({items:[],next_cursor:null,top_hit:null}));
+    await FeedService.searchActivity({idToken:"memory-only",query:criteria});
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/one/feed/search",expect.objectContaining({method:"POST",cache:"no-store",body:JSON.stringify(criteria)}));
+    expect(cache.get(key)).toMatchObject({unread_count:7});
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+  });
+
   it("does not dispatch after token acquisition outlives its owner session", async () => {
     await expect(FeedService.list({ idToken: "old-token", userId: "user-1", isEffectCurrent: () => false })).rejects.toMatchObject({ name: "AbortError" });
     expect(mockApiFetch).not.toHaveBeenCalled();
@@ -243,5 +254,26 @@ describe("FeedService", () => {
         force: true,
       }),
     ).rejects.toThrow("Feed is temporarily unavailable. Please try again.");
+  });
+
+  it("coalesces concurrent forced unreadCount calls in the same epoch and refetches after invalidation", async () => {
+    let resolveCount: ((res: Response) => void) | undefined;
+    mockApiFetch.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => { resolveCount = resolve; }),
+    );
+    const a = FeedService.unreadCount({ idToken: "token", userId: "user-1", force: true });
+    const b = FeedService.unreadCount({ idToken: "token", userId: "user-1", force: true });
+    const c = FeedService.unreadCount({ idToken: "token", userId: "user-1" });
+    await vi.waitFor(() => expect(resolveCount).toBeTypeOf("function"));
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+    resolveCount?.(jsonResponse({ unread_count: 4 }));
+    await expect(Promise.all([a, b, c])).resolves.toEqual([4, 4, 4]);
+
+    bumpFeedInvalidationEpoch("user-1");
+    mockApiFetch.mockResolvedValueOnce(jsonResponse({ unread_count: 2 }));
+    await expect(
+      FeedService.unreadCount({ idToken: "token", userId: "user-1", force: true }),
+    ).resolves.toBe(2);
+    expect(mockApiFetch).toHaveBeenCalledTimes(2);
   });
 });

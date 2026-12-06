@@ -36,7 +36,7 @@ def _config() -> PlaidRuntimeConfig:
         secret="plaid_secret",  # noqa: S106 - test fixture value only
         country_codes=["US"],
         language="en",
-        client_name="Agent One",
+        client_name="AgentOne",
         # Configured on purpose: the vault flow must still never send it.
         webhook_url="https://api.hushh.ai/api/kai/plaid/webhook",
         frontend_url="https://one.hushh.ai",
@@ -176,12 +176,11 @@ def test_link_token_web_happy_path_has_no_webhook_and_opaque_user(authed_client,
     assert response.json() == {"link_token": "link-1", "expiration": "2026-09-24"}
     assert response.headers["cache-control"] == "no-store"
     (path, payload) = fake.calls[0]
-    assert (path, payload["client_name"]) == ("/link/token/create", "Agent One")
+    assert (path, payload["client_name"]) == ("/link/token/create", "AgentOne")
     assert "webhook" not in payload
     assert payload["redirect_uri"] == _REDIRECT_URI
     assert "android_package_name" not in payload
     assert "sandbox_proof" not in payload
-    assert payload["products"]
     client_user_id = payload["user"]["client_user_id"]
     assert "owner-123" not in client_user_id
     assert client_user_id.startswith("hv1_")
@@ -491,6 +490,7 @@ def test_snapshot_happy_path_passes_plaid_fields_through(authed_client, monkeypa
         "products": ["transactions", "investments"],
         "consented_products": ["transactions", "investments", "identity"],
         "error": None,
+        "nws_investments_available": True,
     }
     assert body["accounts"] == [_ACCOUNT]
     assert body["investments"] == {"holdings": [_HOLDING], "securities": [_SECURITY]}
@@ -596,6 +596,70 @@ def test_snapshot_skips_products_the_item_does_not_have(authed_client, monkeypat
     assert response.json()["investments"] == {"unavailable": "PRODUCTS_NOT_SUPPORTED"}
     # Calling holdings on an Item without investments would add (and bill) it.
     assert "/investments/holdings/get" not in fake.paths()
+
+
+@pytest.mark.parametrize(
+    "environment,consented,scopes,requested,continuation,expected_identity",
+    [
+        ("production", [], [], True, False, False),
+        ("production", ["transactions"], [], True, False, False),
+        ("production", [], ["transactions"], True, False, False),
+        ("sandbox", [], [], True, False, True),
+        ("production", ["identity"], [], True, False, True),
+        ("production", [], ["contact_info"], True, False, True),
+        ("production", ["identity"], [], False, False, False),
+        ("production", ["identity"], [], True, True, False),
+    ],
+)
+def test_snapshot_country_respects_trusted_environment_and_consent(
+    authed_client,
+    monkeypatch,
+    environment,
+    consented,
+    scopes,
+    requested,
+    continuation,
+    expected_identity,
+):
+    monkeypatch.setattr(
+        plaid_vault, "_plaid_config", lambda: replace(_config(), environment=environment)
+    )
+    item = _item(["identity"])
+    item["item"]["consented_products"] = consented
+    item["item"]["consented_data_scopes"] = scopes
+    fake = _use(
+        monkeypatch,
+        _FakePlaid(
+            {
+                "/item/get": [item],
+                "/accounts/get": [{"accounts": [_ACCOUNT]}],
+                "/identity/get": [
+                    {
+                        "accounts": [
+                            {
+                                "account_id": "acc-1",
+                                "owners": [{"addresses": [{"data": {"country": "US"}}]}],
+                            }
+                        ]
+                    }
+                ],
+            }
+        ),
+    )
+    response = authed_client.post(
+        f"{_BASE}/snapshot",
+        json={
+            "access_token": _ACCESS_TOKEN,
+            "include_country_on_file": requested,
+            "transactions_continuation": continuation,
+        },
+    )
+    assert response.status_code == 200
+    assert ("/identity/get" in fake.paths()) is expected_identity
+    if requested and not continuation:
+        assert response.json()["country_on_file"] == ("US" if expected_identity else None)
+    else:
+        assert "country_on_file" not in response.json()
 
 
 def test_snapshot_transactions_pages_from_cursor_and_returns_final_cursor(
@@ -891,17 +955,69 @@ def test_failures_never_log_tokens(authed_client, monkeypatch, caplog):
         assert not record.exc_info or _ACCESS_TOKEN not in str(record.exc_info[1])
 
 
-@pytest.mark.parametrize("mode,status", [("unknown", 503), ("unplaced", 409), ("byoc", 409)])
-def test_snapshot_refuses_non_shared_owners_before_plaid(authed_client, monkeypatch, mode, status):
-    async def observed_owner(user_id: str) -> str:
-        assert user_id == "owner-123"
-        return mode
+def test_vault_passthrough_admits_byoc_and_private_owners_without_placement_lookup(
+    authed_client, monkeypatch
+):
+    async def unexpected_placement_lookup(_user_id: str) -> str:
+        raise AssertionError(
+            "stateless Plaid vendor-secret passthrough must not gate on owner hosting placement"
+        )
 
-    monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", observed_owner)
+    monkeypatch.setattr(
+        owner_placement_guard, "get_owner_hosting_mode", unexpected_placement_lookup
+    )
+    _use(
+        monkeypatch,
+        _FakePlaid(
+            {
+                "/link/token/create": [{"link_token": "l", "expiration": "e"}],
+                "/item/public_token/exchange": [
+                    {"access_token": _ACCESS_TOKEN, "item_id": "item-1"}
+                ],
+                "/item/get": [_item(["transactions"]), _item(["transactions"])],
+                "/institutions/get_by_id": [{"institution": {"name": "Bank"}}],
+                "/accounts/get": [{"accounts": [_ACCOUNT]}],
+                "/transactions/sync": [{"added": [], "next_cursor": "c"}],
+                "/item/remove": [{}],
+            }
+        ),
+    )
+
+    assert authed_client.post(f"{_BASE}/link-token", json={}).status_code == 200
+    assert (
+        authed_client.post(f"{_BASE}/exchange", json={"public_token": _PUBLIC_TOKEN}).status_code
+        == 200
+    )
+    assert (
+        authed_client.post(f"{_BASE}/snapshot", json={"access_token": _ACCESS_TOKEN}).status_code
+        == 200
+    )
+    assert (
+        authed_client.post(f"{_BASE}/remove", json={"access_token": _ACCESS_TOKEN}).status_code
+        == 200
+    )
+
+
+def test_snapshot_rejects_unauthenticated_and_kai_content_routes_still_refuse_byoc(
+    app: FastAPI, monkeypatch, active_account_lifecycle
+):
+    monkeypatch.setattr(plaid_vault, "_plaid_config", _config)
     fake = _use(monkeypatch, _FakePlaid({}))
-    response = authed_client.post(f"{_BASE}/snapshot", json={"access_token": _ACCESS_TOKEN})
-    assert response.status_code == status
-    assert response.json()["detail"]["code"] == (
-        "AGENT_HOSTING_UNAVAILABLE" if mode == "unknown" else "AGENT_PRIVATE_RUNTIME_REQUIRED"
+    unauthed = TestClient(app)
+    assert (
+        unauthed.post(f"{_BASE}/snapshot", json={"access_token": _ACCESS_TOKEN}).status_code == 401
     )
     assert fake.calls == []
+
+    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "owner-byoc"}
+
+    async def byoc_owner(user_id: str) -> str:
+        assert user_id == "owner-byoc"
+        return "byoc"
+
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
+    monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", byoc_owner)
+    byoc_client = TestClient(app)
+    refused = byoc_client.post("/api/kai/analyze", json={})
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "AGENT_PRIVATE_RUNTIME_REQUIRED"

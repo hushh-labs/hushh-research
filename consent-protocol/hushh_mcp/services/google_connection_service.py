@@ -33,7 +33,10 @@ from hushh_mcp.services.google_calendar_additional_store import (
     enable_additional_mail_read,
     upsert_additional_calendar_account,
 )
-from hushh_mcp.services.google_calendar_authorization import mail_grant
+from hushh_mcp.services.google_calendar_authorization import (
+    mail_grant,
+    meeting_file_scopes_enabled,
+)
 from hushh_mcp.services.google_calendar_connection_view import CalendarAccountConnectionView
 from hushh_mcp.services.google_calendar_guest_photo_broker import exchange_guest_photo_token
 from hushh_mcp.services.google_calendar_meeting_grant import (
@@ -336,6 +339,7 @@ class GoogleConnectionService:
         if not self.is_configured():
             raise GoogleConnectionError("Google OAuth is not configured", status_code=503)
         resolved_redirect = self._redirect_uri(redirect_uri)
+        effective_meeting_files = bool(include_meeting_files and meeting_file_scopes_enabled())
         attempt = await self._create_oauth_attempt(
             user_id=user_id,
             service=service,
@@ -344,7 +348,7 @@ class GoogleConnectionService:
             transport="web",
             calendar_additional=calendar_additional,
             calendar_account_id=calendar_account_id,
-            include_meeting_files=include_meeting_files,
+            include_meeting_files=effective_meeting_files,
             include_mail_access=include_mail_access,
         )
         query = {
@@ -453,11 +457,14 @@ class GoogleConnectionService:
     ) -> dict[str, str | None] | None:
         return await self._calendar_photos.lookup(user_id=user_id, account_id=account_id, row=row)
 
-    async def calendar_accounts_status(self, *, user_id: str) -> dict[str, Any]:
+    async def calendar_accounts_status(
+        self, *, user_id: str, include_pictures: bool = True
+    ) -> dict[str, Any]:
         """List only this owner's Calendar identities; never return credentials."""
         return await project_calendar_accounts_status(
             self,
             user_id=user_id,
+            include_pictures=include_pictures,
             calendar_list_access=lambda value: _scopes_cover(
                 set(_clean(value).split()), {CALENDAR_LIST_READ_SCOPE}
             ),
@@ -930,11 +937,11 @@ class GoogleConnectionService:
                     AND provider_subject <> :subject"""),
                     {"user_id": user_id, "subject": subject},
                 ).scalar_one()
-                if count + int(bool(legacy and legacy_calendar)) >= 3 and not (
+                if count + int(bool(legacy and legacy_calendar)) >= 5 and not (
                     current and current["status"] != "disconnected"
                 ):
                     raise GoogleConnectionError(
-                        "Calendar supports up to three connected accounts.", status_code=409
+                        "Calendar supports up to five connected accounts.", status_code=409
                     )
                 upsert_additional_calendar_account(
                     connection,
@@ -1167,9 +1174,9 @@ class GoogleConnectionService:
                             WHERE user_id = :user_id AND status IN ('connected', 'needs_reauth')"""),
                             {"user_id": user_id},
                         ).scalar_one()
-                        if additional_count >= 3:
+                        if additional_count >= 5:
                             raise GoogleConnectionError(
-                                "Calendar supports up to three connected accounts.", status_code=409
+                                "Calendar supports up to five connected accounts.", status_code=409
                             )
                 attempt = connection.execute(
                     text(
@@ -1305,13 +1312,16 @@ class GoogleConnectionService:
         access_level: Literal["read", "manage"],
         include_calendar_list: bool = False,
         include_meeting_files: bool = False,
+        include_mail_access: bool = False,
         calendar_additional: bool = False,
         calendar_account_id: str | None = None,
     ) -> dict[str, Any]:
         """Return the public OAuth client for a platform Google sign-in request."""
         if not self.is_configured():
             raise GoogleConnectionError("Google OAuth is not configured", status_code=503)
-        include_calendar_list = include_calendar_list or include_meeting_files
+        effective_meeting_files = bool(include_meeting_files and meeting_file_scopes_enabled())
+        include_calendar_list = include_calendar_list or effective_meeting_files
+        effective_mail_access = bool(include_mail_access and service == "calendar")
         attempt = await self._create_oauth_attempt(
             user_id=user_id,
             service=service,
@@ -1320,7 +1330,8 @@ class GoogleConnectionService:
             transport="native",
             calendar_additional=calendar_additional and service == "calendar",
             calendar_account_id=calendar_account_id,
-            include_meeting_files=include_meeting_files,
+            include_meeting_files=effective_meeting_files,
+            include_mail_access=effective_mail_access,
             **(
                 {"include_calendar_list": True}
                 if include_calendar_list and service == "calendar"
@@ -1345,7 +1356,13 @@ class GoogleConnectionService:
             ),
             **(
                 {"include_meeting_files": True}
-                if include_meeting_files and service == "calendar"
+                if effective_meeting_files and service == "calendar"
+                else {}
+            ),
+            **(
+                {"include_mail_access": True}
+                if "https://www.googleapis.com/auth/gmail.readonly" in attempt["scopes"]
+                and service == "calendar"
                 else {}
             ),
         }
@@ -1642,21 +1659,16 @@ class GoogleConnectionService:
                     )
                 )
             )
+            status = row["status"] if row else "disconnected"
+            if service == "gmail" and status == "connected" and not active:
+                status = "permission_required"
             return {
                 "configured": self.is_configured(),
                 "connected": active,
                 "google_email": row.get("provider_email")
                 if row and row["status"] != "disconnected"
                 else None,
-                "status": (
-                    row["status"]
-                    if active or service == "calendar"
-                    else "permission_required"
-                    if row and row["status"] == "connected"
-                    else row["status"]
-                    if row
-                    else "disconnected"
-                ),
+                "status": status,
                 "access_level": (row.get("access_level") if service == "calendar" else "read")
                 if active
                 else None,
@@ -1752,6 +1764,7 @@ class GoogleConnectionService:
         user_id: str,
         service: Literal["drive", "calendar", "gmail"],
         account_id: str = "default",
+        expected_calendar_email: str | None = None,
     ) -> tuple[str, ...] | None:
         """Observe one exact owner/account/grant generation without returning tokens.
 
@@ -1764,6 +1777,7 @@ class GoogleConnectionService:
             if service not in {"calendar", "gmail"}:
                 return None
             row = await self._calendar_account(user_id, account_id)
+            _check_calendar_read_email(row, expected_calendar_email)
             if (
                 not row
                 or row["status"] != "connected"
@@ -1788,7 +1802,7 @@ class GoogleConnectionService:
                 *((str(row.get("gmail_read_generation")),) if service == "gmail" else ()),
             )
         result = await self._execute_raw_async(
-            """SELECT c.provider_subject, c.status AS connection_status, c.connected_at,
+            """SELECT c.provider_subject, c.provider_email, c.status AS connection_status, c.connected_at,
                       c.refresh_token_ciphertext, g.status AS grant_status,
                       g.scope_csv, g.xmin::text AS grant_revision
                FROM google_provider_connections c
@@ -1797,6 +1811,7 @@ class GoogleConnectionService:
             {"user_id": user_id, "service": service},
         )
         row = result.data[0] if result.data else None
+        _check_calendar_read_email(row, expected_calendar_email)
         required = set(self.scopes(service, "read"))
         granted = set(_clean((row or {}).get("scope_csv")).replace(",", " ").split())
         if (
@@ -2043,18 +2058,32 @@ class GoogleConnectionService:
                     raise GoogleConnectionError("Calendar account was not found", status_code=404)
                 connection.execute(
                     text("""DELETE FROM calendar_email_followup_monitors
-                    WHERE user_id=:user_id AND account_id=:account_id"""),
+                    WHERE user_id=:user_id AND account_id=:account_id AND enabled=TRUE"""),
                     {"user_id": user_id, "account_id": account_id},
                 )
 
         await asyncio.to_thread(disconnect)
         return await self.status(user_id=user_id, service="gmail", account_id=account_id)
 
-    def for_calendar_account(self, account_id: str) -> "CalendarAccountConnectionView":
-        return CalendarAccountConnectionView(self, account_id)
+    def for_calendar_account(
+        self, account_id: str, *, expected_email: str | None = None
+    ) -> "CalendarAccountConnectionView":
+        return CalendarAccountConnectionView(self, account_id, expected_email=expected_email)
 
 
 _singleton: GoogleConnectionService | None = None
+
+
+def _check_calendar_read_email(row: dict[str, Any] | None, expected_email: str | None) -> None:
+    if (
+        expected_email is not None
+        and _clean((row or {}).get("provider_email")).casefold() != expected_email
+    ):
+        raise GoogleConnectionError(
+            "Google Calendar account changed",
+            status_code=409,
+            reason_code="calendar_connection_changed",
+        )
 
 
 def get_google_connection_service() -> GoogleConnectionService:

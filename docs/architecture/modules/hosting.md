@@ -1,37 +1,70 @@
 # Hosting and lifecycle
 
-[Modules](README.md)
+[Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)
 
-[Architecture](../README.md) · [Documentation](../../README.md)
+Every person runs **One** on the same unified architecture and chooses where their private agent executes:
 
-Place One in an explicitly selected runtime and keep updates, recovery and removal accountable to its owner.
+- **`hussh` Confidential Sandbox (Managed):** Ready immediately on single-use `gVisor`-isolated containers on Google Cloud GKE Autopilot (`2 vCPU / 4 GiB`, `$0` idle compute after 10 minutes of inactivity).
+- **Bring Your Own Cloud (BYOC):** Runs **One** inside your own Google Cloud project or Microsoft Azure subscription with customer-managed encryption keys and your own storage bucket.
+- **Your Own Computer (`Puppy`):** Connects **One** to a local AI model running on your own laptop or desktop with zero silent cloud fallback.
+
+Standing reads across devices, sharing, and MCP resolve in under `50ms` from the Zero-Knowledge Central Encrypted PKM Mirror (`hussh` holds zero decryption keys) without waking sleeping compute, while active sessions route through a stateless TLS Edge Gateway and an out-of-sandbox multi-replica `Sentinel` egress gate.
 
 ## Visual Map
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-architecture-light.png" />
+    <img alt="hussh Confidential Sandbox lifecycle: Wake (~3s), Work (Isolated), Sleep ($0 Idle)" src="../../assets/brand/confidential-sandbox-architecture-light.png" width="100%" />
+  </picture>
+</p>
+
 ```mermaid
-flowchart LR
-  choice["Explicit hosting choice"]
-  authority["Verified owner and cloud authority"]
-  runtime["Admitted runtime"]
-  lifecycle["Update, recovery and removal"]
-  choice --> authority
-  authority --> runtime
-  runtime --> lifecycle
+stateDiagram-v2
+  [*] --> Unplaced: New account
+  Unplaced --> ConfidentialSandbox: Managed Sandbox (GKE Autopilot)
+  Unplaced --> Provisioning: Bring Your Own Cloud (GCP / Azure)
+  Unplaced --> LocalPuppy: Pair Your Computer (Puppy)
+  Provisioning --> ByocActive: Direct TLS & custody verified
+  ByocActive --> CutoverGrace: Lossless placement switch
+  CutoverGrace --> ConfidentialSandbox: 3-day safety window or confirm
+  ConfidentialSandbox --> Sleeping: 10m idle (compacted checkpoint)
+  Sleeping --> ConfidentialSandbox: ~3s warm claim or fast heal
+  ByocActive --> Removed: Explicit owner removal
+  ConfidentialSandbox --> Removed: Explicit owner removal
 ```
 
-## Principal journey
+## Owner journey
 
-Select hosting, verify AI access, provision or resume the recorded operation, then approve exact updates or removal.
+1. **Choose your placement deliberately:** Select **`hussh` Confidential Sandbox**, **Bring Your Own Cloud** (Google Cloud or Azure), or **Your Own Computer (`Puppy`)**. Unplaced, unknown, and pending states stay distinct and never silently degrade.
+2. **Switch clouds without information loss:** Moving between BYOC and Confidential Sandbox exports and verifies the sealed commit-log head (flushing compacted recovery checkpoints on shutdown) and retains a 3-day safety window on the previous placement.
+3. **Wake quietly and read immediately:** A cloud-neutral Zero-Content Wake Coalescer wakes Confidential Sandbox, GCP BYOC, and Azure BYOC identically (~3s fast path for interactive triggers; 15-minute quiet batching for routine connectors). Returning clients reuse 12-hour placement-bound sessions while rendering Chats, Files, and Personal Wiki in `0ms to 150ms` from the device's encrypted local cache.
+4. **Relay, upgrade, or remove transparently:** Puppy pairs through the Edge Gateway WebSocket relay; BYOC updates require owner approval for the exact release; removal cleans up only deployment-owned resources and warns before cloud-only information loss.
 
-## Components and dependencies
+## Trust boundary and isolation
 
-Shared, GCP Cloud Run and Azure Container Apps use different provider authorities under existing placement and lifecycle contracts.
+> [!IMPORTANT]
+> **Zero-Secret Pods and Out-of-Sandbox Egress:** `hussh` Confidential Sandboxes run single-use `gVisor`-isolated containers on GKE Autopilot (`us-central1`) with zero mounted service-account tokens, stateless Edge Gateway TLS routing, sub-2s dead-standby self-healing, compacted shutdown checkpoints, and a stateless multi-replica `Sentinel` default-deny egress proxy.
 
-## Trust boundary and limits
+- Enabling `Session-only lockdown` in Hosting immediately blocks offline background wakes on private pods.
 
-Unknown, unplaced and pending are distinct states. Managed hosting and cross-cloud transfer are not generally available. Removal reconciles only deployment-owned resources; cloud-only information loss must be reviewed.
+## Related references
 
-## Implementation and operation
-
+- [Agent Sandbox microVM pool and Google ACE alignment](../../roadmap/personal-agent/agent-sandbox-microvm-plan.md)
+- [Portable Kubernetes manifests](../../../deploy/agent-sandbox/README.md)
 - [Private deployment operations](../../operations/hosting/dev-pod-first-light-runbook.md)
 - [Deployment standard](../deployment-standard.md)
+- [Moving a private agent between clouds](../pod-migration.md)
+- [Floci multi-cloud wire verification](../../development/quality/floci-multicloud-wire-verification.md)
+
+<details>
+<summary><strong>For coding agents: hosting & wake invariants</strong></summary>
+
+- **Runtime classification:** `hosted_ace_runtime()` is `private_pod_runtime() == True` and `owner_cloud_agent() == False`; never blur those predicates (`test_personal_sandbox_harness_parity.py`). Cutover UI gating uses `isPooledSandboxSwitchAvailable()` in `hushh-webapp/lib/one/owner-cloud.ts`.
+- **Stateless Edge Gateway & self-heal:** `consent-protocol/hushh_mcp/services/agent_sandbox/edge_gateway_app.py` routes `/u/{hushh_id}/...` HTTP and `WS /u/{hushh_id}/api/one/puppy/relay` passthroughs to the claimed sandbox IP, inspects Kubernetes pod termination in `<2s` (`inspect_pod_termination` -> `SANDBOX_HYDRATION_FAILED`), and automatically replaces dead pre-activation standbys.
+- **Shutdown checkpoint & 12h sessions:** `consent-protocol/pod_server.py` flushes a compacted recovery checkpoint (`OwnerRecoveryProjection.recover(log, force_save=True)`) on clean shutdown, and `consent-protocol/hushh_mcp/services/pod_session_authority.py` issues 12-hour `pst1.` placement-bound browser sessions (`SESSION_TTL_SECONDS = 43200`) reused across wakes.
+- **Zero-content wake law:** `/api/one/pod/wake/signal` rejects any PII/content/token keys (`ZeroContentViolationError`) and dispatches authenticated OIDC `POST /pod/tick` across `ace`, `user_gcp`, and `user_azure`.
+- **Verification:** Run `./bin/hushh protocol floci`, `test_pod_wake_reachability.py`, `test_stage2a_autonomous_wake_and_quarantine.py`, and `hosting-placement-states.test.tsx`.
+
+</details>

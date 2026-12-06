@@ -7,7 +7,7 @@ export const ONE_MEMORY_ACTIONS = [
   "auto_save_changed",
 ] as const;
 export const ONE_WALLET_ACTIONS = ["card_added", "card_deleted"] as const;
-export const ONE_CALENDAR_ACTIONS = ["connected", "disconnected", "chat_opened"] as const;
+export const ONE_CALENDAR_ACTIONS = ["connected", "disconnected", "chat_opened", "booking_create"] as const;
 export const ONE_KYC_ACTIONS = [
   "redraft_completed",
   "reply_sent",
@@ -17,6 +17,8 @@ export const ONE_KYC_ACTIONS = [
   "access_denied",
 ] as const;
 export const ONE_CRM_ACTIONS = ["record_created", "record_updated", "record_deleted"] as const;
+export const ONE_CAREER_ACTIONS = ["resume_parse", "resume_save", "application_send"] as const;
+export const ONE_DOCUMENT_REQUEST_ACTIONS = ["question_send", "file_request_send", "review_request"] as const;
 export const GMAIL_CONNECT_STARTED_ACTIONS = ["incremental", "full"] as const;
 export const GMAIL_CONNECT_RESULT_ACTIONS = ["start", "complete"] as const;
 export const GMAIL_SYNC_RESULT_ACTIONS = ["queue", "already_running", "complete", "poll"] as const;

@@ -263,7 +263,7 @@ Recommended setup:
 2. Store the Hussh developer token in the secure credential store, not in Apex source, prompt text, custom object fields, or case comments.
 3. Pass `Authorization: Bearer <developer-token>` on every call.
 4. Pass `X-Consent-Token: <consent-token>` only after the user has approved `agent.one.orchestrate`.
-5. Store only workflow metadata in Salesforce: request id, consent status, scope, expiry, user-visible reason, audit references, and narrow approved workflow outputs. Do not store raw PKM, vault data, KYC documents, full email bodies, user keys, connector private keys, or broad personal profiles.
+5. Store only workflow metadata in Salesforce: request id, consent status, scope, expiry, user-visible reason, audit references, and narrow approved workflow outputs. Do not store raw PKM, vault information, KYC documents, full email bodies, user keys, connector private keys, or broad personal profiles.
 
 Example Apex-style callout:
 
@@ -325,7 +325,7 @@ response:
 
 ## Security Boundary
 
-- `agent_one` is a coordinator. It does not grant broad data access by itself.
+- `agent_one` is a coordinator. It does not grant broad information access by itself.
 - `agent.one.orchestrate` lets Agent One decide how to handle the request internally. Any downstream workflow still validates consent at its own boundary.
 - Developer tokens identify the external app. Consent tokens identify the user-approved authority for a scope.
 - Do not put developer tokens or consent tokens into Salesforce prompts, CRM text fields, support transcripts, analytics events, or public logs.

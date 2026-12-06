@@ -1,17 +1,17 @@
-# Data Model Governance
+# Information Model Governance
 
 ## Visual Context
 
-Canonical visual owner: [Architecture Index](README.md). Use that map for the top-down system view; this page is the human SOP for maintaining runtime data models.
+Canonical visual owner: [Architecture Index](README.md). Use that map for the top-down system view; this page is the human SOP for maintaining runtime information models.
 
 ## Purpose
 
 This document is the canonical maintainer guide for Hussh data-model changes. It keeps schema work aligned with the product promise:
 
 - PKM is durable user memory.
-- Vault and PKM data stay encrypted or metadata-only on the backend.
+- Vault and PKM information stay encrypted or metadata-only on the backend.
 - Consent decides what agents and services may touch.
-- Provider caches, workflow state, audit records, and analytics data are not durable user memory.
+- Provider caches, workflow state, audit records, and analytics information are not durable user memory.
 
 The machine-readable table-family contract lives in [runtime-db-data-plane-contract.json](./runtime-db-data-plane-contract.json). Do not duplicate the full contract here; update the JSON contract and let `./bin/hushh agents data-model-audit` enforce it.
 
@@ -19,13 +19,13 @@ The machine-readable table-family contract lives in [runtime-db-data-plane-contr
 
 Use these in order:
 
-1. [runtime-db-data-plane-contract.json](./runtime-db-data-plane-contract.json): table-family ownership, data class, retention, deletion, access path, and trust boundary.
+1. [runtime-db-data-plane-contract.json](./runtime-db-data-plane-contract.json): table-family ownership, information class, retention, deletion, access path, and trust boundary.
 2. [runtime-db-fact-sheet.md](./runtime-db-fact-sheet.md): sanitized runtime DB shape and current table-family summary.
 3. [migration-governance.md](../operations/releases/migration-governance.md): release migration authority and the exact UAT/production contract rules.
 4. [personal-knowledge-model.md](../../consent-protocol/docs/reference/personal-knowledge-model.md): encrypted PKM storage rules.
 5. [cache-coherence.md](../development/contracts/cache-coherence.md): frontend and backend cache boundaries.
 
-## Data Classes
+## Information Classes
 
 | Class | Use For | Default Rule |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Use these in order:
 | `workflow_state` | KYC, consent export, upgrade, and approval state | compact terminal sensitive state after short window |
 | `provider_cache` | Plaid, Gmail, market, and provider-derived operational state | short-lived, refreshable, not durable memory |
 | `audit_regulated` | consent, internal access, funding/trading evidence | long-retention metadata only |
-| `reference` | shared market/reference data | rebuildable or refreshable |
+| `reference` | shared market/reference information | rebuildable or refreshable |
 
 ## Lifecycle Status
 
@@ -59,7 +59,7 @@ Before a migration is production-ready:
 3. Update `consent-protocol/db/contracts/uat_integrated_schema.json` when UAT integrated contract advances.
 4. Classify every new table in [runtime-db-data-plane-contract.json](./runtime-db-data-plane-contract.json).
 5. Prefer an existing table family; create a new family only when the table cannot honestly fit a current bounded context.
-6. Declare owner, data class, primary access path, row-growth posture, retention policy, deletion behavior, and plaintext/ciphertext posture.
+6. Declare owner, information class, primary access path, row-growth posture, retention policy, deletion behavior, and plaintext/ciphertext posture.
 7. Run `./bin/hushh agents data-model-audit`.
 8. Run `./bin/hushh db verify-release-contract`.
 9. For UAT readiness, run `./bin/hushh db verify-uat-schema`.
@@ -136,7 +136,7 @@ trade away the database guard for throughput.
 - GA4 and BigQuery remain analytics/reporting planes.
 - Looker dashboards should read modeled analytics views, not application workflow tables.
 
-Provider-derived data becomes durable user memory only after a consented, encrypted PKM write. A Gmail receipt summary, Plaid cache row, KYC draft, or market cache entry is not PKM by default.
+Provider-derived information becomes durable user memory only after a consented, encrypted PKM write. A Gmail receipt summary, Plaid cache row, KYC draft, or market cache entry is not PKM by default.
 
 ## Retention And Deletion Defaults
 
@@ -144,7 +144,7 @@ Provider-derived data becomes durable user memory only after a consented, encryp
 - Provider disconnect must revoke provider access where supported and remove provider cache state.
 - Terminal KYC drafts, receipt memory previews, sync logs, and other sensitive workflow artifacts should be purged or redacted after the table-family retention window.
 - Consent/audit and funding/trading records remain long-retention metadata when accountability or regulatory evidence requires it.
-- Reference data is not user-delete scoped and should be rebuildable.
+- Reference information is not user-delete scoped and should be rebuildable.
 
 ### Gmail cache maintenance
 
@@ -252,14 +252,14 @@ The data-model audit blocks canonical legacy writes before production readiness.
 Frontend:
 
 - feature UI must not call backend APIs directly
-- route proxies, service modules, or resource hooks own app data calls
+- route proxies, service modules, or resource hooks own app information calls
 - decrypted PKM, vault keys, passphrases, and vault-owner tokens remain memory-only
 - cache behavior must fit `memory`, `secure_device`, `network`, or `server_cache`
 
 Backend:
 
 - routes validate auth, scope, and request shape
-- services own workflow state and data access
+- services own workflow state and information access
 - integrations own provider clients
 - agents never bypass consent, vault, or service boundaries
 
@@ -326,6 +326,6 @@ cd hushh-webapp && npm run verify:cache
 For skill/workflow changes, also run:
 
 ```bash
-python3 .agents/skills/codex-skill-authoring/scripts/skill_lint.py
+python3 .agents/skills/skill-authoring/scripts/skill_lint.py
 ./bin/hushh agents audit
 ```

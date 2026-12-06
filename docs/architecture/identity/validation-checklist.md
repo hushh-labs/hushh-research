@@ -70,7 +70,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
 
 1. Persona switch restores `last_active_persona`.
 2. Investor and RIA route trees enforce actor gates.
-3. Marketplace tabs render expected public-card data.
+3. Marketplace tabs render expected public-card information.
 4. Consent request/approve/deny/revoke flows complete end-to-end.
    For person-to-person requests, verify that only the stored bundle requester
    receives the metadata-only resolution update, and that a matching unlocked
@@ -94,7 +94,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
 1. Unverified RIA cannot request investor private scopes.
 2. Duration cap enforcement blocks values above `365d`.
 3. Scope validator blocks out-of-family scope requests.
-4. Revoked/expired relationships lose data access immediately.
+4. Revoked/expired relationships lose information access immediately.
 5. Every `attr.source_library.*` scope is rejected at discovery, request,
    approval, token validation, export, download, refresh, and public projection.
 6. One Location standing auto-approval revalidates the named contact or Circle
@@ -182,7 +182,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
   the backend attempt state and current owner authority. Compilation and source
   contract checks do not establish provider/native acceptance.
 
-1. No private data leakage in public surfaces.
+1. No private information leakage in public surfaces.
 2. Audit records include actor/scope/duration metadata.
 3. Telemetry remains metadata-only.
 4. No raw secrets or sensitive payloads in logs.
@@ -202,10 +202,10 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
 11. Connected Systems never unlinks on timeout, authorization failure, MCP
     error, or malformed response; owner-confirmed recovery disconnects only the
     server-resolved active binding and preserves workflow/audit history.
-12. Nearby presence defaults to absent, requires fresh owner confirmation and
-    phone verification, and is visible only to another explicitly active
+12. Nearby presence defaults to absent, requires fresh confirmation from the
+    signed-in vault owner, and is visible only to another explicitly active
     check-in whose independently confirmed point is inside the fixed exact
-    radius.
+    radius. Nearby Connect requests require phone verification for both people.
 13. Nearby roster and Connect responses expose rotating aliases and safe display
     labels only—never peer coordinates, distance, selected place, email, phone,
     or stable user ids.
@@ -236,7 +236,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
     profile change, and disconnect zeroize custody; disconnect also removes the
     local Source Library plane after confirmation.
 23. A completed V2 custody migration rejects replayed V1 envelopes. The Keychain
-    item is verified on signed macOS with Data Protection Keychain,
+    item is verified on signed macOS with Information Protection Keychain,
     `WhenUnlockedThisDeviceOnly`, non-synchronizable, and local-user-presence
     semantics. It is not described as Secure Enclave storage without a
     non-exportable `SecKey` implementation.
@@ -260,6 +260,22 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
 8. Public owner references resolve server-side and the domain rechecks the relationship
    under locks. B's Sent documents projection is separate from A's pending/Needs You count;
    it reveals no private matches and remains available when creation is disabled.
+
+## Paid Answer Receiving and Settlement Checks
+
+1. Requester A publishes only a public receiving key before sending; storage errors,
+   setup timeout, lock, account change and unmount cannot continue a stale submission.
+   Concurrent setup preserves the first durable device key.
+2. Owner B approves exact scopes, price and model consent, then prepares before A pays.
+   Keyless older requests remain visible and repairable without starving ready work.
+3. Payment requires the staged key on A's unlocked device and current active server
+   key binding. Another participant or device cannot pay through stale presentation.
+4. Revocation after checkout preserves verified payment, blocks obsolete-key release
+   and permits consent-bound restaging only to a current requester key. Duplicate
+   signed events never duplicate delivery, earning or payment effects.
+5. Paid delivery is requester-only ciphertext; locked/account-switched views drop
+   plaintext. Deadline, full refund and owner payout execution require authenticated
+   worker evidence in the deployed environment, separately from local tests.
 
 ## Ecosystem Checks
 

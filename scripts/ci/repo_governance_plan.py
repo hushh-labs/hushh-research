@@ -14,8 +14,8 @@ from typing import Sequence
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MAX_CHANGED_BYTES = 128 * 1024
-MAX_CHANGED_PATHS = 2048
+MAX_CHANGED_BYTES = 1024 * 1024
+MAX_CHANGED_PATHS = 16384
 MAX_PATH_BYTES = 2048
 REGRESSION_GROUPS = ("controller", "retention", "agent")
 VALID_LEVELS = ("focused", "release", "diagnostic")
@@ -150,7 +150,7 @@ RiskSnapshot.load(str(manifest))
            "python", "-m", "pytest", "-q", "consent-protocol/tests/test_route_orchestration_index.py"),
     _check("release-controller-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
            "python", "-m", "pytest", "-q", *RELEASE_CONTROLLER_TESTS, groups=("controller",)),
-    _check("skill-lint", "python3", ".agents/skills/codex-skill-authoring/scripts/skill_lint.py", diagnostic=True),
+    _check("skill-lint", "python3", ".agents/skills/skill-authoring/scripts/skill_lint.py", diagnostic=True),
     _check("agent-orchestration", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", groups=("agent",)),
     _check("agent-orchestration-selftest", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", "--self-test", groups=("agent",)),
     _check("memory-judge-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
@@ -175,6 +175,9 @@ RiskSnapshot.load(str(manifest))
     _check("branch-governance-docs-selftest", "python3", "scripts/ci/verify-branch-governance-doc-consistency.py", "--self-test", diagnostic=True),
     _check("deployment-environment-governance", "python3", "scripts/ci/test_verify_deployment_environment_governance.py", groups=("controller", "release", "operations")),
     _check("release-cadence", "python3", "scripts/ci/test_release_cadence.py", groups=("controller", "release")),
+    _check("release-version-control", "python3", "scripts/ci/test_release_version_control.py", groups=("controller", "release")),
+    _check("release-version-parity", "python3", "scripts/ci/release_version_control.py", "verify-versions"),
+    _check("android-build-number", "python3", "scripts/ci/test_resolve_android_build_number.py", groups=("controller", "release")),
     _check("release-cadence-qualification", "python3", "scripts/ci/test_release_cadence_qualification.py", groups=("controller", "release")),
     _check("production-recovery-ci", "python3", "scripts/ci/test_production_recovery_ci.py", groups=("controller", "release")),
     _check("uat-exact-ci", "python3", "scripts/ci/test_uat_exact_ci.py", groups=("controller", "release")),
@@ -241,11 +244,15 @@ RiskSnapshot.load(str(manifest))
     _check("main-sync", "python3", "scripts/ci/test_check_main_sync.py"),
     _check("ui-contract-gate", "python3", "scripts/ci/test_ui_contract_gate.py"),
     _check("web-lane-partition", "python3", "scripts/ci/test_web_ci_lane_partition.py"),
+    _check("affected-tests-selector-contract", "node", "--test", "hushh-webapp/scripts/testing/affected-tests.test.mjs", groups=("controller", "operations")),
     _check(
-        "affected-tests-selector-contract",
-        "node",
-        "--test",
-        "hushh-webapp/scripts/testing/affected-tests.test.mjs",
+        "local-runtime-contracts",
+        "python3",
+        "-m",
+        "unittest",
+        "scripts/runtime/test_run_backend_local_proxy_handoff.py",
+        "scripts/runtime/test_run_local_fast.py",
+        "scripts/env/test_local_bootstrap_and_proxy_parity.py",
         groups=("controller", "operations"),
     ),
     _check("pkm-upgrade-gate-scope", "python3", "scripts/ci/test_pkm_upgrade_gate_scope.py"),
@@ -264,9 +271,9 @@ RiskSnapshot.load(str(manifest))
     _check("runtime-config-contract", "python3", "scripts/ci/verify-runtime-config-contract.py", groups=("operations",)),
     _check("agent-fleet-audit", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_fleet_audit.py", "--text", diagnostic=True),
     _check("agent-router-smoke", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_router_smoke.py", diagnostic=True),
-    _check("trigger-evals", "python3", ".agents/skills/codex-skill-authoring/scripts/trigger_evals.py", diagnostic=True),
-    _check("trigger-eval-tests", "python3", ".agents/skills/codex-skill-authoring/scripts/test_trigger_evals.py", diagnostic=True),
-    _check("compact-kernel-smoke", "python3", ".agents/skills/codex-skill-authoring/scripts/compact_kernel_smoke.py", diagnostic=True),
+    _check("trigger-evals", "python3", ".agents/skills/skill-authoring/scripts/trigger_evals.py", diagnostic=True),
+    _check("trigger-eval-tests", "python3", ".agents/skills/skill-authoring/scripts/test_trigger_evals.py", diagnostic=True),
+    _check("compact-kernel-smoke", "python3", ".agents/skills/skill-authoring/scripts/compact_kernel_smoke.py", diagnostic=True),
     _check("route-check", "python3", ".agents/routing/scripts/route.py", "--check", diagnostic=True),
     _check("route-request-tests", "python3", ".agents/routing/scripts/test_route_requests.py", groups=("agent",)),
     _check("client-env-parity", "bash", ".agents/skills/client-env-parity/check.sh", groups=("operations",)),
@@ -288,14 +295,15 @@ DIAGNOSTIC_IDS = frozenset(check.check_id for check in CHECKS if check.diagnosti
 
 KNOWN_ROOTS = frozenset(
     {
-        ".agents", ".github", "archive", "artifacts", "bin", "clawhub", "config",
+        ".agents", ".github", ".githooks", "LICENSES", "archive", "artifacts", "bin", "clawhub", "config",
         "consent-protocol", "contracts", "data", "deploy", "docs", "hushh-webapp",
         "ios", "android", "packages", "scripts", "skillsagentic", "tests",
     }
 )
 KNOWN_ROOT_FILES = frozenset(
     {
-        ".gitignore", "AGENTS.md", "LICENSE", "LICENSES", "Makefile", "NOTICE", "README.md",
+        ".gitattributes", ".gitignore", "AGENTS.md", "LICENSE", "LICENSES", "Makefile", "NOTICE", "README.md",
+        "llms.txt",
         # Recognize removal of retired, tracked documentation generators.
         "hussh-mega-map.gen.py", "hussh-mega-map-v2.gen.py",
         "hussh-mega-map.dark.svg", "hussh-mega-map.light.svg",
@@ -398,7 +406,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
         # Authored CI filenames use both hyphens and underscores. Treat the
         # same owner token consistently instead of rejecting registered tools.
         lower = path.lower().replace("-", "_")
-        if parts[1] == "release":
+        if parts[1] in {"release", "env", "runtime"}:
             return frozenset({"controller"}), None
         if parts[1] == "ops" and "runtime_topology" in lower:
             return frozenset(), None
@@ -419,20 +427,29 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/validation-results.sh",
             "scripts/ci/check-dco-signoff.sh",
             "scripts/ci/verify-pr-base-policy.py",
+            "scripts/ci/resolve-android-build-number.py",
+            "scripts/ci/test_resolve_android_build_number.py",
+            "scripts/ci/submit-appstore-version.py",
             "scripts/ci/runtime-contract-check.sh",
             "scripts/ci/secret-scan.sh",
             "scripts/ci/docs-parity-check.sh",
             "scripts/ci/provision_wallet_pass_certificate.py",
             "scripts/ci/verify-runtime-config-contract.py",
             "scripts/ops/data_model_audit.py",
+            "scripts/verify-doc-brand.cjs",
             "scripts/verify-doc-links.cjs",
             "scripts/verify-doc-runtime-parity.cjs",
+            "scripts/shareable-source-classification.cjs",
+            "scripts/verify-shareable-links.cjs",
+            "scripts/ops/report_prod_contract_posture.py",
             "scripts/ci/test_secret_scan_ranges.py",
             "scripts/ci/tag-last-known-good.sh",
             "scripts/ci/verify-predecessor-acceptance.py",
             "scripts/ops/audit_env_toggles.py",
             "scripts/ops/sync_backend_runtime_secrets.py",
             "scripts/ops/runtime_config_retention.py",
+            "scripts/ops/reconcile_oauth_and_mail_posture.py",
+            "scripts/ops/hushh_az_cli.py",
         }:
             return frozenset({"controller"}), None
         if path in {

@@ -18,17 +18,20 @@ import math
 import re
 import time
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy import text
+from sqlalchemy.engine import Connection
 
 from db.db_client import get_db_connection
 from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionLifecycleService,
     account_deletion_user_hash,
 )
+from hushh_mcp.services.account_generation_sql import EXACT_OWNER_IDENTITIES_SQL
 
 
 class AccountGenerationRefused(RuntimeError):
@@ -390,11 +393,14 @@ class AccountGenerationService:
         return owner_id
 
     @staticmethod
-    def firebase_identities_for_owners(owner_ids: list[str]) -> dict[str, str]:
+    def firebase_identities_for_owners(
+        owner_ids: list[str], *, connection: Connection | None = None
+    ) -> dict[str, str]:
         """Bounded batch of exact active owners for SDK reads, never UID→latest.
 
         Filtering retirement precedes SDK/cache projection. Returned records
-        must still be keyed by their captured application owner.
+        must still be keyed by their captured application owner. A lifecycle caller
+        may retain its already-qualified connection and original session barriers.
         """
         owners = list(dict.fromkeys(owner_ids))
         if len(owners) > 10_000 or any(
@@ -403,22 +409,16 @@ class AccountGenerationService:
             raise AccountGenerationRefused("identity_read_batch_invalid")
         if not owners:
             return {}
-        with get_db_connection() as conn:
-            conn.execute(text("SET LOCAL statement_timeout='5000ms'"))
+        with nullcontext(connection) if connection is not None else get_db_connection() as conn:
+            if connection is None:
+                conn.execute(text("SET LOCAL statement_timeout='5000ms'"))
             installed = conn.execute(
                 text("SELECT to_regclass('public.account_generations') IS NOT NULL")
             ).scalar_one()
             if installed is not True:
                 raise AccountGenerationRefused("generation_schema_unavailable")
             rows = conn.execute(
-                text("""SELECT requested.owner,
-              CASE WHEN g.owner_id=requested.owner THEN g.identity_uid ELSE requested.owner END AS identity_uid
-              FROM unnest(CAST(:owners AS text[])) AS requested(owner)
-              LEFT JOIN public.account_generations g ON g.owner_hash='sha256:'||encode(sha256(convert_to(requested.owner,'UTF8')),'hex')
-              LEFT JOIN public.account_deletion_tombstones t ON t.user_id_hash='sha256:'||encode(sha256(convert_to(requested.owner,'UTF8')),'hex')
-              WHERE t.user_id_hash IS NULL AND
-               ((g.owner_id=requested.owner AND g.retired_at IS NULL) OR
-                (g.owner_hash IS NULL AND requested.owner !~ '^acct_[0-9a-f]{32}$'))"""),
+                text(EXACT_OWNER_IDENTITIES_SQL.replace("$1", ":owners")),
                 {"owners": owners},
             ).mappings()
             return {row["owner"]: row["identity_uid"] for row in rows}

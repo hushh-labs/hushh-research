@@ -225,8 +225,8 @@ def test_socket_rejects_a_bad_ticket_without_a_provider(monkeypatch):
 @pytest.mark.parametrize(
     ("deploy_env", "expected_labels", "expected_project"),
     [
-        ("uat", {"environment": "uat", "component": "one_voice"}, "hushh-gemini-bridge"),
-        ("production", None, "hushh-gemini-bridge"),
+        ("uat", {"environment": "uat", "component": "one_voice"}, "hushh-pda-uat"),
+        ("production", None, "hushh-pda"),
     ],
 )
 def test_voice_session_scopes_child_model_calls_and_restores_ambient_project(
@@ -306,7 +306,6 @@ def test_retired_paths_stay_retired_while_live_is_enabled(monkeypatch):
     [
         ("byoc", 409, "AGENT_PRIVATE_RUNTIME_REQUIRED"),
         ("pending", 409, "AGENT_PRIVATE_RUNTIME_REQUIRED"),
-        ("hussh_pods", 409, "AGENT_PRIVATE_RUNTIME_REQUIRED"),
         ("unknown", 503, "AGENT_HOSTING_UNAVAILABLE"),
         ("invalid", 503, "AGENT_HOSTING_UNAVAILABLE"),
         (None, 503, "AGENT_HOSTING_UNAVAILABLE"),

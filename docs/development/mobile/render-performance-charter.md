@@ -19,7 +19,10 @@ The bar for how the private agent moves on a phone, in numbers, and the
 program that measures and defends it. It complements the motion duration
 contract (the 150ms ceiling in `hushh-webapp/app/globals.css` and
 `.agents/skills/improve-animations/AUDIT.md`): that contract says how long an
-animation may run; this one says whether the frames inside it arrive.
+animation may run; this one says whether the frames inside it arrive. For
+route-readiness, warm-cache revisit, single-flight catalog, and hub traffic
+hygiene budgets across Web and native clients, see the
+[Cache Coherence Reference](../contracts/cache-coherence.md).
 
 ## The bar
 
@@ -72,7 +75,7 @@ cost on a phone is JavaScript and compositing:
 5. **Per-frame React state.** Audio meters, scroll progress and streamed
    text drive a CSS variable or a leaf store, never a `setState` per frame.
 6. **Default chart animation and tooltip.** Recharts animates every series
-   for 1500 ms on mount and on each data change, and its default tooltip
+   for 1500 ms on mount and on each information change, and its default tooltip
    trigger attaches `touchmove`, reading the container rect and re-rendering
    the chart on every frame of a flick that crosses it; series pass
    `CHART_ANIMATION_ACTIVE` and tooltips pass `CHART_TOOLTIP_TRIGGER` (tap

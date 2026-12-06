@@ -95,7 +95,7 @@ Verification:
 5. Write core tests only. A new test must protect a real contract: a regression that actually happened, a security, consent, vault or trust boundary, or a public API or schema shape. Guard a security boundary with one focused test plus a negative control that fails on the broken code. Do not add tests that restate the implementation, snapshot markup, cover trivial wiring, or duplicate an existing test.
 6. Extend the nearest existing test file before creating a new one, and delete or merge a redundant test rather than keeping both.
 7. Test the changed contract with the nearest authoritative suite. Reuse unchanged evidence and remove demonstrated duplicate execution. Ordinary PR pushes need affected checks, not a mandatory full local core mirror. Release candidates use core journeys plus affected features; broaden only for changed dependencies or unresolved risk. Appearance, spacing, colors, icons and animation measurements are developer diagnostics, not required delivery checks. Preserve functional, consent, ownership and recovery boundaries through affected unit/service/API/database tests. Automated app-browser journeys and browser-engine qualification are explicit diagnostics, not required PR, queue or release checks. One’s Browser capability and its runtime authority tests are separate and remain required when affected.
-8. Push one completed, locally verified batch. A newer push cancels superseded PR validation. Diagnose the original failure, then retry failed jobs only when source is unchanged through the existing governed command. Independent validation commands should finish and report all failures together with a final nonzero result. Setup, invalid selection, cancellation and unsafe fixtures stop dependent work. Never apply collect-all behavior to authorization, migrations, candidate verification or traffic promotion.
+8. Push one completed, locally verified batch. A newer push cancels superseded PR validation. Diagnose the original failure, then retry failed jobs only when source is unchanged through the existing governed command. While monitoring active CI runs, merge queues, deployments, or native builds, check on a short 2-minute cadence instead of setting long blind timers (such as 10 to 18 minutes) so fast failures in lint, typecheck, admission gates, or early shards are caught and fixed immediately without losing cycle time. Independent validation commands should finish and report all failures together with a final nonzero result. Setup, invalid selection, cancellation and unsafe fixtures stop dependent work. Never apply collect-all behavior to authorization, migrations, candidate verification or traffic promotion.
 9. Never loosen, skip or weaken a real gate to go faster; make the check cheaper instead. Core login, vault, information integrity, ownership, schema, active-model chat and rollback checks remain blocking. Secondary feature diagnostics report failures or not-run outcomes separately under the [CI readiness policy](../docs/operations/releases/ci.md#managed-provider-readiness-policy). Qualify policy-changing combined candidates once with retained functional/core checks plus affected boundaries; reuse unchanged evidence.
 
 For a local core run, supply `CI_IMPACT_BASE_SHA` only when the actual PR target
@@ -166,25 +166,31 @@ These rules apply to parent sessions, subagents, verification workers and local 
 7. Inspect startup, transport and shutdown failures separately from resource pressure. Keep credentials and full environments/request payloads out of diagnostics. Generated audit/review JSON, run reports, screenshots, traces and evaluation ledgers are ignored local or CI artifacts, never source commits. Preserve authored contracts, runtime mirrors, dependency locks, fixtures, required app assets and compact policy inputs. If retention is in the IDE/MCP host, record the evidence and use supported configuration or a checkpointed reload; do not patch vendor caches or add a recurring process killer.
 8. Track every task-created temporary worktree from creation in the existing task
    handoff, which is its ownership register. Reuse a suitable existing checkout
-   first. Record its canonical path, base/head revision, owning task/session,
-   purpose, owned process IDs and ports, and completion or handoff condition. A
-   finished verification run is not a reason to retain a duplicate checkout.
-9. Permanently remove registered temporary worktrees after successful verification
-   and handoff. Before removal, verify final changes are integrated or durably
-   recoverable in another explicitly retained branch; inspect tracked, untracked,
-   and ignored paths for unique work and required evidence without opening
-   credential or `.env` contents; preserve needed work and sanitized evidence
-   outside the checkout; and confirm no active task or peer process has its cwd in
-   the checkout or holds files there open. Gracefully stop only task-owned
-   processes, then remove only the exact registered path with
-   `git worktree remove <path>` without `--force`. Only after actual checkout
-   removal, preview `git worktree prune --dry-run --verbose` and prune only if its
-   output is limited to this task's stale metadata. Do not remove preexisting or
-   active peer worktrees, unique uncommitted work, or required evidence. Delete
-   task-owned branch refs only when the branch-preservation gate permits it;
-   remove residual generated directories only when task-owned, safe, and
-   authorized. Never use broad recursive deletion or follow dependency symlinks
-   into retained checkouts. For failed or
+   first. Record its canonical path, declared target base branch (`dev`, `uat`, or
+   `main`), base/head revision, owning task/session, purpose, owned process IDs and
+   ports, and completion or handoff condition. Avoid duplicating `node_modules` or
+   `.venv` trees when safe read-only symlinks suffice. A finished verification run
+   is not a reason to retain a duplicate checkout.
+9. Synchronize with the declared base branch before clearing any temporary worktree.
+   Verify final changes are merged into `origin/<base>` (or durably preserved on an
+   explicitly retained branch) and fetch/fast-forward local base refs so sibling
+   worktrees and local servers stay aligned. Before rebasing, clearing caches,
+   unlinking dependency symlinks, or removing any worktree, audit `git worktree list`,
+   `git status --short`, open PRs, and active processes (`ps`/`lsof`) across all
+   simultaneous worktrees; inspect tracked, untracked, and ignored paths for unique
+   work and required evidence without opening credential or `.env` contents; preserve
+   needed work and sanitized evidence outside the checkout; and confirm no active
+   task or peer process has its cwd in the checkout or holds files or symlinked
+   dependencies there open. Gracefully stop only task-owned processes, unlink
+   checkout-local dependency symlinks without recursing into shared targets, then
+   remove only the exact registered path with `git worktree remove <path>` without
+   `--force`. Only after actual checkout removal, preview
+   `git worktree prune --dry-run --verbose` and prune only if its output is limited
+   to this task's stale metadata. Do not remove preexisting or active peer worktrees,
+   unique uncommitted work, or required evidence. Delete task-owned branch refs only
+   when the branch-preservation gate permits it; remove residual generated
+   directories only when task-owned, safe, and authorized. Never use broad recursive
+   deletion or follow dependency symlinks into retained checkouts. For failed or
    interrupted runs, remove only proven-disposable resources; otherwise retain
    and report the owner, reason, and next cleanup condition. If safe removal
    cannot be established, retain the checkout and report the blocker. Verify
@@ -198,7 +204,7 @@ These rules apply to parent sessions, subagents, verification workers and local 
 
 **Hussh is your personal agent for the digital world—trusted by design,
 consent-first by default, and accountable only to you.** The complete approved
-[Personal Data Agent framing](../docs/product/principles/agent-ontology.md#personal-data-agent-founder-identity)
+[Personal Information Agent framing](../docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity)
 governs product decisions, agent instructions, GTM and policy: duty of care,
 discretion, restraint and the person's information as their private capital.
 Hussh names the platform; One is the person's private agent. Serve the owner,
@@ -231,7 +237,7 @@ Before accepting a premise, drafting a reply, proposing a plan, patching code, r
 
 This applies to every non-trivial coding-agent task in this repo. The goal is to prevent drift where an agent agrees with a user or contributor claim that the repo already contradicts.
 
-The canonical shared contract lives at `.agents/skills/codex-skill-authoring/references/truth-first-operating-kernel.md`. Use that file as the source of truth for claim labels, evidence order, domain probes, and agent handoff shape.
+The canonical shared contract lives at `.agents/skills/skill-authoring/references/truth-first-operating-kernel.md`. Use that file as the source of truth for claim labels, evidence order, domain probes, and agent handoff shape.
 
 1. Extract material claims and inspect their owning code, generated contracts, schemas, tests and relevant runtime evidence.
 2. Classify them as `already_exists`, `partially_exists`, `missing`, `future_state_only`, `wrong_direction` or `needs_verification`.
@@ -341,6 +347,7 @@ Subagents improve evidence quality; they do not replace repo skills, workflow ch
 3. Do not delegate final approval, merge, deploy, branch authority, or release recommendations.
 4. Require delegated handoffs to include claim inspected, classification, evidence checked, current repo truth, real gap, suggested boundary, blind-acceptance risk, scope, inspected surfaces, assumptions, validations, and unresolved risks.
 5. Only current members of the live GitHub `pipeline-editors` team may authorize changes to protected CI policy and the core `.agents` fundamentals listed in CODEOWNERS. Team membership, not names in instructions or a saved roster, controls this authority. Other contributors may propose a patch; the current-head owner must review it before it is accepted. Require explicit approval for the current protected change; possession of an owner's CLI credentials, broad task autonomy or an unrelated earlier approval is not permission to change these principles. The owner's explicitly approved bounded plan supplies authorization only for that plan; other contributors require a current-head owner review.
+6. Verify active operator roles and capabilities before reporting a governance or review blocker. Check live authenticated identity (`gh api user`), live `hushh-labs` team memberships (`pipeline-editors`, `deploy-production`, `deploy-uat`, `deploy-dev`, `allowed-maintainers-to-approve`), and active local cloud credentials when relevant, then apply `.agents/skills/repo-operations/references/admin-release-sop.md` (and `dev-uat-admin-landing.md` for Dev/UAT). Use `./bin/hushh agents review-route --pr <number> --apply` instead of adding ad-hoc personal reviewers. Do not claim an authorized `pipeline-editors` author's green PR is blocked on another reviewer solely because GitHub cannot count a self-review; run the read-only `./bin/hushh agents admin-merge` preflight receipt and execute `--apply` only upon explicit owner authorization for that exact verified head. Never waive CI, never run raw `--admin` bypasses, and treat merge, UAT deploy, production deploy, and native release as separate authorized transitions.
 
 ## Project-Wide Signed-in Browser Default
 
@@ -366,20 +373,36 @@ For browser tests that depend on an unlocked vault, decrypted information, or a 
 5. Test cold-session recovery separately by reauthenticating and re-unlocking; never persist a vault key merely to survive refresh.
 6. Route PKM preservation, rollback, scope, and exact-payload acceptance through workflow and skill `pkm-upgrade-rehearsal`. Exact decrypted evidence is allowed only when explicitly requested, only under ignored `tmp/`, and never as a default artifact.
 
+## Project-Wide Release Funnel, Feature Switching & Uniform Version Gate (HARD RULE)
+
+Every developer and coding agent follows one deterministic delivery funnel, one version number, and one release clock (`docs/operations/releases/release-control-and-versioning.md`):
+
+1. **One-Way Developer Funnel (`dev` intake -> Release Train -> `uat` -> `main`):**
+   - Branch ordinary feature, fix, UX, and dependency work from `origin/dev` and target `dev` (`gh pr create --base dev`).
+   - Direct feature or fix PRs into `uat` are blocked by `scripts/ci/verify-pr-base-policy.py` (enforced locally by `./bin/hushh agents pre-pr` and in CI `PR Base Policy`). Only converged Release Train cuts (`train/YY.M.N`, `release/*`, `ops/promote-dev-to-uat*`), Main parity syncs (`ops/sync-main-to-uat*`, `ops/backsync-*`), or explicit urgent UAT-only emergencies (`hotfix/uat-*`, carrying an immediate back-sync-to-`dev` obligation) may target `uat`.
+   - Protected CI, release-control, and governance changes branch from `origin/main` and target `main`, then sync downstream into `uat` and `dev`.
+2. **Multi-Step Feature Switching (Project 79):**
+   - When a capability spans multiple PRs, open one Product Plan on **Hussh Action Items (Project 79)** naming its runtime capability switch, enable the switch in `dev` for continuous integration testing, and keep it OFF in `uat` and `production` until all steps are complete. This guarantees `dev` stays releasable as a converged `train/YY.M.N` cut at any moment without blocking urgent fixes.
+3. **Single Source of Truth for Uniform `YY.M.N` Versioning (`config/release-version.json`):**
+   - Never hand-edit version numbers in `hushh-webapp/package.json`, `consent-protocol/pyproject.toml`, `deploy/pod-release.json`, `hushh-webapp/ios/App/App.xcodeproj/project.pbxproj`, or `hushh-webapp/android/app/build.gradle` independently.
+   - `config/release-version.json` owns the canonical `YY.M.N` version (strict three-integer SemVer with no leading zeros, e.g., `26.12.1`) and Android resubmit slot (`R = 0..9` in `YYMMNNNNR`). CI `Governance` (`release-version-parity`) and `./bin/hushh release verify-versions` fail closed on any surface drift. Advance releases only via `./bin/hushh release bump <YY.M.N|--next>` (or realign via `./bin/hushh release sync-versions`).
+4. **Standardized Release Clock (`UTC` Only):**
+   - **`UTC`** (`Etc/UTC`, ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`) is the sole canonical timezone for `YY.M.N` month rollovers (`00:00:00Z` on the 1st of the UTC month), release train cuts, deployment tags, Release Control Center timestamps, and release signoffs. Never compute release dates or month rollovers from a developer's local laptop timezone (PT, IST, etc.).
+
 ## Project-Wide Branch Discipline Gate (HARD RULE)
 
-This is a hard, non-negotiable rule for every coding-agent task in this repo. It exists because agents have repeatedly drifted: auto-creating branches, leaving the developer parked on a stray branch, and leaving temp branches uncleaned. Do not repeat this.
+This is a hard, non-negotiable rule for every coding-agent task in this repo. It exists because agents have repeatedly drifted: editing on stale root checkouts, spawning redundant ad hoc branches, leaving developers parked on stray branches, and leaving temporary worktrees uncleaned. Do not repeat this.
 
 Freshness drift or a newer Main head can require branch resynchronization and
 CI revalidation; neither that drift nor green CI authorizes deployment to an
 environment the current request did not ask to deploy.
 
-1. Record the developer's active branch at the start of any branch, CI, PR, merge, deploy, or validation work, and treat it as the branch you MUST return to.
-2. NEVER create a new branch for follow-up, continuation, "phase N", "it felt cleaner", or ship-convenience reasons without either (a) an explicit user request for a new branch, or (b) a genuine isolation need (an isolated `main` hotfix, or unrelated unsafe in-flight work). When in doubt, continue on the existing development branch and cherry-pick across named existing branches.
-3. NEVER end a task with the developer parked on a different branch than where they started, unless they explicitly asked for that final state. If branch switching happened during the task, switch back to the developer's branch before handoff and state that you did.
-4. ALWAYS delete temporary branches you created (local AND remote) once the work is safely preserved on the kept branches. Before deleting, verify every unique piece (commits/files) is represented on a branch you are keeping; only then delete. Close any throwaway PR opened from that temp branch.
-5. After cleanup, leave agent-owned changes committed or explicitly handed off, and the developer on their original branch. Preserve all pre-existing edits and independently active worktrees. Retain temporary branches with unique unintegrated work or open reviews, record why, and remove them only after preservation is verified. State the final branch and cleanup.
-6. If you discover a stray branch you created earlier, self-correct: move its real commits onto the correct existing branch(es), delete the stray (local and remote if pushed-but-unmerged), and report the correction.
+1. Keep the root workspace checkout parked cleanly on the **active base branch** (`dev` by default for ongoing development, or `uat` when explicitly working a UAT release/fix stream) and synced with `origin/<active-base>`, so local servers and inspections always see fresh base state. If the developer explicitly started work on a named feature branch, record it as the preservation/return target.
+2. Isolate task implementation, fixes, and PRs inside an **ephemeral registered task worktree** created from fresh `origin/<active-base>` (e.g., under `~/.local/share/hushh-task-worktrees/<task>`) and tracked under the Local Resource and Process Lifecycle Gate (items 8–9). When continuing work already open on an active task worktree or user-named branch, stay on that branch instead of spawning redundant "phase N" or duplicate temp branches.
+3. NEVER leave the root workspace detached, parked on `main` (unless explicitly requested), or parked on a temporary branch. When switching active bases (`dev` ↔ `uat`) is requested, verify the root checkout ends cleanly on the requested active base.
+4. ALWAYS delete temporary task branches (local AND remote) once every commit is safely merged/integrated onto its target base (`main`, `uat`, `dev`), downstream syncs are complete, and any throwaway PR is closed. Before removing anything, verify every unique commit/file is represented on a kept branch.
+5. After landing and verification, permanently remove all session-created temporary worktrees (unlink checkout-local dependency symlinks without recursing into shared targets, then `git worktree remove <path>` without `--force`), fast-forward the root active base checkout, preserve all pre-existing edits and independent peer worktrees, and report final branch, worktree, and reclaimed disk state.
+6. If you discover a stray branch or orphaned task worktree you created earlier, self-correct: move its real commits onto the proper target base/worktree, remove the stray checkout/branch (local and remote if unmerged), and report the correction.
 
 This gate is enforced by judgment, not just docs: violating it (auto-branching, abandoning the developer on a stray branch, or leaving temp branches behind) is a defect to be corrected immediately, not an acceptable shortcut.
 

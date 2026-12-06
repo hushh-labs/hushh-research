@@ -1,37 +1,55 @@
 # Memory and PKM
 
-[Modules](README.md)
+[Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)
 
-[Architecture](../README.md) · [Documentation](../../README.md)
-
-Let One retain useful personal context while keeping durable storage and disclosure under owner control.
+`hussh` separates **sovereign personal capital** (structured encrypted PKM domains governed by consent scopes) from **owner-private agent memory** (working context and Personal Wiki pages that help **One** serve you without automatically exposing your life to external requesters).
 
 ## Visual Map
 
 ```mermaid
-flowchart LR
-  review["Owner-reviewed context"]
-  markdown["Canonical Markdown memory"]
-  encrypted["Encrypted PKM record"]
-  scope["Selected recall or scoped export"]
-  review --> markdown
-  markdown --> encrypted
-  encrypted --> scope
+flowchart TB
+  chat["Owner Chat & Notes"]
+  bg["Quarantined Connector Prep<br/>Provenance Tagged"]
+  wiki["Owner-Private Memory & Personal Wiki<br/>Never Directly Shared"]
+  replica["Encrypted Device Read Replica<br/>Sub-150ms Chats & Wiki"]
+  pkm["Structured Encrypted PKM Domains<br/>Explicit Owner Confirmation"]
+  export["Consent-Scoped External Export<br/>attr.* Scopes"]
+
+  chat --> wiki
+  chat --> replica
+  wiki -.->|"Sealed snapshot"| replica
+  bg -->|"High-signal only"| wiki
+  bg -.->|"Staged for unlock"| pkm
+  wiki -->|"Confirmed projection"| pkm
+  pkm -->|"Explicit consent token"| export
 ```
 
-## Principal journey
+## Owner journey
 
-Review and save context, encrypt the update, then explicitly recall or disclose the information needed for a task.
-
-## Components and dependencies
-
-Current chat memory is one canonical Markdown document in the encrypted PKM one_memory domain. Its schema is one.memory.md.v1 and its present limit is 18,000 characters. Derived exports are compatibility views.
+1. **Remember naturally:** Share preferences, commitments, or notes with One, or review quiet connector takeaways tagged with explicit provenance (`from Mail`, `from Calendar`, `from Drive`). Rolling Main Chat and Personal Wiki render in `0ms to 150ms` from the device's encrypted IndexedDB replica across reload and idle lock without blocking behind a waking sandbox.
+2. **Stay protected from poisoning:** External connector text can never overwrite owner-stated preferences or consent rules, and low-signal noise (newsletters, promos, OTPs) is filtered out.
+3. **Control Vault capital:** Financial, tax, or identity records discovered in background prep never silently overwrite the Sovereign Vault; they stage as encrypted 1-tap proposals for your next unlock.
+4. **Forget cleanly:** Revoking a fact appends a durable tombstone and propagates erasure across consented surfaces.
 
 ## Trust boundary and limits
 
-Operational state, provider caches and discovery metadata are not durable personal memory. A proposed independent wiki/blob store is not the current implementation. Scopes govern external requests; possessing memory is not permission to share it.
+> [!IMPORTANT]
+> **Possessing Memory Is Not Permission to Share It:** Both `one_memory` and `one_wiki` are strictly owner-private (`shareable: "never"`). Only confirmed projections written into structured PKM domains participate in external `attr.*` consent scopes.
 
-## Implementation and operation
+- Operational metadata, provider caches, and discovery hints are never durable personal memory.
+- Encrypted Personal Wiki (`<prefix>/wiki/v1/`, reserved `one_wiki` namespace, `hot.md <= 8,000` chars), Markdown memory (`one_memory`), and Rolling Main Chat share one encrypted per-owner namespace without Hub plaintext, flushing compacted recovery checkpoints on clean sandbox shutdown.
+
+## Related references
 
 - [PKM storage and contracts](../../../consent-protocol/docs/reference/personal-knowledge-model.md)
 - [Memory workspace](../memory-workspace.md)
+- [Personal Wiki Memory design](../../roadmap/personal-wiki-memory-plan.md)
+
+<details>
+<summary><strong>For coding agents: memory custody & PKM invariants</strong></summary>
+
+- **Zero-loss upgrades:** Any PKM schema evolution must prove zero-loss migration with historical fixtures and rollback under `pkm-upgrade-rehearsal`.
+- **Commit-log isolation & local read replica:** Pod memory records are sealed with owner AAD; replay must filter strictly by `hushh_id` and respect tombstones in sequence order. Client read-through caches for Rolling Main Chat (`hushh-webapp/lib/agent/agent-chat-history-cache.ts`) and Personal Wiki (`hushh-webapp/lib/files/files-cache.ts`) store only AES-256-GCM ciphertext in `hushh-owner-ui-cache` across reload and idle lock.
+- **Verification:** Run `pod_memory`, `wiki_memory`, and `pkm` pytest suites plus `test_pod_config.py`.
+
+</details>

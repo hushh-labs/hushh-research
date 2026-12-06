@@ -71,9 +71,12 @@ accepts the address only when the token's audience, expiry, verified email, and
 exact runtime-service-account allowlist match. Raw or forged forwarding headers
 fall back to the direct ingress bucket.
 UAT admission requires shared Redis storage, so autoscaling cannot multiply an
-in-process abuse allowance. The UAT deploy attaches the repository variable
-`UAT_VPC_CONNECTOR` to both services with private-range egress; the cohort stays
-off until that connector and the Redis secret are live.
+in-process abuse allowance. When configured, the UAT deploy attaches the
+environment variable `UAT_VPC_CONNECTOR` (with private-range egress) and binds
+`RATE_LIMIT_STORAGE_URI` on both services; when `UAT_VPC_CONNECTOR` is unset
+(the retired default while the cohort remains off), UAT clears any VPC
+connector, skips binding `RATE_LIMIT_STORAGE_URI`, and falls back to
+process-local in-memory rate limiting matching Dev and Production.
 
 ## Database and Import
 

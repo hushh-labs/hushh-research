@@ -2,44 +2,52 @@
 
 [Documentation](../README.md)
 
-One helps you work with the information and services you choose: remember useful
-context, find and organize documents, connect accounts and take reviewed actions.
-Hussh is the platform and trust infrastructure; One is the private agent you use.
+**hussh** is the platform and trust infrastructure; **One** is the private Personal Information Agent working strictly for you. Private compute, model processing, and encryption at rest are separate, explicit choices rather than bundled promises.
+
+**One** helps you remember useful context, organize encrypted documents, connect everyday services, and review requests to share specific slices of your information without exposing your vault.
 
 ## Visual Map
 
 ```mermaid
-flowchart LR
-  owner["You set the purpose"]
-  one["One understands and coordinates"]
-  services["Selected information and services"]
-  review["Review sensitive actions or sharing"]
-  outcome["Verified result"]
+flowchart TB
+  owner["You set the goal"]
+  one["One Root Agent"]
+  memory["Encrypted Memory, Wiki & Files"]
+  services["Opted-In Services & AI Models"]
+  review["Explicit Review for Sensitive Actions"]
+  outcome["Verified, Reversible Outcome"]
+
   owner --> one
+  one <--> memory
   one --> services
   services --> review
   review --> outcome
   outcome --> owner
 ```
 
-## Start with your journey
+## Guides
 
-- [Capabilities and availability](capabilities.md): understand what each hosting choice supports.
-- [Personal-agent principles](principles/agent-ontology.md): loyalty, consent and duty of care.
-- [Connections and invitations](connections/README.md): choose whom and what to connect.
-- [Memory](../architecture/modules/memory.md): how One remembers and how sharing differs.
-- [Files and documents](../architecture/modules/files.md): encrypted files and bounded processing.
-- [Sharing and MCP](../architecture/modules/sharing.md): requests, scopes and explicit release.
+| Topic | Guide |
+| --- | --- |
+| Capabilities across hosting choices | [Capabilities and availability](capabilities.md) |
+| Loyalty, consent, and duty-of-care ontology | [Personal-agent principles](principles/agent-ontology.md) |
+| Custody, recovery, revocation, and erasure | [Private-agent requirements](principles/private-agent-requirements.md) |
+| Choosing whom and what to connect | [Connections and invitations](connections/README.md) |
+| How One remembers and how sharing differs | [Memory and PKM](../architecture/modules/memory.md) |
+| Encrypted files and bounded document workflows | [Files and documents](../architecture/modules/files.md) |
+| Scoped requests, circles, and external sharing | [Sharing and MCP](../architecture/modules/sharing.md) |
 
-Private compute, model processing and encryption are separate decisions. A model
-can process information you explicitly disclose; encryption at rest does not make
-that processing invisible to the provider. See the [trust boundaries](../architecture/modules/identity.md).
-
-Product descriptions explain source behavior. Live availability depends on your
-environment, hosting selection, permissions and installed version. Proposed
-capabilities belong in the [roadmap](../roadmap/README.md).
+> [!NOTE]
+> A model processes only the information you explicitly disclose; encryption at rest protects storage custody rather than blinding an active model call. See [Identity, vault, and consent](../architecture/modules/identity.md) for the exact trust boundary.
 
 ## Further reading
 
-- [Hussh Vision](principles/README.md)
+- [hussh Vision](principles/README.md)
 - [Product and implementation terminology](terminology.md)
+
+<details>
+<summary><strong>For coding agents: product naming contract</strong></summary>
+
+- Use lowercase `hussh` for the platform in prose, capitalized `One` for the root private agent (`Kai` is the finance specialist), and `information` instead of `data` in human prose. Preserve literal compatibility identifiers under [brand and compatibility contract](../operations/brand-and-compatibility-contract.md).
+
+</details>

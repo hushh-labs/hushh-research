@@ -1,6 +1,6 @@
 import { reviewBoardBooking, type CalendarBoardBookingInput, type CalendarBoardBookingReview, type CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 export type { CalendarBoardBookingInput, CalendarBoardBookingReview, CalendarExecution } from "@/lib/calendar/calendar-board-booking";
-import { ownerContentIsPrivate } from './private-agent-specialist-chat';
+import { ownerRequiresByocIsolation } from '@/lib/one/byoc-isolation';
 import { privateGoogleStatus, disconnectPrivateGoogle, confirmPrivateGoogleAction, requireSharedGoogleExchange, PrivateGoogleUnsupportedError } from './private-google-connections';
 import { privateCalendarEvents } from "./private-google-task-sources";
 import { ApiService } from "@/lib/services/api-service";
@@ -18,6 +18,7 @@ export type GoogleCalendarAccount = {
   connected: boolean;
   access_level: "read" | "manage" | null;
   calendar_list_access: boolean;
+  gmail_read_enabled?: boolean;
   guest_photo_access?: boolean;
   scope_csv?: string;
   grant_generation?: string;
@@ -43,6 +44,7 @@ type NativeOAuthStart = {
   include_calendar_list?: boolean;
   include_guest_photos?: boolean;
   include_meeting_files?: boolean;
+  include_mail_access?: boolean;
 };
 
 import type { CalendarEventTime, CalendarEventSummary, CalendarEventsResponse } from "@/lib/calendar/calendar-event-types";
@@ -74,9 +76,8 @@ export type CalendarBoardConflict = {
 };
 export type CalendarBoardDay = {
   date: string; time_zone: string; duration_minutes: 15 | 30 | 60;
-  accounts: CalendarBoardAccount[]; complete: boolean; conflicts_complete: boolean;
+  accounts: CalendarBoardAccount[]; people?: CalendarInvitationsResponse["people"]; complete: boolean; conflicts_complete: boolean;
   conflicts: CalendarBoardConflict[]; shared_free_windows: CalendarOpening[]; checked_at: string;
-  people?: Record<string, { userId: string; displayName: string | null; photoUrl: string | null }>;
 };
 export type CalendarEventRef = { account_id: string; calendar_id: string; event_id: string };
 export type CalendarConflictPreview = {
@@ -99,7 +100,7 @@ export type CalendarInvitationsResponse = { account_email?: string; events: Cale
 export type CalendarAttendanceReview = { exact_time?: boolean; response_status?: "accepted" | "declined" | "tentative"; calendar_id?: string; conflicts?: CalendarEventSummary[]; unchecked_calendars?: string[]; openings?: CalendarOpening[]; review_id: string; review_token: string; title: string; start?: CalendarEventTime; end?: CalendarEventTime; recipient: string | null; subject: string | null; message: string | null; rescheduling_link: string | null; sender_label: string | null; expires_at: string };
 export type CalendarAttendanceResult = { calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null };
 export type CalendarWindowParams = { vaultOwnerToken: string; date: string; timeZone: string; startTime: string; endTime: string; durationMinutes: 15 | 30 | 60 };
-type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string };
+type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean };
 
 /** Typed transport for the Calendar API. Components never call fetch directly. */
 export class GoogleCalendarService {
@@ -107,7 +108,7 @@ export class GoogleCalendarService {
     idToken: string,
     userId: string,
   ): Promise<GoogleCalendarStatus> {
-    if (await ownerContentIsPrivate()) {
+    if (await ownerRequiresByocIsolation()) {
       const value = await privateGoogleStatus('calendar');
       return { configured: true, connected: value.status === 'connected' && value.capabilities.read, status: value.status === 'absent' ? 'disconnected' : value.status === 'connected' && !value.capabilities.read ? 'needs_reauth' : value.status, access_level: value.accessLevel, scope_csv: '' };
     }
@@ -194,6 +195,7 @@ export class GoogleCalendarService {
     accessLevel: "read" | "manage";
     includeCalendarList?: boolean;
     includeMeetingFiles?: boolean;
+    includeMailAccess?: boolean;
     additional?: boolean;
     accountId?: string;
   }): Promise<NativeOAuthStart> {
@@ -206,7 +208,7 @@ export class GoogleCalendarService {
           Authorization: `Bearer ${params.idToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ access_level: params.accessLevel, ...(params.includeCalendarList ? { include_calendar_list: true } : {}), ...(params.includeMeetingFiles ? { include_meeting_files: true } : {}), ...(params.additional ? { additional: true } : {}), ...(params.accountId ? { account_id: params.accountId } : {}) }),
+        body: JSON.stringify({ access_level: params.accessLevel, ...(params.includeCalendarList ? { include_calendar_list: true } : {}), ...(params.includeMeetingFiles ? { include_meeting_files: true } : {}), ...(params.includeMailAccess ? { include_mail_access: true } : {}), ...(params.additional ? { additional: true } : {}), ...(params.accountId ? { account_id: params.accountId } : {}) }),
       },
     );
     if (!response.ok)
@@ -257,7 +259,7 @@ export class GoogleCalendarService {
     userId: string,
     accountId = "default",
   ): Promise<GoogleCalendarStatus> {
-    if (await ownerContentIsPrivate()) {
+    if (await ownerRequiresByocIsolation()) {
       await disconnectPrivateGoogle('calendar');
       return this.status(idToken, userId);
     }
@@ -288,9 +290,15 @@ export class GoogleCalendarService {
     userId: string;
     proposalId: string;
     accountId?: string;
+    reviewContract?: 1;
+    isEffectCurrent?: () => boolean;
   }): Promise<CalendarExecution> {
-    if (await ownerContentIsPrivate()) {
-      const value = await confirmPrivateGoogleAction(params.proposalId, 'calendar');
+    const privateOwner = await ownerRequiresByocIsolation();
+    if (params.isEffectCurrent?.() === false) {
+      throw new DOMException("The Calendar account changed.", "AbortError");
+    }
+    if (privateOwner) {
+      const value = await confirmPrivateGoogleAction(params.proposalId, 'calendar', params.reviewContract);
       if (!['create', 'reschedule', 'cancel'].includes(String(value.action)) || !value.event || typeof value.event !== 'object') throw new Error('Your agent could not confirm the Calendar outcome.');
       return value as CalendarExecution;
     }
@@ -298,6 +306,7 @@ export class GoogleCalendarService {
       "/api/one/calendar/proposals/execute",
       {
         method: "POST",
+        isEffectCurrent: params.isEffectCurrent,
         headers: {
           Authorization: `Bearer ${params.vaultOwnerToken}`,
           "Content-Type": "application/json",
@@ -306,6 +315,7 @@ export class GoogleCalendarService {
           user_id: params.userId,
           proposal_id: params.proposalId,
           ...(params.accountId ? { account_id: params.accountId } : {}),
+          ...(params.reviewContract === 1 ? { review_contract: 1 } : {}),
         }),
       },
     );
@@ -334,7 +344,7 @@ export class GoogleCalendarService {
     endAt: string;
     signal?: AbortSignal;
   }): Promise<CalendarEventsResponse> {
-    if (await ownerContentIsPrivate()) return privateCalendarEvents(params);
+    if (await ownerRequiresByocIsolation()) return privateCalendarEvents(params);
     const response = await ApiService.apiFetch("/api/one/calendar/events", {
       method: "POST",
       signal: params.signal,
@@ -384,14 +394,14 @@ export class GoogleCalendarService {
   }
 
   static async invitations(params: { firebaseIdToken: string; timeZone: string; accountId?: string; selectedCalendarId?: string; selectedEventId?: string; startAt?: string; endAt?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarInvitationsResponse> {
-    if (await ownerContentIsPrivate()) throw new PrivateGoogleUnsupportedError("Calendar invitation review");
+    if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError("Calendar invitation review");
     const result = await scheduleRead<CalendarInvitationsResponse>("invitations", { time_zone: params.timeZone, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), ...(params.selectedCalendarId ? { selected_calendar_id: params.selectedCalendarId } : {}), ...(params.selectedEventId ? { selected_event_id: params.selectedEventId } : {}), ...(params.startAt ? { start_at: params.startAt } : {}), ...(params.endAt ? { end_at: params.endAt } : {}) }, params);
     if (!result || !Array.isArray(result.events) || !Number.isInteger(result.pending_count) || !Array.isArray(result.unreadable_calendars) || result.events.some(event => !event.id || !event.calendar_id || !["needsAction", "accepted", "declined", "tentative"].includes(event.response_status))) throw new GoogleCalendarError("Invitations could not be checked.", "calendar_invalid_response", 502);
     return result;
   }
 
   private static attendanceReviewBody(params: Omit<AttendanceReviewInput, "vaultOwnerToken">) {
-    return { ...this.windowBody(params), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), event_id: params.eventId, calendar_id: params.calendarId || "primary", offer_times: params.offerTimes, send_message: params.sendMessage ?? false, mail_only_retry: params.mailOnlyRetry ?? false, exact_time: params.exactTime ?? false, message: params.message, ...(params.declineReason?.trim() ? { decline_reason: params.declineReason.trim() } : {}), ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}), ...(params.responseStatus ? { response_status: params.responseStatus } : {}) };
+    return { ...this.windowBody(params), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), event_id: params.eventId, calendar_id: params.calendarId || "primary", offer_times: params.offerTimes, send_message: params.sendMessage ?? false, mail_only_retry: params.mailOnlyRetry ?? false, exact_time: params.exactTime ?? false, message: params.message, compose_message: params.composeMessage ?? false, ...(params.declineReason?.trim() ? { decline_reason: params.declineReason.trim() } : {}), ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}), ...(params.responseStatus ? { response_status: params.responseStatus } : {}) };
   }
 
   static reviewAttendance(params: AttendanceReviewInput): Promise<CalendarAttendanceReview> {

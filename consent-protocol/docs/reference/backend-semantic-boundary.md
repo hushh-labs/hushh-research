@@ -1,5 +1,20 @@
 # Backend Semantic Boundary
 
+### Declared: Calendar request review ceiling
+
+The existing Calendar manifest owns `request_scope` meaning through a tool-free
+single turn over authenticated current/queued owner messages only. It uses the
+same admitted model as One. The host validates the closed action set, exact quote
+provenance and owner/conversation/invocation/message binding; it never classifies
+read-only language with keywords or infers an action from provider content.
+Before any read it freezes an expiring private receipt, initially denying reviews
+while assessment is pending. Missing, failed or expired authority cannot stage a
+booking, RSVP review or manage-permission card. Existing OAuth consent and the
+exact browser-confirmed executor remain independent. Scope refusal is recorded
+as `calendar.proposal_refused`, never as a successful provider action. Provider-free
+Chat runner tests cover enforcement; actual model interpretation and deployed
+provider behavior require separate read-only qualification.
+
 ### Declared: recipient-requested Finance object review
 
 `one_adk/finance_share_context.py` admits an explicit recipient-selected curated
@@ -368,11 +383,11 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   `personal_documents`, or `kept`. It reads the first few hundred characters of the
   owner's own file under the owner's live grant, in memory, through the existing
   fenced `read_file_content` read and isolated parser. Its definitions of the four
-  groups are data in `drive_groups/data/groups.json`, not code.
+  groups are information in `drive_groups/data/groups.json`, not code.
 - Output: `Placement` in `drive_groups/contract.py`: `group` (None when kept),
   `candidate`, `best_class`, `confidence` (a Platt-calibrated score fitted on labelled
   fixtures, not a measured accuracy), `margin`, a closed `reason`, the three signal
-  readings, the data `version` and `group_source = organizer_v1`.
+  readings, the information `version` and `group_source = organizer_v1`.
 - Authority: none. A placement grants no sharing, consent, search or reading
   authority and never writes to the person's Google Drive. A file below the
   confidence, margin or agreement thresholds is kept, with its text start and
@@ -380,7 +395,7 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   A label from the Documents gene or the owner's own move wins over `organizer_v1`,
   and the rate at which they disagree is the measure of the aid; when an agent
   label replaces it, the aid is deleted.
-- Validators: every number in the data files is checked on load (finite, bounded,
+- Validators: every number in the information files is checked on load (finite, bounded,
   closed class list, unit-length vectors, non-negative weights). The weights,
   calibration and thresholds are fitted offline by
   `consent-protocol/scripts/train_drive_groups.py` and never edited by hand; a
@@ -453,7 +468,7 @@ planner. No content/OCR/extraction/indexing or second model enters this path.
 Historical policy readers and V1 digests remain unchanged; existing paid/approved
 membership cannot be reinterpreted without a new request revision. The activity
 union is file-event eligibility, not content-period proof. See
-[the operational contract](./drive-continuous-packets.md#activity-date-search-match-delivery-policy-v4)
+[the sharing & commerce contract](./consumer-scope-commerce.md)
 for limits, evidence, diagnostics, adoption, recovery and rollback. Synthetic
 planner evaluation proves only its observed bounded cases, not Drive UI parity
 or production-corpus recall.
@@ -1154,7 +1169,7 @@ would sit on the drift list above. It is declared, and scoped, as catalog search
 - Owner decisions: `ensure` and `POST /jobs` accept bounded `owner_decisions`
   (`confirmed`/`rejected`, at most 269 statements of 1 to 600 characters each),
   stored in the sealed job state under `inputs` and passed to the specialist as
-  data. The authored manifest instruction tells the model not to propose those
+  information. The authored manifest instruction tells the model not to propose those
   claims or equivalents again and never to infer an opposite. Explicit Update can
   separately approve a frozen `research_context` snapshot of saved confirmed
   statements as `owner_confirmed_research_leads` for planning and query terms.
@@ -1255,7 +1270,7 @@ No semantic keyword classifier, cloud assessor, second router or new index is
 introduced. Compatible exact-source owner corrections retain precedence. Labels
 never become content verification, sharing permission or a purchase decision.
 
-See [the owning packet contract](./drive-continuous-packets.md)
+See [the sharing & commerce contract](./consumer-scope-commerce.md)
 for enrollment, migration, recovery and privacy boundaries.
 
 ### Declared: in-app activity digest
@@ -1338,3 +1353,20 @@ agent is added.
   retries forever.
 - Live eval before promotion: mocked contract tests for the host policy only.
   Durable-fact quality on real owner activity is unmeasured.
+
+### Declared: connector connection-readiness preflight and post-tool boundary
+
+- Owner: Email, Drive, Calendar, and One ADK turn orchestration
+  (`GmailReceiptsService.preflight_mail_read_status`,
+  `PodLocalEmailReadPort.preflight_mail_read_status`,
+  `EmailChatService.handle_delegated_turn`, `agent_tree.ask_email_agent` /
+  `ask_documents_agent`, `pod_connector_tools.calendar_turn_refusal`, and
+  `external_read_boundary`).
+- Non-semantic gate only: inspects stored OAuth connection status (`status`,
+  `revoked`, granted scopes), Information Door grant presence, and pod placement
+  (`private_pod_runtime` vs `owner_cloud_agent`) strictly before invoking a
+  specialist planner LLM or emitting a post-tool `One` summary call.
+- Never inspects user message phrasing, intent keywords, or mailbox/file/event
+  text; semantically choosing which connector or operation the user asked for
+  remains exclusively inside the ADK model layers.
+

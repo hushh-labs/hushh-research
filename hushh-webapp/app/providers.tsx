@@ -1,6 +1,5 @@
 "use client";
 
-import { LivingMemoryBridge } from "@/components/profile/living-memory-bridge";
 import { LiveActivityBridge } from "@/components/profile/live-activity-bridge";
 
 /**
@@ -30,7 +29,9 @@ import { ContactInvitationSessionProvider } from "@/components/connections/conta
 import { AzureReturnBootRecovery } from "@/components/connections/azure-return-boot-recovery";
 
 import { InitialContactsBridge } from "@/components/onboarding/initial-contacts-bridge";
+import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
 import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
+import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
 import { VaultProvider } from "@/lib/vault/vault-context";
 import { StepProgressProvider } from "@/lib/progress/step-progress-context";
 import { StepProgressBar } from "@/components/app-ui/step-progress-bar";
@@ -71,6 +72,10 @@ import { FoundationPublicAmbient } from "@/components/app-ui/foundation-public-a
 import { AgentOwnerGate } from "@/components/agent/agent-owner-gate";
 import { OneVoiceReadinessProvider } from "@/lib/one-voice/readiness";
 import { AppBottomShell } from "@/components/app-ui/app-bottom-shell";
+import {
+  isProductionProfileLegalSubsurface,
+  isProductionVoiceBarSuppressedRoute,
+} from "@/lib/agent/production-visitor-posture";
 import { AgentDockProvider } from "@/components/agent/agent-dock";
 import { AmbientChromeController } from "@/components/app-ui/ambient-chrome-mask";
 import { resolveRiaRouteTabSet } from "@/lib/navigation/top-shell-tabs";
@@ -104,6 +109,8 @@ import {
   ROUTES,
   isFoundationPublicRoute,
   isOneSetupSurfaceRoute,
+  isPublicEditorialOrLegalRoute,
+  isPublicRoute,
   isRiaRoute,
 } from "@/lib/navigation/routes";
 import { useAuth } from "@/hooks/use-auth";
@@ -230,13 +237,25 @@ function AppShellFrame({ children }: ProvidersProps) {
       searchParams?.get("action") ?? null,
       searchParams?.get("circleId") ?? null,
     );
+  const productionVoiceRouteHidden = isProductionVoiceBarSuppressedRoute({
+    pathname,
+    shellPathname,
+    isAuthenticated,
+    useOnboardingChrome: chromeState.useOnboardingChrome,
+  });
+  const productionVoiceSlotSuppressed = isProductionProfileLegalSubsurface(
+    pathname,
+    searchParams,
+  );
   // Focused tasks clear the bottom command/navigation stack while keeping the
   // top shell route context. Setup pages own their bottom completion actions.
   const bottomChromeHidden =
+    productionVoiceRouteHidden ||
     hidesPersistentChrome ||
     routeLayout.route === ROUTES.ONE_SETUP ||
     routeLayout.route === ROUTES.ONE_SETUP_CONNECTIONS ||
     focusedLocationBottomTask ||
+    isPublicEditorialOrLegalRoute(pathname) ||
     focusedConnectCircleChromeFlow;
   const effectiveHideCommandBar =
     chromeState.hideCommandBar ||
@@ -391,7 +410,9 @@ function AppShellFrame({ children }: ProvidersProps) {
   // developers pages.
   const foundationVoiceOnlyChrome = isFoundationRoute && !isAuthenticated;
   const hideBottomNavigation =
-    effectiveHideCommandBar || foundationVoiceOnlyChrome;
+    effectiveHideCommandBar ||
+    foundationVoiceOnlyChrome ||
+    isPublicEditorialOrLegalRoute(pathname);
   // RIA and Foundation both use a persistent-but-pinned lower utility. Keep
   // the scroll-hide driver for ordinary signed-in navigation only.
   const nativeNavigationInstalled = useNativeNavigationInstalled();
@@ -415,6 +436,7 @@ function AppShellFrame({ children }: ProvidersProps) {
         !authLoading &&
         (pathname === ROUTES.HOME || routeLayout.route === ROUTES.ONE_MESSAGES),
       includeComposerHeight: routeLayout.route === ROUTES.ONE_MESSAGES,
+      voiceSlotSuppressed: productionVoiceSlotSuppressed,
       hidden: bottomChromeHidden,
     }),
     [
@@ -423,6 +445,7 @@ function AppShellFrame({ children }: ProvidersProps) {
       isAuthenticated,
       authLoading,
       pathname,
+      productionVoiceSlotSuppressed,
       routeLayout.route,
     ],
   );
@@ -482,7 +505,12 @@ function AppShellFrame({ children }: ProvidersProps) {
 
   useEffect(() => {
     if (authLoading || isAuthenticated || !profilePaneUrlState.open) return;
-    clearProfilePaneQuery(pathname || ROUTES.ONE_HOME, searchParams);
+    const activePathname = pathname || ROUTES.ONE_HOME;
+    // Protected routes (e.g. `/one?profile_pane=1&profile_panel=account#email-updates`)
+    // are handed off to `/login?redirect=...` by `VaultLockGuard` / `SignedInGate`;
+    // only public shell routes strip stale signed-out pane query params in place.
+    if (!isPublicRoute(activePathname)) return;
+    clearProfilePaneQuery(activePathname, searchParams);
   }, [
     authLoading,
     isAuthenticated,
@@ -640,6 +668,7 @@ function AppShellFrame({ children }: ProvidersProps) {
       <PersonaProvider>
         <RiaSurfaceScopeSync />
         <VaultProvider>
+          <PrivateMailSessionProvider>
           <OneLocationInteractionSurfaceProvider>
             <AgentRuntimeStateProvider>
               <OneVoiceReadinessProvider>
@@ -690,6 +719,7 @@ function AppShellFrame({ children }: ProvidersProps) {
                     <FinanceSharePublisher />
                     <InitialContactsBridge />
                     <ReceiptDeviceSyncBridge />
+                    <MailFollowupsVaultBridge />
                     <WalletProfileBootstrap />
                     <LocationBusAccountBridge />
                     <WorldModelProvider>
@@ -847,10 +877,10 @@ function AppShellFrame({ children }: ProvidersProps) {
                   must work from Home, not only with Profile mounted. */}
               <AccountLifecycleStepBridge />
               <NativePrivateGoogleConnectorHandoff />
-              <LivingMemoryBridge />
               <LiveActivityBridge />
             </AgentRuntimeStateProvider>
           </OneLocationInteractionSurfaceProvider>
+          </PrivateMailSessionProvider>
         </VaultProvider>
       </PersonaProvider>
     </CacheProvider>
@@ -871,6 +901,9 @@ export function Providers({ children }: ProvidersProps) {
         <KeyboardInsetManager />
         {/* Step-based progress bar at top of viewport */}
         <StepProgressBar />
+        {/* Register native feedback ownership before route effects can publish
+            a toast during the first native presentation admission. */}
+        <NativeFeedbackToaster />
         <AuthProvider>
           <AzureReturnBootRecovery />
           <AuthenticatedFeedStream />
@@ -895,7 +928,6 @@ export function Providers({ children }: ProvidersProps) {
             </RenderPerfProfiler>
           </Suspense>
         </AuthProvider>
-        <NativeFeedbackToaster />
         <Toaster
           position="top-center"
           closeButton

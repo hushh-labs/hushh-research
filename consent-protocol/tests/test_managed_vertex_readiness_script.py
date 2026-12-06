@@ -26,6 +26,7 @@ async def test_uat_requires_complete_vertex_bundle_without_duplicate_legacy_prob
 ):
     from unittest.mock import AsyncMock
 
+    from hushh_mcp import constants
     from hushh_mcp.managed_ai_config import PROFILE_PATH, load_profile
     from hushh_mcp.one_voice.config import OneVoiceLiveConfig
     from scripts import probe_managed_capabilities, probe_managed_text, verify_azure_pwm_runtime
@@ -38,6 +39,9 @@ async def test_uat_requires_complete_vertex_bundle_without_duplicate_legacy_prob
     monkeypatch.setenv("MANAGED_READINESS_MODE", mode)
     monkeypatch.setenv("HUSHH_MANAGED_VERTEX_PROBE_MODE", "full")
     profile = load_profile("uat")
+    # Collection can import the fleet constant under a different environment.
+    # This fixture models a fresh UAT runtime, not that earlier process state.
+    monkeypatch.setattr(constants, "GEMINI_MODEL", profile["text_model"])
     binding = SimpleNamespace(project=profile["project"])
     monkeypatch.setattr(module, "_readiness_bindings", lambda: (binding, binding.project, binding))
     monkeypatch.setattr(module, "_managed_manifest_models", lambda: (profile["text_model"],))
@@ -838,7 +842,7 @@ async def test_chat_credit_project_requires_a_successful_runtime_identity_probe(
             self.project = project
 
         async def generate_content_async(self, *_args, **_kwargs):
-            if self.project == "hushh-gemini-bridge" and scenario == "billing_denied":
+            if self.project == "hushh-pda-uat" and scenario == "billing_denied":
                 raise RuntimeError("Billing is not enabled")
             if scenario == "resource_exhausted":
                 error = RuntimeError("Synthetic structured provider response")
@@ -865,7 +869,7 @@ async def test_chat_credit_project_requires_a_successful_runtime_identity_probe(
     chat_probe = next(p for p in report["probes"] if str(p["probe"]).startswith("one_chat:"))
     chat_available = scenario == "success"
 
-    assert report["one_chat_project"] == "hushh-gemini-bridge"
+    assert report["one_chat_project"] == "hushh-pda-uat"
     assert report["one_chat_probe_ok"] is chat_available
     assert chat_probe["ok"] is chat_available
     assert report["ok"] is chat_available
@@ -912,7 +916,7 @@ async def test_scoped_voice_probe_requires_the_parth_project_to_connect(
         yield None
 
     def build_client(**kwargs):
-        assert kwargs["vertex_project"] == "hushh-gemini-bridge"
+        assert kwargs["vertex_project"] == "hushh-pda-uat"
         return SimpleNamespace(aio=SimpleNamespace(live=SimpleNamespace(connect=connect)))
 
     from unittest.mock import AsyncMock
@@ -922,7 +926,7 @@ async def test_scoped_voice_probe_requires_the_parth_project_to_connect(
     monkeypatch.setattr(module, "_probe_adk_response", AsyncMock())
     monkeypatch.setattr(factory, "build_managed_live_client", build_client)
     report = await module.main()
-    assert report["one_voice_project"] == "hushh-gemini-bridge"
+    assert report["one_voice_project"] == "hushh-pda-uat"
     assert report["one_voice_probe_ok"] is connects
     assert report["ok"] is connects
     assert seen and seen[0]["model"] == "gemini-live-2.5-flash-native-audio"

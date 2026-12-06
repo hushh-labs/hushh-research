@@ -69,6 +69,56 @@ flowchart TD
   end
 ```
 
+## Your Account in typed Chat
+
+One remains the only semantic planner. A compatible signed-in app advertises
+`accountContextContract=1`; shared and private-pod ingress author the closed
+`read_account_context` declaration for that request. Saved state and caller tool
+declarations cannot enable it. The owner device uses the existing read-only
+account identity service, then the existing call-bound private-device continuation.
+No new account agent, router, memory store or provider credential enters the pod.
+
+The read returns the committed display name, masked email/phone, nullable
+verification, photo presence and the shadow observation timestamp. Missing or
+unavailable information stays unknown. The timestamp is neither signup date nor a fresh
+Firebase check. Facts and the detailed answer are removed from durable history;
+account handback names retain exact call pairing when an older binary reloads it.
+Existing chat-summary and pod-memory writers exclude tagged account answers,
+including direct raw-session calls; privacy-tag changes invalidate summary fences.
+The private answer invocation cannot call further tools. Compound requests must
+explain pending steps and their owning review rather than claim they ran.
+
+Typed `profile.update_display_name` prepares the requested value in the existing
+account editor. Opening the editor is a started result; Save performs the existing
+fresh-auth mutation. The initial draft is distinct from the stored name and is
+bound to the current owner generation. Old prepared name actions are rejected by
+the exact-revision capability evolution contract. Native voice retains its own
+confirmed identity-provider writer.
+
+The supplied `gmail-profile-your-account-440-queries-adk.xlsx` corpus contains
+440 unique requests across 49 intent families (SHA-256
+`671b231c0c05a15d55f0c754e3165963c39cf42d8c3f2bd1fbcd4b62eb4a4786`).
+Its example identities, invented account scopes and confirmation cells are test
+input, never runtime facts or authority. Coverage is classified as follows:
+
+| Workbook rows | Family | Supported behavior and limits |
+| --- | --- | --- |
+| 1-50 | Identity | Read bounded identity; preferred name uses admitted owner style. Signup date and plan remain unavailable. |
+| 51-100 | Identity changes | Name draft and native photo/phone reviews. Preferred name keeps its encrypted writer. Primary email replacement has no implementation. |
+| 101-140 | Sign-in/security | Existing sign-in and trusted-device surfaces. No invented 2FA state, all-device sign-out or provider password change. |
+| 141-180 | Language/timezone | Reply in the requested language. Style review is distinct from account locale; no saved account timezone setter. |
+| 181-220 | Plan/payouts | Existing payout navigation. No invented subscription options, prices or cancellation API. |
+| 221-270 | Information | Native Download Memory and separately governed deletion. No fabricated export link, storage inventory or generic field deletion. |
+| 271-320 | Connections | Existing connection/OAuth reviews; clarify the connector and await settled status. Profile email is not a Google grant. |
+| 321-360 | Notifications | Manual email-update choice and Save. Marketing permission is distinct from security notices and email language. |
+| 361-400 | Compound tasks | Preserve requested order and independent reviews; report partial and unsupported steps truthfully. |
+| 401-440 | Ambiguous/Hinglish | Read a clear name question directly; ask for missing values or what “account band karo” means before a change. |
+
+Contract tests exercise real ADK pause/resume and encrypted reload with synthetic
+model/provider fixtures, plus owner rotation, masked projections and name Save.
+These tests and this source classification do not establish 440 real-model passes
+or a signed-in owner journey. Live model and deployed app acceptance are separate.
+
 ## Profile research and reviewed memory save
 
 After durable onboarding completion, the ephemeral Magic Intelligence card invokes One's
@@ -143,11 +193,11 @@ see the [semantic declaration](../../../consent-protocol/docs/reference/backend-
 | Onboarding policy adjudicator | `agent_onboarding` | Validates One's typed semantic assessment against redacted journey and current-screen action state; keeps capability messaging and verified completion boundaries aligned; never a second semantic router | No tools, scopes, vault access, speaking authority, or standing authority |
 | Legacy alias | `agent_orchestrator` | Compatibility package and manifest alias for One | Must resolve to One semantics |
 | Finance specialist | `agent_kai` | Finance, portfolio, markets; RIA (advisor workspace) and Investor (personal investing) are its subagents. Finance and Investor carry read-only `get_market_quotes` and `get_ticker_news` (`hushh_mcp/one_adk/finance_market_tools.py`), which wrap the existing Kai fetchers and send providers the ticker symbol only; spending answers come from the device-computed `financial.derived_v1` summaries the browser places first in the memory packet | `agent.kai.analyze` plus finance PKM gates |
-| Wallet specialist | `agent_wallet` | Wallet (payment cards) conversation over client-executed actions (`wallet.list`, `wallet.add`, `wallet.reveal`); an AgentTool child of One, roster-gated on `ONE_WALLET_ENABLED`, with no server-side tools, no PKM context injection, and no A2A transport. Card secrets live in the reserved `wallet` PKM domain and decrypt only in the owner's browser | `agent.wallet.manage` invocation only; data leaves the vault solely through owner-approved `attr.wallet.summary.*` / `attr.wallet.secrets.*` grants |
+| Wallet specialist | `agent_wallet` | Wallet (payment cards) conversation over client-executed actions (`wallet.list`, `wallet.add`, `wallet.reveal`); an AgentTool child of One, roster-gated on `ONE_WALLET_ENABLED`, with no server-side tools, no PKM context injection, and no A2A transport. Card secrets live in the reserved `wallet` PKM domain and decrypt only in the owner's browser | `agent.wallet.manage` invocation only; information leaves the vault solely through owner-approved `attr.wallet.summary.*` / `attr.wallet.secrets.*` grants |
 | Career (resume reader) | `agent_career` | Not on the roster and not a chat specialist. Agent One itself offers hussh careers in chat through client-executed actions: `careers.list_roles` (open roles from careers.hushh.ai) and `careers.apply` (tap-only confirmation card; applies with the resume saved in the owner's PKM). `agent_career` only parses resumes for the Career page. Both actions and the parse route are off unless `ONE_CAREER_ENABLED` | `cap.career.resume` invocation only; the resume leaves the device only on the owner's tap, to careers.hushh.ai, with a receipt recorded in PKM |
 | Consent Center parent | `agent_nav` | Consent, scope review, vault friction, deletion, revocation; parent of Connections | `agent.nav.review` |
 | Identity specialist | `agent_kyc` | KYC workflow state, approved disclosure formatter, structured PKM writeback | `agent.kyc.process` and approved optional scopes |
-| Location specialist | `agent_location` | Trusted-people Location workflow | Exact location capability and data authority per flow |
+| Location specialist | `agent_location` | Trusted-people Location workflow | Exact location capability and information authority per flow |
 | Connections subagent | `agent_connections` | Nav's trusted-connection graph specialist; the Connections UI owns private runtime configuration | Exact specialist and `attr.*` authority per hop; never receives provider credentials |
 | Connected systems | `agent_connected_systems` | CRM and connected-system workflow planning | Exact specialist and `attr.*` authority per hop |
 | Email specialist | `agent_email` | Owner metadata-only inbox reads behind One's default-off typed-chat lane; existing receipts and reviewed sending remain separate | Exact `cap.email.metadata.read` invocation bound to owner, task, call and expiry; no inherited Mail write authority |
@@ -303,7 +353,7 @@ information access by itself.
 It preserves One's conversation and uses the shared external-read tool barrier and
 redacted durable receipts. The manifest-owned `agent_documents_interpreter` has no
 tools and returns `DocumentAnswer` (answer plus exact source refs). Validators reject
-invented citations, oversized data, changed selection/generation, and provider denial;
+invented citations, oversized information, changed selection/generation, and provider denial;
 they do not infer statement coverage. Live two-account selected-file acceptance is
 required before promotion. This is implemented source, not deployed UAT evidence.
 
@@ -429,8 +479,8 @@ See [One Voice Runtime Architecture](./one-voice-runtime-architecture.md) for th
 
 One may delegate; it does not widen authority.
 
-1. External MCP agents use explicit consent plus encrypted scoped exports. Hosted MCP returns ciphertext and wrapped export-key metadata, not plaintext user data.
-2. The contained external invocation preview uses `X-Consent-Token` scoped `cap.one.invoke`; this is not official A2A v1 and grants no data access.
+1. External MCP agents use explicit consent plus encrypted scoped exports. Hosted MCP returns ciphertext and wrapped export-key metadata, not plaintext user information.
+2. The contained external invocation preview uses `X-Consent-Token` scoped `cap.one.invoke`; this is not official A2A v1 and grants no information access.
 3. Specialist A2A uses `SPECIALIST_A2A_SCOPE_MAP` and must validate the least-privilege specialist scope.
 4. TrustLinks are signed delegation proofs. They are not consent tokens, vault keys, or encrypted exports.
 5. First-party compatibility routes may still carry `VAULT_OWNER` to internal specialists, but external, vendor, process, or network specialists should receive attenuated specialist tokens or encrypted scoped exports instead.

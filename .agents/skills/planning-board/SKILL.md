@@ -1,6 +1,6 @@
 ---
 name: planning-board
-description: Use when inspecting, summarizing, creating, triaging, or updating work on the Hussh Engineering Core (Project 73) or Hussh Action Items (Project 79) GitHub boards.
+description: Use when inspecting, summarizing, creating, triaging, or updating work on the active Hussh Action Items (Project 79) GitHub board or reading historical Project 73 records.
 ---
 
 # Hussh Planning Board Skill
@@ -8,8 +8,8 @@ description: Use when inspecting, summarizing, creating, triaging, or updating w
 ## Purpose and Trigger
 
 - Primary scope: `planning-board-intake`
-- Trigger on `Hussh Engineering Core` or `Hussh Action Items` board summaries, issue-backed board item creation, triage, and field updates.
-- Board selection: `board_ops.py --board engineering-core` (default, Project 73) or `--board action-items` (Project 79, the `Inbox → Accepted → In Progress → Ready for QA → Done` lifecycle). Resolve statuses and fields against the live catalog; see the per-board references.
+- Trigger on `Hussh Action Items` (Project 79) board summaries, issue-backed board item creation, `YY.M.N` milestone binding, triage, and field updates.
+- Board selection: `board_ops.py --board action-items` (default, active Project 79, `Inbox -> Accepted -> In Progress -> Ready for QA -> Done` lifecycle). Closed Project 73 (`--board engineering-core`) is retired for new intake and kept strictly for historical read-only queries. Resolve statuses and fields against the live catalog; see the per-board references.
 - Avoid overlap with `repo-operations` and `repo-context`.
 
 ## Coverage and Ownership
@@ -50,9 +50,9 @@ Non-owned surfaces:
 
 ## Workflow
 
-1. Resolve live issue/project state and existing work before creating another task.
+1. Resolve live issue/project state, the canonical body and existing comments before creating or updating a task; edit the matching writer-owned record instead of posting duplicate updates.
 2. Verify the active writer identity before mutation; honor the user's CLI/connector preference. A CLI requirement means using the authenticated `gh` identity, not connector credentials.
-3. For implementation tasks, follow `references/task-handoff.md`: link verified owner/lead profiles; require a reasoned human brief with the owner's review reminder and actual review status; use `For coding agents` for implementation mechanics and acceptance evidence.
+3. For implementation tasks, follow `references/task-handoff.md`: use numbered phases starting with Phase 0 planning and alignment; open with Owner, Lead and Environment labels, followed by human-review status; link verified people; write a plain, jargon-free human decision brief with actual review status, and phase-matched agent instructions. Keep paths, code names, commands, timings and technical inventories in agent guidance; never use em or en dashes, and recheck audience placement on every edit.
 4. When creating new work, create the issue before its board item; otherwise edit the canonical issue in place.
    For Action Items, intake starts in `Inbox`; use the selected board reference for acceptance, ownership, and scheduling rules.
 5. Re-read the issue and board state after editing; verify people/reference links, preserved decisions and actual field values rather than trusting cached output.

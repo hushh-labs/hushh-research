@@ -14,7 +14,7 @@ PYCONFIG
 )
 : "${PWM_PROJECT:?Missing scheduler configuration}"
 ARGS=(--project="$PWM_PROJECT" --location="$PWM_LOCATION")
-COMMON=("${ARGS[@]}" --schedule='* * * * *' --time-zone=Etc/UTC --uri="$PWM_ORIGIN/api/internal/pwm-notifications/drain" --http-method=POST --oidc-service-account-email="$PWM_ACCOUNT" --oidc-token-audience="$PWM_ORIGIN" --attempt-deadline=180s --max-retry-attempts=3 --min-backoff=10s --max-backoff=120s)
+COMMON=("${ARGS[@]}" --schedule='*/15 * * * *' --time-zone=Etc/UTC --uri="$PWM_ORIGIN/api/internal/pwm-notifications/drain" --http-method=POST --oidc-service-account-email="$PWM_ACCOUNT" --oidc-token-audience="$PWM_ORIGIN" --attempt-deadline=180s --max-retry-attempts=3 --min-backoff=10s --max-backoff=120s)
 if [[ "${DRY_RUN:-0}" == 1 ]]; then
   printf '%s\n' "PWM scheduler: $PWM_JOB, $PWM_ORIGIN, OIDC $PWM_ACCOUNT, enabled=${ONE_PROFILE_RESEARCH_ENABLED:-false}"
   exit 0
@@ -44,7 +44,7 @@ if [[ "$STATE" == PAUSED ]]; then
   gcloud scheduler jobs resume "$PWM_JOB" "${ARGS[@]}" >/dev/null
 fi
 ACTUAL="$(gcloud scheduler jobs describe "$PWM_JOB" "${ARGS[@]}" --format='value(state,httpTarget.uri,httpTarget.oidcToken.serviceAccountEmail,httpTarget.oidcToken.audience,httpTarget.httpMethod,schedule,timeZone)')"
-EXPECTED="ENABLED"$'\t'"$PWM_ORIGIN/api/internal/pwm-notifications/drain"$'\t'"$PWM_ACCOUNT"$'\t'"$PWM_ORIGIN"$'\t'"POST"$'\t'"* * * * *"$'\t'"Etc/UTC"
+EXPECTED="ENABLED"$'\t'"$PWM_ORIGIN/api/internal/pwm-notifications/drain"$'\t'"$PWM_ACCOUNT"$'\t'"$PWM_ORIGIN"$'\t'"POST"$'\t'"*/15 * * * *"$'\t'"Etc/UTC"
 [[ "$ACTUAL" == "$EXPECTED" ]] || { echo 'PWM scheduler verification failed' >&2; exit 1; }
 gcloud scheduler jobs describe "$PWM_JOB" "${ARGS[@]}" --format=json
 echo 'PWM notification scheduler configured and verified.'

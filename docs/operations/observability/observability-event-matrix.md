@@ -80,6 +80,7 @@ Every emitted observability event carries centrally added shared params:
 
 | Event | Business purpose | Required params | Primary emitter | Destination use | Proof path |
 | --- | --- | --- | --- | --- | --- |
+| `hushh_mail_signin_screen_view` | Mail connection prompt shown to the signed-in owner once per page visit | `result` | `hushh-webapp/components/gmail/gmail-receipts-page.tsx` | Counts views of the Mail connection prompt | focused component test, GA DebugView |
 | `gmail_connect_started` | Gmail connect flow started | `action`, `result` | `hushh-webapp/lib/services/gmail-receipts-service.ts` | Gmail onboarding baseline | GA DebugView |
 | `gmail_connect_result` | Gmail web/native connect start or OAuth completion result | `action`, `result` | `hushh-webapp/lib/services/gmail-receipts-service.ts` | Connection attempts and completed connections remain separate | focused native-service test, GA DebugView |
 | `gmail_disconnect_result` | Gmail disconnect outcome | `result` | `hushh-webapp/lib/services/gmail-receipts-service.ts` | disconnect success/error rate | GA DebugView |
@@ -89,13 +90,13 @@ Every emitted observability event carries centrally added shared params:
 
 ## One feature-action observability (rollout contract)
 
-These are deliberate *feature* actions, not proof that a specialist AI agent was invoked. Each event carries only a fixed `route_id`, runtime-validated bounded `action`, and `result`. The common adapter adds environment and platform. `success`, `expected_error`, and `error` are recorded on completed, canceled/no-op, and failed paths respectively. No memory text/domain, card data or reveal, calendar contents, KYC scopes, counterparty, workflow ID, email, or error message may be sent. Count distinct account IDs only when GA4 actually receives a stable User-ID; device/browser counts remain a separate diagnostic.
+These are deliberate *feature* actions, not proof that a specialist AI agent was invoked. Each event carries only a fixed `route_id`, runtime-validated bounded `action`, and `result`. The common adapter adds environment and platform. `success`, `expected_error`, and `error` are recorded on completed, canceled/no-op, and failed paths respectively. No memory text/domain, card information or reveal, calendar contents, KYC scopes, counterparty, workflow ID, email, or error message may be sent. Count distinct account IDs only when GA4 actually receives a stable User-ID; device/browser counts remain a separate diagnostic.
 
 | Event | Bounded actions | Emitter | Dashboard interpretation |
 | --- | --- | --- | --- |
 | `one_memory_action` | `capture_prepared`, `capture_saved`, `detail_edited`, `detail_deleted`, `export_saved`, `auto_save_changed` | Memory workspace after a completed action | Memory adoption and action mix; a prepared review is not a save |
 | `one_wallet_action` | `card_added`, `card_deleted` | Owner Wallet workspace after service success | Card-management activity, never card contents or reveal count |
-| `one_calendar_action` | `connected`, `disconnected`, `chat_opened` | Calendar owner workspace, or the verified same-window OAuth callback when no popup attempt exists | Connector adoption and assistance handoffs; opening chat is not an agent answer |
+| `one_calendar_action` | `connected`, `disconnected`, `chat_opened`, `booking_create` | Calendar owner workspace, verified same-window OAuth callback or existing booking dialog | Connector adoption, assistance handoffs and observed booking results; opening chat is not an agent answer |
 | `one_kyc_action` | `access_approved`, `access_denied`, `redraft_completed`, `reply_sent`, `reply_rejected`, `workflow_refreshed` | One KYC workflow after the corresponding confirmed operation | KYC workflow progress; reply sent is counted even if subsequent encrypted PKM writeback fails |
 | `one_crm_action` | `record_created`, `record_updated`, `record_deleted` | Development-only Connected Systems workspace after confirmed mutations | Developer diagnostics only; excluded from the production founder and One capability KPIs |
 
@@ -118,7 +119,7 @@ all three surfaces.
 | `one_location_share_confirmed` | Live-location share outcome | `route_id`, `result`, selected/success/failure counts, duration bucket | `hushh-webapp/lib/observability/location-events.ts` | combined Location feature adoption and technical success | `npm run verify:analytics`, metrics Location drill-down |
 | `one_location_check_in_completed` | One-off Check-In outcome distinct from live sharing | `route_id`, `result`, selected/success/failure counts, `circle_targeted` | One Location Check-In flow | Check-In adoption and reliability | `npm run verify:analytics`, metrics Location drill-down |
 | `one_location_check_out_completed` | Confirmed end of an active nearby Check-In; excludes failed or no-op checkout attempts | `route_id`, `result=success` | One Location nearby Check-In flow, after server checkout confirmation | Check-Out completion and journey reporting | nearby Check-In component tests, observability schema test, metrics Location drill-down |
-| `one_location_sos_triggered` | Save My Soul/SMS outcome without location, message, or recipient data | `route_id`, `result`, aggregate reach counts, `has_note` | One Location SMS flow | safety-feature adoption and delivery failures | `npm run verify:analytics`, metrics Location drill-down |
+| `one_location_sos_triggered` | Save My Soul/SMS outcome without location, message, or recipient information | `route_id`, `result`, aggregate reach counts, `has_note` | One Location SMS flow | safety-feature adoption and delivery failures | `npm run verify:analytics`, metrics Location drill-down |
 | `one_location_request_sent` | Request Location send outcome | `route_id`, `result`, aggregate selected/success/failure counts, `has_note` | One Location request composer | request adoption and send reliability | `npm run verify:analytics`, metrics Location drill-down |
 | `one_location_contact_signal_synced` | Contact-sync result | `route_id`, `result`, source, count bucket, aggregate match/invite counts | `hushh-webapp/lib/contacts/use-contact-sync.ts` | contact-sync completion and quality | contact-sync tests, metrics Location drill-down |
 | `one_location_public_link_created` | Public live-location link creation | `route_id`, `result`, duration bucket, clipboard flag, active count | One Location Links flow | public-sharing creation and failure rate | `npm run verify:analytics`, metrics Location drill-down |
@@ -203,7 +204,7 @@ buckets.
 
 ## Cache Performance and UX Readiness
 
-These events are metadata-only. They must never include raw user IDs, emails, PKM payloads, workflow IDs, cache keys, prompts, portfolio values, or decrypted data.
+These events are metadata-only. They must never include raw user IDs, emails, PKM payloads, workflow IDs, cache keys, prompts, portfolio values, or decrypted information.
 
 | Event | Business purpose | Required params | Primary emitter | Destination use | Proof path |
 | --- | --- | --- | --- | --- | --- |
@@ -253,6 +254,28 @@ reset; `retry_bucket` counts failed reads in a row before this one and is
 was refused at one of its declared bounds, not that it could not be reached. On web this is an operational event and spends
 gtag's budget only above the product reserve (see Web GA4 event budget).
 
+## Career and document request operation observations
+
+These prospective emitters use the existing consent-aware transport and the
+validated owner generation plus vault epoch. Their payload is only the closed
+`action` and `result` enums; the private projection retains the event and action
+as a finite identifier. A missing or changed owner/session emits nothing, and
+each operation emits at most one terminal observation. Opening a screen or
+cancelling a draft emits none. GA4 feature-alias registration is a separate
+transport capability and must be verified on the actual serving source.
+
+| Event | Actions | Existing emitters | Source proof |
+| --- | --- | --- | --- |
+| `one_career_action` | `resume_parse`, `resume_save`, `application_send` | Career page handlers; save uses the returned commitment, application uses the existing `applyWithSavedResume` response | `career-operation-observation.test.tsx`, `one-owner-operation.test.ts`, governed transport tests |
+| `one_document_request_action` | `question_send`, `file_request_send`, `review_request` | unlocked request button, shared file-request hook and requester review panel | document request button/requester tests, `one-owner-operation.test.ts`, governed transport tests |
+
+Results describe the corresponding frontend operation observation, not proof
+that a remote object cannot exist after a timeout. A request is not file
+delivery, a review request is not completed review, and an application response
+stays successful when its separate receipt save fails. No resume, role, file,
+question, owner/recipient/request identifier, payment value or provider error
+text is sent. Historical activity is not reconstructed by these emitters.
+
 ## Declared but Not Currently Emitted
 
 These events are declared in the schema, but there is no current live emitter in the web app codebase.
@@ -263,3 +286,23 @@ These events are declared in the schema, but there is no current live emitter in
 | `mcp_ria_read_tool_called` | declared only | add emitter or remove from contract. This is a server-side MCP concern; the web client cannot emit it, and no emitter exists in `consent-protocol` either. |
 
 Do not build dashboard assumptions on declared-only events.
+
+## Calendar booking operation observation
+
+`one_calendar_action:booking_create` observes the existing Calendar booking
+dialog. A reviewed meeting is not a created event: only a provider response with
+`action=create` and a nonempty string event ID emits `success`. Board conflict
+and expired review, or the five declared account/selection/permission prewrite
+reason codes, emit `expected_error`; definite review-stage failure emits
+`error`. After execution starts, other timeout, malformed or mismatched results remain
+unconfirmed and emit no false failure/success. Cancelled or review-only flows
+emit none.
+
+The observer retains its validated owner generation, vault epoch and live
+mount/account/token context from review through confirmation, and settles at
+most once. Only the route, closed action and result leave the observer; no event
+ID, title, attendee, time, contact, content or provider diagnostic is forwarded.
+The canonical private projection preserves the booking subaction. Its generic
+blocked phase requires the reviewed private-bridge mapping; derived GA4 aliases
+require the independently reviewed feature-alias helper. These are prospective
+observations, not historical reconstruction or runtime publication proof.

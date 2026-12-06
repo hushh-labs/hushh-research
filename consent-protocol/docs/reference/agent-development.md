@@ -22,6 +22,52 @@ evaluation threshold, performance budget, kill switch, rollout, and rollback.
 Invocation authority never implies private-data access or mutation authority.
 
 
+## Email chat execution
+
+Typed Gmail chat uses `services/email_oss/runtime.py`: the installed semantic-router
+`IndexedRouter` scopes the six Email routes; LangChain `create_agent` owns the tool
+loop. `gmail_execution.py` imports the pinned upstream execution/MIME helpers;
+`vendor/PROVENANCE.md` records their exact licenses, revisions and adaptations.
+The existing OAuth vault supplies account-bound read and compose credentials.
+The UAT Mail policy selects Gemini 4 Argon on managed Vertex ADC and uses medium
+thinking. The existing graph handles tool calls and streaming. Vertex may retry
+one eligible HTTP failure before opening the stream. The turn retains its
+90-second deadline and existing tool limits. Connection checks expose the
+linked address only for an active connection and current owner authority.
+The owner clock includes local day boundaries with epoch seconds, so Gmail
+calendar-day queries can use the correct timezone without a query compiler. There is no per-message
+assessment model, custom date parser or receipt-snapshot redirect on this path.
+
+Search reads one native page (25 default, 50 maximum), with one SDK HTTP batch.
+Body retrieval is explicit; supported attachments use the existing scanner and
+isolated parser. Decimal totals accept exact numeric evidence from the current
+read. Missing amounts remain unresolved. The existing encrypted Chat session
+keeps private pagination/selection metadata and complete visible assistant
+answers; raw tool results and pending draft/memory review payloads are removed
+from durable history. Only completed exclusive Email answers supply follow-up
+context. No secondary conversation or PKM store is created.
+
+New clients advertise `emailAgentContract: 1`. Their memory proposals use the
+existing client-encrypted writer and revision/commit ledger; send/label/Trash
+proposals retain the existing app review and effect owners (25 messages per
+mailbox proposal). Native drafts support text/HTML; reviewed sends support plain
+text. Outgoing file attachments remain unsupported under the current UAT
+attachment authority; PDF/CSV reading does not grant attachment delivery. Older clients keep
+read access and their existing draft UI without unsupported new review cards.
+Legacy injected ADK/voice adapters and non-UAT deployments retain their existing
+execution paths. UAT typed chat does not invoke `MailReadPlan`; UAT configuration
+failures never fall back to it. General One relays eligible Email text
+through its existing stream queue and commits one final assistant answer.
+
+The `email_oss.turn_completed` trace and tool-result `performance` distinguish
+model calls, tool calls, actual Gmail HTTP requests, API methods for completed
+operations, first model text and total time. Gmail HTTP batches still contain
+N API methods; they are not one quota operation. These timings are not browser
+paint latency. The router is baked into images, verified offline and warmed once
+per API worker before UAT accepts traffic. Missing or corrupt router assets fail
+UAT startup; runtime routing failure stops the turn rather than bypassing it.
+No embedding network request or first-chat model download occurs.
+
 ## Visual Context
 
 Canonical visual owner: [consent-protocol](../README.md). Use that map for the top-down system view; this page is the narrower detail beneath it.
@@ -405,19 +451,19 @@ No consent needed. No side effects. Pure input-to-output.
 | `assess_fundamental_health`        | Composite health score (0-100)         |
 | `calculate_sentiment_score`        | Weighted news sentiment (-1 to +1)     |
 | `extract_catalysts_from_news`      | Extract key catalysts from articles    |
-| `calculate_valuation_metrics`      | P/E, P/B, EV/EBITDA from market data  |
+| `calculate_valuation_metrics`      | P/E, P/B, EV/EBITDA from market information  |
 | `calculate_annualized_return`      | Annualized return from price series    |
 | `calculate_annualized_volatility`  | Annualized vol from price series       |
 | `calculate_sharpe_ratio`           | Risk-adjusted return                   |
 | `calculate_return_and_risk_metrics`| Combined return, vol, Sharpe, max DD   |
 
-### fetchers.py -- External Data (5 functions, IMPURE)
+### fetchers.py -- External Information (5 functions, IMPURE)
 
 Each requires consent validation. No DB access.
 
 | Function              | Source                | Description                   |
 | --------------------- | --------------------- | ----------------------------- |
-| `fetch_sec_filings`   | SEC EDGAR (free)      | 10-K/10-Q financial data      |
+| `fetch_sec_filings`   | SEC EDGAR (free)      | 10-K/10-Q financial information      |
 | `fetch_market_news`   | Finnhub -> PMP/FMP -> NewsAPI -> Google News RSS | Recent financial news |
 | `fetch_market_data`   | Finnhub -> PMP/FMP -> yfinance -> Yahoo quote     | Price, volume, fundamentals |
 | `fetch_peer_data`     | Finnhub peers -> Yahoo Finance                          | Peer company comparisons |
@@ -427,9 +473,9 @@ Each requires consent validation. No DB access.
 
 | Function                 | Description                              |
 | ------------------------ | ---------------------------------------- |
-| `analyze_fundamentals`   | Full fundamental analysis from SEC data  |
+| `analyze_fundamentals`   | Full fundamental analysis from SEC information  |
 | `analyze_sentiment`      | Full sentiment analysis from news        |
-| `analyze_valuation`      | Full valuation analysis from market data |
+| `analyze_valuation`      | Full valuation analysis from market information |
 
 ### llm.py -- Gemini Integration (5 functions, IMPURE)
 
@@ -820,6 +866,6 @@ official A2A v1 support early.
 ## See Also
 
 - [Kai Agents](./kai-agents.md) -- Reference implementation
-- [Personal Knowledge Model](./personal-knowledge-model.md) -- Encrypted data architecture
+- [Personal Knowledge Model](./personal-knowledge-model.md) -- Encrypted information architecture
 - [Consent Protocol](./consent-protocol.md) -- Token lifecycle and validation
 - [Environment Variables](./env-vars.md) -- Backend configuration reference

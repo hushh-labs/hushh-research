@@ -54,6 +54,14 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/kai/dashboard/analysis": ROUTES.KAI_ANALYSIS,
   "/one/kai/portfolio": ROUTES.KAI_PORTFOLIO,
   "/one/kai/analysis": ROUTES.KAI_ANALYSIS,
+  // Canonical onboarding and hosting-setup aliases so deep links and bookmarks
+  // always land inside the governed setup and Back-navigation graph.
+  "/onboarding": ROUTES.ONE_SETUP,
+  "/one/onboarding": ROUTES.ONE_SETUP,
+  "/setup": ROUTES.ONE_SETUP,
+  "/one/setup/hosting": ROUTES.ONE_SETUP_CLOUD,
+  "/one/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
+  "/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
 };
 
 function routeRequest(request: NextRequest) {
@@ -145,6 +153,20 @@ function routeRequest(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = `${canonicalRoot}${pathname.slice(legacyRoot.length)}`;
     return NextResponse.redirect(url);
+  }
+
+  // RFC 8058 One-Click Unsubscribe sends `POST /email/unsubscribe/<token>` to the
+  // exact same One URL that browsers open via `GET /email/unsubscribe/<token>`.
+  // Rewrite POST requests directly to the server route handler while keeping GET
+  // on the App Router page.
+  if (
+    request.method === "POST" &&
+    (pathname === "/email/unsubscribe" ||
+      pathname.startsWith("/email/unsubscribe/"))
+  ) {
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = `/api${pathname}`;
+    return NextResponse.rewrite(rewriteUrl);
   }
 
   // Allow all API routes (they handle their own auth)

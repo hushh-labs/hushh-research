@@ -67,8 +67,8 @@ journals contain kind-only hints, never source values.
   Commit-to-encrypted-write lag is measured per kind and shown only to the
   owner.
 - **Private agent packet.** The packet is bounded so the server's
-  20,000-character clip never cuts it. Finance and Investor receive the whole
-  block with its rule, or none of it; only Soul.md is clipped to fit.
+  128,000-character consented memory envelope never cuts it. Finance and Investor receive the whole
+  block with its rule, or none of it; only Soul.md (`one_memory.markdown`, up to 96,000 characters for V1 owners) is clipped to fit.
 
 The observed history cannot reconstruct values that changed while every owner
 client was closed; it must not be sold as a complete account activity export.
@@ -82,7 +82,7 @@ the PR template. The governance job rejects a PR body without exactly one
 checked impact choice. For covered sources it requires an admitted `kind`, a
 post-commit `signal`, and an existing focused `test` path; exclusions require a
 concrete reason. If the
-feature changes durable owner data, the author identifies an existing admitted
+feature changes durable owner information, the author identifies an existing admitted
 source or adds a declaration here. The CI gate below rejects undeclared source
 kinds and new owner projection writer paths. Reviewers check the declared
 authority and completeness against the implementation; the static check alone
@@ -103,7 +103,7 @@ has one stable owner key. Overflow marks the source incomplete and retains
 prior records without silent trimming.
 An event is a hint to reread after commit, never proof that a write succeeded.
 Do not infer deletion from a failed, partial, or racing read. Avoid raw
-credentials, provider payloads, and unreviewed third-party data. Preserve the
+credentials, provider payloads, and unreviewed third-party information. Preserve the
 existing vault and owner-session fences; any new always-on key custody needs
 separate owner review.
 
@@ -159,7 +159,7 @@ has eight internal store dispatches; the gate counts those separately. Adding
 a write under an existing source kind still changes a guarded call-site count.
 The gate rejects a new owner projection reference
 in a different runtime file, including a new writer. Reviewers must inspect
-the resulting data flow and source contract before extending either allowlist.
+the resulting information flow and source contract before extending either allowlist.
 
 <!-- live-memory-source-contract:v1 -->
 ```json

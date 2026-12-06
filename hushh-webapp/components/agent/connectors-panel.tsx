@@ -1,5 +1,6 @@
 "use client";
 import { ConnectorRow } from "./connector-list-row";
+import { GOOGLE_APPS_CLEARANCE_NOTE, isProductionVisitorPostureEnabled } from "@/lib/agent/production-visitor-posture";
 
 import {
   useCallback,
@@ -21,7 +22,6 @@ import {
   SearchIcon,
   XIcon,
 } from "@/components/icons";
-import { ProfilePaneConnectorsIcon } from "@/components/profile/profile-pane-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
@@ -30,7 +30,8 @@ import { Switch } from "@/components/ui/switch";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
-import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { HushhAuth } from "@/lib/capacitor";
 import {
   NATIVE_CONNECTOR_RETURN_EVENT,
@@ -40,10 +41,13 @@ import {
 } from "@/lib/navigation/use-deep-link-return";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
-import { CONNECTOR_ARTWORK, connectorArtworkId } from "@/lib/profile/connector-artwork";
+import { ConnectorVectorGlyph } from "./connector-brand-mark";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
+import { googleCalendarPermissions, type CalendarPermission } from "@/lib/calendar/calendar-permissions";
+import { CalendarPermissionList } from "@/components/calendar/calendar-permission-list";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
-import { disconnectVaultPlaid, vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
+import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
+import { connectVaultPlaid, disconnectVaultPlaid, refreshVaultConnections, vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
 import {
   createGmailOAuthPopupAttempt,
   openGmailOAuthPopup,
@@ -172,7 +176,8 @@ export type ConnectorDetailAction = { label: string; disabled: boolean; run: () 
 /** Feature facts and existing commands, not a native UI schema or service port. */
 export type ConnectorDetailPresentation =
   | { kind: "private-google" | "private-stripe"; status: string; purpose: string; message: string; notes: readonly string[];
-      busy: boolean; actions: readonly ConnectorDetailAction[] }
+      busy: boolean; actions: readonly ConnectorDetailAction[]; permissions?: readonly CalendarPermission[];
+      background?: { enabled: boolean | null; description: string; busy: boolean; change: (next: boolean) => void } | null }
   | { kind: "social"; network: "instagram" | "linkedin"; link: string; current: () => boolean; inputRevision: () => number; changeLink: (link: string, expectedRevision?: number) => boolean }
   | { kind: "drive"; account: string; status: string; message: string; notes: readonly string[]; connected: boolean; busy: boolean; mutationPending: () => boolean;
       actions: readonly ConnectorDetailAction[]; background: { enabled: boolean | null; description: string; busy: boolean; change: (next: boolean) => void; retry?: ConnectorDetailAction } | null;
@@ -180,10 +185,12 @@ export type ConnectorDetailPresentation =
         confirm: ConnectorDetailAction; cancel: ConnectorDetailAction } | null;
       files: readonly { key: string; name: string; status: string; background: boolean; changeBackground?: (next: boolean) => void; sync?: ConnectorDetailAction; remove: ConnectorDetailAction }[];
       collection: DriveCollectionModel | null; groups: DriveDataPacketsModel | null; packets: DrivePacketCatalogModel; packet: OwnerPacketPageModel; publications: PacketPublicationsModel; trust: TrustedDocumentRulesModel }
-  | { kind: "gmail"; account: string; status: string; message: string; connected: boolean;
-      sendAllowed: boolean; draftsAllowed: boolean; connect?: ConnectorDetailAction; disconnect?: ConnectorDetailAction;
-      retry?: ConnectorDetailAction; enableDrafts?: ConnectorDetailAction; cancelSignIn?: ConnectorDetailAction }
+  | { kind: "gmail"; account: string; status: string; message: string; note?: string; connected: boolean;
+      sendAllowed: boolean; draftsAllowed: boolean; modifyAllowed: boolean; connect?: ConnectorDetailAction; disconnect?: ConnectorDetailAction;
+      retry?: ConnectorDetailAction; enableSend?: ConnectorDetailAction; enableDrafts?: ConnectorDetailAction;
+      enableModify?: ConnectorDetailAction; enableAll?: ConnectorDetailAction; cancelSignIn?: ConnectorDetailAction }
   | { kind: "calendar"; description: string; status: string; message: string; helper: string | null;
+      permissions: readonly CalendarPermission[]; enableChanges?: ConnectorDetailAction;
       connection: ConnectorDetailAction; retry?: ConnectorDetailAction; cancelSignIn?: ConnectorDetailAction }
   | { kind: "plaid"; status: string; message: string; banks: readonly { key: string; name: string; status: string; disconnect: ConnectorDetailAction }[];
       connect?: ConnectorDetailAction }
@@ -200,6 +207,7 @@ export type ConnectorsPanelPresentation = {
   catalog: {
     query: string; search: (query: string) => void; show: () => void;
     status: "locked" | "loading" | "unavailable" | "ready";
+    notice?: string;
     groups: readonly { title: "Connected" | "Available"; entries: readonly ConnectorListEntry[] }[];
     retry: () => Promise<boolean>;
   };
@@ -248,69 +256,54 @@ function ConnectorActionLabel({ entry }: { entry: ConnectorListEntry }) {
   );
 }
 
-const CONNECTOR_LOGOS: Record<string, string> = Object.fromEntries(Object.entries(CONNECTOR_ARTWORK)
-  .filter(([, value]) => value.file.endsWith(".svg")).map(([id, value]) => [id, value.file.slice(0, -4)]));
-const MONOCHROME_LOGOS = new Set(Object.entries(CONNECTOR_ARTWORK).filter(([, value]) => value.monochrome).map(([id]) => id));
-
 /**
  * Profile's leading glyph: the connector's own mark, bare, in the same 28px
  * well and 22px optical size as every other Profile row icon. No tile.
  * A connector without a mark takes the registry's connections glyph.
  */
 function ProfileConnectorGlyph({ id }: { id: string }) {
-  const key = connectorArtworkId(id), artwork = key ? CONNECTOR_ARTWORK[key] : null;
-  return (
-    <span className="inline-flex size-6 shrink-0 items-center justify-center" aria-hidden="true">
-      {artwork && "crop" in artwork ? (
-        <svg viewBox={`${artwork.crop.left} ${artwork.crop.top} ${artwork.crop.width} ${artwork.crop.height}`} className="size-[22px]" aria-hidden="true">
-          <image href={`/icons/connectors/${artwork.file}`} width="1920" height="1080" />
-        </svg>
-      ) : artwork ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={`/icons/connectors/${artwork.file}`} alt="" className={`size-[22px] object-contain${artwork.monochrome ? " dark:invert" : ""}`} />
-      ) : (
-        <ProfilePaneConnectorsIcon size={22} />
-      )}
-    </span>
-  );
+  return <ConnectorVectorGlyph id={id} variant="profile" />;
 }
 
 function ConnectorGlyph({ id }: { id: string }) {
-  const logo = CONNECTOR_LOGOS[id];
-  return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-foreground shadow-sm" aria-hidden="true">
-      {logo ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={`/icons/connectors/${logo}.svg`} alt="" className={`size-6 object-contain${MONOCHROME_LOGOS.has(id) ? " dark:invert" : ""}`} />
-      ) : (
-        <span className="text-sm font-semibold">{id === "instagram" ? "IG" : id === "linkedin" ? "in" : "•"}</span>
-      )}
-    </span>
-  );
+  return <ConnectorVectorGlyph id={id} variant="tile" />;
 }
 
 /**
  * The same row every Profile section draws: title, one supporting line, and
  * either a chevron into the connector or its connect/disconnect action.
  */
-function ProfileConnectorRow({ entry, showAccessDetails = false }: { entry: ConnectorListEntry; showAccessDetails?: boolean }) {
+function ProfileConnectorRow({
+  entry,
+  showAccessDetails = false,
+}: {
+  entry: ConnectorListEntry;
+  showAccessDetails?: boolean;
+}) {
   const status = connectorRowStatus(entry);
   const description =
     status ??
     entry.accountDetail ??
     entry.detail ??
-    (entry.action || entry.onOpen
-      ? entry.connected
-        ? "Connected"
-        : "Not connected"
-      : undefined);
+    (entry.connected ? "Connected" : undefined);
   // No wrapper element: the group's first/last corners and hairlines are
   // keyed to the row being a direct child of the group's list.
   return (
     <SettingsRow
       leading={<ProfileConnectorGlyph id={entry.id} />}
       title={entry.name}
-      description={showAccessDetails ? <><span>{description}</span><span className="block pt-1">{connectorAccessPurpose(entry.id)}</span></> : description}
+      description={
+        showAccessDetails ? (
+          <>
+            {description ? <span>{description}</span> : null}
+            <span className={description ? "block pt-1" : "block"}>
+              {connectorAccessPurpose(entry.id)}
+            </span>
+          </>
+        ) : (
+          description
+        )
+      }
       textOverflow={showAccessDetails ? undefined : "truncate"}
       onClick={entry.onOpen}
       chevron={Boolean(entry.onOpen) && !entry.action && !entry.trailingText}
@@ -320,9 +313,9 @@ function ProfileConnectorRow({ entry, showAccessDetails = false }: { entry: Conn
         entry.action ? (
           <Button
             type="button"
-            variant="ghost"
+            variant={entry.connected ? "outline" : "default"}
             size="compact"
-            className="px-3"
+            className="rounded-full px-3.5"
             aria-label={entry.action.label}
             aria-busy={entry.pending ? true : undefined}
             disabled={entry.action.disabled || Boolean(entry.pending)}
@@ -372,20 +365,102 @@ function selectedNativePickerFiles(
   return files;
 }
 
+const MAX_SETTLED_CATALOG_SNAPSHOTS = 8;
+const settledCatalogSnapshots = new Map<
+  string,
+  { overview: ConnectorOverview; documents: DriveDocument[] }
+>();
+
+function catalogCacheKey(ownerId: string | null | undefined, hasOwnerToken: boolean): string | null {
+  if (!ownerId || !hasOwnerToken) return null;
+  const principal = snapshotValidatedAuthSessionPrincipal();
+  if (!principal || principal.ownerId !== ownerId) return null;
+  return `${ownerId}:${principal.generation}:${snapshotVaultSessionEpoch()}`;
+}
+
+function purgeOwnerCatalogSnapshots(ownerId: string | null | undefined): void {
+  if (!ownerId) return;
+  for (const key of settledCatalogSnapshots.keys()) {
+    if (key.startsWith(`${ownerId}:`)) settledCatalogSnapshots.delete(key);
+  }
+}
+
+export function seedConnectorCatalogSnapshot(
+  ownerId: string | null | undefined,
+  hasOwnerToken: boolean,
+  next: { overview?: ConnectorOverview; documents?: DriveDocument[] },
+): void {
+  const key = catalogCacheKey(ownerId, hasOwnerToken);
+  if (!key) return;
+  const existing = settledCatalogSnapshots.get(key);
+  const overview = next.overview ?? existing?.overview;
+  if (!overview) return;
+  if (!existing && settledCatalogSnapshots.size >= MAX_SETTLED_CATALOG_SNAPSHOTS) {
+    const oldest = settledCatalogSnapshots.keys().next().value;
+    if (oldest !== undefined) settledCatalogSnapshots.delete(oldest);
+  }
+  settledCatalogSnapshots.set(key, {
+    overview,
+    documents: next.documents ?? existing?.documents ?? [],
+  });
+}
+
+function ConnectorsCatalogSkeleton({
+  statusText,
+  inProfile,
+}: {
+  statusText: string;
+  inProfile: boolean;
+}) {
+  return (
+    <div className={inProfile ? "space-y-4" : "space-y-4 py-1"}>
+      <p role="status" aria-live="polite" className="sr-only">
+        {statusText}
+      </p>
+      <div
+        aria-hidden="true"
+        className="overflow-hidden rounded-2xl border border-border/50 bg-card/50 divide-y divide-border/40"
+      >
+        {[0, 1, 2, 3].map((row) => (
+          <div key={row} className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+            <span className="size-9 shrink-0 rounded-xl bg-foreground/[0.06] motion-safe:animate-pulse" />
+            <span className="min-w-0 flex-1 space-y-1.5">
+              <span className="block h-3.5 w-28 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
+              <span className="block h-2.5 w-40 rounded-full bg-foreground/[0.045] motion-safe:animate-pulse" />
+            </span>
+            <span className="h-8 w-20 shrink-0 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ConnectorsPanel(props: Props) {
   const { user, userId: applicationOwnerId } = useAuth();
   // Discard all local state on account switch or lock; don't display the prior
   // owner's account labels, pending selection or status on the new session.
   const { vaultOwnerToken, vaultKey, getVaultKey, getVaultOwnerToken } = useVault();
+  useLayoutEffect(() => {
+    if (!vaultOwnerToken) purgeOwnerCatalogSnapshots(applicationOwnerId);
+  }, [applicationOwnerId, vaultOwnerToken]);
   const customAccessIsCurrent = useCallback(() => Boolean(vaultKey && typeof getVaultKey === "function" && typeof getVaultOwnerToken === "function" &&
     getVaultKey() === vaultKey && getVaultOwnerToken()), [getVaultKey, getVaultOwnerToken, vaultKey]);
   const { placement, refresh: retryPlacement } = useConnectorPlacement(props.open, user?.uid ?? null, applicationOwnerId ?? null);
   if (placement !== 'shared') {
     if (!props.open) return null;
     if (placement === null || placement === 'unavailable') {
-      const webBody = <div className="p-4 text-sm"><p role="status">{placement === null
-        ? "Checking where your agent runs…" : "Your agent's hosting could not be verified. Try again."}</p>
-        {placement === 'unavailable' ? <Button variant="outline" onClick={() => void retryPlacement()}>Retry</Button> : null}</div>;
+      const webBody = placement === null ? (
+        <ConnectorsCatalogSkeleton
+          statusText="Checking where your agent runs…"
+          inProfile={props.surface === "profile"}
+        />
+      ) : (
+        <div className="p-4 text-sm">
+          <p role="status">Your agent&apos;s hosting could not be verified. Try again.</p>
+          <Button variant="outline" onClick={() => void retryPlacement()}>Retry</Button>
+        </div>
+      );
       // The retained owner is hidden; every state must reach its authored
       // presentation port rather than disappearing inside that hidden subtree.
       return props.render ? props.render({ nativeComplete: true, selectedConnector: null, detail: null, custom: null,
@@ -445,8 +520,10 @@ function OwnerConnectorsPanel({
     liveUnlockOwner.current = unlockOwner;
     return () => { if (liveUnlockOwner.current === unlockOwner) liveUnlockOwner.current = null; };
   }, [unlockOwner]);
-  const [overview, setOverview] = useState<ConnectorOverview | null>(null);
-  const [documents, setDocuments] = useState<DriveDocument[]>([]);
+  const warmCatalogKey = catalogCacheKey(applicationOwnerId, hasOwnerToken);
+  const warmCatalog = warmCatalogKey ? settledCatalogSnapshots.get(warmCatalogKey) : undefined;
+  const [overview, setOverview] = useState<ConnectorOverview | null>(() => warmCatalog?.overview ?? null);
+  const [documents, setDocuments] = useState<DriveDocument[]>(() => warmCatalog?.documents ?? []);
   const [allowBackground, setAllowBackground] = useState(false);
   const [liveBackground, setLiveBackground] = useState<boolean | null>(null);
   const [liveBackgroundError, setLiveBackgroundError] = useState(false);
@@ -455,7 +532,7 @@ function OwnerConnectorsPanel({
   const [liveBackgroundRead, retryLiveBackground] = useState(0);
   const [loading, setLoading] = useState(false);
   const [catalogLoadFailed, setCatalogLoadFailed] = useState(false);
-  const [statusChecked, setStatusChecked] = useState(false);
+  const [statusChecked, setStatusChecked] = useState(() => Boolean(warmCatalog));
   const [driveMessage, setDriveMessage] = useState("");
   const [mailMessage, setMailMessage] = useState("");
   const [plaidMessage, setPlaidMessage] = useState("");
@@ -558,7 +635,7 @@ function OwnerConnectorsPanel({
   // The connector the open sign-in window belongs to, so only its detail view
   // offers Cancel.
   const [curatedPopupFor, setCuratedPopupFor] = useState<string | null>(null);
-  const latestOverview = useRef<ConnectorOverview | null>(null);
+  const latestOverview = useRef<ConnectorOverview | null>(warmCatalog?.overview ?? null);
   const ownerUid = applicationOwnerId;
   useEffect(
     () => () => curatedPopupSession.current?.abort(),
@@ -657,6 +734,9 @@ function OwnerConnectorsPanel({
   const plaidConnections = vaultKey && vaultOwnerToken && financial.data
     ? Object.values(vaultConnections(financial.data.data))
     : [];
+  const plaidProjection = summarizePlaidVaultProjection(
+    vaultKey && vaultOwnerToken ? financial.data?.data : null,
+  );
   const refresh = useCallback(async (signal?: AbortSignal, verifyDrive = false) => {
     const token = currentToken.current;
     if (!token) {
@@ -664,10 +744,10 @@ function OwnerConnectorsPanel({
       return false;
     }
     const request = ++overviewRead.current;
-    setStatusChecked(false);
+    if (!latestOverview.current) setStatusChecked(false);
     setCatalogLoadFailed(false);
     setLoading(true);
-    onCatalogStateChange?.("loading");
+    if (!latestOverview.current) onCatalogStateChange?.("loading");
     try {
       let result = await ExternalConnectorService.overview(token);
       const isEffectCurrent = () => !signal?.aborted &&
@@ -694,6 +774,7 @@ function OwnerConnectorsPanel({
       )
         return false;
       latestOverview.current = result;
+      seedConnectorCatalogSnapshot(ownerUid, true, { overview: result });
       setOverview(result);
       setCatalogLoadFailed(false);
       setStatusChecked(true);
@@ -705,6 +786,9 @@ function OwnerConnectorsPanel({
         currentToken.current === token &&
         request === overviewRead.current
       ) {
+        latestOverview.current = null;
+        purgeOwnerCatalogSnapshots(ownerUid);
+        setStatusChecked(false);
         setCatalogLoadFailed(true);
         setDriveMessage(
           "Could not check Drive. Retry before starting another connection.",
@@ -722,7 +806,7 @@ function OwnerConnectorsPanel({
       )
         setLoading(false);
     }
-  }, [onCatalogStateChange]);
+  }, [onCatalogStateChange, ownerUid]);
   const refreshDocuments = useCallback(async (signal: AbortSignal) => {
     const token = currentToken.current;
     if (!token) return;
@@ -732,9 +816,11 @@ function OwnerConnectorsPanel({
       !signal.aborted &&
       currentToken.current === token &&
       request === documentRead.current
-    )
+    ) {
+      seedConnectorCatalogSnapshot(ownerUid, true, { documents: next });
       setDocuments(next);
-  }, []);
+    }
+  }, [ownerUid]);
   useLayoutEffect(() => {
     if (!open) return;
     const lifetime = new AbortController();
@@ -1511,10 +1597,17 @@ function OwnerConnectorsPanel({
       }
     });
   };
-  const connectMail = (purpose: "send" | "compose" = "send") => {
+  const signedInEmail = user?.email?.trim() || undefined;
+  const connectMail = (
+    purpose: "full" | "send" | "compose" | "modify" = "full",
+    options?: { forceSelectAccount?: boolean },
+  ) => {
     const signal = controller.current?.signal;
     if (!user || !applicationOwnerId || !signal || signal.aborted || mailLock.current) return;
     const native = Capacitor.isNativePlatform();
+    if (native && purpose === "modify") return;
+    const resolvedLoginHint = options?.forceSelectAccount ? undefined : signedInEmail;
+    const nativePurpose: "send" | "compose" = purpose === "compose" ? "compose" : "send";
     const attempt = createGmailOAuthPopupAttempt(applicationOwnerId, purpose === "send" ? "send" : "read");
     const popup = native ? null : openGmailOAuthPopup(attempt);
     if (!native && !popup) {
@@ -1542,7 +1635,7 @@ function OwnerConnectorsPanel({
           const start = await GmailReceiptsService.startNativeConnect({
             idToken,
             userId: applicationOwnerId,
-            purpose,
+            purpose: nativePurpose,
           });
           if (signal.aborted || !start.configured) return;
           let result: Awaited<ReturnType<typeof HushhAuth.connectGmail>>;
@@ -1550,8 +1643,10 @@ function OwnerConnectorsPanel({
             result = await HushhAuth.connectGmail({
               serverClientId: start.server_client_id,
               purpose: start.purpose,
-              preserveSend: purpose === "compose" && gmail.status?.send_permission_granted === true,
+              preserveSend: nativePurpose === "compose" && gmail.status?.send_permission_granted === true,
               preserveModify: gmail.status?.modify_permission_granted === true,
+              ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
+              ...(options?.forceSelectAccount ? { forceSelectAccount: true } : {}),
             });
           } catch (error) {
             GmailReceiptsService.recordConsentFailure(error, applicationOwnerId);
@@ -1572,12 +1667,13 @@ function OwnerConnectorsPanel({
             serverAuthCode: result.serverAuthCode,
             // Native completion records the ordinary connection capability;
             // compose is an additive provider grant retained by the plugin.
-            purpose: purpose === "compose" ? "read" : purpose,
+            purpose: nativePurpose === "compose" ? "read" : nativePurpose,
           });
         } else if (popup) {
           const start = await GmailReceiptsService.startConnect({
             idToken,
             userId: applicationOwnerId,
+            loginHint: resolvedLoginHint ?? null,
             includeGrantedScopes: true,
             purpose,
           });
@@ -1630,7 +1726,17 @@ function OwnerConnectorsPanel({
                   ? status.compose_permission_granted
                     ? "Gmail drafts enabled. Review your draft in Chat before saving."
                     : "Gmail drafts permission was not granted. Try again."
-                  : "Mail connected. You can send after reviewing each email."
+                  : purpose === "modify"
+                    ? status.modify_permission_granted
+                      ? "Gmail organization enabled. Review changes in Chat before applying."
+                      : "Gmail organization permission was not granted. Try again."
+                    : purpose === "full" && !native
+                      ? status.send_permission_granted &&
+                        status.compose_permission_granted &&
+                        status.modify_permission_granted
+                        ? "All Mail permissions enabled."
+                        : "Mail connected. You can enable remaining permissions anytime."
+                      : ""
                 : "Mail is not connected yet. You can retry.",
             );
         }
@@ -1663,7 +1769,15 @@ function OwnerConnectorsPanel({
    * stays unlocked. A settlement is only a hint: the owner-authenticated
    * status read decides what the drawer shows.
    */
-  const connectCalendar = (accessLevel: "read" | "manage" = "manage") => {
+  const connectCalendar = (
+    accessLevel: "read" | "manage" = "manage",
+    options?: {
+      forceSelectAccount?: boolean;
+      additional?: boolean;
+      accountId?: string;
+      includeMailAccess?: boolean;
+    },
+  ) => {
     const signal = controller.current?.signal;
     if (!user || !signal || signal.aborted || calendarLock.current) return;
     const attemptCancel = new AbortController();
@@ -1671,8 +1785,12 @@ function OwnerConnectorsPanel({
     const attempt = connectCalendarInPlace({
       owner: user,
       accessLevel,
+      ...(options?.accountId ? { accountId: options.accountId } : {}),
+      ...(options?.additional ? { additional: true } : {}),
+      ...(options?.forceSelectAccount ? { forceSelectAccount: true } : {}),
       includeCalendarList: true,
       includeMeetingFiles: true,
+      includeMailAccess: options?.includeMailAccess ?? true,
       signal,
       cancelSignal: attemptCancel.signal,
     });
@@ -1696,7 +1814,10 @@ function OwnerConnectorsPanel({
       if (outcome === "stale" || signal.aborted) return;
       setCalendarPopupPending(false);
       setCalendarBusy(false);
-      if (outcome === "connected") calendar.refresh();
+      if (outcome === "connected") {
+        calendar.refresh();
+        void gmail.refreshStatus({ force: true, reconcile: false });
+      }
       setCalendarMessage(
         outcome === "window_blocked"
           ? OAUTH_WINDOW_BLOCKED_COPY
@@ -1945,7 +2066,10 @@ function OwnerConnectorsPanel({
         });
       return;
     }
-    if (target === "calendar") {
+    if (target === "calendar" || target.startsWith("calendar:")) {
+      const targetAccountId = target.startsWith("calendar:")
+        ? target.slice("calendar:".length)
+        : "default";
       const ownerId = applicationOwnerId;
       const ownerToken = vaultOwnerToken;
       const signal = controller.current?.signal;
@@ -1956,13 +2080,23 @@ function OwnerConnectorsPanel({
       void user.getIdToken()
         .then((idToken) => {
           if (signal.aborted || applicationOwnerId !== ownerId || currentToken.current !== ownerToken) return null;
-          return GoogleCalendarService.disconnect(idToken, ownerId);
+          return targetAccountId === "default"
+            ? GoogleCalendarService.disconnect(idToken, ownerId)
+            : GoogleCalendarService.disconnect(idToken, ownerId, targetAccountId);
         })
         .then((result) => {
           if (!result || signal.aborted || applicationOwnerId !== ownerId || currentToken.current !== ownerToken) return;
-          setCalendarMessage("Calendar disconnected.");
+          setCalendarMessage(
+            targetAccountId === "default"
+              ? "Calendar disconnected."
+              : "Additional Google account disconnected.",
+          );
+          if (activeConnectorRef.current === "gmail" && targetAccountId !== "default") {
+            setMailMessage("Additional Google account disconnected.");
+          }
           endDisconnect("calendar");
           calendar.refresh();
+          void gmail.refreshStatus({ force: true, reconcile: false });
         })
         .catch(() => {
           if (!signal.aborted && currentToken.current === ownerToken) {
@@ -2053,14 +2187,29 @@ function OwnerConnectorsPanel({
   const confirmBusy =
     confirm === "mail"
       ? mailBusy
-      : confirm === "calendar"
+      : confirm === "calendar" || confirm?.startsWith("calendar:")
         ? calendarBusy
         : confirm?.startsWith("curated:")
           ? curatedBusy
         : confirm?.startsWith("plaid:")
           ? plaidBusy
           : driveBusy;
-  const mailConnected = Boolean(gmail.status?.connected && !gmail.status?.needs_reauth);
+  const additionalMailAccounts = useMemo(
+    () =>
+      (calendar.status?.accounts ?? []).filter(
+        (item) =>
+          item.account_id !== "default" &&
+          (item.gmail_read_enabled === true ||
+            (typeof item.scope_csv === "string" &&
+              item.scope_csv.includes("gmail.readonly"))),
+      ),
+    [calendar.status?.accounts],
+  );
+  const connectedMailAccountsCount =
+    (gmail.status?.connected && !gmail.status?.needs_reauth ? 1 : 0) +
+    additionalMailAccounts.filter((item) => item.connected && item.status !== "needs_reauth")
+      .length;
+  const mailConnected = connectedMailAccountsCount > 0;
   const driveConnected = ["connected", "verifying"].includes(drive?.status ?? "");
   const calendarNeedsReconnect = calendar.status?.status === "needs_reauth";
   const mailAccountDetail = !gmail.loadingStatus && !gmail.statusError &&
@@ -2090,14 +2239,40 @@ function OwnerConnectorsPanel({
       ? "Checking your calendar connection."
       : calendar.connected
         ? calendar.status?.access_level === "manage"
-          ? "Agent One can help schedule meetings. You approve every change."
-          : "Agent One can check your availability."
+          ? "Schedule & availability · changes require approval"
+          : "Availability & schedule"
         : calendarNeedsReconnect
-          ? "Reconnect to keep planning around your schedule."
-          : "Plan around your schedule.";
+          ? "Reconnect to check your schedule."
+          : "Schedule & availability";
   const calendarConnectLabel = calendarNeedsReconnect
     ? "Reconnect Calendar"
     : "Connect Calendar";
+  const connectedCalendarAccounts = useMemo(() => {
+    const raw = calendar.status?.accounts?.filter(
+      (item) => item.connected || item.status === "needs_reauth",
+    );
+    if (raw && raw.length > 0) return raw;
+    if (calendar.connected || calendarNeedsReconnect) {
+      return [
+        {
+          account_id: "default",
+          google_email: calendar.status?.google_email ?? null,
+          status: calendarNeedsReconnect ? ("needs_reauth" as const) : ("connected" as const),
+          connected: calendar.connected,
+          access_level: calendar.status?.access_level ?? null,
+          calendar_list_access: calendar.status?.calendar_list_access === true,
+        },
+      ];
+    }
+    return [];
+  }, [
+    calendar.connected,
+    calendar.status?.access_level,
+    calendar.status?.accounts,
+    calendar.status?.calendar_list_access,
+    calendar.status?.google_email,
+    calendarNeedsReconnect,
+  ]);
   const showConnector = (id: string) => {
     setConfirm(null);
     setActiveConnector(id);
@@ -2107,7 +2282,10 @@ function OwnerConnectorsPanel({
       id: "gmail",
       name: "Gmail",
       detail: gmail.status?.needs_reauth ? "Sign-in needed" : undefined,
-      accountDetail: mailAccountDetail,
+      accountDetail:
+        connectedMailAccountsCount > 1
+          ? `${connectedMailAccountsCount} connected accounts`
+          : mailAccountDetail,
       connected: mailConnected,
       onOpen: () => showConnector("gmail"),
       pending: disconnecting.gmail ? "disconnect" : mailPopupPending ? "connect" : undefined,
@@ -2120,7 +2298,7 @@ function OwnerConnectorsPanel({
               showConnector("gmail");
               connectMail();
             },
-            disabled: mailBusy || gmail.loadingStatus,
+            disabled: mailBusy,
           },
     },
     {
@@ -2155,7 +2333,10 @@ function OwnerConnectorsPanel({
     {
       id: "calendar",
       name: "Calendar",
-      accountDetail: calendarAccountDetail,
+      accountDetail:
+        connectedCalendarAccounts.length > 1
+          ? `${connectedCalendarAccounts.length} connected accounts`
+          : calendarAccountDetail,
       connected: calendar.connected,
       onOpen: () => showConnector("calendar"),
       pending: disconnecting.calendar ? "disconnect" : calendarPopupPending ? "connect" : undefined,
@@ -2168,7 +2349,7 @@ function OwnerConnectorsPanel({
             ? "Connected"
             : calendarNeedsReconnect
               ? "Reconnect needed"
-              : "Plan around your schedule.",
+              : "Schedule & availability",
       action: !calendar.loaded || calendar.error ? undefined : {
         label: calendar.connected ? "Disconnect Calendar" : calendarConnectLabel,
         onClick: () => {
@@ -2186,6 +2367,9 @@ function OwnerConnectorsPanel({
     {
       id: "plaid",
       name: "Plaid",
+      accountDetail: plaidConnections.length
+        ? `${plaidConnections.length} connected ${plaidConnections.length === 1 ? "bank" : "banks"}`
+        : undefined,
       connected: plaidConnections.length > 0,
       onOpen: () => showConnector("plaid"),
       pending: disconnecting.plaid ? "disconnect" : undefined,
@@ -2196,7 +2380,9 @@ function OwnerConnectorsPanel({
           ? "Checking connection…"
           : plaidConnections.some((item) => item.status === "needs_relink")
             ? "Sign-in needed"
-            : undefined,
+            : plaidConnections.length
+              ? "Connected"
+              : "Link bank & investment accounts",
     },
     ...(surface === "profile" ? ["instagram", "linkedin"].map((id): ConnectorListEntry => ({
       id,
@@ -2379,6 +2565,7 @@ function OwnerConnectorsPanel({
   const driveBackgroundDescription = liveBackgroundChange === "saving" ? "Saving…" : liveBackground === null ?
     liveBackgroundError ? "Couldn’t check background access." : "Checking background access…" : liveBackgroundChange ?
       `Couldn’t turn ${liveBackgroundChange}. Try again.` : liveBackground ? "Agent One works while you’re away." : "Paused while you’re away.";
+  const showGoogleClearanceNote = isProductionVisitorPostureEnabled();
   const driveDetail: Extract<ConnectorDetailPresentation, { kind: "drive" }> = {
     kind: "drive", account: drive?.accountLabel || "Search and read files",
     status: loading ? "Checking Drive…" : !statusChecked ? "Connection status unavailable" : drive ?
@@ -2386,10 +2573,11 @@ function OwnerConnectorsPanel({
     message: drivePopupPending ? "Preparing secure Google sign-in…" : driveBusy ? "Updating Drive…" : driveMessage,
     connected: drive?.status === "connected", busy: driveBusy, mutationPending: () => driveLock.current || drivePublications.mutationPending(),
     notes: [
+      ...(showGoogleClearanceNote ? [GOOGLE_APPS_CLEARANCE_NOTE] : []),
       ...(overview?.features.google_drive_live === true && (drive?.status !== "connected" || drive.profile !== "live") ? [overview.driveAgentPackagesEnabled === true ?
         "Agent One prepares packets from your Drive automatically." : "Full Drive access lets One find and share matching files for approved document requests. You can turn background access off anytime."] : []),
       ...(canConnectDrive && driveConnectionProfile === "selected" && !hasDriveGrant ? ["You can choose files after connecting. One cannot search your entire Drive with this access."] : []),
-      ...(drive?.profile === "live" && drive.status === "connected" ? ["Sharing a file needs your approval, document trust, or an accepted connection in your Trusted Circle while background Drive access is on. Google Drive confirms each file’s access before the requester can open it."] : []),
+      ...(drive?.profile === "live" && drive.status === "connected" ? ["Sharing a file requires your approval. One inspects matching Drive files on demand and delivers a sealed snapshot inside Hussh without changing your Google Drive sharing permissions."] : []),
       ...(statusChecked && !canConnectDrive && !hasDriveGrant ? ["Drive sign-in is not configured here. Try again later."] : []),
     ],
     actions: [
@@ -2422,34 +2610,164 @@ function OwnerConnectorsPanel({
     collection: collectionActive ? driveCollection : null, groups: groupsActive ? driveGroups : null,
     packets: drivePackets, packet: ownerPacket, publications: drivePublications, trust: documentTrust,
   };
+  const isNativeMailSurface = Capacitor.isNativePlatform();
+  const missingMailPermissionsCount = gmail.status?.connected
+    ? [
+        gmail.status.send_permission_granted !== true,
+        gmail.status.compose_permission_granted !== true,
+        !isNativeMailSurface && gmail.status.modify_permission_granted !== true,
+      ].filter(Boolean).length
+    : 0;
   const mailDetail: Extract<ConnectorDetailPresentation, { kind: "gmail" }> = {
     kind: "gmail", account: gmail.status?.google_email || "Gmail",
     status: gmail.loadingStatus ? "Checking Mail…" : gmail.statusError ? "Status unavailable" : gmail.status?.needs_reauth ? "Sign-in needed" : gmail.status?.connected ? "Connected" : "Not connected",
-    message: mailBusy ? "Updating Mail…" : mailMessage, connected: gmail.status?.connected === true,
-    sendAllowed: gmail.status?.send_permission_granted === true, draftsAllowed: gmail.status?.compose_permission_granted === true,
+    message: mailBusy ? "Updating Mail…" : mailMessage,
+    ...(showGoogleClearanceNote ? { note: GOOGLE_APPS_CLEARANCE_NOTE } : {}),
+    connected: gmail.status?.connected === true,
+    sendAllowed: gmail.status?.send_permission_granted === true,
+    draftsAllowed: gmail.status?.compose_permission_granted === true,
+    modifyAllowed: gmail.status?.modify_permission_granted === true,
     ...(!gmail.status?.connected || gmail.status?.needs_reauth ? { connect: detailAction("Connect Mail", mailBusy || gmail.loadingStatus, () => { void connectMail(); }) } : {}),
     ...(gmail.status?.connected || gmail.status?.needs_reauth ? { disconnect: detailAction("Disconnect Mail", mailBusy, () => setConfirm("mail"), true) } : {}),
     ...(gmail.statusError ? { retry: detailAction("Retry Mail", mailBusy, () => { void gmail.refreshStatus({ force: true, reconcile: false }); }) } : {}),
+    ...(gmail.status?.connected && !gmail.status.send_permission_granted ? { enableSend: detailAction("Enable Gmail sending", mailBusy || gmail.loadingStatus, () => { void connectMail("send"); }) } : {}),
     ...(gmail.status?.connected && !gmail.status.compose_permission_granted ? { enableDrafts: detailAction("Enable Gmail drafts", mailBusy || gmail.loadingStatus, () => { void connectMail("compose"); }) } : {}),
+    ...(gmail.status?.connected && !isNativeMailSurface && !gmail.status.modify_permission_granted ? { enableModify: detailAction("Enable Gmail organize", mailBusy || gmail.loadingStatus, () => { void connectMail("modify"); }) } : {}),
+    ...(gmail.status?.connected && !isNativeMailSurface && missingMailPermissionsCount >= 2 ? { enableAll: detailAction("Enable all Mail permissions", mailBusy || gmail.loadingStatus, () => { void connectMail("full"); }) } : {}),
     ...(mailPopupPending ? { cancelSignIn: detailAction("Cancel sign-in", false, () => mailPopupCancel.current?.abort()) } : {}),
   };
+  const baseCalendarHelper = null;
+  const calendarPermissions = googleCalendarPermissions(calendar.status);
   const calendarDetail: Extract<ConnectorDetailPresentation, { kind: "calendar" }> = {
     kind: "calendar", description: calendarDescription, status: calendarStatusLabel,
     message: calendarPopupPending ? "Finish signing in with Google in the window that opened." : calendarBusy ? "Updating Calendar…" : calendarMessage,
-    helper: !calendar.error && !calendar.connected && !calendarNeedsReconnect ? "Private by default. Disconnect anytime." : calendar.connected ? "Disconnect anytime." : null,
+    helper: [baseCalendarHelper, showGoogleClearanceNote ? GOOGLE_APPS_CLEARANCE_NOTE : null].filter(Boolean).join(" ") || null,
     connection: calendar.connected ? detailAction("Disconnect Calendar", calendarBusy, () => setConfirm("calendar"), true) :
       detailAction(calendarConnectLabel, calendarBusy, () => { void connectCalendar(); }),
+    permissions: calendar.connected ? calendarPermissions.rows : [],
+    ...(calendar.connected && !calendarPermissions.manage ? {
+      enableChanges: detailAction("Enable calendar changes", calendarBusy || calendar.loading, () => { void connectCalendar("manage"); }),
+    } : {}),
     ...(calendar.error ? { retry: detailAction("Retry", false, () => { void calendar.refresh(); }) } : {}),
     ...(calendarPopupPending ? { cancelSignIn: detailAction("Cancel sign-in", false, () => calendarPopupCancel.current?.abort()) } : {}),
   };
+  async function connectPlaidFromChat() {
+    if (inProfile) {
+      onBack();
+      router.push(ROUTES.KAI_PORTFOLIO_SOURCES);
+      return;
+    }
+    if (!applicationOwnerId || !vaultOwnerToken || !vaultKey || plaidBusy ||
+        liveUnlockOwner.current !== unlockOwner || changesInFlight.current.has("plaid:connect")) return;
+    changesInFlight.current.add("plaid:connect");
+    setPlaidBusy(true);
+    setPlaidMessage("Connecting bank…");
+    try {
+      const result = await connectVaultPlaid({
+        userId: applicationOwnerId,
+        vaultOwnerToken,
+        vaultKey,
+        originSurface: "agentone_chat",
+      });
+      if (liveUnlockOwner.current !== unlockOwner) return;
+      setPlaidMessage(result.status === "connected" ? "Bank connected." :
+        result.status === "blocked" ? result.reason : "");
+      if (result.status === "connected") {
+        await financial.refresh({ force: true });
+        const { syncPlaidPostureToPersonalWikiBestEffort } = await import(
+          "@/lib/kai/plaid-vault/wiki-posture-sync"
+        );
+        await syncPlaidPostureToPersonalWikiBestEffort({
+          userId: applicationOwnerId,
+          vaultKey,
+          vaultOwnerToken,
+          financial: financial.data?.data,
+        });
+      }
+    } catch {
+      if (liveUnlockOwner.current === unlockOwner) setPlaidMessage("Could not connect that bank. Try again.");
+    } finally {
+      if (liveUnlockOwner.current === unlockOwner) {
+        changesInFlight.current.delete("plaid:connect");
+        setPlaidBusy(false);
+      }
+    }
+  }
+
+  async function refreshPlaidLive() {
+    if (!applicationOwnerId || !vaultOwnerToken || !vaultKey || plaidBusy ||
+        liveUnlockOwner.current !== unlockOwner || changesInFlight.current.has("plaid:refresh")) return;
+    changesInFlight.current.add("plaid:refresh");
+    setPlaidBusy(true);
+    setPlaidMessage("Refreshing live bank data…");
+    try {
+      const outcome = await refreshVaultConnections({
+        userId: applicationOwnerId,
+        vaultKey,
+        vaultOwnerToken,
+        financial: financial.data?.data,
+        force: true,
+      });
+      if (liveUnlockOwner.current !== unlockOwner) return;
+      await financial.refresh?.({ force: true });
+      if (outcome.refreshed > 0) {
+        const { syncPlaidPostureToPersonalWikiBestEffort } = await import(
+          "@/lib/kai/plaid-vault/wiki-posture-sync"
+        );
+        await syncPlaidPostureToPersonalWikiBestEffort({
+          userId: applicationOwnerId,
+          vaultKey,
+          vaultOwnerToken,
+          financial: financial.data?.data,
+        });
+      }
+      if (liveUnlockOwner.current !== unlockOwner) return;
+      setPlaidMessage(
+        outcome.needsRelink.length > 0
+          ? "Reconnect needed before refreshing."
+          : outcome.refreshed > 0
+            ? "Live bank snapshot updated."
+            : outcome.failed > 0
+              ? "Could not refresh live bank data. Try again."
+              : "Bank records are already up to date.",
+      );
+    } catch {
+      if (liveUnlockOwner.current === unlockOwner) setPlaidMessage("Could not refresh live bank data. Try again.");
+    } finally {
+      if (liveUnlockOwner.current === unlockOwner) {
+        changesInFlight.current.delete("plaid:refresh");
+        setPlaidBusy(false);
+      }
+    }
+  }
+
   const plaidDetail: Extract<ConnectorDetailPresentation, { kind: "plaid" }> = {
     kind: "plaid", status: financial.error ? "Could not check bank connections." : financial.loading ? "Checking bank connections…" : plaidConnections.length ? `${plaidConnections.length} connected ${plaidConnections.length === 1 ? "bank" : "banks"}` : "No banks connected",
-    message: plaidBusy ? "Disconnecting bank…" : plaidMessage,
+    message:
+      plaidBusy && changesInFlight.current.has("plaid:refresh")
+        ? "Refreshing live bank data…"
+        : plaidBusy && !changesInFlight.current.has("plaid:connect")
+          ? "Disconnecting bank…"
+          : plaidMessage,
     banks: Object.entries(vaultConnections(financial.data?.data)).map(([itemId, connection]) => ({
-      key: itemId, name: connection.institution_name || "Bank connection", status: connection.status === "needs_relink" ? "Reconnect needed" : "Connected",
+      key: itemId, name: connection.institution_name || "Bank connection",
+      status: [
+        connection.status === "needs_relink" ? "Reconnect needed" : "Connected",
+        plaidProjection.byItemId[itemId]?.summaryLabel ?? null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       disconnect: detailAction("Disconnect", plaidBusy, () => setConfirm(`plaid:${itemId}`), true),
     })),
-    ...(!plaidConnections.length && !financial.loading && !financial.error ? { connect: detailAction("Connect a bank", false, () => { onBack(); router.push(ROUTES.KAI_PORTFOLIO_SOURCES); }) } : {}),
+    ...(!financial.loading && !financial.error
+      ? {
+          connect: detailAction(
+            plaidConnections.length > 0 ? "Add bank" : "Connect a bank",
+            plaidBusy,
+            () => { void connectPlaidFromChat(); },
+          ),
+        }
+      : {}),
   };
   const curatedDetail: Extract<ConnectorDetailPresentation, { kind: "curated" }> | null = selectedCatalog ? {
     kind: "curated", name: selectedCatalog.displayName, description: selectedCatalog.description,
@@ -2472,10 +2790,12 @@ function OwnerConnectorsPanel({
     ["Connected", connectedEntries],
     ["Available", availableEntries],
   ] as const;
-  const catalogState = !overview && loading ? (
-    <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-      Loading connector catalog…
-    </p>
+  const initialCatalogLoading = !overview && loading && !catalogLoadFailed;
+  const catalogState = initialCatalogLoading ? (
+    <ConnectorsCatalogSkeleton
+      statusText="Loading connector catalog…"
+      inProfile={inProfile}
+    />
   ) : catalogLoadFailed ? (
     <div className="flex items-center justify-between gap-3 rounded-xl bg-foreground/10 px-3 py-2">
       <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
@@ -2492,6 +2812,11 @@ function OwnerConnectorsPanel({
       </Button>
     </div>
   ) : null;
+  const googleClearanceNote = showGoogleClearanceNote ? (
+    <p role="note" data-testid="connector-google-clearance-note" className="text-xs leading-5 text-muted-foreground">{GOOGLE_APPS_CLEARANCE_NOTE}</p>
+  ) : null;
+  const showCatalogGoogleNote = showGoogleClearanceNote && (!query || matchingEntries.some((entry) => ["google_drive", "gmail", "calendar"].includes(entry.id)));
+  const googleClearanceBanner = showCatalogGoogleNote ? googleClearanceNote : null;
   const webBody = (
     <div
       ref={panelRootRef}
@@ -2525,16 +2850,18 @@ function OwnerConnectorsPanel({
             ? entries.find((entry) => entry.id === activeConnector)?.name || "Connector"
             : "Connectors"}
         </h2>
-        <ShellActionSurface
-          className="size-11 text-foreground"
-          onClick={() => {
-            setConfirm(null);
-            onClose();
-          }}
-          aria-label="Close connectors"
-        >
-          <XIcon className="size-[22px]" aria-hidden="true" />
-        </ShellActionSurface>
+        {!activeConnector ? (
+          <ShellActionSurface
+            className="size-11 text-foreground"
+            onClick={() => {
+              setConfirm(null);
+              onClose();
+            }}
+            aria-label="Close connectors"
+          >
+            <XIcon className="size-[22px]" aria-hidden="true" />
+          </ShellActionSurface>
+        ) : null}
       </header>}
       <div
         className={
@@ -2550,19 +2877,32 @@ function OwnerConnectorsPanel({
         ) : !activeConnector && inProfile ? (
           <>
             {catalogState}
-            {listSections.map(([heading, items]) =>
-              items.length === 0 ? null : (
-                <SettingsGroup key={heading} title={heading} testId={`profile-connectors-${heading.toLowerCase()}`}>
-                  {items.map((entry) => <ProfileConnectorRow key={entry.id} entry={entry} showAccessDetails={showAccessDetails} />)}
-                </SettingsGroup>
-              ),
+            {initialCatalogLoading ? null : (
+              <>
+                {googleClearanceBanner}
+                {listSections.map(([heading, items]) =>
+                  items.length === 0 ? null : (
+                    <SettingsGroup key={heading} title={heading} testId={`profile-connectors-${heading.toLowerCase()}`}>
+                      {items.map((entry) => (
+                        <ProfileConnectorRow
+                          key={entry.id}
+                          entry={entry}
+                          showAccessDetails={showAccessDetails}
+                        />
+                      ))}
+                    </SettingsGroup>
+                  ),
+                )}
+              </>
             )}
-            {customPresentation ? customPresentation.body : open && applicationOwnerId && vaultKey && vaultOwnerToken ? <CustomConnectorsSettings
-              key={applicationOwnerId}
-              access={{ userId: applicationOwnerId, vaultKey, vaultOwnerToken }}
-              isAccessCurrent={customAccessIsCurrent}
-              onPrepareRecovery={onPrepareRecovery}
-            /> : null}
+            <div hidden={initialCatalogLoading}>
+              {customPresentation ? customPresentation.body : open && applicationOwnerId && vaultKey && vaultOwnerToken ? <CustomConnectorsSettings
+                key={applicationOwnerId}
+                access={{ userId: applicationOwnerId, vaultKey, vaultOwnerToken }}
+                isAccessCurrent={customAccessIsCurrent}
+                onPrepareRecovery={onPrepareRecovery}
+              /> : null}
+            </div>
           </>
         ) : !activeConnector ? (
           <>
@@ -2580,29 +2920,36 @@ function OwnerConnectorsPanel({
               />
             </label>
             {catalogState}
-            {listSections.map(([heading, items]) =>
-              query && items.length === 0 ? null : (
-                <section key={heading} aria-label={heading} className="space-y-2">
-                  <h3 className="text-sm font-semibold text-muted-foreground">{heading}</h3>
-                  <ul className="overflow-hidden rounded-2xl bg-foreground/10">
-                    {items.length ? items.map((entry) => <ConnectorRow key={entry.id} entry={entry} leading={<ConnectorGlyph id={entry.id} />} status={connectorRowStatus(entry)} actionLabel={<ConnectorActionLabel entry={entry} />} accessPurpose={showAccessDetails ? connectorAccessPurpose(entry.id) : undefined} />) : (
-                      <li className="px-4 py-4 text-sm text-muted-foreground">
-                        {heading === "Connected" ? "No connected connectors" : "No available connectors"}
-                      </li>
-                    )}
-                  </ul>
-                </section>
-              ),
+            {initialCatalogLoading ? null : (
+              <>
+                {googleClearanceBanner}
+                {listSections.map(([heading, items]) =>
+                  query && items.length === 0 ? null : (
+                    <section key={heading} aria-label={heading} className="space-y-2">
+                      <h3 className="text-sm font-semibold text-muted-foreground">{heading}</h3>
+                      <ul className="overflow-hidden rounded-2xl bg-foreground/10">
+                        {items.length ? items.map((entry) => <ConnectorRow key={entry.id} entry={entry} leading={<ConnectorGlyph id={entry.id} />} status={connectorRowStatus(entry)} actionLabel={<ConnectorActionLabel entry={entry} />} accessPurpose={showAccessDetails ? connectorAccessPurpose(entry.id) : undefined} />) : (
+                          <li className="px-4 py-4 text-sm text-muted-foreground">
+                            {heading === "Connected" ? "No connected connectors" : "No available connectors"}
+                          </li>
+                        )}
+                      </ul>
+                    </section>
+                  ),
+                )}
+                {query && matchingEntries.length === 0 ? (
+                  <p role="status" className="py-4 text-center text-sm text-muted-foreground">No connectors found</p>
+                ) : null}
+              </>
             )}
-            {query && matchingEntries.length === 0 ? (
-              <p role="status" className="py-4 text-center text-sm text-muted-foreground">No connectors found</p>
-            ) : null}
-            {!query && customPresentation ? customPresentation.body : !query && open && applicationOwnerId && vaultKey && vaultOwnerToken ? <CustomConnectorsSettings
-              key={applicationOwnerId}
-              access={{ userId: applicationOwnerId, vaultKey, vaultOwnerToken }}
-              isAccessCurrent={customAccessIsCurrent}
-              onPrepareRecovery={onPrepareRecovery}
-            /> : null}
+            <div hidden={initialCatalogLoading || Boolean(query)}>
+              {!query && customPresentation ? customPresentation.body : !query && open && applicationOwnerId && vaultKey && vaultOwnerToken ? <CustomConnectorsSettings
+                key={applicationOwnerId}
+                access={{ userId: applicationOwnerId, vaultKey, vaultOwnerToken }}
+                isAccessCurrent={customAccessIsCurrent}
+                onPrepareRecovery={onPrepareRecovery}
+              /> : null}
+            </div>
           </>
         ) : (
           <div
@@ -2639,76 +2986,231 @@ function OwnerConnectorsPanel({
                 </div>
               </SettingsGroup>
             )}
-            {activeConnector === "gmail" && <section
-              aria-labelledby="connection-mail-title"
-              className="space-y-3 rounded-xl border border-border p-3"
-            >
-              <h3 id="connection-mail-title" className="font-semibold">
-                Gmail
-              </h3>
-              {mailAccountDetail ? (
-                <p className="break-all text-sm text-muted-foreground">{mailAccountDetail}</p>
-              ) : null}
-              <p role="status" className="text-sm">
-                {mailDetail.status}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {(!gmail.status?.connected || gmail.status?.needs_reauth) && (
-                  <Button
-                    className={touch}
-                    disabled={mailBusy || gmail.loadingStatus}
-                    onClick={() => connectMail()}
-                  >
-                    Connect Mail
-                  </Button>
-                )}
-                {(gmail.status?.connected || gmail.status?.needs_reauth) && (
-                  <Button
-                    className={touch}
-                    variant="outline"
-                    disabled={mailBusy}
-                    onClick={() => setConfirm("mail")}
-                  >
-                    Disconnect Mail
-                  </Button>
-                )}
-                {gmail.statusError && (
-                  <Button
-                    className={touch}
-                    variant="outline"
-                    disabled={mailBusy}
-                    onClick={() =>
-                      void gmail.refreshStatus({
-                        force: true,
-                        reconcile: false,
-                      })
-                    }
-                  >
-                    Retry Mail
-                  </Button>
-                )}
-              </div>
-              {gmail.status?.connected && (
-                <div className="divide-y rounded-lg border border-border px-3 text-sm" aria-label="Gmail permissions">
-                  <div className="flex min-h-11 items-center justify-between gap-3"><span>Read mail</span><span className="text-muted-foreground">Allowed</span></div>
-                  <div className="flex min-h-11 items-center justify-between gap-3"><span>Send mail</span><span className="text-muted-foreground">{gmail.status.send_permission_granted ? "Allowed · review required" : "Not enabled"}</span></div>
-                  <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-1">
-                    <span>Drafts</span>
-                    {gmail.status.compose_permission_granted ? <span className="text-muted-foreground">Allowed · review required</span>
-                      : <Button size="compact" variant="outline" aria-label="Enable Gmail drafts" disabled={mailBusy || gmail.loadingStatus}
-                        onClick={() => connectMail("compose")}>Enable</Button>}
+            {activeConnector === "gmail" && (
+              <section
+                aria-labelledby="connection-mail-title"
+                className="space-y-3.5 rounded-2xl border border-border bg-card/40 p-4"
+              >
+                <div className="flex items-center gap-2.5">
+                  <ConnectorVectorGlyph id="gmail" variant="profile" />
+                  <div className="min-w-0">
+                    <h3 id="connection-mail-title" className="font-semibold text-foreground">
+                      Gmail
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Inbox, receipts &amp; approved drafts
+                    </p>
                   </div>
                 </div>
-              )}
-              {mailPopupPending && <Button size="compact" variant="outline" onClick={() => mailPopupCancel.current?.abort()}>Cancel sign-in</Button>}
-              <p
-                role="status"
-                aria-live="polite"
-                className="text-sm text-muted-foreground"
-              >
-                {mailDetail.message}
-              </p>
-            </section>}
+                {(gmail.status?.connected && !gmail.status?.needs_reauth) || additionalMailAccounts.length > 0 ? (
+                  <div className="space-y-2">
+                    {gmail.status?.connected && !gmail.status?.needs_reauth ? (
+                      <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-background/60 p-3">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <p
+                            role="status"
+                            className="min-w-0 break-all text-sm font-medium text-foreground"
+                          >
+                            {connectorAccountDetail(gmail.status.google_email, "connected")}
+                          </p>
+                          <span className="rounded-full bg-foreground/10 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            Primary
+                          </span>
+                        </div>
+                        <Button
+                          className={touch}
+                          size="compact"
+                          variant="outline"
+                          disabled={mailBusy}
+                          onClick={() => setConfirm("mail")}
+                        >
+                          Disconnect Mail
+                        </Button>
+                      </div>
+                    ) : null}
+                    {additionalMailAccounts.map((acct) => (
+                      <div
+                        key={acct.account_id}
+                        className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-background/60 p-3"
+                      >
+                        <p
+                          role="status"
+                          className="min-w-0 break-all text-sm font-medium text-foreground"
+                        >
+                          {connectorAccountDetail(
+                            acct.google_email,
+                            acct.status === "needs_reauth" ? "needs_reauth" : "connected",
+                          )}
+                        </p>
+                        {acct.status === "needs_reauth" ? (
+                          <Button
+                            size="compact"
+                            variant="outline"
+                            className={touch}
+                            disabled={calendarBusy || mailBusy}
+                            onClick={() =>
+                              connectCalendar("manage", {
+                                accountId: acct.account_id,
+                                additional: true,
+                                includeMailAccess: true,
+                              })
+                            }
+                          >
+                            Reconnect
+                          </Button>
+                        ) : (
+                          <Button
+                            size="compact"
+                            variant="outline"
+                            className={touch}
+                            aria-label={`Disconnect ${acct.google_email || "additional Mail account"}`}
+                            disabled={calendarBusy || mailBusy}
+                            onClick={() => setConfirm(`calendar:${acct.account_id}`)}
+                          >
+                            Disconnect
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : gmail.status?.needs_reauth ? (
+                  <p role="status" className="text-sm font-medium text-amber-600 dark:text-amber-400">
+                    {mailAccountDetail || "Sign-in needed"}
+                  </p>
+                ) : signedInEmail ? (
+                  <p className="truncate text-sm text-muted-foreground">
+                    Signed in as <span className="font-medium text-foreground">{signedInEmail}</span>
+                  </p>
+                ) : gmail.loadingStatus || gmail.statusError ? (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {mailDetail.status}
+                  </p>
+                ) : null}
+                {googleClearanceNote}
+                <div className="flex flex-wrap items-center gap-2">
+                  {(!gmail.status?.connected || gmail.status?.needs_reauth) && (
+                    <>
+                      <Button
+                        className={`${touch} rounded-full px-5 font-semibold`}
+                        disabled={mailBusy}
+                        onClick={() => connectMail()}
+                      >
+                        {gmail.status?.needs_reauth ? "Reconnect Mail" : "Connect Mail"}
+                      </Button>
+                      <Button
+                        className={`${touch} rounded-full`}
+                        variant="outline"
+                        disabled={mailBusy}
+                        onClick={() => connectMail("full", { forceSelectAccount: true })}
+                      >
+                        Use another account
+                      </Button>
+                    </>
+                  )}
+                  {(gmail.status?.connected && !gmail.status?.needs_reauth) &&
+                    connectedCalendarAccounts.length < (calendar.status?.account_limit ?? 5) && (
+                      <Button
+                        size="compact"
+                        className={`${touch} rounded-full`}
+                        variant="outline"
+                        disabled={mailBusy || calendarBusy}
+                        onClick={() =>
+                          connectCalendar("manage", {
+                            additional: true,
+                            forceSelectAccount: true,
+                            includeMailAccess: true,
+                          })
+                        }
+                      >
+                        Add another account
+                      </Button>
+                    )}
+                  {gmail.status?.connected && !gmail.status?.needs_reauth && (
+                    <Button
+                      size="compact"
+                      className={`${touch} rounded-full`}
+                      variant="outline"
+                      disabled={mailBusy}
+                      onClick={() => connectMail("full", { forceSelectAccount: true })}
+                    >
+                      Switch account
+                    </Button>
+                  )}
+                  {mailDetail.enableAll && (
+                    <Button
+                      size="compact"
+                      className={`${touch} rounded-full`}
+                      disabled={mailDetail.enableAll.disabled}
+                      aria-label="Enable all Mail permissions"
+                      onClick={mailDetail.enableAll.run}
+                    >
+                      Enable all permissions
+                    </Button>
+                  )}
+                  {gmail.status?.needs_reauth && (
+                    <Button
+                      size="compact"
+                      className={`${touch} rounded-full`}
+                      variant="outline"
+                      disabled={mailBusy}
+                      onClick={() => setConfirm("mail")}
+                    >
+                      Disconnect Mail
+                    </Button>
+                  )}
+                  {gmail.statusError && (
+                    <Button
+                      size="compact"
+                      className={`${touch} rounded-full`}
+                      variant="outline"
+                      disabled={mailBusy}
+                      onClick={() =>
+                        void gmail.refreshStatus({
+                          force: true,
+                          reconcile: false,
+                        })
+                      }
+                    >
+                      Retry Mail
+                    </Button>
+                  )}
+                </div>
+                {gmail.status?.connected && (
+                  <div className="divide-y rounded-xl border border-border bg-background/60 px-3 text-sm" aria-label="Gmail permissions">
+                    <div className="flex min-h-11 items-center justify-between gap-3"><span>Read mail</span><span className="text-muted-foreground">Allowed</span></div>
+                    <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-1">
+                      <span>Send mail</span>
+                      {gmail.status.send_permission_granted ? <span className="text-muted-foreground">Allowed · review required</span>
+                        : <Button size="compact" variant="outline" aria-label="Enable Gmail sending" disabled={mailBusy || gmail.loadingStatus}
+                          onClick={() => connectMail("send")}>Enable</Button>}
+                    </div>
+                    <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-1">
+                      <span>Drafts</span>
+                      {gmail.status.compose_permission_granted ? <span className="text-muted-foreground">Allowed · review required</span>
+                        : <Button size="compact" variant="outline" aria-label="Enable Gmail drafts" disabled={mailBusy || gmail.loadingStatus}
+                          onClick={() => connectMail("compose")}>Enable</Button>}
+                    </div>
+                    <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-1">
+                      <span>Organize mail</span>
+                      {gmail.status.modify_permission_granted ? <span className="text-muted-foreground">Allowed · review required</span>
+                        : isNativeMailSurface ? <span className="text-muted-foreground">Web only</span>
+                          : <Button size="compact" variant="outline" aria-label="Enable Gmail organize" disabled={mailBusy || gmail.loadingStatus}
+                            onClick={() => connectMail("modify")}>Enable</Button>}
+                    </div>
+                  </div>
+                )}
+                {mailPopupPending && <Button size="compact" variant="outline" onClick={() => mailPopupCancel.current?.abort()}>Cancel sign-in</Button>}
+                {mailDetail.message ? (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    className="text-sm text-muted-foreground"
+                  >
+                    {mailDetail.message}
+                  </p>
+                ) : null}
+              </section>
+            )}
             {activeConnector === "google_drive" && <section
               aria-labelledby="connection-drive-title"
               className="space-y-3"
@@ -2747,6 +3249,7 @@ function OwnerConnectorsPanel({
                     : "Full Drive access lets One find and share matching files for approved document requests. You can turn background access off anytime."}
                 </p>
               )}
+              {googleClearanceNote}
               <div className="flex flex-wrap gap-2">
                 {canConnectDrive && (!hasDriveGrant ||
                   drive?.status === "needs_reauth" ||
@@ -2819,7 +3322,7 @@ function OwnerConnectorsPanel({
                     <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
                   </summary>
                   <p className="px-4 pb-4 text-muted-foreground">
-                    Sharing a file needs your approval, document trust, or an accepted connection in your Trusted Circle while background Drive access is on. Google Drive confirms each file’s access before the requester can open it.
+                    Sharing a file requires your approval. One inspects matching Drive files on demand and delivers a sealed snapshot inside Hussh without changing your Google Drive sharing permissions.
                   </p>
                 </details>
               )}
@@ -2970,52 +3473,146 @@ function OwnerConnectorsPanel({
             {activeConnector === "calendar" && (
               <section
                 aria-label="Calendar details"
-                className="space-y-6 rounded-3xl border border-border bg-foreground/[0.04] p-5 sm:p-6"
+                className="space-y-3.5 rounded-2xl border border-border bg-card/40 p-4"
               >
-                <div className="space-y-1.5">
-                  <h3 className="text-xl font-semibold tracking-tight">
-                    Google Calendar
-                  </h3>
-                  <p className="text-sm leading-6 text-muted-foreground">
-                    {calendarDetail.description}
-                  </p>
+                <div className="flex items-center gap-2.5">
+                  <ConnectorVectorGlyph id="calendar" variant="profile" />
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-foreground">
+                      Google Calendar
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {calendarDetail.description}
+                    </p>
+                  </div>
                 </div>
 
                 <div className="space-y-3">
-                  {calendarAccountDetail ? (
-                    <p className="break-all text-sm text-muted-foreground">{calendarAccountDetail}</p>
+                  {connectedCalendarAccounts.length > 0 ? (
+                    <div className="space-y-2">
+                      {connectedCalendarAccounts.map((acct) => (
+                        <div
+                          key={acct.account_id}
+                          className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-background/60 p-3"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <p
+                              role="status"
+                              className="min-w-0 break-all text-sm font-medium text-foreground"
+                            >
+                              {connectorAccountDetail(
+                                acct.google_email,
+                                acct.status === "needs_reauth" ? "needs_reauth" : "connected",
+                              )}
+                            </p>
+                            {acct.account_id === "default" ? (
+                              <span className="rounded-full bg-foreground/10 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                Primary
+                              </span>
+                            ) : null}
+                          </div>
+                          {acct.status === "needs_reauth" ? (
+                            <Button
+                              size="compact"
+                              variant="outline"
+                              className={touch}
+                              disabled={calendarBusy}
+                              onClick={() =>
+                                connectCalendar("manage", {
+                                  accountId: acct.account_id,
+                                  additional: acct.account_id !== "default",
+                                })
+                              }
+                            >
+                              Reconnect Calendar
+                            </Button>
+                          ) : acct.account_id === "default" ? (
+                            <Button
+                              className={touch}
+                              size="compact"
+                              variant="outline"
+                              disabled={calendarBusy}
+                              onClick={() => setConfirm("calendar")}
+                            >
+                              Disconnect Calendar
+                            </Button>
+                          ) : (
+                            <Button
+                              className={touch}
+                              size="compact"
+                              variant="outline"
+                              aria-label={`Disconnect ${acct.google_email || "additional Calendar account"}`}
+                              disabled={calendarBusy}
+                              onClick={() => setConfirm(`calendar:${acct.account_id}`)}
+                            >
+                              Disconnect
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : !calendar.loaded || calendar.error ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {calendarDetail.status}
+                    </p>
+                  ) : signedInEmail ? (
+                    <p className="truncate text-sm text-muted-foreground">
+                      Signed in as <span className="font-medium text-foreground">{signedInEmail}</span>
+                    </p>
                   ) : null}
-                  <p role="status" className="text-lg font-medium">
-                    {calendarDetail.status}
-                  </p>
-                  {calendar.connected ? (
-                    <Button
-                      className={touch}
-                      size="compact"
-                      variant="outline"
-                      disabled={calendarBusy}
-                      onClick={() => setConfirm("calendar")}
-                    >
-                      Disconnect Calendar
-                    </Button>
-                  ) : (
-                    <Button
-                      className={`${touch} h-12 px-6 text-base font-semibold`}
-                      disabled={calendarBusy}
-                      onClick={() => connectCalendar()}
-                    >
-                      {calendarConnectLabel}
-                    </Button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!calendar.connected ? (
+                      <>
+                        <Button
+                          className={`${touch} rounded-full px-5 font-semibold`}
+                          disabled={calendarBusy}
+                          onClick={() => connectCalendar()}
+                        >
+                          {calendarConnectLabel}
+                        </Button>
+                        <Button
+                          className={`${touch} rounded-full`}
+                          variant="outline"
+                          disabled={calendarBusy}
+                          onClick={() => connectCalendar("manage", { forceSelectAccount: true })}
+                        >
+                          Use another account
+                        </Button>
+                      </>
+                    ) : connectedCalendarAccounts.length <
+                      (calendar.status?.account_limit ?? 5) ? (
+                      <Button
+                        size="compact"
+                        className={`${touch} rounded-full`}
+                        variant="outline"
+                        disabled={calendarBusy}
+                        onClick={() =>
+                          connectCalendar("manage", {
+                            additional: true,
+                            forceSelectAccount: true,
+                            includeMailAccess: true,
+                          })
+                        }
+                      >
+                        Add another account
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {calendarDetail.permissions.length > 0 && (
+                    <div className="space-y-3">
+                      <CalendarPermissionList permissions={calendarDetail.permissions} />
+                      {calendarDetail.enableChanges && (
+                        <Button size="compact" variant="outline" disabled={calendarDetail.enableChanges.disabled}
+                          data-voice-control-id="enable_calendar_changes"
+                          onClick={calendarDetail.enableChanges.run}>
+                          {calendarDetail.enableChanges.label}
+                        </Button>
+                      )}
+                    </div>
                   )}
-                  {!calendar.error && !calendar.connected && !calendarNeedsReconnect ? (
-                    <p className="text-sm text-muted-foreground">
-                      Private by default. Disconnect anytime.
-                    </p>
-                  ) : calendar.connected ? (
-                    <p className="text-sm text-muted-foreground">
-                      Disconnect anytime.
-                    </p>
-                  ) : null}
+                  {googleClearanceNote}
                   {calendarPopupPending && (
                     <Button
                       size="compact"
@@ -3047,27 +3644,56 @@ function OwnerConnectorsPanel({
               </section>
             )}
             {activeConnector === "plaid" && (
-              <section className="space-y-3" aria-label="Plaid connection details">
+              <section className="space-y-3 rounded-2xl border border-border bg-card/40 p-4" aria-label="Plaid connection details">
+                <div className="flex items-center gap-2.5">
+                  <ConnectorVectorGlyph id="plaid" variant="profile" />
+                  <h3 className="font-semibold text-foreground">Plaid</h3>
+                </div>
                 <p className="text-sm text-muted-foreground">
                   {plaidDetail.status}
                 </p>
                 {Object.entries(vaultConnections(financial.data?.data)).map(([itemId, connection]) => (
-                  <div key={itemId} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border p-3">
+                  <div key={itemId} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-background/60 p-3">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-normal">{connection.institution_name || "Bank connection"}</p>
-                      <p className="text-xs text-muted-foreground">{connection.status === "needs_relink" ? "Reconnect needed" : "Connected"}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {[
+                          connection.status === "needs_relink" ? "Reconnect needed" : "Connected",
+                          plaidProjection.byItemId[itemId]?.summaryLabel ?? null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
                     </div>
                     <Button className={touch} size="compact" variant="outline" disabled={plaidBusy} onClick={() => setConfirm(`plaid:${itemId}`)}>
                       Disconnect
                     </Button>
                   </div>
                 ))}
+                {plaidConnections.length > 0 && plaidProjection.hasData ? (
+                  <div
+                    data-testid="plaid-live-projection-summary"
+                    className="space-y-1 rounded-xl border border-border bg-background/60 p-3 text-xs text-muted-foreground"
+                  >
+                    <p className="font-medium text-foreground">Account summary</p>
+                    {plaidProjection.totalsLine ? <p>{plaidProjection.totalsLine}</p> : null}
+                    {plaidProjection.projectedScopesLine ? <p>{plaidProjection.projectedScopesLine}</p> : null}
+                    <p>Active ongoing shares update automatically on sync.</p>
+                  </div>
+                ) : null}
                 <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{plaidDetail.message}</p>
-                {!plaidConnections.length && !financial.loading && !financial.error && (
-                  <Button className={touch} size="compact" variant="outline" onClick={() => { onBack(); router.push(ROUTES.KAI_PORTFOLIO_SOURCES); }}>
-                    Connect a bank
-                  </Button>
-                )}
+                <div className="flex flex-wrap gap-2">
+                  {plaidConnections.length > 0 && !financial.loading && !financial.error && (
+                    <Button className={touch} size="compact" variant="outline" disabled={plaidBusy} onClick={() => { void refreshPlaidLive(); }}>
+                      Refresh live
+                    </Button>
+                  )}
+                  {!financial.loading && !financial.error && (
+                    <Button className={touch} size="compact" variant="outline" disabled={plaidBusy} onClick={() => { void connectPlaidFromChat(); }}>
+                      {plaidConnections.length > 0 ? "Add bank" : "Connect a bank"}
+                    </Button>
+                  )}
+                </div>
               </section>
             )}
             {selectedCatalog && !["google_drive", "gmail", "calendar", "plaid", ...(inProfile ? ["instagram", "linkedin"] : [])].includes(activeConnector ?? "") && (
@@ -3102,6 +3728,7 @@ function OwnerConnectorsPanel({
     catalog: {
       query: search, search: value => { if (currentPresentation() && value.length <= 256) setSearch(value); }, show: guardPresentation(() => setActiveConnector(null)),
       status: !vaultOwnerToken ? "locked" : catalogLoadFailed ? "unavailable" : !overview && !statusChecked ? "loading" : "ready",
+      ...(showCatalogGoogleNote ? { notice: GOOGLE_APPS_CLEARANCE_NOTE } : {}),
       groups: listSections.map(([title, items]) => ({ title, entries: items.map(entry => ({ ...entry,
         ...(entry.onOpen ? { onOpen: guardPresentation(entry.onOpen) } : {}),
         ...(entry.action ? { action: { ...entry.action, onClick: guardPresentation(() => { if (!entry.action?.disabled) entry.action?.onClick(); }) } } : {}),

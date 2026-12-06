@@ -109,4 +109,23 @@ describe("SecretsVaultService", () => {
     expect(saved).toMatchObject({ ok: false, reason: "locked" });
     expect(saveMergedDomain).not.toHaveBeenCalled();
   });
+
+  it("triggers fail-safe cascade wipe of Core Postgres secret shares when removing a secret", async () => {
+    const { InformationExchangeService } = await import("@/lib/services/information-exchange-service");
+    const wipeSpy = vi
+      .spyOn(InformationExchangeService, "cascadeWipeSecrets")
+      .mockResolvedValue({ wiped_count: 1, share_ids: ["secsh_1"], reason: "secrets_vault_remove" });
+    try {
+      const plan = planSecretCaptures([`key ${API_KEY}`]);
+      await SecretsVaultService.saveCaptures({ ...CONTEXT, captures: plan.captures, surface: "chat" });
+      const secretId = plan.captures[0]!.id;
+      expect(await SecretsVaultService.removeSecret({ ...CONTEXT, secretId })).toBe(true);
+      expect(wipeSpy).toHaveBeenCalledWith(
+        { secret_id: secretId, reason: "secrets_vault_remove" },
+        CONTEXT.vaultOwnerToken,
+      );
+    } finally {
+      wipeSpy.mockRestore();
+    }
+  });
 });

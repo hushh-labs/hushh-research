@@ -116,6 +116,8 @@ export interface HushhAuthPlugin extends NativeDeletionPhoneProofPlugin {
     purpose: "read" | "send" | "compose";
     preserveSend?: boolean;
     preserveModify?: boolean;
+    loginHint?: string;
+    forceSelectAccount?: boolean;
   }): Promise<{
     serverAuthCode: string;
   }>;
@@ -130,6 +132,9 @@ export interface HushhAuthPlugin extends NativeDeletionPhoneProofPlugin {
     includeCalendarList?: boolean;
     includeGuestPhotos?: boolean;
     includeMeetingFiles?: boolean;
+    includeMailAccess?: boolean;
+    loginHint?: string;
+    forceSelectAccount?: boolean;
   }): Promise<{
     serverAuthCode: string;
   }>;
@@ -933,6 +938,8 @@ export interface HushhLocationPlugin {
   getCurrentPosition(options?: {
     enableHighAccuracy?: boolean;
     timeoutMs?: number;
+    /** Let an urgent web capture start its fresh network fallback earlier. */
+    fastNetworkFallback?: boolean;
   }): Promise<{
     latitude: number;
     longitude: number;

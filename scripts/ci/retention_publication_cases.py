@@ -7,7 +7,9 @@ import importlib
 import io
 import json
 import threading
+from datetime import datetime, timedelta, timezone
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import retention_publication as publication
 import retention_publication_source as publication_source
@@ -17,6 +19,44 @@ MAINTENANCE = importlib.import_module("uat-retention-maintenance")
 
 
 class ExistingPublicationCases:
+    def test_cancelled_unassigned_jobs_have_no_checkpoint_obligation(self):
+        run = {"id": 42, "run_attempt": 1, "head_sha": "a" * 40, "head_branch": "main"}
+        for environment in ("uat", "production"):
+            for unassigned in (None, 0):
+                job = {**run, "run_id": 42,
+                       "name": ("UAT" if environment == "uat" else "Production") + " revision maintenance",
+                       "status": "completed", "conclusion": "cancelled", "steps": [],
+                       "runner_id": unassigned, "runner_group_id": unassigned,
+                       "runner_name": None, "runner_group_name": None}
+                with mock.patch.object(publication, "_jobs", return_value=[job]):
+                    self.assertFalse(publication._attempt(MAINTENANCE, publication.REPOSITORY, run, 1, environment))
+                for defect in ("assigned", "missing", "attempt", "source", "started", "failed", "boolean", "steps-missing", "attempt-type", "source-shape"):
+                    broken = copy.deepcopy(job)
+                    observed_run = copy.deepcopy(run)
+                    if defect == "assigned":
+                        broken["runner_id"] = 7
+                    elif defect == "missing":
+                        broken.pop("runner_id")
+                    elif defect == "attempt":
+                        broken["run_attempt"] = 2
+                    elif defect == "source":
+                        broken["head_sha"] = "b" * 40
+                    elif defect == "started":
+                        broken["steps"] = [{"name": "Maintenance mode: cleanup", "conclusion": "success"}]
+                    elif defect == "failed":
+                        broken["conclusion"] = "failure"
+                    elif defect == "boolean":
+                        broken["runner_id"] = False
+                    elif defect == "steps-missing":
+                        broken.pop("steps")
+                    elif defect == "attempt-type":
+                        broken["run_attempt"] = True
+                    else:
+                        broken["head_sha"] = observed_run["head_sha"] = "unknown"
+                    with self.subTest(environment=environment, unassigned=unassigned, defect=defect), mock.patch.object(publication, "_jobs", return_value=[broken]):
+                        with self.assertRaises(MAINTENANCE.retention.UnsafeState):
+                            publication._attempt(MAINTENANCE, publication.REPOSITORY, observed_run, 1, environment)
+
     def test_missing_step_metadata_needs_independent_completed_upload(self):
         from pathlib import Path
         stamp = "2026-11-08T03:24:36Z"
@@ -147,6 +187,107 @@ class ExistingPublicationCases:
             self.assertRaises(MAINTENANCE.retention.UnsafeState),
         ):
             publication._inventory(MAINTENANCE, "org/repo")
+
+    def test_uat_partitions_capped_history_without_losing_an_old_rerun(self):
+        origin = datetime(2026, 10, 7, tzinfo=timezone.utc)
+        rows = [
+            {
+                "id": number,
+                "created_at": (origin + timedelta(hours=number)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "run_attempt": 1,
+            }
+            for number in range(2300, 0, -1)
+        ]
+        rows[-1].update(run_attempt=2, updated_at="2027-02-01T12:00:00Z")
+        for report_actual_total in (False, True):
+            with self.subTest(report_actual_total=report_actual_total):
+                filters = set()
+
+                def api(_repository, endpoint):
+                    query = parse_qs(urlsplit(endpoint).query)
+                    page = int(query["page"][0])
+                    self.assertLessEqual(page, 10)
+                    created = query.get("created", [""])[0]
+                    filters.add(created)
+                    matching = rows
+                    if created.startswith("<="):
+                        matching = [run for run in rows if run["created_at"] <= created[2:]]
+                    elif created.startswith(">="):
+                        matching = [run for run in rows if run["created_at"] >= created[2:]]
+                    elif created:
+                        first, last = created.split("..")
+                        matching = [run for run in rows if first <= run["created_at"] <= last]
+                    capped = matching[:1000]
+                    return {
+                        "total_count": len(matching) if report_actual_total else len(capped),
+                        "workflow_runs": capped[(page - 1) * 100 : page * 100],
+                    }
+
+                owner = self._publication_owner()
+                owner.api.side_effect = api
+                recovered = publication._inventory(owner, "org/repo", partition_capped=True)
+                self.assertEqual(sorted(recovered, key=lambda row: -row["id"]), rows)
+                self.assertTrue(any(".." in query for query in filters))
+
+    def test_partitioned_guard_keeps_old_rerun_relevant_in_both_environments(self):
+        origin = datetime(2026, 10, 7, tzinfo=timezone.utc)
+        for environment in ("uat", "production"):
+            owner = self._publication_owner()
+            other = "production" if environment == "uat" else "uat"
+            rows = [
+                {
+                    **self._publication_run(number, (origin + timedelta(seconds=number)).isoformat()),
+                    "created_at": (origin + timedelta(seconds=number)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "event": "repository_dispatch",
+                    "display_title": owner.SCOPED_TICK_TITLES[other],
+                }
+                for number in range(1003, 0, -1)
+            ]
+            rows[-1].update(run_attempt=2, updated_at="2027-02-01T12:00:00Z",
+                            display_title=publication.UNSCOPED_TICK_TITLE)
+
+            def api(_repository, endpoint):
+                query = parse_qs(urlsplit(endpoint).query)
+                page = int(query["page"][0])
+                self.assertLessEqual(page, 10)
+                created = query.get("created", [""])[0]
+                matching = rows
+                if created.startswith("<="):
+                    matching = [row for row in rows if row["created_at"] <= created[2:]]
+                elif created.startswith(">="):
+                    matching = [row for row in rows if row["created_at"] >= created[2:]]
+                elif created:
+                    first, last = created.split("..")
+                    matching = [row for row in rows if first <= row["created_at"] <= last]
+                return {"total_count": len(matching),
+                        "workflow_runs": matching[:1000][(page - 1) * 100 : page * 100]}
+
+            owner.api.side_effect = api
+            refusal = owner.retention.UnsafeState("old rerun still requires publication proof")
+            with self.subTest(environment=environment), mock.patch.object(
+                publication, "_attempt_run", return_value=[(None, [], refusal)]
+            ) as attempt, self.assertRaisesRegex(owner.retention.UnsafeState, "old rerun"):
+                publication.assert_published(owner, publication.REPOSITORY, environment)
+            attempt.assert_called_once_with(owner, publication.REPOSITORY, rows[-1], 2, environment)
+
+    def test_uat_refuses_a_capped_window_with_one_creation_timestamp(self):
+        timestamp = "2026-11-27T14:21:10Z"
+        rows = [{"id": number, "created_at": timestamp} for number in range(1, 1001)]
+
+        def api(_repository, endpoint):
+            query = parse_qs(urlsplit(endpoint).query)
+            page = int(query["page"][0])
+            created = query.get("created", [""])[0]
+            eligible = [] if created.startswith(">=") and created[2:] > timestamp else rows
+            return {
+                "total_count": len(eligible),
+                "workflow_runs": eligible[(page - 1) * 100 : page * 100],
+            }
+
+        owner = self._publication_owner()
+        owner.api.side_effect = api
+        with self.assertRaisesRegex(MAINTENANCE.retention.UnsafeState, "complete creation windows"):
+            publication._inventory(owner, "org/repo", partition_capped=True)
 
     def test_inventory_reads_remaining_pages_in_bounded_context_copied_order(self):
         request_context = contextvars.ContextVar("inventory-request-context", default=None)

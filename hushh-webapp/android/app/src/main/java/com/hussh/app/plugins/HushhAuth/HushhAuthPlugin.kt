@@ -465,11 +465,24 @@ class HushhAuthPlugin : Plugin() {
             .requestServerAuthCode(serverClientId, true)
             .requestEmail()
             .requestScopes(gmailScopes.first(), *gmailScopes.drop(1).toTypedArray())
+            .apply {
+                val loginHint = call.getString("loginHint")?.trim()
+                if (!loginHint.isNullOrEmpty()) {
+                    setAccountName(loginHint)
+                }
+            }
             .build()
         val gmailSignInClient = GoogleSignIn.getClient(activity, gmailOptions)
+        val forceSelectAccount = call.getBoolean("forceSelectAccount", false) == true
 
         activity.runOnUiThread {
-            gmailConnectLauncher.launch(gmailSignInClient.signInIntent)
+            if (forceSelectAccount) {
+                gmailSignInClient.signOut().addOnCompleteListener {
+                    gmailConnectLauncher.launch(gmailSignInClient.signInIntent)
+                }
+            } else {
+                gmailConnectLauncher.launch(gmailSignInClient.signInIntent)
+            }
         }
     }
 
@@ -547,14 +560,31 @@ class HushhAuthPlugin : Plugin() {
             calendarScopes.add(Scope("https://www.googleapis.com/auth/drive.meet.readonly"))
             calendarScopes.add(Scope("https://www.googleapis.com/auth/drive.metadata.readonly"))
         }
+        if (call.getBoolean("includeMailAccess", false) == true) {
+            calendarScopes.add(Scope("https://www.googleapis.com/auth/gmail.readonly"))
+            calendarScopes.add(Scope("https://www.googleapis.com/auth/gmail.send"))
+        }
         val calendarOptions = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestServerAuthCode(serverClientId, true)
             .requestEmail()
             .requestScopes(calendarScopes.first(), *calendarScopes.drop(1).toTypedArray())
+            .apply {
+                val loginHint = call.getString("loginHint")?.trim()
+                if (!loginHint.isNullOrEmpty()) {
+                    setAccountName(loginHint)
+                }
+            }
             .build()
         val calendarSignInClient = GoogleSignIn.getClient(activity, calendarOptions)
+        val forceSelectAccount = call.getBoolean("forceSelectAccount", false) == true
         activity.runOnUiThread {
-            calendarConnectLauncher.launch(calendarSignInClient.signInIntent)
+            if (forceSelectAccount) {
+                calendarSignInClient.signOut().addOnCompleteListener {
+                    calendarConnectLauncher.launch(calendarSignInClient.signInIntent)
+                }
+            } else {
+                calendarConnectLauncher.launch(calendarSignInClient.signInIntent)
+            }
         }
     }
 

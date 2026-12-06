@@ -106,7 +106,7 @@ env:
   PREPROMOTION_UAT_GATES: ${{ inputs.source_branch == 'uat-isolated' || inputs.verify_candidate_before_promotion }}
   LEGACY_UAT_ANALYTICS_REQUIRED: ${{ inputs.source_branch == 'uat-isolated' }}
   GCP_PROJECT_ID: hushh-pda-uat
-  UAT_FIREBASE_PROJECT_ID: hushh-pda
+  UAT_FIREBASE_PROJECT_ID: hushh-pda-uat
   GCP_REGION: us-central1
   BACKEND_SERVICE: consent-protocol
   RUNTIME_SERVICE_ACCOUNT: consent-protocol-runtime@hushh-pda-uat.iam.gserviceaccount.com
@@ -359,6 +359,21 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Detect retired standalone Drive workers in UAT
+        id: detect-drive-workers
+        shell: bash
+        run: |
+          set -euo pipefail
+          services="$(gcloud run services list \
+            --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" \
+            --format='value(metadata.name)')"
+          if printf '%s\n' "$services" | grep -qxE 'consent-protocol-drive-worker|consent-protocol-drive-v1-worker'; then
+            echo "retired=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "retired=true" >> "$GITHUB_OUTPUT"
+            echo "Standalone UAT Drive workers are retired (absent); excluding retired Drive worker candidates from capacity admission."
+          fi
+
       - name: Wait for scope-aware UAT capacity
         id: admission
         env:
@@ -368,6 +383,10 @@ jobs:
           RELEASE_AUTHORIZATION: ${{ needs.deployment-security.outputs.authorization }}
           RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}
           REQUESTED_SCOPE: ${{ inputs.scope }}
+          PRESERVE_PAUSED_DRIVE_WORKER: ${{ inputs.preserve_paused_drive_worker }}
+          DRIVE_WORKERS_RETIRED: ${{ steps.detect-drive-workers.outputs.retired }}
+          DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED: ${{ vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED || 'false' }}
+          DRIVE_V1_WORK_DRAIN_UAT_ENABLED: ${{ vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED }}
           CI_RUN_ID: ${{ inputs.ci_run_id }}
           CI_ATTEMPT: ${{ inputs.ci_run_attempt }}
           CI_BASE_SHA: ${{ inputs.ci_base_sha }}
@@ -492,6 +511,7 @@ jobs:
           cp deploy/drive/resolve_protected_document_release.py "${RUNNER_TEMP}/release-tools/"
           cp deploy/drive/document_reader_compatibility.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/cloudrun-rollback.sh "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/verify_release_cycle_guard.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/process_group.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/await-prebuilt-image.sh "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/resolve-uat-verification-plan.py "${RUNNER_TEMP}/release-tools/"
@@ -549,6 +569,9 @@ jobs:
           cp scripts/ci/resolve-cloud-run-image.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ops/run_uat_text_recovery_job.py \
             "${RUNNER_TEMP}/release-tools/run_uat_text_recovery_job.py"
+          cp scripts/deploy/reconcile-sandbox-cluster.sh "${RUNNER_TEMP}/release-tools/"
+          cp scripts/deploy/reconcile-uat-sandbox-edge.sh "${RUNNER_TEMP}/release-tools/"
+          cp deploy/pod-image.cloudbuild.yaml "${RUNNER_TEMP}/release-tools/"
           if [[ "${{ inputs.skip_managed_vertex_probe_once }}" == "true" ]]; then
             cp scripts/ci/managed_provider_readiness.py \
               "${RUNNER_TEMP}/release-tools/managed_provider_readiness.py"
@@ -617,6 +640,10 @@ jobs:
             config/runtime-capacity.json
           cp "${RUNNER_TEMP}/release-tools/verify_passkey_domain_associations.py" \
             scripts/ops/verify_passkey_domain_associations.py
+          mkdir -p scripts/deploy
+          cp "${RUNNER_TEMP}/release-tools/reconcile-sandbox-cluster.sh" scripts/deploy/
+          cp "${RUNNER_TEMP}/release-tools/reconcile-uat-sandbox-edge.sh" scripts/deploy/
+          cp "${RUNNER_TEMP}/release-tools/pod-image.cloudbuild.yaml" deploy/pod-image.cloudbuild.yaml
           if [[ "${{ inputs.skip_managed_vertex_probe_once }}" == "true" ]]; then
             cp "${RUNNER_TEMP}/release-tools/managed_provider_readiness.py" \
               scripts/ci/managed_provider_readiness.py
@@ -631,6 +658,14 @@ jobs:
             printf '\n!deploy/email-auth/bind_secrets.sh\n' >> .gcloudignore
             printf '\n!deploy/plg/bind_secrets.sh\n!scripts/deploy/backend-capacity-settings.sh\n!scripts/deploy/backend-app-surface-settings.sh\n' >> .gcloudignore
           fi
+
+      - name: Enforce active YY.M.N release cycle alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "${RUNNER_TEMP}/release-tools/verify_release_cycle_guard.py" \
+            --manifest config/release-version.json \
+            --environment uat
 
       - name: Decide account generation admission before the deletion fence
         id: generation-admission
@@ -911,6 +946,21 @@ jobs:
             exit 1
           fi
 
+      - name: Detect retired standalone Drive workers in UAT
+        id: detect-drive-workers
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gcloud run services describe consent-protocol-drive-worker \
+              --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" >/dev/null 2>&1 \
+            || gcloud run services describe consent-protocol-drive-v1-worker \
+              --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" >/dev/null 2>&1; then
+            echo "retired=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "retired=true" >> "$GITHUB_OUTPUT"
+            echo "Standalone UAT Drive workers are retired (absent); skipping Drive worker deploy, scheduler, and retention steps."
+          fi
+
       - name: Enforce UAT database connection budget before deployment
         shell: bash
         env:
@@ -925,12 +975,14 @@ jobs:
           fi
           if [ "$DEPLOY_BACKEND" = true ]; then
             candidate_services=(--candidate-service consent-protocol)
-            if [ "${{ inputs.preserve_paused_drive_worker }}" = true ]; then
-              candidate_services+=(--candidate-service consent-protocol-drive-v1-worker)
-            else
-              candidate_services+=(--candidate-service consent-protocol-drive-worker)
-              if [ "${{ vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED || 'false' }}" = true ]; then
+            if [ "${{ steps.detect-drive-workers.outputs.retired }}" != true ]; then
+              if [ "${{ inputs.preserve_paused_drive_worker }}" = true ]; then
                 candidate_services+=(--candidate-service consent-protocol-drive-v1-worker)
+              else
+                candidate_services+=(--candidate-service consent-protocol-drive-worker)
+                if [ "${{ (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') }}" = true ]; then
+                  candidate_services+=(--candidate-service consent-protocol-drive-v1-worker)
+                fi
               fi
             fi
             timeout --signal=TERM --kill-after=2s 295s python3 scripts/ci/runtime-capacity-budget.py --environment uat \
@@ -966,7 +1018,7 @@ jobs:
       # retargets the jobs, or calls jobs run. The final gate checks exact drift.
       - name: Capture paused Drive maintenance baseline
         id: capture-paused-drive-maintenance
-        if: inputs.preserve_paused_drive_worker == true
+        if: inputs.preserve_paused_drive_worker == true && steps.detect-drive-workers.outputs.retired != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -1371,7 +1423,7 @@ jobs:
           UAT_ONE_PROFILE_RESEARCH_ENABLED: ${{ vars.ONE_PROFILE_RESEARCH_ENABLED_UAT || 'false' }}
           UAT_ONE_MAGIC_INTELLIGENCE_PHASE: ${{ vars.ONE_MAGIC_INTELLIGENCE_PHASE_UAT || '1' }}
           UAT_ONE_MAGIC_INTELLIGENCE_INNER_TEAM_EMAILS: ${{ vars.ONE_MAGIC_INTELLIGENCE_INNER_TEAM_EMAILS_UAT || '' }}
-          UAT_ONE_MAGIC_INTELLIGENCE_SENIOR_TEAM_EMAILS: ${{ vars.ONE_MAGIC_INTELLIGENCE_SENIOR_TEAM_EMAILS_UAT || 'ankit@hushh.ai,i-akshat@hush1one.com,i-neelesh@hushh.ai,kushal@hushh.ai' }}
+          UAT_ONE_MAGIC_INTELLIGENCE_SENIOR_TEAM_EMAILS: ${{ vars.ONE_MAGIC_INTELLIGENCE_SENIOR_TEAM_EMAILS_UAT || 'i-akshat@hush1one.com,i-neelesh@hushh.ai,kushal@hushh.ai' }}
           UAT_ONE_MAGIC_INTELLIGENCE_QA_EMAILS: ${{ vars.ONE_MAGIC_INTELLIGENCE_QA_EMAILS_UAT || 'jhumma@hushh.ai' }}
           UAT_CONNECTIONS_PANEL_V2: ${{ vars.CONNECTIONS_PANEL_V2_UAT || 'false' }}
           UAT_GOOGLE_DRIVE_CONNECTION: ${{ vars.GOOGLE_DRIVE_CONNECTION_UAT || 'false' }}
@@ -1388,6 +1440,7 @@ jobs:
           UAT_CURATED_MCP_CONNECTORS: ${{ vars.CURATED_MCP_CONNECTORS_UAT || 'false' }}
           UAT_CONNECTOR_INTERNAL_OWNER_COHORT: ${{ vars.CONNECTOR_INTERNAL_OWNER_COHORT_UAT || '' }}
           UAT_CONNECTOR_ALL_USERS: ${{ vars.CONNECTOR_UAT_ALL_USERS_UAT || 'false' }}
+          UAT_PLAID_ENV: ${{ vars.PLAID_ENV_UAT || 'sandbox' }}
         run: |
           set -euo pipefail
           email_auth_args=()
@@ -1425,7 +1478,7 @@ jobs:
             --remote-mcp-enabled "true" \
             --cors-allowed-origins "${{ env.APP_FRONTEND_ORIGIN }}" \
             --obs-data-stale-ratio-threshold "0.25" \
-            --plaid-env "production" \
+            --plaid-env "${UAT_PLAID_ENV:-sandbox}" \
             --plaid-client-name "Hushh Kai" \
             --plaid-country-codes "US" \
             --plaid-webhook-url "${{ env.APP_FRONTEND_ORIGIN }}/api/kai/plaid/webhook" \
@@ -1499,6 +1552,13 @@ jobs:
           # The single definition of every value compiled into the web image.
           # The deploy step reuses it, so the build and deploy cannot disagree.
           build_substitutions="_APP_ENV=uat,_DEPLOY_ENV=uat,_IMAGE_TAG=${image_tag},_ONE_WALLET_CARD_ENABLED=true,_ONE_LOCATION_NEARBY_CHECK_IN=true,_LOCATION_MAP_DEMO=false"
+          # Selected application SHAs can predate the Location build contract.
+          if [[ "${UAT_SOURCE_BRANCH:-}" == "uat" ]] &&
+             grep -q '^[[:space:]]*_ONE_MAIN_CHAT_LOCATION_ENABLED:' deploy/frontend.cloudbuild.yaml &&
+             grep -q '^[[:space:]]*_ONE_MAIN_CHAT_LOCATION_ENABLED:' deploy/frontend-image.cloudbuild.yaml &&
+             grep -qx 'ARG NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED' hushh-webapp/Dockerfile; then
+            build_substitutions="${build_substitutions},_ONE_MAIN_CHAT_LOCATION_ENABLED=true"
+          fi
           # Older deployment SHAs do not declare this substitution in both builds.
           if grep -q '^[[:space:]]*_WORKOS_SSO_ENABLED:' deploy/frontend.cloudbuild.yaml \
             && grep -q '^[[:space:]]*_WORKOS_SSO_ENABLED:' deploy/frontend-image.cloudbuild.yaml; then
@@ -1949,7 +2009,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for secret_name in SUPPORT_EMAIL_DELEGATED_USER SUPPORT_EMAIL_FROM; do
+          for secret_name in SUPPORT_EMAIL_DELEGATED_USER SUPPORT_EMAIL_FROM SUPPORT_EMAIL_TO; do
             sender="$(gcloud secrets versions access latest \
               --secret="${secret_name}" --project="${{ env.GCP_PROJECT_ID }}")"
             if [ "${sender}" != "one@hushh.ai" ]; then
@@ -1957,6 +2017,16 @@ jobs:
               exit 1
             fi
           done
+          mode="$(gcloud secrets versions access latest \
+            --secret=SUPPORT_EMAIL_MODE --project="${{ env.GCP_PROJECT_ID }}")"
+          if [ "${mode}" != "live" ]; then
+            echo "SUPPORT_EMAIL_MODE must equal live before backend deployment." >&2
+            exit 1
+          fi
+          if [ -f scripts/ops/reconcile_oauth_and_mail_posture.py ]; then
+            python3 scripts/ops/reconcile_oauth_and_mail_posture.py \
+              --verify-deploy --project "${{ env.GCP_PROJECT_ID }}" --environment uat
+          fi
 
       - name: Resolve curated connector secrets
         id: curated-secrets
@@ -1998,7 +2068,7 @@ jobs:
           FRONTEND_IMAGE_TAG: ${{ steps.start-frontend-image-build.outputs.image_tag }}
         run: |
           set -euo pipefail
-          SUBSTITUTIONS="_FRONTEND_SERVICE=${{ env.FRONTEND_SERVICE }},_FRONTEND_RUNTIME_SERVICE_ACCOUNT=${{ env.FRONTEND_RUNTIME_SERVICE_ACCOUNT }},_REGION=${{ env.GCP_REGION }},_HUSHH_TECH_CLIENT_ENABLED=${{ vars.HUSSH_TECH_CLIENT_ENABLED || 'false' }},_HUSHH_TECH_PROXY_AUDIENCE=${{ env.CONSENT_API_RUNTIME_ORIGIN }},_HUSHH_TECH_FRONTEND_TRUSTED_PROXY_HOPS=${{ vars.HUSSH_TECH_FRONTEND_TRUSTED_PROXY_HOPS || '0' }},_RATE_LIMIT_STORAGE_URI_SECRET=RATE_LIMIT_STORAGE_URI,_VPC_CONNECTOR=${{ vars.UAT_VPC_CONNECTOR || '' }},_CLOUD_RUN_MEMORY=1Gi,_CLOUD_RUN_TIMEOUT_SECONDS=300,_CLOUD_RUN_CONCURRENCY=10,_CLOUD_RUN_MIN_INSTANCES=2,_CLOUD_RUN_MAX_INSTANCES=10,_CLOUD_RUN_NO_TRAFFIC=true,_DEPLOY_SOURCE=deploy-uat,_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
+          SUBSTITUTIONS="_FRONTEND_SERVICE=${{ env.FRONTEND_SERVICE }},_FRONTEND_RUNTIME_SERVICE_ACCOUNT=${{ env.FRONTEND_RUNTIME_SERVICE_ACCOUNT }},_REGION=${{ env.GCP_REGION }},_HUSHH_TECH_CLIENT_ENABLED=${{ vars.HUSSH_TECH_CLIENT_ENABLED || 'false' }},_HUSHH_TECH_PROXY_AUDIENCE=${{ env.CONSENT_API_RUNTIME_ORIGIN }},_HUSHH_TECH_FRONTEND_TRUSTED_PROXY_HOPS=${{ vars.HUSSH_TECH_FRONTEND_TRUSTED_PROXY_HOPS || '0' }},_RATE_LIMIT_STORAGE_URI_SECRET=${{ vars.UAT_VPC_CONNECTOR != '' && 'RATE_LIMIT_STORAGE_URI' || '' }},_VPC_CONNECTOR=${{ vars.UAT_VPC_CONNECTOR || '' }},_CLOUD_RUN_MEMORY=1Gi,_CLOUD_RUN_TIMEOUT_SECONDS=300,_CLOUD_RUN_CONCURRENCY=10,_CLOUD_RUN_MIN_INSTANCES=2,_CLOUD_RUN_MAX_INSTANCES=10,_CLOUD_RUN_NO_TRAFFIC=true,_DEPLOY_SOURCE=deploy-uat,_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
           if [ -z "${FRONTEND_BUILD_SUBSTITUTIONS}" ]; then
             echo "Refusing frontend deploy: the frontend build substitutions were not resolved." >&2
             exit 1
@@ -2036,6 +2106,19 @@ jobs:
             fi
           fi
 
+      - name: Build and publish UAT Confidential Sandbox pod image
+        id: build-uat-pod-image
+        if: steps.scope.outputs.deploy_backend == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pod_tag="uat-${{ steps.resolve-sha.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          gcloud builds submit \
+            --project="${{ env.GCP_PROJECT_ID }}" \
+            --config=deploy/pod-image.cloudbuild.yaml \
+            "--substitutions=_DEPLOY_ENV=uat,_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }},_IMAGE_TAG=${pod_tag},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
+          echo "pod_tag=${pod_tag}" >> "$GITHUB_OUTPUT"
+
       - name: Deploy backend using Cloud Build
         id: deploy-backend
         if: steps.scope.outputs.deploy_backend == 'true'
@@ -2058,7 +2141,7 @@ jobs:
           started_at="$(date +%s)"
           trap 'result=$?; finished_at="$(date +%s)"; echo "started_at_epoch=${started_at}" >> "$GITHUB_OUTPUT"; echo "finished_at_epoch=${finished_at}" >> "$GITHUB_OUTPUT"; echo "duration_seconds=$((finished_at - started_at))" >> "$GITHUB_OUTPUT"; exit "$result"' EXIT
           source deploy/drive/uat_stripe_bindings.sh
-          SUBSTITUTIONS="_BACKEND_SERVICE=${{ env.BACKEND_SERVICE }}##_REGION=${{ env.GCP_REGION }}##_CLOUDSQL_INSTANCES=${{ env.UAT_CLOUDSQL_INSTANCE }}##_PLAID_CLIENT_ID_SECRET=PLAID_CLIENT_ID##_PLAID_SECRET_SECRET=PLAID_SECRET##_PLAID_ACCESS_TOKEN_KEY_SECRET=PLAID_ACCESS_TOKEN_KEY##_FINNHUB_API_KEY_SECRET=FINNHUB_API_KEY##_PMP_API_KEY_SECRET=PMP_API_KEY##_NEWSAPI_KEY_SECRET=NEWSAPI_KEY##_GMAIL_OAUTH_CLIENT_ID_SECRET=GMAIL_OAUTH_CLIENT_ID##_GMAIL_OAUTH_CLIENT_SECRET_SECRET=GMAIL_OAUTH_CLIENT_SECRET##_GMAIL_OAUTH_REDIRECT_URI_SECRET=GMAIL_OAUTH_REDIRECT_URI##_GMAIL_OAUTH_TOKEN_KEY_SECRET=GMAIL_OAUTH_TOKEN_KEY##_GOOGLE_OAUTH_CLIENT_ID_SECRET=GOOGLE_OAUTH_CLIENT_ID##_GOOGLE_OAUTH_CLIENT_SECRET_SECRET=GOOGLE_OAUTH_CLIENT_SECRET##_GOOGLE_OAUTH_REDIRECT_URI_SECRET=GOOGLE_OAUTH_REDIRECT_URI##_GOOGLE_OAUTH_TOKEN_KEY_SECRET=GOOGLE_OAUTH_TOKEN_KEY##_OPENAI_API_KEY_SECRET=OPENAI_API_KEY##_GOOGLE_MAPS_API_KEY_SECRET=GOOGLE_MAPS_API_KEY##_HUSHH_DEVELOPER_TOKEN_SECRET=HUSHH_DEVELOPER_TOKEN##_HUSHH_TECH_LAUNCH_PEPPER_SECRET=HUSSH_TECH_LAUNCH_PEPPER##_RATE_LIMIT_STORAGE_URI_SECRET=RATE_LIMIT_STORAGE_URI##_HUSHH_UAT_PHONE_TEST_NUMBERS_SECRET=HUSHH_UAT_PHONE_TEST_NUMBERS##_HUSHH_UAT_PHONE_TEST_CODE_SECRET=HUSHH_UAT_PHONE_TEST_CODE##_REVIEWER_UID_SECRET=REVIEWER_UID##_REVIEWER_VAULT_PASSPHRASE_SECRET=REVIEWER_VAULT_PASSPHRASE##_REVIEWER_COUNTERPART_UID_SECRET=REVIEWER_COUNTERPART_UID##_REVIEWER_COUNTERPART_VAULT_PASSPHRASE_SECRET=REVIEWER_COUNTERPART_VAULT_PASSPHRASE##_RIA_INTELLIGENCE_VERIFY_BASE_URL_SECRET=RIA_INTELLIGENCE_VERIFY_BASE_URL##_ONE_EMAIL_WATCH_RENEW_TOKEN_SECRET=ONE_EMAIL_WATCH_RENEW_TOKEN##_ONE_EMAIL_ADDRESS=one@hushh.ai##_ONE_EMAIL_DELEGATED_USER=one@hushh.ai##_ONE_EMAIL_PUBSUB_TOPIC=projects/hushh-pda/topics/one-email-kyc-uat##_ONE_EMAIL_WEBHOOK_AUDIENCE=https://consent-protocol-f2gsa4kfsq-uc.a.run.app/api/one/email/webhook##_ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL=one-email-pubsub-push@hushh-pda.iam.gserviceaccount.com##_ONE_EMAIL_WEBHOOK_AUTH_ENABLED=true##_ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED=true##_ONE_EMAIL_KYC_DEFAULT_SCOPE=attr.identity.*##_ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED=true##_ONE_WALLET_CARD_ENABLED=true##_ONE_VOICE_LIVE_ENABLED=true##_ONE_VOICE_CALENDAR_NARRATION_ENABLED=true##_WALLET_PASS_PROVIDER=service##_WALLET_API_KEY_SECRET=WALLET_API_KEY##_APP_REVIEW_MODE=true##_CONSENT_WEB_FALLBACK_ENABLED=false##_CONSENT_SSE_ENABLED=false##_DB_POOL_MIN_SIZE=1##_DB_POOL_MAX_SIZE=4##_DB_SQLALCHEMY_POOL_SIZE=3##_DB_SQLALCHEMY_MAX_OVERFLOW=0##_CLOUD_RUN_MIN_INSTANCES=2##_CLOUD_RUN_MAX_INSTANCES=5##_CLOUD_RUN_CPU=2##_CLOUD_RUN_CONCURRENCY=20##_CLOUD_RUN_SCALING_CONCURRENCY_TARGET=0.20##_CLOUD_RUN_NO_TRAFFIC=true##_IMAGE_TAG=uat-${{ steps.resolve-sha.outputs.sha }}##_DEPLOY_ENV=uat##_DEPLOY_SOURCE=deploy-uat##_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }}##_GITHUB_RUN_ID=${{ github.run_id }}##_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
+          SUBSTITUTIONS="_BACKEND_SERVICE=${{ env.BACKEND_SERVICE }}##_REGION=${{ env.GCP_REGION }}##_CLOUDSQL_INSTANCES=${{ env.UAT_CLOUDSQL_INSTANCE }}##_PLAID_CLIENT_ID_SECRET=PLAID_CLIENT_ID##_PLAID_SECRET_SECRET=PLAID_SECRET##_PLAID_ACCESS_TOKEN_KEY_SECRET=PLAID_ACCESS_TOKEN_KEY##_FINNHUB_API_KEY_SECRET=FINNHUB_API_KEY##_PMP_API_KEY_SECRET=PMP_API_KEY##_NEWSAPI_KEY_SECRET=NEWSAPI_KEY##_GMAIL_OAUTH_CLIENT_ID_SECRET=GMAIL_OAUTH_CLIENT_ID##_GMAIL_OAUTH_CLIENT_SECRET_SECRET=GMAIL_OAUTH_CLIENT_SECRET##_GMAIL_OAUTH_REDIRECT_URI_SECRET=GMAIL_OAUTH_REDIRECT_URI##_GMAIL_OAUTH_TOKEN_KEY_SECRET=GMAIL_OAUTH_TOKEN_KEY##_GOOGLE_OAUTH_CLIENT_ID_SECRET=GOOGLE_OAUTH_CLIENT_ID##_GOOGLE_OAUTH_CLIENT_SECRET_SECRET=GOOGLE_OAUTH_CLIENT_SECRET##_GOOGLE_OAUTH_REDIRECT_URI_SECRET=GOOGLE_OAUTH_REDIRECT_URI##_GOOGLE_OAUTH_TOKEN_KEY_SECRET=GOOGLE_OAUTH_TOKEN_KEY##_OPENAI_API_KEY_SECRET=OPENAI_API_KEY##_GOOGLE_MAPS_API_KEY_SECRET=GOOGLE_MAPS_API_KEY##_HUSHH_DEVELOPER_TOKEN_SECRET=HUSHH_DEVELOPER_TOKEN##_HUSHH_TECH_LAUNCH_PEPPER_SECRET=HUSSH_TECH_LAUNCH_PEPPER##_RATE_LIMIT_STORAGE_URI_SECRET=${{ vars.UAT_VPC_CONNECTOR != '' && 'RATE_LIMIT_STORAGE_URI' || '' }}##_HUSHH_UAT_PHONE_TEST_NUMBERS_SECRET=HUSHH_UAT_PHONE_TEST_NUMBERS##_HUSHH_UAT_PHONE_TEST_CODE_SECRET=HUSHH_UAT_PHONE_TEST_CODE##_REVIEWER_UID_SECRET=REVIEWER_UID##_REVIEWER_VAULT_PASSPHRASE_SECRET=REVIEWER_VAULT_PASSPHRASE##_REVIEWER_COUNTERPART_UID_SECRET=REVIEWER_COUNTERPART_UID##_REVIEWER_COUNTERPART_VAULT_PASSPHRASE_SECRET=REVIEWER_COUNTERPART_VAULT_PASSPHRASE##_RIA_INTELLIGENCE_VERIFY_BASE_URL_SECRET=RIA_INTELLIGENCE_VERIFY_BASE_URL##_ONE_EMAIL_WATCH_RENEW_TOKEN_SECRET=ONE_EMAIL_WATCH_RENEW_TOKEN##_ONE_EMAIL_ADDRESS=one@hushh.ai##_ONE_EMAIL_DELEGATED_USER=one@hushh.ai##_ONE_EMAIL_PUBSUB_TOPIC=projects/hushh-pda/topics/one-email-kyc-uat##_ONE_EMAIL_WEBHOOK_AUDIENCE=https://consent-protocol-f2gsa4kfsq-uc.a.run.app/api/one/email/webhook##_ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL=one-email-pubsub-push@hushh-pda.iam.gserviceaccount.com##_ONE_EMAIL_WEBHOOK_AUTH_ENABLED=true##_ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED=true##_ONE_EMAIL_KYC_DEFAULT_SCOPE=attr.identity.*##_ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED=true##_ONE_WALLET_CARD_ENABLED=true##_ONE_VOICE_LIVE_ENABLED=true##_ONE_VOICE_CALENDAR_NARRATION_ENABLED=true##_WALLET_PASS_PROVIDER=service##_WALLET_API_KEY_SECRET=WALLET_API_KEY##_APP_REVIEW_MODE=true##_CONSENT_WEB_FALLBACK_ENABLED=false##_CONSENT_SSE_ENABLED=false##_DB_POOL_MIN_SIZE=1##_DB_POOL_MAX_SIZE=4##_DB_SQLALCHEMY_POOL_SIZE=3##_DB_SQLALCHEMY_MAX_OVERFLOW=0##_CLOUD_RUN_MIN_INSTANCES=2##_CLOUD_RUN_MAX_INSTANCES=5##_CLOUD_RUN_CPU=2##_CLOUD_RUN_CONCURRENCY=20##_CLOUD_RUN_SCALING_CONCURRENCY_TARGET=0.20##_CLOUD_RUN_NO_TRAFFIC=true##_IMAGE_TAG=uat-${{ steps.resolve-sha.outputs.sha }}##_DEPLOY_ENV=uat##_DEPLOY_SOURCE=deploy-uat##_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }}##_GITHUB_RUN_ID=${{ github.run_id }}##_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
           if grep -Fq '${_PROTECTED_DOCUMENT_DELIVERY_ENABLED}' deploy/backend.cloudbuild.yaml; then
             SUBSTITUTIONS="${SUBSTITUTIONS}##_PROTECTED_DOCUMENT_DELIVERY_ENABLED=${{ steps.document-mode.outputs.enabled || 'false' }}"
           fi
@@ -2128,6 +2211,11 @@ jobs:
           SUBSTITUTIONS="${SUBSTITUTIONS}##_VPC_CONNECTOR=${{ vars.UAT_VPC_CONNECTOR || '' }}"
           # The packaged profile owns every managed AI surface.
           SUBSTITUTIONS="${SUBSTITUTIONS}##$(python3 scripts/ops/managed_ai_config.py --environment uat --format substitutions)"
+          if [[ "${UAT_SOURCE_BRANCH:-}" == "uat" ]] &&
+             grep -q '^[[:space:]]*_ONE_MAIN_CHAT_LOCATION_ENABLED:' deploy/backend.cloudbuild.yaml &&
+             [[ -f consent-protocol/hushh_mcp/one_adk/location_chat_proposal.py ]]; then
+            SUBSTITUTIONS="${SUBSTITUTIONS}##_ONE_MAIN_CHAT_LOCATION_ENABLED=true"
+          fi
           # Durable Kai analyze-run store ON in UAT: exercises the migration-125
           # persist/replay path against real Cloud SQL before prod flips it on.
           SUBSTITUTIONS="${SUBSTITUTIONS}##_KAI_ANALYZE_DURABLE_RUN_STORE=true"
@@ -2932,6 +3020,17 @@ jobs:
               --region="${{ env.GCP_REGION }}" \
               --to-revisions="${{ steps.candidate-state.outputs.frontend_revision }}=100"
           fi
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
+
+      - name: Reconcile UAT Sandbox Edge Gateway
+        id: reconcile-uat-sandbox-edge
+        if: success() && steps.scope.outputs.deploy_backend == 'true' && steps.promote-uat-traffic.outputs.promoted == 'true'
+        shell: bash
+        env:
+          HUSSH_EXPECTED_POD_TAG: ${{ steps.build-uat-pod-image.outputs.pod_tag }}
+        run: |
+          set -euo pipefail
+          bash scripts/deploy/reconcile-uat-sandbox-edge.sh
 
       - name: Resolve current deployed Cloud Run state
         id: current-state
@@ -3742,7 +3841,7 @@ jobs:
           )
           checks = {
               'enabled': job.get('state') == 'ENABLED',
-              'schedule': job.get('schedule') == '* * * * *',
+              'schedule': job.get('schedule') == '*/15 * * * *',
               'method': target.get('httpMethod') == 'POST',
               'uri': target.get('uri') == expected_uri,
               'service_account': oidc.get('serviceAccountEmail')
@@ -3896,7 +3995,7 @@ jobs:
 
       - name: Capture Drive scheduler before worker rollout
         id: capture-drive-worker-scheduler
-        if: inputs.preserve_paused_drive_worker != true && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true'
+        if: inputs.preserve_paused_drive_worker != true && steps.detect-drive-workers.outputs.retired != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -3914,7 +4013,7 @@ jobs:
 
       - name: Deploy and attest private Drive worker
         id: deploy-drive-worker
-        if: always() && !cancelled() && inputs.preserve_paused_drive_worker != true && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && !cancelled() && inputs.preserve_paused_drive_worker != true && steps.detect-drive-workers.outputs.retired != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         env:
           IMAGE_REFERENCE: ${{ steps.build-backend-image.outputs.image_reference }}
@@ -3955,7 +4054,7 @@ jobs:
 
       - name: Verify paused Drive maintenance unchanged
         id: verify-paused-drive-maintenance
-        if: always() && !cancelled() && inputs.preserve_paused_drive_worker == true && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && !cancelled() && inputs.preserve_paused_drive_worker == true && steps.detect-drive-workers.outputs.retired != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -3977,7 +4076,7 @@ jobs:
 
       - name: Pause Data packets scheduler when UAT activation is off
         id: pause-drive-groups
-        if: always() && !cancelled() && inputs.preserve_paused_drive_worker != true && vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.deploy-drive-worker.outcome == 'success' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && !cancelled() && inputs.preserve_paused_drive_worker != true && steps.detect-drive-workers.outputs.retired != 'true' && vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.deploy-drive-worker.outcome == 'success' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -3990,7 +4089,7 @@ jobs:
 
       - name: Deploy isolated V1 Drive worker while legacy jobs stay paused
         id: deploy-drive-v1-worker
-        if: always() && !cancelled() && (inputs.preserve_paused_drive_worker == true || vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true') && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && (inputs.preserve_paused_drive_worker != true || steps.verify-paused-drive-maintenance.outcome == 'success') && (inputs.preserve_paused_drive_worker == true || steps.deploy-drive-worker.outcome == 'success') && steps.activate-account-deletion.outcome == 'success' && steps.activate-personal-gmail-monitor.outcome == 'success' && steps.activate-pwm-notifications.outcome == 'success' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && !cancelled() && steps.detect-drive-workers.outputs.retired != 'true' && (inputs.preserve_paused_drive_worker == true || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false')) && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && (inputs.preserve_paused_drive_worker != true || steps.verify-paused-drive-maintenance.outcome == 'success') && (inputs.preserve_paused_drive_worker == true || steps.deploy-drive-worker.outcome == 'success') && steps.activate-account-deletion.outcome == 'success' && steps.activate-personal-gmail-monitor.outcome == 'success' && steps.activate-pwm-notifications.outcome == 'success' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         env:
           DRIVE_WORK_DRAIN_ENABLED: ${{ vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED || 'true' }}
@@ -4069,7 +4168,7 @@ jobs:
 
       - name: Restore backend after Drive worker failure
         id: rollback-backend-after-drive-worker
-        if: always() && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && ((inputs.preserve_paused_drive_worker == true && (steps.verify-paused-drive-maintenance.outcome != 'success' || steps.deploy-drive-v1-worker.outcome != 'success' || steps.verify-paused-drive-after-v1.outcome != 'success')) || (inputs.preserve_paused_drive_worker != true && (steps.deploy-drive-worker.outcome != 'success' || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.pause-drive-groups.outcome != 'success'))) || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' && steps.deploy-drive-v1-worker.outcome != 'success')) && steps.scope.outputs.deploy_backend == 'true' && steps.rollback-targets.outputs.backend_revision != '' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && steps.detect-drive-workers.outputs.retired != 'true' && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && ((inputs.preserve_paused_drive_worker == true && (steps.verify-paused-drive-maintenance.outcome != 'success' || steps.deploy-drive-v1-worker.outcome != 'success' || steps.verify-paused-drive-after-v1.outcome != 'success')) || (inputs.preserve_paused_drive_worker != true && (steps.deploy-drive-worker.outcome != 'success' || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.pause-drive-groups.outcome != 'success'))) || ((vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') && steps.deploy-drive-v1-worker.outcome != 'success')) && steps.scope.outputs.deploy_backend == 'true' && steps.rollback-targets.outputs.backend_revision != '' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         env:
           PREDEPLOY_DB_GATE_OUTCOME: ${{ steps.predeploy-db-gate.outcome }}
@@ -4080,7 +4179,7 @@ jobs:
 
       - name: Verify isolated V1 lane rollback after failed rollout
         id: verify-drive-v1-worker-rollback
-        if: always() && (inputs.preserve_paused_drive_worker == true || vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true') && steps.deploy-drive-v1-worker.outcome == 'failure' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && steps.detect-drive-workers.outputs.retired != 'true' && (inputs.preserve_paused_drive_worker == true || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false')) && steps.deploy-drive-v1-worker.outcome == 'failure' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -4093,7 +4192,7 @@ jobs:
 
       - name: Restore frontend after Drive worker failure
         id: rollback-frontend-after-drive-worker
-        if: always() && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && ((inputs.preserve_paused_drive_worker == true && (steps.verify-paused-drive-maintenance.outcome != 'success' || steps.deploy-drive-v1-worker.outcome != 'success' || steps.verify-paused-drive-after-v1.outcome != 'success')) || (inputs.preserve_paused_drive_worker != true && (steps.deploy-drive-worker.outcome != 'success' || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.pause-drive-groups.outcome != 'success'))) || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' && steps.deploy-drive-v1-worker.outcome != 'success')) && steps.scope.outputs.deploy_backend == 'true' && steps.scope.outputs.deploy_frontend == 'true' && steps.rollback-targets.outputs.frontend_revision != '' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && steps.detect-drive-workers.outputs.retired != 'true' && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && ((inputs.preserve_paused_drive_worker == true && (steps.verify-paused-drive-maintenance.outcome != 'success' || steps.deploy-drive-v1-worker.outcome != 'success' || steps.verify-paused-drive-after-v1.outcome != 'success')) || (inputs.preserve_paused_drive_worker != true && (steps.deploy-drive-worker.outcome != 'success' || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.pause-drive-groups.outcome != 'success'))) || ((vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') && steps.deploy-drive-v1-worker.outcome != 'success')) && steps.scope.outputs.deploy_backend == 'true' && steps.scope.outputs.deploy_frontend == 'true' && steps.rollback-targets.outputs.frontend_revision != '' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         env:
           PREDEPLOY_DB_GATE_OUTCOME: ${{ steps.predeploy-db-gate.outcome }}
@@ -4104,7 +4203,7 @@ jobs:
 
       - name: Verify Drive scheduler after worker failure
         id: verify-drive-worker-scheduler-rollback
-        if: always() && inputs.preserve_paused_drive_worker != true && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && steps.deploy-drive-worker.outcome != 'success' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && steps.detect-drive-workers.outputs.retired != 'true' && inputs.preserve_paused_drive_worker != true && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && steps.deploy-drive-worker.outcome != 'success' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -4228,6 +4327,8 @@ jobs:
             DRIVE_WORKER_GATE_SUCCESS=false
           elif [ "${{ steps.scope.outputs.deploy_backend }}" != "true" ]; then
             DRIVE_WORKER_GATE_SUCCESS=true
+          elif [ "${{ steps.detect-drive-workers.outputs.retired }}" = "true" ]; then
+            DRIVE_WORKER_GATE_SUCCESS=true
           elif [ "${{ inputs.preserve_paused_drive_worker }}" = "true" ]; then
             if [ "${{ steps.capture-paused-drive-maintenance.outcome }}" = "success" ] \
                && [ "${{ steps.capture-paused-drive-maintenance.outputs.paused_drive_baseline_captured }}" = "true" ] \
@@ -4248,11 +4349,20 @@ jobs:
             DRIVE_WORKER_GATE_SUCCESS=true
           fi
           if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
-             && [ "${{ vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED || 'false' }}" = "true" ] \
-             && [ "${{ steps.deploy-drive-v1-worker.outcome }}" != "success" ]; then
-            DRIVE_WORKER_GATE_SUCCESS=false
+             && [ "${{ steps.detect-drive-workers.outputs.retired }}" != "true" ] \
+             && [ "${{ inputs.preserve_paused_drive_worker == true || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') }}" = "true" ]; then
+            if [ "${{ steps.deploy-drive-v1-worker.outcome }}" != "success" ] \
+               || [ "${{ steps.deploy-drive-v1-worker.outputs.sha }}" != "${{ steps.resolve-sha.outputs.sha }}" ] \
+               || { [ "${{ vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED || 'true' }}" = "true" ] \
+                    && [ "${{ steps.deploy-drive-v1-worker.outputs.scheduler_http_200 }}" != "true" ]; } \
+               || { [ "${{ vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED || 'true' }}" = "false" ] \
+                    && { [ "${{ steps.deploy-drive-v1-worker.outputs.paused_drive_v1_unchanged }}" != "true" ] \
+                         || [ "${{ steps.deploy-drive-v1-worker.outputs.scheduler_http_200 }}" != "false" ]; }; }; then
+              DRIVE_WORKER_GATE_SUCCESS=false
+            fi
           fi
           if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
+             && [ "${{ steps.detect-drive-workers.outputs.retired }}" != "true" ] \
              && [ "${{ inputs.preserve_paused_drive_worker }}" != "true" ] \
              && [ "${{ vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED || 'false' }}" != "true" ] \
              && [ "${{ steps.pause-drive-groups.outcome }}" != "success" ]; then
@@ -4718,7 +4828,7 @@ jobs:
           bash scripts/ci/cloudrun-retention.sh "$FRONTEND_SERVICE" "$GCP_REGION" "$FRONTEND_REVISION_RETENTION" \
             "$FRONTEND_CURRENT" --rollback-revision "$FRONTEND_ROLLBACK" \
             --last-known-good-revision "$FRONTEND_CURRENT" --apply --healthy --tags-only
-          if [ "${{ inputs.preserve_paused_drive_worker }}" != true ]; then
+          if [ "${{ inputs.preserve_paused_drive_worker }}" != true ] && [ "${{ steps.detect-drive-workers.outputs.retired }}" != true ]; then
             bash scripts/ci/cloudrun-retention.sh consent-protocol-drive-worker "$GCP_REGION" 2 \
               --apply --healthy --tags-only
           fi

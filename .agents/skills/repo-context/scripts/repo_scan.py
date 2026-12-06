@@ -66,7 +66,7 @@ REQUIRED_OWNER_SKILLS = [
     "subtree-upstream-governance",
     "planning-board",
     "comms-community",
-    "codex-skill-authoring",
+    "skill-authoring",
 ]
 REQUIRED_WORKFLOWS = [
     "repo-orientation",
@@ -79,6 +79,7 @@ REQUIRED_WORKFLOWS = [
     "data-model-audit",
     "github-contribution-governance",
     "uat-scoped-deploy",
+    "release-train-parity",
     "pre-pr-readiness",
     "security-consent-audit",
     "mobile-parity-check",
@@ -559,12 +560,14 @@ def build_backend_section(verbose: bool = False) -> dict[str, Any]:
         ],
         command_surfaces=[
             "./bin/hushh protocol --help",
+            "./bin/hushh protocol floci",
             "consent-protocol/bin/consent-protocol --help",
         ],
         next_reads=[
             "docs/development/repository-map.md",
             "consent-protocol/docs/README.md",
             "consent-protocol/docs/reference/consent-protocol.md",
+            "docs/development/quality/floci-multicloud-wire-verification.md",
         ],
         recommended_entrypoint="backend",
         next_owner_skills=["backend", "security-audit"],
@@ -596,10 +599,10 @@ def build_skills_section(verbose: bool = False) -> dict[str, Any]:
         uncovered_surfaces=uncovered,
         recommended_entrypoint="repo-context",
         next_reads=[
-            ".agents/skills/codex-skill-authoring/references/skill-contract.md",
+            ".agents/skills/skill-authoring/references/skill-contract.md",
             ".agents/skills/repo-context/references/ownership-map.md",
         ],
-        next_owner_skills=["codex-skill-authoring", "repo-context"],
+        next_owner_skills=["skill-authoring", "repo-context"],
     )
 
 
@@ -612,6 +615,7 @@ def build_commands_section() -> dict[str, Any]:
             "./bin/hushh terminal web --mode local",
             "./bin/hushh web --mode local",
             "./bin/hushh docs verify",
+            "./bin/hushh protocol floci",
             "./bin/hushh ci",
             "./bin/hushh agents onboard",
             "./bin/hushh agents route-task <workflow-id>",

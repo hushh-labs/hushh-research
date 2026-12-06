@@ -20,12 +20,12 @@
     "kai_dashboard_portfolio_clear": {"feature": "finance", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
     "kai_manage_portfolio_save": {"feature": "finance", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
     "kai_portfolio_review_confirm": {"feature": "finance", "class": "feature", "surfaces": ["import"], "authorization_modes": ["owner_confirmed"]},
+    "one_chat_portfolio_import": {"feature": "finance", "class": "feature", "surfaces": ["chat"], "authorization_modes": ["owner_confirmed"]},
     "portfolio_source_change": {"feature": "finance", "class": "feature", "surfaces": ["web", "ios", "android"], "authorization_modes": ["owner_confirmed"]},
     "portfolio_statement_change": {"feature": "finance", "class": "feature", "surfaces": ["web", "ios", "android"], "authorization_modes": ["owner_confirmed"]},
     "portfolio_statement_delete": {"feature": "finance", "class": "feature", "surfaces": ["web", "ios", "android"], "authorization_modes": ["owner_confirmed"]},
     "kai_analysis_completion": {"feature": "finance", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
     "kai_history_delete_entry_button": {"feature": "finance", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
-    "kai_history_delete_ticker_button": {"feature": "finance", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
     "kai_profile_preference_confirm": {"feature": "finance", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
     "kai_onboarding_completion": {"feature": "finance", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
     "kai_nav_tour_state": {"feature": "finance", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
@@ -65,6 +65,7 @@
     "agent_chat_wallet_add": {"feature": "wallet", "class": "feature", "surfaces": ["chat"], "authorization_modes": ["owner_confirmed"]},
 
     "gmail_receipt_memory_save_button": {"feature": "gmail_receipts", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
+    "one_goals_owner_confirmed": {"feature": "goals", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
 
     "$comment_pwm_owner_review": "The owner's Yes, No, Edit and Remove taps on the Personal World Model page (hushh-webapp/lib/services/world-model-decision-service.ts). Each tap commits the Soul.md (one_memory) bullet change and its private _pwm_claims decision together; No writes only the decision.",
     "pwm_owner_review": {"feature": "personal_world_model", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
@@ -120,6 +121,10 @@
     "profile_research_review": {"feature": "memory", "class": "memory_agent", "surfaces": ["chat"], "authorization_modes": ["owner_confirmed"]},
     "pkm_structure_agent": {"feature": "memory", "class": "memory_agent", "surfaces": [], "authorization_modes": []},
 
+    "one_wiki_opt_in_auto_save": {"feature": "one_wiki", "class": "memory_agent", "surfaces": ["chat", "web"], "authorization_modes": ["owner_auto_save_policy"]},
+    "one_wiki_candidate_confirm": {"feature": "one_wiki", "class": "memory_agent", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
+    "one_wiki_claim_forget": {"feature": "one_wiki", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
+
     "pkm_upgrade_orchestrator": {"feature": "pkm_upgrade", "class": "migration", "surfaces": ["system_upgrade"], "authorization_modes": ["upgrade_claim"]}
   },
 
@@ -134,8 +139,8 @@
       "writer_ids": [
         "plaid_vault_connect", "plaid_vault_refresh", "plaid_vault_view_upgrade", "plaid_vault_disconnect",
         "kai_dashboard_portfolio_save", "kai_dashboard_portfolio_clear", "kai_manage_portfolio_save", "kai_portfolio_review_confirm",
-        "portfolio_source_change", "portfolio_statement_change", "portfolio_statement_delete",
-        "kai_analysis_completion", "kai_history_delete_entry_button", "kai_history_delete_ticker_button",
+        "one_chat_portfolio_import", "portfolio_source_change", "portfolio_statement_change", "portfolio_statement_delete",
+        "kai_analysis_completion", "kai_history_delete_entry_button",
         "kai_profile_preference_confirm", "kai_onboarding_completion", "kai_nav_tour_state", "kai_profile_setup_sync",
         "one_setup_finance_finalize", "profile_financial_context_save", "profile_financial_context_delete"
       ],
@@ -319,6 +324,30 @@
         "profile_openai_api_key", "profile_openai_api_key_remove", "profile_ai_selection", "profile_ai_selection_clear",
         "connector_settings", "connector_oauth_return", "chat_connector_card"
       ],
+      "agent_memory_sibling": null,
+      "offer_action": null,
+      "shareable": "never",
+      "send_to_model": "never"
+    },
+    {
+      "$comment": "Owner-selected private source library catalog, locators, policies and audit receipts. Never requestable or exported through attr.* scopes.",
+      "domain": "source_library",
+      "branch_prefix": "*",
+      "except": [],
+      "owner_feature": "source_library",
+      "writer_ids": [],
+      "agent_memory_sibling": null,
+      "offer_action": null,
+      "shareable": "never",
+      "send_to_model": "never"
+    },
+    {
+      "$comment": "Personal wiki memory workspace (pages, claim ledgers, sources and indexes). Never directly shareable through attr.* scopes; outward sharing occurs only through explicit owner-approved PKM projections.",
+      "domain": "one_wiki",
+      "branch_prefix": "*",
+      "except": [],
+      "owner_feature": "one_wiki",
+      "writer_ids": [],
       "agent_memory_sibling": null,
       "offer_action": null,
       "shareable": "never",

@@ -140,6 +140,16 @@ class PodBindingService:
 
     async def _owner_row(self, user_id: str, *, request_id: str) -> dict:
         try:
+            from hushh_mcp.services.pooled_sandbox_cutover import (  # noqa: PLC0415
+                ensure_pooled_sandbox_placement,
+                sandbox_pool_cutover_enabled,
+            )
+
+            if sandbox_pool_cutover_enabled():
+                await ensure_pooled_sandbox_placement(user_id=user_id, registry=self._registry)
+        except Exception as exc:  # noqa: BLE001 - fall through to normal owner authorization
+            logger.warning("pod_binding.pooled_cutover_skipped err=%s", type(exc).__name__)
+        try:
             await self._audit.authorize_owner_read(
                 user_id=user_id,
                 agent_id=PERSONAL_AGENT_ID,
@@ -368,13 +378,19 @@ class PodBindingService:
 
     # -- endpoint discovery -----------------------------------------------------------
 
-    async def endpoint(self, *, user_id: str) -> dict[str, Any]:
+    async def endpoint(
+        self, *, user_id: str, authorized_row: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         """Where the owner's pod is, signed, with a version that only moves forward.
 
         Registry publication validates the observed deployment and allocates the
         version under its row lock. Sign only that committed result.
         """
-        row = await self._owner_row(user_id, request_id="pod-endpoint")
+        row = (
+            authorized_row
+            if isinstance(authorized_row, dict)
+            else await self._owner_row(user_id, request_id="pod-endpoint")
+        )
         pod_key_id, public, url = self._deployment(row)
         metadata = (
             row.get("backend_metadata") if isinstance(row.get("backend_metadata"), dict) else {}

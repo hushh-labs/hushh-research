@@ -88,7 +88,7 @@ fi
 
 if [ "$PROFILE_FIXTURE" = "true" ]; then
   export KAI_MARKET_BACKGROUND_REFRESH=false
-  export HUSHH_UAT_PHONE_TEST_NUMBERS=+12025550101 HUSHH_UAT_PHONE_TEST_CODE=123456
+  export HUSHH_UAT_PHONE_TEST_NUMBERS=+12025550100,+12025550101,+12025550102,+12025550103,+12025550104,+12025550105,+12025550106,+12025550107,+12025550108,+12025550109 HUSHH_UAT_PHONE_TEST_CODE=123456
   export ENVIRONMENT=development DB_HOST=127.0.0.1 DB_PORT="${PROFILE_FIXTURE_DB_PORT:-5432}"
   export DB_NAME="${PROFILE_FIXTURE_DB_NAME:-hushh_profile_fixture_app}"
   export DB_USER="${PROFILE_FIXTURE_DB_USER:-$(whoami)}" DB_PASSWORD="${PROFILE_FIXTURE_DB_PASSWORD:-local-fixture-unused}"
@@ -322,7 +322,20 @@ start_cloud_sql_proxy() {
   fi
 
   local proxy_credentials_file="$PROXY_CREDENTIALS_FILE"
-  if [ -z "$proxy_credentials_file" ] && [ -n "$PROXY_CREDENTIALS_JSON" ]; then
+  if [ -z "$proxy_credentials_file" ] && [ -f "$REPO_ROOT/scripts/env/local_runtime_parity.py" ]; then
+    PROXY_CREDENTIALS_TEMP="$(mktemp /tmp/hushh-cloudsql-creds.XXXXXX)"
+    chmod 600 "$PROXY_CREDENTIALS_TEMP"
+    if ! proxy_credentials_file="$(python3 "$REPO_ROOT/scripts/env/local_runtime_parity.py" resolve-proxy-credentials --env-file "$BACKEND_ENV_FILE" --materialize-temp "$PROXY_CREDENTIALS_TEMP")"; then
+      rm -f "$PROXY_CREDENTIALS_TEMP"
+      PROXY_CREDENTIALS_TEMP=""
+      exit 1
+    fi
+    PROXY_CREDENTIALS_FILE="$proxy_credentials_file"
+    if [ "$proxy_credentials_file" != "$PROXY_CREDENTIALS_TEMP" ]; then
+      rm -f "$PROXY_CREDENTIALS_TEMP"
+      PROXY_CREDENTIALS_TEMP=""
+    fi
+  elif [ -z "$proxy_credentials_file" ] && [ -n "$PROXY_CREDENTIALS_JSON" ]; then
     PROXY_CREDENTIALS_TEMP="$(mktemp /tmp/hushh-cloudsql-creds.XXXXXX)"
     python3 - "$PROXY_CREDENTIALS_TEMP" "$PROXY_CREDENTIALS_JSON" <<'PY'
 import json
@@ -340,7 +353,6 @@ PY
   fi
   if [ -z "$proxy_credentials_file" ]; then
     echo "local requires Cloud SQL proxy credentials from FIREBASE_ADMIN_CREDENTIALS_JSON or CLOUDSQL_PROXY_CREDENTIALS_FILE." >&2
-    echo "Refusing to fall back to local gcloud/ADC credentials." >&2
     exit 1
   fi
   if [ ! -f "$proxy_credentials_file" ]; then

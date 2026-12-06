@@ -1164,3 +1164,131 @@ async def test_wire_completion_excludes_consumer_hold_and_child_has_parent_span(
     assert root_fields["wire_completed_ms"] == root_fields["wire_first_text_ms"] == "0"
     assert root_fields["dispatches"] == "1"
     assert "Public answer" not in "\n".join(lines)
+
+
+@pytest.mark.parametrize("kind", ["csv", "pdf"])
+async def test_incremental_portfolio_genes_decode_sparse_output_through_real_adk(kind):
+    from hushh_mcp.agents.portfolio_import.runtime import _EXTRACTION_SCHEMA, load_portfolio_gene
+    from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+    from hushh_mcp.kai_import.incremental_contracts import CSV_LAYOUT_SCHEMA, page_extraction_schema
+
+    if kind == "csv":
+        payload = {
+            "decision": "mapped",
+            "header_row": 0,
+            "columns": [{"field": "symbol", "column": 0}],
+            "position_ranges": [{"first": 1, "last": 1}],
+            "other_ranges": [{"first": 0, "last": 0, "purpose": "header"}],
+            "metadata": [],
+            "decimal_separator": ".",
+            "group_separator": ",",
+            "currency": None,
+        }
+        schema = CSV_LAYOUT_SCHEMA
+        gene_id = "agent_portfolio_import_csv_layout"
+    else:
+        payload = {
+            "statement_details": {},
+            "portfolio_summary": dict.fromkeys(
+                [
+                    "beginning_value",
+                    "ending_value",
+                    "change_in_value",
+                    "net_deposits_withdrawals",
+                    "income",
+                    "fees",
+                ]
+            ),
+            "detailed_holdings": [{"symbol": "SYNTH", "market_value": 0}],
+            "cash_balance": None,
+            "total_value": None,
+            "requires_full_document": False,
+            "continuation_pending": False,
+            "continuation_context": "",
+            "currency": None,
+        }
+        schema = page_extraction_schema(_EXTRACTION_SCHEMA)
+        gene_id = "agent_portfolio_import_pdf_page"
+    adapter, client, _, _ = model([response(message(json.dumps(payload)))])
+    gene = load_portfolio_gene(gene_id)
+    agent = build_single_turn_agent(gene, output_schema=schema, model=adapter)
+    result = await run_single_turn(
+        agent,
+        prompt_parts="Synthetic source only",
+        user_id="synthetic-owner",
+        consent_token="synthetic-token",  # noqa: S106 - synthetic test authority
+        timeout_seconds=5,
+    )
+    assert result == payload
+    assert len(client.requests) == 1
+    wire = client.requests[0]
+    assert wire["reasoning"]["effort"] == "low"
+    assert wire["max_output_tokens"] == gene.performance.max_output_tokens
+    assert wire["text"]["format"]["type"] == ("json_schema" if kind == "csv" else "json_object")
+
+
+async def test_strict_response_schema_strips_validation_keywords_while_preserving_host_validation():
+    import httpx
+    from openai import BadRequestError
+
+    from hushh_mcp.agents.portfolio_import.runtime import load_portfolio_gene
+    from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+    from hushh_mcp.runtime_providers.azure_call_lifecycle import _failure_details
+    from hushh_mcp.runtime_providers.azure_response_schema import response_format
+    from hushh_mcp.services.calendar_email_followup_extraction import FollowupChunkAssessmentV1
+
+    class StrictMemoryRewriteShape(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        updated_markdown: str = Field(min_length=1, max_length=96_000)
+
+    fmt_mem, _ = response_format(StrictMemoryRewriteShape)
+    fmt_fol, _ = response_format(FollowupChunkAssessmentV1)
+    forbidden = {
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "examples",
+    }
+
+    def collect_keys(node):
+        found = set()
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k not in {"properties", "$defs", "definitions"}:
+                    found.add(k)
+                found |= collect_keys(v)
+        elif isinstance(node, list):
+            for item in node:
+                found |= collect_keys(item)
+        return found
+
+    assert not (collect_keys(fmt_mem["schema"]) & forbidden)
+    assert not (collect_keys(fmt_fol["schema"]) & forbidden)
+
+    # Host-side Pydantic validation in single_turn must still enforce min_length=1.
+    adapter, _, _, _ = model([response(message('{"updated_markdown":""}'))])
+    gene = load_portfolio_gene("agent_portfolio_import_relevance")
+    agent = build_single_turn_agent(gene, output_schema=StrictMemoryRewriteShape, model=adapter)
+    with pytest.raises(ValidationError):
+        await run_single_turn(
+            agent,
+            prompt_parts="Synthetic memory rewrite",
+            user_id="synthetic-owner",
+            consent_token="synthetic-token",  # noqa: S106
+            timeout_seconds=5,
+        )
+
+    # Provider error classification records invalid_json_schema explicitly instead of unlisted.
+    raw_resp = httpx.Response(
+        400,
+        request=httpx.Request("POST", "https://synthetic.openai.azure.com/openai/v1/responses"),
+        json={"error": {"code": "invalid_json_schema", "message": "Invalid schema"}},
+    )
+    err = BadRequestError(
+        "Invalid schema",
+        response=raw_resp,
+        body={"code": "invalid_json_schema", "message": "Invalid schema"},
+    )
+    assert _failure_details(err) == ("other", 400, "invalid.schema")

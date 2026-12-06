@@ -1,6 +1,19 @@
 {
   "branch_flow": {
     "intake_branch": "dev",
+    "uat_branch": "uat",
+    "uat_allowed_head_prefixes": [
+      "train/",
+      "release/",
+      "ops/promote-dev-to-uat",
+      "promote/dev-to-uat",
+      "ops/sync-main-to-uat",
+      "sync/main-to-uat",
+      "ops/backsync-",
+      "hotfix/uat-",
+      "uat-hotfix/",
+      "fix/uat-hotfix-"
+    ],
     "train_branch": "integration/pr-train",
     "promotion_branch": "main",
     "main_allowed_head_branches": [
@@ -108,7 +121,10 @@
       "consent-protocol/db/hosted_custody_acl.py",
       "consent-protocol/db/private_agent_adoption_successors.py",
       "consent-protocol/db/firebase_erasure_adoption.py",
-      "consent-protocol/db/legacy_cloud_removal_adoption.py"
+      "consent-protocol/db/legacy_cloud_removal_adoption.py",
+      ".agents/skills/skill-authoring/",
+      ".agents/skills/",
+      "config/release-version.json"
     ],
     "require_code_owner_reviews": true,
     "restrict_writes_to_merge_users": false,
@@ -233,7 +249,10 @@
       "consent-protocol/db/hosted_custody_acl.py",
       "consent-protocol/db/private_agent_adoption_successors.py",
       "consent-protocol/db/firebase_erasure_adoption.py",
-      "consent-protocol/db/legacy_cloud_removal_adoption.py"
+      "consent-protocol/db/legacy_cloud_removal_adoption.py",
+      ".agents/skills/skill-authoring/",
+      ".agents/skills/",
+      "config/release-version.json"
     ],
     "require_code_owner_reviews": true
   },

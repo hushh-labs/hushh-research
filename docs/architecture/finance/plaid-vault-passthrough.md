@@ -78,13 +78,20 @@ bounded lengths, opaque-token character set).
 
 ## Route guarantees and limits
 
-- **Auth:** every endpoint requires the `VAULT_OWNER` consent token through
-  `require_vault_owner_token` (the same dependency the consent-gated Kai routes use).
-  Missing or invalid tokens get 401; a token with another scope is refused.
+- **Auth & BYOC passthrough classification:** every endpoint requires the `VAULT_OWNER`
+  consent token through `require_vault_owner_token` (the same dependency the consent-gated
+  Kai routes use) and is classified `CONNECTOR_ADMIN` in `api/hub_route_classes.py`. Because
+  every Plaid provider call — including `/snapshot` — requires Hussh's corporate
+  `PLAID_SECRET` (which can never be placed inside a customer-owned BYOC pod), the Hub acts
+  solely as a stateless, zero-persistence provider-secret broker for the unlocked owner
+  device across both Shared and private-pod (`byoc` / `hussh_pods`) placements, while all
+  vault sealing and all financial analysis (`CONTENT` routes) remain off the Hub for
+  private-pod owners. Missing or invalid tokens get 401; a token with another scope is
+  refused.
 - **No persistent route storage:** the module has no database import and never calls
   `get_plaid_portfolio_service()`; a test patches `get_db` to raise and exercises every
   endpoint. This does not mean the backend never processes readable tokens or records, and it
-  does not describe pre-existing server-held data.
+  does not describe pre-existing server-held information.
 - **No body logging:** failure logs carry only the route name, Plaid `error_code`,
   `error_type` and HTTP status. The shared observability middleware logs route template,
   status and latency only. Error responses carry a code and a fixed safe message, never
@@ -120,6 +127,20 @@ Owner: `hushh-webapp/lib/kai/plaid-vault/vault-sync.ts`.
   `completeVaultOAuthReturn`, which re-opens Link with `receivedRedirectUri` (the minted https
   URI plus the bank's query) and then seals, or refreshes for a relink. Native shells keep
   Link in their own process and skip this.
+
+## Private Profile score
+
+The main Profile card reads the owner's encrypted financial domain and opens
+the existing Plaid Link flow. Web OAuth resumes the same owner and opens score
+details after the first successful vault save. The owner-authorized finance
+chat context and Profile use the same deterministic `plaid-nws-v1` projection.
+The report tracks linked information and distinguishes provisional cash flow,
+missing coverage, and a verified zero.
+
+New Transactions links request the configured history, capped at 730 days.
+A deployed entitlement flag controls Liabilities requests. Update mode can
+request additional product consent or let the owner select more accounts on
+the same Item. The owner token and existing snapshot ownership checks apply.
 
 ## Legacy server custody retirement status
 

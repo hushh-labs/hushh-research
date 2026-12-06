@@ -36,7 +36,7 @@ Founder-language framing:
 - Cryptographic Primitives and memory-only sensitive state
 - Tri-flow parity across web, iOS, and Android
 - Low-friction investor answers, with debate remaining separate
-- Clear provenance: editable statement data vs immutable broker-sourced data
+- Clear provenance: editable statement information vs immutable broker-sourced information
 - No capability overclaiming: Plaid is read-only connectivity, not trade execution
 
 ## Capability Boundary

@@ -23,8 +23,9 @@ from tests.google_oauth_test_support import configure_gmail_oauth as _configure_
 
 
 @pytest.fixture(autouse=True)
-def _enable_legacy_sync_path_for_compatibility_tests(monkeypatch):
+def _enable_legacy_sync_path_for_compatibility_tests(monkeypatch, active_account_lifecycle):
     """Keep retained worker-path tests useful while production stays read-only."""
+    _ = active_account_lifecycle
 
     monkeypatch.setattr(
         gmail_receipts_service_module,
@@ -133,8 +134,13 @@ async def test_machine_gmail_paths_refuse_private_or_unknown_owners_before_provi
         == ("canceled" if mode in owner_placement_guard.PRIVATE_MODES else "failed")
         for item in terminals
     )
+    retired_sqls = [sql for sql, _params in updates if "auto_sync_enabled = FALSE" in sql]
     retired = [params for sql, params in updates if "auto_sync_enabled = FALSE" in sql]
     assert bool(retired) == (mode in owner_placement_guard.PRIVATE_MODES)
+    assert all(
+        "last_sync_status = 'idle'" in sql and "last_sync_status = 'canceled'" not in sql
+        for sql in retired_sqls
+    )
 
 
 @pytest.mark.parametrize("changed_after", [None, "credential", "listing", "metadata", "model"])
@@ -222,6 +228,7 @@ async def test_retiring_a_verified_private_cohort_keeps_shared_scheduler_work_re
                 data=[{"user_id": owner} for owner, enabled in active.items() if enabled][:50]
             )
         if "auto_sync_enabled = FALSE" in sql:
+            assert "last_sync_status = 'idle'" in sql and "last_sync_status = 'canceled'" not in sql
             active[params["user_id"]] = False
         return SimpleNamespace(data=[])
 
@@ -455,6 +462,149 @@ def test_compose_uses_separate_explicit_scope_without_sending():
     assert "https://www.googleapis.com/auth/gmail.compose" in scopes
     assert "https://www.googleapis.com/auth/gmail.readonly" in scopes
     assert "https://www.googleapis.com/auth/gmail.send" not in scopes
+
+
+@pytest.mark.asyncio
+async def test_full_purpose_requests_all_gmail_capabilities_and_validates_state(monkeypatch):
+    service = GmailReceiptsService()
+    monkeypatch.setattr(service, "is_configured", lambda: True)
+    monkeypatch.setattr(service, "_oauth_client_id", lambda: "synthetic-client-id")
+    monkeypatch.setattr(
+        service,
+        "_resolve_oauth_redirect_uri",
+        lambda _uri: "https://uat.one.hussh.ai/one/profile/gmail/oauth/return",
+    )
+
+    started = await service.start_connect(
+        user_id="user_123",
+        redirect_uri="https://uat.one.hussh.ai/one/profile/gmail/oauth/return",
+        login_hint="owner@example.com",
+        include_granted_scopes=True,
+        purpose="full",
+    )
+    parsed = urlparse(started["authorize_url"])
+    params = parse_qs(parsed.query)
+    requested_scopes = set(params["scope"][0].split())
+    assert {
+        "openid",
+        "email",
+        "profile",
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.send",
+        "https://www.googleapis.com/auth/gmail.compose",
+        "https://www.googleapis.com/auth/gmail.modify",
+    } == requested_scopes
+    assert params["include_granted_scopes"] == ["true"]
+
+    verified = service._verify_state_token(
+        state=started["state"],
+        user_id="user_123",
+        redirect_uri="https://uat.one.hussh.ai/one/profile/gmail/oauth/return",
+    )
+    assert verified["purpose"] == "full"
+
+    # Negative control: unknown purpose in a forged state token is rejected.
+    bad_state = service._build_state_token(
+        user_id="user_123",
+        redirect_uri="https://uat.one.hussh.ai/one/profile/gmail/oauth/return",
+        purpose="invalid",  # type: ignore[arg-type]
+    )
+    with pytest.raises(GmailApiError, match="Invalid Gmail OAuth purpose"):
+        service._verify_state_token(
+            state=bad_state,
+            user_id="user_123",
+            redirect_uri="https://uat.one.hussh.ai/one/profile/gmail/oauth/return",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("returned_scope", "expected_send", "expected_compose", "expected_modify"),
+    [
+        (
+            "openid email profile "
+            "https://www.googleapis.com/auth/gmail.readonly "
+            "https://www.googleapis.com/auth/gmail.send "
+            "https://www.googleapis.com/auth/gmail.compose "
+            "https://www.googleapis.com/auth/gmail.modify",
+            True,
+            True,
+            True,
+        ),
+        (
+            # Partial checkbox grant from Google Granular Consent: user kept
+            # read + send checked and left compose + modify unchecked.
+            "openid email profile "
+            "https://www.googleapis.com/auth/gmail.readonly "
+            "https://www.googleapis.com/auth/gmail.send",
+            True,
+            False,
+            False,
+        ),
+    ],
+)
+async def test_full_connect_records_granted_and_partial_granular_scopes(
+    monkeypatch,
+    returned_scope,
+    expected_send,
+    expected_compose,
+    expected_modify,
+):
+    service = GmailReceiptsService()
+    monkeypatch.setattr(service, "is_configured", lambda: True)
+    monkeypatch.setattr(service, "_watch_enabled", lambda: False)
+    monkeypatch.setattr(
+        service,
+        "_read_status_snapshot",
+        lambda **kwargs: asyncio.sleep(
+            0,
+            result=(
+                {
+                    "status": "connected",
+                    "revoked": False,
+                    "scope_csv": returned_scope,
+                    "google_email": "owner@example.com",
+                    "google_sub": "same-google-account",
+                },
+                None,
+            ),
+        ),
+    )
+
+    status = await service.get_status(user_id="user_123")
+    assert status["connected"] is True
+    assert status["send_permission_granted"] is expected_send
+    assert status["compose_permission_granted"] is expected_compose
+    assert status["modify_permission_granted"] is expected_modify
+
+
+@pytest.mark.asyncio
+async def test_settings_purpose_requests_gmail_settings_basic_and_reports_status(monkeypatch):
+    service = GmailReceiptsService()
+    monkeypatch.setattr(service, "is_configured", lambda: True)
+    monkeypatch.setattr(service, "_watch_enabled", lambda: False)
+    scopes = service._oauth_scopes_for_purpose("settings")
+    assert "https://www.googleapis.com/auth/gmail.settings.basic" in scopes
+    assert "https://www.googleapis.com/auth/gmail.readonly" in scopes
+    monkeypatch.setattr(
+        service,
+        "_read_status_snapshot",
+        lambda **kwargs: asyncio.sleep(
+            0,
+            result=(
+                {
+                    "status": "connected",
+                    "revoked": False,
+                    "scope_csv": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.settings.basic",
+                    "google_email": "owner@example.com",
+                    "google_sub": "sub-1",
+                },
+                None,
+            ),
+        ),
+    )
+    status = await service.get_status(user_id="user_123")
+    assert status["settings_permission_granted"] is True
 
 
 @pytest.mark.asyncio
@@ -1533,9 +1683,13 @@ async def test_queue_sync_recovers_stale_running_run_before_enqueuing_replacemen
         lambda: datetime(2026, 3, 1, 0, 5, tzinfo=timezone.utc),
     )
 
-    def _fake_create_task(coro):
-        coro.close()
-        return SimpleNamespace(add_done_callback=lambda cb: None)
+    orig_create_task = asyncio.create_task
+
+    def _fake_create_task(coro, *args, **kwargs):
+        if getattr(coro, "__name__", "") == "_run_sync_worker":
+            coro.close()
+            return SimpleNamespace(add_done_callback=lambda cb: None)
+        return orig_create_task(coro, *args, **kwargs)
 
     monkeypatch.setattr(
         "hushh_mcp.services.gmail_receipts_service.asyncio.create_task",
@@ -1603,9 +1757,13 @@ async def test_queue_sync_preempts_backfill_for_manual_request(monkeypatch):
 
     service._sync_tasks_by_run_id["gmail_sync_backfill"] = _LiveTask()
 
-    def _fake_create_task(coro):
-        coro.close()
-        return SimpleNamespace(add_done_callback=lambda cb: None)
+    orig_create_task = asyncio.create_task
+
+    def _fake_create_task(coro, *args, **kwargs):
+        if getattr(coro, "__name__", "") == "_run_sync_worker":
+            coro.close()
+            return SimpleNamespace(add_done_callback=lambda cb: None)
+        return orig_create_task(coro, *args, **kwargs)
 
     monkeypatch.setattr(
         "hushh_mcp.services.gmail_receipts_service.asyncio.create_task",

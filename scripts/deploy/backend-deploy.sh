@@ -203,6 +203,10 @@ fi
 if [[ -n "${_PLAID_SECRET_SECRET}" ]]; then
   secrets="${secrets},PLAID_SECRET=$(commerce_secret_name "${_PLAID_SECRET_SECRET}"):latest"
 fi
+if [[ -z "${commerce_preview_prefix:-}" ]]; then
+  append_optional_secret PLAID_SANDBOX_SECRET PLAID_SANDBOX_SECRET
+  append_optional_secret PLAID_PRODUCTION_SECRET PLAID_PRODUCTION_SECRET
+fi
 if [[ -n "${_PLAID_ACCESS_TOKEN_KEY_SECRET}" ]]; then
   secrets="${secrets},PLAID_ACCESS_TOKEN_KEY=$(commerce_secret_name "${_PLAID_ACCESS_TOKEN_KEY_SECRET}"):latest"
 fi
@@ -250,6 +254,37 @@ if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" && -f deploy
   read -r calendar_followups_gate calendar_followup_drain_gate <<< "${gates}"
 fi
 [[ "${calendar_followups_gate}" != "true" ]] || secrets="${secrets},CALENDAR_EMAIL_FOLLOWUP_KEY=CALENDAR_EMAIL_FOLLOWUP_KEY:latest"
+# One adoption uses release-pinned UAT settings and stays off without the opt-in file.
+metrics_uat_adoption=""
+if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" &&
+      "${_BACKEND_SERVICE}" == "consent-protocol" && -z "${_SECRET_PREFIX}" &&
+      -f deploy/metrics-uat-secret-versions.txt ]]; then
+  metrics_versions="$(< deploy/metrics-uat-secret-versions.txt)"
+  metrics_versions_pattern='^([1-9][0-9]*) ([1-9][0-9]*) ([1-9][0-9]*)$'
+  if [[ ! "$metrics_versions" =~ $metrics_versions_pattern ]]; then
+    echo "One UAT adoption requires three positive Secret Manager version numbers." >&2
+    exit 1
+  fi
+  secrets="${secrets},ONE_METRICS_UAT_ADOPTION_SECRET=ONE_METRICS_UAT_ADOPTION_SECRET:${BASH_REMATCH[1]}"
+  secrets="${secrets},ONE_METRICS_UAT_ADOPTION_BINDING_JSON=ONE_METRICS_UAT_ADOPTION_BINDING_JSON:${BASH_REMATCH[2]}"
+  secrets="${secrets},ONE_METRICS_UAT_REPORTING_POLICY_JSON=ONE_METRICS_UAT_REPORTING_POLICY_JSON:${BASH_REMATCH[3]}"
+  metrics_uat_adoption="true"
+fi
+# Production reuses the canonical PLG population policy and pins its own signing and binding.
+metrics_prod_adoption=""
+if [[ "${_DEPLOY_ENV}" == "production" && "$PROJECT_ID" == "hushh-pda" &&
+      "${_BACKEND_SERVICE}" == "consent-protocol" && -z "${_SECRET_PREFIX}" &&
+      -f deploy/metrics-production-secret-versions.txt ]]; then
+  metrics_versions="$(< deploy/metrics-production-secret-versions.txt)"
+  metrics_versions_pattern='^([1-9][0-9]*) ([1-9][0-9]*)$'
+  if [[ ! "$metrics_versions" =~ $metrics_versions_pattern ]]; then
+    echo "One Production adoption requires two positive Secret Manager version numbers." >&2
+    exit 1
+  fi
+  secrets="${secrets},ONE_METRICS_ADOPTION_SECRET=ONE_METRICS_ADOPTION_SECRET:${BASH_REMATCH[1]}"
+  secrets="${secrets},ONE_METRICS_ADOPTION_BINDING_JSON=ONE_METRICS_ADOPTION_BINDING_JSON:${BASH_REMATCH[2]}"
+  metrics_prod_adoption="true"
+fi
 # Disabling new paid requests must not strand existing Checkout/refund work.
 # Bind configured secrets in either mode; enabled rollout requires both.
 if [[ "${_DRIVE_REQUEST_PAYMENTS_ENABLED}" == "true" || "${_DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED}" == "true" ]]; then
@@ -307,6 +342,8 @@ if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" ]]; then
   # Temporary owner-bound reviewer phone transport. No UAT/production binding;
   # absent or expired configuration fails closed in the application.
   append_optional_secret HUSHH_DEV_REVIEWER_PHONE_TEST_CONFIG_JSON HUSHH_DEV_REVIEWER_PHONE_TEST_CONFIG_JSON
+  append_optional_secret HUSHH_DEV_PHONE_TEST_CODE HUSHH_DEV_PHONE_TEST_CODE
+  append_optional_secret HUSHH_DEV_PHONE_TEST_CHALLENGE_SECRET HUSHH_DEV_PHONE_TEST_CHALLENGE_SECRET
   _REVIEWER_COUNTERPART_UID_SECRET="${_REVIEWER_COUNTERPART_UID_SECRET:-REVIEWER_COUNTERPART_UID}"
   _REVIEWER_COUNTERPART_VAULT_PASSPHRASE_SECRET="${_REVIEWER_COUNTERPART_VAULT_PASSPHRASE_SECRET:-REVIEWER_COUNTERPART_VAULT_PASSPHRASE}"
 fi
@@ -323,10 +360,29 @@ append_optional_secret "${_WALLET_PASS_KEY_PEM_SECRET}" "WALLET_PASS_KEY_PEM"
 append_optional_secret "${_WALLET_PASS_WWDR_PEM_SECRET}" "WALLET_PASS_WWDR_PEM"
 append_optional_secret "${_INTELLIGENCE_API_BASE_URL_SECRET}" "INTELLIGENCE_API_BASE_URL"
 append_optional_secret "${_INTELLIGENCE_API_KEY_SECRET}" "INTELLIGENCE_API_KEY"
+_SUPPORT_EMAIL_DELEGATED_USER_SECRET=""
+_SUPPORT_EMAIL_FROM_SECRET=""
+_SUPPORT_EMAIL_MODE_SECRET=""
+_SUPPORT_EMAIL_TEST_TO_SECRET=""
+IFS=',' read -r -a _support_email_pairs <<< "${_SUPPORT_EMAIL_SETTINGS:?missing support email settings}"
+for _pair in "${_support_email_pairs[@]}"; do
+  [[ "${_pair}" == *=* ]] || { echo "Invalid support email settings." >&2; exit 1; }
+  _key="${_pair%%=*}"; _value="${_pair#*=}"
+  case "${_key}" in
+    delegated) _SUPPORT_EMAIL_DELEGATED_USER_SECRET="${_value}" ;;
+    from) _SUPPORT_EMAIL_FROM_SECRET="${_value}" ;;
+    mode) _SUPPORT_EMAIL_MODE_SECRET="${_value}" ;;
+    test_to) _SUPPORT_EMAIL_TEST_TO_SECRET="${_value}" ;;
+    *) echo "Support email settings carry an unknown key: ${_key}" >&2; exit 1 ;;
+  esac
+done
 append_optional_secret "${_SUPPORT_EMAIL_TEST_TO_SECRET}" "SUPPORT_EMAIL_TEST_TO"
 append_optional_secret "${_SUPPORT_EMAIL_MODE_SECRET}" "SUPPORT_EMAIL_MODE"
 append_optional_secret "${_SUPPORT_EMAIL_DELEGATED_USER_SECRET}" "SUPPORT_EMAIL_DELEGATED_USER"
 append_optional_secret "${_SUPPORT_EMAIL_FROM_SECRET}" "SUPPORT_EMAIL_FROM"
+if [[ -z "${commerce_preview_prefix:-}" ]]; then
+  append_optional_secret SUPPORT_EMAIL_TO SUPPORT_EMAIL_TO
+fi
 append_optional_secret "${_GOOGLE_SERVICE_ACCOUNT_EMAIL_SECRET}" "GOOGLE_SERVICE_ACCOUNT_EMAIL"
 append_optional_secret "${_GOOGLE_PRIVATE_KEY_SECRET}" "GOOGLE_PRIVATE_KEY"
 append_optional_secret "${_RIA_CLAIM_TEST_EMAILS_SECRET}" "RIA_CLAIM_TEST_EMAILS"
@@ -413,7 +469,7 @@ env_vars=(
   "GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
   "GENAI_GOOGLE_CLOUD_PROJECT=${genai_project_id}"
   "GOOGLE_CLOUD_LOCATION=global"
-  "HUSHH_VERTEX_LOCATIONS=global,us,eu"
+  "HUSHH_VERTEX_LOCATIONS=global"
   "CONSENT_API_PUBLIC_ORIGIN=${_CONSENT_API_PUBLIC_ORIGIN}"
   "DB_POOL_MIN_SIZE=${_DB_POOL_MIN_SIZE}"
   "DB_POOL_MAX_SIZE=${_DB_POOL_MAX_SIZE}"
@@ -479,6 +535,7 @@ append_optional_env "WALLET_PASS_PROVIDER" "${_WALLET_PASS_PROVIDER}"
 append_optional_env "APP_REVIEW_MODE" "${_APP_REVIEW_MODE}"
 append_optional_env "AUTH_PHONE_RECOVERY_ENABLED" "${_AUTH_PHONE_RECOVERY_ENABLED}"
 append_optional_env "ACCOUNT_GENERATION_ADMISSION_ENABLED" "${_ACCOUNT_GENERATION_ADMISSION_ENABLED}"
+append_optional_env "ONE_MAIN_CHAT_LOCATION_ENABLED" "${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
 # One switch for every text agent (constants.GEMINI_MODEL). Empty keeps the proven
 # default. Ported from main 2026-09-02: the workflow passes it, this lane dropped it.
 append_optional_env "HUSSH_GEMINI_TEXT_MODEL" "${_HUSSH_GEMINI_TEXT_MODEL}"
@@ -488,6 +545,10 @@ append_optional_env "ONE_VOICE_LIVE_ENABLED" "${_ONE_VOICE_LIVE_ENABLED:-}"
 append_optional_env "ONE_VOICE_CALENDAR_NARRATION_ENABLED" "${_ONE_VOICE_CALENDAR_NARRATION_ENABLED:-false}"
 append_optional_env "CALENDAR_EMAIL_FOLLOWUPS" "${calendar_followups_gate}"
 append_optional_env "CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED" "${calendar_followup_drain_gate}"
+append_optional_env "ONE_METRICS_UAT_ADOPTION_ENABLED" "${metrics_uat_adoption}"
+append_optional_env "ONE_METRICS_ADOPTION_ENABLED" "${metrics_prod_adoption}"
+append_optional_env "ONE_PLG_ACTIVITY_ENABLED" "${metrics_prod_adoption}"
+append_optional_env "ONE_PLG_ACTIVITY_ALL_REGISTERED" "${metrics_prod_adoption}"
 append_optional_env "VERTEX_LIVE_MODEL_ID" "${_VERTEX_LIVE_MODEL_ID:-}"
 append_optional_env "VERTEX_LIVE_LOCATION" "${_VERTEX_LIVE_LOCATION:-}"
 append_optional_env "PUPPY_INFERENCE_RELAY_URL" "${_PUPPY_INFERENCE_RELAY_URL}"
@@ -634,6 +695,18 @@ pod_data_door=""
 consent_audit_chain=""
 trusted_device_enabled=""
 pod_files_enabled=""
+# Dev Confidential Sandbox (ACE) runtime parity. Pre-initialized for `set -u` and
+# assigned ONLY inside the shared-dev block when the Edge Gateway and both
+# custody/identity secrets exist, so UAT, production, and commerce preview
+# stay byte-identical by construction.
+agent_sandbox_cutover_enabled=""
+hub_storage_prefix_base_url=""
+hub_storage_token_provider=""
+pod_storage_gateway_gcs_bucket=""
+sandbox_edge_public_url=""
+source_pod_retirement_sweep_enabled=""
+dev_custody_broker_seal_key_secret=""
+dev_sandbox_identity_master_key_secret=""
 if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" ]]; then
   # The owner-pilot enrollment screen is a dev-only capability. Keep the
   # trusted-device gate explicit here; it is unrelated to Puppy inference
@@ -665,7 +738,7 @@ if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" ]]; then
   # The CODE is deliberately NOT set here. Until an operator supplies
   # HUSHH_DEV_PHONE_TEST_CODE the lane is dark, because _phone_test_enabled()
   # needs both. Numbers without a code is the correct fail-closed default.
-  dev_phone_test_numbers="+15550100,+15550101,+15550102,+15550103,+15550104"
+  dev_phone_test_numbers="+12025550100,+12025550101,+12025550102,+12025550103,+12025550104,+12025550105,+12025550106,+12025550107,+12025550108,+12025550109"
   # Durable pod state. Both halves or neither: `gcp_backend._durable_state_env`
   # emits the storage block only when a bucket AND a key master are present,
   # because `resolve_pod_storage` fails LOUD on a partial config -- so half a
@@ -874,6 +947,216 @@ if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" ]]; then
   else
     echo "Owner feeds: independent signing secrets absent; feeds remain unavailable." >&2
   fi
+  # BEGIN DEV ACE SANDBOX PARITY
+  # Preserve Dev Confidential Sandbox (ACE) custody, storage-gateway, and edge-routing
+  # bindings across every Dev backend deploy. Existence-gated on the Edge Gateway
+  # URL and both Secret Manager keys so bootstrap deploys and non-dev lanes never
+  # fail or inherit Dev bindings.
+  _dev_ace_edge_url="$(gcloud run services describe "sandbox-edge-gateway" \
+    --project="$PROJECT_ID" --region="${_REGION}" --format='value(status.url)' 2>/dev/null || true)"
+  if [[ -n "${_dev_ace_edge_url}" ]] \
+    && gcloud secrets describe "hussh-custody-broker-seal-key" --project="$PROJECT_ID" >/dev/null 2>&1 \
+    && gcloud secrets describe "sandbox-edge-identity-master-key" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    agent_sandbox_cutover_enabled="1"
+    hub_storage_prefix_base_url="${hub_url:+${hub_url}/api/one/pod/storage-gateway}"
+    hub_storage_token_provider="ace_prefix_bearer"
+    pod_storage_gateway_gcs_bucket="hussh-hosted-pods-dev"
+    sandbox_edge_public_url="${_dev_ace_edge_url}"
+    source_pod_retirement_sweep_enabled="true"
+    dev_custody_broker_seal_key_secret="hussh-custody-broker-seal-key"
+    dev_sandbox_identity_master_key_secret="sandbox-edge-identity-master-key"
+  else
+    echo "Dev ACE sandbox parity: edge gateway or custody secrets absent; skipping ACE bindings." >&2
+  fi
+  # END DEV ACE SANDBOX PARITY
+fi
+# BEGIN UAT ACE SANDBOX PARITY
+# Enable UAT Confidential Sandbox (ACE) runtime parity on shared UAT when the
+# Edge Gateway and custody/identity Secret Manager keys exist in hushh-pda-uat.
+# BYOC live provisioning (HUSSH_USER_GCP_LIVE / HUSSH_USER_GCP_SUBSTRATE_APPLY /
+# HUSSH_CONSENT_PLANE_SA / HUSSH_POD_INGRESS) stays OFF on UAT to match Production
+# while BYOC stabilizes in Dev. Production, commerce preview, and bootstrap
+# projects stay byte-identical by construction, and HUSHH_DEV_SIMULATION_ENABLED
+# stays unset.
+if [[ "${_DEPLOY_ENV}" == "uat" && "${PROJECT_ID}" == "hushh-pda-uat" && -z "${commerce_preview_prefix:-}" ]]; then
+  _uat_ace_edge_json="$(gcloud run services describe "sandbox-edge-gateway" \
+    --project="$PROJECT_ID" --region="${_REGION}" --format=json 2>/dev/null || true)"
+  _uat_ace_edge_url="$(printf '%s' "${_uat_ace_edge_json}" | python3 -c 'import json,sys
+try:
+    doc = json.load(sys.stdin)
+    print((doc.get("status") or {}).get("url") or "")
+except Exception:
+    print("")
+')"
+  if [[ -n "${_uat_ace_edge_url}" ]] \
+    && gcloud secrets describe "hussh-custody-broker-seal-key" --project="$PROJECT_ID" >/dev/null 2>&1 \
+    && gcloud secrets describe "sandbox-edge-identity-master-key" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    for _required_uat_ed25519 in \
+      CONSENT_ED25519_PRIVATE_KEY \
+      CONSENT_ED25519_PUBLIC_KEYS \
+      OWNER_FEED_ED25519_PRIVATE_KEY \
+      OWNER_FEED_ED25519_PUBLIC_KEYS; do
+      if ! gcloud secrets describe "${_required_uat_ed25519}" --project="$PROJECT_ID" >/dev/null 2>&1; then
+        echo "UAT ACE capability closure failed: missing required Secret Manager secret ${_required_uat_ed25519} in ${PROJECT_ID}." >&2
+        exit 1
+      fi
+    done
+    if ! printf '%s' "${_uat_ace_edge_json}" | python3 -c 'import json,sys
+doc = json.load(sys.stdin)
+containers = (((doc.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
+names = {str(item.get("name") or "") for item in (containers[0].get("env") or [])}
+required = {"CONSENT_ED25519_PUBLIC_KEYS", "OWNER_FEED_ED25519_PUBLIC_KEYS"}
+sys.exit(0 if required.issubset(names) else 1)
+'; then
+      echo "UAT ACE capability closure failed: sandbox-edge-gateway is missing CONSENT_ED25519_PUBLIC_KEYS or OWNER_FEED_ED25519_PUBLIC_KEYS." >&2
+      exit 1
+    fi
+    hub_url="$(gcloud run services describe "${_BACKEND_SERVICE}" \
+      --region="${_REGION}" --format='value(status.url)' 2>/dev/null || true)"
+    append_optional_env "HUSSH_HUB_BASE_URL" "${hub_url}"
+    # Admit owner-bound Ed25519 pod request signatures at the Hub custody and
+    # owner-feed doors while keeping POD_HUB_ALLOWED_SERVICE_ACCOUNT unset on UAT.
+    append_optional_env "POD_HUB_IDENTITY_AUTH_ENABLED" "true"
+    personal_agent_enabled="true"
+    personal_agent_backend="gcp"
+    personal_agent_autoprovision="true"
+    gcp_backend_live="true"
+    if [[ -n "${_RUNTIME_SERVICE_ACCOUNT:-}" ]]; then
+      pod_invoker_member="serviceAccount:${_RUNTIME_SERVICE_ACCOUNT}"
+    fi
+    personal_agent_reconcile="true"
+    personal_agent_reachability="true"
+    hosted_pod_tier="true"
+    hosted_pod_project="${PROJECT_ID}"
+    pod_turn_enabled="true"
+    pod_directive_transport="true"
+    pod_data_door="true"
+    pod_local_pkm="true"
+    pod_durable_identity="true"
+    pod_migration="true"
+    pod_files_enabled="true"
+    trusted_device_enabled="true"
+    agent_sandbox_cutover_enabled="1"
+    hub_storage_prefix_base_url="${hub_url:+${hub_url}/api/one/pod/storage-gateway}"
+    hub_storage_token_provider="ace_prefix_bearer"
+    pod_storage_gateway_gcs_bucket="hussh-hosted-pods-uat"
+    sandbox_edge_public_url="${_uat_ace_edge_url}"
+    source_pod_retirement_sweep_enabled="true"
+    dev_custody_broker_seal_key_secret="hussh-custody-broker-seal-key"
+    dev_sandbox_identity_master_key_secret="sandbox-edge-identity-master-key"
+    consent_signing_alg="ed25519"
+    consent_ed25519_kid="hushh-consent-uat-1"
+    dev_consent_ed25519_private_secret="CONSENT_ED25519_PRIVATE_KEY"
+    dev_consent_ed25519_public_keys_secret="CONSENT_ED25519_PUBLIC_KEYS"
+    owner_feed_signing_alg="ed25519"
+    owner_feed_ed25519_kid="hushh-owner-feed-uat-1"
+    dev_owner_feed_private_secret="OWNER_FEED_ED25519_PRIVATE_KEY"
+    dev_owner_feed_public_keys_secret="OWNER_FEED_ED25519_PUBLIC_KEYS"
+  else
+    echo "UAT ACE sandbox parity: edge gateway or custody secrets absent; skipping ACE bindings." >&2
+  fi
+fi
+# END UAT ACE SANDBOX PARITY
+# BEGIN PROD ACE SANDBOX PARITY
+# Enable Production Confidential Sandbox (ACE) runtime parity in hushh-pda when
+# the Edge Gateway and isolated Production custody/identity secrets exist.
+# BYOC live provisioning and HUSHH_DEV_SIMULATION_ENABLED remain strictly unset.
+if [[ "${_DEPLOY_ENV}" == "production" && "${PROJECT_ID}" == "hushh-pda" && -z "${commerce_preview_prefix:-}" ]]; then
+  _prod_ace_edge_json="$(gcloud run services describe "sandbox-edge-gateway" \
+    --project="$PROJECT_ID" --region="${_REGION}" --format=json 2>/dev/null || true)"
+  _prod_ace_edge_url="$(printf '%s' "${_prod_ace_edge_json}" | python3 -c 'import json,sys
+try:
+    doc = json.load(sys.stdin)
+    print((doc.get("status") or {}).get("url") or "")
+except Exception:
+    print("")
+')"
+  if [[ -n "${_prod_ace_edge_url}" ]] \
+    && gcloud secrets describe "hussh-custody-broker-seal-key" --project="$PROJECT_ID" >/dev/null 2>&1 \
+    && gcloud secrets describe "sandbox-edge-identity-master-key" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    for _required_prod_ed25519 in \
+      CONSENT_ED25519_PRIVATE_KEY \
+      CONSENT_ED25519_PUBLIC_KEYS \
+      OWNER_FEED_ED25519_PRIVATE_KEY \
+      OWNER_FEED_ED25519_PUBLIC_KEYS; do
+      if ! gcloud secrets describe "${_required_prod_ed25519}" --project="$PROJECT_ID" >/dev/null 2>&1; then
+        echo "Production ACE capability closure failed: missing required Secret Manager secret ${_required_prod_ed25519} in ${PROJECT_ID}." >&2
+        exit 1
+      fi
+    done
+    if ! printf '%s' "${_prod_ace_edge_json}" | python3 -c 'import json,sys
+doc = json.load(sys.stdin)
+containers = (((doc.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
+names = {str(item.get("name") or "") for item in (containers[0].get("env") or [])}
+required = {"CONSENT_ED25519_PUBLIC_KEYS", "OWNER_FEED_ED25519_PUBLIC_KEYS"}
+sys.exit(0 if required.issubset(names) else 1)
+'; then
+      echo "Production ACE capability closure failed: sandbox-edge-gateway is missing CONSENT_ED25519_PUBLIC_KEYS or OWNER_FEED_ED25519_PUBLIC_KEYS." >&2
+      exit 1
+    fi
+    hub_url="$(gcloud run services describe "${_BACKEND_SERVICE}" \
+      --region="${_REGION}" --format='value(status.url)' 2>/dev/null || true)"
+    if [[ "${_CLOUD_RUN_NO_TRAFFIC:-false}" == "true" && "${_CLOUD_RUN_TAG:-}" == "stage" && -n "${hub_url}" ]]; then
+      hub_url="https://stage---${hub_url#https://}"
+    fi
+    append_optional_env "HUSSH_HUB_BASE_URL" "${hub_url}"
+    append_optional_env "POD_HUB_IDENTITY_AUTH_ENABLED" "true"
+    personal_agent_enabled="true"
+    personal_agent_backend="gcp"
+    personal_agent_autoprovision="true"
+    gcp_backend_live="true"
+    if [[ -n "${_RUNTIME_SERVICE_ACCOUNT:-}" ]]; then
+      pod_invoker_member="serviceAccount:${_RUNTIME_SERVICE_ACCOUNT}"
+    fi
+    personal_agent_reconcile="true"
+    personal_agent_reachability="true"
+    hosted_pod_tier="true"
+    hosted_pod_project="${PROJECT_ID}"
+    pod_turn_enabled="true"
+    pod_directive_transport="true"
+    pod_data_door="true"
+    pod_local_pkm="true"
+    pod_durable_identity="true"
+    pod_migration="true"
+    pod_files_enabled="true"
+    trusted_device_enabled="true"
+    agent_sandbox_cutover_enabled="1"
+    hub_storage_prefix_base_url="${hub_url:+${hub_url}/api/one/pod/storage-gateway}"
+    hub_storage_token_provider="ace_prefix_bearer"
+    pod_storage_gateway_gcs_bucket="hussh-hosted-pods-prod"
+    sandbox_edge_public_url="${_prod_ace_edge_url}"
+    source_pod_retirement_sweep_enabled="true"
+    dev_custody_broker_seal_key_secret="hussh-custody-broker-seal-key"
+    dev_sandbox_identity_master_key_secret="sandbox-edge-identity-master-key"
+    consent_signing_alg="ed25519"
+    consent_ed25519_kid="hushh-consent-prod-1"
+    dev_consent_ed25519_private_secret="CONSENT_ED25519_PRIVATE_KEY"
+    dev_consent_ed25519_public_keys_secret="CONSENT_ED25519_PUBLIC_KEYS"
+    owner_feed_signing_alg="ed25519"
+    owner_feed_ed25519_kid="hushh-owner-feed-prod-1"
+    dev_owner_feed_private_secret="OWNER_FEED_ED25519_PRIVATE_KEY"
+    dev_owner_feed_public_keys_secret="OWNER_FEED_ED25519_PUBLIC_KEYS"
+    if gcloud secrets describe CONSENT_AUDIT_ED25519_PRIVATE_KEY --project="$PROJECT_ID" >/dev/null 2>&1 \
+      && gcloud secrets describe CONSENT_AUDIT_ED25519_PUBLIC_KEYS --project="$PROJECT_ID" >/dev/null 2>&1; then
+      consent_audit_chain="true"
+      consent_audit_signing_alg="ed25519"
+      consent_audit_ed25519_kid="hushh-audit-prod-1"
+      dev_consent_audit_private_secret="CONSENT_AUDIT_ED25519_PRIVATE_KEY"
+      dev_consent_audit_public_keys_secret="CONSENT_AUDIT_ED25519_PUBLIC_KEYS"
+    fi
+  else
+    echo "Production ACE sandbox parity: edge gateway or custody secrets absent; skipping ACE bindings." >&2
+  fi
+fi
+# END PROD ACE SANDBOX PARITY
+if [[ "${agent_sandbox_cutover_enabled:-}" == "1" && -z "${commerce_preview_prefix:-}" ]]; then
+  _sandbox_schedule_queue="projects/${PROJECT_ID}/locations/${_REGION}/queues/hussh-sandbox-schedules"
+  _sandbox_task_worker="hussh-sandbox-task-worker@${PROJECT_ID}.iam.gserviceaccount.com"
+  if gcloud tasks queues describe "hussh-sandbox-schedules" --location="${_REGION}" --project="$PROJECT_ID" >/dev/null 2>&1 \
+    && gcloud iam service-accounts describe "${_sandbox_task_worker}" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    append_optional_env "HUSSH_SANDBOX_TASK_QUEUE" "${_sandbox_schedule_queue}"
+    append_optional_env "HUSSH_SANDBOX_TASK_WORKER_EMAIL" "${_sandbox_task_worker}"
+  fi
 fi
 append_optional_env "PERSONAL_AGENT_ENABLED" "${personal_agent_enabled}"
 append_optional_env "PERSONAL_AGENT_BACKEND" "${personal_agent_backend}"
@@ -907,6 +1190,15 @@ append_optional_env "HUSSH_POD_MIGRATION_ENABLED" "${pod_migration}"
 append_optional_env "CONSENT_AUDIT_CHAIN_ENABLED" "${consent_audit_chain}"
 append_optional_env "HUSSH_TRUSTED_DEVICE_ENABLED" "${trusted_device_enabled}"
 append_optional_env "HUSSH_POD_FILES_ENABLED" "${pod_files_enabled}"
+# Dev Confidential Sandbox (ACE) runtime bindings (dev-only; empty elsewhere).
+append_optional_env "HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED" "${agent_sandbox_cutover_enabled}"
+append_optional_env "HUSSH_HUB_STORAGE_PREFIX_BASE_URL" "${hub_storage_prefix_base_url}"
+append_optional_env "HUSSH_HUB_STORAGE_TOKEN_PROVIDER" "${hub_storage_token_provider}"
+append_optional_env "HUSSH_POD_STORAGE_GATEWAY_GCS_BUCKET" "${pod_storage_gateway_gcs_bucket}"
+append_optional_env "HUSSH_SANDBOX_EDGE_PUBLIC_URL" "${sandbox_edge_public_url}"
+append_optional_env "HUSSH_SOURCE_POD_RETIREMENT_SWEEP_ENABLED" "${source_pod_retirement_sweep_enabled}"
+append_optional_secret "${dev_custody_broker_seal_key_secret}" "HUSSH_CUSTODY_BROKER_SEAL_KEY"
+append_optional_secret "${dev_sandbox_identity_master_key_secret}" "HUSSH_SANDBOX_IDENTITY_MASTER_KEY"
 # Ed25519 consent signing (dev only; every value is empty elsewhere). The PRIVATE
 # key rides Secret Manager only -- never an env literal -- and the PUBLIC map is
 # mounted as hub env, which is exactly what gcp_backend's pod render reads to hand
@@ -926,12 +1218,19 @@ append_optional_secret "${dev_consent_audit_public_keys_secret}" "CONSENT_AUDIT_
 append_optional_env "OWNER_FEED_SIGNING_ALG" "${owner_feed_signing_alg}"
 append_optional_env "OWNER_FEED_ED25519_KID" "${owner_feed_ed25519_kid}"
 append_optional_secret "${dev_owner_feed_private_secret}" "OWNER_FEED_ED25519_PRIVATE_KEY"
+if [[ "${_DEPLOY_ENV}" == "uat" && -z "${commerce_preview_prefix:-}" ]]; then
+  append_optional_secret "GOOGLE_UAT_MAIL_WEB_CLIENT_ID" "GOOGLE_UAT_MAIL_WEB_CLIENT_ID"
+fi
 append_optional_secret "${dev_owner_feed_public_keys_secret}" "OWNER_FEED_ED25519_PUBLIC_KEYS"
 if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" ]]; then
-  for connector_pin in GOOGLE_IOS_CONNECTOR_CLIENT_ID GOOGLE_ANDROID_CONNECTOR_CLIENT_ID \
+  for connector_pin in GOOGLE_IOS_CONNECTOR_CLIENT_ID GOOGLE_WEB_OAUTH_CLIENT_ID GOOGLE_ANDROID_CONNECTOR_CLIENT_ID \
     GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED GOOGLE_CONNECTOR_OAUTH_PROJECT; do
     append_optional_secret "${connector_pin}" "${connector_pin}"
   done
+fi
+if [[ ( "${_DEPLOY_ENV}" == "uat" || "${_DEPLOY_ENV}" == "production" ) && -z "${commerce_preview_prefix:-}" ]]; then
+  append_optional_secret "GOOGLE_IOS_CONNECTOR_CLIENT_ID" "GOOGLE_IOS_CONNECTOR_CLIENT_ID"
+  append_optional_secret "GOOGLE_WEB_OAUTH_CLIENT_ID" "GOOGLE_WEB_OAUTH_CLIENT_ID"
 fi
 # The other half of durable state. A SECRET, not an env literal: it derives every
 # managed pod's sealing keys, so it is the one value that must never appear in a
@@ -941,6 +1240,61 @@ fi
 # without durability rather than failing the deploy. Read that line in the build log
 # before concluding durability is on.
 append_optional_secret "${dev_pod_key_master_secret}" "HUSSH_POD_KEY_MASTER"
+
+# BEGIN CAPABILITY DEPENDENCY CLOSURE GATE
+# Fail closed in <1s before creating or promoting a backend revision when any
+# enabled runtime capability lacks its asymmetric signing, custody, or safety
+# boundaries, or when Dev-only flags leak into UAT or Production.
+if [[ "${_DEPLOY_ENV}" == "uat" || "${_DEPLOY_ENV}" == "production" || "${_DEPLOY_ENV}" == "prod" ]]; then
+  if [[ -n "${dev_simulation_enabled:-}" && "${dev_simulation_enabled}" != "false" && "${dev_simulation_enabled}" != "0" ]]; then
+    echo "Capability closure failed: HUSHH_DEV_SIMULATION_ENABLED is forbidden on ${_DEPLOY_ENV}." >&2
+    exit 1
+  fi
+  if [[ -n "${user_gcp_live:-}" || -n "${user_gcp_substrate_apply:-}" || -n "${consent_plane_sa:-}" || -n "${pod_ingress:-}" ]]; then
+    echo "Capability closure failed: BYOC live provisioning flags must stay unset on ${_DEPLOY_ENV}." >&2
+    exit 1
+  fi
+fi
+if [[ "${agent_sandbox_cutover_enabled:-}" == "1" || "${agent_sandbox_cutover_enabled:-}" == "true" ]]; then
+  for _closure_pair in \
+    "HUSSH_SANDBOX_EDGE_PUBLIC_URL:${sandbox_edge_public_url:-}" \
+    "PERSONAL_AGENT_ENABLED:${personal_agent_enabled:-}" \
+    "HUSSH_TRUSTED_DEVICE_ENABLED:${trusted_device_enabled:-}" \
+    "HUSSH_CUSTODY_BROKER_SEAL_KEY:${dev_custody_broker_seal_key_secret:-}" \
+    "HUSSH_SANDBOX_IDENTITY_MASTER_KEY:${dev_sandbox_identity_master_key_secret:-}" \
+    "CONSENT_TOKEN_SIGNING_ALG:${consent_signing_alg:-}" \
+    "CONSENT_ED25519_KID:${consent_ed25519_kid:-}" \
+    "CONSENT_ED25519_PRIVATE_KEY:${dev_consent_ed25519_private_secret:-}" \
+    "CONSENT_ED25519_PUBLIC_KEYS:${dev_consent_ed25519_public_keys_secret:-}" \
+    "OWNER_FEED_SIGNING_ALG:${owner_feed_signing_alg:-}" \
+    "OWNER_FEED_ED25519_KID:${owner_feed_ed25519_kid:-}" \
+    "OWNER_FEED_ED25519_PRIVATE_KEY:${dev_owner_feed_private_secret:-}" \
+    "OWNER_FEED_ED25519_PUBLIC_KEYS:${dev_owner_feed_public_keys_secret:-}"; do
+    _closure_name="${_closure_pair%%:*}"
+    _closure_val="${_closure_pair#*:}"
+    if [[ -z "${_closure_val}" ]]; then
+      echo "Capability closure failed: Confidential Sandbox cutover requires ${_closure_name} on ${_DEPLOY_ENV}." >&2
+      exit 1
+    fi
+  done
+  if [[ "${_DEPLOY_ENV}" != "dev" ]]; then
+    _has_hub_identity_auth="false"
+    for _ev in "${env_vars[@]}"; do
+      if [[ "${_ev}" == "POD_HUB_IDENTITY_AUTH_ENABLED=true" ]]; then
+        _has_hub_identity_auth="true"
+        break
+      fi
+    done
+    if [[ "${_has_hub_identity_auth}" != "true" ]]; then
+      echo "Capability closure failed: non-dev Confidential Sandbox cutover requires POD_HUB_IDENTITY_AUTH_ENABLED=true." >&2
+      exit 1
+    fi
+  fi
+elif [[ -n "${sandbox_edge_public_url:-}" ]]; then
+  echo "Capability closure failed: HUSSH_SANDBOX_EDGE_PUBLIC_URL is set without HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED." >&2
+  exit 1
+fi
+# END CAPABILITY DEPENDENCY CLOSURE GATE
 
 # Join with '|' (not ',') so env VALUES may themselves contain commas.
 # Paired with gcloud's alternate-delimiter syntax on --set-env-vars below.
@@ -1051,6 +1405,8 @@ fi
 
 if [[ -n "${_VPC_CONNECTOR}" ]]; then
   cmd+=("--vpc-connector=${_VPC_CONNECTOR}" "--vpc-egress=private-ranges-only")
+else
+  cmd+=("--clear-vpc-connector")
 fi
 
 deploy_phone_phase "${_PHONE_DEPLOY_PHASE}" "${_PHONE_ROLLBACK_SHA}" "${_PHONE_ROLLBACK_IMAGE_REFERENCE}" "${_DEPLOY_ENV}" "${PROJECT_ID}" "${_CLOUD_RUN_NO_TRAFFIC}" "${cmd[@]}"

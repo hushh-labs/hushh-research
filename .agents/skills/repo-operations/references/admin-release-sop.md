@@ -25,6 +25,13 @@ deployment, rollback, or environment-promotion decision must route here through
    or runtime identity into production. Native/App Store builds follow their
    separate release contract and may intentionally target a UAT-backed binary;
    do not reinterpret that product contract as Cloud Run credential reuse.
+   Cloud Run UAT release trains (`train/YYYY.MM.NN`) and TestFlight (`ship-ios-testflight.yml`)
+   interlock without blocking each other: TestFlight preflight verifies that the
+   selected `uat` revision is currently deployed and healthy on UAT and validates
+   native signing-input digests via `scripts/ci/verify-uat-native-release-inputs.py`
+   (`scripts/ci/uat-native-release-input-review.json`) rather than freezing `uat`
+   web/backend promotions, while public App Store builds (`release-ios-appstore.yml`)
+   cut strictly from green `main` against `production`.
 
 ## State machine
 
@@ -35,14 +42,17 @@ authority. Apply the same precedence on Main, Dev and UAT:
 
 | Change | Review route |
 |---|---|
-| CI, release authority or protected core guidance, including mixed product/docs PRs | `@hushh-labs/pipeline-editors` only |
+| CI, release authority or protected core guidance, including mixed product/docs PRs | `@hushh-labs/pipeline-editors`; ordinary maintainer approval cannot substitute |
 | Ordinary Dev/UAT product work | Request `@hushh-labs/allowed-maintainers-to-approve` for visible routing; eligible maintainer self-service still needs no independent review after required checks |
 | Ordinary Main product work | Governed independent maintainer approval; Main requester must belong to the production merger cohort |
 
-CODEOWNERS supplies the native maintainer default and protected path overrides.
-GitHub combines owners across changed files, so mixed PRs can initially display
-both Teams. Content-based protected edits can initially display the maintainer
-Team. These labels never replace native or queue approval enforcement.
+CODEOWNERS is reserved exclusively for protected pipeline paths owned by
+`@hushh-labs/pipeline-editors` (no catch-all `*` entry). That guarantees mixed
+protected PRs attach only `@hushh-labs/pipeline-editors` as their native code
+owner across Main, Dev and UAT instead of locking a second maintainer request
+alongside it. Content-based protected edits and ordinary product PRs use the
+CLI below to assign their single exact Team. These labels never replace native
+or queue approval enforcement.
 
 After creating, updating or retargeting a ready PR, run:
 
@@ -51,14 +61,16 @@ After creating, updating or retargeting a ready PR, run:
 ```
 
 The command uses the existing protected-edit classifier and the PR's authored
-merge base. It requests the expected Team, removes only the other managed Team
-and preserves individual review requests. Without `--apply` it is read-only.
+merge base. It requests the expected Team, removes the other managed Team and
+preserves individual review requests. On protected PRs, any retained
+non-pipeline-editor Team refuses reconciliation so target-branch CODEOWNERS
+drift is caught immediately. Without `--apply` it is read-only.
 A completed eligible current-head review is not requested again merely to force
 a Team badge. GitHub still shows the actual person who approved.
 
-PRs opened outside this CLI get native CODEOWNERS defaults; their author or
-reviewer runs the same command for mixed/semantic precedence. No PR observer or
-extra Actions run is added. Routing grants no approval, self-service, merge or
+PRs opened outside this CLI still get native `@hushh-labs/pipeline-editors`
+ownership on protected paths; run the same command for ordinary or
+semantic-protected routing. No PR observer or extra Actions run is added. Routing grants no approval, self-service, merge or
 deployment permission; protected edits still require pipeline-editor authority.
 Explicit owner-authored approval follows the bounded Admin procedure below and
 never waives CI.
@@ -196,7 +208,7 @@ The root checkout and unrelated work remain untouched throughout the landing.
    source, Main approval and trusted release-tooling revisions distinct.
 3. Default UAT scope to `auto`. The workflow compares the target SHA with each
    service's currently deployed SHA, so it safely includes every merge since the
-   deployed baseline—not only the latest PR or commit. Record its requested and
+   deployed baseline, not only the latest PR or commit. Record its requested and
    resolved scope. Force `frontend`, `backend`, or `all` only after comparing the
    complete target-to-deployed-service deltas and documenting why the automatic
    resolver is insufficient.
@@ -256,7 +268,7 @@ Only Dev/UAT deployment acceptance is waived; all other release gates remain.
    [CI policy](../../../../docs/operations/releases/ci.md#managed-provider-readiness-policy)
    and [provider diagnosis](managed-provider-readiness.md). Qualify the completed
    policy-changing candidate once with retained functional/core checks plus affected
-   boundaries; reuse unchanged evidence. Measure routine 15–20-minute targets without
+   boundaries; reuse unchanged evidence. Measure routine 15 to 20 minute targets without
    turning them into permission to skip required proof.
 4. Prefer workflow artifacts as authoritative proof. Local admin work as
    `kushal@hushh.ai` uses Application Default Credentials (ADC), independently of

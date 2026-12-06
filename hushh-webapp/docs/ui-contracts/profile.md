@@ -156,6 +156,10 @@ and [confirmation preparation](../../components/profile/account-confirmation-pre
 Payouts composes independent wallet, bank, and activity readers: failure of
 one must not imply the other balances are unavailable. Protected money UI
 requires its owner token. Live and test activity remain separately labelled.
+Payouts does not mount the Information access section or load scope-commerce
+accounts, readiness, or activity. Existing source-bound answer payout returns
+retain their authenticated recovery control. Payouts action aliases describe
+only the retained payout controls; funding and information-access aliases are removed.
 
 | Surface / CTA | Effect and boundary |
 | --- | --- |
@@ -206,6 +210,7 @@ must be read from these child contracts before changing a nested CTA.
 | --- | --- |
 | Appearance / Accent | Existing theme and accent choices commit immediately. |
 | App haptics | Native preference only; immediate update, disabled until ready/during save; saving/saved/error feedback. |
+| Native interface · Experimental | Supported iPhones on iOS 26+ only. Device-only preference, Off by default, written through the existing Settings service. Fully close and reopen to apply; current rendering and drafts remain unchanged. One choice controls eligible native chrome, dock, navigation, route surfaces, Profile and feedback. Intentional rich React handoffs retain their existing presentation. |
 | How One writes to you · Unlock to edit | Unlocks before editing protected writing preferences. Web fields are inline; native **Writing style** opens a scene. |
 | Writing fields | **Call me** (64 max), **Tone** (No preference/Direct/Warm/Casual/Formal/Executive), **Length** (Short/Balanced/Detailed), **Language** (12 languages plus no preference), **Avoid em dashes**, **Style note** (280 max, one paragraph). |
 | Writing icons | The five field glyphs use Profile's theme-aware neutral outlines with selected-accent details. Web and native artwork retain the same official Phosphor geometry. |
@@ -403,6 +408,7 @@ using USD/viewer time for events and UTC calendar availability dates.
 | Control | Read/write and fields | Positive/negative/error outcome |
 | --- | --- | --- |
 | Light/Dark/System; Blue/Molten Gold | next-themes theme/local accent storage | Immediate owner-local preference, no profile API; menu open/Cancel no write. App haptics uses native Preferences/SettingsService, no network. |
+| Notifications | Device permission recovery through the existing notification provider; native can open system settings. | Profile → Appearance & preferences. This does not change notification delivery or add any Feed notices. |
 | Writing fields/Save | Encrypted identity PKM `communication_preferences` via saveOwnerStyleSettings/PkmWriteCoordinator | Fields local until Save; summary source `one_settings_communication_preferences`; no plaintext style API. Inline web has no separate Cancel; native close need not discard retained draft. |
 | Finance preferences Save | KaiProfileService coordinated encrypted `financial.profile` PKM write | No dedicated Finance-settings API. getProfile can catch read failure and return default profile; outer unavailable state not guaranteed. Native/web wizard Back differs. |
 | Gemini mode/fields | Encrypted runtime-secret refs; read current mode/key transport/project/location | Own-key selection only local branch. Save/remove are several coordinated refs then mode, not atomic multi-key operation. Partial failure may need refresh. |

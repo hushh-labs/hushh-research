@@ -5,6 +5,7 @@ import contextvars
 import copy
 import hashlib
 import json
+from itertools import product
 import subprocess
 import sys
 import threading
@@ -22,6 +23,7 @@ import retention_production_clock_records as records  # noqa: E402
 import retention_production_evidence as evidence  # noqa: E402
 import retention_production_profile_evidence as profile_evidence  # noqa: E402
 import retention_publication_source as publication_source  # noqa: E402
+import retention_publication as publication  # noqa: E402
 import retention_uat_guard_evidence as uat_guard  # noqa: E402
 from test_retention_production_evidence import clock_bound_fixture  # noqa: E402
 
@@ -1007,7 +1009,7 @@ class DynamicProductionProfileEvidenceTest(unittest.TestCase):
                         owner, base.REPOSITORY, ancestor, descendant
                     )
 
-    def _static_refusal(self):
+    def _static_refusal(self, source=profile_evidence.STATIC_GUARD_SOURCE):
         case = list(self._case(source_profile="publication-pass-diagnostics-v4"))
         run, job = case[2:4]
         old_sha, run["head_sha"] = run["head_sha"], "e" * 40
@@ -1023,18 +1025,27 @@ class DynamicProductionProfileEvidenceTest(unittest.TestCase):
         for number, step in enumerate(job["steps"], start=1):
             step["number"] = number
         root = Path(__file__).resolve().parents[2]
-        anchor = {}
-        for path in profile_evidence.STATIC_GUARD_PATHS:
-            blob = subprocess.check_output(
-                ["git", "show", f"{profile_evidence.STATIC_GUARD_SOURCE}:{path}"], cwd=root
-            )
-            anchor[path] = {
-                "sha": hashlib.sha1(f"blob {len(blob)}\0".encode() + blob).hexdigest(),
-                "size": len(blob),
-            }
+        anchors = {}
+        for reference in profile_evidence.STATIC_GUARD_SOURCES:
+            anchors[reference] = {}
+            for path in profile_evidence.STATIC_GUARD_PATHS:
+                blob = subprocess.check_output(
+                    ["git", "show", f"{reference}:{path}"], cwd=root
+                )
+                anchors[reference][path] = {
+                    "sha": hashlib.sha1(f"blob {len(blob)}\0".encode() + blob).hexdigest(),
+                    "size": len(blob),
+                }
         case[5].clear()
-        case[5].update(copy.deepcopy(anchor))
-        return case, anchor
+        case[5].update(copy.deepcopy(anchors[source]))
+        command = profile_evidence.STATIC_GUARD_PREPARE_COMMANDS.get(source)
+        if command is not None:
+            following = evidence.PREPARE_COMMAND[5]
+            lines = case[4].splitlines()
+            position = next(i for i, line in enumerate(lines) if following in line)
+            lines.insert(position, lines[position].replace(following, command[5]))
+            case[4] = "\n".join(lines)
+        return case, anchors
 
     def _qualify_static(self, case, anchor):
         owner, _, run, job, log, blobs, _ = case
@@ -1042,7 +1053,7 @@ class DynamicProductionProfileEvidenceTest(unittest.TestCase):
             owner, base.REPOSITORY, run, job, run,
             log_reader=lambda *_: log,
             source_reader=lambda _o, _r, sha, paths: {
-                path: (anchor if sha == profile_evidence.STATIC_GUARD_SOURCE else blobs)[path]
+                path: anchor.get(sha, blobs)[path]
                 for path in paths
             },
             actor_validator=lambda *_: None,
@@ -1050,27 +1061,65 @@ class DynamicProductionProfileEvidenceTest(unittest.TestCase):
         )
 
     def test_static_refusal_preserves_actual_identity_and_older_custody(self):
-        case, anchor = self._static_refusal()
-        original = copy.deepcopy(case[3])
-        proof = self._qualify_static(case, anchor)
-        self.assertEqual(proof, {
-            "run_id": case[2]["id"], "attempt": 1, "job_id": case[3]["id"],
-            "checkout_sha": case[2]["head_sha"], "qualification": "no_provider_mutation",
-        })
-        self.assertEqual(case[3], original)
-        self.assertTrue(uat_guard._proof_record(
-            "maintenance_publication_proof=" + json.dumps(proof, sort_keys=True),
-            allow_clock_records=True,
+        for source in profile_evidence.STATIC_GUARD_SOURCES:
+            with self.subTest(source=source):
+                case, anchor = self._static_refusal(source)
+                original = copy.deepcopy(case[3])
+                proof = self._qualify_static(case, anchor)
+                self.assertEqual(proof, {
+                    "run_id": case[2]["id"], "attempt": 1, "job_id": case[3]["id"],
+                    "checkout_sha": case[2]["head_sha"], "qualification": "no_provider_mutation",
+                })
+                self.assertEqual(case[3], original)
+                self.assertTrue(uat_guard._proof_record(
+                    "maintenance_publication_proof=" + json.dumps(proof, sort_keys=True),
+                    allow_clock_records=True,
+                ))
+                case[0].api.assert_not_called()
+
+    def test_partitioned_history_refusal_clears_only_no_mutation_custody(self):
+        # Capacity Maintenance 46064638714 stopped in publication admission
+        # without a checkpoint after the history and restoration readers changed.
+        source = "b1d5470f175876aaf349fb43aaecad99dc923150"
+        case, anchor = self._static_refusal(source)
+        owner, _, run, job = case[:4]
+        owner.api.side_effect = None
+        owner.api.return_value = {"total_count": 1, "jobs": [job]}
+        owner.guard_only_preflight_proof.side_effect = (
+            lambda *_: self._qualify_static(case, anchor)
+        )
+        proofs = []
+        self.assertFalse(publication._attempt(
+            owner, base.REPOSITORY, run, 1, "production", proof_lines=proofs,
         ))
-        case[0].api.assert_not_called()
+        self.assertEqual([proof["qualification"] for proof in proofs],
+                         ["no_provider_mutation"])
+        self.assertEqual(proofs[0]["checkout_sha"], run["head_sha"])
+        command = profile_evidence.STATIC_GUARD_PREPARE_COMMANDS[source][5]
+        for changed in ("", command + "; unexpected-provider-command"):
+            with self.subTest(command=changed):
+                drifted = copy.deepcopy(case)
+                drifted[4] = drifted[4].replace(command, changed)
+                try:
+                    proof = self._qualify_static(drifted, anchor)
+                except _UnsafeProfileState:
+                    proof = None
+                self.assertIsNone(proof)
+        # Removing the exact source approval reproduces the original refusal;
+        # another reviewed tuple cannot authorize this changed execution source.
+        with mock.patch.object(profile_evidence, "STATIC_GUARD_SOURCES", tuple(
+            ref for ref in profile_evidence.STATIC_GUARD_SOURCES if ref != source
+        )):
+            with self.assertRaises(_UnsafeProfileState):
+                self._qualify_static(case, anchor)
 
     def test_static_refusal_rejects_source_and_execution_changes(self):
-        for mutation in (*profile_evidence.STATIC_GUARD_PATHS, "mode", "extra_step",
-                         "number", "save", "provider_step", "checkout", "attempt",
-                         "actor", "diagnostic"):
-            with self.subTest(mutation=mutation):
-                case, anchor = self._static_refusal()
-                if mutation in anchor:
+        for source, mutation in product(profile_evidence.STATIC_GUARD_SOURCES,
+                (*profile_evidence.STATIC_GUARD_PATHS, "mode", "extra_step", "number",
+                 "save", "provider_step", "checkout", "attempt", "actor", "diagnostic")):
+            with self.subTest(source=source, mutation=mutation):
+                case, anchor = self._static_refusal(source)
+                if mutation in profile_evidence.STATIC_GUARD_PATHS:
                     case[5][mutation] = {"sha": "f" * 40, "size": 1}
                 elif mutation == "mode":
                     case[3]["steps"][1]["conclusion"] = "success"

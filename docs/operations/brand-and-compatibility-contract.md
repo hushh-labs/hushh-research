@@ -2,19 +2,25 @@
 
 ## Visual Context
 
-Canonical visual owner: [Operations Index](./README.md). Use that map for the top-down operations view; this page defines the repo-wide naming and compatibility contract beneath it.
+Canonical visual owner: [Operations Index](README.md). Use that map for the top-down operations view; this page defines the repo-wide naming and compatibility contract beneath it.
 
 ## Purpose
 
-This document defines the public documentation rebrand from `Hushh` to `Hussh (Human Secure Socket Host)`.
+This document defines the canonical brand, primary `.si` domain family, and compatibility-identifier contract for `hussh` (`Human Secure Socket Host`) and `One` (`🤫 One`, `Agent One`).
 
-`Hussh` is the public documentation and architecture brand for this repository.
+In brand and product prose, spell the company name lowercase **`hussh`** (preserving the structural `ssh` and glossy shushing mark) and always capitalize the product **`One`** (`One`, `Agent One`, `Kai`, `Nav`). Title-case `Hussh` remains accepted in legacy headings and technical diagram labels where sentence-start or historical prose requires it; never spell the public brand `Hushh` or lowercase `one` when naming the product.
 
-The architecture meaning is defined in [../architecture/architecture.md](../architecture/system.md): Hussh is the governed host where human authority, private data, AI agents, apps, and consented access connect through scoped, auditable infrastructure.
+**Information, not Information (Vocabulary Standard):** Use **`information`** instead of **`data`** across all product, architecture, and founder prose (`Personal Information Agent`, `personal information`, `your information`, `owner information`). Preserve literal technical and compatibility identifiers (`hushh-pda`, `database`, `metadata`, API field names, SQL identifiers, and DOM attributes) unchanged so runtime and storage contracts never break.
+
+**Visual Brand Assets:** Flagship documentation visuals pair the official pure-vector glossy golden shushing mark (`hushh-webapp/assets/brand/hushh-mark-source.svg`) with the canonical SF Pro pure-vector `hu` (adaptive ink) and `ssh` (Molten Gold foil or iOS Blue accent) wordmark (`hushh-webapp/components/brand/hussh-one-lockup.tsx`), rendered as compact mobile-first (`800px` logical, 2x Retina) dark/light hero banners on root `README.md` and `docs/README.md` while keeping structured explanations and architecture diagrams in native Markdown and vertical Mermaid for crisp phone and desktop legibility.
+
+**`.si` (`hussh.si`) is the primary canonical domain** across public and internal surfaces (`https://www.hussh.si`, `https://one.hussh.si`, `https://api.hussh.si`, `https://mcp.hussh.si`, `https://wiki.hussh.si`, `https://metrics.hussh.si`), paired with the centralized Identity Platform OAuth broker (`id.hussh.si` / `id.hussh.ai`). Alias domains (`hushh.si`, `hussh.ai`, `hushh.ai`) serve solely as compatibility or `301`-redirect aliases once OAuth callbacks and mobile origins are verified on `.si`.
+
+The architecture meaning is defined in [../architecture/architecture.md](../architecture/system.md): `hussh` is the governed host where human authority, private information, AI agents, apps, and consented access connect through scoped, auditable infrastructure.
 
 Founder-facing copy may also use `hu_ssh` or `SSH for humans` as a metaphor for the same trust handshake: ask for a named scope, approve it explicitly, and audit what happened. That metaphor does not replace `Human Secure Socket Host` as the canonical expansion.
 
-This contract does **not** rename code, package names, CLI commands, repo slugs, deployed URLs, env vars, bundle IDs, or service identifiers. Those remain literal compatibility surfaces until a separate engineering rebrand program lands.
+This contract does **not** rename code, package names, CLI commands, repo slugs, immutable cloud project IDs, env vars, bundle IDs, or service identifiers. Those remain literal compatibility surfaces.
 
 ## Public Brand Rule
 

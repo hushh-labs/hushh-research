@@ -98,7 +98,7 @@ UAT-focused work can use exact-source CI without a preceding Dev deployment.
 Select a merged application SHA from protected UAT history. Full CI runs on that exact commit
 with `scope=all` and the observed serving application as `uat_base_sha`; the
 Main-owned deployment records a typed `uat-exact-ci` predecessor. It verifies
-canonical workflow provenance, protected UAT source, complete current
+canonical workflow authority, reviewed invocation configuration, complete current
 attempts, service scope and the actual serving baseline under the deployment
 lock. It refreshes refs and repeats admission before runtime-secret changes and
 after image builds. A later failed required CI attempt or changed serving baseline refuses.
@@ -263,9 +263,16 @@ lane. The target-branch setting does not grant a bot Main merge authority.
 | Legacy train | Preserve `integration/pr-train` history, protections and existing promotion PRs; do not use it as the default for new intake or silently promote all Dev work. |
 
 `scripts/ci/verify-pr-base-policy.py` retains governed maintainer Main authority
-and the currently declared promotion heads. This authorizes PR routing only;
-it does not establish Dev/UAT acceptance or authorize a deployment. Keep
-`allow_auto_merge` enabled so eligible PRs can enter the ordinary queue.
+and the currently declared promotion heads, and enforces the strict one-way
+`uat` funnel: ordinary developer and agent feature/fix PRs must target `dev`,
+while PRs targeting `uat` are restricted to converged Release Train promotions
+(`train/*`, `release/*`, `ops/promote-dev-to-uat*`), Main parity syncs
+(`ops/sync-main-to-uat*`, `ops/backsync-*`), and explicit urgent UAT hotfixes
+(`hotfix/uat-*`, requiring immediate back-sync into `dev`). This authorizes PR
+routing only; it does not establish Dev/UAT acceptance or authorize a deployment.
+Keep `allow_auto_merge` enabled so eligible PRs can enter the ordinary queue.
+See [Uniform YY.M.N Release Control and Ring Visibility](release-control-and-versioning.md)
+for `config/release-version.json` parity and the canonical `UTC` release clock.
 
 ### Carry stable fixes back to development
 
@@ -408,10 +415,12 @@ listed in `config/ci-governance.json` under `main.protected_pipeline_paths`:
 
 ### The three enforcement layers
 
-1. **Native protected review.** CODEOWNERS defaults to the maintainer Team and
-   overrides protected files with `@hushh-labs/pipeline-editors`. The
+1. **Native protected review.** CODEOWNERS is reserved exclusively for protected
+   files owned by `@hushh-labs/pipeline-editors` (with no catch-all `*` rule) so
+   mixed protected PRs never attach a second approval team. The
    [CLI routing procedure](../../../.agents/skills/repo-operations/references/admin-release-sop.md#review-routing-on-every-destination)
-   reconciles mixed and content-based protected PRs to the editor Team only.
+   routes ordinary PRs to `allowed-maintainers-to-approve` and enforces
+   `pipeline-editors` exclusivity on protected and content-based protected PRs.
    Native protected-path rules remain independent on Main, Dev and UAT. The
    owner Team retains the repository access required by GitHub for its rules.
 2. **CI protected-authority guard (fails closed).**

@@ -39,7 +39,7 @@ flowchart TB
   one --> future
 ```
 
-## Personal Data Agent: founder identity
+## Personal Information Agent: founder identity
 
 Approved founder framing, 2026-10-20. Hussh names the platform and its duty to
 the person; One embodies that duty as the person's private agent. The original
@@ -61,11 +61,11 @@ wording is preserved below with the current **Hussh** spelling.
 >
 > Here’s the clean framing.
 >
-> Hussh is your Personal Data Agent (PDA).
+> Hussh is your Personal Information Agent.
 > An agent that:
 > • Acts on your behalf
 > • Is bound by consent
-> • Treats your data as your private capital
+> • Treats your information as your private capital
 > • Optimizes outcomes across your life, not just tasks
 >
 > Think less “assistant,” more agent with duty of care.
@@ -93,12 +93,12 @@ wording is preserved below with the current **Hussh** spelling.
 >
 > Or more human:
 >
-> Hussh is the agent you would hire if your data were your business.
+> Hussh is the agent you would hire if your information were your business.
 >
 > That framing unlocks:
 > • Trust with governments (because it’s not surveillance)
 > • Adoption with consumers (because it’s not creepy)
-> • Value with brands (because data is high-signal and voluntary)
+> • Value with brands (because information is high-signal and voluntary)
 > • Longevity as a category (because it’s principled, not trendy)
 >
 > Jarvis is fiction.

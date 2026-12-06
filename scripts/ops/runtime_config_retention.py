@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+from datetime import date
 from typing import Any
 
 
@@ -49,6 +51,11 @@ def _retained_referral_config(
     return {keys[0]: True, **dict(zip(keys[1:], expected_values, strict=True))}
 
 
+DEV_PLG_FLAGS = (
+    "one_plg_dev_export_enabled",
+    "one_plg_activity_dev_enabled",
+)
+
 UAT_PLG_FLAGS = (
     "one_plg_uat_export_enabled",
     "one_plg_activity_uat_enabled",
@@ -61,19 +68,15 @@ def _retained_plg_config(
 ) -> dict[str, bool]:
     """Preserve explicit pilot settings without importing another lane's activation."""
     retained: dict[str, bool] = {}
-    foreign_uat_flags = (
-        "one_plg_dev_export_enabled",
-        "one_plg_activity_dev_enabled",
-        "one_plg_owner_export_enabled",
-    ) if environment == "uat" else ()
     for key in (
         "one_plg_export_enabled",
         "one_plg_activity_enabled",
         "one_plg_activity_all_registered",
         "one_plg_audience_enabled",
         "one_plg_subscription_enabled",
+        "one_plg_owner_export_enabled",
+        *DEV_PLG_FLAGS,
         *UAT_PLG_FLAGS,
-        *foreign_uat_flags,
     ):
         if key not in existing:
             continue
@@ -85,7 +88,26 @@ def _retained_plg_config(
         else:
             raise ValueError("PLG activation must be an explicit boolean")
     enabled = {key for key, value in retained.items() if value}
-    if environment == "uat" and enabled:
+    if environment == "dev" and enabled:
+        if (
+            project != "hushh-pda-dev"
+            or existing.get("environment") != "dev"
+            or existing.get("google_cloud_project") != project
+            or not enabled
+            <= {
+                *DEV_PLG_FLAGS,
+                "one_plg_activity_enabled",
+                "one_plg_attempt_email_enabled",
+            }
+            or (
+                "one_plg_activity_enabled" in enabled
+                and "one_plg_activity_dev_enabled" not in enabled
+            )
+        ):
+            raise ValueError(
+                "PLG activation belongs only to its verified dev, uat or production environment and project"
+            )
+    elif environment == "uat" and enabled:
         if (
             project != "hushh-pda-uat"
             or existing.get("environment") != "uat"
@@ -96,20 +118,26 @@ def _retained_plg_config(
                 and "one_plg_activity_uat_enabled" not in enabled
             )
         ):
-            raise ValueError("PLG activation does not match the UAT environment and project")
+            raise ValueError(
+                "PLG activation does not match the UAT environment and project"
+            )
     elif enabled and (
         environment != "production"
         or project != "hushh-pda"
         or existing.get("environment") != "production"
         or existing.get("google_cloud_project") != "hushh-pda"
-        or enabled.intersection(UAT_PLG_FLAGS)
+        or enabled.intersection({*DEV_PLG_FLAGS, *UAT_PLG_FLAGS})
     ):
         raise ValueError(
-            "PLG activation belongs only to the production environment and project"
+            "PLG activation belongs only to its verified dev, uat or production environment and project"
         )
-    if environment == "uat":
+    if environment in {"dev", "uat"}:
         return retained
-    return {key: value for key, value in retained.items() if key not in UAT_PLG_FLAGS}
+    return {
+        key: value
+        for key, value in retained.items()
+        if key not in {*DEV_PLG_FLAGS, *UAT_PLG_FLAGS}
+    }
 
 
 def _retained_dev_inference_bridge(
@@ -155,21 +183,101 @@ def _retained_document_delivery(
     values = {key: existing.get(key, "") for key in keys}
     if not enabled and not any(values.values()):
         return {enabled_key: False}
-    expected_project = {"uat": "hushh-pda-uat", "production": "hushh-pda"}.get(environment)
+    expected_project = {"uat": "hushh-pda-uat", "production": "hushh-pda"}.get(
+        environment
+    )
     if (
         expected_project is None
         or project != expected_project
         or existing.get("environment") != environment
         or existing.get("google_cloud_project") != project
     ):
-        raise ValueError("Document delivery belongs to a different environment and project")
+        raise ValueError(
+            "Document delivery belongs to a different environment and project"
+        )
     if (
         values[keys[0]] != f"{project}-document-delivery"
         or not isinstance(values[keys[1]], str)
         or not re.fullmatch(r"[0-9a-f]{64}", values[keys[1]])
     ):
-        raise ValueError("Document delivery requires an explicit qualified storage binding")
+        raise ValueError(
+            "Document delivery requires an explicit qualified storage binding"
+        )
     return {enabled_key: enabled, **values}
+
+
+def _retained_feature_observation_binding(
+    existing: dict[str, Any], *, project: str, environment: str
+) -> dict[str, Any]:
+    """Keep only the explicitly approved aggregate binding for this exact lane."""
+    production_key = "one_metrics_feature_observations_binding_json"
+    uat_key = "one_metrics_uat_feature_observations_binding_json"
+    present = {key for key in (production_key, uat_key) if key in existing}
+    if not present:
+        return {}
+    key = uat_key if environment == "uat" else production_key
+    expected = {"production": "hushh-pda", "uat": "hushh-pda-uat"}.get(environment)
+    if (
+        expected is None
+        or project != expected
+        or existing.get("environment") != environment
+        or existing.get("google_cloud_project") != project
+        or present != {key}
+    ):
+        raise ValueError(
+            "Feature observation binding belongs to a different environment"
+        )
+    try:
+        row = existing[key]
+        if isinstance(row, str):
+            if len(row) > 4000:
+                raise ValueError
+            row = json.loads(row)
+        fields = {
+            "approved",
+            "reportKind",
+            "definitionVersion",
+            "sourceGeneration",
+            "scopeDigest",
+            "populationPolicyRevision",
+            "reconciliationDigest",
+            "coverageFrom",
+        }
+        if environment == "uat":
+            fields |= {"databaseName", "databaseUser"}
+        if (
+            not isinstance(row, dict)
+            or set(row) != fields
+            or row["approved"] is not True
+            or row["reportKind"] != "feature_observations"
+            or row["definitionVersion"] != "1"
+            or len(json.dumps(row)) > 4000
+        ):
+            raise ValueError
+        for field in (
+            "sourceGeneration",
+            "scopeDigest",
+            "populationPolicyRevision",
+            "reconciliationDigest",
+        ):
+            if not isinstance(row[field], str) or not re.fullmatch(
+                r"[a-f0-9]{64}", row[field]
+            ):
+                raise ValueError
+        if date.fromisoformat(row["coverageFrom"]).isoformat() != row["coverageFrom"]:
+            raise ValueError
+        if environment == "uat" and (
+            not isinstance(row["databaseName"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_]{1,63}", row["databaseName"])
+            or not isinstance(row["databaseUser"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_.@-]{1,128}", row["databaseUser"])
+        ):
+            raise ValueError
+        return {key: dict(row)}
+    except (ValueError, TypeError, KeyError):
+        raise ValueError(
+            "Feature observation binding must have its exact approved shape"
+        ) from None
 
 
 def retained_settings(
@@ -182,7 +290,28 @@ def retained_settings(
             existing, project=project, environment=environment
         ),
         **_retained_document_delivery(existing, project=project, environment=environment),
+        **_retained_feature_observation_binding(
+            existing, project=project, environment=environment
+        ),
     }
+    auth_project = existing.get("firebase_auth_project_id")
+    if auth_project is not None:
+        expected = {
+            "dev": "hushh-pda-dev",
+            "uat": "hushh-pda-uat",
+            "production": "hushh-pda",
+        }.get(environment)
+        if (
+            not expected
+            or project != expected
+            or auth_project != expected
+            or existing.get("environment") != environment
+            or existing.get("google_cloud_project") != project
+        ):
+            raise ValueError(
+                "Firebase Auth selection belongs to a different environment"
+            )
+        retained["firebase_auth_project_id"] = auth_project
     key = "auth_db_listener_isolation_enabled"
     if key in existing:
         value = existing[key]

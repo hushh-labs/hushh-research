@@ -179,7 +179,7 @@ jobs:
     name: Build, upload & prepare iOS App Store release
     needs: [preflight, deployment-security]
     if: needs.preflight.outputs.ready == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     concurrency:
       group: ios-build-and-upload
       cancel-in-progress: false
@@ -248,7 +248,7 @@ jobs:
       - name: Preserve current native release controls for historical source releases
         run: |
           set -euo pipefail
-          for file in scripts/ci/materialize-ios-asc-key.sh scripts/ci/release-cadence.py scripts/ci/release_cadence.py scripts/ci/release_cadence_github.py scripts/ci/release_cadence_maintenance.py scripts/ci/release_cadence_native.py scripts/ci/release_artifact_receipts.py scripts/ci/cloudrun-retention.py scripts/ci/process_group.py scripts/ci/submit-appstore-version.py scripts/ci/ios_packaging_version.py config/release-cadence.json config/ci-governance.json; do
+          for file in scripts/ci/materialize-ios-asc-key.sh scripts/ci/release-cadence.py scripts/ci/release_cadence.py scripts/ci/release_cadence_github.py scripts/ci/release_cadence_maintenance.py scripts/ci/release_cadence_native.py scripts/ci/release_artifact_receipts.py scripts/ci/release_version_control.py scripts/ci/cloudrun-retention.py scripts/ci/process_group.py scripts/ci/submit-appstore-version.py scripts/ci/ios_packaging_version.py config/release-cadence.json config/release-version.json config/ci-governance.json; do
             mkdir -p "$RUNNER_TEMP/native-release-tools/$(dirname "$file")"
             git show "origin/main:$file" > "$RUNNER_TEMP/native-release-tools/$file"
           done
@@ -260,29 +260,40 @@ jobs:
         run: |
           set -euo pipefail
           version="$(python3 - <<'PY'
-          import os, pathlib, re, sys
+          import json, os, pathlib, re, sys
           requested = os.environ.get('REQUESTED_MARKETING_VERSION', '').strip()
           source = pathlib.Path(os.environ['PBXPROJ']).read_text()
           match = re.search(r'MARKETING_VERSION\s*=\s*([^;]+)', source)
-          version = requested or (match.group(1).strip() if match else '')
-          if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
-              sys.exit('Marketing version must have three numeric components, for example 1.4.1.')
+          pbx_version = match.group(1).strip() if match else ''
+          canonical_version = ''
+          canonical_file = pathlib.Path('config/release-version.json')
+          if canonical_file.is_file():
+              canonical_version = str(json.loads(canonical_file.read_text()).get('version') or '').strip()
+          valid_re = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
+          if requested:
+              version = requested
+          elif canonical_version and pbx_version and valid_re.fullmatch(canonical_version) and valid_re.fullmatch(pbx_version):
+              c_parts = tuple(int(p) for p in canonical_version.split('.'))
+              p_parts = tuple(int(p) for p in pbx_version.split('.'))
+              version = canonical_version if c_parts >= p_parts else pbx_version
+          else:
+              version = canonical_version or pbx_version
+          if not valid_re.fullmatch(version):
+              sys.exit('Marketing version must have three numeric components, for example 26.12.1.')
           print(version)
           PY
           )"
           echo "IOS_MARKETING_VERSION=$version" >> "$GITHUB_ENV"
-          echo "App Store packaging version: $version"
+          echo "App Store packaging version: $version (clock: UTC)"
 
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          # Xcode 26.3 → iOS 26 SDK + Swift 6.2 (both preinstalled on macos-15).
-          # The app's Sign in with Apple handler switches over iOS-26 additions to
-          # ASAuthorizationError.Code (.preferSignInWithApple,
-          # .deviceNotConfiguredForPasskeyCreation) that Xcode 16.4's iOS 18.5 SDK
-          # does not define. Swift 6.2 (>= 6.1) still resolves the swift-tools:6.1
-          # Package.swift manifests in Firebase/GoogleAppMeasurement 12.11.0.
-          xcode-version: "26.3"
+          # Xcode 27.2 -> iOS 27.2 SDK + Swift 6.4 (preinstalled on xcode-27).
+          # Satisfies Apple App Store Connect ITMS-90725 (iOS 27 SDK / Xcode 27+)
+          # while retaining iOS 26+ ASAuthorizationError.Code cases and swift-tools:6.1
+          # Package.swift support for Firebase/GoogleAppMeasurement.
+          xcode-version: "27.2"
 
       - name: Set up Node
         uses: actions/setup-node@v6

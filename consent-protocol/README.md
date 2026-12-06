@@ -59,7 +59,7 @@ The Consent Protocol is the single source of truth for the Hussh backend. It pow
 
 - **Consent token issuance, validation, and revocation**: cryptographically signed, stateless, auditable.
 - **Private Information Agents (PIAs)**: built on Google ADK with consent enforcement at every layer.
-- **Personal Knowledge Model (PKM)**: segmented encrypted data architecture (BYOK). Server stores ciphertext only.
+- **Personal Knowledge Model (PKM)**: segmented encrypted information architecture (BYOK). Server stores ciphertext only.
 - **MCP Server**: exposes user information to external AI agents (Claude, etc.) with explicit consent.
 - **Agent Kai**: multi-agent financial analysis system (Fundamental, Sentiment, Valuation) with debate engine.
 - **FCM Push Notifications**: pure-push consent request delivery (web, iOS, Android).
@@ -244,9 +244,12 @@ Migration authority:
 ./bin/consent-protocol format       # Format code
 ./bin/consent-protocol typecheck    # Type check with mypy
 ./bin/consent-protocol test         # Run tests with pytest
+./bin/consent-protocol floci        # Tier-1.5 multi-cloud wire conformance (AWS, GCP, Azure, prefix gateway)
 ./bin/consent-protocol security     # Security scan with bandit
 ./bin/consent-protocol ci           # Run all checks (same as CI)
 ```
+
+For multi-cloud storage, KMS custody, capability-prefix, and sandbox or BYOC adapters, see [`../docs/development/quality/floci-multicloud-wire-verification.md`](../docs/development/quality/floci-multicloud-wire-verification.md).
 
 All checks run automatically in CI on every PR to `main`.
 
@@ -269,7 +272,7 @@ gcloud run deploy consent-protocol \
 ## Security Invariants
 
 1. **BYOK** -- Vault keys never touch the server. Backend stores ciphertext only.
-2. **Consent-First** -- All data access requires a valid consent token. No bypasses.
+2. **Consent-First** -- All information access requires a valid consent token. No bypasses.
 3. **Double Validation** -- Consent checked at agent entry AND at each tool invocation.
 4. **Audit Everything** -- Every token operation recorded in `consent_audit`.
 

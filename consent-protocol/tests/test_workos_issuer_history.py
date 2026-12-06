@@ -372,10 +372,11 @@ def test_sealed_cold_workos_observation_preserves_only_original_direct_evidence(
     "kind,defect",
     [
         (kind, defect)
-        for kind in ("operational", "activation", "ordinary")
+        for kind in ("operational", "activation", "ordinary", "frontend")
         for defect in (None, "authority", "attempt", "tag")
     ]
-    + [(kind, "discovery_attempt") for kind in ("activation", "ordinary")],
+    + [(kind, "discovery_attempt") for kind in ("activation", "ordinary", "frontend")]
+    + [("frontend", "frontend_refresh"), ("frontend", "uninherited")],
 )
 def test_retired_workos_observation_follows_authenticated_original_cold_pointer(
     sealed_workos_case, monkeypatch, kind, defect
@@ -497,3 +498,416 @@ def test_recorded_inert_bridge_joins_activity_and_system_events(closed_workos, d
             closed_workos.revision_inventory(
                 [inventory], check=lambda _: True, project=authority["PROJECT"]
             )
+
+
+def test_v2_update_service_template_restore_is_qualified(closed_workos):
+    sha = "a" * 40
+    event = {
+        "timestamp": "2026-11-24T12:07:20Z",
+        "resource": {"labels": {"service_name": "consent-protocol"}},
+        "logName": "projects/hushh-pda/logs/cloudaudit.googleapis.com%2Factivity",
+        "protoPayload": {
+            "serviceName": "run.googleapis.com",
+            "methodName": "google.cloud.run.v2.Services.UpdateService",
+            "request": {
+                "@type": "type.googleapis.com/google.cloud.run.v2.UpdateServiceRequest",
+                "updateMask": "template",
+                "service": {
+                    "name": "projects/hushh-pda/locations/us-central1/services/consent-protocol",
+                    "template": {
+                        "revision": "consent-protocol-00328-gib",
+                        "labels": {"deploy-sha": sha},
+                        "containers": [
+                            {
+                                "name": "consent-protocol",
+                                "env": [{"name": "WORKOS_SSO_ENABLED", "value": "false"}],
+                            }
+                        ],
+                    },
+                },
+            },
+            "response": {},
+        },
+    }
+    templates = closed_workos._audit_templates(event, project="hushh-pda")
+    assert len(templates) == 1
+    template, completed_name, completion = templates[0]
+    assert completed_name is None
+    assert completion is False
+    assert template["metadata"] == {
+        "name": "consent-protocol-00328-gib",
+        "labels": {"deploy-sha": sha},
+    }
+
+
+@pytest.mark.parametrize("defect", [None, "open_flag", "later_request", "activity_log"])
+def test_retired_v2_update_service_template_restore_qualifies_via_system_event_completion(
+    closed_workos, defect
+):
+    from workos_history import service_completion_filter
+    from workos_recovery_bridge import COMPLETION_LOG, contract
+
+    authority = contract()
+    sha = "a" * 40
+    revision = "consent-protocol-00328-gib"
+    query = service_completion_filter(
+        "hushh-pda",
+        "consent-protocol",
+        closed_workos.HISTORY_START,
+        "2026-11-26T20:00:00Z",
+        [revision],
+    )
+    assert 'protoPayload.methodName="/Services.UpdateService"' in query
+
+    birth_req = {
+        "timestamp": "2026-11-16T17:30:01Z",
+        "resource": {"labels": {"service_name": "consent-protocol"}},
+        "logName": "projects/hushh-pda/logs/cloudaudit.googleapis.com%2Factivity",
+        "protoPayload": {
+            "serviceName": "run.googleapis.com",
+            "methodName": "google.cloud.run.v1.Services.ReplaceService",
+            "request": {
+                "service": {
+                    "spec": {
+                        "template": {
+                            "metadata": {"name": revision, "labels": {"deploy-sha": sha}},
+                            "spec": {"containers": [{"env": []}]},
+                        }
+                    }
+                }
+            },
+        },
+    }
+    v2_restore_req = {
+        "timestamp": (
+            "2026-11-24T13:37:26.104877Z"
+            if defect != "later_request"
+            else "2026-11-24T13:37:28.000000Z"
+        ),
+        "resource": {"labels": {"service_name": "consent-protocol"}},
+        "logName": "projects/hushh-pda/logs/cloudaudit.googleapis.com%2Factivity",
+        "protoPayload": {
+            "serviceName": "run.googleapis.com",
+            "methodName": "google.cloud.run.v2.Services.UpdateService",
+            "request": {
+                "@type": "type.googleapis.com/google.cloud.run.v2.UpdateServiceRequest",
+                "updateMask": "template",
+                "service": {
+                    "name": "projects/hushh-pda/locations/us-central1/services/consent-protocol",
+                    "template": {
+                        "revision": revision,
+                        "labels": {"deploy-sha": sha},
+                        "containers": [{"name": "consent-protocol", "env": []}],
+                    },
+                },
+            },
+            "response": {},
+        },
+    }
+    flag_val = "true" if defect == "open_flag" else "false"
+
+    def sys_completion(insert_id, ts, method, gen):
+        return {
+            "insertId": insert_id,
+            "timestamp": ts,
+            "logName": (
+                "projects/hushh-pda/logs/cloudaudit.googleapis.com%2Factivity"
+                if defect == "activity_log" and method == "/Services.UpdateService"
+                else COMPLETION_LOG
+            ),
+            "resource": {
+                "labels": {
+                    "project_id": "hushh-pda",
+                    "location": "us-central1",
+                    "service_name": "consent-protocol",
+                }
+            },
+            "protoPayload": {
+                "serviceName": "run.googleapis.com",
+                "methodName": method,
+                "resourceName": "namespaces/hushh-pda/services/consent-protocol",
+                "response": {
+                    "kind": "Service",
+                    "metadata": {
+                        "name": "consent-protocol",
+                        "uid": authority["BACKEND_SERVICE_UID"],
+                        "generation": gen,
+                    },
+                    "status": {"latestCreatedRevisionName": revision},
+                    "spec": {
+                        "template": {
+                            "metadata": {"name": revision, "labels": {"deploy-sha": sha}},
+                            "spec": {
+                                "containers": [
+                                    {
+                                        "name": "consent-protocol",
+                                        "env": [{"name": "WORKOS_SSO_ENABLED", "value": flag_val}],
+                                    }
+                                ]
+                            },
+                        }
+                    },
+                },
+            },
+        }
+
+    service_completions = [
+        sys_completion("comp-330", "2026-11-16T17:30:03.376937Z", "/Services.ReplaceService", 330),
+        sys_completion("comp-333", "2026-11-24T13:37:26.668546Z", "/Services.UpdateService", 333),
+    ]
+    kwargs = dict(
+        project="hushh-pda",
+        until="2026-11-26T20:00:00Z",
+        check=lambda _: True,
+        service_completions=service_completions,
+    )
+    if defect:
+        expected = (
+            "workos_service_completion_unqualified"
+            if defect == "activity_log"
+            else "workos_historical_issuer_not_proven_closed"
+        )
+        with pytest.raises(ValueError, match=expected):
+            closed_workos.review_history([birth_req, v2_restore_req], {}, **kwargs)
+    else:
+        assert closed_workos.review_history([birth_req, v2_restore_req], {}, **kwargs) == 2
+
+
+def test_published_emergency_branch_shas_reads_packed_and_loose_refs(tmp_path):
+    import emergency_admission
+
+    git_dir = tmp_path / ".git"
+    fix_dir = git_dir / "refs" / "remotes" / "origin" / "fix"
+    fix_dir.mkdir(parents=True)
+    loose_sha = "1" * 40
+    packed_sha = "2" * 40
+    ignored_sha = "3" * 40
+    (fix_dir / "production-adk-harness-20261119").write_text(loose_sha + "\n")
+    (git_dir / "packed-refs").write_text(
+        f"# pack-refs with: peeled fully-peeled sorted\n"
+        f"{packed_sha} refs/remotes/origin/hotfix/prod-incident\n"
+        f"{ignored_sha} refs/remotes/origin/feat/unrelated\n"
+    )
+    found = emergency_admission.published_emergency_branch_shas(tmp_path)
+    assert found == frozenset({loose_sha, packed_sha})
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        None,
+        "unrecorded",
+        "source",
+        "active_artifact",
+        "duplicate_expired",
+        "step_window",
+        "missing_sibling",
+        "expired_sibling",
+        "sibling_digest",
+        "log_sha256",
+        "log_error",
+        "missing_upload_marker",
+        "tag_changed",
+    ],
+)
+def test_expired_recorded_operational_workos_observation_requires_exact_witness(
+    closed_workos, monkeypatch, defect
+):
+    import hashlib
+    import importlib
+    import subprocess
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    module = importlib.import_module("operational_workos_observation")
+    lease_documents = importlib.import_module("production_phone_lease_receipts")
+    receipts = importlib.import_module("release_artifact_receipts")
+    retention = importlib.import_module("cloudrun-retention")
+    recorded = module.EXPIRED_OPERATIONAL_OBSERVATIONS[(module.REPOSITORY, "40884680280", 1)]
+
+    origin = {
+        "run_id": recorded.run_id,
+        "run_attempt": recorded.run_attempt,
+        "workflow_sha": recorded.workflow_sha,
+        "artifact_id": recorded.artifact_id,
+        "artifact_digest": recorded.artifact_digest,
+    }
+    tag = {"commit": "c" * 40, "message": "healthy", "tag_oid": "d" * 40}
+    run = {
+        "id": int(recorded.run_id),
+        "run_attempt": recorded.run_attempt,
+        "head_sha": recorded.workflow_sha,
+        "head_branch": "main",
+        "path": ".github/workflows/deploy-production.yml",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": recorded.created_at,
+        "repository": {"id": 7, "full_name": module.REPOSITORY},
+        "head_repository": {"id": 7, "full_name": module.REPOSITORY},
+    }
+    steps = [
+        {
+            "name": name,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": started_at,
+            "completed_at": completed_at,
+        }
+        for name, started_at, completed_at in recorded.step_windows
+    ]
+    if defect == "step_window":
+        steps[-1]["completed_at"] = "2026-10-29T14:37:27Z"
+    job = {
+        "id": recorded.job_id,
+        "run_id": int(recorded.run_id),
+        "run_attempt": recorded.run_attempt,
+        "head_sha": recorded.workflow_sha,
+        "head_branch": "main",
+        "name": recorded.job_name,
+        "status": "completed",
+        "conclusion": "success",
+        "steps": steps,
+    }
+    sibling = {
+        "id": recorded.sibling_artifact_id,
+        "name": recorded.sibling_artifact_name,
+        "expired": defect == "expired_sibling",
+        "digest": "sha256:" + "0" * 64
+        if defect == "sibling_digest"
+        else recorded.sibling_artifact_digest,
+        "created_at": "2026-10-29T14:11:20Z",
+        "workflow_run": {
+            "id": int(recorded.run_id),
+            "head_sha": recorded.workflow_sha,
+            "head_branch": "main",
+            "repository_id": 7,
+            "head_repository_id": 7,
+        },
+    }
+    artifacts = [] if defect == "missing_sibling" else [sibling]
+    if defect in {"active_artifact", "duplicate_expired"}:
+        expired_row = {
+            **sibling,
+            "id": recorded.artifact_id,
+            "name": recorded.artifact_name,
+            "expired": defect != "active_artifact",
+        }
+        artifacts.append(expired_row)
+        if defect == "duplicate_expired":
+            artifacts.append(dict(expired_row))
+
+    digest_hex = recorded.artifact_digest.removeprefix("sha256:")
+    raw_transcript = (
+        f"2026-10-29T14:37:26.3451747Z SHA256 digest of uploaded artifact zip is {digest_hex}\n"
+        f"2026-10-29T14:37:26.8783112Z Artifact {recorded.artifact_name}.zip successfully finalized. Artifact ID {recorded.artifact_id}\n"
+        "2026-10-29T14:37:27.6447873Z Cleaning up orphan processes\n"
+    ).encode()
+    canonical = lease_documents._canonical_transcript(raw_transcript).encode("utf-8")
+    patched = replace(
+        recorded,
+        log_size=len(canonical),
+        log_sha256=hashlib.sha256(canonical).hexdigest(),
+    )
+    payload = b"\xef\xbb\xbf" + raw_transcript.replace(
+        b"Cleaning up orphan processes", b"^[[36;1mCleaning up orphan processes^[[0m"
+    )
+    if defect == "log_sha256":
+        payload += b" "
+    elif defect == "log_error":
+        payload += b"2026-10-29T14:37:28.0000000Z ##[error]failed\n"
+        canonical_err = lease_documents._canonical_transcript(payload).encode("utf-8")
+        patched = replace(
+            patched,
+            log_size=len(canonical_err),
+            log_sha256=hashlib.sha256(canonical_err).hexdigest(),
+        )
+    elif defect == "missing_upload_marker":
+        payload = payload.replace(digest_hex.encode(), b"0" * 64)
+        canonical_miss = lease_documents._canonical_transcript(payload).encode("utf-8")
+        patched = replace(
+            patched,
+            log_size=len(canonical_miss),
+            log_sha256=hashlib.sha256(canonical_miss).hexdigest(),
+        )
+
+    calls = []
+
+    def run_command(args, **_kwargs):
+        calls.append(args)
+        if args == ["gh", "api", "--help"]:
+            return subprocess.CompletedProcess([], 0, b"--allow-escape-sequences", b"")
+        assert args == [
+            "gh",
+            "api",
+            "--allow-escape-sequences",
+            f"repos/{module.REPOSITORY}/actions/jobs/{recorded.job_id}/logs",
+        ]
+        return subprocess.CompletedProcess([], 0, payload, b"")
+
+    def uncached_api(repository, endpoint):
+        assert repository == module.REPOSITORY
+        return {
+            f"runs/{recorded.run_id}": run,
+            f"runs/{recorded.run_id}/attempts/{recorded.run_attempt}/jobs?per_page=100": {
+                "total_count": 1,
+                "jobs": [job],
+            },
+            f"runs/{recorded.run_id}/artifacts?per_page=100": {
+                "total_count": len(artifacts),
+                "artifacts": artifacts,
+            },
+        }[endpoint]
+
+    maint = importlib.import_module("uat-retention-maintenance")
+    owner = SimpleNamespace(
+        uncached_api=uncached_api,
+        governed_dispatch=lambda *_: True,
+        _github_timestamp=maint._github_timestamp,
+        retention=SimpleNamespace(run_command=run_command, UnsafeState=retention.UnsafeState),
+    )
+    proof = SimpleNamespace(
+        read_original=MagicMock(
+            side_effect=[tag, {**tag, "tag_oid": "e" * 40} if defect == "tag_changed" else tag]
+        ),
+        load=MagicMock(
+            side_effect=retention.UnsafeState("lease artifact is missing, expired or ambiguous")
+        ),
+    )
+    control = SimpleNamespace(record_anchor=MagicMock(return_value=None))
+    restoration_cont = SimpleNamespace(manual=MagicMock())
+    modules = {
+        "production_backend_successor_proof": proof,
+        "production_backend_successor_control": control,
+        "production_restoration_continuation": restoration_cont,
+        "production_phone_lease_receipts": lease_documents,
+        "release_artifact_receipts": receipts,
+    }
+    monkeypatch.setattr(module, "_authorities", lambda: owner)
+    monkeypatch.setattr(module, "_healthy_origin", lambda *_: origin)
+    monkeypatch.setattr(
+        module, "importlib", SimpleNamespace(import_module=lambda name: modules[name])
+    )
+    table = {} if defect == "unrecorded" else {(module.REPOSITORY, recorded.run_id, 1): patched}
+    monkeypatch.setattr(module, "EXPIRED_OPERATIONAL_OBSERVATIONS", table)
+
+    target_source = "a" * 40 if defect == "source" else recorded.source
+    if defect == "unrecorded":
+        with pytest.raises(retention.UnsafeState):
+            module.load(target_source)
+    elif defect:
+        with pytest.raises(ValueError):
+            module.load(target_source)
+    else:
+        observed = module.load(target_source)
+        assert observed["row"]["revision"] == module.REVISION
+        assert observed["history_until"] == recorded.history_until
+        assert observed["revision_uid"] == recorded.revision_uid
+        assert observed["provenance"] == {
+            "origin": origin,
+            "revision_uid": recorded.revision_uid,
+            "service_uid": recorded.service_uid,
+            "captured_at": recorded.captured_at,
+        }
+        assert calls[0] == ["gh", "api", "--help"]

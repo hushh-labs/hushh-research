@@ -17,6 +17,7 @@ from unittest import mock
 from retention_publication_cases import ExistingPublicationCases, LegacyPublicationCases
 
 from test_release_artifact_receipts import (
+    ProductionMemberSafetyTest as ProductionMemberSafetyTest,
     CheckpointArchiveCopyTest as CheckpointArchiveCopyTest,
     ReplayedProductionReleaseArtifactTest as ReplayedProductionReleaseArtifactTest,
     ReplayedUatReleaseArtifactTest as ReplayedUatReleaseArtifactTest,
@@ -1743,6 +1744,71 @@ class MaintenanceAuthorityTest(ExistingPublicationCases, LegacyPublicationCases,
             with self.assertRaisesRegex(MAINTENANCE.retention.UnsafeState, "Drive worker is not ready"):
                 MAINTENANCE.live_release_matches(release, worker_release_run_id=run_id)
 
+    def test_retired_uat_drive_worker_allows_live_match_and_fails_closed_when_expected_or_errored(self):
+        worker = "consent-protocol-drive-worker"
+        release = {
+            "status": "healthy",
+            "sha": "a" * 40,
+            "verification": {"drive_worker": "skipped", "drive_worker_gate_success": True},
+            "final": {
+                "backend_revision": "consent-protocol-00004-good",
+                "frontend_revision": "hushh-webapp-00005-good",
+            },
+        }
+        not_found = subprocess.CalledProcessError(
+            1,
+            ["gcloud", "run", "services", "describe", worker],
+            stderr="ERROR: (gcloud.run.services.describe) Cannot find service [consent-protocol-drive-worker]\n",
+        )
+        permission_denied = subprocess.CalledProcessError(
+            1,
+            ["gcloud", "run", "services", "describe", worker],
+            stderr="ERROR: (gcloud.run.services.describe) PERMISSION_DENIED\n",
+        )
+
+        def make_state(worker_error):
+            def state(service, _project, _region):
+                if service == worker:
+                    raise worker_error
+                lane = "backend" if service == "consent-protocol" else "frontend"
+                return {
+                    "status": {
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "traffic": [
+                            {
+                                "revisionName": release["final"][lane + "_revision"],
+                                "percent": 100,
+                            }
+                        ],
+                    }
+                }
+
+            return state
+
+        with mock.patch.object(
+            MAINTENANCE.retention, "service_state", side_effect=make_state(not_found)
+        ):
+            self.assertTrue(MAINTENANCE.live_release_matches(release))
+            with self.assertRaises(MAINTENANCE.DriveWorkerRetired):
+                MAINTENANCE.live_release_matches(release, cleanup_worker=True)
+
+            expected_worker = {
+                **release,
+                "verification": {"drive_worker": "success", "drive_worker_gate_success": True},
+            }
+            with self.assertRaisesRegex(
+                MAINTENANCE.retention.UnsafeState, "Drive worker is not ready"
+            ):
+                MAINTENANCE.live_release_matches(expected_worker)
+
+        with mock.patch.object(
+            MAINTENANCE.retention,
+            "service_state",
+            side_effect=make_state(permission_denied),
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                MAINTENANCE.live_release_matches(release)
+
     def test_historical_partial_backend_requires_live_revision_provenance(self):
         _previous_run, _failed_run, _previous, partial = self.partial_uat_fixture()
         partial["_maintenance_lane_provenance"] = {
@@ -2785,6 +2851,85 @@ class MaintenanceAuthorityTest(ExistingPublicationCases, LegacyPublicationCases,
             self.assertEqual(cloudrun.call_count, 2 if defer_worker else 3)
             for call in cloudrun.call_args_list:
                 self.assertIn("--carry-uat-clock", call.args[0])
+
+    def test_retired_uat_drive_worker_completes_pass_without_stuck_pending_service(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = pathlib.Path(temporary)
+            output = directory / "output"
+            state_dir = directory / "state"
+            release = {
+                "status": "healthy",
+                "verification": {"drive_worker": "skipped", "drive_worker_gate_success": True},
+                "final": {
+                    "backend_revision": "consent-protocol-00004-good",
+                    "frontend_revision": "hushh-webapp-00005-good",
+                },
+            }
+
+            def service_state(service, _project, _region):
+                if service == "consent-protocol-drive-worker":
+                    raise subprocess.CalledProcessError(
+                        1,
+                        ["gcloud", "run", "services", "describe", service],
+                        stderr="ERROR: (gcloud.run.services.describe) Cannot find service [consent-protocol-drive-worker]\n",
+                    )
+                lane = "backend" if service == "consent-protocol" else "frontend"
+                return {
+                    "status": {
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "traffic": [
+                            {
+                                "revisionName": release["final"][lane + "_revision"],
+                                "percent": 100,
+                            }
+                        ],
+                    }
+                }
+
+            with (
+                mock.patch.dict(
+                    "os.environ",
+                    {
+                        "GITHUB_REPOSITORY": "org/repo",
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                ),
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "maintenance",
+                        "--state-dir",
+                        str(state_dir),
+                        "--apply",
+                    ],
+                ),
+                mock.patch.object(
+                    MAINTENANCE,
+                    "find_release",
+                    return_value=(123, release),
+                ),
+                mock.patch.object(
+                    MAINTENANCE.retention, "service_state", side_effect=service_state
+                ),
+                mock.patch.object(MAINTENANCE, "assert_checkpoint_publication"),
+                mock.patch.object(MAINTENANCE, "restore_state"),
+                mock.patch.object(
+                    MAINTENANCE, "latest_deploy_observation", return_value=123
+                ),
+                mock.patch.object(
+                    MAINTENANCE, "release_protection_flags", return_value=[]
+                ),
+                mock.patch.object(MAINTENANCE, "run_retention") as cloudrun,
+            ):
+                self.assertEqual(MAINTENANCE.main(), 0)
+            self.assertEqual(cloudrun.call_count, 2)
+            cleaned = [call.args[0][2] for call in cloudrun.call_args_list]
+            self.assertEqual(cleaned, ["consent-protocol", "hushh-webapp"])
+            checkpoint = json.loads((state_dir / "completed.json").read_text())
+            self.assertEqual(checkpoint["pass_status"], "complete")
+            self.assertEqual(checkpoint["pending_services"], [])
+            self.assertIn("cleanup_outcome=applied\n", output.read_text())
 
     def test_uat_pass_judges_a_revision_clock_receipt_at_its_own_check(self):
         # Revisions keep separate deadlines, so the next one can fall due (10050)

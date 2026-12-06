@@ -63,7 +63,7 @@ Native Google search suggestions stay displayed with the grounded findings they 
 
 The single authored system instruction is the `one_personal_world_model.system_instruction` block in [the One manifest](../../../consent-protocol/hushh_mcp/agents/one/agent.yaml). Python loads this manifest; it contains no duplicate system prompt. The generated product-agent registries describe the same specialist. The instruction also tells the specialist not to propose again any claim in the owner's confirmed or rejected decisions, or an equivalent of one, and never to infer the opposite of a rejected claim. The model decides equivalence; host code does not.
 
-The specialist's `gemini-default` currently resolves to **Gemini `gemini-3.8-flash`**, with medium thinking and a 32,768-token output ceiling. Gemini uses **native Google Search grounding on Vertex**. No Tavily key is needed. **URL Context on Vertex** remains available for separately supplied owner pages; it is no longer needed to create an invitation. Google research and saved owner knowledge have separate source-use contracts.
+The specialist's `gemini-default` currently resolves to **Gemini `gemini-4-hydrogen`**, with medium thinking and a 32,768-token output ceiling. Gemini uses **native Google Search grounding on Vertex**. No Tavily key is needed. **URL Context on Vertex** remains available for separately supplied owner pages; it is no longer needed to create an invitation. Google research and saved owner knowledge have separate source-use contracts.
 
 All managed text/chat, PWM, Live Voice, and embedding clients read [managed-ai-runtime.json](../../../consent-protocol/config/managed-ai-runtime.json).
 
@@ -236,11 +236,12 @@ identified provider rates and remains an estimate rather than an invoice total.
 
 | Environment | Vertex project | Text/PWM | Live | Embeddings |
 | --- | --- | --- | --- | --- |
-| Local | `hushh-pda-uat` | `gemini-3.8-flash` | `gemini-live-2.5-flash-native-audio` | `gemini-embedding-001` |
-| Dev | `hushh-gemini-bridge` | `gemini-3.7-flash` | same | same |
-| UAT / Production | `hushh-gemini-bridge` | `gemini-3.8-flash` | same | same |
+| Local | `hushh-pda-uat` | `gemini-4-hydrogen` | `gemini-live-2.5-flash-native-audio` | `gemini-embedding-001` |
+| Dev | `hushh-pda-dev` | `gemini-4-hydrogen` | same | same |
+| UAT | `hushh-pda-uat` | `gemini-4-hydrogen` | same | same |
+| Production | `hushh-pda` | `gemini-4-hydrogen` | same | same |
 
-The hosted profiles share the managed Vertex project while retaining separate workload identities and infrastructure projects. With Azure selected (today), UAT still uses its Vertex row for the release's Vertex readiness job and as the per-call alternate for Drive document requests; One chat, PWM, Live and embeddings use the selected managed Azure account; list its deployments with `python3 scripts/ops/managed_ai_config.py --environment uat --format azure-account`. This table describes the release configuration; serving state requires revision and runtime-probe evidence.
+Each hosted profile selects its own home GCP project and workload identity. UAT defaults to native Vertex (`managed_provider_selection.uat = "vertex"`), while retaining Azure descriptors on standby (`python3 scripts/ops/managed_ai_config.py --environment uat --format azure-account`). This table describes the release configuration; serving state requires revision and runtime-probe evidence.
 
 `ONE_PROFILE_RESEARCH_ENABLED` controls the research kill switch. UAT deployment
 reads `ONE_PROFILE_RESEARCH_ENABLED_UAT` (default false); enabling it still requires
@@ -249,7 +250,7 @@ resumes without deleting encrypted drafts or changing ordinary chat. The
 notification scheduler alone does not stop generation. Drive background
 processing has its separate `DRIVE_WORK_DRAIN_UAT_ENABLED` switch.
 
-The default 3.8 text model uses the verified `global` endpoint; Live remains regional `us-central1`. Cloud Run, SQL, Firebase, and application-secret infrastructure projects are separate from the managed Vertex project. BYOK remains a separate explicitly selected runtime.
+The default `gemini-4-hydrogen` text model uses the verified `global` endpoint; Live remains regional `us-central1`. Each hosted environment runs Vertex AI inside its own home GCP project alongside Cloud Run, SQL, and secret infrastructure. BYOK remains a separate explicitly selected runtime.
 
 Change the checked-in environment profile and deploy its revision. The compiler and runtime share validation and a normalized configuration hash. Candidate readiness compares the image's hash and exercises the configured text and enabled Live targets. The runtime config CI contract rejects managed environment reads outside the canonical settings boundary. Local development retains explicit overrides; hosted runtimes use the packaged profile and ignore retired per-surface project overrides.
 
@@ -301,7 +302,7 @@ PWM permits up to 40 distinct facts per topic and 269 across the whole report, w
 
 Advertising systems can combine account settings, activity, contextual signals, and inferred audience categories. Those are different evidence types. A “fewer ads” setting controls advertising; a search or click does not automatically establish a preference. PWM's prompt distinguishes owner declarations, public self-statements, platform actions, observed activity, platform inference, and PWM hypotheses. A saved research decision carries only the owner's wording, topic, decision time and basis `owner_declaration`; an independently supplied source fact carries reviewed text and its exact sources. Structured import/action provenance is a future schema extension, not an implemented private-account feed.
 
-References: [Google My Ad Center](https://support.google.com/My-Ad-Center/answer/12155764), [Google advertising data controls](https://safety.google/privacy/ads-and-data/), [Google Takeout](https://support.google.com/accounts/answer/3024190).
+References: [Google My Ad Center](https://support.google.com/My-Ad-Center/answer/12155764), [Google advertising information controls](https://safety.google/privacy/ads-and-data/), [Google Takeout](https://support.google.com/accounts/answer/3024190).
 
 ## API and execution
 
@@ -361,7 +362,7 @@ the owner’s encrypted Memory save remain unchanged.
 }
 ```
 
-Each list holds at most 269 statements of 1 to 600 characters. The server stores them in the sealed, chat-key-encrypted job state under `inputs`, carries them across resumes, and passes them to the specialist as data. The client separately hides any draft statement whose claim key is already decided; that is an exact-key match only.
+Each list holds at most 269 statements of 1 to 600 characters. The server stores them in the sealed, chat-key-encrypted job state under `inputs`, carries them across resumes, and passes them to the specialist as information. The client separately hides any draft statement whose claim key is already decided; that is an exact-key match only.
 
 A pending result uses HTTP 202. An offered result includes `draft_id`, `report`, `research.identity`, `research.checked_topics`, `research.gaps`, `research.searches_used`, and `pkm_written: false`. Missing configuration or failure before any successful search yields unavailable, not proof that no information exists. Pending, paused, and unavailable results may also carry `validated_facts`: provisional, cited, candidate-bound findings from the encrypted checkpoint. The owner-only SSE stream sends a cumulative `partial` frame when that list changes; an empty list revokes earlier provisional findings. These findings can be reviewed immediately. Accepting one records an owner declaration; it does not bypass final-report evidence validation or promote omitted findings back into the model report. The UI shows observed search/source counts instead of a synthetic completion percentage, and retains the latest checkpoint summary during a retry.
 
@@ -394,26 +395,27 @@ Invitation storage contains a random token hash, one or two keyed contact commit
 Native Google results never enter memory as grounded content; only the owner's declaration from a Yes or Edit is saved. Only independently supplied permitted source drafts use `profile_review_v1`; checked/edited facts and their exact sources pass through the existing review and acknowledged-save contract. A provider receipt without successful retrieval cannot support a source fact.
 
 
-## Apollo/AgentOne knowledge graph implementation plan
+## Personal knowledge graph boundaries
 
-“Apollo” is treated here as the application graph; this change does not integrate Apollo.io or a new third-party enrichment database.
+"Apollo" refers here to the internal application graph model; this surface does not integrate Apollo.io or any third-party enrichment database.
 
-1. Project **Subject → Claim → Source**, plus topic membership, from approved PKM only. Use stable PKM domain/entity identities and normalized source identities.
-2. Carry a snapshot/content revision. Invalidate graph projections when a source or fact is edited, deleted, retracted, or becomes inaccessible.
-3. Extend the existing review/PKM schema with structured evidence basis, observation/publication dates, source-use rights, and supersession/contradiction relationships. Do not silently append unreviewed metadata to the current exact save payload.
-4. Add graph/topic filters and inspectable source/claim nodes, with uncertainty and history. Reuse the existing Soul.md and PKM edit/delete flows.
-5. Clear decrypted projection state on logout, vault lock, key rotation, or owner change. Keep graph persistence encrypted and canonical.
-6. Add graph sharing through explicit consent grants. Invitation claims never imply permission to share.
+**Live in current runtime:**
+- Resumable native search, typed candidate assessments, and independently supplied URL Context sources projected into a sectioned fact and source review list.
+- Stable PKM domain/entity persistence (`one_memory` and `_pwm_claims`), encrypted invitation tokens, and immediate decrypted-projection clearing on logout, vault lock, key rotation, or owner switch.
 
-The current page is a sectioned fact/source list, not an interactive graph. Authorized private-account imports, licensed breach metadata, calibrated probabilities and an interactive graph remain future work. Resumable native search, typed candidate assessments and independently supplied URL Context sources are implemented. Existing Instagram/LinkedIn VM workers live in `hushh-labs/HusshOne`; the Instagram scrape endpoint can initiate Follow requests and both need auth/retention hardening before any owner-scoped read-only PWM integration. They are not invoked by this release.
+**Proposed extensions (not shipped in current runtime):**
+1. Project **Subject -> Claim -> Source** and topic membership directly from approved PKM snapshots with revision invalidation when a source or fact is edited, deleted, or retracted.
+2. Extend the review/PKM schema with structured evidence basis, observation/publication dates, source-use rights, and supersession/contradiction links without silently altering the exact save payload.
+3. Add interactive graph/topic filters and inspectable source/claim nodes backed by the existing Soul.md edit/delete flows and explicit consent-gated sharing (invitation claims never imply sharing permission).
+4. Evaluate authorized private-account imports, calibrated probabilities, and direct-source adapters. Existing Instagram/LinkedIn VM workers in `hushh-labs/HusshOne` are not invoked by this release and require read-only auth/retention hardening before any owner-scoped integration.
 
 ## Source and exposure references
 
 - [Google Search grounding](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/grounding/grounding-with-google-search) and [URL Context](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/url-context): native retrieval capabilities and receipt/display requirements.
-- [Dedupe active labeling](https://docs.dedupe.io/en/latest/API-documentation.html), [Splink evaluation](https://moj-analytical-services.github.io/splink/api_docs/evaluation.html), and [confidence calibration](https://proceedings.mlr.press/v70/guo17a.html): references for future labeled evaluation. PWM's deterministic source-trail score is capped at 4 and is not a calibrated probability or a claim verification.
+- [Dedupe active labeling](https://docs.dedupe.io/en/latest/API-documentation.html), [Splink evaluation](https://moj-analytical-services.github.io/splink/api_docs/evaluation.html), and [confidence calibration](https://proceedings.mlr.press/v70/guo17a.html): methodology references for proposed labeled evaluation. PWM's deterministic source-trail score is capped at 4 and is not a calibrated probability or a claim verification.
 - [Google Cloud service terms](https://cloud.google.com/terms/service-terms): grounding reuse has specific restrictions; owner confirmation alone does not remove provider restrictions.
-- [Wikidata access and CC0](https://www.wikidata.org/wiki/Wikidata:Data_access), [Crossref REST metadata](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), and [GitHub public users API](https://docs.github.com/en/rest/users/users#get-a-user): candidates for future direct-source adapters, not wired into this release.
-- [Have I Been Pwned API](https://haveibeenpwned.com/API/v3): future authorized exact-identifier breach metadata checks; no collection or display of leaked passwords/tokens. No provider configured means unavailable. “No hit” never means never breached or currently safe.
+- [Wikidata access and CC0](https://www.wikidata.org/wiki/Wikidata:Data_access), [Crossref REST metadata](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), and [GitHub public users API](https://docs.github.com/en/rest/users/users#get-a-user): candidates for proposed direct-source adapters, not wired into this release.
+- [Have I Been Pwned API](https://haveibeenpwned.com/API/v3): candidate for proposed authorized exact-identifier breach metadata checks; no collection or display of leaked passwords/tokens. No provider configured means unavailable. "No hit" never means never breached or currently safe.
 
 ## Release evidence
 

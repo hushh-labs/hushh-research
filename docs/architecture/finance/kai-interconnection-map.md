@@ -80,8 +80,8 @@ Notes:
 
 | Step | Route/UI | Web Service Layer | Backend Route | Persistence | Cache / Sync |
 | --- | --- | --- | --- | --- | --- |
-| Statement upload/stream | `/one/kai/import` | `ApiService.streamPortfolioImport`, `kai-flow` | `/api/kai/portfolio/import/stream` | stream output only until commit | stage timeline + extracted holdings state in UI |
-| Save validated holdings | portfolio review / save CTA | `PersonalKnowledgeModelService.storeDomainData`, `CacheSyncService.onPortfolioUpserted` | `/api/pkm/store-domain` | encrypted `financial` PKM domain + summary in index | portfolio summary cache + PKM metadata cache + domain blob cache write-through |
+| Statement upload/stream | `/one/kai/import` | `ApiService.streamPortfolioImport`, `kai-flow` | `/api/kai/portfolio/import/stream` | stream output only until commit | current stage, then opens editable holdings automatically on success |
+| Save validated holdings | portfolio review groups matching positions and saves the individual entries | `PersonalKnowledgeModelService.storeDomainData`, `CacheSyncService.onPortfolioUpserted` | `/api/pkm/store-domain` | encrypted `financial` PKM domain + summary in index | portfolio summary cache + PKM metadata cache + domain blob cache write-through |
 | Import quality gate | import stream terminal | canonical SSE envelope | `/api/kai/portfolio/import/stream` | terminal `quality_gate` + `quality_report_v2` diagnostics | emits terminal `aborted` on strict validation failure (no silent success) |
 | Dashboard render + holdings manage fusion | `/one/kai/portfolio?tab=overview|holdings` | `DashboardDataMapper`, `ManagePortfolioView`, `CacheService` | optional refresh via `/api/pkm/*` and market APIs | reads encrypted domain via vault key | cache-first with metadata/domain reconciliation |
 | Dashboard profile picks | `/one/kai/portfolio` profile picks card | `ApiService.getDashboardProfilePicks` | `/api/kai/dashboard/profile-picks/{user_id}` | no new persistence (derived response) | quote-backed, risk-profile aware additive payload |
@@ -93,9 +93,9 @@ Notes:
 | --- | --- | --- | --- | --- | --- |
 | Link token and OAuth start | `/one/kai/import`, `/one/kai/portfolio` | `plaid-link-loader`, `vault-sync.ts`, vault OAuth session helper | `/api/kai/plaid/vault/link-token` | no persistent connection row in the vault route; token is returned to the device | web stores the Link token for one OAuth return; native SDK retains the in-process Link session |
 | Exchange, first snapshot and seal | Link completion | `vault-sync.ts` | `/api/kai/plaid/vault/exchange`, `/api/kai/plaid/vault/snapshot` | device seals the connection and snapshot into the owner's encrypted financial domain | backend transiently processes the token and readable response; the route does not persist them |
-| Refresh and relink | unlock refresh or explicit Refresh; Link update mode | `vault-sync.ts`, `usePortfolioSources` | `/api/kai/plaid/vault/snapshot`, `/api/kai/plaid/vault/link-token`, `/api/kai/plaid/vault/remove` | sealed state remains in the owner vault; source selection is in encrypted `financial` data | unlock refresh is single-flight; no webhook or server refresh-run queue |
-| Legacy server data retirement | operator procedure per environment | `plaid_server_custody_retire.py` | Plaid `/item/remove` through the retirement script | existing server rows until script and migration 239 succeed | branch code does not establish migration, disconnection or cleanup in a deployed environment |
-| Portfolio source selection | dashboard / analysis / optimize entry | `usePortfolioSources`, `kai-session-store` | PKM read/write route | active source in encrypted `financial` data | Statement editable, Plaid read-only, Combined comparison-only |
+| Refresh and relink | unlock refresh or explicit Refresh; Link update mode | `vault-sync.ts`, `usePortfolioSources` | `/api/kai/plaid/vault/snapshot`, `/api/kai/plaid/vault/link-token`, `/api/kai/plaid/vault/remove` | sealed state remains in the owner vault; source selection is in encrypted `financial` information | unlock refresh is single-flight; no webhook or server refresh-run queue |
+| Legacy server information retirement | operator procedure per environment | `plaid_server_custody_retire.py` | Plaid `/item/remove` through the retirement script | existing server rows until script and migration 239 succeed | branch code does not establish migration, disconnection or cleanup in a deployed environment |
+| Portfolio source selection | dashboard / analysis / optimize entry | `usePortfolioSources`, `kai-session-store` | PKM read/write route | active source in encrypted `financial` information | Statement editable, Plaid read-only, Combined comparison-only |
 
 ### 3) Kai Home (`/one/kai`) -> Token Guard -> Market Cache -> Providers
 
@@ -121,7 +121,7 @@ Notes:
 | Partial failure handling | same | stream continues in degraded mode | terminal decision includes `analysis_degraded`, `degraded_agents` | short recommendation card + detailed decision card with degraded badges |
 | Decision diagnostics | same | decision payload includes stream diagnostics | `stream_id`, `llm_calls_count`, `provider_calls_count`, `retry_counts`, `analysis_mode` | surfaced in typed decision models for observability |
 
-## Dependency Links (Route -> Service -> Cache -> Data)
+## Dependency Links (Route -> Service -> Cache -> Information)
 
 ### `/one/kai/import`
 - UI: `hushh-webapp/components/kai/kai-flow.tsx`
@@ -156,7 +156,7 @@ Notes:
 - UI: `hushh-webapp/app/kai/plaid/oauth/return/page.tsx`
 - Session helper: `hushh-webapp/lib/kai/brokerage/plaid-oauth-session.ts`
 - Backend route: `consent-protocol/api/routes/kai/plaid_vault.py` (the route handles request
-  data transiently and does not persist vault-path payloads; previous server-held routes and
+  information transiently and does not persist vault-path payloads; previous server-held routes and
   services are removed on the current branch, see
   [plaid-vault-passthrough.md](./plaid-vault-passthrough.md))
 - Persistence: the device seals the access token in the person's vault; pre-existing server
@@ -177,7 +177,7 @@ Notes:
 | Cache key/TTL change | stale/fresh behavior in home/dashboard | hidden over-fetch or stale UI claims | `verify:cache`, `scripts/verify-pre-launch.sh`, cache logs |
 | Unlock warm orchestration change | initial route readiness after vault unlock | duplicate warm calls, repeated `/db/vault/get`, delayed first paint | unlock-to-ready smoke + cache-hit logs |
 | PKM summary change | context counters and dashboard hero values | false-zero context or missing counts | PKM audit script + debate context smoke |
-| Provider fallback/cooldown change | market home and debate data completeness | rate-limit loops, noisy degraded states | provider status telemetry + `/one/kai` refresh behavior |
+| Provider fallback/cooldown change | market home and debate information completeness | rate-limit loops, noisy degraded states | provider status telemetry + `/one/kai` refresh behavior |
 | Onboarding/chrome gating change | navbar/topbar/command bar visibility | onboarding regressions, broken tour sequencing | route-level smoke and mobile parity checklist |
 | Streaming event contract change | debate/import progress rendering | terminal event loss or parser mismatch | canonical stream contract verification + UI stream smoke |
 

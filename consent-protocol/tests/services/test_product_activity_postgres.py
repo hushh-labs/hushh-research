@@ -5,6 +5,7 @@ drops its own database because migration201 deliberately governs public DDL.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -94,11 +95,18 @@ def test_observation_lifecycle_on_disposable_postgres(monkeypatch):
         monkeypatch.setattr(activity, "get_db_connection", connection)
         monkeypatch.setattr(activity, "enabled_for", lambda uid: uid in {"owner", "other"})
         monkeypatch.setattr(values, "get_db_connection", connection)
+        with monkeypatch.context() as attempt_patch:
+            asyncio.run(
+                _assert_attempt_email_outbox(
+                    url.set(database=database), browser_role, attempt_patch
+                )
+            )
         asyncio.run(
             _assert_email_permission_lifecycle(
                 url.set(database=database), browser_role, monkeypatch
             )
         )
+        asyncio.run(_assert_all_account_feature_aggregate(url.set(database=database)))
         generation = activity.admission("owner")["generation"]
         _assert_domain_value_receipts(engine, browser_role, generation)
         asyncio.run(_assert_canonical_reply_association(url.set(database=database), monkeypatch))
@@ -306,6 +314,14 @@ def test_observation_lifecycle_on_disposable_postgres(monkeypatch):
             )
         monkeypatch.setenv("ONE_PLG_ACTIVITY_ALL_REGISTERED", "true")
         assert activity.admission("other") is None
+        with monkeypatch.context() as uat_patch:
+            uat_patch.setenv("ENVIRONMENT", "uat")
+            uat_patch.delenv("APP_RUNTIME_PROFILE", raising=False)
+            uat_patch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+            uat_patch.setenv("ONE_PLG_ACTIVITY_ENABLED", "true")
+            uat_patch.setenv("ONE_PLG_ACTIVITY_UAT_ENABLED", "true")
+            uat_patch.delenv("ONE_PLG_ACTIVITY_ALL_REGISTERED")
+            assert activity.admission("other") is None
         assert not activity.observe(
             "other",
             other_generation,
@@ -320,6 +336,8 @@ def test_observation_lifecycle_on_disposable_postgres(monkeypatch):
             )
         assert activity.admission("other") is not None
         monkeypatch.delenv("ONE_PLG_ACTIVITY_ALL_REGISTERED")
+        with monkeypatch.context() as uat_patch:
+            asyncio.run(_assert_registered_uat_owner_lookup(url.set(database=database), uat_patch))
         assert values._calendar_receipt("owner", "proposal", "before-account-deletion", current)
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM actor_profiles WHERE user_id='owner'"))
@@ -351,6 +369,7 @@ def test_observation_lifecycle_on_disposable_postgres(monkeypatch):
             conn.connection.cursor().execute(migration)
             conn.connection.cursor().execute(correlation)
             conn.connection.cursor().execute(value_migration)
+        _assert_explicit_result_roundtrip(engine, monkeypatch)
     finally:
         engine.dispose()
         with admin.connect() as conn:
@@ -361,6 +380,410 @@ def test_observation_lifecycle_on_disposable_postgres(monkeypatch):
             conn.exec_driver_sql(f'DROP DATABASE "{database}"')
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{browser_role}"')
         admin.dispose()
+
+
+async def _assert_registered_uat_owner_lookup(url, monkeypatch):
+    import asyncpg
+
+    from hushh_mcp.services import plg_evidence as evidence
+
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("APP_RUNTIME_PROFILE", raising=False)
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    monkeypatch.setenv("ONE_PLG_ACTIVITY_ENABLED", "true")
+    monkeypatch.setenv("ONE_PLG_ACTIVITY_UAT_ENABLED", "true")
+    pool = await asyncpg.create_pool(
+        url.set(drivername="postgresql").render_as_string(hide_password=False),
+        min_size=1,
+        max_size=2,
+    )
+    current_email = "registered@hushhtech.com"
+    requested_hash = marketing._email_hash(current_email)
+
+    async def get_pool():
+        return pool
+
+    async def verified(uid):
+        assert uid == "other"
+        return {"email": current_email, "email_hash": marketing._email_hash(current_email)}
+
+    monkeypatch.setattr(evidence, "get_pool", get_pool)
+    monkeypatch.setattr(marketing, "verified_recipient", verified)
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE actor_identity_cache SET email=$1 WHERE user_id='other'",
+                " Registered@hushhtech.com ",
+            )
+        scope = await evidence.session_owner_scope(None, requested_hash, datetime.now(timezone.utc))
+        assert (
+            scope and scope["accountId"] == "other" and scope["readAuthority"] == "verified_owner"
+        )
+        current_email = "changed@hushhtech.com"
+        assert (
+            await evidence.session_owner_scope(None, requested_hash, datetime.now(timezone.utc))
+            is None
+        )
+        current_email = "registered@hushhtech.com"
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO actor_identity_cache(user_id,email) VALUES('duplicate-alias',$1)",
+                current_email,
+            )
+        assert (
+            await evidence.session_owner_scope(None, requested_hash, datetime.now(timezone.utc))
+            is None
+        )
+        async with pool.acquire() as conn:
+            await conn.execute("DELETE FROM actor_identity_cache WHERE user_id='duplicate-alias'")
+    finally:
+        await pool.close()
+
+
+async def _assert_attempt_email_outbox(url, browser_role, monkeypatch):
+    import asyncpg
+
+    from db.attempt_email_adoption import attempt_email_qualification_sql
+    from hushh_mcp.services import attempt_email as emails
+    from hushh_mcp.services import attempt_email_feedback as feedback
+    from hushh_mcp.services.account_deletion_lifecycle_service import account_deletion_user_hash
+    from hushh_mcp.services.plg_catalog import activity_catalog
+    from tests.services.plg_attempt_adoption_cases import assert_attempt_erasure_qualification
+    from tests.services.plg_attempt_feedback_cases import (
+        assert_bounce_survives_unrelated_feedback_gap,
+    )
+
+    pool = await asyncpg.create_pool(
+        url.set(drivername="postgresql").render_as_string(hide_password=False),
+        min_size=1,
+        max_size=4,
+    )
+    owner = "attempt-owner"
+    identity = {
+        "email": "attempt@example.invalid",
+        "email_hash": marketing._email_hash("attempt@example.invalid"),
+    }
+    migration = (ROOT / "db/migrations/450_one_attempt_email_outbox.sql").read_text()
+    rollback = (
+        ROOT / "db/migrations/rollback/450_one_attempt_email_outbox.rollback.sql"
+    ).read_text()
+    feedback_migration = (ROOT / "db/migrations/451_one_attempt_email_feedback.sql").read_text()
+    feedback_rollback = (
+        ROOT / "db/migrations/rollback/451_one_attempt_email_feedback.rollback.sql"
+    ).read_text()
+
+    async def get_pool():
+        return pool
+
+    async def recipient(uid):
+        assert uid == owner
+        return identity
+
+    monkeypatch.setattr(emails, "get_pool", get_pool)
+    monkeypatch.setattr(feedback, "get_pool", get_pool)
+    monkeypatch.setattr(emails, "allowed_accounts", lambda: {owner})
+    monkeypatch.setattr(
+        emails,
+        "worker_authority",
+        lambda: ("uat", "test-only-attempt-email-worker-secret-32-characters"),
+    )
+    monkeypatch.setattr(activity, "enabled_for", lambda uid: uid == owner)
+    monkeypatch.setattr(marketing, "verified_recipient", recipient)
+    action = next(
+        row["id"]
+        for row in activity_catalog()["actions"]
+        if row["proof"] == "client_reported"
+        and row["kind"] == "action"
+        and not row["id"].startswith("observation:")
+    )
+
+    async def choose(revision, enabled=True):
+        return await emails.choose(
+            owner, enabled=enabled, expected_revision=revision, disclosure=emails.DISCLOSURE
+        )
+
+    async def emit(phase, operation, generation):
+        return await asyncio.to_thread(
+            activity.observe, owner, generation, action, phase, "client_reported", operation
+        )
+
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(attempt_email_qualification_sql())
+            await conn.execute(migration)
+            await conn.execute(migration)
+            await conn.execute(feedback_migration)
+            await conn.execute(feedback_migration)
+            await assert_attempt_erasure_qualification(conn)
+            await conn.execute("INSERT INTO actor_profiles VALUES($1)", owner)
+            await conn.execute("INSERT INTO vault_keys VALUES($1)", owner)
+        generation = (await asyncio.to_thread(activity.admission, owner))["generation"]
+        assert (await emails.preference(owner))["enabled"] is False
+        await emit("returned", "before-choice", generation)
+        assert await emails.pending() == []
+        selected = await choose(0)
+        assert selected["enabled"] and selected["revision"] == 1
+        with pytest.raises(marketing.PreferenceConflict):
+            await choose(0, False)
+        await emit("started", "first-attempt", generation)
+        assert await emails.pending() == []
+        # Both distinct terminal phases and repeated callback delivery must
+        # retain one notification for the same correlated attempt.
+        await emit("returned", "first-attempt", generation)
+        await emit("failed", "first-attempt", generation)
+        assert not await emit("returned", "first-attempt", generation)
+        jobs = await emails.pending()
+        assert len(jobs) == 1
+        delivery = UUID(jobs[0]["id"])
+        monkeypatch.setattr(emails, "allowed_accounts", lambda: set())
+        assert await emails.pending() == []
+        assert await emails.claim(owner, delivery, uuid4()) is None
+        # All-UAT admission still uses the same durable preference, claim,
+        # duplicate, revocation and uncertain-submission checks below.
+        monkeypatch.setattr(emails, "allowed_accounts", lambda: None)
+        assert await emails.pending() == jobs
+        claims = await asyncio.gather(*(emails.claim(owner, delivery, uuid4()) for _ in range(2)))
+        assert sum(item is not None for item in claims) == 1
+        claim = next(item for item in claims if item)
+        assert claim["phase"] == "returned" and claim["to"] == identity["email"]
+        token = claim["unsubscribeUrl"].split("token=")[1]
+        with pytest.raises(ValueError):
+            await emails.unsubscribe(token[:-1] + ("0" if token[-1] != "0" else "1"))
+        assert await emails.claim(owner, delivery, UUID(claim["claimId"])) is None
+        assert await emails.settle(owner, delivery, UUID(claim["claimId"]), None)
+        assert not await emails.settle(
+            owner, delivery, UUID(claim["claimId"]), None, not_submitted=True
+        )
+        assert not await feedback.apply(submissions=[], bounces=[])
+        assert await emails.pending() == []
+        assert await emails.claim(owner, delivery, uuid4()) is None
+        # Durable positive reconciliation is idempotent; a foreign claim cannot settle.
+        assert not await emails.settle(owner, delivery, uuid4(), "provider_fixture")
+        assert not await emails.acknowledge(delivery, uuid4(), "provider_fixture")
+        assert await emails.settle(owner, delivery, UUID(claim["claimId"]), "provider_fixture")
+        assert await emails.settle(owner, delivery, UUID(claim["claimId"]), "provider_fixture")
+        assert await emails.acknowledge(delivery, UUID(claim["claimId"]), "provider_fixture")
+        binding = {
+            "providerId": "provider_fixture",
+            "messageId": "<actual-fixture@mail.example.invalid>",
+            "recipientHash": identity["email_hash"],
+        }
+        assert len((await feedback.read())["unbound"]) == 1
+        assert not await feedback.apply(
+            submissions=[{**binding, "recipientHash": "f" * 64}], bounces=[]
+        )
+        assert await feedback.apply(submissions=[binding], bounces=[])
+        with pytest.raises(ValueError, match="conflict"):
+            await feedback.apply(
+                submissions=[{**binding, "messageId": "<conflicting@example.invalid>"}], bounces=[]
+            )
+        # A known unsubmitted rejection may release a current claim, bounded
+        # to three reservations. A stale release cannot undo a newer claim.
+        await emit("returned", "definite-provider-rejection", generation)
+        retry = (await emails.pending())[0]
+        old_claim = None
+        for _ in range(3):
+            current_claim = uuid4()
+            assert await emails.claim(owner, UUID(retry["id"]), current_claim)
+            if old_claim:
+                assert not await emails.settle(
+                    owner, UUID(retry["id"]), old_claim, None, not_submitted=True
+                )
+            assert await emails.settle(
+                owner, UUID(retry["id"]), current_claim, None, not_submitted=True
+            )
+            assert await emails.settle(
+                owner, UUID(retry["id"]), current_claim, None, not_submitted=True
+            )
+            old_claim = current_claim
+        assert await emails.pending() == []
+        await emit("cancelled", "optout-race", generation)
+        stale = (await emails.pending())[0]
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def delayed_recipient(uid):
+            started.set()
+            await resume.wait()
+            return await recipient(uid)
+
+        monkeypatch.setattr(marketing, "verified_recipient", delayed_recipient)
+        racing_claim = asyncio.create_task(emails.claim(owner, UUID(stale["id"]), uuid4()))
+        await asyncio.wait_for(started.wait(), 5)
+        await emails.unsubscribe(token)
+        resume.set()
+        assert await racing_claim is None
+        monkeypatch.setattr(marketing, "verified_recipient", recipient)
+        assert not (await emails.preference(owner))["enabled"]
+        assert await emails.claim(owner, UUID(stale["id"]), uuid4()) is None
+        assert await emails.pending() == []
+        await choose(2)
+        await emails.unsubscribe(token)
+        assert (await emails.preference(owner))["enabled"]
+        assert not await emit("returned", "first-attempt", generation)
+        assert await emails.pending() == []
+        await emit("blocked", "address-change", generation)
+        stale = (await emails.pending())[0]
+        identity["email_hash"] = "f" * 64
+        assert await emails.claim(owner, UUID(stale["id"]), uuid4()) is None
+        identity["email_hash"] = marketing._email_hash(identity["email"])
+        await emit("failed", "lost-worker", generation)
+        abandoned = (await emails.pending())[0]
+        assert await emails.claim(owner, UUID(abandoned["id"]), uuid4())
+        await emit("returned", "expired", generation)
+        expired = (await emails.pending())[0]
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE one_attempt_email_outbox SET claimed_at=NOW()-INTERVAL '3 minutes' WHERE id=$1",
+                UUID(abandoned["id"]),
+            )
+            await conn.execute(
+                "UPDATE one_attempt_email_outbox SET expires_at=NOW()-INTERVAL '1 second' WHERE id=$1",
+                UUID(expired["id"]),
+            )
+        assert await emails.pending() == []
+        async with pool.acquire() as conn:
+            assert (
+                await conn.fetchval(
+                    "SELECT status FROM one_attempt_email_outbox WHERE id=$1", UUID(abandoned["id"])
+                )
+                == "uncertain"
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT status FROM one_attempt_email_outbox WHERE id=$1", UUID(expired["id"])
+                )
+                == "suppressed"
+            )
+            assert not await conn.fetchval(
+                "SELECT has_table_privilege($1,'one_attempt_email_outbox','SELECT')", browser_role
+            )
+            with pytest.raises(
+                asyncpg.PostgresError, match="rollback_refused_nonempty_attempt_email_state"
+            ):
+                await conn.execute(rollback)
+            await conn.execute("ROLLBACK")
+            await conn.execute(
+                "UPDATE one_product_activity_epochs SET generation=gen_random_uuid() WHERE user_id=$1",
+                owner,
+            )
+            assert not await conn.fetchval(
+                "SELECT enabled FROM one_attempt_email_preferences WHERE user_id=$1", owner
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT COUNT(*) FROM one_attempt_email_outbox WHERE user_id=$1", owner
+                )
+                == 0
+            )
+        assert not await emit("returned", "late-before-reset", generation)
+        # A full tombstone also erases rows before an old application version
+        # gets around to deleting identity tables. Phone-orphan intent does not.
+        current_revision = (await emails.preference(owner))["revision"]
+        await choose(current_revision)
+        new_generation = (await asyncio.to_thread(activity.admission, owner))["generation"]
+        await emit("returned", "post-reset-choice", new_generation)
+        assert len(await emails.pending()) == 1
+        # Prove the schema cascades independently of the tombstone trigger.
+        # Roll back this probe so the same populated owner still exercises
+        # full tombstone erasure and feedback below.
+        async with pool.acquire() as conn:
+            transaction = conn.transaction()
+            await transaction.start()
+            try:
+                assert await conn.fetchval(
+                    "SELECT enabled FROM one_attempt_email_preferences WHERE user_id=$1", owner
+                )
+                await conn.execute("DELETE FROM actor_profiles WHERE user_id=$1", owner)
+                for table in ("one_attempt_email_preferences", "one_attempt_email_outbox"):
+                    assert (
+                        await conn.fetchval(f"SELECT COUNT(*) FROM {table} WHERE user_id=$1", owner)
+                        == 0
+                    )
+            finally:
+                await transaction.rollback()
+        assert (await emails.preference(owner))["enabled"]
+        assert len(await emails.pending()) == 1
+        reset_job = (await emails.pending())[0]
+        reset_claim = uuid4()
+        assert await emails.claim(owner, UUID(reset_job["id"]), reset_claim)
+        assert await emails.settle(
+            owner, UUID(reset_job["id"]), reset_claim, "provider_after_reset"
+        )
+        reset_binding = {
+            **binding,
+            "providerId": "provider_after_reset",
+            "messageId": "<after-reset@example.invalid>",
+        }
+        assert await feedback.apply(submissions=[reset_binding], bounces=[])
+        report = {"messageId": reset_binding["messageId"], "recipientHash": identity["email_hash"]}
+        owner_hash = account_deletion_user_hash(owner)
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO account_deletion_tombstones(user_id_hash,cleanup_intent_kind) VALUES($1,'phone_orphan')",
+                owner_hash,
+            )
+            assert await conn.fetchval(
+                "SELECT enabled FROM one_attempt_email_preferences WHERE user_id=$1", owner
+            )
+            assert not await feedback.apply(submissions=[], bounces=[report])
+            await conn.execute(
+                "DELETE FROM account_deletion_tombstones WHERE user_id_hash=$1", owner_hash
+            )
+        assert await feedback.apply(submissions=[], bounces=[{**report, "recipientHash": "f" * 64}])
+        assert (await emails.preference(owner))["enabled"]
+        await assert_bounce_survives_unrelated_feedback_gap(pool, monkeypatch, owner, report)
+        assert await feedback.apply(submissions=[], bounces=[report])
+        assert not (await emails.preference(owner))["enabled"]
+        revision = (await emails.preference(owner))["revision"]
+        assert await feedback.apply(submissions=[], bounces=[report])
+        assert (await emails.preference(owner))["revision"] == revision
+        with pytest.raises(PermissionError, match="held"):
+            await choose(revision)
+        async with pool.acquire() as conn:
+            with pytest.raises(
+                asyncpg.PostgresError, match="rollback_refused_nonempty_attempt_email_feedback"
+            ):
+                await conn.execute(feedback_rollback)
+            await conn.execute("ROLLBACK")
+            await conn.execute(
+                "DELETE FROM account_deletion_tombstones WHERE user_id_hash=$1", owner_hash
+            )
+            await conn.execute(
+                "INSERT INTO account_deletion_tombstones(user_id_hash) VALUES($1)", owner_hash
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT COUNT(*) FROM one_attempt_email_preferences WHERE user_id=$1", owner
+                )
+                == 0
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT COUNT(*) FROM one_attempt_email_outbox WHERE user_id=$1", owner
+                )
+                == 0
+            )
+        with pytest.raises(PermissionError):
+            await choose(0)
+        assert (await feedback.read())["oldestAt"] is None
+        assert await emails.acknowledge(delivery, UUID(claim["claimId"]), "provider_fixture")
+        assert await feedback.apply(submissions=[reset_binding], bounces=[report])
+        assert (await feedback.read())["unbound"] == []
+        # Empty rollback/replay proves the actual down path without discarding
+        # live choices or acceptance receipts.
+        async with pool.acquire() as conn:
+            await conn.execute("DELETE FROM actor_profiles WHERE user_id=$1", owner)
+            await conn.execute("DELETE FROM vault_keys WHERE user_id=$1", owner)
+            await conn.execute(feedback_rollback)
+            await conn.execute(rollback)
+            await conn.execute(migration)
+            await conn.execute(feedback_migration)
+            # The enclosing observation fixture tests its earlier migrations'
+            # down paths independently; remove this empty additive dependant.
+            await conn.execute(feedback_rollback)
+            await conn.execute(rollback)
+    finally:
+        await pool.close()
 
 
 async def _assert_email_permission_lifecycle(url, browser_role, monkeypatch):
@@ -892,3 +1315,346 @@ def _assert_remaining_source_queries(engine):
             assert len(rows) == expected, query
             if query == outcomes.MEMORY_SQL:
                 assert all(outcomes.confirmed_memory(row, "owner") for row in rows)
+
+
+def _assert_explicit_result_roundtrip(engine, monkeypatch):
+    """Actual authenticated DTO -> writer -> old/new/rolled-back PostgreSQL schema."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.middleware import require_firebase_auth_read_only
+    from api.routes.one import plg
+
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO actor_profiles(user_id) VALUES ('result-owner')"))
+        conn.execute(text("INSERT INTO vault_keys(user_id) VALUES ('result-owner')"))
+    monkeypatch.setattr(activity, "enabled_for", lambda uid: uid == "result-owner")
+    monkeypatch.setattr(activity, "DAILY_LIMIT", 500)
+    app = FastAPI()
+    app.include_router(plg.router)
+    app.dependency_overrides[require_firebase_auth_read_only] = lambda: "result-owner"
+    expansion = (ROOT / "db/migrations/465_one_product_activity_event_result.sql").read_text()
+    rollback = (
+        ROOT / "db/migrations/rollback/465_one_product_activity_event_result.rollback.sql"
+    ).read_text()
+    with TestClient(app) as client:
+        admission = client.get("/api/one/plg/activity")
+        assert admission.status_code == 200
+        assert admission.json()["resultVersion"] == 1
+        body = {
+            "generation": admission.json()["generation"],
+            "operationId": "legacy-operation-1234",
+            "actionId": "observation:one_memory_action:detail_edited",
+            "phase": "returned",
+        }
+        # New wire, old schema: capture still works without a deployment dependency.
+        assert client.post("/api/one/plg/activity", json={**body, "result": "success"}).json() == {
+            "recorded": True
+        }
+        with engine.begin() as conn:
+            conn.connection.cursor().execute(expansion)
+            conn.connection.cursor().execute(expansion)
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT event_result FROM one_product_activity_observations WHERE user_id='result-owner'"
+                    )
+                ).scalar()
+                is None
+            )
+        # Replaying a legacy receipt must not rewrite its unknown result.
+        assert client.post("/api/one/plg/activity", json={**body, "result": "success"}).json() == {
+            "recorded": False
+        }
+        for i, result in enumerate(["success", "error", "expected_error", None, None]):
+            payload = {
+                **body,
+                "operationId": f"result-operation-{i:04d}",
+                "phase": "failed" if i in (1, 2, 4) else "returned",
+            }
+            if result is not None:
+                payload["result"] = result
+            assert client.post("/api/one/plg/activity", json=payload).json() == {"recorded": True}
+            assert client.post(
+                "/api/one/plg/activity", json={**payload, "result": "error"}
+            ).json() == {"recorded": False}
+        assert (
+            client.post(
+                "/api/one/plg/activity",
+                json={**body, "actionId": "calendar.event.create", "result": "success"},
+            ).status_code
+            == 400
+        )
+        for invalid in ["PRIVATE_RESULT", {"secret": "PRIVATE_RESULT"}, 1]:
+            rejected = client.post("/api/one/plg/activity", json={**body, "result": invalid})
+            assert rejected.status_code == 400
+            assert "PRIVATE_RESULT" not in rejected.text
+        rejected = client.post("/api/one/plg/activity", json={**body, "userId": "PRIVATE_OWNER"})
+        assert rejected.status_code == 400 and "PRIVATE_OWNER" not in rejected.text
+        with engine.begin() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT event_result,COUNT(*) FROM one_product_activity_observations WHERE user_id='result-owner' GROUP BY event_result"
+                )
+            ).all()
+            assert dict(rows) == {None: 3, "success": 1, "error": 1, "expected_error": 1}
+            with pytest.raises(DBAPIError):
+                with conn.begin_nested():
+                    conn.execute(
+                        text(
+                            "UPDATE one_product_activity_observations SET event_result='PRIVATE_RESULT' WHERE user_id='result-owner'"
+                        )
+                    )
+            conn.connection.cursor().execute(rollback)
+            conn.connection.cursor().execute(rollback)
+        assert client.post(
+            "/api/one/plg/activity",
+            json={**body, "operationId": "rollback-operation-1234", "result": "success"},
+        ).json() == {"recorded": True}
+
+
+async def _assert_all_account_feature_aggregate(url):
+    """Run the actual aggregate SQL on overlapping private, disposable rows."""
+    import asyncpg
+
+    from hushh_mcp.services import metrics_feature_observations as features
+
+    conn = await asyncpg.connect(
+        url.set(drivername="postgresql").render_as_string(hide_password=False)
+    )
+    tx = conn.transaction()
+    await tx.start()
+    try:
+        await conn.execute("SET LOCAL statement_timeout='5s'")
+        at = datetime.now(timezone.utc)
+        cutoff, since = at + timedelta(seconds=1), at - timedelta(days=7)
+        owners = ["feature-a", "feature-b", "feature-excluded"]
+        await conn.executemany(
+            "INSERT INTO actor_profiles(user_id) VALUES($1)", [(uid,) for uid in owners]
+        )
+        await conn.executemany(
+            "INSERT INTO one_product_activity_epochs(user_id) VALUES($1)",
+            [(uid,) for uid in owners],
+        )
+        generations = dict(
+            await conn.fetch(
+                "SELECT user_id,generation FROM one_product_activity_epochs WHERE user_id=ANY($1::text[])",
+                owners,
+            )
+        )
+        action = "email.chat.turn"
+        generic = "observation:one_memory_action:detail_edited"
+        catalog = features.activity_catalog()
+        descriptors = {row["id"]: row for row in catalog["actions"]}
+        reviewed = json.dumps(
+            [
+                {"action_id": row["id"], "agent_id": row["agentId"], "source": row["proof"]}
+                for row in descriptors.values()
+            ]
+        )
+        sequence = 0
+
+        async def emit(
+            uid,
+            action_id,
+            agent,
+            phase,
+            operation,
+            *,
+            expired=False,
+            old_epoch=False,
+            observed=None,
+        ):
+            nonlocal sequence
+            sequence += 1
+            observed = observed or at
+            await conn.execute(
+                """INSERT INTO one_product_activity_observations
+              (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at)
+              VALUES($1,$2,$3,$4,$5,$6,'client_reported',$7,$8,$9,$10)""",
+                f"{sequence:064x}",
+                uid,
+                uuid4() if old_epoch else generations[uid],
+                agent,
+                action_id,
+                catalog["revision"],
+                phase,
+                hashlib.sha256(operation.encode()).hexdigest() if operation is not None else None,
+                observed,
+                at - timedelta(seconds=1) if expired else observed + timedelta(days=7),
+            )
+
+        for uid, phase, operation in [
+            (owners[0], "started", "one"),
+            (owners[0], "returned", "one"),
+            (owners[1], "started", "two"),
+            (owners[1], "failed", "two"),
+            (owners[0], "returned", "three"),
+        ]:
+            await emit(uid, action, "agent_email", phase, operation)
+        for uid in owners[:2]:
+            await emit(uid, generic, "agent_personal_information", "returned", None)
+        await emit(
+            owners[0],
+            "observation:one_memory_action:detail_deleted",
+            "agent_personal_information",
+            "returned",
+            None,
+        )
+        await emit(owners[0], "retired:unknown", "agent_email", "returned", None)
+        await emit(owners[0], action, "agent_email", "returned", "expired", expired=True)
+        await emit(owners[0], action, "agent_email", "returned", "old", old_epoch=True)
+        await emit(owners[2], action, "agent_email", "returned", "excluded")
+        await emit(owners[0], action, "agent_email", "returned", "boundary", observed=cutoff)
+        raw = json.loads(
+            await conn.fetchval(
+                features.FEATURE_OBSERVATIONS_SQL, owners[:2], since, cutoff, at, reviewed
+            )
+        )
+        rows, counts, by_agent = features._observations(raw, descriptors, owners[:2])
+        assert counts == {
+            "sourceRows": 9,
+            "unmappedObservations": 1,
+            "dailyCappedAccounts": 0,
+            "observedAccounts": 2,
+            "observations": 8,
+            "correlatedAttempts": 3,
+        }
+        assert by_agent["agent_email"]["observedAccounts"] == 2
+        assert sum(v["observedAccounts"] for v in by_agent.values()) == 4
+        assert by_agent["agent_personal_information"]["observedAccounts"] == 2
+        assert (
+            sum(
+                row["observedAccounts"]
+                for row in rows
+                if row["agentId"] == "agent_personal_information"
+            )
+            == 3
+        )
+        row = next(row for row in rows if row["actionId"] == action)
+        assert row["observedAccounts"] == row["allSourceObservedAccounts"] == 2
+        assert row["phases"]["returned"] == {"accounts": 1, "observations": 2}
+        assert sum(v["accounts"] for v in row["phases"].values()) == 4
+        assert row["attempts"]["returned"] == 2 and row["attempts"]["failed"] == 1
+        assert (
+            next(row for row in rows if row["actionId"] == generic)["uncorrelatedObservations"] == 2
+        )
+        assert await conn.fetchval(features.FEATURE_RESULT_COLUMN_SQL) is None
+        assert row["results"]["unclassified"] == {"accounts": 2, "observations": 5}
+        assert row["results"]["error"] == {"accounts": 0, "observations": 0}
+        result_tx = conn.transaction()
+        await result_tx.start()
+        try:
+            await conn.execute("""ALTER TABLE public.one_product_activity_observations
+              ADD COLUMN event_result TEXT CHECK(event_result IN ('success','error','expected_error'))""")
+            assert await conn.fetchval(features.FEATURE_RESULT_COLUMN_SQL) == "text"
+            await conn.execute(
+                "UPDATE one_product_activity_observations SET event_result='success' WHERE user_id=ANY($1::text[]) AND action_id=$2",
+                owners[:2],
+                generic,
+            )
+            await emit(owners[0], generic, "agent_personal_information", "returned", None)
+            await conn.execute(
+                "UPDATE one_product_activity_observations SET event_result='error' WHERE event_id=$1",
+                f"{sequence:064x}",
+            )
+            await emit(owners[1], generic, "agent_personal_information", "blocked", None)
+            await conn.execute(
+                "UPDATE one_product_activity_observations SET event_result='expected_error' WHERE event_id=$1",
+                f"{sequence:064x}",
+            )
+            await emit(owners[0], generic, "agent_personal_information", "returned", None)
+            explicit = json.loads(
+                await conn.fetchval(
+                    features.FEATURE_OBSERVATIONS_WITH_RESULTS_SQL,
+                    owners[:2],
+                    since,
+                    cutoff,
+                    at,
+                    reviewed,
+                )
+            )
+            explicit_rows, _, _ = features._observations(explicit, descriptors, owners[:2])
+            explicit_row = next(value for value in explicit_rows if value["actionId"] == generic)
+            assert explicit_row["observedAccounts"] == 2
+            assert explicit_row["results"]["success"] == {"accounts": 2, "observations": 2}
+            assert sum(v["accounts"] for v in explicit_row["results"].values()) == 5
+            assert (
+                explicit_row["results"]["error"]
+                == explicit_row["results"]["expected_error"]
+                == explicit_row["results"]["unclassified"]
+                == {"accounts": 1, "observations": 1}
+            )
+            assert (
+                next(value for value in explicit_rows if value["actionId"] == action)["results"][
+                    "unclassified"
+                ]["observations"]
+                == 5
+            )
+        finally:
+            await result_tx.rollback()
+        assert await conn.fetchval(features.FEATURE_RESULT_COLUMN_SQL) is None
+        # Empty private fixture tables isolate the unchanged native candidate
+        # branch, while observations exercise its real expiry-indexed branch.
+        for table, column in [
+            ("agent_chat_messages", "completed_at"),
+            ("pkm_domain_commits", "created_at"),
+            ("gmail_owner_send_actions", "sent_at"),
+            ("one_product_value_receipts", "occurred_at"),
+            ("one_action_directive_ledger", "settled_at"),
+            ("connected_system_audit_events", "created_at"),
+            ("drive_share_permission_operations", "settled_at"),
+        ]:
+            await conn.execute(
+                f"CREATE TEMP TABLE {table}(user_id TEXT,{column} TIMESTAMPTZ) ON COMMIT DROP"
+            )
+        await conn.execute("INSERT INTO agent_chat_messages VALUES('native-only',$1)", at)
+        candidates = await features._candidates(conn, since, cutoff, at)
+        assert candidates == sorted([*owners, "native-only"])
+        await conn.execute(
+            "INSERT INTO agent_chat_messages SELECT 'sentinel-'||i,$1 FROM generate_series(1,5001) i",
+            at,
+        )
+        with pytest.raises(features.native.AggregateUnavailable, match="bound exceeded"):
+            await features._candidates(conn, since, cutoff, at)
+        # A daily cap is a limitation indicator, never a claim of complete capture.
+        for _i in range(494):
+            await emit(owners[0], generic, "agent_personal_information", "returned", None)
+        raw = json.loads(
+            await conn.fetchval(
+                features.FEATURE_OBSERVATIONS_SQL, owners[:2], since, cutoff, at, reviewed
+            )
+        )
+        assert raw["dailyCappedAccounts"] == 1
+        # Keep the overflow setup out of domain/retention trigger work. This
+        # isolated temporary table has the same bounded projection columns; the
+        # positive cases above used the installed private ledger and real epoch.
+        await conn.execute("""CREATE TEMP TABLE one_product_activity_observations
+          (LIKE public.one_product_activity_observations INCLUDING DEFAULTS INCLUDING CONSTRAINTS)
+          ON COMMIT DROP""")
+        # The prior public-table query was already prepared on this connection.
+        # Reprepare after introducing its isolated temporary overflow table.
+        await conn.reload_schema_state()
+        # The source-row sentinel must reject a truncation instead of publishing it.
+        await conn.execute(
+            """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at)
+          SELECT lpad(to_hex(i),64,'0'),$1,$2,'agent_email',$3,$4,'client_reported','returned',NULL,$5::timestamptz,$5::timestamptz+INTERVAL '7 days'
+          FROM generate_series(10000,110001) i""",
+            owners[0],
+            generations[owners[0]],
+            action,
+            catalog["revision"],
+            at,
+        )
+        overflow = json.loads(
+            await conn.fetchval(
+                features.FEATURE_OBSERVATIONS_SQL, owners[:2], since, cutoff, at, reviewed
+            )
+        )
+        assert overflow["sourceRows"] == 100001
+        with pytest.raises(features.native.AggregateUnavailable, match="bound exceeded"):
+            features._observations(overflow, descriptors, owners[:2])
+    finally:
+        await tx.rollback()
+        await conn.close()

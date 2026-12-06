@@ -100,7 +100,7 @@ Rules:
 5. Route navigation action ids use `route.*`. The `nav.*` namespace is reserved for true Nav guardian actions, not navigation.
 6. Email Helper owns approval-gated email replies:
    - plain-language information-needed state
-   - selectable data sections
+   - selectable information sections
    - approval-gated drafts
    - sent-reply summaries
    - hidden workflow/writeback metadata
@@ -242,11 +242,13 @@ scrolled fully above fixed chrome on compact viewports. 9. Decorative glass fade
 - `--app-shell-standard: 90rem`
 - `--app-shell-expanded: 96rem`
 
-17. Signed-in app routes default to `standard`; use `reading` only for narrow
-    detail/settings pages, `agent` for Location-aligned agent roots, and
-    `expanded` for dashboard/table-heavy routes.
+17. Signed-in app routes default to `standard`; use `reading` for detail/settings
+    pages and the Location workspace, `agent` for other bounded agent roots, and
+    `expanded` for dashboard/table-heavy routes. Location's hub and task screens
+    share the header's 54rem reading measure and gutters; nested page containers
+    must not narrow the notification prompt, headings, or primary lists again.
 18. Route files must not add their own outer `max-w-* mx-auto px-*` shells when `AppPageShell` or `FullscreenFlowShell` already owns the page container.
-19. `top-app-bar` and fixed route-tab chrome must align to the same `standard` shell width as page content.
+19. `top-app-bar` and fixed route-tab chrome must align to the owning page's shell measure and gutters, including Location's `reading` column.
 20. Mobile uses page gutters, not a second outer card container. Surface padding belongs inside cards, lists, sheets, and insets.
 21. `SurfaceStack` overscan is allowed only as shared shell breathing on tablet/desktop; mobile defaults stay edge-aware and minimal.
 22. Signed-in nested routes must expose a back affordance through the shared top bar when they drill below a parent workspace route.
@@ -394,7 +396,7 @@ Rules:
 3. Do not show placeholder text such as `Preparing response` inside the `Response` region. Waiting states belong to `Progress` or a small status line outside the response body.
 4. Do not nest cards inside cards. The active stream panel is one flat surface; progress, thinking, marketplace opportunities, and response content are sections inside it. Chat Activity is a plain disclosure without a permanent fill, border or elevation. `AppStreamPanel` defaults Activity to this plain appearance so chat callers do not need a presentation override. Keep its count, event list, keyboard focus and 44px target; preserve the shared surface default for other progress sections.
 5. Progress, thinking, and marketplace opportunity lists must use bounded internal scroll with `max-height`, `min-height: 0`, `overflow-y: auto`, and `overscroll-contain`. Long assistant answers use the main chat scroll, not a tiny nested response box.
-6. Marketplace opportunity accordions in Agent Chat receive workspace-preloaded data. The accordion may show a lightweight loading row only while the workspace fetch is genuinely pending.
+6. Marketplace opportunity accordions in Agent Chat receive workspace-preloaded information. The accordion may show a lightweight loading row only while the workspace fetch is genuinely pending.
 7. Chat history titles wrap completely, including long unbroken labels, while preserving age and action targets. Mobile chat history and Profile use the opaque theme canvas for their reading surfaces, with shared pane geometry and flat bottom-nav/top-bar control recipes. Keep the modal scrim behind the pane; do not let it tint the reading background or show desktop collapse controls in mobile mode. New chat is a plain action with no resting fill, border or elevation; retain its 44px target, press feedback and keyboard focus.
 8. Agent Chat session continuity is a surface contract: a cold app launch opens
    a blank Chat without selecting the latest saved conversation. In-app route
@@ -527,7 +529,8 @@ Rules:
    `/one/kai?tab=analysis`; route inventories normalize those URLs to
    the shared pathname without discarding their tab state.
 6. Use canonical route constants through `lib/navigation/app-bottom-nav.ts` and `lib/navigation/*-route-tabs.ts`; route files must not build their own shell navigation arrays.
-7. The Agent Bar and bottom navigation share the measured bottom-chrome stack with a 6px resting join. Navigation segments use the shared frame and remain centered with equal widths. Messages uses a consistent 30% list / 70% conversation split from 768px upward, using `--app-messages-sidebar-width` for both People and Circles. Narrow split panes put the list title and its actions on separate rows with aligned pane headers. Short landscape phone viewports below 1024px wide and 500px high retain one pane at a time. Messages uses the same viewport-centered column, width cap and safe-area insets as other pages in both split and single-pane modes; the selected conversation's message composer replaces the launcher. Both lists and conversations reserve the measured dock so their last rows remain reachable above it and the keyboard. Do not offset individual bars or create route-local fixed chrome.
+7. The Agent Bar and bottom navigation share the measured bottom-chrome stack with a 6px resting join. Navigation segments use the shared frame and remain centered with equal widths. Messages uses a consistent 30% list / 70% conversation split from 768px upward, using `--app-messages-sidebar-width` for both People and Circles. Narrow split panes put the list title and its actions on separate rows with aligned pane headers. Short landscape phone viewports below 1024px wide and 500px high retain one pane at a time. Messages keeps the shared width cap and safe-area insets. In split-pane mode its composer and navigation share one stack centered within the conversation pane, using the same sidebar-width token as the workspace. In single-pane mode that stack stays viewport-centered. The selected conversation's message composer replaces the launcher; attachment, text, emoji and voice/send occupy one responsive grid, with reply/attachment previews and active recording controls spanning their own row. Both lists and conversations reserve the measured dock so their last rows remain reachable above it and the keyboard. Do not offset individual bars or create route-local fixed chrome.
+   Emoji pickers align category tabs, recent choices and emoji columns on one responsive grid. Categories wrap with 44px targets instead of exposing a horizontal scrollbar. The direct-message picker anchors above the full composer, focuses the panel on opening, and opens the search keyboard only on explicit search focus; selection returns focus and the caret to the draft. Reactions retain their message trigger anchor and fresh-access checks.
 8. Bottom active state uses fill and icon-color contrast. Avoid hover bounce, active icon scaling, or springy overshoot that shifts attention away from the current route.
 9. Use familiar symmetric icons for global anchors. Agent/search entry points should read as search or conversation access, not decorative sparkle automation.
 10. The pending-consent count belongs on the One utility only; never duplicate it onto Profile or a workspace tab.
@@ -551,19 +554,28 @@ Rules:
    must not fall back to the older full-width-divider or comfortable-density
    treatment merely because they are rendered below Account, Appearance,
    Security, Memory, Access, Support, Gmail, or Connected Systems.
-6. Standalone actions should use the shared `Button` primitive so ripple, loading, and emphasis stay consistent across the app.
+6. Standalone actions should use the shared `Button` primitive so ripple, loading, and emphasis stay consistent across the app. Use `plain` for unfilled actions, `text` for accent-colored text actions, and `link` for links. Their hover feedback comes from the foreground, with press ripple and a visible keyboard focus indicator.
 7. Do not ship raw clickable pills or text links for primary app actions when a shared button or row primitive already exists.
 8. Browse-heavy managers should prefer compact row/tape treatments over card-per-item layouts when the user is scanning lists, holdings, picks, requests, or rosters.
 9. A browse-heavy manager with top-shell tabs must bound its grouped list to the
    visible workspace. Keep the toolbar and pagination pinned within the group;
    the row rail, not the document, owns vertical scrolling. Consent request
    review uses the canonical adaptive detail surface with a flat definition
-   list and decision controls—no duplicate request heading, supporting copy,
+   list and decision controls, with no duplicate request heading, supporting copy,
    or nested detail card.
 10. A detail overlay is its own raised surface. Its evidence sections use flat
     headings and hairline-separated rows inside that surface; do not put a
     `SettingsGroup`, card, or rounded inset around each section unless it is a
     separately actionable task.
+11. Compact rows (`320-380px` drawer and phone widths) carry at most one compact
+    trailing control or short value beside a chevron. Never stack multiple pill
+    badges horizontally in `trailing` against a row's title or description, and
+    never apply `textOverflow="truncate"` to authored product, hosting tier, or
+    capability names; place secondary status/provider chips on a wrapping
+    sub-row beneath the untruncated description.
+12. Never place a standalone status card immediately beneath a selected radio or
+    choice card when it repeats the exact same product heading and descriptive
+    paragraph; render a single compact status line instead.
 
 ## Route Loading Contract
 
@@ -781,8 +793,8 @@ Rules:
 
 1. `/one/feed` is the one signed-in activity surface. It owns presentation only:
    a fixed header, a scrolling list, sticky day dividers, and inline actions. It
-   does not own either domain's data or actions.
-2. The consent adapter remains the authority for active-persona summary data,
+   does not own either domain's information or actions.
+2. The consent adapter remains the authority for active-persona summary information,
    cached pending previews, consent-change events, and manager routing. Its
    pending count must never be derived from feed-local counters.
 3. The task adapter remains the authority for background-task subscriptions,
@@ -841,14 +853,14 @@ Rules:
    - `SurfaceCardTitle`
 6. Page files may control layout width and grid placement, but not reinvent card chrome.
 7. Nested content should use `SurfaceInset` or another semantic surface helper instead of raw `rounded-[..] border bg ...` blocks where possible.
-8. Feature/hero summary cards may use the `surface-feature` preset, but they must stay in the same visual family as default data surfaces.
+8. Feature/hero summary cards may use the `surface-feature` preset, but they must stay in the same visual family as default information surfaces.
 9. Standard Kai, RIA, and consent routes should use `SurfaceStack` to provide shared horizontal overscan and vertical spacing for card sections.
 10. `AppPageShell` owns route start and shared page gutter. Card breathing comes from `SurfaceStack`, not from per-page inline padding hacks.
 11. Outer app-facing surface shells must not rely on `overflow-hidden`; clipping is allowed only on inner media/chart/inset containers.
 12. Do not stack glass-inside-glass for list managers. Row-based managers should use one outer shell and flatter rows inside it.
 13. Compact density is the default for signed-in surface cards; if a route needs more space, opt into `comfortable` density explicitly instead of hardcoding larger padding at the page level.
 14. On mobile, do not wrap entire routes in a passive outer card just to create breathing room. Use page gutters plus real inner surfaces.
-15. Prefer flatter list/tape layouts for browse-heavy signed-in surfaces. Reserve cards for premium summaries, carousels, charts, and clearly grouped data.
+15. Prefer flatter list/tape layouts for browse-heavy signed-in surfaces. Reserve cards for premium summaries, carousels, charts, and clearly grouped information.
 
 ### Card Depth Model
 
@@ -888,7 +900,7 @@ Use the `Subtle Apple` depth model:
    - header inside header
    - card inside card without semantic separation
    - repeated helper copy above and inside the same module
-6. Text grouping must communicate meaning, not just fit data. Avoid arbitrary line-broken symbol dumps and vague “read” summaries when clearer structured presentation is available.
+6. Text grouping must communicate meaning, not just fit information. Avoid arbitrary line-broken symbol dumps and vague “read” summaries when clearer structured presentation is available.
 7. Modals and control surfaces should be information-dense, focused, and interaction-smooth:
    - narrower than full page shells by default
    - content remains mounted through close animation
@@ -939,7 +951,7 @@ Use the `Subtle Apple` depth model:
 
 1. Vault-backed routes should prefer cache-first rendering after unlock.
 2. The standard behavior is `SWR by route/session key`:
-   - render cached data immediately when valid
+   - render cached information immediately when valid
    - refresh silently in the background only when the cache is stale
    - dedupe in-flight refreshes
    - do not re-fetch because of unchanged token churn
@@ -1030,7 +1042,7 @@ the approved sheet entrance; there is no blanket 150 ms limit.
    - next action
    - available scope metadata
    - current grants
-8. Workspace data views should open only after consent is active; pre-consent relationship surfaces stay metadata-only.
+8. Workspace information views should open only after consent is active; pre-consent relationship surfaces stay metadata-only.
 9. Persona-facing profile copy should use plain-language terms such as `Personal information`; keep `PKM` for developer-only surfaces.
 10. Profile-family vault actions should live in the shared top app bar instead of route-local hero chrome.
 11. Settings/menu group treatment should stay compositionally consistent from mobile through desktop rather than switching into a separate desktop card language.

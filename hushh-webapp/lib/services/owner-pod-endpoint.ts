@@ -79,10 +79,25 @@ async function readPin(userId: string): Promise<PinRecord> {
     };
 }
 
+const bindingInFlight = new Map<string, Promise<{ binding: Record<string, unknown>; signature: string }>>();
+
 /** Test and sign-out hook: forget everything held for one account. */
 async function forgetOwnerPodStateUnlocked(userId: string): Promise<void> {
   forgetDirectAdmission(userId);
+  bindingInFlight.clear();
   await deleteOwnerPodRecords(userId);
+}
+
+/** Clear cached pod endpoint and session when switching hosting modes while keeping device keys. */
+async function clearPinnedPodEndpointUnlocked(userId: string): Promise<void> {
+  forgetDirectAdmission(userId);
+  bindingInFlight.clear();
+  const pin = await readPin(userId);
+  await writeRecord(PIN_STORE, {
+    ...pin,
+    endpoint: null,
+    session: null,
+  });
 }
 
 // -- the app key ----------------------------------------------------------------------
@@ -127,11 +142,65 @@ function detailCode(body: Record<string, unknown>): string {
 
 // -- enrolment and discovery ---------------------------------------------------------
 
+/** Derive a concise, human-readable browser + OS label for self-enrolled web sessions. */
+export function detectBrowserDeviceLabel(userAgent?: string | null): string {
+  const ua =
+    typeof userAgent === "string"
+      ? userAgent
+      : typeof navigator !== "undefined"
+        ? navigator.userAgent || ""
+        : "";
+  if (!ua.trim()) return "Web browser";
+
+  let browser = "Web browser";
+  if (/Edg\//i.test(ua) || /EdgiOS\//i.test(ua) || /EdgA\//i.test(ua)) {
+    browser = "Edge";
+  } else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) {
+    browser = "Opera";
+  } else if (/Firefox\//i.test(ua) || /FxiOS\//i.test(ua)) {
+    browser = "Firefox";
+  } else if (/CriOS\//i.test(ua) || (/Chrome\//i.test(ua) && !/Chromium\//i.test(ua))) {
+    browser = "Chrome";
+  } else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua) && !/Chromium\//i.test(ua)) {
+    browser = "Safari";
+  }
+
+  let os = "";
+  if (/iPhone/i.test(ua)) {
+    os = "iPhone";
+  } else if (/iPad/i.test(ua)) {
+    os = "iPad";
+  } else if (/Android/i.test(ua)) {
+    os = "Android";
+  } else if (/Macintosh|Mac OS X/i.test(ua)) {
+    os = "macOS";
+  } else if (/Windows/i.test(ua)) {
+    os = "Windows";
+  } else if (/CrOS/i.test(ua)) {
+    os = "ChromeOS";
+  } else if (/Linux/i.test(ua)) {
+    os = "Linux";
+  }
+
+  return os ? `${browser} on ${os}` : browser;
+}
+
+/** Read the current browser installation's enrolled trusted-device subject ID without side effects. */
+export async function readCurrentBrowserSubjectId(userId: string): Promise<string | null> {
+  if (!userId || typeof indexedDB === "undefined") return null;
+  try {
+    const existing = await readRecord<AppKeyRecord>(KEY_STORE, userId);
+    return existing?.subjectId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Enrol THIS installation as an app subject of the owner's pod. Idempotent. */
 async function ensureAppEnrollmentUnlocked(
   userId: string,
   transport: OwnerPodTransport,
-  deviceName = "This browser",
+  deviceName = detectBrowserDeviceLabel(),
 ): Promise<string> {
   const existing = await readRecord<AppKeyRecord>(KEY_STORE, userId);
   if (existing?.subjectId) return existing.subjectId;
@@ -195,11 +264,12 @@ async function refreshEndpointFromHubUnlocked(
   } catch {
     // The malformed-record branch below supplies the stable refusal code.
   }
+  const expectedSandboxPath = `/u/${encodeURIComponent(candidate.hushhId)}`;
   if (
     endpointUrl?.protocol !== "https:" ||
     endpointUrl.username ||
     endpointUrl.password ||
-    endpointUrl.pathname !== "/" ||
+    (endpointUrl.pathname !== "/" && endpointUrl.pathname !== expectedSandboxPath) ||
     endpointUrl.search ||
     endpointUrl.hash ||
     candidate.hushhId === "" ||
@@ -242,6 +312,30 @@ export async function loadPinnedEndpoint(userId: string): Promise<PinnedEndpoint
 // -- sessions ---------------------------------------------------------------------------
 
 async function fetchBinding(
+  subjectId: string,
+  transport: OwnerPodTransport,
+  endpoint: PinnedEndpoint,
+  refreshGrant = false,
+): Promise<{ binding: Record<string, unknown>; signature: string }> {
+  if (refreshGrant) {
+    return fetchBindingUncached(subjectId, transport, endpoint, true);
+  }
+  const key = `${subjectId}:${endpoint.hushhId}:${endpoint.endpointVersion}:${endpoint.url}`;
+  const existingFlight = bindingInFlight.get(key);
+  if (existingFlight) return existingFlight;
+
+  const work = fetchBindingUncached(subjectId, transport, endpoint, false);
+  bindingInFlight.set(key, work);
+  try {
+    return await work;
+  } finally {
+    if (bindingInFlight.get(key) === work) {
+      bindingInFlight.delete(key);
+    }
+  }
+}
+
+async function fetchBindingUncached(
   subjectId: string,
   transport: OwnerPodTransport,
   endpoint: PinnedEndpoint,
@@ -301,6 +395,27 @@ function sessionFromResponse(body: Record<string, unknown>, subjectId: string): 
   };
 }
 
+function isStaleTrustedDeviceBindingError(error: unknown): boolean {
+  if (!(error instanceof OwnerPodError)) return false;
+  return (
+    error.message === "BINDING_UNAVAILABLE:TRUSTED_DEVICE_NOT_ACTIVE" ||
+    error.message === "BINDING_UNAVAILABLE:TRUSTED_DEVICE_NOT_FOUND" ||
+    error.message === "POD_CHALLENGE_REFUSED:unknown_subject" ||
+    error.message === "POD_CHALLENGE_REFUSED:subject_revoked"
+  );
+}
+
+async function resetStaleBrowserEnrollmentUnlocked(
+  userId: string,
+  record: AppKeyRecord,
+): Promise<void> {
+  forgetDirectAdmission(userId);
+  bindingInFlight.clear();
+  await writeRecord(KEY_STORE, { ...record, subjectId: null });
+  const pin = await readPin(userId);
+  await writeRecord(PIN_STORE, { ...pin, session: null });
+}
+
 /**
  * Open a pod session: binding from the hub, challenge and proof at the pod.
  * The role is whatever the signed binding says; the app never asks for one.
@@ -310,10 +425,28 @@ async function admitEndpoint(
   transport: OwnerPodTransport,
   endpoint: PinnedEndpoint,
   refreshGrant = false,
+  allowDeviceReEnroll = true,
 ): Promise<PodSessionRecord> {
   const record = await ensureAppKey(userId);
+  const hadCachedSubject = Boolean(record.subjectId);
   const subjectId = record.subjectId ?? (await ensureAppEnrollmentUnlocked(userId, transport));
-  const { binding, signature } = await fetchBinding(subjectId, transport, endpoint, refreshGrant);
+  let bindingResult: { binding: Record<string, unknown>; signature: string };
+  try {
+    bindingResult = await fetchBinding(subjectId, transport, endpoint, refreshGrant);
+  } catch (error) {
+    if (
+      hadCachedSubject &&
+      allowDeviceReEnroll &&
+      !shouldSkipReviewerBackgroundWritesForAutomation() &&
+      isStaleTrustedDeviceBindingError(error)
+    ) {
+      await resetStaleBrowserEnrollmentUnlocked(userId, record);
+      await ensureAppEnrollmentUnlocked(userId, transport);
+      return admitEndpoint(userId, transport, endpoint, refreshGrant, false);
+    }
+    throw error;
+  }
+  const { binding, signature } = bindingResult;
   if (String(binding.pod_key_id ?? "") !== endpoint.podKeyId) {
     throw new OwnerPodError("BINDING_POD_KEY_MISMATCH");
   }
@@ -348,7 +481,20 @@ async function admitEndpoint(
   });
   if (!challengeResponse.ok) {
     const code = detailCode(await readJson(challengeResponse));
-    throw new OwnerPodError(code ? `POD_CHALLENGE_REFUSED:${code}` : `POD_CHALLENGE_REFUSED:${challengeResponse.status}`);
+    const challengeErr = new OwnerPodError(
+      code ? `POD_CHALLENGE_REFUSED:${code}` : `POD_CHALLENGE_REFUSED:${challengeResponse.status}`,
+    );
+    if (
+      hadCachedSubject &&
+      allowDeviceReEnroll &&
+      !shouldSkipReviewerBackgroundWritesForAutomation() &&
+      isStaleTrustedDeviceBindingError(challengeErr)
+    ) {
+      await resetStaleBrowserEnrollmentUnlocked(userId, record);
+      await ensureAppEnrollmentUnlocked(userId, transport);
+      return admitEndpoint(userId, transport, endpoint, refreshGrant, false);
+    }
+    throw challengeErr;
   }
   const challenge = await readJson(challengeResponse);
   const signingPayload = String(challenge.signingPayload ?? "");
@@ -653,4 +799,5 @@ export const currentPodSession = serializeOwnerPodOperation(currentPodSessionUnl
 export const currentPodConnection = serializeOwnerPodOperation(currentPodConnectionUnlocked);
 export const revokeAtPod = serializeOwnerPodOperation(revokeAtPodUnlocked);
 export const clearPendingRevocation = serializeOwnerPodOperation(clearPendingRevocationUnlocked);
+export const clearPinnedPodEndpoint = serializeOwnerPodOperation(clearPinnedPodEndpointUnlocked);
 export const forgetOwnerPodState = serializeOwnerPodOperation(forgetOwnerPodStateUnlocked);

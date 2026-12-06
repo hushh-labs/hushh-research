@@ -218,7 +218,7 @@ this source phase; the existing route/latency evidence above remains the accepta
 Fundamental, sentiment, and valuation analysis now use the manifest-owned
 `agent_kai_fundamental`, `agent_kai_sentiment`, and `agent_kai_valuation`
 single-turn genes through the shared ADK runtime. The analysts still own their
-existing consent-checked data fetches and deterministic fallbacks; only the
+existing consent-checked information fetches and deterministic fallbacks; only the
 structured Gemini generation seam moved. JSON response shapes and downstream
 `FundamentalInsight`, `SentimentInsight`, and `ValuationInsight` adapters are
 preserved. Commit `0b95acce6` adds the three manifest contracts, shared runtime

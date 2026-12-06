@@ -1,4 +1,4 @@
-# The pod's data path — pod → hub → Postgres, and never pod → Postgres
+# The pod's information path — pod → hub → Postgres, and never pod → Postgres
 
 [Private-agent roadmap](README.md)
 

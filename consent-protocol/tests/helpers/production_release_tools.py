@@ -20,6 +20,8 @@ DRIVE_PRODUCTION_TOOLS = (
 
 
 CI_PRODUCTION_TOOLS = (
+    "github_team_authority.py",
+    "github_security_receipt.py",
     "capture_managed_provider_receipt.py",
     "production_auth_domain_refresh.py",
     "uat-retention-maintenance.py",
@@ -43,6 +45,7 @@ CI_PRODUCTION_TOOLS = (
     "production_activation_continuation.py",
     "production_staged_worker.py",
     "production_worker_basis.py",
+    "production_worker_emergency.py",
     "production_backend_inheritance.py",
     "production_retention_context.py",
     "production_restoration_receipt.py",
@@ -51,6 +54,7 @@ CI_PRODUCTION_TOOLS = (
     "tag-last-known-good.sh",
     "resolve-rollback-target.sh",
     "production-capacity-bridge.py",
+    "production_template_restore.py",
     "production_capacity_bridge_contract.py",
     "production_recovery_capacity.py",
     "release_artifact_receipts.py",
@@ -65,6 +69,9 @@ def production_release_tools(root: Path, old_paths: tuple[str, ...]) -> list[str
     """Pinned current tools must survive checkout of a historical application."""
     return [
         *old_paths,
+        "deploy/frontend-image.cloudbuild.yaml",
+        "deploy/frontend.cloudbuild.yaml",
+        "deploy/pod-image.cloudbuild.yaml",
         *(f"scripts/ci/{name}" for name in CI_PRODUCTION_TOOLS),
         "config/ci-governance.json",
         "config/release-cadence.json",
@@ -87,6 +94,7 @@ def production_release_tools(root: Path, old_paths: tuple[str, ...]) -> list[str
         "scripts/ops/upsert_gcp_secret.py",
         *(f"deploy/{name}/bind_secrets.sh" for name in ("email-auth", "plg")),
         "scripts/ci/verify-prod-places-readiness.py",
+        "scripts/ci/verify_release_cycle_guard.py",
         "scripts/ci/cloudrun-retention.py",
         "scripts/ci/process_group.py",
         "scripts/ci/cloudrun-rollback.sh",
@@ -135,6 +143,8 @@ def production_release_tools(root: Path, old_paths: tuple[str, ...]) -> list[str
                 "scope-commerce-secrets.sh",
                 "pod-release-env.sh",
                 "preserve-pod-release.py",
+                "reconcile-sandbox-cluster.sh",
+                "reconcile-uat-sandbox-edge.sh",
             )
         ),
     ]

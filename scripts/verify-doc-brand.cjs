@@ -46,7 +46,7 @@ const targets = [
   "hushh-webapp/components/vault/vault-method-prompt.tsx",
   "hushh-webapp/components/vault/recovery-key-dialog.tsx",
   "hushh-webapp/app/profile/page.tsx",
-  ".agents/skills/codex-skill-authoring/scripts/init_skill.py",
+  ".agents/skills/skill-authoring/scripts/init_skill.py",
   ".agents/skills/repo-context/scripts/repo_scan.py",
   ".agents/skills/repo-operations/scripts/ci_monitor.py",
   ".agents/skills",
@@ -82,7 +82,7 @@ const proseTargets = [
 const infraBrandTokenPatterns = [
   /hushh:\/\//g, // MCP resource URIs
   /hushh:[a-z_]+/g, // service-worker postMessage types, e.g. hushh:fcm_push_ack
-  /[\w.-]*hushh\.(?:ai|app|local)/g, // domains: hushh.ai, one.hushh.ai, hushh.local
+  /[\w.-]*hushh\.(?:ai|si|app|local)/g, // domains: hushh.ai, hushh.si, one.hushh.ai, hushh.local
   /hush1one\.com/g,
   /com\.hushh[\w.]*/g, // bundle identifiers
   /com\.hussh[\w.]*/g,
@@ -217,9 +217,59 @@ function selfTestProseRule() {
   return problems;
 }
 
+const INFORMATION_VOCAB_TARGETS = [
+  "README.md",
+  "AGENTS.md",
+  "llms.txt",
+  "getting_started.md",
+  "TESTING.md",
+  "contributing.md",
+  "docs",
+  "consent-protocol/docs",
+  "hushh-webapp/docs",
+];
+
+const INFORMATION_VOCAB_EXCLUDES = ["docs/audits/", "docs/archives/"];
+
+const FORBIDDEN_DATA_PROSE_PATTERN =
+  /\b(?:personal\s+data(?:\s+agent)?|your\s+data|owner\s+data|user\s+data|private\s+data|vault\s+data|member\s+data)\b/i;
+
+function stripMarkdownLinksAndUrls(line) {
+  return line
+    .replace(/\]\([^)\n]+\)/g, "]()")
+    .replace(/https?:\/\/[^\s)\]>"]+/g, "");
+}
+
+function selfTestInformationRule() {
+  const mustFail = [
+    "Hussh is your Personal Data Agent.",
+    "Encrypt personal data on the owner device.",
+    "Treat your data as your private capital.",
+    "Owner data never leaves the vault unencrypted.",
+  ];
+  const mustPass = [
+    "Hussh is your Personal Information Agent.",
+    "Project ID hushh-pda stays immutable for compatibility.",
+    "Encrypted PostgreSQL database metadata stays minimal.",
+    "See `personal_data_export` in [the guide](https://example.com/personal-data).",
+  ];
+  const problems = [];
+  for (const line of mustFail) {
+    if (!FORBIDDEN_DATA_PROSE_PATTERN.test(stripMarkdownLinksAndUrls(stripMarkdownCode(line)))) {
+      problems.push(`information rule failed to flag: ${line}`);
+    }
+  }
+  for (const line of mustPass) {
+    if (FORBIDDEN_DATA_PROSE_PATTERN.test(stripMarkdownLinksAndUrls(stripMarkdownCode(line)))) {
+      problems.push(`information rule wrongly flagged valid copy: ${line}`);
+    }
+  }
+  return problems;
+}
+
 function main() {
   const files = [...new Set(targets.flatMap((target) => walk(target)))].sort();
-  const failures = [...selfTestProseRule()];
+  const failures = [...selfTestProseRule(), ...selfTestInformationRule()];
 
   for (const relFile of files) {
     const comparable = loadComparableText(relFile);
@@ -229,6 +279,32 @@ function main() {
     for (let i = 0; i < lines.length; i += 1) {
       if (/\bHushh\b/.test(lines[i]) && !isAllowedBrandLine(lines[i])) {
         failures.push(`${relFile}:${i + 1}: stray standalone Hushh branding`);
+      }
+    }
+  }
+
+  const infoFiles = [
+    ...new Set(INFORMATION_VOCAB_TARGETS.flatMap((target) => walk(target))),
+  ]
+    .filter(
+      (relFile) =>
+        (relFile.endsWith(".md") || relFile === "llms.txt") &&
+        !INFORMATION_VOCAB_EXCLUDES.some((prefix) => relFile.startsWith(prefix)),
+    )
+    .sort();
+
+  for (const relFile of infoFiles) {
+    const comparable = stripMarkdownCode(
+      fs.readFileSync(path.join(repoRoot, relFile), "utf8"),
+    );
+    const lines = comparable.split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      const cleaned = stripMarkdownLinksAndUrls(lines[i]);
+      const match = cleaned.match(FORBIDDEN_DATA_PROSE_PATTERN);
+      if (match) {
+        failures.push(
+          `${relFile}:${i + 1}: use "information" instead of "${match[0]}" in canonical prose`,
+        );
       }
     }
   }

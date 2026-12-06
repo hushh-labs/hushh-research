@@ -38,18 +38,26 @@ each tap is confirmed against native privacy generation and current visibility.
 Presentation-only revisions (selection, theme or badge changes) do not discard
 the final tap. Failed provisional loads do not retire the surviving document.
 
-The recovery wrapper hides native bottom navigation under mounted shared
-overlays and the keyboard. Profile and History remain full-height React
-drawers; custom dock, shell controls and selectors select React before first
-paint. Experimental reserved-region and asynchronous native-clipping paths
-are disabled together, not accepted presentation-continuity mechanisms.
+The device-level **Native interface · Experimental** preference is Off by default.
+On supported iPhones running iOS 26+, the native host snapshots this existing
+Settings/Capacitor Preferences value before the first WebView document. Fully
+close and reopen to apply a change. The common policy selects eligible native
+dock, chrome, bottom navigation, drawers and route workspaces together. Off,
+unsupported wrappers, Android and iPad retain the established React interface;
+intentional rich React handoffs remain complete. Legacy qualification flags no
+longer choose a renderer. This opt-in does not establish physical, accessibility,
+performance or release acceptance.
 See the [adoption inventory](../../../hushh-webapp/docs/ios-native-surface-adoption.md)
-for the current renderer scope, qualification-only native composition study
+for the current renderer scope, experimental native composition
 and separate physical evidence. Session/vault
 gates, keyboard navigation hiding and the full-window privacy shield retain
 their concealment contracts.
-The native bar and web voice slot stay pinned together without per-frame
-bridge traffic. The DOM reservation excludes the native home-indicator inset;
+On supported iPhones, the shared scroll owner now sends bounded, latest-wins
+progress updates to the native bar, including the ordinary Capacitor host. The
+React voice slot keeps its existing CSS scroll owner. This bridge delivery does
+not prove synchronous visual motion; see the adoption inventory for the current
+physical checks and remaining transition evidence. The DOM reservation excludes
+the native home-indicator inset;
 the existing shared bottom shell reserves the reported native inset once, not
 the web fallback's compact inset. Custom persistent Chat history publishes its
 authored open state; default non-modal dialog contents also isolate native tabs.
@@ -226,7 +234,7 @@ substituted for one another:
   run only with `HUSHH_ALLOW_DESTRUCTIVE_NATIVE_AUDIT=true` and always
   terminate their test process in `finally` and on `SIGINT`/`SIGTERM`.
 - Continuity rehearsal launches the already-installed normal app and leaves
-  its route, in-memory vault, and user data alone. It is the only valid
+  its route, in-memory vault, and user information alone. It is the only valid
   evidence for background/resume and rapid interaction behavior.
 - Physical-device tests use a separately authorised test session and terminate
   their launched app even when an XCTest assertion fails.
@@ -241,6 +249,13 @@ The existing cold-audit wrapper uses the same helper. Test failure
 remains failure; successful assertions with unverified cleanup also fail. This
 proves app-process absence only, not cleanup of every WebKit child or XCTest
 runner. Direct invocations of that smoke must run the same host cleanup.
+
+For a current Dev iPhone review, use
+`.agents/skills/mobile-native/scripts/run-ios-sim.sh --latest-dev <Dev-simulator-UDID>`.
+The launcher checks that the reviewed commit contains the live Dev tip, checks
+the tip again before installation, and compares bundled and installed web
+assets and native code. It prints the source commit, Dev base, device and SDK.
+Use the explicit device ID when Dev and UAT phones are both running.
 
 Build commands use the portable `generic/platform=iOS Simulator` destination
 rather than a pinned simulator UDID, because Xcode updates retire device types

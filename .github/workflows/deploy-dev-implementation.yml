@@ -242,6 +242,7 @@ jobs:
             cp "scripts/ci/$tool" "${RUNNER_TEMP}/release-tools/"
           done
           cp scripts/deploy/verify-managed-vertex-runtime.sh "${RUNNER_TEMP}/release-tools/"
+          cp scripts/deploy/reconcile-sandbox-cluster.sh "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/resolve-uat-verification-plan.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/release_acceptance_provenance.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/verify-cloudrun-revision-provenance.py "${RUNNER_TEMP}/release-tools/"
@@ -255,12 +256,14 @@ jobs:
           cp deploy/answers/setup_answer_work_drain_scheduler.sh deploy/answers/verify_settlement_release.py \
             "${RUNNER_TEMP}/release-tools/answers/"
           cp scripts/ci/cloudrun-rollback.sh "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/verify_release_cycle_guard.py "${RUNNER_TEMP}/release-tools/"
           cp deploy/drive/rollback_after_worker_failure.sh "${RUNNER_TEMP}/release-tools/"
           git checkout --detach "${{ steps.resolve-sha.outputs.sha }}"
           for tool in managed_provider_readiness.py managed_capability_proof.py capture_managed_provider_receipt.py; do
             cp "${RUNNER_TEMP}/release-tools/$tool" "scripts/ci/$tool"
           done
           cp "${RUNNER_TEMP}/release-tools/verify-managed-vertex-runtime.sh" scripts/deploy/
+          cp "${RUNNER_TEMP}/release-tools/reconcile-sandbox-cluster.sh" scripts/deploy/
           mkdir -p deploy/account-deletion
           cp "${RUNNER_TEMP}/release-tools/account-deletion/"* deploy/account-deletion/
           cp "${RUNNER_TEMP}/release-tools/verify-cloud-scheduler-attempt.py" scripts/ci/
@@ -268,6 +271,14 @@ jobs:
           mkdir -p deploy/drive
           cp "${RUNNER_TEMP}/release-tools/rollback_after_worker_failure.sh" deploy/drive/
           cp "${RUNNER_TEMP}/release-tools/verify-cloudrun-revision-provenance.py" scripts/ci/
+
+      - name: Enforce active YY.M.N release cycle alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "${RUNNER_TEMP}/release-tools/verify_release_cycle_guard.py" \
+            --manifest config/release-version.json \
+            --environment dev
 
       - name: Validate Google Cloud workload identity configuration
         shell: bash
@@ -521,6 +532,8 @@ jobs:
 
       - name: Sync canonical hosted runtime secrets
         shell: bash
+        env:
+          DEV_PLAID_ENV: ${{ vars.PLAID_ENV_DEV || 'sandbox' }}
         run: |
           set -euo pipefail
           if [[ "${DEV_TARGET:-shared-dev}" == "scope-commerce-sandbox" ]]; then
@@ -546,7 +559,7 @@ jobs:
             --remote-mcp-enabled "true"
             --cors-allowed-origins "${{ env.APP_FRONTEND_ORIGIN }}"
             --obs-data-stale-ratio-threshold "0.25"
-            --plaid-env "production"
+            --plaid-env "${DEV_PLAID_ENV:-sandbox}"
             --plaid-client-name "Hushh Kai"
             --plaid-country-codes "US"
             --plaid-webhook-url "${{ env.APP_FRONTEND_ORIGIN }}/api/kai/plaid/webhook"
@@ -555,6 +568,9 @@ jobs:
             --one-location-read-only-state-enabled "false"
             --hushh-trusted-device-enabled "false"
           )
+          if grep -q -- '--consent-center-summary-v2-enabled' <<<"${backend_sync_help}"; then
+            backend_sync_args+=(--consent-center-summary-v2-enabled "${{ vars.CONSENT_CENTER_SUMMARY_V2_ENABLED || 'true' }}")
+          fi
           drive_group_args=()
           if grep -q -- '--drive-four-group-index' scripts/ops/sync_backend_runtime_secrets.py; then
             drive_group_args=(--drive-four-group-index "false")
@@ -607,6 +623,13 @@ jobs:
           # The single definition of every value compiled into the web image.
           # The deploy step reuses it, so the build and deploy cannot disagree.
           build_substitutions="_APP_ENV=dev,_DEPLOY_ENV=dev,_IMAGE_TAG=${image_tag}"
+          # Selected application SHAs can predate the Location build contract.
+          if [[ "${DEV_TARGET:-shared-dev}" == "shared-dev" ]] &&
+             grep -q '^[[:space:]]*_ONE_MAIN_CHAT_LOCATION_ENABLED:' deploy/frontend.cloudbuild.yaml &&
+             grep -q '^[[:space:]]*_ONE_MAIN_CHAT_LOCATION_ENABLED:' deploy/frontend-image.cloudbuild.yaml &&
+             grep -qx 'ARG NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED' hushh-webapp/Dockerfile; then
+            build_substitutions="${build_substitutions},_ONE_MAIN_CHAT_LOCATION_ENABLED=true"
+          fi
           if [[ "${DEV_TARGET:-shared-dev}" == "scope-commerce-sandbox" ]]; then
             build_substitutions="$(printf '%s' "$build_substitutions" | "${{ env.PROTOCOL_PYTHON }}" scripts/deploy/commerce-preview-substitutions.py --kind frontend-image)"
           fi
@@ -868,6 +891,30 @@ jobs:
         shell: bash
         run: bash scripts/ci/run-release-pkm-gate.sh dev
 
+      - name: Verify One mail sender configuration
+        if: steps.scope.outputs.deploy_backend == 'true' && env.DEV_TARGET == 'shared-dev'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for secret_name in SUPPORT_EMAIL_DELEGATED_USER SUPPORT_EMAIL_FROM SUPPORT_EMAIL_TO; do
+            sender="$(gcloud secrets versions access latest \
+              --secret="${secret_name}" --project="${{ env.GCP_PROJECT_ID }}")"
+            if [ "${sender}" != "one@hushh.ai" ]; then
+              echo "${secret_name} must name the One mailbox before backend deployment." >&2
+              exit 1
+            fi
+          done
+          mode="$(gcloud secrets versions access latest \
+            --secret=SUPPORT_EMAIL_MODE --project="${{ env.GCP_PROJECT_ID }}")"
+          if [ "${mode}" != "live" ]; then
+            echo "SUPPORT_EMAIL_MODE must equal live before backend deployment." >&2
+            exit 1
+          fi
+          if [ -f scripts/ops/reconcile_oauth_and_mail_posture.py ]; then
+            python3 scripts/ops/reconcile_oauth_and_mail_posture.py \
+              --verify-deploy --project "${{ env.GCP_PROJECT_ID }}" --environment dev
+          fi
+
       - name: Deploy backend using Cloud Build
         id: deploy-backend
         if: steps.scope.outputs.deploy_backend == 'true'
@@ -877,6 +924,11 @@ jobs:
           started_at="$(date +%s)"
           SUBSTITUTIONS="_BACKEND_SERVICE=${{ env.BACKEND_SERVICE }}##_REGION=${{ env.GCP_REGION }}##_CLOUDSQL_INSTANCES=${{ env.DEV_CLOUDSQL_INSTANCE }}##_PLAID_CLIENT_ID_SECRET=PLAID_CLIENT_ID##_PLAID_SECRET_SECRET=PLAID_SECRET##_PLAID_ACCESS_TOKEN_KEY_SECRET=PLAID_ACCESS_TOKEN_KEY##_FINNHUB_API_KEY_SECRET=FINNHUB_API_KEY##_PMP_API_KEY_SECRET=PMP_API_KEY##_NEWSAPI_KEY_SECRET=NEWSAPI_KEY##_GMAIL_OAUTH_CLIENT_ID_SECRET=GMAIL_OAUTH_CLIENT_ID##_GMAIL_OAUTH_CLIENT_SECRET_SECRET=GMAIL_OAUTH_CLIENT_SECRET##_GMAIL_OAUTH_REDIRECT_URI_SECRET=GMAIL_OAUTH_REDIRECT_URI##_GMAIL_OAUTH_TOKEN_KEY_SECRET=GMAIL_OAUTH_TOKEN_KEY##_OPENAI_API_KEY_SECRET=OPENAI_API_KEY##_GOOGLE_MAPS_API_KEY_SECRET=GOOGLE_MAPS_API_KEY##_HUSHH_DEVELOPER_TOKEN_SECRET=HUSHH_DEVELOPER_TOKEN##_HUSHH_UAT_PHONE_TEST_NUMBERS_SECRET=HUSHH_UAT_PHONE_TEST_NUMBERS##_HUSHH_UAT_PHONE_TEST_CODE_SECRET=HUSHH_UAT_PHONE_TEST_CODE##_REVIEWER_UID_SECRET=REVIEWER_UID##_REVIEWER_VAULT_PASSPHRASE_SECRET=REVIEWER_VAULT_PASSPHRASE##_RIA_INTELLIGENCE_VERIFY_BASE_URL_SECRET=RIA_INTELLIGENCE_VERIFY_BASE_URL##_ONE_EMAIL_WATCH_RENEW_TOKEN_SECRET=ONE_EMAIL_WATCH_RENEW_TOKEN##_ONE_EMAIL_ADDRESS=one@hushh.ai##_ONE_EMAIL_DELEGATED_USER=one@hushh.ai##_ONE_EMAIL_PUBSUB_TOPIC=${{ env.DEV_ONE_EMAIL_PUBSUB_TOPIC }}##_ONE_EMAIL_WEBHOOK_AUDIENCE=${{ env.DEV_ONE_EMAIL_WEBHOOK_AUDIENCE }}##_ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL=one-email-pubsub-push@hushh-pda.iam.gserviceaccount.com##_ONE_EMAIL_WEBHOOK_AUTH_ENABLED=true##_ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED=true##_ONE_EMAIL_KYC_DEFAULT_SCOPE=attr.identity.*##_ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED=true##_APP_REVIEW_MODE=true##_ONE_VOICE_LIVE_ENABLED=true##_DB_POOL_MIN_SIZE=1##_DB_POOL_MAX_SIZE=4##_DB_SQLALCHEMY_POOL_SIZE=2##_DB_SQLALCHEMY_MAX_OVERFLOW=2##_CLOUD_RUN_MIN_INSTANCES=1##_CLOUD_RUN_MAX_INSTANCES=3##_CLOUD_RUN_NO_TRAFFIC=true##_RUNTIME_ENVIRONMENT=dev##_IMAGE_TAG=dev-${{ steps.resolve-sha.outputs.sha }}##_BUILD_POD_IMAGE=${{ inputs.build_pod_image && 'true' || 'false' }}##_DEPLOY_ENV=dev##_DEPLOY_SOURCE=deploy-dev##_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }}##_GITHUB_RUN_ID=${{ github.run_id }}"
           SUBSTITUTIONS="${SUBSTITUTIONS}##$(python3 scripts/ops/managed_ai_config.py --environment dev --format substitutions)"
+          if [[ "${DEV_TARGET:-shared-dev}" == "shared-dev" ]] &&
+             grep -q '^[[:space:]]*_ONE_MAIN_CHAT_LOCATION_ENABLED:' deploy/backend.cloudbuild.yaml &&
+             [[ -f consent-protocol/hushh_mcp/one_adk/location_chat_proposal.py ]]; then
+            SUBSTITUTIONS="${SUBSTITUTIONS}##_ONE_MAIN_CHAT_LOCATION_ENABLED=true"
+          fi
           qualification_mode=full
           if [[ "${DEV_TARGET:-shared-dev}" == shared-dev ]] && grep -Fq '_MANAGED_READINESS_MODE:' deploy/backend.cloudbuild.yaml; then
             qualification_mode="$(python3 scripts/ci/managed_provider_readiness.py qualification-mode)"
@@ -888,6 +940,10 @@ jobs:
           SUBSTITUTIONS="${SUBSTITUTIONS}##_RUNTIME_SERVICE_ACCOUNT=${{ env.RUNTIME_SERVICE_ACCOUNT }}"
           if [[ "${DEV_TARGET:-shared-dev}" == "shared-dev" ]]; then
             SUBSTITUTIONS="${SUBSTITUTIONS}##_ACCOUNT_DELETION_CLEANUP_AUDIENCE=https://consent-protocol-621416509462.us-central1.run.app##_ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL=account-deletion-cleanup@hushh-pda-dev.iam.gserviceaccount.com"
+            SUBSTITUTIONS="${SUBSTITUTIONS}##_SUPPORT_EMAIL_TEST_TO_SECRET=SUPPORT_EMAIL_TEST_TO##_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE##_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER##_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM"
+            # Bind Google Drive connector OAuth and document keys on shared Dev
+            # (parity with UAT and Production; secrets already exist in hushh-pda-dev).
+            SUBSTITUTIONS="${SUBSTITUTIONS}##_GOOGLE_DRIVE_OAUTH_CLIENT_ID_SECRET=GOOGLE_DRIVE_OAUTH_CLIENT_ID##_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET_SECRET=GOOGLE_DRIVE_OAUTH_CLIENT_SECRET##_GOOGLE_DRIVE_PICKER_API_KEY_SECRET=GOOGLE_DRIVE_PICKER_API_KEY##_EXTERNAL_CONNECTOR_CREDENTIAL_KEY_SECRET=EXTERNAL_CONNECTOR_CREDENTIAL_KEY##_DRIVE_DOCUMENT_KEY_V1_SECRET=DRIVE_DOCUMENT_KEY_V1##_DRIVE_SHARING_KEY_V1_SECRET=DRIVE_SHARING_KEY_V1"
           fi
           # Google connections use the normalized OAuth secret names. Keep the
           # dev lane aligned with backend.cloudbuild.yaml so these optional
@@ -939,6 +995,16 @@ jobs:
           echo "started_at_epoch=${started_at}" >> "$GITHUB_OUTPUT"
           echo "finished_at_epoch=${finished_at}" >> "$GITHUB_OUTPUT"
           echo "duration_seconds=$((finished_at - started_at))" >> "$GITHUB_OUTPUT"
+
+      - name: Reconcile Dev Confidential Sandbox cluster and Edge Gateway
+        id: reconcile-dev-sandbox-cluster
+        if: steps.scope.outputs.deploy_backend == 'true' && (env.DEV_TARGET == 'shared-dev' || env.DEV_TARGET == '')
+        shell: bash
+        env:
+          HUSSH_EXPECTED_POD_TAG: dev-${{ steps.resolve-sha.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          bash scripts/deploy/reconcile-sandbox-cluster.sh
 
       - name: Capture managed provider readiness receipt
         if: always() && steps.deploy-backend.outputs.qualification_mode == 'core'

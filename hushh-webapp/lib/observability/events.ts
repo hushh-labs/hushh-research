@@ -1,4 +1,4 @@
-import { ONE_MEMORY_ACTIONS, ONE_WALLET_ACTIONS, ONE_CALENDAR_ACTIONS, ONE_KYC_ACTIONS, ONE_CRM_ACTIONS, GMAIL_CONNECT_STARTED_ACTIONS, GMAIL_CONNECT_RESULT_ACTIONS, GMAIL_SYNC_RESULT_ACTIONS, type OneLocationJourneyAction, type OneLocationJourneyEntrySurface, type OneLocationJourneyTarget } from "./actions";
+import { ONE_MEMORY_ACTIONS, ONE_WALLET_ACTIONS, ONE_CALENDAR_ACTIONS, ONE_KYC_ACTIONS, ONE_CRM_ACTIONS, ONE_CAREER_ACTIONS, ONE_DOCUMENT_REQUEST_ACTIONS, GMAIL_CONNECT_STARTED_ACTIONS, GMAIL_CONNECT_RESULT_ACTIONS, GMAIL_SYNC_RESULT_ACTIONS, type OneLocationJourneyAction, type OneLocationJourneyEntrySurface, type OneLocationJourneyTarget } from "./actions";
 import type { LiveActivityConsolidationPayload } from "./live-activity-telemetry";
 export * from "./actions";
 
@@ -108,6 +108,7 @@ export type ObservabilityEventName =
   | "account_delete_completed"
   | "account_reset_requested"
   | "account_reset_completed"
+  | "hushh_mail_signin_screen_view"
   | "gmail_connect_started"
   | "gmail_connect_result"
   | "gmail_disconnect_result"
@@ -150,7 +151,9 @@ export type ObservabilityEventName =
   | "one_wallet_action"
   | "one_calendar_action"
   | "one_kyc_action"
-  | "one_crm_action";
+  | "one_crm_action"
+  | "one_career_action"
+  | "one_document_request_action";
 
 export type StatusBucket = "2xx" | "3xx" | "4xx_expected" | "4xx_unexpected" | "5xx" | "network_error";
 
@@ -321,6 +324,7 @@ const EVENT_CATEGORY_BY_NAME: Record<
   account_delete_completed: "system",
   account_reset_requested: "system",
   account_reset_completed: "system",
+  hushh_mail_signin_screen_view: "system",
   gmail_connect_started: "system",
   gmail_connect_result: "system",
   gmail_disconnect_result: "system",
@@ -364,6 +368,8 @@ const EVENT_CATEGORY_BY_NAME: Record<
   one_calendar_action: "feature",
   one_kyc_action: "feature",
   one_crm_action: "feature",
+  one_career_action: "feature",
+  one_document_request_action: "feature",
 };
 
 export function resolveObservabilityEventCategory(
@@ -373,6 +379,9 @@ export function resolveObservabilityEventCategory(
 }
 
 export interface EventPayloadMap {
+  /** Operation results only: never resume, job, document, recipient or payment data. */
+  one_career_action: { action: (typeof ONE_CAREER_ACTIONS)[number]; result: EventResult };
+  one_document_request_action: { action: (typeof ONE_DOCUMENT_REQUEST_ACTIONS)[number]; result: EventResult };
   /** Deliberate feature actions only. Never include content, card data or workflow IDs. */
   one_memory_action: {
     route_id: RouteId;
@@ -546,7 +555,7 @@ export interface EventPayloadMap {
     result: EventResult;
   };
   vault_unlock_result: {
-    method: "passphrase";
+    method: "passphrase" | "passkey_prf" | "native_passkey" | "native_biometric";
     result: EventResult;
     error_class?: string;
   };
@@ -563,6 +572,9 @@ export interface EventPayloadMap {
   account_reset_completed: {
     result: EventResult;
     status_bucket?: StatusBucket;
+  };
+  hushh_mail_signin_screen_view: {
+    result: "success";
   };
   gmail_connect_started: {
     action: (typeof GMAIL_CONNECT_STARTED_ACTIONS)[number];
@@ -848,6 +860,7 @@ export interface EventPayloadMap {
   one_location_sos_triggered: {
     route_id: RouteId;
     result: EventResult;
+    duration_ms_bucket?: DurationBucket;
     /** People selected to alert. */
     selected_count: number;
     /** People whose device was actually alerted. Zero means the alert failed. */

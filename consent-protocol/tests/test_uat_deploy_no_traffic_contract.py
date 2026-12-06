@@ -18,6 +18,9 @@ from tests._deploy_contract import (
     managed_vertex_probe_script,
     managed_vertex_probe_surface,
 )
+from tests.helpers.managed_vertex_preflight import (
+    vertex_preflight_script as _vertex_preflight_script,
+)
 from tests.test_pwm_runtime_probe import pwm_proof_fixture
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -417,7 +420,7 @@ def test_azure_pwm_uat_probe_requires_exact_runtime_identity_and_success_verdict
     helper.parent.mkdir(parents=True)
     helper.write_text(
         "import sys\n"
-        "if sys.argv[1:] != ['configured-provider']: raise SystemExit(2)\n"
+        "if sys.argv[1:] != ['qualification-provider']: raise SystemExit(2)\n"
         "print('azure_openai')\n",
         encoding="utf-8",
     )
@@ -818,6 +821,128 @@ def test_uat_deploy_builds_candidates_without_serving_traffic() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("lane", "project", "service", "prefix", "versions", "exit_code", "enabled"),
+    [
+        ("uat", "hushh-pda-uat", "consent-protocol", "", "1 23 4\n", 0, True),
+        ("uat", "hushh-pda-uat", "consent-protocol", "", None, 0, False),
+        ("uat", "hushh-pda-uat", "consent-protocol", "", "1 latest 4\n", 1, False),
+        ("uat", "hushh-pda-uat", "consent-protocol", "", "1 23 4\n5\n", 1, False),
+        ("uat", "hushh-pda-uat", "consent-protocol", "preview-", "1 23 4", 0, False),
+        ("uat", "hushh-pda-uat", "consent-protocol-plg-qual", "", "1 23 4", 0, False),
+        ("uat", "hushh-pda", "consent-protocol", "", "1 23 4", 0, False),
+        ("dev", "hushh-pda-dev", "consent-protocol", "", "1 23 4", 0, False),
+        ("production", "hushh-pda", "consent-protocol", "", "1 23 4", 0, False),
+    ],
+)
+def test_one_adoption_deploy_binds_only_pinned_versions_on_one_uat(
+    tmp_path, lane, project, service, prefix, versions, exit_code, enabled
+) -> None:
+    if versions is not None:
+        (tmp_path / "deploy").mkdir()
+        (tmp_path / "deploy/metrics-uat-secret-versions.txt").write_text(versions)
+    result = _run_adoption_binding(tmp_path, lane, project, service, prefix)
+    assert result.returncode == exit_code, result.stderr
+    if exit_code:
+        assert "requires three positive Secret Manager version numbers" in result.stderr
+        assert result.stdout == ""
+    elif enabled:
+        assert result.stdout.splitlines() == [
+            "BASE=baseline",
+            "ONE_METRICS_UAT_ADOPTION_ENABLED=true",
+            "BASE=BASE:latest,"
+            "ONE_METRICS_UAT_ADOPTION_SECRET=ONE_METRICS_UAT_ADOPTION_SECRET:1,"
+            "ONE_METRICS_UAT_ADOPTION_BINDING_JSON=ONE_METRICS_UAT_ADOPTION_BINDING_JSON:23,"
+            "ONE_METRICS_UAT_REPORTING_POLICY_JSON=ONE_METRICS_UAT_REPORTING_POLICY_JSON:4",
+        ]
+    else:
+        assert result.stdout.splitlines() == [
+            "BASE=baseline",
+            "BASE=BASE:latest",
+        ]
+
+
+def _run_adoption_binding(tmp_path, lane, project, service, prefix):
+    deploy = backend_deploy_script()
+    start = deploy.index('metrics_uat_adoption=""')
+    end = deploy.index("# Disabling new paid requests", start)
+    append_env_start = deploy.index("append_optional_env() {")
+    append_env_end = deploy.index("\n}\n", append_env_start) + len("\n}\n")
+    env_binding = "\n".join(
+        line
+        for line in deploy.splitlines()
+        if line.startswith(
+            (
+                'append_optional_env "ONE_METRICS_UAT_ADOPTION_ENABLED" ',
+                'append_optional_env "ONE_METRICS_ADOPTION_ENABLED" ',
+                'append_optional_env "ONE_PLG_ACTIVITY_ENABLED" ',
+                'append_optional_env "ONE_PLG_ACTIVITY_ALL_REGISTERED" ',
+            )
+        )
+    )
+    return subprocess.run(  # noqa: S603 - Isolated bash with no network or secret values.
+        [
+            "bash",
+            "-eu",
+            "-c",
+            'secrets="BASE=BASE:latest"\nenv_vars=("BASE=baseline")\n'
+            + deploy[append_env_start:append_env_end]
+            + deploy[start:end]
+            + env_binding
+            + '\nprintf "%s\\n" "${env_vars[@]}" "$secrets"\n',
+        ],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "_DEPLOY_ENV": lane,
+            "PROJECT_ID": project,
+            "_BACKEND_SERVICE": service,
+            "_SECRET_PREFIX": prefix,
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("lane", "project", "service", "prefix", "versions", "expected"),
+    [
+        ("production", "hushh-pda", "consent-protocol", "", "7 12", "enabled"),
+        ("production", "hushh-pda", "consent-protocol", "", None, "off"),
+        ("production", "hushh-pda", "consent-protocol", "", "7 latest", "error"),
+        ("production", "hushh-pda", "consent-protocol", "", "7 12\n3", "error"),
+        ("production", "hushh-pda", "consent-protocol", "preview-", "7 12", "off"),
+        ("production", "hushh-pda", "consent-protocol-qual", "", "7 12", "off"),
+        ("production", "hushh-pda-uat", "consent-protocol", "", "7 12", "off"),
+        ("uat", "hushh-pda-uat", "consent-protocol", "", "7 12", "off"),
+    ],
+)
+def test_production_one_adoption_pins(tmp_path, lane, project, service, prefix, versions, expected):
+    if versions is not None:
+        (tmp_path / "deploy").mkdir()
+        (tmp_path / "deploy/metrics-production-secret-versions.txt").write_text(versions)
+    result = _run_adoption_binding(tmp_path, lane, project, service, prefix)
+    if expected == "error":
+        assert result.returncode == 1
+        assert "requires two positive Secret Manager version numbers" in result.stderr
+        assert result.stdout == ""
+        return
+    assert result.returncode == 0, result.stderr
+    if expected == "enabled":
+        assert result.stdout.splitlines() == [
+            "BASE=baseline",
+            "ONE_METRICS_ADOPTION_ENABLED=true",
+            "ONE_PLG_ACTIVITY_ENABLED=true",
+            "ONE_PLG_ACTIVITY_ALL_REGISTERED=true",
+            "BASE=BASE:latest,"
+            "ONE_METRICS_ADOPTION_SECRET=ONE_METRICS_ADOPTION_SECRET:7,"
+            "ONE_METRICS_ADOPTION_BINDING_JSON=ONE_METRICS_ADOPTION_BINDING_JSON:12",
+        ]
+    else:
+        assert result.stdout.splitlines() == ["BASE=baseline", "BASE=BASE:latest"]
+
+
 def test_uat_drive_secret_wiring_is_explicit_and_default_off() -> None:
     """Drive-only credentials are opt-in UAT bindings, never generic fallbacks."""
     workflow = _read(".github/workflows/deploy-uat-implementation.yml")
@@ -998,11 +1123,11 @@ def test_uat_automatic_rollback_prefers_predeploy_serving_revision() -> None:
     assert "steps.rollback-targets.outputs.frontend_revision" in rollback_block
 
 
-def test_uat_deploy_pins_the_shared_firebase_authority() -> None:
+def test_uat_deploy_pins_the_isolated_firebase_authority() -> None:
     workflow_source = _read(".github/workflows/deploy-uat-implementation.yml")
     workflow = yaml.safe_load(workflow_source)
 
-    assert workflow["env"]["UAT_FIREBASE_PROJECT_ID"] == "hushh-pda"
+    assert workflow["env"]["UAT_FIREBASE_PROJECT_ID"] == "hushh-pda-uat"
     assert (
         workflow_source.count('--expected-firebase-project "${{ env.UAT_FIREBASE_PROJECT_ID }}"')
         == 2
@@ -1103,31 +1228,6 @@ def test_backend_vertex_preflight_uses_supported_service_usage_command() -> None
     assert "gcloud services describe" not in backend_build
 
 
-def _vertex_preflight_script(preflight: str) -> str:
-    start = preflight.index("gcloud iam service-accounts describe")
-    end = preflight.index('if [[ "${_PKM_ANSWER_PAYMENTS_ENABLED}"', start)
-    decision = preflight[start:end]
-    return (
-        """set -euo pipefail
-    gcloud() {
-      printf 'CALL:%s\\n' "$*" >&2
-      if [[ "$1 $2" == "iam service-accounts" ]]; then return 0; fi
-      if [[ "${DENY_PROJECT_DISCOVERY}" == "true" ]]; then return 7; fi
-      if [[ "$1 $2" == "services list" ]]; then
-    printf 'aiplatform.googleapis.com\\n'
-      elif [[ "$*" == *roles/aiplatform.user* ]]; then
-    printf 'roles/aiplatform.user\\n'
-      elif [[ "$*" == *roles/serviceusage.serviceUsageConsumer* ]]; then
-    printf 'roles/serviceusage.serviceUsageConsumer\\n'
-      else
-    return 8
-      fi
-    }
-    """
-        + decision
-    )
-
-
 def test_uat_cross_project_vertex_preflight_defers_only_to_a_no_traffic_probe() -> None:
     build = yaml.safe_load(_read("deploy/backend.cloudbuild.yaml"))
     steps = build["steps"]
@@ -1173,14 +1273,20 @@ def test_uat_cross_project_vertex_preflight_defers_only_to_a_no_traffic_probe() 
         )
 
     uat = load_profile("uat")["project"]
-    deferred = run_case("uat", "true", "true", uat, deny_project_discovery=True)
+    assert uat == "hushh-pda-uat"
+    same_project = run_case("uat", "true", "true", uat, deny_project_discovery=False)
+    assert same_project.returncode == 0, same_project.stderr
+    assert same_project.stderr.count("CALL:projects get-iam-policy") == 1
+
+    cross_project = "hushh-gemini-bridge"
+    deferred = run_case("uat", "true", "true", cross_project, deny_project_discovery=True)
     assert deferred.returncode == 0, deferred.stderr
     assert deferred.stderr.count("CALL:") == 1
     assert "CALL:iam service-accounts describe" in deferred.stderr
 
     for deploy_env, no_traffic, probe_enabled, project in (
-        ("dev", "true", "true", uat),
-        ("production", "true", "true", uat),
+        ("dev", "true", "true", cross_project),
+        ("production", "true", "true", cross_project),
         ("uat", "true", "true", "hushh-pda-uat"),
     ):
         denied = run_case(
@@ -1208,7 +1314,7 @@ def test_uat_cross_project_vertex_preflight_defers_only_to_a_no_traffic_probe() 
                 "deploy_env": "uat",
                 "no_traffic": "true",
                 "probe_enabled": "true",
-                "genai_project": uat,
+                "genai_project": cross_project,
                 "deny_project_discovery": False,
                 **overrides,
             }
@@ -1216,7 +1322,7 @@ def test_uat_cross_project_vertex_preflight_defers_only_to_a_no_traffic_probe() 
         assert rejected.returncode != 0, overrides
         assert "CALL:services list" not in rejected.stderr
 
-    static = run_case("production", "true", "true", uat, deny_project_discovery=False)
+    static = run_case("production", "true", "true", cross_project, deny_project_discovery=False)
     assert static.returncode == 0, static.stderr
     assert static.stderr.count("CALL:projects get-iam-policy") == 2
 
@@ -1405,7 +1511,8 @@ def test_uat_cross_project_vertex_requires_a_complete_successful_probe_verdict(m
     # Run the owning receipt parser and release decision. The job itself is
     # represented by its exit status/log line; no provider or gcloud is called.
     script = "set -euo pipefail\n" + probe[probe.index('classification="$(') :]
-    project = load_profile("uat")["project"]
+    assert load_profile("uat")["project"] == "hushh-pda-uat"
+    project = "hushh-gemini-bridge"
     healthy = _healthy_vertex_verdict(project)
     if mode == "core":
         healthy.update(
@@ -1608,9 +1715,9 @@ def test_backend_vertex_advisory_probe_parses_pretty_json_verdict() -> None:
 def test_managed_vertex_targets_follow_environment_profiles() -> None:
     backend_build = managed_vertex_probe_surface()
     assert {env: load_profile(env)["project"] for env in ("dev", "uat", "production")} == {
-        "dev": "hushh-gemini-bridge",
-        "uat": "hushh-gemini-bridge",
-        "production": "hushh-gemini-bridge",
+        "dev": "hushh-pda-dev",
+        "uat": "hushh-pda-uat",
+        "production": "hushh-pda",
     }
     for env in ("dev", "uat", "production"):
         assert f"scripts/ops/managed_ai_config.py --environment {env}" in _read(
@@ -1820,28 +1927,30 @@ def test_hosted_backend_bounds_database_connection_fanout(tmp_path: Path) -> Non
     assert "_CONSENT_SSE_ENABLED=false" in production_workflow
     assert "_CLOUD_RUN_MIN_INSTANCES=1" in production_workflow
     assert "_CLOUD_RUN_MAX_INSTANCES=5" in production_workflow
-    # Production: 8 per worker, 16 per instance, 80 total across 5 instances
+    # Production: 8 per worker, 1 async worker per container (WEB_CONCURRENCY=1
+    # via configure_backend_process_bounds), 40 total across 5 instances
     # (overflow pinned to 0 so the ceiling is deterministic, not a burstable
     # QueuePool overflow that can exhaust Cloud SQL slots).
+    prod_workers = 1
     prod_per_worker = 4 + 4 + 0
     assert prod_per_worker == 8
-    assert prod_per_worker * gunicorn_workers == 16
-    prod_total = prod_per_worker * gunicorn_workers * 5
-    assert prod_total == 80
+    assert prod_per_worker * prod_workers == 8
+    prod_total = prod_per_worker * prod_workers * 5
+    assert prod_total == 40
     prod_candidate = budget["environments"]["production"]["services"]["consent-protocol"][
         "candidate"
     ]
-    assert prod_candidate["workers_per_instance"] == gunicorn_workers
+    assert prod_candidate["workers_per_instance"] == prod_workers
     prod_policy = budget["environments"]["production"]["connection_policy"]
     assert prod_policy == {
         "database_max_connections": 400,
-        "admission_limit": 300,
-        "administrative_reserve": 30,
+        "admission_limit": 360,
+        "administrative_reserve": 40,
     }
-    # Serving + retained rollback + candidate, optional worker and overlapping
-    # readiness jobs all fit without inheriting UAT's larger database ceiling.
+    # Serving + retained rollback + primary & fallback candidates, optional worker
+    # and overlapping readiness jobs all fit within the 400-connection SQL limit.
     assert (
-        prod_total * 3 + 6 + 16 + prod_policy["administrative_reserve"]
+        prod_total * 4 + 6 * 3 + 16 + prod_policy["administrative_reserve"]
         <= prod_policy["admission_limit"]
     )
 
@@ -2083,6 +2192,140 @@ def _managed_provider_gate():
     return module
 
 
+@pytest.mark.parametrize("defect", [None, "image", "scope_binding", "failed_scope"])
+def test_scoped_core_qualifies_actual_models_without_changing_fleet(defect):
+    gate = _managed_provider_gate()
+    document = json.loads(_read("consent-protocol/config/managed-ai-runtime.json"))
+    document["managed_provider_selection"]["uat"] = "azure_openai"
+    expected, vertex = _provider_fixture(gate, "vertex", document=document)
+    expected["qualification_mode"] = "core"
+    vertex["core"]["activity_planner"] = None
+    vertex.pop("capability_proof")
+    if defect == "image":
+        vertex["execution_image"] = "foreign-image"
+    elif defect == "scope_binding":
+        vertex["core"]["scopes"]["one_text_chat"]["binding_fingerprint"] = "0" * 64
+    elif defect == "failed_scope":
+        vertex["core"]["scopes"]["drive_document_requests"]["ready"] = False
+    result = gate.evaluate({"vertex": vertex}, expected, document=document)
+    assert result["ready"] is (defect is None)
+    assert result["selected_provider"] == ("azure_openai" if defect is None else None)
+    assert result["core_provider"] == "vertex"
+    assert result["providers"]["azure_openai"]["ready"] is False
+    assert result["pwm_trust"] == "unverified"
+
+
+def test_core_provider_requires_complete_scoped_policies_and_preserves_full_mode():
+    gate = _managed_provider_gate()
+    document = json.loads(_read("consent-protocol/config/managed-ai-runtime.json"))
+    assert gate.qualification_provider(document, "uat", "core") == "vertex"
+    assert gate.qualification_provider(document, "uat", "full") == "vertex"
+    assert gate.qualification_provider(document, "dev", "core") == "vertex"
+    azure_doc = {**document, "managed_provider_selection": {"uat": "azure_openai"}}
+    assert gate.qualification_provider(azure_doc, "uat", "core") == "vertex"
+    assert gate.qualification_provider(azure_doc, "uat", "full") == "azure_openai"
+    malformed = {**document, "one_chat_text_uat": None, "drive_text_uat": None}
+    with pytest.raises(ValueError, match="complete scoped"):
+        gate.qualification_provider(malformed, "uat", "core")
+    del document["one_chat_text_uat"]
+    with pytest.raises(ValueError, match="complete scoped"):
+        gate.qualification_provider(document, "uat", "core")
+    del document["drive_text_uat"]
+    assert gate.qualification_provider(document, "uat", "core") == "vertex"
+    azure_unscoped = {**document, "managed_provider_selection": {"uat": "azure_openai"}}
+    assert gate.qualification_provider(azure_unscoped, "uat", "core") == "azure_openai"
+
+
+def test_core_provider_preserves_historical_unscoped_runtime(monkeypatch):
+    gate = _managed_provider_gate()
+    document = json.loads(_read("consent-protocol/config/managed-ai-runtime.json"))
+    contract = gate._runtime_contract()
+    monkeypatch.delattr(contract, "load_scoped_text_policy")
+    monkeypatch.setattr(gate, "_runtime_contract", lambda: contract)
+    for key in ("one_chat_text_uat", "drive_text_uat"):
+        document.pop(key)
+    assert gate.qualification_provider(document, "uat", "core") == "vertex"
+    azure_doc = {**document, "managed_provider_selection": {"uat": "azure_openai"}}
+    assert gate.qualification_provider(azure_doc, "uat", "core") == "azure_openai"
+    document["one_chat_text_uat"] = {"provider": "vertex"}
+    with pytest.raises(ValueError, match="does not support declared scoped"):
+        gate.qualification_provider(document, "uat", "core")
+
+
+@pytest.mark.parametrize("provider", ["vertex", "azure_openai"])
+@pytest.mark.parametrize("mode", ["core", "full"])
+def test_probe_dispatch_uses_scoped_core_policy(provider, mode):
+    if provider == "vertex":
+        shell = _read("scripts/deploy/verify-managed-vertex-runtime.sh")
+        prefix = shell[: shell.index('genai_project_id="')]
+    else:
+        steps = yaml.safe_load(_read("deploy/backend.cloudbuild.yaml"))["steps"]
+        shell = next(step["args"][-1] for step in steps if step["id"] == "verify-azure-pwm-runtime")
+        prefix = shell[: shell.index('pwm_provider="')]
+    # Run the real dispatch helper. Intercept only the finalizer's evidence write;
+    # no Cloud Run job or external operation is executed by this boundary test.
+    command = (
+        'python3() { if [[ "${2:-}" == record ]]; then return 0; fi; '
+        'command python3 "$@"; };\n' + prefix + '\nprintf "required-probe\\n"; trap - EXIT\n'
+    )
+    result = subprocess.run(  # noqa: S603 - reviewed dispatcher prefix; no cloud commands execute.
+        ["bash", "-euc", command],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "_DEPLOY_ENV": "uat",
+            "_VERIFY_MANAGED_VERTEX_RUNTIME": "true",
+            "_MANAGED_READINESS_MODE": mode,
+            "READINESS_ENVIRONMENT": "uat",
+            "READINESS_QUALIFICATION_MODE": mode,
+        },
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert ("required-probe" in result.stdout) is (mode == "full" or provider == "vertex")
+
+
+@pytest.mark.parametrize("defect", [None, "carrier", "fleet"])
+def test_scoped_selection_preserves_fleet_and_refuses_forged_route(tmp_path, monkeypatch, defect):
+    gate = _managed_provider_gate()
+    expected, vertex = _provider_fixture(gate, "vertex")
+    expected["qualification_mode"] = "core"
+    vertex["core"]["activity_planner"] = None
+    native_result = gate.evaluate({"vertex": vertex}, expected)
+    assert (
+        native_result["selected_provider"] == "vertex"
+        and native_result.get("core_provider") is None
+    )
+    azure_doc = {
+        **json.loads(_read("consent-protocol/config/managed-ai-runtime.json")),
+        "managed_provider_selection": {"uat": "azure_openai"},
+    }
+    monkeypatch.setattr(gate, "configured_provider", lambda _doc, _env="uat": "azure_openai")
+    result = gate.evaluate({"vertex": vertex}, expected, document=azure_doc)
+    if defect == "carrier":
+        result["core_provider"] = "azure_openai"
+    elif defect == "fleet":
+        result["selected_provider"] = "vertex"
+    monkeypatch.setenv("READINESS_SERVICE", "consent-protocol")
+    monkeypatch.setenv("READINESS_TAG", "account-deletion-12345")
+    calls = []
+    monkeypatch.setattr(gate, "run_json", lambda args: calls.append(args) or {})
+    # Exact candidate identity/traffic checks have independent boundary coverage.
+    monkeypatch.setattr(
+        gate, "candidate", lambda *_: ("consent-protocol-candidate", "azure_openai")
+    )
+    if defect:
+        with pytest.raises(ValueError, match="qualified configured processor"):
+            gate.select(result, expected, tmp_path)
+        assert calls == []
+    else:
+        gate.select(result, expected, tmp_path)
+        assert all(args[:3] == ["run", "services", "describe"] for args in calls)
+        assert result["selection"]["provider"] == "azure_openai"
+
+
 def _capability_results_fixture(policy):
     capabilities = {
         name: {"ready": True, "elapsed_ms": 1} for name in policy["required_capabilities"]
@@ -2281,7 +2524,11 @@ def test_provider_release_admission_qualifies_the_configured_provider(
         expected,
         document=document,
     )
-    selected = configured if (azure if configured == "azure_openai" else vertex) else None
+    selected = (
+        (configured if vertex else None)
+        if mode == "core"
+        else (configured if (azure if configured == "azure_openai" else vertex) else None)
+    )
     assert result["ready"] is (selected is not None)
     assert result["selected_provider"] == selected
 
@@ -2364,8 +2611,14 @@ def test_vertex_core_receipt_uses_the_actual_selected_policy_generation(monkeypa
     policy = managed_text_policy()
     receipt["core"]["scopes"]["one_text_chat"]["policy_generation"] = policy["generation"]
     result = module.evaluate({"vertex": receipt}, expected)
-    assert result["ready"] is False
+    assert result["ready"] is True
+    assert result["selected_provider"] == "vertex"
     assert result["providers"]["vertex"]["ready"] is True
+    azure_doc = {
+        **json.loads(_read("consent-protocol/config/managed-ai-runtime.json")),
+        "managed_provider_selection": {"uat": "azure_openai"},
+    }
+    assert module.evaluate({"vertex": receipt}, expected, document=azure_doc)["ready"] is False
 
 
 @pytest.mark.parametrize(
@@ -2782,9 +3035,15 @@ def test_vertex_drive_evidence_cannot_qualify_one_chat():
     expected, vertex = _provider_fixture(module, "vertex")
     document = json.loads(_read("consent-protocol/config/managed-ai-runtime.json"))
     assert module.valid_core(vertex["core"], "vertex", expected, document)
-    assert module.evaluate({"vertex": vertex}, expected)["selected_provider"] is None
+    assert module.evaluate({"vertex": vertex}, expected)["selected_provider"] == "vertex"
+    azure_doc = {**document, "managed_provider_selection": {"uat": "azure_openai"}}
+    assert (
+        module.evaluate({"vertex": vertex}, expected, document=azure_doc)["selected_provider"]
+        is None
+    )
     vertex["core"]["scopes"].pop("one_text_chat")
     assert not module.valid_core(vertex["core"], "vertex", expected, document)
+    assert module.evaluate({"vertex": vertex}, expected)["selected_provider"] is None
 
 
 def test_scoped_core_skips_only_explicitly_unrun_planner_diagnostics():
@@ -2852,7 +3111,13 @@ def test_complete_vertex_bundle_qualifies_only_a_bound_azure_outage(failure, def
         azure["verified"] = False
     elif defect == "trust":
         azure["pwm_trust"] = "failed"
-    result = module.evaluate({"azure_openai": azure, "vertex": vertex}, expected)
+    azure_doc = {
+        **json.loads(_read("consent-protocol/config/managed-ai-runtime.json")),
+        "managed_provider_selection": {"uat": "azure_openai"},
+    }
+    result = module.evaluate(
+        {"azure_openai": azure, "vertex": vertex}, expected, document=azure_doc
+    )
     allowed = failure == "provider_unavailable" and defect is None
     assert result["ready"] is allowed
     assert result["selected_provider"] == ("vertex" if allowed else None)

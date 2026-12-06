@@ -35,9 +35,16 @@ if (
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 const auth = getAuth(app);
 
+const sandboxPhoneTests =
+  process.env.NODE_ENV === "development" &&
+  process.env.NEXT_PUBLIC_APP_ENV === "uat" &&
+  firebaseConfig.projectId === "hushh-akshat-sandbox-auth" &&
+  typeof window !== "undefined" &&
+  ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+
 const disablePhoneAuthAppVerificationForTesting =
-  process.env.NEXT_PUBLIC_APP_ENV === "development" &&
-  process.env.NEXT_PUBLIC_FIREBASE_PHONE_AUTH_DISABLE_APP_VERIFICATION === "true";
+  process.env.NEXT_PUBLIC_FIREBASE_PHONE_AUTH_DISABLE_APP_VERIFICATION === "true" &&
+  (process.env.NEXT_PUBLIC_APP_ENV === "development" || sandboxPhoneTests);
 
 if (disablePhoneAuthAppVerificationForTesting) {
   auth.settings.appVerificationDisabledForTesting = true;
@@ -46,6 +53,7 @@ if (disablePhoneAuthAppVerificationForTesting) {
 // Store reCAPTCHA verifier
 let recaptchaVerifier: RecaptchaVerifier | null = null;
 let recaptchaWidgetId: number | null = null;
+let recaptchaContainerId: string | null = null;
 
 function getWindowWithRecaptcha() {
   return window as typeof window & {
@@ -83,6 +91,7 @@ export function getRecaptchaVerifier(containerId: string): RecaptchaVerifier {
   // verifier still receives a fresh target to prevent duplicate rendering.
   const sdkContainer = document.createElement("div");
   container.replaceChildren(sdkContainer);
+  recaptchaContainerId = containerId;
 
   recaptchaVerifier = new RecaptchaVerifier(auth, sdkContainer, {
     size: "invisible",
@@ -91,6 +100,9 @@ export function getRecaptchaVerifier(containerId: string): RecaptchaVerifier {
     },
     "expired-callback": () => {
       console.log("reCAPTCHA expired");
+      resetRecaptcha();
+    },
+    "error-callback": () => {
       resetRecaptcha();
     },
   });
@@ -120,7 +132,9 @@ export function resetRecaptcha() {
 
   // Release SDK-owned children without detaching React's host. The next start
   // creates a fresh SDK target rather than reusing Google's previous element.
-  const container = document.getElementById("recaptcha-container");
+  const targetId = recaptchaContainerId ?? "recaptcha-container";
+  recaptchaContainerId = null;
+  const container = document.getElementById(targetId);
   container?.replaceChildren();
 }
 

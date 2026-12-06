@@ -15,7 +15,7 @@ The ask has two halves, and they must not be conflated:
 1. **The owner's agent, on the glasses.** One works *for the wearer*, on-device, on their behalf — a private life-general-contractor that listens, remembers, decides, and acts, under the wearer's consent.
 2. **A developer ecosystem.** Meta glasses agent and application developers can build against One's consent surface out of the box, so any third-party glasses app can *request* scoped, revocable access to the wearer's world model through PCHP instead of harvesting it.
 
-Both halves sit on the same non-negotiable: the wearer owns their data; nothing leaves the wearer's control without a consent receipt.
+Both halves sit on the same non-negotiable: the wearer owns their information; nothing leaves the wearer's control without a consent receipt.
 
 ## Visual Map
 
@@ -39,7 +39,7 @@ flowchart TB
 
 ## Classification and scope
 
-- **This is future roadmap, not vision.** The durable thesis (human-owned data, consent-first, BYOA, on-device) already lives in `docs/product/principles/`; this doc does not restate or change it. It assesses one *surface* for that thesis.
+- **This is future roadmap, not vision.** The durable thesis (human-owned information, consent-first, BYOA, on-device) already lives in `docs/product/principles/`; this doc does not restate or change it. It assesses one *surface* for that thesis.
 - **In scope:** the trust/architecture assessment, the reuse map, the missing primitives, and the promotion criteria.
 - **Out of scope (deliberately):** any claim that a Meta partnership, SDK entitlement, or distribution channel exists; any commitment to a ship date; any execution-owned technical spec (those are written only after promotion).
 

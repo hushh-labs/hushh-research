@@ -1,41 +1,57 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/docs-hub-hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/docs-hub-hero-light.png" />
+    <img alt="hussh Docs: Start from zero. Build with confidence." src="assets/brand/docs-hub-hero-light.png" width="100%" />
+  </picture>
+</p>
+
 # Private Agent One documentation
 
-One is your private agent. Hussh provides the platform, consent contracts and
-infrastructure that connect your information, chosen models and services.
+New to **`hussh`**? Start from zero here. **`hussh`** gives every person an encrypted personal vault and explicit consent controls; **One** is the private AI agent that works strictly for you across Web, iOS, and Android.
 
-Choose the question you want to answer:
+## Reading order from zero
 
-| Explore | Start here |
-| --- | --- |
-| What can I do, and what stays under my control? | [Product](product/README.md) |
-| How do clients, agents, storage and consent connect? | [Architecture](architecture/README.md) |
-| How do I build or extend the system? | [Development](development/README.md) |
-| How do I host, release and recover it? | [Operations](operations/README.md) |
-| What is proposed rather than available? | [Roadmap](roadmap/README.md) |
+| Step | Pillar | What you will learn |
+| --- | --- | --- |
+| **1** | [Product](product/README.md) | What One does for a person, core principles, and user journeys |
+| **2** | [Architecture](architecture/README.md) | How devices, isolated sandboxes, encrypted storage, and consent connect |
+| **3** | [Development](development/README.md) | Local setup, repository map, testing, and API/native contracts |
+| **4** | [Operations](operations/README.md) | Hosting runbooks, environment profiles, CI, and recovery |
+| **5** | [Roadmap](roadmap/README.md) | Active architecture proposals and research tracks |
 
 ## Visual Map
 
 ```mermaid
-flowchart LR
-  person["Understand One"]
-  product["Product and principles"]
-  architecture["Components and trust boundaries"]
-  development["Build and integrate"]
-  operations["Host and operate"]
-  roadmap["Future designs"]
-  person --> product
+flowchart TB
+  start["1. Start Here (Zero Context)"]
+  product["Product<br/>What One is & why it exists"]
+  architecture["Architecture<br/>How trust boundaries & 12 modules work"]
+  development["Development<br/>Build, test & integrate locally"]
+  operations["Operations<br/>Host, monitor & recover"]
+  roadmap["Roadmap<br/>Active proposals & microVM evolution"]
+  agents["Coding Agents<br/>AGENTS.md · llms.txt · .agents/"]
+
+  start --> product
   product --> architecture
   architecture --> development
   architecture --> operations
   product --> roadmap
+  agents --> architecture
+  agents --> development
 ```
 
-For a particular subsystem, use the [module map](architecture/README.md#modules).
-Implementation references also remain available in the
-[backend package](../consent-protocol/docs/README.md) and
-[web and mobile package](../hushh-webapp/docs/README.md).
+## Direct links
 
-Coding agents start at [AGENTS.md](../AGENTS.md) and the
-[development-system guide](../.agents/README.md). Documentation changes follow
-[the authoring guide](development/documentation.md); public naming follows the
-[brand and compatibility contract](operations/brand-and-compatibility-contract.md).
+- **System & hosting:** [How One works](architecture/system.md), [12 subsystem modules](architecture/README.md#modules), and [Hosting & Confidential Sandbox](architecture/modules/hosting.md).
+- **Confidential Sandbox & microVMs:** [Agent Sandbox microVM architecture](roadmap/personal-agent/agent-sandbox-microvm-plan.md) and [portable Kubernetes manifests](../deploy/agent-sandbox/README.md).
+- **Package references:** [Backend protocol docs](../consent-protocol/docs/README.md) and [Web & mobile app docs](../hushh-webapp/docs/README.md).
+- **Authoring & brand rules:** [Documentation standard](development/documentation.md) and [brand and compatibility contract](operations/brand-and-compatibility-contract.md).
+
+<details>
+<summary><strong>For coding agents: machine discovery and verification</strong></summary>
+
+- Start at [AGENTS.md](../AGENTS.md), [llms.txt](../llms.txt), and the [development-system guide](../.agents/README.md).
+- Verify all documentation edits locally with `./bin/hushh docs verify` and `python3 scripts/licenses/verify_apache_surface.py`.
+
+</details>

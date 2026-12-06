@@ -77,8 +77,10 @@ Rules:
 ## Pattern: Connection and Circle Conversations
 
 Circle chat consumes `components/app-ui/conversation-composer.tsx` and
-`components/app-ui/conversation-message.tsx`; direct chat retains its reply, emoji
-and voice composer. These compose the existing
+`components/connect/circles/circle-chat-message.tsx`; direct chat retains its reply, emoji
+and voice composer. Messages lane geometry is owned by the shared metrics in
+`components/direct-messages/direct-messages-page.module.css`, including the
+portaled composers. Connect's inline Circle host keeps its own typography. These compose the existing
 input group, shell action surface and One chat bubble; they do not define a
 second control or theme system.
 
@@ -200,7 +202,7 @@ Rules:
 
 ## Pattern: Inspectable Evidence
 
-Use when a surface exposes counts, grouped objects, leaders/laggards, tracked names, or any other summary that implies underlying data.
+Use when a surface exposes counts, grouped objects, leaders/laggards, tracked names, or any other summary that implies underlying information.
 
 Rules:
 
@@ -208,7 +210,7 @@ Rules:
 2. Prefer the component density that preserves meaning:
    - badges for short symbol or keyword sets
    - rows for richer objects with context
-   - grouped semantic sections when the data needs explanation
+   - grouped semantic sections when the information needs explanation
 3. Avoid arbitrary line-broken symbol dumps or comma-group text walls with no framing.
 4. The detail state must answer why the count matters, not just repeat the count in prose.
 5. Do not open a modal or detail card unless it adds new inspectable evidence beyond the source card.
@@ -272,7 +274,7 @@ import {
 Rules:
 
 1. Keep tooltip formatting inside `ChartTooltipContent` formatter/labelFormatter.
-2. Keep chart files focused on data mapping and composition.
+2. Keep chart files focused on information mapping and composition.
 3. Avoid chart primitive forks outside `components/ui/chart.tsx`.
 
 ## Pattern: Moved App UI Components

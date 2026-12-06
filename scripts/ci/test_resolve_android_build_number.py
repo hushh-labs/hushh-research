@@ -24,6 +24,39 @@ class ResolveAndroidBuildNumberTests(unittest.TestCase):
         self.assertEqual(MODULE.resolve_next_version_code(2, 10), 11)
         self.assertEqual(MODULE.resolve_next_version_code(12, 10), 13)
 
+    def test_canonical_yymn_version_code_allocates_resubmit_slots_and_fails_closed_at_ten(self) -> None:
+        # Initial cut of 26.12.1 uses slot R=0 (261200010) when Play is on legacy code 2.
+        self.assertEqual(
+            MODULE.resolve_next_version_code(261200010, 2, canonical_version="26.12.1"),
+            261200010,
+        )
+        # First Store resubmit on 26.12.1 advances to slot R=1 (261200011) without burning 26.12.2.
+        self.assertEqual(
+            MODULE.resolve_next_version_code(261200010, 261200010, canonical_version="26.12.1"),
+            261200011,
+        )
+        # Slot R=9 is still valid; exhausting R=9 fails closed with bump remediation.
+        self.assertEqual(
+            MODULE.resolve_next_version_code(261200010, 261200018, canonical_version="26.12.1"),
+            261200019,
+        )
+        with self.assertRaises(ValueError):
+            MODULE.resolve_next_version_code(261200010, 261200019, canonical_version="26.12.1")
+
+    def test_update_gradle_stamps_both_version_code_and_version_name(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as raw:
+            gradle = pathlib.Path(raw) / "build.gradle"
+            gradle.write_text(
+                'defaultConfig {\n    versionCode 2\n    versionName "1.3.9"\n}\n',
+                encoding="utf-8",
+            )
+            MODULE.update_gradle_version_code(str(gradle), 261200010, version_name="26.12.1")
+            code, name = MODULE.read_gradle_values(str(gradle))
+            self.assertEqual(code, 261200010)
+            self.assertEqual(name, "26.12.1")
+
     def test_highest_play_version_code_reads_tracks_bundles_and_apks(self) -> None:
         responses = [
             {"id": "edit-id"},

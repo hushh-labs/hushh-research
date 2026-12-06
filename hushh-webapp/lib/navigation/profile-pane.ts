@@ -372,8 +372,8 @@ export function openProfilePane(
     /**
      * Set by an in-app entry point that opens the pane directly on a panel or
      * detail. Back from that entry then returns to the calling screen instead
-     * of the location's parent. Left unset by the shell's own resume, where a
-     * restored child still steps back through its parent.
+     * of the location's parent. Left unset for ordinary Profile opens and
+     * retained URL entries, where Back follows Profile's authored parents.
      */
     returnsToOrigin?: boolean;
     /** Authored origin retained by the existing shell; never persisted. */
@@ -430,7 +430,7 @@ export function popProfilePaneLocation(
     traverseOwnedHistory(-1);
     return;
   }
-  // A resumed or directly linked child may be the first pane entry. Browser
+  // A retained or directly linked child may be the first pane entry. Browser
   // Back would leave the sheet, whereas its own Back must visit the parent.
   if (canGoBackProfilePane(current.location) && getProfilePaneHistoryDepth() <= 1) {
     replaceProfilePaneLocation(pathname, searchParams, profilePaneParentLocation(current.location));
@@ -512,6 +512,8 @@ export type ProfilePaneOpenDetail = {
  * Ask the app shell to present Profile as a transient pane. The shell owns the
  * pane lifecycle so the top bar, native edge gesture, and future entry points
  * share one surface without adding another navigation stack.
+ * Ordinary requests start at Profile home; only an authored destination opens
+ * a nested setting. Reopening does not resume the previous pane session.
  *
  * Returns the shell's answer, or null when no shell listener is mounted.
  * dispatchEvent is synchronous, so the listener has answered by return.
@@ -528,7 +530,7 @@ export function requestProfilePaneOpen(
       detail: {
         source,
         returnFocus,
-        destination,
+        destination: destination ?? { location: PROFILE_PANE_ROOT_LOCATION },
         onResult: (value) => {
           result = value;
         },
@@ -558,4 +560,65 @@ export function closePersonPreviewHistory(entry: number): boolean {
   if (personPreviewHistoryEntry(window.history.state) !== entry) return false;
   traverseOwnedHistory(-1);
   return true;
+}
+
+const EMAIL_ANCHOR_MAX_RAF_RETRIES = 16;
+
+/**
+ * Scroll `#email-updates` or `#activity-emails` into view once the target card
+ * is actually attached to the live document (handling both direct `/one/profile/account`
+ * loads and `ProfilePane`'s 2-rAF + `startTransition` `RetainedProfileActivityPortal`
+ * attachment, as well as reopening `Account` from `heldLocation`).
+ */
+export function attachEmailPreferenceAnchorScroll(
+  win: Window = window,
+  doc: Document = document,
+): () => void {
+  let rafId = 0;
+  let cancelled = false;
+
+  const cancelPendingFrames = () => {
+    if (rafId) {
+      win.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  const tryScroll = (remainingFrames: number) => {
+    if (cancelled) return;
+    const rawHash = win.location.hash.replace(/^#/, "");
+    if (rawHash !== "email-updates" && rawHash !== "activity-emails") {
+      return;
+    }
+    const element = doc.getElementById(rawHash);
+    if (
+      element &&
+      element.isConnected &&
+      typeof element.scrollIntoView === "function"
+    ) {
+      element.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (remainingFrames > 0) {
+      rafId = win.requestAnimationFrame(() => {
+        rafId = 0;
+        tryScroll(remainingFrames - 1);
+      });
+    }
+  };
+
+  const trigger = () => {
+    cancelPendingFrames();
+    tryScroll(EMAIL_ANCHOR_MAX_RAF_RETRIES);
+  };
+
+  trigger();
+  win.addEventListener("hashchange", trigger);
+  win.addEventListener(PROFILE_PANE_SHOWN_EVENT, trigger);
+  return () => {
+    cancelled = true;
+    cancelPendingFrames();
+    win.removeEventListener("hashchange", trigger);
+    win.removeEventListener(PROFILE_PANE_SHOWN_EVENT, trigger);
+  };
 }

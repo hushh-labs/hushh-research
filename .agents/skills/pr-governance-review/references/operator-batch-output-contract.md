@@ -49,7 +49,7 @@ live report. Use these sections:
     PR links, maintainer record links, action explanation, refreshed artifacts,
     and recommended next async train in chat.
 
-Each dossier also includes `Reasoned Review Steps`: the ordered checks Codex
+Each dossier also includes `Reasoned Review Steps`: the ordered checks the reviewer
 performed and how each check affected the decision.
 
 ## Hyperlink Rule
@@ -147,9 +147,17 @@ Every dossier includes:
 
 ## Good Output Standard
 
+For operator-authorized bulk retirement, record the acting identity, exact age and
+inactivity cutoff, head/base guards, batch size and direct links. Closure does
+not accept, merge, retarget or harvest code, or delete branches. Use distinct
+request identities and explicit targets; reject mismatched response IDs. Verify
+closed/unmerged state with independent REST readback. Reconcile partial writes
+before retrying only unchanged pending PRs in a smaller proven batch. Keep the
+receipt ignored; administrative closure requires no application rebuild/test.
+
 The operator should understand what the batch is, why each PR is present, what
 changed, how each PR will be tackled, what will be tested, what would stop
-Codex, how reports refresh, which next train can start while checks run, and
+progress, how reports refresh, which next train can start while checks run, and
 what GitHub write will exist after action.
 
 Do not say "patch then merge" without naming the expected patch and post-merge
@@ -168,7 +176,7 @@ For UI-visible PRs, include one of:
 ## Comment Simulation
 
 Before GitHub writes, inspect existing maintainer-authored comments and reviews.
-State whether Codex edits an existing maintainer record or posts a new one, and
+State whether the reviewer edits an existing maintainer record or posts a new one, and
 which heading from `comment-and-report-contract.md` applies. Repass/correction
 waves must prefer edited maintainer records over new comments.
 

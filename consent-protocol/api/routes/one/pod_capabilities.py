@@ -58,8 +58,8 @@ def vertex_model_configured() -> bool:
 
 
 def voice_hosting_allowed() -> bool:
-    """Azure voice stays disabled; credentials cannot change hosting policy."""
-    return bool(workload_platform() != "azure")
+    """Non-Google-Cloud owner hosts disable managed Gemini voice; credentials cannot override policy."""
+    return bool(workload_platform() not in {"azure", "aws"})
 
 
 def voice_capability() -> dict[str, Any]:
@@ -90,7 +90,17 @@ def voice_available() -> bool:
 def _files_organization() -> dict[str, Any]:
     if _env("POD_FILES_ENABLED").lower() not in _TRUE:
         return _capability("files_disabled")
-    if workload_platform() == "azure":
+    platform = workload_platform()
+    if platform == "ace":
+        from hushh_mcp.services.pod_files.model_binding import organization_model_status
+        from hushh_mcp.services.pod_s3_object_store import PREFIX_TOKEN_URL_ENV
+
+        if not _env(PREFIX_TOKEN_URL_ENV) and not _env("POD_STORAGE_GCS_BUCKET"):
+            return _capability("requires_google_cloud_storage")
+        return _capability(
+            "" if organization_model_status()["backgroundAvailable"] else "model_not_configured"
+        )
+    if platform == "azure":
         from hushh_mcp.services.pod_files.azure_queue import queue_url
         from hushh_mcp.services.pod_files.library import FilesRefused
         from hushh_mcp.services.pod_files.model_binding import organization_model_status

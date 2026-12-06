@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -18,6 +19,122 @@ from tests.helpers.deployment_cli import uat_build_module as _uat_build_module
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 UAT_BACKEND_IMAGE = "gcr.io/hushh-pda-uat/consent-protocol@sha256:" + "a" * 64
+
+
+@pytest.mark.parametrize("environment", ["uat", "dev", "production"])
+@pytest.mark.parametrize(
+    "defect", [None, "missing-verb", "restricted-claim", "wrong-binding", "missing-subject"]
+)
+def test_uat_sandbox_allocator_policy_is_verified_read_only(tmp_path, environment, defect):
+    namespace = {"namespace": "hussh-agents"}
+    extensions = "extensions.agents.x-k8s.io"
+    api_group = "rbac.authorization.k8s.io"
+    subject = {"kind": "User", "apiGroup": api_group, "name": f"{environment}-edge@example.invalid"}
+    claim = {
+        "apiGroups": [extensions],
+        "resources": ["sandboxclaims"],
+        "verbs": ["get", "create", "patch", "delete"],
+    }
+    if defect == "missing-verb":
+        claim["verbs"].remove("patch")
+    if defect == "restricted-claim":
+        claim["resourceNames"] = ["fixed-claim"]
+    role = {
+        "metadata": namespace,
+        "rules": [
+            claim,
+            {
+                "apiGroups": [extensions],
+                "resources": ["sandboxwarmpools"],
+                "verbs": ["get", "patch"],
+            },
+            {"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]},
+        ],
+    }
+    binding = {
+        "metadata": namespace,
+        "roleRef": {
+            "kind": "Role",
+            "apiGroup": api_group,
+            "name": "sandbox-edge-allocator" if defect != "wrong-binding" else "another-role",
+        },
+        "subjects": [{**subject, "name": "another-operator@example.invalid"}],
+    }
+    if defect != "missing-subject":
+        binding["subjects"].append(subject)
+    (tmp_path / "live-role.json").write_text(json.dumps(role))
+    (tmp_path / "live-rolebinding.json").write_text(json.dumps(binding))
+    entrypoint = _read("scripts/deploy/reconcile-sandbox-cluster.sh")
+    guard = entrypoint[
+        entrypoint.index("verify_uat_sandbox_allocator() {") : entrypoint.index("\nHUB_BASE_URL=")
+    ]
+    stub = """
+kctl() {
+  case "$*" in
+    "-n hussh-agents get role sandbox-edge-allocator -o json") cat "$WORK_DIR/live-role.json" ;;
+    "-n hussh-agents get rolebinding sandbox-edge-allocator-binding -o json") cat "$WORK_DIR/live-rolebinding.json" ;;
+    *) return 97 ;;
+  esac
+}
+"""
+    result = subprocess.run(  # noqa: S603 - authored guard and synthetic Kubernetes reads.
+        ["/bin/bash", "-euc", stub + guard],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "DEPLOY_ENV": environment,
+            "EDGE_SA": subject["name"],
+            "WORK_DIR": str(tmp_path),
+        },
+        timeout=10,
+    )
+    assert result.returncode == int(defect is not None), result.stderr
+    if defect in {"wrong-binding", "missing-subject"}:
+        assert "must reference its existing Role and Edge identity" in result.stderr
+    elif defect:
+        assert "missing required namespaced permissions" in result.stderr
+
+
+@pytest.mark.parametrize("environment", ["uat", "dev", "production"])
+def test_sandbox_workload_apply_preserves_uat_rbac_and_claims(tmp_path, environment):
+    entrypoint = _read("scripts/deploy/reconcile-sandbox-cluster.sh")
+    rollout = entrypoint[
+        entrypoint.index("\nTEMPLATE_MANIFEST=") : entrypoint.index("\nCORS_ORIGINS=")
+    ]
+    stub = """
+kctl() {
+  printf '%s\n' "$1" >> "$WORK_DIR/calls"
+  case "$1 $2" in
+    "apply -f") cp "$3" "$WORK_DIR/applied.yaml" ;;
+    "-n hussh-agents") printf '{"items":[]}\n' ;;
+    *) return 97 ;;
+  esac
+}
+"""
+    subprocess.run(  # noqa: S603 - authored workload render and a synthetic apply.
+        ["/bin/bash", "-euc", stub + rollout],
+        check=True,
+        capture_output=True,
+        env={
+            **os.environ,
+            "DEPLOY_ENV": environment,
+            "EDGE_SA": "edge@example.invalid",
+            "IMAGE_REF": UAT_BACKEND_IMAGE,
+            "SANDBOX_OAUTH_ENV": "",
+            "SENTINEL_CLUSTER_IP": "192.0.2.1",
+            "UAT_MAIL_SIDECAR": "",
+            "WARM_REPLICAS": "1",
+            "WORK_DIR": str(tmp_path),
+        },
+        timeout=10,
+    )
+    applied = list(yaml.safe_load_all((tmp_path / "applied.yaml").read_text()))
+    kinds = [item["kind"] for item in applied]
+    assert kinds == ["SandboxTemplate", "SandboxWarmPool"]
+    assert applied[-1]["spec"].get("updateStrategy") == {"type": "Recreate"}
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls == ["apply"]
 
 
 @pytest.mark.parametrize(
@@ -87,10 +204,19 @@ def test_ready_frontend_overlaps_providers_without_replacing_any_gate_or_backend
     )
     assert config["substitutions"]["_WEB_CLOUD_RUN_MIN_INSTANCES"] == "2"
     assert config["substitutions"]["_WEB_IMAGE_REFERENCE"] == release["_IMAGE_REFERENCE"]
+    assert config["substitutions"][module.LOCATION_CHAT_FLAG] == "false"
+    assert "_WEB_" + module.LOCATION_CHAT_FLAG[1:] not in config["substitutions"]
+    assert len(config["substitutions"]) <= 200
+    with pytest.raises(ValueError, match="matching frontend and backend flags"):
+        module.frontend_parallel_config(
+            backend, frontend, backend_values | {module.LOCATION_CHAT_FLAG: "true"}, release
+        )
     # The original three steps, including secret/configuration checks, are
     # preserved. Only custom substitution names and explicit ordering change.
     remap = {
-        key: key if key in module.SHARED_SUBSTITUTIONS else "_WEB_" + key[1:]
+        key: key
+        if key in module.SHARED_SUBSTITUTIONS | {module.LOCATION_CHAT_FLAG, "_SECRET_PREFIX"}
+        else "_WEB_" + key[1:]
         for key in frontend["substitutions"]
     }
 
@@ -873,3 +999,92 @@ def test_uat_core_preverification_retains_serving_proof_without_analytics(tmp_pa
         assert "Promoted revision mismatch" in result.stderr
     else:
         assert "backend_revision=backend-current" in (tmp_path / "output").read_text()
+
+
+@pytest.mark.parametrize(
+    (
+        "traffic_posture",
+        "promote_dark_train",
+        "hold_active",
+        "sentinel_present",
+        "expect_reconcile",
+    ),
+    [
+        ("live", "false", True, True, False),
+        ("live", "false", True, False, False),
+        ("live", "false", False, False, False),
+        ("stage_dark", "false", True, True, True),
+        ("live", "true", True, True, True),
+        ("live", "false", False, True, True),
+    ],
+)
+def test_production_sandbox_reconcile_preserves_dark_hold_and_skips_pre_sandbox_hotfix(
+    tmp_path,
+    traffic_posture,
+    promote_dark_train,
+    hold_active,
+    sentinel_present,
+    expect_reconcile,
+):
+    workflow = yaml.safe_load(_read(".github/workflows/deploy-production.yml"))
+    steps = workflow["jobs"]["deploy"]["steps"]
+    step = next(row for row in steps if row.get("id") == "reconcile-prod-sandbox-cluster")
+    script = step["run"]
+    substitutions = {
+        "github.event.inputs.sha": "d976e956f47c37bac026af78310c67a0010ddd6d",
+        "github.run_id": "46309239544",
+        "github.run_attempt": "1",
+        "env.GCP_PROJECT_ID": "hushh-pda",
+    }
+    script = re.sub(r"\$\{\{\s*(.*?)\s*\}\}", lambda m: substitutions[m[1]], script)
+
+    if hold_active is not None:
+        hold_file = tmp_path / "deploy" / "production-dark-stage-hold.json"
+        hold_file.parent.mkdir(parents=True, exist_ok=True)
+        hold_file.write_text(json.dumps({"active": hold_active}), encoding="utf-8")
+    if sentinel_present:
+        sentinel_file = (
+            tmp_path
+            / "consent-protocol"
+            / "hushh_mcp"
+            / "services"
+            / "agent_sandbox"
+            / "sentinel_proxy_server.py"
+        )
+        sentinel_file.parent.mkdir(parents=True, exist_ok=True)
+        sentinel_file.write_text("# sentinel\n", encoding="utf-8")
+
+    reconcile_script = tmp_path / "scripts" / "deploy" / "reconcile-sandbox-cluster.sh"
+    reconcile_script.parent.mkdir(parents=True, exist_ok=True)
+    reconcile_script.write_text(
+        'printf "reconcile %s\n" "$HUSSH_EXPECTED_POD_TAG" >> "$CALLS_LOG"\n',
+        encoding="utf-8",
+    )
+
+    calls_log = tmp_path / "calls.log"
+    stub = """
+gcloud() {
+  printf 'gcloud %s\n' "$*" >> "$CALLS_LOG"
+}
+"""
+    result = subprocess.run(  # noqa: S603 - authored workflow step contract test
+        ["/bin/bash", "-euc", stub + script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "CALLS_LOG": str(calls_log),
+            "TRAFFIC_POSTURE": traffic_posture,
+            "PROMOTE_DARK_TRAIN": promote_dark_train,
+            "TARGET_SHA": "d976e956f47c37bac026af78310c67a0010ddd6d",
+        },
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    calls = calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
+    if expect_reconcile:
+        assert any(line.startswith("gcloud builds submit") for line in calls), calls
+        assert any(line.startswith("reconcile prod-") for line in calls), calls
+    else:
+        assert calls == [], f"Expected sandbox reconcile to be skipped, got: {calls}"

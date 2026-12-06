@@ -54,11 +54,14 @@ def test_production_dispatch_is_opt_in_and_worker_precedes_app_traffic():
     )
     worker = next(step for step in steps if step.get("id") == "deploy-drive-worker")
     assert "steps.drive-mode.outputs.active == 'true'" in worker["if"]
+    assert "document-mode.outputs.configured" not in worker["if"]
+    assert "maintenance_required" not in worker["if"]
     assert worker["env"]["RELEASE_RUN_ATTEMPT"] == (
         "${{ steps.staged-worker.outputs.loaded == 'true' && steps.staged-worker.outputs.attempt || github.run_attempt }}"
     )
     promote = next(step for step in steps if step.get("id") == "promote-traffic")
     assert "steps.deploy-drive-worker.outcome == 'success'" in promote["if"]
+    assert "document-mode.outputs.configured" not in promote["if"]
     assert any(step.get("id") == "rollback-drive-worker" for step in steps)
 
 
@@ -302,6 +305,37 @@ def test_quarantined_drive_job_restores_exact_prior_state(monkeypatch, tmp_path,
     module.verify(snapshot, worker_origin=worker_origin)
 
 
+def test_production_drive_drain_accepts_30m_phase1_safety_cadence(monkeypatch, tmp_path):
+    """#9736 Phase 1 slows drive-work-drain-prod to */30 * * * * without breaking release capture."""
+    module = _module("work_drain_scheduler_snapshot_prod.py")
+    worker_origin = "https://consent-protocol-drive-worker-test.a.run.app"
+    name = "drive-work-drain-prod"
+    job = module._candidate_job(name, worker_origin)
+    raw = {
+        "name": f"projects/{module.PROJECT}/locations/{module.LOCATION}/jobs/{name}",
+        "httpTarget": {
+            "uri": job["uri"],
+            "httpMethod": job["httpMethod"],
+            "body": base64.b64encode(job["body"].encode()).decode(),
+            "headers": dict(job["headers"]),
+            "oidcToken": {
+                "serviceAccountEmail": job["serviceAccountEmail"],
+                "audience": job["audience"],
+            },
+        },
+        "schedule": "*/30 * * * *",
+        "timeZone": job["timeZone"],
+        "state": "ENABLED",
+        "attemptDeadline": job["attemptDeadline"],
+        "retryConfig": dict(job["retryConfig"]),
+    }
+    monkeypatch.setattr(module, "_job_names", lambda: {name})
+    monkeypatch.setattr(module, "_describe", lambda _: raw)
+    snapshot = tmp_path / "scheduler-30m.json"
+    module.capture(snapshot, worker_origin=worker_origin)
+    module.verify(snapshot, worker_origin=worker_origin)
+
+
 def test_production_preflight_rejects_unattested_oauth_and_wrong_picker(monkeypatch):
     module = _module("verify_prod_prerequisites.py")
     with pytest.raises(module.PrerequisiteError, match="attestation is missing"):
@@ -394,7 +428,10 @@ def test_first_production_worker_release_snapshots_absent_fixed_jobs(monkeypatch
         module.verify(snapshot, worker_origin=None)
 
 
-def test_older_target_keeps_release_tooling_but_cannot_enable_drive(tmp_path, monkeypatch):
+@pytest.mark.parametrize("frontend_mode", ["ordinary", "recovery", "auth-domain"])
+def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
+    tmp_path, monkeypatch, frontend_mode
+):
     """Run the actual checkout steps against an old commit without production Drive."""
     workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-production.yml").read_text())
     steps = {step["name"]: step for step in workflow["jobs"]["deploy"]["steps"]}
@@ -415,6 +452,19 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(tmp_path, mo
     git("init", "-q")
     git("config", "user.name", "Drive Release Test")
     git("config", "user.email", "drive-release@example.test")
+    frontend_paths = ("deploy/frontend-image.cloudbuild.yaml", "deploy/frontend.cloudbuild.yaml")
+    recovery_sha = "84b80bcab6b5b7a4de21a5a992d3c969dacba5b9"
+    recipe_source = (
+        "00507b68ea293524f73ad42b1839984bcaa46c98"
+        if frontend_mode == "auth-domain"
+        else recovery_sha
+    )
+    old_frontend = {
+        path: subprocess.check_output(  # noqa: S603 -- fixed recorded source, read-only Git.
+            ["git", "show", f"{recipe_source}:{path}"], cwd=ROOT, text=True
+        )
+        for path in frontend_paths
+    }
     old_paths = (
         "scripts/ci/resolve-cloud-run-deploy-revision.py",
         "scripts/ci/resolve-uat-verified-image.py",
@@ -437,6 +487,10 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(tmp_path, mo
         elif path in {"deploy/drive/verify_hashcoin_config.sh", "deploy/sso/bind_workos.sh"}:
             contents = (ROOT / path).read_text()
         write(path, contents)
+    for path, contents in old_frontend.items():
+        write(path, contents)
+    application_path = "hushh-webapp/recorded-application.ts"
+    write(application_path, "export const source = 'sealed application';\n")
     git("add", ".")
     git("commit", "-qm", "Old application target")
     old_sha = git("rev-parse", "HEAD")
@@ -444,6 +498,7 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(tmp_path, mo
     current_paths = production_release_tools(ROOT, old_paths)
     for path in current_paths:
         write(path, (ROOT / path).read_text())
+    write(application_path, "export const source = 'newer application';\n")
     registry = "consent-protocol/hushh_mcp/services/drive_prod_registry_provisioning.py"
     write(registry, "# Production Drive runtime support\n")
     git("add", ".")
@@ -464,6 +519,22 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(tmp_path, mo
     subprocess.run(  # noqa: S603 - execute the repo-authored release steps in an isolated fixture
         ["bash", "-c", checkout], cwd=repo, env=env, capture_output=True, text=True, check=True
     )
+    restore = steps["Restore reviewed frontend recipes for recorded recovery"]
+    assert restore["if"] == (
+        f"inputs.sha == '{recovery_sha}' && !inputs.frontend_auth_domain_refresh "
+        "&& inputs.restoration_validation_run == ''"
+    )
+    if frontend_mode == "recovery":
+        subprocess.run(  # noqa: S603 -- actual authored step, isolated historical checkout.
+            ["bash", "-c", restore["run"]],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    assert git("rev-parse", "HEAD") == old_sha
+    assert (repo / application_path).read_text() == "export const source = 'sealed application';\n"
     for companion in (
         "resolve-deploy-scope.py",
         "production_recovery_ci.py",
@@ -477,6 +548,12 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(tmp_path, mo
             ROOT / "scripts/ci" / companion
         ).read_text()
     for path in current_paths:
+        if path in frontend_paths:
+            expected = (
+                (ROOT / path).read_text() if frontend_mode == "recovery" else old_frontend[path]
+            )
+            assert (repo / path).read_text() == expected
+            continue
         # Main-owned helpers are consumed directly from RUNNER_TEMP.
         if path.endswith(
             (
@@ -491,6 +568,7 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(tmp_path, mo
                 "promotion_approval.py",
                 "resolve-cloud-run-serving-state.py",
                 "verify-prod-places-readiness.py",
+                "verify_release_cycle_guard.py",
                 "passkey-domain-aliases.json",
             )
         ):
@@ -561,6 +639,9 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(tmp_path, mo
     )
     assert (runner / "release-tools/verify-prod-places-readiness.py").read_text() == (
         ROOT / "scripts/ci/verify-prod-places-readiness.py"
+    ).read_text()
+    assert (runner / "release-tools/verify_release_cycle_guard.py").read_text() == (
+        ROOT / "scripts/ci/verify_release_cycle_guard.py"
     ).read_text()
     assert (repo / "scripts/ci/process_group.py").read_text() == (
         ROOT / "scripts/ci/process_group.py"

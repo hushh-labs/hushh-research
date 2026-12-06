@@ -1,91 +1,88 @@
-<h1 align="center">Private Agent One</h1>
-
 <p align="center">
-  <strong>The Private Agent Platform</strong><br/>
-  <em>Consent-first private agents & scoped information infrastructure.</em><br/>
-  <em>Your information. Your vault. Your private agents.</em>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/hussh-one-hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/hussh-one-hero-light.png" />
+    <img alt="hussh One: Your private AI. Your information." src="docs/assets/brand/hussh-one-hero-light.png" width="100%" />
+  </picture>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Hussh-Consent--First-0f172a?style=flat-square" alt="Hussh Consent First"/>
-  <img src="https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js&logoColor=white" alt="Next.js 16"/>
-  <img src="https://img.shields.io/badge/FastAPI-Python_3.13-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI Python 3.13"/>
-  <img src="https://img.shields.io/badge/Google%20ADK-Agent%20Runtime-4285F4?style=flat-square&logo=google&logoColor=white" alt="Google ADK"/>
-  <br/>
-  <img src="https://img.shields.io/badge/A2A-Google%20Compatible-1a73e8?style=flat-square" alt="Google A2A Compatible"/>
-  <img src="https://img.shields.io/badge/MCP-Developer%20Surface-7c3aed?style=flat-square" alt="MCP Developer Surface"/>
-  <img src="https://img.shields.io/badge/License-Apache%202.0-d22128?style=flat-square" alt="Apache 2.0"/>
-  <a href="https://discord.gg/fd38enfsH5"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord"/></a>
+  <a href="https://one.hussh.si/"><strong>one.hussh.si</strong></a> &middot;
+  <a href="#what-one-puts-in-your-hands">Overview</a> &middot;
+  <a href="#how-it-protects-your-information">How It Works</a> &middot;
+  <a href="#quick-start">Quick Start</a> &middot;
+  <a href="docs/README.md">Docs</a> &middot;
+  <a href="#community">Community</a> &middot;
+  <a href="LICENSE">Apache-2.0</a>
 </p>
 
-**Hussh is your personal agent for the digital world—trusted by design, consent-first by default, and accountable only to you.**
+Most AI tools ask you to hand over your emails, calendar, finances, and documents to servers you do not control. **`hussh`** flips that model: your information stays encrypted with keys only you hold, and **One** is your private [Personal Information Agent](docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity) across Web, iOS, and Android that works strictly for you.
 
-“An agent should work for the person whose life it touches.” The approved
-[Personal Data Agent identity](docs/product/principles/agent-ontology.md#personal-data-agent-founder-identity)
-guides product decisions: duty of care, discretion, consent and your information
-as your private capital. Hussh is the platform; One is your private agent.
+## What One puts in your hands
 
-This monorepo contains the web and native apps, agent runtime, consent protocol,
-and deployment tooling. People can use the Shared runtime or connect a private
-agent in their own Google Cloud or Microsoft Azure environment.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/one-product-ecosystem-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/one-product-ecosystem-light.png" />
+    <img alt="What hussh One puts in your hands: Personal Vault, One and Specialists, Explicit Consent, Sovereign Compute" src="docs/assets/brand/one-product-ecosystem-light.png" width="100%" />
+  </picture>
+</p>
 
-One helps you remember, understand and act across your digital life. Connect the
-services you choose, work with your private information, and review requests to
-share it. [Explore the product](docs/product/README.md) and its
-[capability boundaries](docs/product/capabilities.md).
+- **A Private Vault Only You Can Unlock:** Your notes, documents, and personal memory are encrypted on your device before anything reaches cloud storage. Not even `hussh` holds your decryption key.
+- **One Agent, Focused Specialists:** Ask **One** to organize email and calendar, search encrypted files, analyze your finances (through **Kai**, One's finance specialist), browse the web under your supervision, or talk hands-free with live voice.
+- **Share by Explicit Consent, Never by Default:** Whenever you want to share one receipt, one financial summary, or one specific slice of context with a person, advisor, or external AI tool (using our consent protocol `PCHP` and `@hushh/mcp`), you approve the exact scope and can revoke it anytime.
+- **Run Your Agent Wherever You Trust Most:** Choose between managed single-use cloud sandboxes, your own cloud account, or your own computer.
+
+## Choose where your agent runs
+
+Every person starts with the same private app on Web, iOS, or Android and chooses where **One** executes:
+
+1. **`hussh` Confidential Sandbox (Managed, `$0` idle):** Ready in seconds on isolated single-use Google Cloud containers (`2 vCPU / 4 GiB`). Your sandbox wakes on demand, wipes local scratch when done, and retires after 10 minutes of inactivity.
+2. **Bring Your Own Cloud (BYOC):** Deploy **One** inside your own Google Cloud project or Microsoft Azure subscription using your own encryption keys and cloud storage bucket.
+3. **Your Own Computer (`Puppy`):** Connect **One** to a local AI model running right on your laptop or desktop so prompts stay on your personal hardware with zero silent cloud fallback.
 
 ## Visual Map
 
+<a id="how-it-protects-your-information"></a>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/one-how-it-works-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/one-how-it-works-light.png" />
+    <img alt="How hussh One protects your information across Your Device, Isolated Agent One, and Approved Services" src="docs/assets/brand/one-how-it-works-light.png" width="100%" />
+  </picture>
+</p>
+
 ```mermaid
 flowchart TB
-  accTitle: One platform and owner-cloud boundaries
-  accDescr: The app uses the hub for coordination and admitted direct routes for a private agent. Shared is a separate selected runtime.
-  app["One app<br/>Web · iOS · Android"]
-  hub["Hussh control plane<br/>Identity · consent · placement · releases"]
-  shared["Shared runtime<br/>Managed AI and consented foreground tools"]
-  pod["Owner's private agent<br/>Google Cloud or Microsoft Azure"]
-  ai["Owner-selected AI connection"]
-  storage["Owner-cloud encrypted storage<br/>Recovery · Files"]
-  puppy["Puppy on a trusted computer<br/>BYOC grant and signed binding"]
+  device["Your Device<br/>Web · iOS · Android · Vault Keys"]
+  control["hussh Control Plane<br/>Identity · Consent · Wake"]
+  edge["Stateless TLS Edge Gateway"]
+  runtime["Isolated Agent One Runtime<br/>Managed Sandbox · Your Cloud · Your Computer"]
+  storage["Encrypted Personal Storage"]
+  sentinel["Out-of-Sandbox Sentinel Proxy"]
+  services["Only Services You Approve"]
 
-  app -->|Coordination| hub
-  app -->|Explicit Shared selection| shared
-  app <-->|Admitted direct connection| pod
-  hub -->|Signed coordination| pod
-  pod --> ai
-  pod <--> storage
-  pod <-->|Private relay| puppy
+  device -->|"Signed consent"| control
+  device <-->|"Direct encrypted TLS"| edge
+  edge --> runtime
+  control -->|"Zero-content wake"| runtime
+  runtime <-->|"Ciphertext only"| storage
+  runtime --> sentinel
+  sentinel --> services
 ```
 
-See the [architecture index](docs/architecture/README.md) for detailed
-system, runtime, flow, deployment, and information-boundary views.
+Explore [System Architecture](docs/architecture/system.md), [Hosting and Confidential Sandbox](docs/architecture/modules/hosting.md), and the [12-module architecture atlas](docs/architecture/README.md#modules).
 
-## Product boundaries
+## Start here by persona
 
-- **One** coordinates specialists through the existing ADK, consent, and action contracts.
-- **Files** has a dedicated explorer and specialist. Shared Files uses browser-side
-  encryption and remains subject to its pilot gates; private Files requires a supported pod.
-- **Puppy** uses a trusted device and owner-approved private relay on BYOC.
-- **Updates** are managed for Shared. Private-pod installation requires approval for
-  the exact release, followed by recovery and installed-version verification.
-- **Computer Use** shares the owner pod and remains gated by exact cloud, image,
-  model and lifecycle qualification. Chromium’s internal sandbox is enabled on
-  GCP and explicitly disabled in Azure’s reviewed configuration; the whole owner
-  container is the compromise boundary. A configured pod alone is not acceptance.
-
-The [private-agent north star](docs/product/principles/private-agent-requirements.md)
-owns custody, processing consent, recovery, revocation, and erasure requirements.
-[Operational acceptance](docs/operations/acceptance/private-agents.md) separates source capabilities from installed verification.
-
-## Repository
-
-| Home | Responsibility |
+| Who you are | Best starting path |
 | --- | --- |
-| [hushh-webapp](hushh-webapp) | Next.js, React, and Capacitor experience for Web, iOS, and Android |
-| [consent-protocol](consent-protocol) | FastAPI, PKM, consent, ADK agents, and MCP |
-| [packages](packages) | Shared packages and developer integrations |
-| [docs](docs) | Product, architecture, development, operations and roadmap |
-| [.agents](.agents/README.md) | Authored development instructions, skills, workflows, and engineering lanes |
+| **New to `hussh`** | [Product overview](docs/product/README.md) · [Personal Information Agent principles](docs/product/principles/agent-ontology.md) |
+| **Cloud & sandbox engineers** | [System architecture](docs/architecture/system.md) · [Hosting & Confidential Sandbox](docs/architecture/modules/hosting.md) · [MicroVM & Google ACE architecture](docs/roadmap/personal-agent/agent-sandbox-microvm-plan.md) |
+| **App & protocol builders** | [Getting started](docs/development/guides/getting-started.md) · [Repository map](docs/development/repository-map.md) · [Contributor guide](contributing.md) |
+| **Operators & self-hosters** | [Operations runbooks](docs/operations/README.md) · [Environments](docs/operations/environments.md) · [Portable Kubernetes manifests](deploy/agent-sandbox/README.md) |
+| **Coding agents** | [AGENTS.md](AGENTS.md) · [llms.txt](llms.txt) · [`.agents` framework](.agents/README.md) |
 
 ## Quick start
 
@@ -96,7 +93,7 @@ cd hushh-research
 ./bin/hushh doctor --mode local
 ```
 
-For local development, run each component in its own terminal:
+Start each local service in its own terminal:
 
 ```bash
 ./bin/hushh proxy --mode local
@@ -104,19 +101,37 @@ For local development, run each component in its own terminal:
 ./bin/hushh web --mode local
 ```
 
-See [Getting started](docs/development/guides/getting-started.md) for prerequisites and
-[environment profiles](docs/operations/environments.md) for backend selection.
-The protocol package also supports its [standalone workflow](consent-protocol/README.md).
+See [Getting started](docs/development/guides/getting-started.md) for prerequisites, [environments](docs/operations/environments.md) for profiles, and [consent-protocol](consent-protocol/README.md) for standalone backend development.
 
-## Read next
+## Repository map
 
-| Audience | Start here |
+| Directory | Purpose |
 | --- | --- |
-| Understand One | [Product](docs/product/README.md) · [system architecture](docs/architecture/README.md) · [principles](docs/product/principles/README.md) |
-| Contributors | [Contributor guide](contributing.md) · [project map](docs/development/repository-map.md) · [testing](TESTING.md) |
-| Operators | [Operations index](docs/operations/README.md) · [CI](docs/operations/releases/ci.md) |
-| Coding agents | [AGENTS.md](AGENTS.md) · [development system](.agents/README.md) |
+| [hushh-webapp](hushh-webapp) | Next.js 16, React 19, and Capacitor app for Web, iOS, and Android |
+| [consent-protocol](consent-protocol) | FastAPI runtime, consent protocol (`PCHP`), encrypted memory, Google ADK agents, and MCP server |
+| [deploy/agent-sandbox](deploy/agent-sandbox/README.md) | Portable `kubernetes-sigs/agent-sandbox` manifests, warm pool, Sentinel proxy, and network policies |
+| [packages](packages) | Shared packages and external developer integrations (`@hushh/mcp`) |
+| [docs](docs/README.md) | Product, architecture, development, operations, and roadmap documentation |
+| [.agents](.agents/README.md) | Portable coding-agent instructions, skills, workflows, and verification gates |
 
-First-party code is Apache-2.0. Sign commits with `git commit -s` and follow the
-existing verification and release gates. Main, UAT, and production promotion retain
-separate authority.
+## Community
+
+- **Join the community:** Connect with builders and users in our [Community chat](https://discord.gg/fd38enfsH5).
+- **Contribute:** Read the [Contributor guide](contributing.md) and [Testing guide](TESTING.md) to open your first pull request.
+- **Issues and feedback:** File bugs, architecture questions, and proposals in [GitHub Issues](https://github.com/hushh-labs/hushh-research/issues).
+- **License:** First-party code is open source under [Apache-2.0](LICENSE).
+
+## Working with coding agents
+
+Human clarity leads every page in this repository, while machine-readable operating contracts, invariants, and verification commands live in [AGENTS.md](AGENTS.md), [llms.txt](llms.txt), and collapsible `For coding agents` sections across the docs.
+
+<details>
+<summary><strong>For coding agents: entrypoint and verification gates</strong></summary>
+
+1. Read [AGENTS.md](AGENTS.md) and [`.agents/instructions.md`](.agents/instructions.md) first; they form the portable operating contract inherited by every coding agent.
+2. Read [llms.txt](llms.txt) for a one-hop index of canonical architecture, contract, and operations docs.
+3. Route recurring workflows through [`.agents/README.md`](.agents/README.md) and `./bin/hushh agents route-task <workflow-id>`.
+4. Never create vendor-specific agent trees (`.claude`, `.codex`, `.qwen`) or duplicate instruction copies.
+5. Sign commits with `git commit -s` and run `./bin/hushh docs verify` and affected package checks before pushing. Merging never deploys automatically.
+
+</details>

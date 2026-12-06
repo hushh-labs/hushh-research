@@ -13,6 +13,10 @@ import { Capacitor } from "@capacitor/core";
 import { ConnectorsPanel, type ConnectorsPanelPresentation } from "@/components/agent/connectors-panel";
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { snapshotVaultSessionEpoch, advanceVaultSessionEpoch } from '@/lib/vault/session-epoch';
+import { useNativeConnectors } from '@/components/profile/use-native-connectors';
+import type { NativeDrawerChoice } from '@/lib/capacitor/native-drawers';
+
+vi.mock('@/lib/capacitor/session-privacy', () => ({ nativePrivacyObservation: () => ({ state: { appIsActive: true, shielded: false } }) }));
 
 describe('private Google transition owner review', () => {
   const terms = { services: ['gmail', 'drive'] as const, scope: 'all_google_project_grants' as const };
@@ -134,16 +138,66 @@ describe("supported connector catalog", () => {
   });
   afterEach(() => { cleanup(); publishValidatedAuthSessionPrincipal(null); });
 
-  it('private placement mounts only pod connectors and does not claim management access from a connection receipt', async () => {
+  it('private placement mounts only pod connectors, uses 1-row progressive disclosure, and drills cleanly into Google and Plaid details', async () => {
     state.privatePlacement.mockResolvedValue(true);
+    state.financial = {
+      loading: false,
+      error: null,
+      data: {
+        data: {
+          connections_v1: {
+            item_1: {
+              item_id: "item_1",
+              institution_name: "First Platypus Bank",
+              status: "active",
+              last_refreshed_at: "2026-11-19T12:00:00Z",
+            },
+          },
+          derived_v1: {
+            schema: "plaid-derived-v1",
+            net_worth: { value: 115000 },
+            liquid_cash: { value: 50000 },
+            investable_assets: { value: 65000 },
+          },
+          summary: {
+            schema: "plaid-summary-v1",
+            net_worth_band: "$100k-$250k",
+          },
+        },
+      },
+    };
     const view = render(<ConnectorsPanel open surface="profile" showAccessDetails {...callbacks} />);
     expect(await screen.findByTestId('private-google-connectors')).toBeInTheDocument();
+    expect(await screen.findByTestId('private-plaid-connectors')).toBeInTheDocument();
+    expect(screen.getByTestId('private-connector-row-plaid')).toBeInTheDocument();
+    expect(screen.getByTestId('private-stripe-settings-group')).toBeInTheDocument();
+    expect(document.querySelector('img[data-connector-brand="plaid"][src="/icons/connectors/plaid.svg"]')).not.toBeNull();
+    expect(document.querySelector('img[data-connector-brand="stripe"][src="/icons/connectors/stripe.svg"]')).not.toBeNull();
     expect(screen.getByText('Use your calendar to help plan your time.')).toBeInTheDocument();
-    expect(await screen.findAllByRole('button', { name: 'Allow changes' })).toHaveLength(2);
-    expect(screen.getAllByText('Connected · reading only')).toHaveLength(2);
+    expect(await screen.findAllByText('Connected · reading only')).toHaveLength(2);
+    // Strict 1-row progressive disclosure: root list keeps action buttons and bank sub-rows inside detail views.
+    expect(screen.queryByRole('button', { name: 'Allow changes' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('private-plaid-bank-item_1')).not.toBeInTheDocument();
     expect(state.ownerPodRequest).toHaveBeenCalledTimes(4);
     expect(state.overview).not.toHaveBeenCalled();
     expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
+
+    // Drilling into Gmail exposes Allow changes, Disconnect, Check connection, and Background preparation.
+    fireEvent.click(within(screen.getByTestId('private-connector-row-gmail')).getByRole('button'));
+    const gmailDetail = await screen.findByTestId('private-connector-detail-gmail');
+    expect(within(gmailDetail).getByRole('button', { name: 'Allow changes' })).toBeEnabled();
+    expect(within(gmailDetail).getByRole('button', { name: 'Disconnect' })).toHaveAttribute('data-connector-action', 'destructive');
+    expect(within(gmailDetail).getByRole('button', { name: 'Check connection' })).toBeEnabled();
+
+    // Drilling into Plaid shows projection summary, primary Add bank, Refresh live, and connected bank Disconnect.
+    view.rerender(<ConnectorsPanel open surface="profile" activeConnector="plaid" showAccessDetails {...callbacks} />);
+    const plaidDetail = await screen.findByTestId('private-connector-detail-plaid');
+    expect(within(plaidDetail).getByTestId('private-plaid-projection-summary')).toHaveTextContent('Net worth $115,000');
+    expect(within(plaidDetail).getByRole('button', { name: 'Add bank' })).toHaveAttribute('data-connector-action', 'primary');
+    expect(within(plaidDetail).getByRole('button', { name: 'Refresh live' })).toHaveAttribute('data-connector-action', 'secondary');
+    expect(within(plaidDetail).getByText('First Platypus Bank')).toBeInTheDocument();
+    expect(within(plaidDetail).getByRole('button', { name: 'Disconnect' })).toHaveAttribute('data-connector-action', 'destructive');
+
     state.token = null;
     view.rerender(panel());
     expect(await screen.findByText('Sign in and unlock your vault to connect Google.')).toBeInTheDocument();
@@ -168,6 +222,18 @@ describe("supported connector catalog", () => {
     view.rerender(<RetainedHarness />);
     expect(state.privatePlacement).toHaveBeenCalledTimes(2);
     expect(state.overview).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('shows private Calendar changes only from the confirmed manage capability (%s)', async manage => {
+    state.privatePlacement.mockResolvedValue(true);
+    state.ownerPodRequest.mockImplementation(async (path: string) => new Response(JSON.stringify({
+      connectorId: path.split('/')[1], status: 'connected', accessLevel: 'manage', capabilities: { read: true, manage },
+    })));
+    render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks} />);
+    const permissions = await screen.findByRole('group', { name: 'Calendar permissions' });
+    expect(within(permissions).getByText('Create events').parentElement).toHaveTextContent(manage ? 'Allowed · review required' : 'Not enabled');
+    expect(state.calendarStartConnect).not.toHaveBeenCalled();
+    expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
   });
 
   it("explains app access alongside the existing guarded disconnect action", async () => {
@@ -971,7 +1037,7 @@ describe("supported connector catalog", () => {
     expect(screen.queryByRole("button", { name: "Close connectors" })).not.toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Search connectors" })).not.toBeInTheDocument();
     expect(screen.getByTestId("profile-connector-row-calendar")).toHaveTextContent(
-      "Plan around your schedule.",
+      "Schedule & availability",
     );
     const calendarRow = screen.getByRole("button", { name: /^Calendar/ });
     fireEvent.click(calendarRow);
@@ -1007,16 +1073,31 @@ describe("supported connector catalog", () => {
     expect(state.startOAuthConnect).not.toHaveBeenCalled();
   });
 
-  it("offers explicit Gmail draft permission only for a connected account without it", async () => {
-    state.gmailStatus = { connected: true, compose_permission_granted: false };
+  it("offers explicit Gmail draft and organize permissions plus one-click enable-all when multiple permissions are missing", async () => {
+    state.gmailStatus = {
+      connected: true,
+      send_permission_granted: true,
+      compose_permission_granted: false,
+      modify_permission_granted: false,
+    };
     render(panel());
     fireEvent.click(await screen.findByRole("button", { name: "Gmail" }));
     expect(screen.getByRole("button", { name: "Enable Gmail drafts" })).toBeInTheDocument();
-    state.gmailStatus = { connected: true, compose_permission_granted: true };
+    expect(screen.getByRole("button", { name: "Enable Gmail organize" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enable all Mail permissions" })).toBeInTheDocument();
+
+    state.gmailStatus = {
+      connected: true,
+      send_permission_granted: true,
+      compose_permission_granted: true,
+      modify_permission_granted: true,
+    };
     cleanup();
     render(panel());
     fireEvent.click(await screen.findByRole("button", { name: "Gmail" }));
     expect(screen.queryByRole("button", { name: "Enable Gmail drafts" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enable Gmail organize" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enable all Mail permissions" })).not.toBeInTheDocument();
   });
 
   it("requests the Gmail send grant during the first native connection", async () => {
@@ -1031,7 +1112,11 @@ describe("supported connector catalog", () => {
         idToken: "synthetic-firebase-token", userId: "owner-a", purpose: "send",
       }));
       expect(state.connectGmail).toHaveBeenCalledWith({
-        serverClientId: "native-client", purpose: "send", preserveSend: false, preserveModify: false,
+        serverClientId: "native-client",
+        purpose: "send",
+        preserveSend: false,
+        preserveModify: false,
+        loginHint: "login@example.invalid",
       });
       expect(state.completeNativeConnect).toHaveBeenCalledWith({
         idToken: "synthetic-firebase-token", userId: "owner-a", serverAuthCode: "one-time-code", purpose: "send",
@@ -1054,7 +1139,11 @@ describe("supported connector catalog", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Gmail" }));
       fireEvent.click(screen.getByRole("button", { name: "Enable Gmail drafts" }));
       await waitFor(() => expect(state.connectGmail).toHaveBeenCalledWith({
-        serverClientId: "native-client", purpose: "compose", preserveSend: true, preserveModify: true,
+        serverClientId: "native-client",
+        purpose: "compose",
+        preserveSend: true,
+        preserveModify: true,
+        loginHint: "login@example.invalid",
       }));
     } finally {
       vi.mocked(Capacitor.isNativePlatform).mockRestore();
@@ -1079,7 +1168,7 @@ describe("supported connector catalog", () => {
     state.overview.mockResolvedValue(overview([{ ...catalogItem, connectorId: "google_drive", displayName: "Duplicate Drive" }]));
     render(panel());
     await waitFor(() => expect(state.overview).toHaveBeenCalled());
-    expect(screen.getAllByText("Google Drive")).toHaveLength(1);
+    expect(await screen.findAllByText("Google Drive")).toHaveLength(1);
     expect(screen.queryByText("Duplicate Drive")).not.toBeInTheDocument();
   });
 
@@ -1092,7 +1181,7 @@ describe("supported connector catalog", () => {
     ]));
     render(panel());
     await waitFor(() => expect(state.overview).toHaveBeenCalled());
-    const connected = within(screen.getByRole("region", { name: "Connected" }));
+    const connected = within(await screen.findByRole("region", { name: "Connected" }));
     expect(connected.getByText("Calendar")).toBeInTheDocument();
     expect(connected.getByText("Plaid")).toBeInTheDocument();
     expect(screen.queryByText("Duplicate Calendar")).not.toBeInTheDocument();
@@ -1119,6 +1208,15 @@ describe("supported connector catalog", () => {
       fireEvent.click(screen.getByRole("button", { name: "Calendar", exact: true }));
       expect(within(screen.getByRole("region", { name: "Calendar details" })).getByText("Connected as schedule@example.invalid")).toBeInTheDocument();
     }
+  });
+
+  it("states that Mail is connected once, on the account line", async () => {
+    state.gmailStatus = { connected: true, google_email: "mail@example.invalid" };
+    render(panel());
+    fireEvent.click(await screen.findByRole("button", { name: "Gmail" }));
+    const mail = within(await screen.findByRole("region", { name: "Gmail" }));
+    expect(mail.getByText("Connected as mail@example.invalid")).toBeInTheDocument();
+    expect(mail.queryByText("Connected", { exact: true })).not.toBeInTheDocument();
   });
 
   it("retains each account while sign-in needs to be refreshed", async () => {
@@ -1218,6 +1316,69 @@ describe("supported connector catalog", () => {
     await waitFor(() => expect(state.calendarRefresh).toHaveBeenCalledOnce());
   });
 
+  it("shows only verified Calendar permissions and upgrades through Google's consent sheet", async () => {
+    const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const readScopes = 'https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.freebusy';
+    state.calendar = { connected: true, loaded: true, error: null, status: {
+      configured: true, connected: true, status: 'connected', access_level: 'read', scope_csv: readScopes, calendar_list_access: false,
+    } };
+    const view = render(<ConnectorsPanel open activeConnector="calendar" {...callbacks} />);
+    const permissions = await screen.findByRole('group', { name: 'Calendar permissions' });
+    const permission = (label: string) => within(permissions).getByText(label).parentElement;
+    expect(permission('Read events')).toHaveTextContent('Allowed');
+    expect(permission('Check availability')).toHaveTextContent('Allowed');
+    expect(permission('View calendars')).toHaveTextContent('Not enabled');
+    expect(permission('Create events')).toHaveTextContent('Not enabled');
+    expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
+    state.calendarStartNativeConnect.mockResolvedValue({ server_client_id: 'native-client', access_level: 'manage', include_calendar_list: true, include_meeting_files: true, state: 'signed-state' });
+    state.connectCalendar.mockResolvedValue({ serverAuthCode: 'synthetic-code' });
+    state.calendarCompleteNativeConnect.mockResolvedValue({ connected: true, status: 'connected', access_level: 'read' });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable calendar changes' }));
+    await waitFor(() => expect(state.calendarCompleteNativeConnect).toHaveBeenCalledOnce());
+    expect(state.calendarStartNativeConnect).toHaveBeenCalledWith(expect.objectContaining({ accessLevel: 'manage', includeCalendarList: true }));
+    expect(state.connectCalendar).toHaveBeenCalledWith(expect.objectContaining({ accessLevel: 'manage', includeCalendarList: true }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enable calendar changes' })).toBeEnabled());
+    expect(permission('Create events')).toHaveTextContent('Not enabled');
+
+    state.calendar.status = { ...state.calendar.status, access_level: 'manage',
+      scope_csv: 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy', calendar_list_access: true };
+    view.rerender(<ConnectorsPanel open activeConnector="calendar" {...callbacks} />);
+    expect(permission('View calendars')).toHaveTextContent('Allowed');
+    for (const label of ['Create events', 'Reschedule events', 'Cancel events', 'Respond to invitations'])
+      expect(permission(label)).toHaveTextContent('Allowed · review required');
+    expect(screen.queryByRole('button', { name: 'Enable calendar changes' })).not.toBeInTheDocument();
+    native.mockRestore();
+  });
+
+  it.each(['missing scopes', 'needs reauth'] as const)('does not claim Calendar changes with %s', async reason => {
+    state.calendar = { connected: reason !== 'needs reauth', loaded: true, error: null, status: {
+      connected: true, status: reason === 'needs reauth' ? 'needs_reauth' : 'connected', access_level: 'manage', scope_csv: '',
+    } };
+    render(<ConnectorsPanel open activeConnector="calendar" {...callbacks} />);
+    await screen.findByRole('region', { name: 'Calendar details' });
+    expect(screen.queryByText('Allowed · review required')).not.toBeInTheDocument();
+    if (reason === 'needs reauth') expect(screen.queryByRole('group', { name: 'Calendar permissions' })).not.toBeInTheDocument();
+  });
+
+  it("uses the same verified Calendar permissions and guarded upgrade action in native details", async () => {
+    state.calendar = { connected: true, loaded: true, error: null, status: {
+      connected: true, status: 'connected', access_level: 'read', scope_csv: 'https://www.googleapis.com/auth/calendar.events.readonly',
+    } };
+    let presentation: ConnectorsPanelPresentation | undefined;
+    render(<ConnectorsPanel open activeConnector="calendar" {...callbacks} render={model => { presentation = model; return model.webBody; }} />);
+    await screen.findByRole('group', { name: 'Calendar permissions' });
+    const { result, rerender } = renderHook(({ owner }) => useNativeConnectors(presentation, owner, true), { initialProps: { owner: 'owner-a' } });
+    const rows = result.current.pages.at(-1)!.sections.flatMap(section => section.rows);
+    expect(rows.find(row => row.label === 'Read events')?.detail).toBe('Allowed');
+    expect(rows.find(row => row.label === 'Create events')?.detail).toBe('Not enabled');
+    const enable = rows.find(row => row.label === 'Enable calendar changes')!;
+    const retired = result.current.rows.get(enable.id)!;
+    rerender({ owner: 'replacement' });
+    await act(async () => retired({ rowId: enable.id } as NativeDrawerChoice));
+    expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
+    expect(state.calendarStartConnect).not.toHaveBeenCalled();
+  });
+
   it("keeps Calendar copy concise before and after connection", async () => {
     const view = render(panel());
     fireEvent.click(await screen.findByRole("button", { name: "Calendar" }));
@@ -1229,15 +1390,18 @@ describe("supported connector catalog", () => {
       within(calendar).getByRole("heading", { name: "Google Calendar" }),
     ).toBeInTheDocument();
     expect(
-      within(calendar).getByText("Plan around your schedule."),
+      within(calendar).getByText("Schedule & availability"),
     ).toBeInTheDocument();
-    expect(within(calendar).getByText("Not connected")).toBeInTheDocument();
+    expect(within(calendar).queryByText("Not connected")).not.toBeInTheDocument();
     expect(
       within(calendar).getByRole("button", { name: "Connect Calendar" }),
     ).toBeInTheDocument();
     expect(
-      within(calendar).getByText("Private by default. Disconnect anytime."),
+      within(calendar).getByRole("button", { name: "Use another account" }),
     ).toBeInTheDocument();
+    expect(
+      within(calendar).queryByText("Private by default. Disconnect anytime."),
+    ).not.toBeInTheDocument();
 
     state.calendar = {
       connected: false,
@@ -1249,13 +1413,15 @@ describe("supported connector catalog", () => {
 
     expect(
       await within(calendar).findByText(
-        "Reconnect to keep planning around your schedule.",
+        "Reconnect to check your schedule.",
       ),
     ).toBeInTheDocument();
-    expect(within(calendar).getByText("Reconnect needed")).toBeInTheDocument();
     expect(
-      within(calendar).getByRole("button", { name: "Reconnect Calendar" }),
+      within(calendar).getByText("Sign-in needed · account details unavailable"),
     ).toBeInTheDocument();
+    expect(
+      within(calendar).getAllByRole("button", { name: "Reconnect Calendar" }).length,
+    ).toBeGreaterThanOrEqual(1);
 
     state.calendar = {
       connected: true,
@@ -1267,16 +1433,19 @@ describe("supported connector catalog", () => {
 
     expect(
       await within(calendar).findByText(
-        "Agent One can help schedule meetings. You approve every change.",
+        "Schedule & availability · changes require approval",
       ),
     ).toBeInTheDocument();
-    expect(within(calendar).getByText("Connected")).toBeInTheDocument();
+    expect(within(calendar).getByText("Account details unavailable")).toBeInTheDocument();
     expect(
       within(calendar).getByRole("button", { name: "Disconnect Calendar" }),
     ).toBeInTheDocument();
     expect(
-      within(calendar).getByText("Disconnect anytime."),
+      within(calendar).getByRole("button", { name: "Add another account" }),
     ).toBeInTheDocument();
+    expect(
+      within(calendar).queryByText("Disconnect anytime."),
+    ).not.toBeInTheDocument();
 
     state.calendar = {
       connected: true,
@@ -1288,7 +1457,7 @@ describe("supported connector catalog", () => {
 
     expect(
       await within(calendar).findByText(
-        "Agent One can check your availability.",
+        "Availability & schedule",
       ),
     ).toBeInTheDocument();
   });
@@ -1547,13 +1716,18 @@ describe("supported connector catalog", () => {
         idToken: "synthetic-firebase-token",
         userId: "owner-a",
         accessLevel: "manage",
+        loginHint: "login@example.invalid",
         includeMeetingFiles: true,
+        includeMailAccess: true,
       });
       expect(await screen.findByText("Finish signing in with Google in the window that opened.")).toBeInTheDocument();
       const attempt = attemptOf(popup);
       expect(attempt?.service).toBe("calendar");
       // The attempt marker in the popup carries no OAuth state or credentials.
       expect(popup.sessionStorage.getItem(ATTEMPT_KEY)).not.toContain("synthetic=calendar");
+
+      expect(state.calendarStatus).toHaveBeenCalledOnce();
+      state.calendarStatus.mockClear();
 
       // Negative controls: none of these may settle the attempt.
       await post(settlement(attempt!.attemptId), popup, "https://attacker.invalid");
@@ -1629,6 +1803,8 @@ describe("supported connector catalog", () => {
       vi.spyOn(window, "open").mockReturnValue(popup);
       await openCalendar();
       await waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
+      expect(state.calendarStatus).toHaveBeenCalledOnce();
+      state.calendarStatus.mockClear();
       const attempt = attemptOf(popup)!;
       fireEvent.click(screen.getByRole("button", { name: "Cancel sign-in" }));
       expect(await screen.findByText("Calendar not connected.")).toBeInTheDocument();
@@ -1660,7 +1836,13 @@ describe("supported connector catalog", () => {
       await openCalendar();
       expect(await screen.findByText("Calendar connected.")).toBeInTheDocument();
       expect(open).not.toHaveBeenCalled();
-      expect(state.connectCalendar).toHaveBeenCalledExactlyOnceWith({ serverClientId: "native-client", accessLevel: "manage", includeCalendarList: true, includeMeetingFiles: true });
+      expect(state.connectCalendar).toHaveBeenCalledExactlyOnceWith({
+        serverClientId: "native-client",
+        accessLevel: "manage",
+        includeCalendarList: true,
+        includeMeetingFiles: true,
+        loginHint: "login@example.invalid",
+      });
       expect(state.calendarCompleteNativeConnect).toHaveBeenCalledExactlyOnceWith({
         idToken: "synthetic-firebase-token",
         userId: "owner-a",
@@ -1733,7 +1915,7 @@ describe("supported connector catalog", () => {
       expect(screen.getByText("Agent One works while you’re away.")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Retry Drive" })).not.toBeInTheDocument();
       expect(screen.getByText("Sharing and approval")).toBeInTheDocument();
-      expect(screen.getByText(/Sharing a file needs your approval, document trust, or an accepted connection in your Trusted Circle/)).toBeInTheDocument();
+      expect(screen.getByText(/Sharing a file requires your approval\. One inspects matching Drive files on demand/)).toBeInTheDocument();
       expect(state.liveBackground).toHaveBeenCalledWith("synthetic-owner-token");
       fireEvent.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
@@ -1859,6 +2041,110 @@ describe("supported connector catalog", () => {
       expect(await screen.findByRole("button", { name: "Enable full Drive access" })).toBeInTheDocument();
       expect(screen.queryByRole("switch", { name: "Background Drive access" })).not.toBeInTheDocument();
       expect(state.liveBackground).not.toHaveBeenCalled();
+    });
+
+    it("renders the subtle Google Apps clearance disclaimer only on Production while keeping connect actions enabled", async () => {
+      try {
+        vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+        const view = render(<ConnectorsPanel open {...callbacks} />);
+        expect(await screen.findByTestId("connector-google-clearance-note")).toHaveTextContent(
+          "Google Apps (Gmail, Calendar, Drive) are undergoing Google clearance; public sign-in may be limited.",
+        );
+        view.unmount();
+
+        vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+        render(<ConnectorsPanel open {...callbacks} />);
+        await waitFor(() => expect(state.overview).toHaveBeenCalled());
+        await screen.findByText("Google Drive");
+        expect(screen.queryByTestId("connector-google-clearance-note")).not.toBeInTheDocument();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
+  describe("Plaid live amounts and scope projection", () => {
+    it("displays live bank balances, projected Financial Summary and Investment Portfolio scopes, and Refresh live + Add bank controls", async () => {
+      state.overview.mockResolvedValue(overview([]));
+      state.financial = {
+        loading: false,
+        error: null,
+        data: {
+          data: {
+            connections_v1: {
+              item_1: {
+                item_id: "item_1",
+                institution_name: "First Platypus Bank",
+                status: "active",
+                last_refreshed_at: "2026-11-19T12:00:00Z",
+              },
+            },
+            accounts_v1: {
+              "item_1:chk": {
+                account_id: "chk",
+                item_id: "item_1",
+                type: "depository",
+                balances: { current: 50000, available: 50000, limit: null, iso_currency_code: "USD" },
+                duplicate_of: null,
+              },
+              "item_1:inv": {
+                account_id: "inv",
+                item_id: "item_1",
+                type: "investment",
+                balances: { current: 65000, available: null, limit: null, iso_currency_code: "USD" },
+                duplicate_of: null,
+              },
+            },
+            holdings_v1: {
+              "inv:sec_aapl": {
+                item_id: "item_1",
+                account_id: "inv",
+                security_id: "sec_aapl",
+                quantity: 100,
+                institution_price: 250,
+                institution_price_as_of: null,
+                institution_value: 25000,
+                cost_basis: 18000,
+                iso_currency_code: "USD",
+              },
+            },
+            securities_v1: {
+              sec_aapl: {
+                security_id: "sec_aapl",
+                ticker: "AAPL",
+                name: "Apple Inc.",
+                type: "equity",
+                subtype: "common stock",
+                cusip: "037833100",
+                is_cash_equivalent: false,
+                close_price: 250,
+                sector: "Technology",
+                industry: "Consumer Electronics",
+              },
+            },
+            derived_v1: {
+              schema: "plaid-derived-v1",
+              net_worth: { value: 115000 },
+              liquid_cash: { value: 50000 },
+              investable_assets: { value: 65000 },
+            },
+            summary: {
+              schema: "plaid-summary-v1",
+              net_worth_band: "$100k-$250k",
+            },
+          },
+        },
+      };
+
+      render(<ConnectorsPanel open initialConnector="plaid" {...callbacks} />);
+      const region = await screen.findByRole("region", { name: "Plaid connection details" });
+      expect(within(region).getByText("First Platypus Bank")).toBeInTheDocument();
+      expect(within(region).getByText("Connected · 2 accounts · $115,000")).toBeInTheDocument();
+      const summaryBox = within(region).getByTestId("plaid-live-projection-summary");
+      expect(summaryBox).toHaveTextContent("Net worth $115,000 · Liquid cash $50,000 · Investable $65,000");
+      expect(summaryBox).toHaveTextContent("Shareable scopes: Financial Summary ($100k-$250k) · Investment Portfolio ($25,000)");
+      expect(within(region).getByRole("button", { name: "Refresh live" })).toBeEnabled();
+      expect(within(region).getByRole("button", { name: "Add bank" })).toBeEnabled();
     });
   });
 });
