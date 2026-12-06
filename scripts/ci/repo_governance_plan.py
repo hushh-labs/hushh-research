@@ -158,6 +158,7 @@ RiskSnapshot.load(str(manifest))
     _check("architecture-fitness-selftest", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--self-test", diagnostic=True),
     _check("architecture-fitness-baseline", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--baseline", "docs/development/quality/architecture-fitness-baseline.json", "--limit", "20", diagnostic=True),
     _check("pr-governance-sections", "python3", "scripts/ci/verify-pr-governance-sections.py", groups=("operations",)),
+    _check("pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)),
     _check("governance-plan-selection", "python3", "scripts/ci/test_repo_governance_plan.py", groups=("operations",)),
     _check("protected-pipeline-edits", "python3", "scripts/ci/verify-protected-pipeline-edits.py", groups=("operations",)),
     _check("protected-pipeline-selftest", "python3", "scripts/ci/verify-protected-pipeline-edits.py", "--self-test", groups=("operations",)),
@@ -450,6 +451,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ops/runtime_config_retention.py",
             "scripts/ops/reconcile_oauth_and_mail_posture.py",
             "scripts/ops/hushh_az_cli.py",
+            "scripts/ci/test_pr_inbox.py",
         }:
             return frozenset({"controller"}), None
         if path in {
