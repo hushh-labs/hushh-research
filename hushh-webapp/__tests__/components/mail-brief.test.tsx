@@ -514,13 +514,52 @@ describe("what matters most", () => {
     expect(icons).toEqual([...kinds]);
   });
 
-  it("says unchecked updates are being checked again while recovery is under way, and otherwise that they could not be verified", () => {
-    const base = briefOf([], [update()]);
-    const { rerender } = render(<MailBriefSections {...props({ brief: part({ ...base, incomplete: ["updates"], verification: { threads: 1, recovering: true } }) })} />);
-    expect(screen.getByText("Checking some updates again.")).toBeVisible();
-    rerender(<MailBriefSections {...props({ brief: part({ ...base, incomplete: ["updates"], verification: { threads: 1, recovering: false } }) })} />);
-    expect(screen.getByText("Some updates could not be verified.")).toBeVisible();
-    expect(screen.queryByText("Checking some updates again.")).toBeNull();
+  it("never tells the owner that updates or actions could not be verified, and never claims nothing happened", () => {
+    const base = briefOf([attention("a")], [update()]);
+    for (const recovering of [true, false]) {
+      const { unmount } = render(
+        <MailBriefSections
+          {...props({ brief: part({ ...base, incomplete: ["updates", "attention"], verification: { threads: 1, recovering } }) })}
+        />,
+      );
+      expect(screen.queryByText(/could not be verified/i)).toBeNull();
+      expect(screen.queryByText(/Checking some (updates|actions) again/i)).toBeNull();
+      // What did verify is still drawn.
+      expect(screen.getAllByTestId("update-row")).toHaveLength(1);
+      unmount();
+    }
+    // With nothing verified and something unsettled, the section is quiet: no failure line, no "No changes to report".
+    render(
+      <MailBriefSections
+        {...props({ brief: part({ ...briefOf([], []), incomplete: ["updates"], verification: { threads: 1, recovering: false } }) })}
+      />,
+    );
+    expect(screen.queryByText(/could not be verified/i)).toBeNull();
+    expect(screen.queryByText("No changes to report.")).toBeNull();
+  });
+
+  it("pages Recent updates ten at a time and says where the owner is", () => {
+    const many = Array.from({ length: 23 }, (_, index) => update({ id: `upd_${String(index).padStart(2, "0")}`, title: `Update number ${index}` }));
+    render(<MailBriefSections {...props({ brief: part(briefOf([], many)) })} />);
+    expect(screen.getAllByTestId("update-row")).toHaveLength(10);
+    expect(screen.getByTestId("updates-pager")).toHaveTextContent("Showing 10 of 23");
+    expect(screen.queryByTestId("updates-fewer")).toBeNull();
+    fireEvent.click(screen.getByTestId("updates-more"));
+    expect(screen.getAllByTestId("update-row")).toHaveLength(20);
+    expect(screen.getByTestId("updates-pager")).toHaveTextContent("Showing 20 of 23");
+    expect(screen.getByTestId("updates-more")).toHaveTextContent("Show 3 more");
+    fireEvent.click(screen.getByTestId("updates-more"));
+    expect(screen.getAllByTestId("update-row")).toHaveLength(23);
+    expect(screen.queryByTestId("updates-more")).toBeNull();
+    fireEvent.click(screen.getByTestId("updates-fewer"));
+    expect(screen.getAllByTestId("update-row")).toHaveLength(10);
+  });
+
+  it("shows no pager when ten or fewer updates are current", () => {
+    const ten = Array.from({ length: 10 }, (_, index) => update({ id: `upd_${index}`, title: `Update ${index}` }));
+    render(<MailBriefSections {...props({ brief: part(briefOf([], ten)) })} />);
+    expect(screen.getAllByTestId("update-row")).toHaveLength(10);
+    expect(screen.queryByTestId("updates-pager")).toBeNull();
   });
 });
 

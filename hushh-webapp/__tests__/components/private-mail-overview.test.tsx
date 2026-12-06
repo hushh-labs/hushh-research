@@ -500,6 +500,17 @@ describe("All Mail", () => {
     expect(onDraft.mock.calls[0]![0]).toMatchObject({ account: "acct2", title: "Card b_card" });
   });
 
+  it("lists no mailboxes at the top of All Mail when every mailbox was read", async () => {
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [lane(mailbox, brief([card("a_card", "routine")])), lane(second, brief([card("b_card", "urgent")]))],
+    });
+    mount();
+    await screen.findByTestId("brief-stub");
+    expect(screen.queryByTestId("mailbox-status")).toBeNull();
+    expect(screen.queryByText("Nothing waiting")).toBeNull();
+  });
+
   it("shows a mailbox that failed without hiding the others, and asks one mailbox's window on its own", async () => {
     Object.assign(session, {
       viewAll: true,
@@ -510,7 +521,8 @@ describe("All Mail", () => {
     });
     mount();
     await screen.findByTestId("brief-stub");
-    expect(screen.getAllByTestId("mailbox-status-row")).toHaveLength(2);
+    // Only the mailbox that failed is named; the healthy one is never listed.
+    expect(screen.getAllByTestId("mailbox-status-row")).toHaveLength(1);
     expect(screen.getByText("Could not check")).toBeVisible();
     const props = panel.props as unknown as { brief: { status: string; data: { attention: unknown[] } } };
     expect(props.brief.status).toBe("ready");

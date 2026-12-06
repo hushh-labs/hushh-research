@@ -393,6 +393,22 @@
   padding-block: 16px;
 }
 .row + .row { border-top: 1px solid var(--app-separator); }
+/*
+ * Recent updates paginate at ten. The footer is one quiet line inside the same card: where the owner is
+ * (Showing 10 of 23) on the left, the next step on the right. It reuses the link style of Show all.
+ */
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+  min-height: 52px;
+  border-top: 1px solid var(--app-separator);
+}
+.pagerCount { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.pagerActions { display: flex; align-items: center; gap: 4px 16px; margin-inline-start: auto; }
+.pagerActions .link { white-space: nowrap; }
 .rowIcon {
   display: grid;
   grid-area: icon;

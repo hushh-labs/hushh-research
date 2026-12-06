@@ -14,10 +14,10 @@ export type MailboxStatus = {
 };
 
 /**
- * All Mail's one line per mailbox: how many things wait on the owner, and whether that mailbox is
- * being checked, could not be checked, or is waiting on a choice. Each mailbox is read on its own, so
- * one that fails is named here and never makes the others look unfinished. Choosing a row opens that
- * mailbox by itself.
+ * All Mail never lists its mailboxes: each card already names the mailbox it came from, and a list on
+ * top only pushed the owner's real work down the screen. The one thing worth interrupting for is a
+ * mailbox that could not be read, because its cards would otherwise go missing without a word. That
+ * mailbox is named here with a way to try again; when every mailbox is fine nothing renders.
  */
 export function MailMailboxStatus({
   lanes,
@@ -28,33 +28,27 @@ export function MailMailboxStatus({
   onOpen: (id: string) => void;
   onRetry: () => void;
 }) {
-  if (lanes.length < 2) return null;
+  const failed = lanes.filter((lane) => lane.failed);
+  if (lanes.length < 2 || !failed.length) return null;
   return (
-    <ul className={styles.list} aria-label="Mailboxes" data-testid="mailbox-status">
-      {lanes.map((lane) => {
-        const state = lane.failed ? "could not be checked" : lane.window ? "waiting for you" : lane.updating ? "checking" : null;
-        return (
-          <li key={lane.id} className={styles.item} data-failed={lane.failed ? "true" : undefined}>
-            <button
-              type="button"
-              className={styles.row}
-              onClick={() => onOpen(lane.id)}
-              aria-label={`${lane.address}${lane.waiting ? `, ${lane.waiting} need you` : ""}${state ? `, ${state}` : ""}. Open this mailbox`}
-              data-testid="mailbox-status-row"
-            >
-              <span className={styles.address}>{lane.address}</span>
-              <span className={styles.meta}>
-                {lane.failed ? "Could not check" : lane.window ? "Choose how far back" : lane.updating && lane.waiting === null ? "Checking…" : lane.waiting ? `${lane.waiting} need you` : "Nothing waiting"}
-              </span>
-            </button>
-            {lane.failed ? (
-              <button type="button" className={styles.retry} onClick={onRetry} data-testid="mailbox-status-retry">
-                Try again
-              </button>
-            ) : null}
-          </li>
-        );
-      })}
+    <ul className={styles.list} aria-label="Mailboxes that could not be checked" data-testid="mailbox-status">
+      {failed.map((lane) => (
+        <li key={lane.id} className={styles.item} data-failed="true">
+          <button
+            type="button"
+            className={styles.row}
+            onClick={() => onOpen(lane.id)}
+            aria-label={`${lane.address}, could not be checked. Open this mailbox`}
+            data-testid="mailbox-status-row"
+          >
+            <span className={styles.address}>{lane.address}</span>
+            <span className={styles.meta}>Could not check</span>
+          </button>
+          <button type="button" className={styles.retry} onClick={onRetry} data-testid="mailbox-status-retry">
+            Try again
+          </button>
+        </li>
+      ))}
     </ul>
   );
 }

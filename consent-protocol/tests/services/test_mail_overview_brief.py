@@ -818,8 +818,12 @@ def test_a_change_without_an_earlier_message_must_quote_what_changed():
         },
     )
     result = verify_brief(_raw(updates=[no_numbers]), packet, owner_user_id=OWNER, account=ACCOUNT)
-    assert result["updates"] == []
-    assert result["rejected"] == {"change_without_before": 1}
+    # What the message says is still quoted and true, so it is kept as the plain update it can be
+    # proven to be. It is never drawn as a change, and nothing makes the conversation "unverified".
+    [update] = result["updates"]
+    assert update["kind"] == "received"
+    assert result["rejected"] == {"change_shown_as_update": 1}
+    assert not result.get("incomplete")
     # An update that is not a change still does not need an earlier message.
     received = _self_stated_change(packet, kind="received")
     result = verify_brief(_raw(updates=[received]), packet, owner_user_id=OWNER, account=ACCOUNT)
@@ -1359,3 +1363,23 @@ async def test_a_model_that_outlasts_the_brief_deadline_ends_as_the_typed_timeou
     with pytest.raises(MailOverviewError) as failure:
         await mail_overview_brief._run_gene("{}", "owner", "token")
     assert (failure.value.code, failure.value.status_code) == ("BRIEF_TIMEOUT", 504)
+
+
+def test_the_repeat_prompt_says_what_code_rejected_and_the_first_prompt_says_nothing():
+    from hushh_mcp.services.mail_overview_brief import CORRECTION_TEXT, model_prompt
+
+    packet = build_packet(_pickup_rows(), now=NOW)
+    alias = packet.messages[0].thread
+    first = json.loads(model_prompt(packet))
+    assert "corrections" not in first
+    again = json.loads(
+        model_prompt(packet, None, {alias: ["number_not_in_quote", "not_a_known_code"]})
+    )
+    assert again["corrections"] == [
+        {"thread": alias, "fix": [CORRECTION_TEXT["number_not_in_quote"]]}
+    ]
+    assert "rejected by code" in again["corrections_note"]
+    # A code without a rule adds nothing, and no mail text ever reaches the correction.
+    assert "corrections" not in json.loads(
+        model_prompt(packet, None, {alias: ["not_a_known_code"]})
+    )

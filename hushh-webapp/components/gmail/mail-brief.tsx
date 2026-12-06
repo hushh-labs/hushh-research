@@ -46,6 +46,9 @@ export type DraftRequest = { key: string; sourceId: string; draft: string | null
 /** How many attention cards the Overview shows before "Show all N": two full rows of two. */
 export const OVERVIEW_ATTENTION_LIMIT = 4;
 
+/** How many Recent updates are drawn at once. Each "Show more" adds one more page, so a long week stays light to scroll. */
+export const UPDATES_PAGE_SIZE = 10;
+
 function initials(name: string): string {
   const parts = name.replace(/[<>"]/g, "").trim().split(/\s+/).filter(Boolean);
   const first = parts[0] ?? "";
@@ -455,9 +458,12 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const attention = props.attention ?? brief.data?.attention ?? [];
   const updates = brief.data?.updates ?? [];
   const [expanded, setExpanded] = useState(false);
+  const [updatesShown, setUpdatesShown] = useState(UPDATES_PAGE_SIZE);
   const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
   const [chosen, setChosen] = useState(false);
   const shown = props.inlineSuggestions && expanded ? attention : attention.slice(0, OVERVIEW_ATTENTION_LIMIT);
+  const updatesTotal = updates.length + receiptUpdates.length;
+  const updatesVisible = Math.min(updatesShown, updatesTotal);
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
   const briefLoading = brief.status === "loading" && !brief.data;
 
@@ -530,11 +536,8 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             ))}
           </ul>
         ) : null}
-        {brief.data?.incomplete?.includes("attention") ? (
-          <SectionState {...state}>
-            {brief.data.verification?.recovering ? "Checking some actions again." : "Some actions could not be verified."}
-          </SectionState>
-        ) : null}
+        {/* A conversation One could not settle is looked at again on its own. The owner is never shown a
+            failure for it: only what was verified is drawn, and an empty section never claims "nothing". */}
         {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !attention.length ? (
           <SectionState {...state}>
             {brief.data.coverage.messages === 0 ? "No recent mail to check yet." : "No action found."}
@@ -569,7 +572,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           ) : null}
           {(brief.data || receiptUpdates.length) && (updates.length || receiptUpdates.length) ? (
             <ul className={styles.panel} data-testid="updates-list">
-              {updates.map((item) => (
+              {updates.slice(0, updatesVisible).map((item) => (
                 <UpdateRow
                   key={`${item.origin?.account ?? ""}/${item.id}`}
                   item={item}
@@ -579,15 +582,34 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                   onDraft={props.onDraft}
                 />
               ))}
-              {receiptUpdates.map((update) => (
+              {receiptUpdates.slice(0, Math.max(0, updatesVisible - updates.length)).map((update) => (
                 <ReceiptUpdateRow key={update.findingId} update={update} onOpen={props.onOpenReceipt} />
               ))}
+              {updatesTotal > UPDATES_PAGE_SIZE ? (
+                <li className={styles.pager} data-testid="updates-pager">
+                  <span className={styles.pagerCount} role="status" aria-live="polite">
+                    Showing {updatesVisible} of {updatesTotal}
+                  </span>
+                  <span className={styles.pagerActions}>
+                    {updatesVisible > UPDATES_PAGE_SIZE ? (
+                      <button type="button" className={styles.link} onClick={() => setUpdatesShown(UPDATES_PAGE_SIZE)} data-testid="updates-fewer">
+                        Show fewer
+                      </button>
+                    ) : null}
+                    {updatesVisible < updatesTotal ? (
+                      <button
+                        type="button"
+                        className={styles.link}
+                        onClick={() => setUpdatesShown(updatesVisible + UPDATES_PAGE_SIZE)}
+                        data-testid="updates-more"
+                      >
+                        Show {Math.min(UPDATES_PAGE_SIZE, updatesTotal - updatesVisible)} more
+                      </button>
+                    ) : null}
+                  </span>
+                </li>
+              ) : null}
             </ul>
-          ) : null}
-          {brief.data?.incomplete?.includes("updates") ? (
-            <SectionState {...state}>
-              {brief.data.verification?.recovering ? "Checking some updates again." : "Some updates could not be verified."}
-            </SectionState>
           ) : null}
           {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates") && !updates.length && !receiptUpdates.length ? (
             <SectionState {...state}>No changes to report.</SectionState>

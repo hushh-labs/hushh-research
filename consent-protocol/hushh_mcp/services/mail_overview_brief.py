@@ -357,7 +357,34 @@ def build_packet(
     return packet
 
 
-def model_prompt(packet: Packet, others: dict[str, dict[str, Any]] | None = None) -> str:
+# What to tell the model when its answer for a conversation failed verification, by reason code. Plain
+# rules only, never a quote, subject, name or address from the mail.
+CORRECTION_TEXT: dict[str, str] = {
+    "change_without_before": (
+        "A change needs the earlier value too: quote the message that says it, or leave it out."
+    ),
+    "number_not_in_quote": (
+        "Every number in a title or line must appear in the quotes you give. Copy it from the quote."
+    ),
+    "date_not_stated": (
+        "A reminder date must be written in the quoted text and match the date you give."
+    ),
+    "date_past": "A reminder date must be in the future.",
+    "date_far": "A reminder date must be within about a year.",
+    "copy": "A title and a line must be plain words of your own, never empty and never copied markup.",
+    "quote_length": "A quote must be an exact, short piece of one message.",
+    "quote_not_in_message": "A quote must appear word for word in the message it names.",
+    "ref_not_in_thread": "A quote must come from a message of the conversation it is about.",
+    "primary_not_received": "The first quote of a request must come from a message the owner received.",
+    "evidence_count": "Give one to three quotes as evidence.",
+}
+
+
+def model_prompt(
+    packet: Packet,
+    others: dict[str, dict[str, Any]] | None = None,
+    corrections: dict[str, list[str]] | None = None,
+) -> str:
     shown: dict[str, int] = {}
     for message in packet.messages:
         shown[message.thread] = shown.get(message.thread, 0) + 1
@@ -415,6 +442,22 @@ def model_prompt(packet: Packet, others: dict[str, dict[str, Any]] | None = None
         # Findings already established from the owner's other conversations: words and dates only,
         # never an identifier. They are not messages and cannot be quoted as one except through a link.
         payload["others"] = mail_related.prompt_entries(others)
+    fixes = [
+        {
+            "thread": alias,
+            "fix": [CORRECTION_TEXT[code] for code in codes if code in CORRECTION_TEXT],
+        }
+        for alias, codes in sorted((corrections or {}).items())
+    ]
+    fixes = [row for row in fixes if row["fix"]]
+    if fixes:
+        # Only on the one repeat of a conversation whose first answer failed verification: what code
+        # rejected, as rules. The answer is checked exactly as before, so this can only help it pass.
+        payload["corrections"] = fixes
+        payload["corrections_note"] = (
+            "Your earlier answer for these conversations was rejected by code. Answer them again and "
+            "follow each fix, or leave out an item you cannot support with exact quotes."
+        )
     if omitted:
         # A conversation shown in part says how much is missing, so the model never takes the
         # absence of a message it was not shown for the absence of an answer.
@@ -726,11 +769,15 @@ def _verify_update(
         if not isinstance(also_raw, list) or len(also_raw) > 2:
             raise Reject("also_shape")
         extras = [_quote(item, packet, thread) for item in also_raw]
+    unproven_change = False
     if kind == "change" and before is None and len(_numbers(after_quote)) < 2:
         # A received message may state its own change ("moved from 12 Dec to 14 Dec"). Its one
         # quote must then carry both the earlier and the new value, so two different numbers.
-        # With one number, or none, there is nothing to compare the message with.
-        raise Reject("change_without_before")
+        # With one number, or none, there is nothing to compare the message with, so it cannot be
+        # drawn as a change. What the message does say is still true and quoted, so it stays as
+        # the plain update it can be proven to be, instead of the whole item being thrown away.
+        kind = "received"
+        unproven_change = True
     pairs.append((after, after_quote))
     pairs.extend(extras)
     title = _plain_clip(raw.get("title"), 50)
@@ -765,6 +812,7 @@ def _verify_update(
         "line": line,
         "priority": priority,
         "_downgraded": downgraded,
+        "_unproven_change": unproven_change,
         "person": after.person,
         "on": after.at.date().isoformat(),
         "action": action,
@@ -990,6 +1038,8 @@ def verify_items(
             reasons.setdefault(thread if isinstance(thread, str) else None, set()).add(str(exc))
             rejected[str(exc)] = rejected.get(str(exc), 0) + 1
             continue
+        if checked.pop("_unproven_change", False):
+            rejected["change_shown_as_update"] = rejected.get("change_shown_as_update", 0) + 1
         if checked["_thread"] in open_threads or checked["_thread"] in updated:
             reason = (
                 "update_on_attention_thread"
