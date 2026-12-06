@@ -54,6 +54,7 @@
     "kyc_identity_document_file": {"feature": "kyc", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
 
     "one_chat_onboarding": {"feature": "settings", "class": "feature", "surfaces": ["chat"], "authorization_modes": ["owner_confirmed"]},
+    "one_agent_display_name": {"feature": "settings", "class": "feature", "surfaces": ["chat", "web"], "authorization_modes": ["owner_confirmed"]},
     "one_chat_preferred_name": {"feature": "settings", "class": "feature", "surfaces": ["chat"], "authorization_modes": ["owner_confirmed"]},
     "$comment_style_settings": "Settings > Preferences > How One writes to you (hushh-webapp/lib/agent/owner-style-settings-writer.ts, OWNER_STYLE_SETTINGS_SOURCE). Explicit preferred-name choices also commit on device from live typed chat; other style changes need Settings Save.",
     "one_settings_communication_preferences": {"feature": "settings", "class": "feature", "surfaces": ["web"], "authorization_modes": ["owner_confirmed"]},
@@ -219,6 +220,17 @@
       "offer_action": {"route_pattern": "/one/gmail?workspace=kyc", "action_id": "route.one_gmail_kyc", "label_template": "Review {label} in Mail"},
       "shareable": "policy",
       "send_to_model": "label_only"
+    },
+    {
+      "domain": "identity",
+      "branch_prefix": "_private_agent_preferences",
+      "except": [],
+      "owner_feature": "settings",
+      "writer_ids": ["one_agent_display_name"],
+      "agent_memory_sibling": null,
+      "offer_action": null,
+      "shareable": "never",
+      "send_to_model": "never"
     },
     {
       "domain": "identity",

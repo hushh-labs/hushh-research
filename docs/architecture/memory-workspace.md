@@ -180,22 +180,21 @@ Rendered continuity, extraction completeness and latency still need live proof.
 
 ## Chat onboarding preferences
 
-After setup, One asks in chat what to call the person and how it should talk.
-A typed name answer is assessed by One and saved after its successful turn;
-chip-selected setup answers save when the person taps **Save to memory**. Both use a
-typed structured write through `PkmWriteCoordinator.saveMergedDomain` to
-`identity.communication_preferences` (`preferred_name`, and the closed `tone`
-and `length` enums for the chosen reply style). It is not a natural-language
-proposal: structured writers never send decrypted domain information through a model.
+After setup, the person can choose what to call their private agent. Selecting
+a suggestion or submitting the dedicated name field saves the choice through
+the same encrypted writer as Rename in Agent Profile. Chat and Agent Profile
+read the committed label from `identity._private_agent_preferences.display_name`
+after vault unlock. Skipping keeps the current label, and Reset to One clears the
+saved choice. The private agent name is excluded from model context and consent
+exports.
 
-The private agent's name label (chat header and profile sheet) does not wait
-for that confirmation: a name the person picked in the conversation shows at
-once as a session-only display draft (`pickedPreferredName`), so the label does
-not read "One" until the last question. The draft is never stored by the label;
-it is dropped when the person declines or the save fails, and once memory holds
-a preferred name the label follows memory (`useOneDisplayName`).
+The remaining onboarding questions still cover what to help with and reply style.
+A selected style saves to `identity.communication_preferences` after the person
+taps **Save to memory**. Both writers use
+`PkmWriteCoordinator.saveMergedDomain` to merge current identity information and
+encrypt it on the device.
 
-That branch is the owner's standing style channel, edited in Profile >
+`identity.communication_preferences` is the owner's standing style channel, edited in Profile >
 Preferences > "How One writes to you" (`preferred_name` up to 64 characters,
 `tone`, `length` and `language` enums, `avoid_em_dashes`, and an
 `owner_style_note` up to 280 characters, one paragraph). The memory packet no
@@ -212,8 +211,7 @@ conflicting or stale owner/vault/conversation/turn results. History replay canno
 write a name. Other style values open Settings with proposals handed over in
 memory, never in the URL; the owner commits them with the Settings writer
 (`one_settings_communication_preferences`). Save is beside the preference heading
-so it is visible near the name field on phones. A newer chat name replaces any
-pending onboarding name draft. Checks prevent stale dispatch; an already-sent
+so it is visible near the name field on phones. Checks prevent stale dispatch; an already-sent
 write can still commit, but a replaced session receives no cache publication or
 acknowledgement. Which questions were answered or skipped is app state, not
 memory: it lives in the setup record (`vault_keys.one_chat_onboarding`), never

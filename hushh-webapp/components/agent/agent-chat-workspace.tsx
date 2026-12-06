@@ -99,7 +99,6 @@ import {
 } from "@/lib/agent/use-web-release-update";
 import { beginChatPreferredNameTurn } from "@/lib/agent/chat-preferred-name-turn";
 import { saveChatPreferredName } from "@/lib/agent/owner-style-settings-writer";
-import { reconcileChatOnboardingNameChoice } from "@/lib/agent/chat-onboarding/chat-onboarding-session";
 import { AgentChatSessionEpoch } from "@/lib/agent/agent-chat-session-epoch";
 import {
   aliasAgentThoughtSummaryServerId,
@@ -3281,7 +3280,6 @@ export function AgentChatWorkspace({
     startSignal: Boolean(applicationOwnerId && pendingEntryWelcome?.userId === applicationOwnerId) || Boolean(postSetupWelcomeContext),
     messages,
     conversationId,
-    onFocusComposer: () => composerTextareaRef.current?.focus(),
     visiblePrompts: welcomePrompts,
   });
   const onboardingToken = useCallback(() => user?.getIdToken() ?? Promise.resolve(""), [user]);
@@ -7568,7 +7566,7 @@ export function AgentChatWorkspace({
     const releaseForegroundChatPriority = beginForegroundChatPriority();
 
     let nameConversationId: string | null = turnConversationId;
-    let nameTurnCompleted = false;
+    let preferredNameTurnCompleted = false;
     let turnStopped = false;
     let settledTurnCacheAndNotice = false;
     let locationEnableIssued = false;
@@ -7686,14 +7684,7 @@ export function AgentChatWorkspace({
       patchTurnSessionState({ stoppableTurn: false, stop: null });
     };
     patchTurnSessionState({ stop: stopPreparing, stoppableTurn: true });
-    const nameTurn = options.source === "typed" && attachments.length === 0
-      ? chatOnboarding.beginNameTurn?.(() =>
-          !streamAbortController.signal.aborted && !turnStopped &&
-          workspaceOwnerIdRef.current === userId && isVaultSessionEpochCurrent(nameEpoch) &&
-          latestVisibleTurnIdRef.current === debugTurnId &&
-          conversationIdRef.current === nameConversationId) ?? null
-      : null;
-    const preferredNameTurn = !nameTurn && !options.calendarMeeting && options.source === "typed" && vaultKey
+    const preferredNameTurn = !options.calendarMeeting && options.source === "typed" && vaultKey
       ? beginChatPreferredNameTurn({
           isCurrent: () => !streamAbortController.signal.aborted && !turnStopped &&
             workspaceOwnerIdRef.current === userId && isVaultSessionEpochCurrent(nameEpoch) &&
@@ -7701,12 +7692,9 @@ export function AgentChatWorkspace({
             isAgentPkmProcessingReady(pkmCaptureReadinessRef.current, token) &&
             latestVisibleTurnIdRef.current === debugTurnId &&
             conversationIdRef.current === nameConversationId,
-          save: (name, beforeEffect, mayPublish) => {
-            if (!reconcileChatOnboardingNameChoice(userId, name)) return Promise.resolve(false);
-            return saveChatPreferredName({
-              userId, vaultKey, vaultOwnerToken: token, name, beforeEffect, mayPublish,
-            });
-          },
+          save: (name, beforeEffect, mayPublish) => saveChatPreferredName({
+            userId, vaultKey, vaultOwnerToken: token, name, beforeEffect, mayPublish,
+          }),
         })
       : null;
     const pkmContextStartedAt = performance.now();
@@ -7974,7 +7962,6 @@ export function AgentChatWorkspace({
                     plaid_institution_count: plaidCount,
                   }
                 : {}),
-              ...nameTurn?.screenState,
             },
           };
         })() as unknown as Record<string, unknown>,
@@ -8097,7 +8084,6 @@ export function AgentChatWorkspace({
           },
           onQueuedInput: (notice) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
-            nameTurn?.finish(false);
             void preferredNameTurn?.finish(false);
             const settled = turnQueue?.apply(notice);
             if (!settled) return;
@@ -8288,11 +8274,6 @@ export function AgentChatWorkspace({
               }
               return;
             }
-            if (nameTurn && toolEvent.raw?.toolName === "propose_style_settings") {
-              nameTurn.stage(toolEvent.raw.result, toolEvent.callId);
-              upsertTurnStreamEvent(agentToolEventToVisibleStreamEvent("result", toolEvent));
-              return;
-            }
             if (toolEvent.raw?.toolName === "propose_style_settings") {
               preferredNameTurn?.stage(toolEvent.raw.result, toolEvent.callId);
             } else {
@@ -8441,7 +8422,7 @@ export function AgentChatWorkspace({
           },
           onComplete: ({ conversationId: nextConversationId }) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
-            nameTurnCompleted = true;
+            preferredNameTurnCompleted = true;
             setActiveToolCalls([]);
             if (isWorkspaceMountedRef.current) slowNotice.finish("answered");
             const finalConversationId =
@@ -8482,7 +8463,7 @@ export function AgentChatWorkspace({
           },
           onError: (message) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
-            nameTurnCompleted = false;
+            preferredNameTurnCompleted = false;
             setActiveToolCalls([]);
             // The error in the transcript owns this turn; only server strain
             // keeps the notice up, as the heavy-usage explanation.
@@ -8524,8 +8505,7 @@ export function AgentChatWorkspace({
         // resumable action is waiting for the owner's tap.
         return;
       }
-      nameTurn?.finish(nameTurnCompleted);
-      void preferredNameTurn?.finish(nameTurnCompleted).then((nameSaved) => {
+      void preferredNameTurn?.finish(preferredNameTurnCompleted).then((nameSaved) => {
         if (nameSaved === true) toast.success("Preferred name saved.");
         else if (nameSaved === false) toast.error("Couldn't save your name. Please try again.");
       });
@@ -8629,7 +8609,6 @@ export function AgentChatWorkspace({
       if (isTurnSessionActive()) {
         setActiveToolCalls([]);
       }
-      nameTurn?.finish(false);
       void preferredNameTurn?.finish(false);
       releaseForegroundChatPriority();
       // Detached, cancelled or settled above: never leave this turn timing.
@@ -10330,13 +10309,6 @@ export function AgentChatWorkspace({
       return;
     }
     const locationShareSubmission = Symbol("location-composer");
-    // Only after the person chose "Something else" for their name, and only
-    // when it is name-shaped; anything else is an ordinary turn to One.
-    if (!attachment && chatOnboarding.captureComposerText(typedText)) {
-      setInput("");
-      submitOptions?.onSettled?.(true);
-      return;
-    }
     // Enter (form submit) and the Send button both land here, so both bring
     // One's pending turn into view. The button used to call this directly
     // and skip the marking, which lived only in the form's submit handler.
@@ -11867,7 +11839,7 @@ export function AgentChatWorkspace({
     projection: {
       context: conversationId ?? composerDraft.context,
       mode: "text", text: input,
-      placeholder: chatOnboarding.composerPlaceholder ?? "Message One",
+      placeholder: "Message One",
       editorLabel: "Message One",
       expanded: composerExpanded,
       editable: !recoveryInspectionPending && !isVoiceConnecting && !isHistoryDrawerOpen,
@@ -14923,7 +14895,6 @@ export function AgentChatWorkspace({
                           isVoiceConnecting
                         }
                         placeholder={
-                          chatOnboarding.composerPlaceholder ??
                           (composerExpanded
                             ? "Write a longer message..."
                             : isCanonicalChatRoute ? "Message One" : "Message One...")

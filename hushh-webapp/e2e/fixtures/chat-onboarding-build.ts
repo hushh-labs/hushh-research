@@ -24,7 +24,7 @@ async function buildScript(root: string, outDir: string) {
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [
       ...["@/hooks/use-auth", "@/lib/vault/vault-context", "@/lib/services/pre-vault-user-state-service",
-        "@/lib/pkm/use-live-mirror-view",
+        "@/lib/pkm/use-live-mirror-view", "@/lib/capacitor/native-navigation",
         "@/lib/services/personal-knowledge-model-service", "@/lib/services/api-service",
         "@/lib/services/pkm-upgrade-orchestrator", "@/lib/services/pkm-upgrade-service"].map(find => ({
           find, replacement: path.join(root, "e2e/fixtures/onboarding-name-boundaries.ts"),
