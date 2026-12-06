@@ -207,41 +207,28 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
     assert len(c_imgs) == len(set(c_imgs)), f"Duplicate images in coalesced email: {c_imgs}"
 
 
-def test_quiet_hours_defers_normal_and_allows_recent_urgent():
-    # 2026-12-05 07:30 UTC == 23:30 America/Los_Angeles (inside 22:00–08:00 quiet hours)
+@pytest.mark.asyncio
+async def test_no_quiet_hours_or_global_cap_blocks_late_night_multi_agent_reminders():
+    # 2026-12-05 07:30 UTC == 23:30 PST / 01:00 IST — late-night reminders still deliver
+    # cleanly across multiple subagents with no overnight wall or 24h global cap.
     night_utc = datetime(2026, 12, 5, 7, 30, tzinfo=timezone.utc)
+    pref = {"muted_subagents": []}
 
-    deferred = svc.compute_quiet_hours_deferral(
-        now=night_utc,
-        time_zone="America/Los_Angeles",
-        quiet_hours_enabled=True,
-        priority="normal",
-        event_started_at=night_utc - timedelta(minutes=30),
-    )
-    assert deferred is not None
-    assert deferred > night_utc
-    # Next morning 08:30 PST = 16:30 UTC
-    assert deferred == datetime(2026, 12, 5, 16, 30, tzinfo=timezone.utc)
-
-    # Urgent event that started 1 hour ago bypasses quiet hours
-    urgent_bypass = svc.compute_quiet_hours_deferral(
-        now=night_utc,
-        time_zone="America/Los_Angeles",
-        quiet_hours_enabled=True,
-        priority="urgent",
-        event_started_at=night_utc - timedelta(hours=1),
-    )
-    assert urgent_bypass is None
-
-    # Quiet hours disabled never defers
-    disabled = svc.compute_quiet_hours_deferral(
-        now=night_utc,
-        time_zone="America/Los_Angeles",
-        quiet_hours_enabled=False,
-        priority="normal",
-        event_started_at=None,
-    )
-    assert disabled is None
+    for subagent in ("location", "career", "finance", "mail", "calendar"):
+        conn = AsyncMock()
+        # No recent send for this subagent, no recent discovery email, not active in last 5m
+        conn.fetchval = AsyncMock(side_effect=[False, True, False, True, False])
+        decision, defer_until, reason = await svc._check_owner_anti_spam_guards(
+            conn,
+            owner_id="u1",
+            subagent_key=subagent,
+            priority="normal",
+            pref_row=pref,
+            now=night_utc,
+        )
+        assert decision == "send"
+        assert defer_until is None
+        assert reason is None
 
 
 def test_lifecycle_unsubscribe_token_roundtrip_and_tamper_rejection():
@@ -321,64 +308,72 @@ async def test_verify_still_actionable_suppresses_revoked_share_and_checked_out(
 
 
 @pytest.mark.asyncio
-async def test_anti_spam_guards_caps_cooldown_discovery_and_active_grace():
-    now = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)  # 10:00 PST (outside quiet hours)
-    pref = {"muted_subagents": [], "time_zone": "America/Los_Angeles", "quiet_hours_enabled": True}
+async def test_anti_spam_guards_mute_cooldown_discovery_and_active_grace():
+    now = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)
+    pref = {"muted_subagents": []}
 
-    # Normal suppressed at daily cap 2
-    conn = AsyncMock()
-    conn.fetchval = AsyncMock(side_effect=[2])
-    decision, _, reason = await svc._check_owner_anti_spam_guards(
-        conn,
+    # 1. Muted subagent suppressed immediately
+    decision_m, _, reason_m = await svc._check_owner_anti_spam_guards(
+        AsyncMock(),
+        owner_id="u1",
+        subagent_key="career",
+        priority="normal",
+        pref_row={"muted_subagents": ["career"]},
+        now=now,
+    )
+    assert decision_m == "suppress"
+    assert reason_m == "subagent_muted"
+
+    # 2. Same subagent within 6h cooldown suppressed for normal priority
+    conn_cool = AsyncMock()
+    conn_cool.fetchval = AsyncMock(side_effect=[True])
+    decision_c, _, reason_c = await svc._check_owner_anti_spam_guards(
+        conn_cool,
         owner_id="u1",
         subagent_key="location",
         priority="normal",
         pref_row=pref,
-        event_started_at=now - timedelta(hours=1),
         now=now,
     )
-    assert decision == "suppress"
-    assert reason == "daily_cap_reached"
+    assert decision_c == "suppress"
+    assert reason_c == "subagent_cooldown"
 
-    # Urgent allowed at sent_24h=2 (hard cap is 3), if not active in last 5m
+    # 3. Urgent reminder (e.g. check-out / share expiry) bypasses 6h cooldown when inactive
     conn_urgent = AsyncMock()
-    conn_urgent.fetchval = AsyncMock(side_effect=[2, True, False])
+    conn_urgent.fetchval = AsyncMock(side_effect=[True, False])
     decision_u, _, _ = await svc._check_owner_anti_spam_guards(
         conn_urgent,
         owner_id="u1",
         subagent_key="location",
         priority="urgent",
         pref_row=pref,
-        event_started_at=now - timedelta(hours=1),
         now=now,
     )
     assert decision_u == "send"
 
-    # Urgent suppressed at hard cap 3
-    conn_hard = AsyncMock()
-    conn_hard.fetchval = AsyncMock(side_effect=[3])
-    decision_h, _, reason_h = await svc._check_owner_anti_spam_guards(
-        conn_hard,
+    # 4. Recent discovery guide within 30m defers normal reminder by 30m
+    conn_disc = AsyncMock()
+    conn_disc.fetchval = AsyncMock(side_effect=[False, True, True])
+    decision_d, defer_d, _ = await svc._check_owner_anti_spam_guards(
+        conn_disc,
         owner_id="u1",
-        subagent_key="location",
-        priority="urgent",
+        subagent_key="finance",
+        priority="normal",
         pref_row=pref,
-        event_started_at=now - timedelta(hours=1),
         now=now,
     )
-    assert decision_h == "suppress"
-    assert reason_h == "daily_cap_reached"
+    assert decision_d == "defer"
+    assert defer_d == now + timedelta(minutes=svc.DISCOVERY_DECONFLICT_MINUTES)
 
-    # Active in app within 5m -> deferred 10m
+    # 5. Active in app within 5m -> deferred 10m
     conn_active = AsyncMock()
-    conn_active.fetchval = AsyncMock(side_effect=[0, True, True])
+    conn_active.fetchval = AsyncMock(side_effect=[True, True])
     decision_a, defer_until, _ = await svc._check_owner_anti_spam_guards(
         conn_active,
         owner_id="u1",
         subagent_key="location",
         priority="urgent",
         pref_row=pref,
-        event_started_at=now - timedelta(hours=1),
         now=now,
     )
     assert decision_a == "defer"

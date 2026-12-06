@@ -23,10 +23,11 @@ non-message subagents while strictly preventing inbox spam:
 - Anti-spam invariants:
   - Deterministic entity deduplication (`UNIQUE(owner_user_id, dedup_key)`).
   - Pre-send live state re-verification inside the claim transaction.
-  - Rolling 24h global cap (`2` normal / `3` hard ceiling with urgent cues),
-    6h per-subagent cooldown, 30m discovery-guide de-confliction, 5m active-user
-    suppression, timezone-aware quiet hours (22:00–08:00 local for normal items),
-    and smart multi-item coalescing (2+ normal items -> 1 combined email).
+  - Per-subagent 6h cooldown for non-urgent items (no cross-subagent daily cap
+    or overnight quiet-hours block, so multi-agent users receive timely
+    reminders across all subagents they actively use whenever relevant),
+    30m discovery-guide de-confliction, 5m active-user suppression, and smart
+    multi-item coalescing (2+ normal items -> 1 combined email).
   - Crash-safe claim-before-send (`sending` -> `accepted` | `uncertain`; never
     retries ambiguous provider outcomes).
 """
@@ -88,16 +89,11 @@ from hushh_mcp.services.support_email_service import (
 
 logger = logging.getLogger(__name__)
 
-# Anti-spam policy constants (approved defaults)
-DAILY_NORMAL_CAP = 2
-DAILY_HARD_CAP = 3
+# Anti-spam policy constants (zero-friction multi-agent defaults)
 SUBAGENT_COOLDOWN_HOURS = 6
 DISCOVERY_DECONFLICT_MINUTES = 30
 ACTIVE_SESSION_GRACE_MINUTES = 5
 ACTIVE_SESSION_DEFER_MINUTES = 10
-QUIET_HOURS_START = 22  # 10:00 PM local
-QUIET_HOURS_END = 8  # 8:00 AM local
-URGENT_QUIET_BYPASS_MAX_AGE_HOURS = 3
 CHECKIN_EXPIRE_GRACE_MINUTES = 2
 SHARE_EXPIRE_GRACE_MINUTES = 2
 LOCATION_LOOKBACK_HOURS = 4
@@ -228,7 +224,7 @@ def lifecycle_reminders_enabled() -> bool:
 def enabled_lifecycle_subagents() -> frozenset[str]:
     raw = str(os.getenv("ONE_LIFECYCLE_REMINDERS_SUBAGENTS", "location")).strip().lower()
     if raw in {"*", "all"}:
-        return ALLOWED_LIFECYCLE_SUBAGENTS
+        return frozenset(ALLOWED_LIFECYCLE_SUBAGENTS)
     parsed = {part.strip() for part in raw.split(",") if part.strip()}
     return frozenset(item for item in parsed if item in ALLOWED_LIFECYCLE_SUBAGENTS)
 
@@ -284,56 +280,6 @@ def _format_minutes_adjective(minutes: int | float | None) -> str:
     if mins < 60:
         return f"{mins}-minute"
     return _format_minutes_label(minutes)
-
-
-def _resolve_timezone(tz_name: str | None) -> ZoneInfo:
-    if tz_name:
-        try:
-            return ZoneInfo(str(tz_name).strip())
-        except (ZoneInfoNotFoundError, ValueError, OSError):
-            pass
-    return ZoneInfo("UTC")
-
-
-def compute_quiet_hours_deferral(
-    *,
-    now: datetime,
-    time_zone: str | None,
-    quiet_hours_enabled: bool,
-    priority: str,
-    event_started_at: datetime | None,
-) -> datetime | None:
-    """Return deferred UTC timestamp if inside quiet hours, else None."""
-    if not quiet_hours_enabled:
-        return None
-    if priority == "urgent" and event_started_at is not None:
-        started = (
-            event_started_at
-            if event_started_at.tzinfo
-            else event_started_at.replace(tzinfo=timezone.utc)
-        )
-        if (now - started) <= timedelta(hours=URGENT_QUIET_BYPASS_MAX_AGE_HOURS):
-            return None
-
-    tz = _resolve_timezone(time_zone)
-    local_now = now.astimezone(tz)
-    hour = local_now.hour
-    if QUIET_HOURS_END <= hour < QUIET_HOURS_START:
-        return None
-
-    next_morning_date = (
-        local_now.date() + timedelta(days=1) if hour >= QUIET_HOURS_START else local_now.date()
-    )
-    wake_local = datetime(
-        next_morning_date.year,
-        next_morning_date.month,
-        next_morning_date.day,
-        QUIET_HOURS_END,
-        30,
-        0,
-        tzinfo=tz,
-    )
-    return wake_local.astimezone(timezone.utc)
 
 
 def build_lifecycle_unsubscribe_token(
@@ -488,7 +434,7 @@ def _public_preference(row: Any | None, *, marketing_disabled: bool = False) -> 
     if row is None:
         return {
             "enabled": not marketing_disabled,
-            "quietHoursEnabled": True,
+            "quietHoursEnabled": False,
             "timeZone": "UTC",
             "mutedSubagents": [],
             "revision": 0,
@@ -513,11 +459,19 @@ async def get_lifecycle_email_preference(user_id: str) -> dict[str, Any]:
             conn, user_ids=[user_id]
         ):
             raise PermissionError("Account unavailable")
-        row = await conn.fetchrow(
-            "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
-            user_id,
-            timeout=5,
+        row = None
+        has_pref_table = bool(
+            await conn.fetchval(
+                "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
+                timeout=5,
+            )
         )
+        if has_pref_table:
+            row = await conn.fetchrow(
+                "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                user_id,
+                timeout=5,
+            )
         marketing_disabled = False
         has_mkt = bool(
             await conn.fetchval(
@@ -539,7 +493,7 @@ async def update_lifecycle_email_preference(
     user_id: str,
     *,
     enabled: bool,
-    quiet_hours_enabled: bool = True,
+    quiet_hours_enabled: bool = False,
     time_zone: str | None = None,
     muted_subagents: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -700,7 +654,7 @@ async def _ensure_lifecycle_preference_row(
         INSERT INTO public.one_lifecycle_email_preferences (
           user_id, enabled, quiet_hours_enabled, time_zone,
           muted_subagents, revision, generation, email_hash, chosen_at, updated_at
-        ) VALUES ($1, TRUE, TRUE, $2, '{}'::text[], 1, $3, $4, NOW(), NOW())
+        ) VALUES ($1, TRUE, FALSE, $2, '{}'::text[], 1, $3, $4, NOW(), NOW())
         ON CONFLICT (user_id) DO UPDATE SET
           email_hash = COALESCE(one_lifecycle_email_preferences.email_hash, EXCLUDED.email_hash),
           updated_at = NOW()
@@ -1211,10 +1165,11 @@ async def _check_owner_anti_spam_guards(
     subagent_key: str,
     priority: str,
     pref_row: Any,
-    event_started_at: datetime | None,
     now: datetime,
 ) -> tuple[str, datetime | None, str | None]:
-    """Evaluate anti-spam & quiet-hours guardrails.
+    """Evaluate zero-friction anti-spam guardrails (per-subagent cooldown,
+    discovery spacing, and active-session grace — no global 24h cap or
+    overnight quiet-hours restriction so multi-agent users never miss real work).
 
     Returns ``(decision, defer_until, suppress_reason)`` where decision is one of
     ``"send"``, ``"defer"``, or ``"suppress"``.
@@ -1223,26 +1178,7 @@ async def _check_owner_anti_spam_guards(
     if subagent_key in muted:
         return "suppress", None, "subagent_muted"
 
-    # 1. Rolling 24h global budget
-    sent_24h = int(
-        await conn.fetchval(
-            """
-            SELECT COUNT(*) FROM public.one_lifecycle_email_outbox
-             WHERE owner_user_id = $1
-               AND status = 'accepted'
-               AND accepted_at >= $2
-            """,
-            owner_id,
-            now - timedelta(hours=24),
-            timeout=5,
-        )
-        or 0
-    )
-    cap = DAILY_HARD_CAP if priority == "urgent" else DAILY_NORMAL_CAP
-    if sent_24h >= cap:
-        return "suppress", None, "daily_cap_reached"
-
-    # 2. Per-subagent cooldown (6h) for non-urgent items
+    # 1. Per-subagent cooldown (6h) for non-urgent items (other subagents stay unblocked)
     if priority != "urgent":
         recent_subagent = await conn.fetchval(
             """
@@ -1262,7 +1198,7 @@ async def _check_owner_anti_spam_guards(
         if recent_subagent:
             return "suppress", None, "subagent_cooldown"
 
-    # 3. Discovery-guide de-confliction (30m) for non-urgent items
+    # 2. Discovery-guide de-confliction (30m) for non-urgent items
     if priority != "urgent":
         has_attempt_outbox = bool(
             await conn.fetchval(
@@ -1287,7 +1223,7 @@ async def _check_owner_anti_spam_guards(
             if recent_discovery:
                 return "defer", now + timedelta(minutes=DISCOVERY_DECONFLICT_MINUTES), None
 
-    # 4. Active-session grace (5m): if user is actively in the app, defer 10m
+    # 3. Active-session grace (5m): if user is actively in the app, defer 10m
     has_observations = bool(
         await conn.fetchval(
             "SELECT to_regclass('public.one_product_activity_observations') IS NOT NULL",
@@ -1309,17 +1245,6 @@ async def _check_owner_anti_spam_guards(
         )
         if active_recently:
             return "defer", now + timedelta(minutes=ACTIVE_SESSION_DEFER_MINUTES), None
-
-    # 5. Timezone-aware quiet hours
-    quiet_until = compute_quiet_hours_deferral(
-        now=now,
-        time_zone=str(pref_row["time_zone"] or "UTC"),
-        quiet_hours_enabled=bool(pref_row["quiet_hours_enabled"]),
-        priority=priority,
-        event_started_at=event_started_at,
-    )
-    if quiet_until is not None:
-        return "defer", quiet_until, None
 
     return "send", None, None
 
@@ -1703,19 +1628,12 @@ async def drain_lifecycle_reminders(
                     continue
 
                 payload = _as_json_dict(row["payload_safe"])
-                started_raw = payload.get("event_started_at")
-                started_dt = (
-                    datetime.fromisoformat(started_raw)
-                    if isinstance(started_raw, str) and started_raw
-                    else None
-                )
                 decision, defer_until, suppress_reason = await _check_owner_anti_spam_guards(
                     conn,
                     owner_id=target_owner_id,
                     subagent_key=str(row["subagent_key"]),
                     priority=str(row["priority"]),
                     pref_row=pref_row,
-                    event_started_at=started_dt,
                     now=current_time,
                 )
                 if decision == "suppress":
@@ -1773,8 +1691,8 @@ async def drain_lifecycle_reminders(
         if pref_row is None:
             continue
 
-        # Deliver urgent reminders individually (at most 1 per drain tick per owner)
-        for row, place_label in actionable_urgent[:1]:
+        # Deliver actionable urgent reminders individually
+        for row, place_label in actionable_urgent:
             sent_ok = await _claim_and_deliver_single(
                 pool=pool,
                 row=row,

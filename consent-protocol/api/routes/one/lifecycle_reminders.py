@@ -32,7 +32,7 @@ NO_STORE = {"Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache
 class LifecycleEmailPreferencePatch(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool
-    quietHoursEnabled: bool = True
+    quietHoursEnabled: bool = False
     timeZone: str | None = Field(default=None, max_length=64)
     mutedSubagents: list[str] | None = Field(default=None, max_length=12)
 

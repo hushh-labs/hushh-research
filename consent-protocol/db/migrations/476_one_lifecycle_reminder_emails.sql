@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS one_lifecycle_email_preferences (
   user_id TEXT PRIMARY KEY REFERENCES actor_profiles(user_id) ON DELETE CASCADE,
   user_hash TEXT GENERATED ALWAYS AS ('sha256:' || encode(digest(user_id, 'sha256'), 'hex')) STORED UNIQUE,
   enabled BOOLEAN NOT NULL DEFAULT TRUE,
-  quiet_hours_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  quiet_hours_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   time_zone TEXT NOT NULL DEFAULT 'UTC' CHECK (char_length(time_zone) BETWEEN 1 AND 64),
   muted_subagents TEXT[] NOT NULL DEFAULT '{}'::text[],
   revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
@@ -163,6 +163,14 @@ BEGIN
     UPDATE public.one_lifecycle_email_outbox
        SET status = 'suppressed', suppress_reason = 'global_opted_out', updated_at = NOW()
      WHERE owner_user_id = NEW.user_id AND status = 'pending';
+  ELSIF TG_OP = 'UPDATE' AND NOT OLD.enabled AND NEW.enabled THEN
+    UPDATE public.one_lifecycle_email_preferences
+       SET enabled = TRUE,
+           revision = revision + 1,
+           generation = gen_random_uuid(),
+           chosen_at = NOW(),
+           updated_at = NOW()
+     WHERE user_id = NEW.user_id AND NOT enabled AND NOT delivery_blocked;
   END IF;
   RETURN NEW;
 END $$;
