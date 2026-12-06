@@ -129,6 +129,15 @@ async function expectSharedDockFrame(page: Page) {
   }
 }
 
+test("Messages keeps the mobile dock white in light mode", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 844 });
+  const errors = await mount(page);
+  await expect(page.locator("[data-messages-dock]")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.getByRole("textbox", { name: "Message Maya Rao" })).toBeVisible();
+  await expect(page.locator("[data-bottom-shell-navigation-slot]")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 for (const [width, height] of [[393, 844], [768, 1024], [1024, 768], [1440, 1000], [1920, 1080]]) {
   test(`responsive Messages approval preview at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width: width!, height: height! });
