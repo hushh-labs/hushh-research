@@ -32,6 +32,17 @@ TEAM_IDS = {
     "deploy-production": 19355846,
 }
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+AUTHORITY_WAIT_SECONDS = 420
+_STRUCTURED_REFUSAL_NAMES = frozenset({
+    "QueueEntryRejected",
+    "PolicyError",
+    "GuardResolutionError",
+})
+
+
+def _reraise_structured_refusal(error, queue_refused):
+    if isinstance(error, queue_refused) or type(error).__name__ in _STRUCTURED_REFUSAL_NAMES:
+        raise Refused(str(error)) from None
 
 
 class PendingObservation(Refused):
@@ -574,13 +585,19 @@ def authorize_pr(read, run, policy):
     # Read GitHub's current run association, not every PR sharing its commit.
     # The same branch/head may legitimately have PRs into multiple destinations.
     rows = run.get("pull_requests")
-    require(
-        isinstance(rows, list) and 0 < len(rows) < 100,
-        "Current validation run lacks its PR association",
-    )
-    matches = [row for row in rows if row.get("head", {}).get("sha") == run["head_sha"]]
-    require(len(matches) == 1, "Validation must identify its exact PR")
-    pr = read(f"repos/{REPOSITORY}/pulls/{matches[0]['number']}")
+    if isinstance(rows, list) and not rows:
+        fork_pr = queue._fork_pull_matches_run(REPOSITORY, run, run["head_sha"], read)
+        require(fork_pr is not None, "Current validation run lacks its PR association")
+        pr_number = fork_pr["number"]
+    else:
+        require(
+            isinstance(rows, list) and 0 < len(rows) < 100,
+            "Current validation run lacks its PR association",
+        )
+        matches = [row for row in rows if row.get("head", {}).get("sha") == run["head_sha"]]
+        require(len(matches) == 1, "Validation must identify its exact PR")
+        pr_number = matches[0]["number"]
+    pr = read(f"repos/{REPOSITORY}/pulls/{pr_number}")
     branch = pr.get("base", {}).get("ref")
     require(
         pr.get("state") == "open"
@@ -642,26 +659,30 @@ def authorize_queue(read, run, policy):
         "Queue ref was superseded",
     )
     base = read(f"repos/{REPOSITORY}/git/ref/heads/{branch}")["object"]["sha"]
-    entries = queue.queue_entries(REPOSITORY, branch)
-    heads = [entry.get("pullRequest", {}).get("headRefOid") for entry in entries]
-    fetch_objects(base, run["head_sha"], *heads)
-    included = queue.members(base, run["head_sha"], entries, branch)
-    queue.authorize(
-        REPOSITORY,
-        branch,
-        base,
-        included,
-        policy=policy,
-        authority_revision=os.environ["GITHUB_SHA"],
-    )
-    state = {
-        "repository": REPOSITORY,
-        "branch": branch,
-        "base": base,
-        "head": run["head_sha"],
-        "members": included,
-    }
-    queue.current_validations(state, read=read)
+    try:
+        entries = queue.queue_entries(REPOSITORY, branch)
+        heads = [entry.get("pullRequest", {}).get("headRefOid") for entry in entries]
+        fetch_objects(base, run["head_sha"], *heads)
+        included = queue.members(base, run["head_sha"], entries, branch)
+        queue.authorize(
+            REPOSITORY,
+            branch,
+            base,
+            included,
+            policy=policy,
+            authority_revision=os.environ["GITHUB_SHA"],
+        )
+        state = {
+            "repository": REPOSITORY,
+            "branch": branch,
+            "base": base,
+            "head": run["head_sha"],
+            "members": included,
+        }
+        queue.current_validations(state, read=read)
+    except Exception as error:
+        _reraise_structured_refusal(error, queue.Refused)
+        raise
     require(
         read(f"repos/{REPOSITORY}/git/ref/heads/{branch}")["object"]["sha"] == base
         and read(f"repos/{REPOSITORY}/git/ref/heads/{branch_ref}")["object"]["sha"]
@@ -797,7 +818,7 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
         require(type(identifier) is int and identifier > 0 and dispatched.get("html_url") ==
                 f"https://github.com/{REPOSITORY}/actions/runs/{identifier}", "Permission dispatch response unproved")
         intent.write_text(json.dumps({"request": request, "run_id": identifier, "state": "dispatched"}))
-    deadline = monotonic() + 240
+    deadline = monotonic() + AUTHORITY_WAIT_SECONDS
     unavailable = set()
 
     def observe_run():

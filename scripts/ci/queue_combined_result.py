@@ -7,15 +7,17 @@ the PR author nor a queue-ref suffix establishes that authority.
 
 from __future__ import annotations
 
-import importlib.util
 import base64
+from datetime import datetime
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 SHA = re.compile(r"[a-f0-9]{40}")
 DESTINATIONS = {"main", "dev", "uat", "uat-isolated", "integration/pr-train"}
@@ -293,6 +295,84 @@ def snapshot():
             "members": included}
 
 
+def _parse_iso_utc(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _fork_pull_matches_run(
+    repository, record, expected_head, read, *, expected_number=None, expected_branch=None
+):
+    """Resolve a cross-repo fork PR when GitHub omits run['pull_requests'].
+
+    GitHub's Actions REST API always returns pull_requests=[] for cross-repository
+    fork pull_request runs. Rely strictly on server-side GitHub metadata and fail
+    closed on same-repo runs, deleted forks, base mismatches, or ambiguous branch
+    reuse active on or after the run's creation timestamp.
+    """
+    if record.get("event") != "pull_request" or record.get("head_sha") != expected_head:
+        return None
+    head_repo = record.get("head_repository")
+    if not isinstance(head_repo, dict):
+        return None
+    head_full_name = head_repo.get("full_name")
+    if (not isinstance(head_full_name, str) or "/" not in head_full_name
+            or head_full_name == repository):
+        return None
+    owner_prefix = head_full_name.split("/", 1)[0]
+    head_owner = (head_repo.get("owner") or {}).get("login")
+    if (not isinstance(head_owner, str) or head_owner != owner_prefix
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", head_owner)):
+        return None
+    head_branch = record.get("head_branch")
+    if (not isinstance(head_branch, str) or not head_branch or len(head_branch) > 255
+            or ".." in head_branch
+            or any(ch in head_branch for ch in ("\0", "\r", "\n", " ", "?", "#"))):
+        return None
+    run_created = _parse_iso_utc(record.get("created_at"))
+    if run_created is None:
+        return None
+    encoded_head = quote(f"{head_owner}:{head_branch}", safe=":")
+    rows = read(f"repos/{repository}/pulls?state=all&head={encoded_head}&per_page=100")
+    if (not isinstance(rows, list) or len(rows) >= 100
+            or not all(isinstance(row, dict) for row in rows)):
+        return None
+    matches = []
+    for row in rows:
+        number = row.get("number")
+        if type(number) is not int or number <= 0:
+            return None
+        pr_head = row.get("head") or {}
+        pr_base = row.get("base") or {}
+        is_candidate = (
+            (pr_head.get("repo") or {}).get("full_name") == head_full_name
+            and pr_head.get("ref") == head_branch
+            and (pr_base.get("repo") or {}).get("full_name") == repository
+            and row.get("state") == "open"
+            and pr_head.get("sha") == expected_head
+            and (expected_number is None or number == expected_number)
+            and (expected_branch is None or pr_base.get("ref") == expected_branch)
+        )
+        if is_candidate:
+            pr_created = _parse_iso_utc(row.get("created_at"))
+            if pr_created is None or pr_created > run_created:
+                return None
+            matches.append(row)
+            continue
+        closed_at = _parse_iso_utc(row.get("closed_at"))
+        if (row.get("state") != "closed"
+                or pr_head.get("sha") == expected_head
+                or closed_at is None
+                or closed_at >= run_created):
+            return None
+    return matches[0] if len(matches) == 1 else None
+
+
 def current_validations(state, read=api):
     """Every included PR must retain its latest successful, complete attempt."""
     owner = _module("verify-queue-entry-reuses-pr-validation.py", "queue_attempt_owner")
@@ -311,10 +391,19 @@ def current_validations(state, read=api):
         # cannot supply this PR's intake evidence.
         record = read(f"{prefix}/runs/{run.run_id}")
         pulls = record.get("pull_requests")
-        require(isinstance(pulls, list) and any(
+        direct_match = isinstance(pulls, list) and any(
             row.get("number") == member["number"]
             and row.get("head", {}).get("sha") == member["head"] for row in pulls
-        ), "Validation run does not identify this queued PR")
+        )
+        fork_match = (
+            isinstance(pulls, list) and not pulls
+            and isinstance(state.get("branch"), str) and state["branch"] in DESTINATIONS
+            and _fork_pull_matches_run(
+                state["repository"], record, member["head"], read,
+                expected_number=member["number"], expected_branch=state["branch"],
+            ) is not None
+        )
+        require(direct_match or fork_match, "Validation run does not identify this queued PR")
         require(record.get("run_attempt") == run.attempt
                 and record.get("status") == "completed" and record.get("conclusion") == "success",
                 "Validation attempt changed during queue inspection")
