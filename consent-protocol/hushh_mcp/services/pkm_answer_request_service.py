@@ -54,6 +54,14 @@ from hushh_mcp.services.hussh_coin_escrow_service import (
     refund_escrow,
     release_escrow,
 )
+from hushh_mcp.services.live_file_grant_service import (
+    LiveFileGrantError,
+    live_file_grants_enabled,
+    normalize_share_mode,
+    read_grant_summary_map,
+    revoke_grant_in_tx,
+    upsert_grant_in_tx,
+)
 from hushh_mcp.services.pkm_answer_config import answer_stripe_mode
 from hushh_mcp.services.pkm_answer_payment_service import (
     MAX_ANSWER_PRICE_CENTS,
@@ -675,6 +683,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         source_kind: str = "vault_blob",
         linked_browser_task_id: str | None = None,
         shared_object_id: str | None = None,
+        share_mode: str = "snapshot",
+        source_file_id: str | None = None,
     ) -> dict[str, Any]:
         """Bind an owner-encrypted artifact or unified reply for $0 or paid release.
 
@@ -699,6 +709,17 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             # Keep oversized files off inline PostgreSQL JSON columns.
             raise AnswerRequestError("payload_too_large")
         clean_kind = _validate_source_kind(source_kind)
+        try:
+            clean_share_mode = normalize_share_mode(share_mode)
+        except LiveFileGrantError as err:
+            raise AnswerRequestError(str(err)) from None
+        if clean_share_mode == "live" and not live_file_grants_enabled():
+            raise AnswerRequestError("live_file_grants_not_enabled")
+        clean_source_file_id = (
+            str(source_file_id).strip()[:160]
+            if isinstance(source_file_id, str) and source_file_id.strip()
+            else blob["fileId"]
+        )
         clean_browser_id = (
             str(linked_browser_task_id).strip()[:128]
             if isinstance(linked_browser_task_id, str) and linked_browser_task_id.strip()
@@ -861,6 +882,23 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     "shared_obj": clean_shared_obj,
                 },
             )
+            file_grant_row = upsert_grant_in_tx(
+                connection,
+                request_id=request_id,
+                owner_user_id=owner_user_id,
+                recipient_user_id=row["requester_user_id"],
+                mode=clean_share_mode,
+                source_file_id=clean_source_file_id,
+                object_id=clean_shared_obj,
+                sha256=blob["sha256"],
+                file_name=blob["fileName"],
+                raw_bytes=blob["bytes"],
+                expires_at=(
+                    datetime.fromisoformat(shared_binding["expiresAt"])
+                    if shared_binding and shared_binding.get("expiresAt")
+                    else None
+                ),
+            )
             event_name = (
                 "answer_delivered" if next_status == "answered" else "answer_request_payment_ready"
             )
@@ -887,6 +925,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     "sharedObjectRefCount": (
                         shared_binding["activeRefCount"] if shared_binding else None
                     ),
+                    "fileGrant": file_grant_row,
                     "linkedBrowserTaskId": clean_browser_id,
                     "remindMonthly": bool(remind_monthly),
                     "monthlyReminderPrompt": (
@@ -1624,6 +1663,9 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     if str(sr["request_id"]) not in seen_ids:
                         rows.append(sr)
                 rows.sort(key=lambda r: r.get("created_at") or 0)
+            grant_map = read_grant_summary_map(
+                connection, request_ids=[str(r["request_id"]) for r in rows]
+            )
             out = []
             for row in rows:
                 scopes = (
@@ -1675,6 +1717,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     "currencyLabel": HUSSH_COIN_DISPLAY_NAME,
                     "remindMonthly": bool(row.get("remind_monthly")),
                     "vaultBlobRef": row.get("vault_blob_ref"),
+                    "fileGrant": grant_map.get(str(row["request_id"])),
                     "institutionName": infer_institution_from_question(row["question"]),
                     "recipientKey": (
                         {
@@ -1922,6 +1965,9 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                             if not entry["approved"]
                         ],
                     }
+            grant_lookup = read_grant_summary_map(connection, request_ids=[request_id])
+            if request_id in grant_lookup:
+                result["fileGrant"] = grant_lookup[request_id]
             return result
 
         return await self._transaction(read)
@@ -2029,7 +2075,9 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             if row["status"] not in {"approved", "answering", "answered"}:
                 raise AnswerRequestError("request_not_revocable")
 
-            # Delete wrapped-DEK envelope FIRST (0ms access cut) and decrement object refcount.
+            # Delete wrapped-DEK envelope FIRST (0ms access cut), flag sibling live grants
+            # for forward-secrecy DEK rotation, and decrement object refcount.
+            grant_revoke = revoke_grant_in_tx(connection, request_id=request_id)
             shared_delete_target = release_envelope_in_tx(connection, request_id=request_id)
             deleted = connection.execute(
                 text("DELETE FROM pkm_answer_deliveries WHERE request_id = :request"),
@@ -2081,6 +2129,15 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     "deletedDeliveryRows": int(deleted or 0),
                     "ownerFilePreserved": True,
                     "escrowRefund": escrow_refund,
+                    **(
+                        {
+                            "siblingsFlaggedForRotation": grant_revoke[
+                                "siblingsFlaggedForRotation"
+                            ],
+                        }
+                        if grant_revoke is not None
+                        else {}
+                    ),
                 },
             )
 

@@ -87,6 +87,8 @@ _STATUS = {
     "invalid_engagement_mode": 422,
     "invalid_format_preference": 422,
     "invalid_vault_blob": 422,
+    "invalid_share_mode": 422,
+    "live_file_grants_not_enabled": 503,
     "invalid_shared_object": 422,
     "payload_too_large": 413,
     "shared_quota_exceeded": 429,
@@ -543,6 +545,10 @@ async def release_vault_blob_for_answer_request(
             release_kwargs["linked_browser_task_id"] = str(body["linkedBrowserTaskId"])
         if body.get("sharedObjectId") is not None:
             release_kwargs["shared_object_id"] = str(body["sharedObjectId"])
+        if body.get("shareMode") is not None:
+            release_kwargs["share_mode"] = str(body["shareMode"])
+        if body.get("sourceFileId") is not None:
+            release_kwargs["source_file_id"] = str(body["sourceFileId"])
         return dict(await _requests().stage_vault_blob_release(**release_kwargs))
     except Exception as error:
         raise _http(error) from None

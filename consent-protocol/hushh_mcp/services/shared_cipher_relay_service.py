@@ -103,8 +103,10 @@ def unified_shared_cipher_enabled() -> bool:
 
 def availability_metadata() -> dict[str, Any]:
     enabled = unified_shared_cipher_enabled()
+    live_grants = (os.getenv("HUSSH_LIVE_FILE_GRANTS_ENABLED") or "").strip().lower() == "true"
     return {
         "sharedCipherEnabled": enabled,
+        "liveFileGrantsEnabled": live_grants,
         "maxFileBytes": (
             MAX_UNIFIED_PLAINTEXT_BYTES if enabled else LEGACY_INLINE_MAX_PLAINTEXT_BYTES
         ),

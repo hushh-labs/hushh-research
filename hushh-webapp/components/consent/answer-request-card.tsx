@@ -116,6 +116,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
         document: DecryptedVaultBlobDocument;
         blobUrl: string;
         note?: string | null;
+        revision?: number;
       }
     | null
   >(null);
@@ -385,6 +386,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
           epoch,
           document: verifiedDoc,
           blobUrl,
+          revision: state?.fileGrant?.currentRevision ?? 1,
           ...(sharedRef.note ? { note: sharedRef.note } : {}),
         });
         return;
@@ -407,6 +409,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
             epoch,
             document: verifiedReply.document,
             blobUrl,
+            revision: state?.fileGrant?.currentRevision ?? 1,
             note: verifiedReply.note,
           });
         } else if (verifiedReply.note) {
@@ -431,6 +434,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
           epoch,
           document: verifiedDoc,
           blobUrl,
+          revision: state?.fileGrant?.currentRevision ?? 1,
         });
         return;
       }
@@ -444,7 +448,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
       const photoUrl = photoApproved ? answerProfilePhotoUrl(identity?.photoUrl) : null;
       if (photoUrl) photo = { url: photoUrl, name: scopes.some(scope => typeof scope === "string" && isOwnProfileNameScope(scope)) && typeof identity?.displayName === "string" ? identity.displayName : "Profile" };
       setAnswer({ kind: "agent", userId: owner, epoch, value: value.answer, photo });
-    }), [isVaultUnlocked, requestId, run, userId]);
+    }), [isVaultUnlocked, requestId, run, state?.fileGrant?.currentRevision, userId]);
 
   useEffect(() => {
     if (!pendingOpen) return;
@@ -884,8 +888,35 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                         {answer.document.scopeLabel} · {Math.max(1, Math.round(answer.document.bytes / 1024))} KB · SHA-256 {answer.document.sha256.slice(0, 12)}
                       </RowDescription>
                     </div>
-                    <Badge variant="secondary">SHA-256 verified</Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {state?.fileGrant?.mode === "live" ? (
+                        <Badge variant="outline" data-testid="live-file-grant-rev-badge">
+                          Rev {answer.revision ?? state.fileGrant.currentRevision} · Live
+                        </Badge>
+                      ) : null}
+                      <Badge variant="secondary">SHA-256 verified</Badge>
+                    </div>
                   </div>
+                  {state?.fileGrant?.mode === "live" &&
+                  state.fileGrant.status === "active" &&
+                  state.fileGrant.currentRevision > (answer.revision ?? 1) ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs">
+                      <span className="text-muted-foreground">
+                        Owner published a newer encrypted revision.
+                      </span>
+                      <Button
+                        type="button"
+                        size="compact"
+                        variant="none"
+                        className="border border-border/80"
+                        disabled={busy}
+                        data-testid="refresh-live-file-revision-btn"
+                        onClick={() => void openAnswer()}
+                      >
+                        Updated · Refresh to Rev {state.fileGrant.currentRevision}
+                      </Button>
+                    </div>
+                  ) : null}
                   {answer.blobUrl ? (
                     <>
                       <div

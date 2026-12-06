@@ -27,6 +27,7 @@ import {
   formatHusshCoinAmount,
   type AnswerFormatPreference,
   type AnswerNegotiationState,
+  type FileGrantMode,
   type OpenEndedVaultBlobRef,
   type PendingAnswerRequest,
   type RecipientPublicKeyInfo,
@@ -618,7 +619,11 @@ function buildInitialSettledReceipt(request: PendingAnswerRequest): SettledRecei
       detail: isPaymentPending
         ? "Sealed copy staged in Single-Allow Escrow; releases automatically on payment."
         : "Delivered end-to-end encrypted. Your own file in Private Files stays safe.",
-      badge: isPaymentPending ? "Payment ready" : "Delivered",
+      badge: isPaymentPending
+        ? "Payment ready"
+        : request.fileGrant?.mode === "live"
+          ? `Rev ${request.fileGrant.currentRevision} · Live`
+          : "Delivered",
       compactRecord: buildCompactActivityReceiptRecord({
         kind: "vault_blob_settled",
         id: request.requestId,
@@ -672,7 +677,29 @@ export function OpenEndedOwnerFulfillmentCard({
   );
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [localPreviewOpen, setLocalPreviewOpen] = useState(false);
+  const [shareMode, setShareMode] = useState<FileGrantMode>("snapshot");
+  const [liveGrantsSupported, setLiveGrantsSupported] = useState(false);
   const [confirmReceiptRevoke, setConfirmReceiptRevoke] = useState(false);
+
+  useEffect(() => {
+    if (stage !== "release") return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const token = await AuthService.getIdToken();
+        if (!token || typeof AnswerRequestService.sharedCipherCapabilities !== "function") return;
+        const caps = await AnswerRequestService.sharedCipherCapabilities(token);
+        if (!cancelled) {
+          setLiveGrantsSupported(Boolean(caps.liveFileGrantsEnabled));
+        }
+      } catch {
+        // Default safely to immutable Snapshot when capabilities cannot be queried.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [stage]);
   const [steeringPrompt, setSteeringPrompt] = useState<string>(request.steeringPrompt ?? "");
   const [negotiationState, setNegotiationState] = useState<AnswerNegotiationState>(
     request.negotiationState ?? (request.offeredAmountCents && request.offeredAmountCents > 0 ? "proposed" : "none"),
@@ -1095,6 +1122,10 @@ export function OpenEndedOwnerFulfillmentCard({
             });
           }
 
+          const effectiveShareMode: FileGrantMode =
+            shareMode === "live" && Boolean(sharedCaps?.liveFileGrantsEnabled)
+              ? "live"
+              : "snapshot";
           const released = await AnswerRequestService.releaseVaultBlob(
             token,
             request.requestId,
@@ -1103,6 +1134,9 @@ export function OpenEndedOwnerFulfillmentCard({
               releasePriceCents,
               remindMonthly,
               ...(sharedObjectId ? { sharedObjectId } : {}),
+              ...(effectiveShareMode === "live"
+                ? { shareMode: "live", sourceFileId: blobRef.fileId }
+                : {}),
               envelope: envelope as Record<string, unknown>,
             },
           );
@@ -1152,7 +1186,12 @@ export function OpenEndedOwnerFulfillmentCard({
                 ? `Shared ${blobRef.fileName} free with ${request.requesterDisplayName || "connection"}`
                 : `Staged ${blobRef.fileName} at $${(released.amountCents / 100).toFixed(2)}`,
             detail: `${baseDetail}${scheduleNote}`,
-            badge: released.amountCents === 0 ? "Delivered" : "Payment ready",
+            badge:
+              released.amountCents === 0
+                ? released.fileGrant?.mode === "live"
+                  ? `Rev ${released.fileGrant.currentRevision} · Live`
+                  : "Delivered"
+                : "Payment ready",
             compactRecord: buildCompactActivityReceiptRecord({
               kind: "vault_blob_settled",
               id: released.requestId,
@@ -1179,6 +1218,7 @@ export function OpenEndedOwnerFulfillmentCard({
       recipientKey,
       refreshLocalVaultInspection,
       request,
+      shareMode,
       stagedBlob,
       steeringPrompt,
       user,
@@ -1603,7 +1643,12 @@ export function OpenEndedOwnerFulfillmentCard({
                           released.amountCents === 0
                             ? "End-to-end encrypted reply sealed to requester key."
                             : "Sealed reply staged; releases automatically on hussh Coin or card settlement.",
-                        badge: released.amountCents === 0 ? "Delivered" : "Payment ready",
+                        badge:
+              released.amountCents === 0
+                ? released.fileGrant?.mode === "live"
+                  ? `Rev ${released.fileGrant.currentRevision} · Live`
+                  : "Delivered"
+                : "Payment ready",
                         compactRecord: buildCompactActivityReceiptRecord({
                           kind: "vault_blob_settled",
                           id: released.requestId,
@@ -1675,6 +1720,55 @@ export function OpenEndedOwnerFulfillmentCard({
               </div>
             </div>
           ) : null}
+        </div>
+      ) : null}
+      {stage === "release" && liveGrantsSupported ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-3 py-2"
+          data-testid="owner-share-mode-toggle"
+        >
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-foreground">Share mode</p>
+            <p className="text-[11px] text-muted-foreground">
+              {shareMode === "live"
+                ? "Live sync pushes encrypted revision updates when you edit this file."
+                : "Immutable point-in-time snapshot (recommended for statements)."}
+            </p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Share mode"
+            className="inline-flex items-center rounded-lg border border-border/70 bg-background p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={shareMode === "snapshot"}
+              data-testid="share-mode-snapshot-btn"
+              onClick={() => setShareMode("snapshot")}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                shareMode === "snapshot"
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Snapshot
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={shareMode === "live"}
+              data-testid="share-mode-live-btn"
+              onClick={() => setShareMode("live")}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                shareMode === "live"
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Live sync
+            </button>
+          </div>
         </div>
       ) : null}
       {stage === "release" && localPreviewUrl ? (

@@ -98,6 +98,15 @@ def erase_unpaid_answer_content(conn: Any, *, user_id: str) -> None:
             ),
             {"user": user_id},
         )
+    grant_reg = conn.execute(text("SELECT to_regclass('public.shared_file_grants')")).scalar()
+    if isinstance(grant_reg, str) and grant_reg:
+        conn.execute(
+            text(
+                """DELETE FROM shared_file_grants
+                   WHERE owner_user_id = :user OR recipient_user_id = :user"""
+            ),
+            {"user": user_id},
+        )
     # Scopes and sealed deliveries cascade; no provider-backed order can remain.
     conn.execute(
         text("""DELETE FROM pkm_answer_requests

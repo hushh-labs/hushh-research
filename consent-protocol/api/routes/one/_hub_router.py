@@ -33,6 +33,7 @@ from .email_chat import router as email_chat_router
 from .feed import router as feed_router
 from .feed_events import router as feed_events_router
 from .feed_files import router as feed_files_router
+from .file_grants import router as file_grants_router
 from .finance_sharing import router as finance_sharing_router
 from .first_connect_insights import router as first_connect_insights_router
 from .gmail_delivery import router as gmail_delivery_router
@@ -152,6 +153,7 @@ router.include_router(pkm_packets_router)
 router.include_router(directory_claims_router)
 router.include_router(packet_orders_router)
 router.include_router(answer_requests_router)
+router.include_router(file_grants_router)
 router.include_router(answer_work_drain_router)
 router.include_router(credits_router)
 router.include_router(payouts_router)
