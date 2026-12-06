@@ -6,14 +6,10 @@
  * turn is rendered through the ordinary assistant bubble by the workspace.
  *
  * The flow asks three questions, one per assistant turn:
- *   name  -> what should One call the person
+ *   name  -> what should the person call their private agent
  *   focus -> what should One help with first (offers one action before continuing)
  *   tone  -> how should One talk
- * then, when a picked name or tone was given, one confirmation turn. A typed
- * name uses the existing semantic name writer and confirms its save separately.
- *
- * Free text is never classified here. "Something else" opens name entry;
- * the private agent interprets that answer before the questions continue.
+ * Selecting a name saves it directly. A tone choice has its own confirmation.
  */
 import { ROUTES } from "@/lib/navigation/routes";
 
@@ -134,8 +130,14 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
   },
 };
 
+export const ONE_NAME_SUGGESTIONS = {
+  name_jack: "Jack",
+  name_max: "Max",
+  name_one: "One",
+} as const;
+
 export type ChatOnboardingChipId =
-  | "name_signin"
+  | keyof typeof ONE_NAME_SUGGESTIONS
   | "name_other"
   | `focus_${ChatOnboardingFocus | "chat"}`
   | `tone_${ChatOnboardingTone}`
@@ -149,43 +151,23 @@ export type ChatOnboardingChip = { id: ChatOnboardingChipId; label: string };
 
 export const CHAT_ONBOARDING_SKIP_LABEL = "Skip this question";
 export const CHAT_ONBOARDING_SKIP_HELP: Record<ChatOnboardingQuestionId, string> = {
-  name: "Skipping keeps your current name and moves to question 2.",
+  name: "Skipping keeps the current name for your private agent.",
   focus: "Skipping connects nothing and moves to question 3.",
   tone: "Skipping keeps the default reply style. Any answers waiting to be saved still need your approval.",
 };
-export const NAME_MAX_LENGTH = 40;
-
-export const NAME_MAX_WORDS = 4;
-
-/**
- * Format validation only (never a guess at meaning): trim, collapse
- * whitespace, drop markup characters, and require something name-shaped:
- * at least one letter, at most four words and 40 characters, no question
- * mark. Anything else is not taken as a name.
- */
-export function normalizePreferredName(raw: string): string | null {
-  const cleaned = raw
-    .replace(/[\u0000-\u001f\u007f<>*_`#[\]\\|~]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!cleaned || cleaned.length > NAME_MAX_LENGTH) return null;
-  if (cleaned.includes("?")) return null;
-  if (cleaned.split(" ").length > NAME_MAX_WORDS) return null;
-  if (!/\p{L}/u.test(cleaned)) return null;
-  return cleaned;
+export function suggestedOneName(id: ChatOnboardingChipId): string | undefined {
+  return Object.hasOwn(ONE_NAME_SUGGESTIONS, id)
+    ? ONE_NAME_SUGGESTIONS[id as keyof typeof ONE_NAME_SUGGESTIONS]
+    : undefined;
 }
 
-/** First name from sign-in, or null when sign-in gave nothing usable. */
-export function signInFirstName(displayName: string): string | null {
-  const first = displayName.trim();
-  if (!first || first === "there") return null;
-  return normalizePreferredName(first);
-}
-
-export function nameChips(firstName: string | null): ChatOnboardingChip[] {
+export function nameChips(): ChatOnboardingChip[] {
   return [
-    ...(firstName ? [{ id: "name_signin" as const, label: `Call me ${firstName}` }] : []),
-    { id: "name_other", label: "Something else" },
+    ...Object.entries(ONE_NAME_SUGGESTIONS).map(([id, label]) => ({
+      id: id as keyof typeof ONE_NAME_SUGGESTIONS,
+      label,
+    })),
+    { id: "name_other", label: "Choose another name" },
     { id: "skip", label: CHAT_ONBOARDING_SKIP_LABEL },
   ];
 }
@@ -225,19 +207,19 @@ export function focusLabel(focus: ChatOnboardingFocus | "chat"): string {
 // Copy. Warm, short, private-agent framing. No em dashes (house rule).
 // ---------------------------------------------------------------------------
 
+export const ONE_NAME_QUESTION = "What would you like to call me? You can always change this later.";
+
 export function welcomeText(displayName: string): string {
   const greeting = displayName && displayName !== "there" ? `Welcome, ${displayName}.` : "Welcome.";
   return [
     `${greeting} I'm Agent One on Hussh. I only work with what you choose to share, and you decide who else sees it.`,
     "Three optional questions so I can help the right way. Skipping a question moves to the next one.",
-    "First, what should I call you?",
+    ONE_NAME_QUESTION,
   ].join("\n\n");
 }
 
-export const NAME_TYPING_HINT = "Type what I should call you below.";
-
 export function focusQuestionText(name: string | null, nameSkipped: boolean): string {
-  const lead = name ? `Nice to meet you, ${name}.` : nameSkipped ? "No problem." : "";
+  const lead = name ? `You can call me ${name}.` : nameSkipped ? "No problem." : "";
   return [lead, "What should I help with first?"].filter(Boolean).join(" ");
 }
 
@@ -248,7 +230,7 @@ export function toneQuestionText(): string {
 export function resumeQuestionText(question: ChatOnboardingQuestionId): string {
   switch (question) {
     case "name":
-      return "Picking up where we left off. What should I call you?";
+      return ONE_NAME_QUESTION;
     case "focus":
       return "Picking up where we left off. What should I help with first?";
     case "tone":
@@ -256,14 +238,10 @@ export function resumeQuestionText(question: ChatOnboardingQuestionId): string {
   }
 }
 
-export function confirmText(input: { name: string | null; tone: ChatOnboardingTone | null }): string {
-  const lines = [
-    input.name ? `- Call you **${input.name}**` : null,
-    input.tone ? `- Keep my replies **${CHAT_ONBOARDING_TONE_LABEL[input.tone].toLowerCase()}**` : null,
-  ].filter((line): line is string => Boolean(line));
+export function confirmText(tone: ChatOnboardingTone): string {
   return [
     "Here's what I'd remember:",
-    lines.join("\n"),
+    `- Keep my replies **${CHAT_ONBOARDING_TONE_LABEL[tone].toLowerCase()}**`,
     "Save this to your private memory? It's encrypted, and only you can open it.",
   ].join("\n\n");
 }

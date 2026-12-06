@@ -136,49 +136,22 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(Boolean(screen.queryByRole("button", { name: "Review in Settings" }))).toBe(outcome === "completed");
   });
 
-  it.each(["completed", "failed"] as const)("applies a semantic onboarding name only after a %s stream", async outcome => {
+  it("saves the private agent name without sending a chat request", async () => {
     fixture.nameOnboarding = true;
-    const started = reduceChatOnboarding(null, { type: "start", displayName: "Owner", firstName: "Owner", anchor: null }).state;
-    const pending = reduceChatOnboarding(started, { type: "chip", chipId: "name_other", firstName: "Owner", anchor: null, today: "2026-10-16" }).state;
+    const started = reduceChatOnboarding(null, { type: "start", displayName: "Owner", anchor: null }).state;
     useChatOnboardingSession.getState().reset("owner");
-    useChatOnboardingSession.getState().patch({ machine: pending, durable: null });
-    let channel!: ReadableStreamDefaultController<Uint8Array>;
-    const encoder = new TextEncoder();
-    const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
-      new ReadableStream<Uint8Array>({ start(controller) { channel = controller; } }),
-      { headers: { "Content-Type": "text/event-stream" } },
-    ));
+    useChatOnboardingSession.getState().patch({ machine: started, durable: null });
+    const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
     workspace();
-    const composer = await screen.findByRole("textbox", { name: "Message One" });
-    fireEvent.change(composer, { target: { value: "Please call me Roopmann" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
-    const wire = JSON.parse(String(fetchStream.mock.calls[0][1]?.body));
-    const requestId = wire.forwardedProps.screenContext.screen_state.onboarding_name_request;
-    expect(requestId).toMatch(/^[a-p]{32}$/);
-    const push = (event: Record<string, unknown>) => act(() => channel.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)));
-    const nameWrites = () => vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.calls
-      .filter(([params]) => params.confirmation.source === "one_chat_onboarding");
-    push({ type: "RUN_STARTED", threadId: "same-conversation", runId: "name-run" });
-    push({ type: "TOOL_CALL_START", toolCallId: "name-call", toolCallName: "propose_style_settings" });
-    push({ type: "TOOL_CALL_ARGS", toolCallId: "name-call", delta: "{}" });
-    push({ type: "TOOL_CALL_END", toolCallId: "name-call" });
-    push({ type: "TOOL_CALL_RESULT", toolCallId: "name-call", messageId: "name-result", role: "tool", content: JSON.stringify({
-      status: "onboarding_name_assessed", request_id: requestId, decision: "name", preferred_name: "Roopmann",
-    }) });
-    expect(nameWrites()).toHaveLength(0);
-    push(outcome === "completed"
-      ? { type: "RUN_FINISHED", threadId: "same-conversation", runId: "name-run" }
-      : { type: "RUN_ERROR", code: "MODEL_FAILED", message: "Please try again." });
-    act(() => channel.close());
-    if (outcome === "completed") {
-      await waitFor(() => expect(nameWrites()).toHaveLength(1));
-      expect(useChatOnboardingSession.getState().machine?.progress.questions.name).toBe("answered");
-    } else {
-      await screen.findByRole("button", { name: "Try again" });
-      expect(nameWrites()).toHaveLength(0);
-    }
-    expect(screen.queryByRole("button", { name: "Review in Settings" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Choose another name" }));
+    const field = await screen.findByRole("textbox", { name: "Name for your private agent" });
+    fireEvent.change(field, { target: { value: "Atlas" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    await screen.findByText("You can call me Atlas. What should I help with first?");
+    expect(fetchStream).not.toHaveBeenCalled();
+    expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledWith(expect.objectContaining({
+      confirmation: { confirmedByUser: true, surface: "chat", source: "one_agent_display_name" },
+    }));
   });
 
   it("shows the audio player's activity independently of the relay phase", async () => {

@@ -1,5 +1,6 @@
 import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
 import { CURRENT_PKM_CONTRACT_VERSION } from "@/lib/personal-knowledge-model/upgrade-contracts";
+import { reservedEntryFor, writer } from "@/lib/pkm/reserved-branches";
 import { PKM_CLIENT_VERSION } from "@/lib/vault/write-protocol-version";
 import { v5 as uuidv5 } from "uuid";
 
@@ -261,7 +262,27 @@ export async function sha256Hex(value: string): Promise<string> {
     .padStart(12, "0");
 }
 
+function isConfirmedPrivateFeatureScope(
+  domain: string,
+  scope: string,
+  confirmation: PkmUserConfirmation | null,
+): boolean {
+  if (!scope.startsWith("_") || !confirmation) return false;
+  const entry = reservedEntryFor(domain, scope);
+  const registered = writer(confirmation.source);
+  return entry?.branchPrefix === scope &&
+    entry.shareable === "never" &&
+    entry.sendToModel === "never" &&
+    registered?.writerClass === "feature" &&
+    !registered.requiresCapability &&
+    entry.writerIds.has(registered.writerId) &&
+    registered.authorizationModes.includes("owner_confirmed") &&
+    registered.surfaces.includes(confirmation.surface);
+}
+
 function normalizedScope(params: {
+  domain: string;
+  confirmation: PkmUserConfirmation | null;
   currentManifest?: DomainManifest | null;
   targetManifest?: DomainManifest | null;
   scopePath?: string;
@@ -282,7 +303,9 @@ function normalizedScope(params: {
       .filter(Boolean),
   );
   if (requestedScope) {
-    if (allowedScopes.size > 0 && !allowedScopes.has(requestedScope)) {
+    // Private feature branches are deliberately absent from the sharing manifest.
+    if (allowedScopes.size > 0 && !allowedScopes.has(requestedScope) &&
+      !isConfirmedPrivateFeatureScope(params.domain, requestedScope, params.confirmation)) {
       throw new Error(
         "The confirmed PKM scope is not present in the current manifest.",
       );
@@ -365,6 +388,8 @@ export async function buildConfirmedPkmMutationPlanV2(params: {
 
   const domain = params.domain.trim().toLowerCase();
   const scope = normalizedScope({
+    domain,
+    confirmation: ownerConfirmation,
     currentManifest: params.currentManifest,
     targetManifest: params.targetManifest,
     scopePath: params.scopePath,
