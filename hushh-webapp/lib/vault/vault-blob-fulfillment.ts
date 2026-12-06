@@ -663,6 +663,10 @@ export async function inspectLocalVaultStatements(params: {
       return { collected, scannedFolders };
     },
   );
+  // Deduplicate candidates across PKM vault records and Private Files by sha256 or (name + byte size).
+  const seenNameSize = new Set<string>(
+    candidates.map((c) => `${c.fileName.trim().toLowerCase()}::${c.bytes}`),
+  );
   if (privateScan) {
     foldersScanned = privateScan.scannedFolders;
     const privateCandidates: SavedVaultStatementCandidate[] = [];
@@ -679,8 +683,11 @@ export async function inspectLocalVaultStatements(params: {
       const isWikiEntry =
         folderPath.toLowerCase().includes("wiki") && entry.name.toLowerCase().endsWith(".md");
       if (isWikiEntry) wikiPagesScanned += 1;
+      const nameSizeKey = `${(entry.name || entry.originalName || "").trim().toLowerCase()}::${entry.size}`;
       if (entry.receivedHash && seenHashes.has(entry.receivedHash)) continue;
+      if (seenNameSize.has(nameSizeKey)) continue;
       if (entry.receivedHash) seenHashes.add(entry.receivedHash);
+      seenNameSize.add(nameSizeKey);
       const inst = normalizeInstitutionLabel(institution);
       const mimeType = inferVaultBlobMimeType(entry.name || entry.originalName);
       privateCandidates.push({
@@ -787,8 +794,9 @@ export async function sealVaultBlobForRecipient(params: {
       sha256: pdf.sha256,
       institution: pdf.institution,
       scopeLabel: pdf.scopeLabel,
-      blobBase64: pdf.blobBase64,
-      pdfBase64: pdf.pdfBase64,
+      // Single canonical base64 field eliminates legacy 2x PDF duplication;
+      // verifyDecryptedVaultBlobPayload still accepts legacy pdfBase64 rows.
+      blobBase64: pdf.blobBase64 || pdf.pdfBase64,
       ...(ownerIdentity ? { ownerIdentity } : {}),
     },
     metadata: {
@@ -799,6 +807,47 @@ export async function sealVaultBlobForRecipient(params: {
       sha256: pdf.sha256,
     },
   });
+}
+
+export async function saveDecryptedVaultBlobToPrivateFiles(params: {
+  blobBytes: Uint8Array;
+  fileName: string;
+  mimeType: string;
+  userId?: string | null;
+  vaultKey?: string | null;
+  vaultOwnerToken?: string | null;
+}): Promise<{ fileId: string; fileName: string }> {
+  const { blobBytes, fileName, mimeType, userId, vaultKey, vaultOwnerToken } = params;
+  if (!blobBytes || blobBytes.byteLength === 0) {
+    throw new Error("Decrypted file is empty.");
+  }
+  if (blobBytes.byteLength > MAX_VAULT_BLOB_BYTES) {
+    throw new Error(
+      `File exceeds the ${Math.round(MAX_VAULT_BLOB_BYTES / (1024 * 1024))} MB limit.`,
+    );
+  }
+  const safeName = fileName.trim() || "shared-file";
+  const safeCopy = new Uint8Array(blobBytes.byteLength);
+  safeCopy.set(blobBytes);
+  const uploaded = await withPrivateFilesAccess(
+    { userId, vaultKey, vaultOwnerToken },
+    async () => {
+      const controller = new AbortController();
+      const fileObj = new File([safeCopy], safeName, {
+        type: mimeType || "application/octet-stream",
+      });
+      return FilesService.upload(
+        fileObj,
+        PRIVATE_FILES_ROOT_PARENT,
+        () => undefined,
+        controller.signal,
+      );
+    },
+  );
+  if (!uploaded?.id) {
+    throw new Error("Unlock your Vault to save this file to Private Files.");
+  }
+  return { fileId: uploaded.id, fileName: safeName };
 }
 
 export async function verifyDecryptedVaultBlobPayload(

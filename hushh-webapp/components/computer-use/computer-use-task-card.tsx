@@ -371,7 +371,7 @@ export function ComputerUseTaskCard({
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
     : snapshot?.phase === "needs_owner" && stopReasonCopy ? stopReasonCopy
     : interactiveReady ? "Browser ready. Browse directly here or tell One what to do in chat."
-    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Agent stopped on this page. Resume, take over, or close."
+    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Paused on this page. Sign in privately, reply in chat to guide One, or resume."
     : snapshot?.controlOwner === "owner" ? "You’re in control. Agent paused."
     : snapshot?.phase === "unavailable" && snapshot.capability === "ready"
       ? (snapshot.summary || stopReasonCopy || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")

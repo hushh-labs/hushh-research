@@ -231,12 +231,6 @@ function buildFallbackFulfillmentSurface(
           align: "end",
           actions: [
             {
-              label: "Check in Browser",
-              intent: "open_confidential_browser_task",
-              variant: "outline",
-              density: "default",
-            },
-            {
               label: "Attach file",
               intent: "open_statement_upload",
               variant: "outline",
@@ -555,6 +549,85 @@ export function OpenEndedAskA2uiView({
  * Manish's inline Main Chat and Consent card for a zero-token incoming request ->
  * Fulfillment -> Real Encrypted Vault Blob Release.
  */
+type SettledReceiptState = {
+  title: string;
+  detail: string;
+  badge: string;
+  compactRecord: CompactActivityReceiptRecord;
+  monthlyReminderPrompt?: string | null;
+};
+
+function buildInitialSettledReceipt(request: PendingAnswerRequest): SettledReceiptState | null {
+  const peer = request.requesterDisplayName?.trim() || "connection";
+  const fileName = request.vaultBlobRef?.fileName || "encrypted reply";
+  const amountCents = request.agreedAmountCents ?? request.offeredAmountCents ?? 0;
+  if (request.status === "revoked") {
+    return {
+      title: `Revoked share with ${peer}`,
+      detail:
+        "Delivered encrypted copy permanently deleted. Your own file in Private Files was preserved.",
+      badge: "Revoked · Disposed",
+      compactRecord: buildCompactActivityReceiptRecord({
+        kind: "request_declined",
+        id: request.requestId,
+        status: "revoked",
+        cents: 0,
+      }),
+    };
+  }
+  if (request.status === "declined") {
+    return {
+      title: `Declined request from ${peer}`,
+      detail: "Zero AI compute was spent.",
+      badge: "Declined",
+      compactRecord: buildCompactActivityReceiptRecord({
+        kind: "request_declined",
+        id: request.requestId,
+        status: "declined",
+        cents: 0,
+      }),
+    };
+  }
+  if (request.status === "not_found") {
+    return {
+      title: `Marked not found for ${peer}`,
+      detail: "Closed honestly with zero charge. Any held hussh Coins were refunded.",
+      badge: "Not found ($0)",
+      compactRecord: buildCompactActivityReceiptRecord({
+        kind: "request_declined",
+        id: request.requestId,
+        status: "not_found",
+        cents: 0,
+      }),
+    };
+  }
+  if (
+    request.status === "answered" ||
+    (request.status === "approved" && Boolean(request.vaultBlobRef))
+  ) {
+    const isPaymentPending = request.status === "approved" && amountCents > 0;
+    return {
+      title: isPaymentPending
+        ? `Staged ${fileName} at $${(amountCents / 100).toFixed(2)}`
+        : amountCents > 0
+          ? `Shared ${fileName} at $${(amountCents / 100).toFixed(2)}`
+          : `Shared ${fileName} with ${peer}`,
+      detail: isPaymentPending
+        ? "Sealed copy staged in Single-Allow Escrow; releases automatically on payment."
+        : "Delivered end-to-end encrypted. Your own file in Private Files stays safe.",
+      badge: isPaymentPending ? "Payment ready" : "Delivered",
+      compactRecord: buildCompactActivityReceiptRecord({
+        kind: "vault_blob_settled",
+        id: request.requestId,
+        status: request.status,
+        cents: amountCents,
+        sha12: request.vaultBlobRef?.sha256?.slice(0, 12),
+      }),
+    };
+  }
+  return null;
+}
+
 export function OpenEndedOwnerFulfillmentCard({
   request,
   onEngaged,
@@ -571,13 +644,16 @@ export function OpenEndedOwnerFulfillmentCard({
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const initialSettled = useMemo(() => buildInitialSettledReceipt(request), [request]);
 
   const [stage, setStage] = useState<"arrival" | "fulfillment" | "release" | "done">(
-    request.vaultBlobRef
-      ? "release"
-      : request.status === "awaiting_owner" || request.status === "pending_resolution"
-        ? "fulfillment"
-        : "arrival",
+    initialSettled
+      ? "done"
+      : request.vaultBlobRef
+        ? "release"
+        : request.status === "awaiting_owner" || request.status === "pending_resolution"
+          ? "fulfillment"
+          : "arrival",
   );
   const [fulfillmentSurfaceMsg, setFulfillmentSurfaceMsg] = useState<unknown>(null);
   const [institution, setInstitution] = useState<string>(() =>
@@ -618,13 +694,9 @@ export function OpenEndedOwnerFulfillmentCard({
     suggestBrowser: shouldSuggestBrowserForRequest(request.question, request.steeringPrompt),
   });
   const [browserFetchLaunched, setBrowserFetchLaunched] = useState(false);
-  const [settledReceipt, setSettledReceipt] = useState<{
-    title: string;
-    detail: string;
-    badge: string;
-    compactRecord: CompactActivityReceiptRecord;
-    monthlyReminderPrompt?: string | null;
-  } | null>(null);
+  const [settledReceipt, setSettledReceipt] = useState<SettledReceiptState | null>(
+    () => buildInitialSettledReceipt(request),
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -635,7 +707,15 @@ export function OpenEndedOwnerFulfillmentCard({
     if (request.institutionName) {
       setInstitution(normalizeInstitutionLabel(request.institutionName));
     }
-  }, [recipientKey, request.institutionName, request.recipientKey]);
+    if (request.status === "revoked" && settledReceipt?.compactRecord.status !== "revoked") {
+      const next = buildInitialSettledReceipt(request);
+      if (next) {
+        setSettledReceipt(next);
+        setStage("done");
+        setConfirmReceiptRevoke(false);
+      }
+    }
+  }, [recipientKey, request, settledReceipt?.compactRecord.status]);
 
   useEffect(() => {
     if (!localPreviewUrl) return;
@@ -839,6 +919,15 @@ export function OpenEndedOwnerFulfillmentCard({
           }
           setStage((current) => (current === "arrival" ? "fulfillment" : current));
           void refreshLocalVaultInspection();
+          // If the owner supplied a direction prompt on Check with One, hand straight to rolling chat
+          // so One reasons across Vault, Files, Gmail, Drive, Plaid, and opens Browser only if needed.
+          const direction = steeringPrompt.trim();
+          if (direction && onLaunchBrowserPrompt) {
+            const senderLabel = request.requesterDisplayName?.trim() || "my connection";
+            onLaunchBrowserPrompt(
+              `Help me respond to ${senderLabel}'s request: "${request.question}". Direction: ${direction}. Check my existing sources first, tell me what you find, and only offer or open Browser if a website portal is needed.`,
+            );
+          }
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not start fulfillment review.");
         } finally {
@@ -1058,6 +1147,21 @@ export function OpenEndedOwnerFulfillmentCard({
     ],
   );
 
+  const visibleCandidates = useMemo(() => {
+    const out: SavedVaultStatementCandidate[] = [];
+    const seenKeys = new Set<string>();
+    for (const c of vaultInspection.candidates) {
+      const hashKey = c.sha256 ? `h:${c.sha256}` : "";
+      const nameKey = `n:${c.fileName.trim().toLowerCase()}::${c.bytes}`;
+      if ((hashKey && seenKeys.has(hashKey)) || seenKeys.has(nameKey)) continue;
+      if (hashKey) seenKeys.add(hashKey);
+      seenKeys.add(nameKey);
+      out.push(c);
+      if (out.length >= 4) break;
+    }
+    return out;
+  }, [vaultInspection.candidates]);
+
   if (stage === "done" && settledReceipt) {
     const canRevokeSettled = settledReceipt.compactRecord.kind === "vault_blob_settled";
     return (
@@ -1162,8 +1266,6 @@ export function OpenEndedOwnerFulfillmentCard({
         : arrivalParsed;
 
   if (!activeSurface) return null;
-
-  const visibleCandidates = vaultInspection.candidates.slice(0, 6);
 
   return (
     <div className="space-y-2" data-testid={`open-ended-owner-card-${request.requestId}`}>
@@ -1305,10 +1407,11 @@ export function OpenEndedOwnerFulfillmentCard({
               disabled={busy}
               maxLength={1000}
               aria-label="Guide One where to look"
-              placeholder="Guide One where to look (wiki, Gmail, folder, or website)..."
+              placeholder="Optional direction for One (leave blank for auto-check)..."
+              data-testid="owner-check-direction-input"
               className="h-8 min-w-0 flex-1 rounded-lg border border-border/70 bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
             />
-            {onLaunchBrowserPrompt && (steeringPrompt.trim() || stage === "fulfillment") ? (
+            {onLaunchBrowserPrompt && stage === "fulfillment" ? (
               <Button
                 type="button"
                 size="compact"
@@ -1317,11 +1420,9 @@ export function OpenEndedOwnerFulfillmentCard({
                 data-testid="owner-steered-check-btn"
                 onClick={() => {
                   const guidance = steeringPrompt.trim();
-                  const useBrowser = shouldSuggestBrowserForRequest(request.question, guidance);
-                  if (useBrowser) setBrowserFetchLaunched(true);
                   const senderLabel = request.requesterDisplayName?.trim() || "my connection";
                   onLaunchBrowserPrompt(
-                    `Help me answer ${senderLabel}'s request: "${request.question}".${guidance ? ` Look here: ${guidance}.` : ""} Check my available sources${useBrowser ? " and the browser" : " (and suggest the browser if it lives on a website)"}, then summarize what you find so I can review before sharing.`,
+                    `Help me respond to ${senderLabel}'s request: "${request.question}".${guidance ? ` Direction: ${guidance}.` : ""} Check my existing Private Files and connected sources first, tell me what you find, and only open Browser if a website is needed.`,
                   );
                 }}
               >
@@ -1565,8 +1666,84 @@ export function OpenEndedOwnerFulfillmentCard({
 
 
 /**
- * Zero-token Main Chat subscriber for incoming owner-deferred open-ended requests.
- * Renders nothing when no requests are awaiting owner engagement.
+ * Hook subscribing Main Chat to incoming and recently settled owner-deferred
+ * open-ended requests so they can be interleaved chronologically by timestamp
+ * inside the rolling transcript instead of pinned at the top or bottom.
+ */
+export function useOpenEndedTimelineRequests(enabled: boolean): {
+  requests: PendingAnswerRequest[];
+  markEngaged: (requestId: string) => void;
+  markCompleted: (requestId: string) => void;
+} {
+  const [requests, setRequests] = useState<PendingAnswerRequest[]>([]);
+  const activeIdsRef = useRef<Set<string>>(new Set());
+
+  const loadInbox = useCallback(async () => {
+    if (!enabled) {
+      setRequests([]);
+      return;
+    }
+    try {
+      const token = await AuthService.getIdToken();
+      if (!token) return;
+      const items = await AnswerRequestService.inbox(token, {
+        includeSettled: true,
+        settledLimit: 25,
+      });
+      setRequests((previous) => {
+        const ownerDeferred = items.filter(
+          (item) =>
+            item.engagementMode === "owner_deferred" &&
+            (item.status === "awaiting_owner_engagement" ||
+              item.status === "awaiting_owner" ||
+              item.status === "pending_resolution" ||
+              item.status === "answered" ||
+              (item.status === "approved" && Boolean(item.vaultBlobRef)) ||
+              item.status === "revoked" ||
+              item.status === "declined" ||
+              item.status === "not_found"),
+        );
+        const byId = new Map(ownerDeferred.map((item) => [item.requestId, item]));
+        for (const prev of previous) {
+          if (activeIdsRef.current.has(prev.requestId) && !byId.has(prev.requestId)) {
+            byId.set(prev.requestId, prev);
+          }
+        }
+        return Array.from(byId.values());
+      });
+    } catch {
+      // Quietly stand down on transient offline loads; zero chat noise.
+    }
+  }, [enabled]);
+
+  useEffect(() => {
+    void loadInbox();
+    if (!enabled || typeof window === "undefined") return;
+    const onChanged = () => {
+      void loadInbox();
+    };
+    window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
+    window.addEventListener("focus", onChanged);
+    return () => {
+      window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
+      window.removeEventListener("focus", onChanged);
+    };
+  }, [enabled, loadInbox]);
+
+  const markEngaged = useCallback((engagedId: string) => {
+    activeIdsRef.current.add(engagedId);
+  }, []);
+
+  const markCompleted = useCallback((completedId: string) => {
+    activeIdsRef.current.delete(completedId);
+  }, []);
+
+  return { requests, markEngaged, markCompleted };
+}
+
+/**
+ * Zero-token subscriber wrapper retained for standalone surfaces & unit tests.
+ * Main Chat interleaves requests chronologically via `useOpenEndedTimelineRequests`.
  */
 export function OpenEndedArrivalStack({
   enabled,

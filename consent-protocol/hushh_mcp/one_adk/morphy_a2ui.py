@@ -279,21 +279,15 @@ def build_fulfillment_choice_surface(
     suggest_browser: bool = False,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose the recipient's general-agent post-check fulfillment card.
+    """Compose the recipient's calm, first-principles post-check fulfillment card.
 
-    Avoids hardcoded connector buttons (such as Plaid), format banners, brokerage
-    badges, or recurring toggles so One explores available capabilities naturally.
+    Avoids hardcoded tool/connector buttons (such as Browser or Plaid) and
+    multi-step tracker clutter so One inspects available sources naturally in
+    rolling chat and invokes Sandbox Browser only when a web portal is needed.
     """
     _ = (institution_name, format_preference)
     sid = surface_id or f"fulfill_{request_id[:16]}"
     actions: list[dict[str, Any]] = [
-        {
-            "label": "Check in Browser",
-            "intent": "open_confidential_browser_task",
-            "variant": "primary" if suggest_browser else "outline",
-            "semanticRole": "action",
-            "density": "default",
-        },
         {
             "label": "Attach file",
             "intent": "open_statement_upload",
@@ -315,16 +309,7 @@ def build_fulfillment_choice_surface(
             "title": f"Respond to {requester_name}",
             "subtitle": "Nothing is shared until you approve.",
             "capabilityAccent": "consent",
-            "children": ["steps", "actions"],
-        },
-        {
-            "id": "steps",
-            "component": "StepTracker",
-            "steps": [
-                {"label": "Received", "status": "completed"},
-                {"label": "Check with One", "status": "active"},
-                {"label": "Seal & share", "status": "pending"},
-            ],
+            "children": ["actions"],
         },
         {
             "id": "actions",

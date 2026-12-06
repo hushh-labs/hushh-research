@@ -598,11 +598,20 @@ async def answer_processing_runtime(
 @router.get("/inbox")
 async def owner_inbox(
     response: Response,
+    include_settled: bool = False,
+    settled_limit: int = 25,
     owner_user_id: str = Depends(require_firebase_auth_read_only),
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "private, no-store"
+    bounded_limit = max(1, min(int(settled_limit), 50))
     try:
-        return {"requests": await _requests().pending_for_owner(owner_user_id=owner_user_id)}
+        return {
+            "requests": await _requests().pending_for_owner(
+                owner_user_id=owner_user_id,
+                include_settled=bool(include_settled),
+                settled_limit=bounded_limit,
+            )
+        }
     except Exception as error:
         raise _http(error) from None
 

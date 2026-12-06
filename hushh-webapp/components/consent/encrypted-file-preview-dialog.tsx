@@ -48,6 +48,9 @@ export function EncryptedFilePreviewDialog({
   mimeType,
   bytes,
   sha256,
+  onSaveToFiles,
+  savingToFiles = false,
+  savedToFiles = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -56,6 +59,9 @@ export function EncryptedFilePreviewDialog({
   mimeType: string;
   bytes?: number;
   sha256?: string;
+  onSaveToFiles?: () => void;
+  savingToFiles?: boolean;
+  savedToFiles?: boolean;
 }) {
   const kind = classifyPreviewKind(fileName, mimeType);
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -189,17 +195,34 @@ export function EncryptedFilePreviewDialog({
           )}
         </div>
 
-        <DialogFooter className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-row sm:justify-end">
+        <DialogFooter className="flex w-full flex-wrap items-center justify-end gap-2">
           <Button
             type="button"
             variant="outline"
             size="standard"
-            className="h-9 w-full sm:w-auto"
+            className="h-9 flex-1 sm:flex-initial"
             onClick={() => onOpenChange(false)}
           >
             Close
           </Button>
-          <Button asChild size="standard" className="h-9 w-full sm:w-auto">
+          {onSaveToFiles ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="standard"
+              className="h-9 flex-1 sm:flex-initial"
+              data-testid="preview-save-to-files-btn"
+              disabled={savingToFiles || savedToFiles}
+              onClick={onSaveToFiles}
+            >
+              {savedToFiles
+                ? "Saved to Files"
+                : savingToFiles
+                  ? "Saving…"
+                  : "Save to Files"}
+            </Button>
+          ) : null}
+          <Button asChild size="standard" className="h-9 flex-1 sm:flex-initial">
             <a href={blobUrl} download={fileName}>
               {kind === "pdf" ? "Download PDF" : "Download file"}
             </a>

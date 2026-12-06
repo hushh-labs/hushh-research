@@ -63,6 +63,7 @@ import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import {
   isInlinePreviewableVaultBlob,
   isPdfVaultBlob,
+  saveDecryptedVaultBlobToPrivateFiles,
   verifyDecryptedUnifiedReplyPayload,
   verifyDecryptedVaultBlobPayload,
   type DecryptedVaultBlobDocument,
@@ -129,6 +130,9 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
   const [pendingOpen, setPendingOpen] = useState<{ userId: string; requestId: string } | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [savingToFiles, setSavingToFiles] = useState(false);
+  const [savedToFiles, setSavedToFiles] = useState(false);
+  const [saveFilesError, setSaveFilesError] = useState<string | null>(null);
   const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -303,7 +307,35 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
   useEffect(() => {
     setAnswer(null);
     setVaultFileMode(false);
+    setSavedToFiles(false);
+    setSavingToFiles(false);
+    setSaveFilesError(null);
   }, [userId, isVaultUnlocked, vaultOwnerToken, requestId]);
+
+  const handleSaveDecryptedToFiles = useCallback(async () => {
+    if (answer?.kind !== "vault_blob" || !answer.document || savingToFiles || savedToFiles) {
+      return;
+    }
+    setSavingToFiles(true);
+    setSaveFilesError(null);
+    try {
+      await saveDecryptedVaultBlobToPrivateFiles({
+        blobBytes: answer.document.blobBytes,
+        fileName: answer.document.fileName,
+        mimeType: answer.document.mimeType,
+        userId,
+        vaultKey,
+        vaultOwnerToken,
+      });
+      setSavedToFiles(true);
+    } catch (err) {
+      setSaveFilesError(
+        err instanceof Error ? err.message : "Could not save this file to Private Files.",
+      );
+    } finally {
+      setSavingToFiles(false);
+    }
+  }, [answer, savedToFiles, savingToFiles, userId, vaultKey, vaultOwnerToken]);
 
   const activeBlobUrl = answer?.kind === "vault_blob" ? answer.blobUrl : null;
   useEffect(() => {
@@ -836,8 +868,8 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                             answer.document.mimeType,
                             answer.document.fileName,
                           )
-                            ? "grid w-full grid-cols-2 gap-2"
-                            : "flex w-full items-center gap-2"
+                            ? "grid w-full grid-cols-1 gap-2 sm:grid-cols-3"
+                            : "grid w-full grid-cols-2 gap-2"
                         }
                         data-symmetric-pair={
                           isInlinePreviewableVaultBlob(
@@ -867,6 +899,22 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                           </Button>
                         ) : null}
                         <Button
+                          type="button"
+                          data-consent-role="compact-action"
+                          size="standard"
+                          variant="none"
+                          className="h-9 w-full border border-border/80"
+                          data-testid="save-decrypted-vault-file-btn"
+                          disabled={savingToFiles || savedToFiles || !isVaultUnlocked}
+                          onClick={() => void handleSaveDecryptedToFiles()}
+                        >
+                          {savedToFiles
+                            ? "Saved to Files"
+                            : savingToFiles
+                              ? "Saving…"
+                              : "Save to Files"}
+                        </Button>
+                        <Button
                           asChild
                           data-consent-role="primary-action"
                           size="standard"
@@ -883,6 +931,9 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                           </a>
                         </Button>
                       </div>
+                      {saveFilesError ? (
+                        <HelperText role="alert">{saveFilesError}</HelperText>
+                      ) : null}
                       <EncryptedFilePreviewDialog
                         open={previewOpen}
                         onOpenChange={setPreviewOpen}
@@ -891,6 +942,11 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                         mimeType={answer.document.mimeType}
                         bytes={answer.document.bytes}
                         sha256={answer.document.sha256}
+                        onSaveToFiles={
+                          isVaultUnlocked ? () => void handleSaveDecryptedToFiles() : undefined
+                        }
+                        savingToFiles={savingToFiles}
+                        savedToFiles={savedToFiles}
                       />
                     </>
                   ) : null}
