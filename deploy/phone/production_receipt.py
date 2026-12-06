@@ -11,8 +11,25 @@ import sys
 from pathlib import Path
 
 from qualify_image import run
+from revision_qualification import PROJECT, SERVICE, cloud_document
 
 REPOSITORY = "hushh-labs/hushh-research"
+ALLOWED_SECRET_VERSION_ROTATION_ENV_VARS = frozenset(
+    {"ONE_METRICS_ADOPTION_BINDING_JSON"}
+)
+_GOVERNANCE_LABELS = (
+    "serving.knative.dev/service",
+    "deploy-env",
+    "deploy-source",
+    "deploy-sha",
+    "github-run-id",
+    "account-deletion-contract",
+    "managed-by",
+)
+_IMAGE_DIGEST_RE = re.compile(
+    rf"gcr\.io/{re.escape(PROJECT)}/{re.escape(SERVICE)}@sha256:[0-9a-f]{{64}}"
+)
+_SECRET_VERSION_RE = re.compile(r"[1-9][0-9]*")
 
 
 def _authority(run_id: str) -> dict:
@@ -154,21 +171,131 @@ def _require_continuation(
         raise ValueError("phone_rollback_production_continuation_mismatch")
 
 
+def _qualify_secret_version_successor(
+    *, accepted_revision: str, revision: str, sha: str, run_id: str
+) -> dict | None:
+    """Admit a serving revision only if it differs solely by an allowlisted secret version bump."""
+    if not accepted_revision or not revision or accepted_revision == revision:
+        return None
+    try:
+        baseline = cloud_document("revisions", accepted_revision)
+        current = cloud_document("revisions", revision)
+    except Exception:  # noqa: BLE001 - fail closed into phone_rollback_production_revision_not_accepted
+        return None
+    b_meta, b_spec, b_status = (
+        baseline.get(key) or {} for key in ("metadata", "spec", "status")
+    )
+    c_meta, c_spec, c_status = (
+        current.get(key) or {} for key in ("metadata", "spec", "status")
+    )
+    if b_meta.get("name") != accepted_revision or c_meta.get("name") != revision:
+        return None
+    b_digest = str(b_status.get("imageDigest") or "")
+    c_digest = str(c_status.get("imageDigest") or "")
+    if not _IMAGE_DIGEST_RE.fullmatch(b_digest) or b_digest != c_digest:
+        return None
+    if not any(
+        row.get("type") == "Ready" and str(row.get("status")).lower() == "true"
+        for row in c_status.get("conditions", [])
+    ):
+        return None
+    b_labels = b_meta.get("labels") or {}
+    c_labels = c_meta.get("labels") or {}
+    if (
+        c_labels.get("deploy-sha") != sha
+        or c_labels.get("github-run-id") != run_id
+        or any(b_labels.get(key) != c_labels.get(key) for key in _GOVERNANCE_LABELS)
+    ):
+        return None
+    b_containers = b_spec.get("containers") or []
+    c_containers = c_spec.get("containers") or []
+    if len(b_containers) != 1 or len(c_containers) != 1:
+        return None
+    if {k: v for k, v in b_spec.items() if k != "containers"} != {
+        k: v for k, v in c_spec.items() if k != "containers"
+    }:
+        return None
+    b_container, c_container = b_containers[0], c_containers[0]
+    if {k: v for k, v in b_container.items() if k != "env"} != {
+        k: v for k, v in c_container.items() if k != "env"
+    }:
+        return None
+    b_env_list = b_container.get("env") or []
+    c_env_list = c_container.get("env") or []
+    b_env = {row.get("name"): row for row in b_env_list}
+    c_env = {row.get("name"): row for row in c_env_list}
+    if (
+        len(b_env) != len(b_env_list)
+        or len(c_env) != len(c_env_list)
+        or set(b_env) != set(c_env)
+    ):
+        return None
+    rotated: dict[str, dict[str, str]] = {}
+    for name in sorted(b_env):
+        if b_env[name] == c_env[name]:
+            continue
+        if name not in ALLOWED_SECRET_VERSION_ROTATION_ENV_VARS:
+            return None
+        b_ref = (b_env[name].get("valueFrom") or {}).get("secretKeyRef")
+        c_ref = (c_env[name].get("valueFrom") or {}).get("secretKeyRef")
+        if (
+            not isinstance(b_ref, dict)
+            or not isinstance(c_ref, dict)
+            or set(b_env[name]) != {"name", "valueFrom"}
+            or set(c_env[name]) != {"name", "valueFrom"}
+            or set(b_env[name]["valueFrom"]) != {"secretKeyRef"}
+            or set(c_env[name]["valueFrom"]) != {"secretKeyRef"}
+            or b_ref.get("name") != c_ref.get("name")
+            or not b_ref.get("name")
+            or not _SECRET_VERSION_RE.fullmatch(str(b_ref.get("key") or ""))
+            or not _SECRET_VERSION_RE.fullmatch(str(c_ref.get("key") or ""))
+            or int(c_ref["key"]) <= int(b_ref["key"])
+        ):
+            return None
+        rotated[name] = {
+            "secret": str(c_ref["name"]),
+            "from_version": str(b_ref["key"]),
+            "to_version": str(c_ref["key"]),
+        }
+    if not rotated:
+        return None
+    return {
+        "accepted_revision": accepted_revision,
+        "serving_revision": revision,
+        "image_digest": c_digest,
+        "rotated_secrets": rotated,
+    }
+
+
 def qualify_release(*, run_id: str, sha: str, revision: str) -> dict:
     if not re.fullmatch(r"[1-9][0-9]*", run_id):
         raise ValueError("phone_rollback_production_run_invalid")
     authority = _authority(run_id)
     _require_authority(authority, run_id)
     receipt, artifact = _original_receipt(authority, run_id)
+    accepted_revision = receipt.get("final", {}).get("backend_revision")
     if (
         receipt.get("sha") != sha
-        or receipt.get("final", {}).get("backend_revision") != revision
-        or receipt.get("candidate", {}).get("backend_revision") != revision
+        or not isinstance(accepted_revision, str)
+        or not accepted_revision
+        or receipt.get("candidate", {}).get("backend_revision") != accepted_revision
     ):
         raise ValueError("phone_rollback_production_revision_not_accepted")
+    secret_rotation = None
+    if accepted_revision != revision:
+        secret_rotation = _qualify_secret_version_successor(
+            accepted_revision=accepted_revision,
+            revision=revision,
+            sha=sha,
+            run_id=run_id,
+        )
+        if secret_rotation is None:
+            raise ValueError("phone_rollback_production_revision_not_accepted")
     activation = None
     if receipt.get("status") == "pending_activation":
-        activation = _activated_continuation(authority, artifact, sha, revision)
+        activation = _activated_continuation(
+            authority, artifact, sha, accepted_revision
+        )
     elif receipt.get("status") != "healthy":
         raise ValueError("phone_rollback_production_revision_not_accepted")
     refreshed = _authority(run_id)
@@ -185,4 +312,9 @@ def qualify_release(*, run_id: str, sha: str, revision: str) -> dict:
         "source": sha,
         "revision": revision,
         **({"activation_continuation": activation} if activation is not None else {}),
+        **(
+            {"secret_version_rotation": secret_rotation}
+            if secret_rotation is not None
+            else {}
+        ),
     }
