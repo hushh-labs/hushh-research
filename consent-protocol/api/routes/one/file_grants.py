@@ -89,9 +89,11 @@ async def get_file_grant_for_request(
     """Read grant revision status for an authenticated owner or requester."""
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return await _grants().get_for_request(
-            actor_user_id=actor_user_id,
-            request_id=str(request_id),
+        return dict(
+            await _grants().get_for_request(
+                actor_user_id=actor_user_id,
+                request_id=str(request_id),
+            )
         )
     except Exception as error:
         raise _http(error) from None
@@ -106,15 +108,30 @@ async def publish_file_grant_revision(
 ) -> dict[str, Any]:
     """Publish a monotonic CAS revision (`Rev N -> Rev N+1`) with DEK rotation checks."""
     response.headers["Cache-Control"] = "private, no-store"
+    raw_rev = body.get("expectedRevision")
+    raw_epoch = body.get("dekEpoch", 1)
+    raw_env = body.get("envelope")
+    raw_blob = body.get("vaultBlobRef")
+    raw_obj = body.get("sharedObjectId")
+    if isinstance(raw_rev, bool) or not isinstance(raw_rev, int):
+        raise _http(LiveFileGrantError("invalid_revision"))
+    if isinstance(raw_epoch, bool) or not isinstance(raw_epoch, int):
+        raise _http(LiveFileGrantError("invalid_dek_epoch"))
+    if not isinstance(raw_env, dict):
+        raise _http(LiveFileGrantError("invalid_envelope"))
+    if not isinstance(raw_blob, dict):
+        raise _http(LiveFileGrantError("invalid_vault_blob"))
     try:
-        return await _grants().publish_revision(
-            owner_user_id=owner_user_id,
-            grant_id=str(grant_id),
-            expected_revision=body.get("expectedRevision"),
-            dek_epoch=body.get("dekEpoch", 1),
-            vault_blob_ref=body.get("vaultBlobRef") or {},
-            envelope=body.get("envelope"),
-            shared_object_id=body.get("sharedObjectId"),
+        return dict(
+            await _grants().publish_revision(
+                owner_user_id=owner_user_id,
+                grant_id=str(grant_id),
+                expected_revision=raw_rev,
+                dek_epoch=raw_epoch,
+                vault_blob_ref=raw_blob,
+                envelope=raw_env,
+                shared_object_id=str(raw_obj) if raw_obj is not None else None,
+            )
         )
     except Exception as error:
         raise _http(error) from None

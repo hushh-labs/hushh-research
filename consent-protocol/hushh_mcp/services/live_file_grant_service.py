@@ -391,7 +391,7 @@ class LiveFileGrantService(ExternalConnectorLifecycleStore):
                 out.append(item)
             return out
 
-        return await self._transaction(read)
+        return list(await self._transaction(read))
 
     async def get_for_request(
         self,
@@ -426,7 +426,7 @@ class LiveFileGrantService(ExternalConnectorLifecycleStore):
                 raise LiveFileGrantError("grant_unavailable")
             return serialize_grant_row(row)
 
-        return await self._transaction(read)
+        return dict(await self._transaction(read))
 
     async def publish_revision(
         self,
@@ -640,4 +640,4 @@ class LiveFileGrantService(ExternalConnectorLifecycleStore):
             disposal = await self._relay().finalize_object_deletion(retired_obj)
             grant_payload["supersededObjectState"] = disposal["state"]
             grant_payload["supersededObjectDisposed"] = bool(disposal["disposed"])
-        return grant_payload
+        return dict(grant_payload)
