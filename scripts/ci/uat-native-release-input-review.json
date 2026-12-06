@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_branch": "uat",
-  "build_file_changes_sha256": "a2c37ba10d1d6d848f3ee741196067260487183b29f29a2e63e08879e14cb456",
+  "build_file_changes_sha256": "267fd5183ee283c0dcc9634521203905309c8e2fa0738b6b8a9107fa99e931e8",
   "main_build_manifest_sha256": "7fecc0ca3a6f43bed67f22712f574d80355eef2e803a77c170be4b818a244628",
-  "uat_build_manifest_sha256": "01a37581b3d8bbbcc318d33b8323535b5c7e1f07bbc4aa18b4c7e350f8af0492"
+  "uat_build_manifest_sha256": "991d3f02fcd741c34f56a172433b0fd2e33bc04b5911d6a2386b25af17f65308"
 }

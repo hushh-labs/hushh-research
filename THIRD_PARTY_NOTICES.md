@@ -479,7 +479,7 @@ Package count: 1241
 - `@typescript-eslint/type-utils` `8.57.0` — MIT
 - `@typescript-eslint/types` `8.57.0` — MIT
 - `@typescript-eslint/typescript-estree` `8.57.0` — MIT
-- `@typescript-eslint/typescript-estree/minimatch` `11.0.7` — BlueOak-1.0.0
+- `@typescript-eslint/typescript-estree/minimatch` `11.0.10` — BlueOak-1.0.0
 - `@typescript-eslint/utils` `8.57.0` — MIT
 - `@typescript-eslint/visitor-keys` `8.57.0` — MIT
 - `@typescript-eslint/visitor-keys/eslint-visitor-keys` `5.0.1` — Apache-2.0
@@ -588,7 +588,7 @@ Package count: 1241
 - `core-js` `3.48.0` — MIT
 - `cose-base` `1.0.3` — MIT
 - `cross-env` `10.1.0` — MIT
-- `cross-spawn` `7.0.6` — MIT
+- `cross-spawn` `7.1.0` — MIT
 - `css-line-break` `2.1.0` — MIT
 - `css.escape` `1.5.1` — MIT
 - `cssstyle` `4.6.0` — MIT
@@ -665,7 +665,7 @@ Package count: 1241
 - `doctrine` `2.1.0` — Apache-2.0
 - `dom-accessibility-api` `0.5.16` — MIT
 - `dom-helpers` `5.2.1` — MIT
-- `dompurify` `3.4.17` — (MPL-2.0 OR Apache-2.0)
+- `dompurify` `3.5.0` — (MPL-2.0 OR Apache-2.0)
 - `dotenv` `17.4.2` — BSD-2-Clause
 - `dunder-proto` `1.0.1` — MIT
 - `duplexify` `4.1.3` — MIT
@@ -733,8 +733,8 @@ Package count: 1241
 - `fast-json-stable-stringify` `2.1.0` — MIT
 - `fast-levenshtein` `2.0.6` — MIT
 - `fast-png` `6.4.0` — MIT
-- `fast-xml-builder` `1.3.1` — MIT
-- `fast-xml-parser` `5.12.0` — MIT
+- `fast-xml-builder` `1.3.2` — MIT
+- `fast-xml-parser` `5.12.1` — MIT
 - `fastq` `1.20.3` — ISC
 - `faye-websocket` `0.11.4` — Apache-2.0
 - `fetch-blob` `3.2.0` — MIT
@@ -771,9 +771,9 @@ Package count: 1241
 - `get-proto` `1.0.1` — MIT
 - `get-symbol-description` `1.1.0` — MIT
 - `get-tsconfig` `4.13.0` — MIT
-- `glob` `14.0.4` — BlueOak-1.0.0
+- `glob` `14.0.6` — BlueOak-1.0.0
 - `glob-parent` `6.0.2` — ISC
-- `glob/minimatch` `11.0.7` — BlueOak-1.0.0
+- `glob/minimatch` `11.0.8` — BlueOak-1.0.0
 - `globals` `16.4.0` — MIT
 - `globalthis` `1.0.4` — MIT
 - `google-auth-library` `10.9.1` — Apache-2.0
@@ -1175,7 +1175,7 @@ Package count: 1241
 - `tailwindcss` `4.2.4` — MIT
 - `tailwindcss-animate` `1.0.7` — MIT
 - `tapable` `2.3.3` — MIT
-- `tar` `7.5.21` — BlueOak-1.0.0
+- `tar` `7.5.24` — BlueOak-1.0.0
 - `tar/yallist` `5.0.0` — BlueOak-1.0.0
 - `teeny-request` `10.1.0` — Apache-2.0
 - `teeny-request/agent-base` `6.0.2` — MIT
@@ -1246,8 +1246,8 @@ Package count: 1241
 - `web-streams-polyfill` `3.3.3` — MIT
 - `web-vitals` `4.2.4` — Apache-2.0
 - `webidl-conversions` `3.0.1` — BSD-2-Clause
-- `websocket-driver` `0.7.5` — Apache-2.0
-- `websocket-extensions` `0.1.4` — Apache-2.0
+- `websocket-driver` `0.8.2` — Apache-2.0
+- `websocket-extensions` `0.3.0` — Apache-2.0
 - `whatwg-encoding` `3.1.1` — MIT
 - `whatwg-mimetype` `4.0.0` — MIT
 - `whatwg-url` `5.0.0` — MIT
@@ -1262,7 +1262,7 @@ Package count: 1241
 - `wrappy` `1.0.2` — ISC
 - `ws` `8.21.0` — MIT
 - `xml-name-validator` `5.0.0` — Apache-2.0
-- `xml-naming` `0.3.0` — MIT
+- `xml-naming` `0.3.1` — MIT
 - `xml2js` `0.6.2` — MIT
 - `xml2js/xmlbuilder` `11.0.1` — MIT
 - `xmlbuilder` `15.1.1` — MIT
