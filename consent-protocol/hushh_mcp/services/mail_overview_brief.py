@@ -37,6 +37,7 @@ from typing import Any
 
 from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
+from hushh_mcp.services import mail_related
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
 from hushh_mcp.services.mail_overview import (
@@ -356,7 +357,7 @@ def build_packet(
     return packet
 
 
-def model_prompt(packet: Packet) -> str:
+def model_prompt(packet: Packet, others: dict[str, dict[str, Any]] | None = None) -> str:
     shown: dict[str, int] = {}
     for message in packet.messages:
         shown[message.thread] = shown.get(message.thread, 0) + 1
@@ -410,6 +411,10 @@ def model_prompt(packet: Packet) -> str:
     }
     if packet.people:
         payload["people"] = packet.people
+    if others:
+        # Findings already established from the owner's other conversations: words and dates only,
+        # never an identifier. They are not messages and cannot be quoted as one except through a link.
+        payload["others"] = mail_related.prompt_entries(others)
     if omitted:
         # A conversation shown in part says how much is missing, so the model never takes the
         # absence of a message it was not shown for the absence of an answer.
@@ -431,7 +436,8 @@ def _quote(raw: Any, packet: Packet, thread: Any) -> tuple[Message, str]:
     if not isinstance(raw, dict):
         raise Reject("quote_shape")
     message = packet.by_ref(raw.get("ref"))
-    if message is None or message.thread != thread:
+    # `thread` is None for a quote that may come from any conversation of the packet (a link between two).
+    if message is None or (thread is not None and message.thread != thread):
         raise Reject("ref_not_in_thread")
     if message.reaction is not None:
         raise Reject("reaction_not_evidence")
@@ -905,6 +911,7 @@ def verify_items(
     owner_user_id: str,
     account: str,
     seal: Callable[..., str] = seal_source_id,
+    others: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Every obligation and update whose every claim is in the packet, one card per conversation.
 
@@ -921,7 +928,9 @@ def verify_items(
     flagged: set[str | None] = set()
     by_thread: dict[str, list[dict[str, Any]]] = {}
     seen: set[tuple[str, str, str]] = set()
-    for item in _items(raw, "attention")[:_RAW_ITEM_GUARD]:
+    # What this answer returned, by the handle a link can name it with (a0, a1, r0, r1).
+    own: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate(_items(raw, "attention")[:_RAW_ITEM_GUARD]):
         try:
             checked = _verify_obligation(
                 item, packet, owner_user_id=owner_user_id, account=account, seal=seal
@@ -941,6 +950,15 @@ def verify_items(
             continue
         seen.add(same)
         by_thread.setdefault(checked["_thread"], []).append(checked)
+        own[f"a{index}"] = mail_related.own_target(
+            packet,
+            thread_alias=checked["_thread"],
+            kind="obligation",
+            key=checked["evidence"][0]["source_id"],
+            on=checked["_primary"].at.date().isoformat(),
+            text=f"{checked['title']} {checked['reason']}",
+            date_value=(checked["due"] or {}).get("date"),
+        )
     attention: list[dict[str, Any]] = []
     for thread, items in by_thread.items():
         card = _card(thread, items, owner_user_id=owner_user_id, account=account, seal=seal)
@@ -991,7 +1009,7 @@ def verify_items(
     # One reminder per conversation and kind: when a message revises the date, the newest says it.
     # A date that is already an open request in the same conversation is that request, not a second item.
     reminders: dict[tuple[str, str], dict[str, Any]] = {}
-    for item in _items(raw, "reminders")[:_RAW_ITEM_GUARD]:
+    for index, item in enumerate(_items(raw, "reminders")[:_RAW_ITEM_GUARD]):
         try:
             checked = _verify_reminder(
                 item, packet, owner_user_id=owner_user_id, account=account, seal=seal
@@ -1006,6 +1024,18 @@ def verify_items(
         if (checked["_thread"], checked["event_date"]) in open_days:
             rejected["reminder_is_open_request"] = rejected.get("reminder_is_open_request", 0) + 1
             continue
+        own[f"r{index}"] = {
+            **mail_related.own_target(
+                packet,
+                thread_alias=checked["_thread"],
+                kind="reminder",
+                key=checked["id"],
+                on=checked["evidence"][0]["on"],
+                text=f"{checked['title']} {checked['reason']}",
+                date_value=checked["event_date"],
+            ),
+            "reminder_kind": checked["kind"],
+        }
         slot = (checked["_thread"], checked["kind"])
         held = reminders.get(slot)
         if held is not None:
@@ -1021,6 +1051,34 @@ def verify_items(
         if marks:
             checked["signals"] = marks
 
+    links, link_rejected = mail_related.verify_links(
+        raw.get("links"),
+        packet,
+        others or {},
+        own,
+        owner_user_id=owner_user_id,
+        account=account,
+        seal=seal,
+    )
+    for reason, count in link_rejected.items():
+        rejected[reason] = rejected.get(reason, 0) + count
+    # A date that a link already moved is not also a second reminder for the same event.
+    thread_ids = {message.thread: message.thread_id for message in packet.messages}
+    for link in links:
+        if link["effect"] != "revises":
+            continue
+        for slot, held in list(reminders.items()):
+            held_thread = thread_ids.get(held["_thread"])
+            same_day = held["event_date"] == link["date"] and held_thread == link["_source"]
+            same_event = (
+                held_thread == link["_store"]
+                and held_thread != link["_source"]
+                and link.get("_reminder_kind") == held["kind"]
+            )
+            if same_day or same_event:
+                del reminders[slot]
+                rejected["reminder_is_linked"] = rejected.get("reminder_is_linked", 0) + 1
+
     decided = _verdicts(raw, packet)
     earlier = {alias for alias, verdict in decided.items() if verdict == "need_earlier_messages"}
     reviewed = {alias for alias in decided if alias not in earlier}
@@ -1031,6 +1089,7 @@ def verify_items(
         "attention": attention,
         "updates": updates,
         "reminders": list(reminders.values()),
+        "links": links,
         "rejected": rejected,
         "reasons": {key: sorted(codes) for key, codes in reasons.items()},
         "incomplete": sorted(incomplete),

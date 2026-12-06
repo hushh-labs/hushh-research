@@ -371,5 +371,5 @@ def test_a_malformed_contact_record_is_ignored_not_trusted(value):
         "fp",
         datetime(2026, 12, 6, tzinfo=timezone.utc).timestamp(),
     )
-    # A conversation saved before reminders and contacts existed gets empty ones.
-    assert len(restored.threads["t1"]) == 7 and restored.contacts() == {}
+    # A conversation saved before reminders, contacts, anchors and links existed gets empty ones.
+    assert len(restored.threads["t1"]) == 9 and restored.contacts() == {}

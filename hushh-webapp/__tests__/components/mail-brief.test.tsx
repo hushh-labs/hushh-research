@@ -255,6 +255,16 @@ describe("one card for a conversation with several requests", () => {
     expect(rows[2]).toHaveTextContent("Done");
   });
 
+  it("says a request was withdrawn, not done, when a later email in another conversation cancelled it", () => {
+    const item = severalRequests();
+    item.obligations[2] = { ...item.obligations[2]!, closedBy: { outcome: "cancelled" } };
+    render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
+    const rows = screen.getAllByTestId("attention-obligation");
+    expect(rows[2]).toHaveTextContent("Withdrawn");
+    expect(rows[2]).not.toHaveTextContent("Done");
+    expect(screen.getByRole("button", { name: "Withdrawn: Send the signed NDA. Why this?" })).toBeVisible();
+  });
+
   it("opens the proof of one request, including what settled it, without opening the others", () => {
     const onWhy = vi.fn();
     render(<MailBriefSections {...props({ brief: part(briefOf([severalRequests()])), onWhy })} />);

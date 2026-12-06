@@ -29,7 +29,7 @@ import {
 import { MailFollowupsService, SendRefused, SendUnconfirmed, type DraftNotes, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
 import { usableSavedDraft } from "@/lib/mail/mail-draft-text";
 import { forgetAttempt, recallAttempt, rememberAttempt } from "@/lib/mail/mail-send-attempts";
-import { attemptWords, sentFiles } from "@/lib/mail/mail-attachments";
+import { attemptWords, chosenFiles, sentFiles } from "@/lib/mail/mail-attachments";
 import {
   TodoListPkmService as tasks,
   type TodoItem,
@@ -690,7 +690,12 @@ export function MailFollowupsScreen({
         const since = Math.floor(Date.now() / 1000);
         rememberAttempt(owner, mailbox.connection, source, words, since);
         try {
-          outcome = await mail.sendReply(mailbox, { source, draft: reviewed }, controller.signal);
+          outcome = await mail.sendReply(mailbox, {
+            source,
+            draft: reviewed,
+            // The pod had lost the files and they were put back: the draft carries the new ones.
+            onRestaged: (files) => setDraft((current) => (current ? { ...current, attachments: files } : current)),
+          }, controller.signal);
         } catch (cause) {
           if (cause instanceof SendRefused) {
             forgetAttempt(owner, mailbox.connection, source, words);
@@ -720,6 +725,7 @@ export function MailFollowupsScreen({
         } catch { /* The reply is already out; a stale review is cleaned up next time it is opened. */ }
       }
       mail.forgetDrafts(source);
+      chosenFiles.forget((reviewed.attachments ?? []).map((file) => file.id));
       const sent = { source: outcome.source, at: new Date().toISOString(), keepOpen: wait };
       // The email is out. Putting it on the card is bookkeeping, built from what is already known (no
       // model) and retried quietly. If it still cannot be saved the attempt stays on record, so the next
@@ -788,6 +794,7 @@ export function MailFollowupsScreen({
     const kept = new Set(items.flatMap((row) => row.mailFollowup?.draft?.attachments ?? []).map((file) => file.id));
     const left = onScreen.current.filter((id) => !kept.has(id));
     onScreen.current = [];
+    chosenFiles.forget(left);
     if (left.length) void mail.discardAttachments(left);
   }, [view, draft, items, mail]);
 

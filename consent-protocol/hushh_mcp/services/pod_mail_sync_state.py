@@ -30,6 +30,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any
 
+from hushh_mcp.services import mail_related
 from hushh_mcp.services.mail_priority import attention_key, update_key
 from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
 
@@ -90,7 +91,16 @@ def fingerprint(identity: str) -> str:
     """What a saved finding depends on: the rules it was made under and the model that made it."""
     from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA
 
-    shape = json.dumps(EMAIL_OVERVIEW_BRIEF_SCHEMA, sort_keys=True, default=str)
+    # `links` is an optional addition: a conversation read without it says exactly what it said before,
+    # so adding it must not send every saved conversation back to the model.
+    properties = {
+        name: value
+        for name, value in EMAIL_OVERVIEW_BRIEF_SCHEMA.get("properties", {}).items()
+        if name != "links"
+    }
+    shape = json.dumps(
+        {**EMAIL_OVERVIEW_BRIEF_SCHEMA, "properties": properties}, sort_keys=True, default=str
+    )
     digest = hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
     return f"{ASSESSMENT_VERSION}:{digest}:{identity}"
 
@@ -158,7 +168,8 @@ class MailboxLedger:
         self.history = _history_state()
         # How far back this mailbox is read, chosen once by the owner. None: not chosen.
         self.window: dict[str, Any] = {"days": None, "at": 0.0}
-        # thread id -> [signature, assessed_at, attention, updates, unverified, reminders]
+        # thread id -> [signature, assessed_at, attention, updates, unverified, reminders, contacts,
+        #               anchors, links]
         self.threads: dict[str, list[Any]] = {}
         # When the rules or the model changed, what was found before is still shown, and every
         # conversation assessed before this moment is looked at again. 0: nothing is pending.
@@ -200,13 +211,25 @@ class MailboxLedger:
         retry = entry[4]
         return not (retry and now >= retry["at"])
 
+    def _parts(self) -> dict[str, mail_related.Part]:
+        return {
+            thread: mail_related.Part(entry[2], _entry_reminders(entry), _entry_links(entry))
+            for thread, entry in self.threads.items()
+        }
+
+    def _effective(self, now: float) -> tuple[dict[str, mail_related.Part], list[dict]]:
+        """Every conversation's open actions and reminders after the links that still stand."""
+        today = datetime.fromtimestamp(now, timezone.utc).date()
+        return mail_related.apply_links(self._parts(), today)
+
     def view(self, now: float) -> tuple[list[dict], list[dict], set[str]]:
         """Every open action, then the updates still current, and what could not be verified."""
         attention: list[dict] = []
         updates: list[dict] = []
         unverified: set[str] = set()
-        for entry in self.threads.values():
-            attention.extend(entry[2])
+        effective, _ = self._effective(now)
+        for thread, entry in self.threads.items():
+            attention.extend(effective[thread].cards)
             updates.extend(item for item in entry[3] if _is_recent(item, entry[1], now))
             if entry[4]:
                 unverified.update(entry[4]["sections"])
@@ -265,14 +288,74 @@ class MailboxLedger:
     def reminders_view(self, now: float) -> list[dict]:
         """Every reminder whose day has not passed, nearest first. They outlive Recent updates."""
         today = datetime.fromtimestamp(now, timezone.utc).date()
+        effective, _ = self._effective(now)
         live = [
             item
-            for entry in self.threads.values()
-            for item in _entry_reminders(entry)
+            for part in effective.values()
+            for item in part.reminders
             if _reminder_live(item, today)
         ]
         live.sort(key=lambda item: (str(item.get("event_date") or ""), str(item.get("id") or "")))
         return [_shown(item) for item in live]
+
+    def closed_reminders(self, now: float) -> list[dict]:
+        """Reminders a later message closed (completed or cancelled), so one the owner set for them is lifted."""
+        _, closed = self._effective(now)
+        return closed
+
+    def findings(self, exclude: set[str], now: float) -> list[dict]:
+        """What the owner's other conversations hold that a later message could change: an open
+        request, an upcoming date, a recent update. After the links that already stand, so a request
+        that was settled is not offered again."""
+        effective, _ = self._effective(now)
+        today = datetime.fromtimestamp(now, timezone.utc).date()
+        out: list[dict | None] = []
+        for thread, part in effective.items():
+            if thread in exclude:
+                continue
+            entry = self.threads[thread]
+            addresses = frozenset(_entry_contacts(entry))
+            anchors = frozenset(_entry_anchors(entry))
+            for card in part.cards:
+                for obligation in card.get("obligations") or []:
+                    if obligation.get("status") == "open":
+                        out.append(
+                            mail_related.request_finding(
+                                thread, card, obligation, addresses, anchors
+                            )
+                        )
+            for reminder in part.reminders:
+                if _reminder_live(reminder, today):
+                    out.append(mail_related.reminder_finding(thread, reminder, addresses, anchors))
+            for update in entry[3]:
+                if _is_recent(update, entry[1], now):
+                    out.append(mail_related.update_finding(thread, update, addresses, anchors))
+        return [finding for finding in out if finding is not None]
+
+    def links_of(self, thread: str) -> list[dict]:
+        entry = self.threads.get(thread)
+        return _entry_links(entry) if entry else []
+
+    def holds(self, source_id: Any, quote: str) -> bool:
+        """Whether some finding still quotes this message with this text."""
+        for entry in self.threads.values():
+            groups = (
+                [item for card in entry[2] for item in (card.get("evidence") or [])]
+                + [item for update in entry[3] for item in (update.get("evidence") or [])]
+                + [
+                    item
+                    for reminder in _entry_reminders(entry)
+                    for item in (reminder.get("evidence") or [])
+                ]
+            )
+            for item in groups:
+                if (
+                    isinstance(item, dict)
+                    and item.get("source_id") == source_id
+                    and " ".join(str(item.get("quote") or "").casefold().split()) == quote
+                ):
+                    return True
+        return False
 
     def shown_threads(self, now: float) -> list[str]:
         """Conversations behind anything the owner can see: an open action, a current update, a
@@ -300,6 +383,8 @@ class MailboxLedger:
         reminders: list[dict] | None = None,
         why: tuple[str, ...] = (),
         contacts: dict[str, list[Any]] | None = None,
+        anchors: list[str] | None = None,
+        links: list[dict] | None = None,
     ) -> None:
         held = self.threads.get(thread)
         # The same conversation failing again counts as another attempt; a conversation that changed
@@ -320,6 +405,8 @@ class MailboxLedger:
             retry if unverified else None,
             [_stored(item) for item in reminders or []],
             _contacts_stored(contacts),
+            sorted({str(a) for a in anchors or []})[: mail_related.MAX_ANCHORS],
+            [_stored_link(link) for link in links or []],
         ]
         self.dirty = True
 
@@ -378,7 +465,7 @@ class MailboxLedger:
             (
                 thread
                 for thread, entry in self.threads.items()
-                if not entry[2] and not _entry_reminders(entry)
+                if not entry[2] and not _entry_reminders(entry) and not _entry_links(entry)
             ),
             key=lambda thread: self.threads[thread][1],
         )
@@ -422,20 +509,25 @@ class MailboxLedger:
             if (
                 isinstance(thread, str)
                 and isinstance(entry, list)
-                and len(entry) in (5, 6, 7)
+                and 5 <= len(entry) <= 9
                 and isinstance(entry[0], str)
                 and isinstance(entry[1], (int, float))
                 and isinstance(entry[2], list)
                 and isinstance(entry[3], list)
                 and (entry[4] is None or isinstance(entry[4], dict))
-                and (len(entry) == 5 or isinstance(entry[5], list))
+                and (len(entry) < 6 or isinstance(entry[5], list))
                 and (len(entry) < 7 or isinstance(entry[6], dict))
+                and (len(entry) < 8 or isinstance(entry[7], list))
+                and (len(entry) < 9 or isinstance(entry[8], list))
             ):
-                # A conversation saved before reminders or contact counts existed has none.
-                threads[thread] = [
-                    *entry,
-                    *([[]] if len(entry) == 5 else []),
-                    *([{}] if len(entry) < 7 else []),
+                # A conversation saved before reminders, contact counts, anchors or links existed has none.
+                threads[thread] = [*entry, *_DEFAULT_TAIL[len(entry) - 5 :]]
+                # Never share the defaults between conversations.
+                threads[thread][5:] = [
+                    list(threads[thread][5]),
+                    dict(threads[thread][6]),
+                    list(threads[thread][7]),
+                    list(threads[thread][8]),
                 ]
         ledger.scan = {
             **_scan_state(),
@@ -462,6 +554,25 @@ class MailboxLedger:
         if raw.get("fingerprint") != signature:
             ledger.invalidate(signature, now)
         return ledger
+
+
+# What a conversation saved with fewer parts is given for the missing ones: reminders, contacts,
+# anchors, links (the first four slots after the five every entry has; entry[5:]).
+_DEFAULT_TAIL: tuple[Any, ...] = ([], {}, [], [])
+
+
+def _entry_anchors(entry: list[Any]) -> list[str]:
+    held = entry[7] if len(entry) > 7 and isinstance(entry[7], list) else []
+    return [item for item in held if isinstance(item, str)]
+
+
+def _entry_links(entry: list[Any]) -> list[dict]:
+    held = entry[8] if len(entry) > 8 and isinstance(entry[8], list) else []
+    return [item for item in held if isinstance(item, dict)]
+
+
+def _stored_link(link: dict) -> dict:
+    return {key: copy.deepcopy(value) for key, value in link.items() if not key.startswith("_")}
 
 
 def _entry_reminders(entry: list[Any]) -> list[dict]:
