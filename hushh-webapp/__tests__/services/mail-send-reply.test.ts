@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiService } from "@/lib/services/api-service";
+import { chosenFiles } from "@/lib/mail/mail-attachments";
 import { MailFollowupsService, SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: vi.fn(), apiFetch: vi.fn() } }));
@@ -145,6 +146,49 @@ describe("files on a reply", () => {
     }
     pod.mockReset().mockResolvedValueOnce(prepared({ attachments: [file()] })).mockResolvedValueOnce(Response.json({ detail: { code: "GMAIL_ATTACHMENT_EXPIRED" } }, { status: 409 }));
     await expect(send({ attachments: [file()] })).rejects.toBeInstanceOf(SendRefused);
+  });
+
+  describe("when the pod lost the files (a restart)", () => {
+    const bytes = "%PDF-1.4 synthetic";
+    const ID_NEW = `att_${"N".repeat(24)}`;
+    const expired = () => Response.json({ detail: { code: "GMAIL_ATTACHMENT_EXPIRED" } }, { status: 409 });
+    async function digest(text: string) {
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    it("puts the same file back once and sends the same reply, never losing the file", async () => {
+      const sha = await digest(bytes);
+      const old = file({ sha256: sha, size: bytes.length });
+      const fresh = file({ id: ID_NEW, sha256: sha, size: bytes.length });
+      chosenFiles.keep(old.id, new File([bytes], "Plan.pdf", { type: "application/pdf" }));
+      pod.mockResolvedValueOnce(expired())
+        .mockResolvedValueOnce(Response.json({ attachment: fresh }))
+        .mockResolvedValueOnce(prepared({ attachments: [fresh] }))
+        .mockResolvedValueOnce(confirmed());
+      const restaged = vi.fn();
+      await expect(MailFollowupsService.sendReply(box, { source: sid("m"), draft: { ...draft, attachments: [old] }, onRestaged: restaged }, new AbortController().signal))
+        .resolves.toEqual({ proposalId: PROPOSAL, source: sid("sent") });
+      expect(pod.mock.calls.map(([path]) => path)).toEqual(["actions/gmail/proposals", "actions/gmail/attachments", "actions/gmail/proposals", `actions/${PROPOSAL}/confirm`]);
+      expect(JSON.parse(String(pod.mock.calls[2]![1]!.body)).draft.attachments).toEqual([{ id: ID_NEW, sha256: sha, size: bytes.length }]);
+      expect(restaged).toHaveBeenCalledWith([fresh]);
+      chosenFiles.forget([old.id, ID_NEW]);
+    });
+
+    it("does not retry when this tab no longer has the file, and sends nothing", async () => {
+      pod.mockResolvedValueOnce(expired());
+      await expect(send({ attachments: [file({ id: `att_${"Z".repeat(24)}` })] })).rejects.toThrow("Remove it, attach it again and send. Nothing was sent.");
+      expect(pod).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses when the file put back is not the same bytes", async () => {
+      const old = file({ sha256: await digest(bytes), size: bytes.length });
+      chosenFiles.keep(old.id, new File([bytes], "Plan.pdf", { type: "application/pdf" }));
+      pod.mockResolvedValueOnce(expired()).mockResolvedValueOnce(Response.json({ attachment: file({ id: ID_NEW, sha256: "c".repeat(64), size: bytes.length }) })).mockResolvedValueOnce(Response.json({ discarded: 1 }));
+      await expect(MailFollowupsService.sendReply(box, { source: sid("m"), draft: { ...draft, attachments: [old] } }, new AbortController().signal)).rejects.toBeInstanceOf(SendRefused);
+      expect(pod.mock.calls.map(([path]) => path)).not.toContain(`actions/${PROPOSAL}/confirm`);
+      chosenFiles.forget([old.id]);
+    });
   });
 
   it("asks the pod to count a sent email only when it carries the same files", async () => {

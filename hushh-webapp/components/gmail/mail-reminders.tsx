@@ -81,6 +81,11 @@ function ReminderLine({ row, now, onRemind, onMore, onOpen }: { row: ReminderRow
           {row.title}
         </h3>
         <p className={styles.line}>{row.reason ?? dayLabel(row.date, now)}</p>
+        {row.suggestion?.revised ? (
+          <p className={styles.line} data-testid="reminder-revised">
+            Moved from {dayLabel(row.suggestion.revised.from, now)} by a later email.
+          </p>
+        ) : null}
         <MailOriginTag origin={row.origin} />
         {suggested ? (
           <p className={styles.schedule} data-testid="reminder-suggested-time">

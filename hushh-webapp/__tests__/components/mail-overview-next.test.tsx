@@ -282,6 +282,18 @@ describe("Reminders", () => {
     expect(within(second!).queryByTestId("reminder-suggested-time")).toBeNull();
   });
 
+  it("says where a date moved from when a later email changed it, and says nothing otherwise", () => {
+    const moved = suggestion("rem_m", "2026-12-21", {
+      kind: "delivery",
+      title: "Delivery of the shelving order",
+      revised: { from: "2026-12-16", fromText: "16 Dec 2026" },
+    });
+    mount({}, briefOf({ reminders: [moved, suggestion("rem_p", "2026-12-24", { title: "Plain date" })] }));
+    const [first, second] = screen.getAllByTestId("reminder-row");
+    expect(within(first!).getByTestId("reminder-revised")).toHaveTextContent(/^Moved from .*16.* by a later email\.$/);
+    expect(within(second!).queryByTestId("reminder-revised")).toBeNull();
+  });
+
   it("says plainly when there is nothing yet", () => {
     mount({}, briefOf({ reminders: [] }));
     expect(screen.getByTestId("reminders-empty")).toBeVisible();

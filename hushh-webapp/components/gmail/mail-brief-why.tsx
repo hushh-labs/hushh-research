@@ -176,6 +176,7 @@ export function MailWhySheet({
             {target.evidence.map((item) => (
               <li key={`${item.sourceId}:${item.quote}`} className={styles.whyItem}>
                 <p className={styles.whyFrom}>
+                  {item.role ? `${item.role === "update" ? "Later email" : "Original email"} · ` : ""}
                   {item.direction === "sent" ? "You wrote" : item.from} · {formatEvidenceDay(item.on)}
                 </p>
                 <p className={styles.whyQuote}>“{item.quote}”</p>
