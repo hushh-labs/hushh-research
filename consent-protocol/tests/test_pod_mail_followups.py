@@ -1011,3 +1011,20 @@ async def test_a_file_that_is_not_the_document_leaves_the_promise_open(monkeypat
     )
     result = await world.check()
     assert result["source"] is None
+
+
+def test_an_unexpected_failure_is_located_by_kind_and_line_and_never_by_its_message():
+    from api.routes.one.pod_mail_followups import _failure_of
+
+    def inner():
+        raise KeyError("owner@example.com the private body of a message")
+
+    try:
+        try:
+            inner()
+        except KeyError as first:
+            raise RuntimeError("a wrapped private note") from first
+    except RuntimeError as exc:
+        line = _failure_of(exc)
+    assert line.startswith("error=RuntimeError<-KeyError at=test_pod_mail_followups.py:")
+    assert "owner@example.com" not in line and "private" not in line

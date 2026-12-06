@@ -91,12 +91,12 @@ def fingerprint(identity: str) -> str:
     """What a saved finding depends on: the rules it was made under and the model that made it."""
     from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA
 
-    # `links` is an optional addition: a conversation read without it says exactly what it said before,
-    # so adding it must not send every saved conversation back to the model.
+    # `links` and `settled` are optional additions: a conversation read without them says exactly what it
+    # said before, so adding them must not send every saved conversation back to the model.
     properties = {
         name: value
         for name, value in EMAIL_OVERVIEW_BRIEF_SCHEMA.get("properties", {}).items()
-        if name != "links"
+        if name not in ("links", "settled")
     }
     shape = json.dumps(
         {**EMAIL_OVERVIEW_BRIEF_SCHEMA, "properties": properties}, sort_keys=True, default=str
@@ -330,11 +330,18 @@ class MailboxLedger:
             for update in entry[3]:
                 if _is_recent(update, entry[1], now):
                     out.append(mail_related.update_finding(thread, update, addresses, anchors))
+            for closing in _entry_closings(entry):
+                if _closing_standing(closing, entry[1], now):
+                    out.append(mail_related.closing_finding(thread, closing, addresses, anchors))
         return [finding for finding in out if finding is not None]
 
     def links_of(self, thread: str) -> list[dict]:
         entry = self.threads.get(thread)
         return _entry_links(entry) if entry else []
+
+    def closings_of(self, thread: str) -> list[dict]:
+        entry = self.threads.get(thread)
+        return _entry_closings(entry) if entry else []
 
     def holds(self, source_id: Any, quote: str) -> bool:
         """Whether some finding still quotes this message with this text."""
@@ -347,6 +354,7 @@ class MailboxLedger:
                     for reminder in _entry_reminders(entry)
                     for item in (reminder.get("evidence") or [])
                 ]
+                + [closing.get("evidence") for closing in _entry_closings(entry)]
             )
             for item in groups:
                 if (
@@ -385,6 +393,7 @@ class MailboxLedger:
         contacts: dict[str, list[Any]] | None = None,
         anchors: list[str] | None = None,
         links: list[dict] | None = None,
+        closings: list[dict] | None = None,
     ) -> None:
         held = self.threads.get(thread)
         # The same conversation failing again counts as another attempt; a conversation that changed
@@ -407,6 +416,7 @@ class MailboxLedger:
             _contacts_stored(contacts),
             sorted({str(a) for a in anchors or []})[: mail_related.MAX_ANCHORS],
             [_stored_link(link) for link in links or []],
+            [_stored_closing(item) for item in (closings or [])[: mail_related.MAX_CLOSINGS]],
         ]
         self.dirty = True
 
@@ -509,7 +519,7 @@ class MailboxLedger:
             if (
                 isinstance(thread, str)
                 and isinstance(entry, list)
-                and 5 <= len(entry) <= 9
+                and 5 <= len(entry) <= 10
                 and isinstance(entry[0], str)
                 and isinstance(entry[1], (int, float))
                 and isinstance(entry[2], list)
@@ -519,8 +529,10 @@ class MailboxLedger:
                 and (len(entry) < 7 or isinstance(entry[6], dict))
                 and (len(entry) < 8 or isinstance(entry[7], list))
                 and (len(entry) < 9 or isinstance(entry[8], list))
+                and (len(entry) < 10 or isinstance(entry[9], list))
             ):
-                # A conversation saved before reminders, contact counts, anchors or links existed has none.
+                # A conversation saved before reminders, contact counts, anchors, links or closing
+                # statements existed has none.
                 threads[thread] = [*entry, *_DEFAULT_TAIL[len(entry) - 5 :]]
                 # Never share the defaults between conversations.
                 threads[thread][5:] = [
@@ -528,6 +540,7 @@ class MailboxLedger:
                     dict(threads[thread][6]),
                     list(threads[thread][7]),
                     list(threads[thread][8]),
+                    list(threads[thread][9]),
                 ]
         ledger.scan = {
             **_scan_state(),
@@ -557,8 +570,8 @@ class MailboxLedger:
 
 
 # What a conversation saved with fewer parts is given for the missing ones: reminders, contacts,
-# anchors, links (the first four slots after the five every entry has; entry[5:]).
-_DEFAULT_TAIL: tuple[Any, ...] = ([], {}, [], [])
+# anchors, links, closing statements (the first five slots after the five every entry has; entry[5:]).
+_DEFAULT_TAIL: tuple[Any, ...] = ([], {}, [], [], [])
 
 
 def _entry_anchors(entry: list[Any]) -> list[str]:
@@ -569,6 +582,15 @@ def _entry_anchors(entry: list[Any]) -> list[str]:
 def _entry_links(entry: list[Any]) -> list[dict]:
     held = entry[8] if len(entry) > 8 and isinstance(entry[8], list) else []
     return [item for item in held if isinstance(item, dict)]
+
+
+def _entry_closings(entry: list[Any]) -> list[dict]:
+    held = entry[9] if len(entry) > 9 and isinstance(entry[9], list) else []
+    return [item for item in held if isinstance(item, dict)]
+
+
+def _stored_closing(closing: dict) -> dict:
+    return {key: copy.deepcopy(value) for key, value in closing.items() if not key.startswith("_")}
 
 
 def _stored_link(link: dict) -> dict:
@@ -616,6 +638,15 @@ def _reminder_live(item: dict, today: Any) -> bool:
     except (KeyError, ValueError):
         return False
     return (today - day).days <= REMINDER_GRACE_DAYS
+
+
+def _closing_standing(closing: dict, assessed_at: float, now: float) -> bool:
+    """A statement that something was done stays available to settle a request read later, for a while."""
+    try:
+        moment = datetime.fromisoformat(str(closing["on"])).replace(tzinfo=timezone.utc).timestamp()
+    except (KeyError, ValueError):
+        moment = assessed_at
+    return now - moment <= mail_related.CLOSING_RETENTION_DAYS * 86400
 
 
 def _is_recent(item: dict, assessed_at: float, now: float) -> bool:

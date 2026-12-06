@@ -798,7 +798,7 @@ def test_a_ledger_saved_before_links_existed_restores_with_none_and_no_shared_st
     ledger.threads["a"][8].append({"id": "x"})
     ledger.threads["a"][7].append("h")
     ledger.threads["a"][5].append({"id": "r"})
-    assert ledger.threads["b"][5:] == [[], {}, [], []]
+    assert ledger.threads["b"][5:] == [[], {}, [], [], []]
 
 
 @pytest.mark.parametrize("tail", [[], [None], ["x"], [[], {}, "x"], [[], {}, [], "x"]])
@@ -823,3 +823,217 @@ def test_a_conversation_that_holds_a_link_is_not_dropped_to_make_room():
     ledger.put("holder", "s", now - 100, [], [], links=[_revises("rem_delivery")])
     assert ledger.shrink(0.5)
     assert "holder" in ledger.threads
+
+
+# --- a statement that something was done, kept for a request read later --------------------------
+
+
+def _closing_rows(text, *, thread="thread-done", day=24, sent=True):
+    return [
+        _row(
+            "g-done",
+            thread=thread,
+            name="Dana Cole",
+            address=MANAGER,
+            subject="Agreement",
+            text=text,
+            day=day,
+            direction="sent" if sent else "received",
+        )
+    ]
+
+
+def _settled(packet, **over):
+    ref = next(m.ref for m in packet.messages if m.message_id == "g-done")
+    thread = next(m.thread for m in packet.messages if m.message_id == "g-done")
+    item = {
+        "thread": thread,
+        "outcome": "completed",
+        "about": "The signed agreement ORCH-4412 was sent",
+        "evidence": [{"ref": ref, "quote": "I have sent the signed agreement ORCH-4412"}],
+    }
+    item.update(over)
+    return item
+
+
+def _verified_closings(rows, **over):
+    packet = build_packet(rows, now=NOW)
+    return mail_related.verify_closings(
+        [_settled(packet, **over)],
+        packet,
+        owner_user_id=OWNER,
+        account=ACCOUNT,
+        seal=lambda **k: "sealed-" + k["message_id"],
+    )
+
+
+CLOSING_TEXT = "I have sent the signed agreement ORCH-4412 as promised."
+
+
+def test_a_statement_that_something_was_sent_is_kept_with_a_real_quote():
+    [kept], rejected = _verified_closings(_closing_rows(CLOSING_TEXT))
+    assert rejected == {}
+    assert kept["outcome"] == "completed" and kept["on"] == "2026-11-24"
+    assert kept["evidence"]["quote"] == "I have sent the signed agreement ORCH-4412"
+    assert kept["_thread"] == "thread-done" and kept["id"].startswith("cls_")
+
+
+@pytest.mark.parametrize(
+    "over,reason",
+    [
+        ({"outcome": "maybe"}, "closing_outcome"),
+        ({"thread": "t9"}, "closing_thread"),
+        ({"about": "sent"}, "closing_about_length"),
+        ({"evidence": []}, "closing_evidence_count"),
+        (
+            {"evidence": [{"ref": "m1", "quote": "I never wrote this sentence"}]},
+            "quote_not_in_message",
+        ),
+    ],
+)
+def test_a_statement_that_cannot_be_proved_is_discarded(over, reason):
+    kept, rejected = _verified_closings(_closing_rows(CLOSING_TEXT), **over)
+    assert kept == [] and rejected == {reason: 1}
+
+
+def test_a_malformed_list_of_statements_costs_only_the_statements():
+    packet = build_packet(_closing_rows(CLOSING_TEXT), now=NOW)
+    for raw in (None, "x", 3, [None, "x", 1]):
+        kept, _ = mail_related.verify_closings(
+            raw, packet, owner_user_id=OWNER, account=ACCOUNT, seal=lambda **k: "s"
+        )
+        assert kept == []
+
+
+def _closing_for(ledger, now, **over):
+    closing = {
+        "id": "cls_1",
+        "outcome": "completed",
+        "about": "The signed agreement ORCH-4412 was sent",
+        "on": "2026-11-24",
+        "evidence": _evidence(
+            "src-done", "I have sent the signed agreement ORCH-4412", "2026-11-24"
+        ),
+    }
+    closing.update(over)
+    ledger.put(
+        "thread-done",
+        "s1",
+        now,
+        [],
+        [],
+        contacts={MANAGER: [1, 0, "2026-11-24"]},
+        anchors=["aaa"],
+        closings=[closing],
+    )
+
+
+def test_a_saved_statement_is_offered_to_a_request_read_later_and_never_shown():
+    ledger, now = _ledger(), _now()
+    _closing_for(ledger, now)
+    [offered] = ledger.findings({"thread-ask"}, now)
+    assert offered["kind"] == "closing" and offered["outcome"] == "completed"
+    assert offered["addresses"] == frozenset({MANAGER})
+    entry = mail_related.prompt_entries({"f1": offered})[0]
+    assert entry["kind"] == "closing" and entry["outcome"] == "completed"
+    assert "src-done" not in str(entry) and "cls_1" not in str(entry)
+    attention, updates, _ = ledger.view(now)
+    assert attention == [] and updates == []
+    assert ledger.reminders_view(now) == []
+    assert ledger.holds("src-done", "i have sent the signed agreement orch-4412")
+
+
+def test_a_statement_is_forgotten_after_its_retention_and_with_its_conversation():
+    ledger, now = _ledger(), _now()
+    _closing_for(ledger, now)
+    later = now + (mail_related.CLOSING_RETENTION_DAYS + 2) * 86400
+    assert ledger.findings(set(), later) == []
+    ledger.drop("thread-done")
+    assert ledger.findings(set(), now) == []
+
+
+def test_a_statement_is_never_offered_as_filler_for_something_it_shares_nothing_with():
+    ledger, now = _ledger(), _now()
+    _closing_for(ledger, now)
+    [offered] = ledger.findings(set(), now)
+    stranger = mail_related.Profile(
+        thread="t-other", addresses=frozenset({"x@y.example"}), anchors=frozenset({"zzz"})
+    )
+    assert select_others([offered], [stranger]) == {}
+    sharing = mail_related.Profile(
+        thread="t-other", addresses=frozenset({MANAGER}), anchors=frozenset()
+    )
+    assert list(select_others([offered], [sharing])) == ["f1"]
+
+
+def test_a_reverse_order_link_rests_on_the_saved_statement_and_closes_the_request_it_ties_to():
+    ledger, now = _ledger(), _now()
+    _closing_for(ledger, now)
+    [offered] = ledger.findings(set(), now)
+    rows = [
+        _row(
+            "g-ask",
+            thread="thread-ask",
+            name="Dana Cole",
+            address=MANAGER,
+            subject="Agreement",
+            text="Please send me the signed agreement ORCH-4412 by Friday.",
+            day=20,
+        )
+    ]
+    packet = build_packet(rows, now=NOW)
+    ask = packet.messages[0]
+    raw = _raw(
+        attention=[
+            {
+                "kind": "reply",
+                "thread": ask.thread,
+                "title": "Send the signed agreement",
+                "reason": "Dana asked for it.",
+                "context": None,
+                "evidence": [{"ref": ask.ref, "quote": "Please send me the signed agreement"}],
+                "due": None,
+                "term": None,
+                "draft": None,
+                "status": "open",
+                "resolution": None,
+            }
+        ]
+    )
+    raw["links"] = [
+        {
+            "thread": ask.thread,
+            "target": "a0",
+            "effect": "closes",
+            "outcome": "completed",
+            "evidence": [{"ref": "f1", "quote": offered["quote"]}],
+            "tie": "ORCH-4412",
+            "date": None,
+            "date_text": None,
+        }
+    ]
+    result = verify_items(raw, packet, owner_user_id=OWNER, account=ACCOUNT, others={"f1": offered})
+    [link] = result["links"]
+    assert link["effect"] == "closes" and link["_source"] == "thread-done"
+    # The link is kept with the request, which is the conversation this call is assessing.
+    assert link["_store"] == "thread-ask"
+    # A statement older than the request it is offered against is not a link.
+    older = {**offered, "on": "2026-11-01"}
+    result = verify_items(raw, packet, owner_user_id=OWNER, account=ACCOUNT, others={"f1": older})
+    assert result["links"] == [] and result["rejected"].get("link_not_later") == 1
+
+
+def test_a_saved_statement_survives_a_save_and_restore_and_an_old_entry_has_none():
+    ledger, now = _ledger(), _now()
+    _closing_for(ledger, now)
+    restored = MailboxLedger.restore(ledger.dump(), "grant", "subject", "fp", now)
+    assert restored.closings_of("thread-done") == ledger.closings_of("thread-done")
+    assert "_thread" not in str(restored.closings_of("thread-done"))
+    old = {
+        "subject": "subject",
+        "fingerprint": "fp",
+        "scan": {},
+        "history": {},
+        "threads": {"a": ["s", 1.0, [], [], None, [], {}, [], []]},
+    }
+    assert MailboxLedger.restore(old, "grant", "subject", "fp", now).closings_of("a") == []

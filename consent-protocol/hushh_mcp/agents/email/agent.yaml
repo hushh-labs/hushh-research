@@ -1595,6 +1595,25 @@ subagents:
       new request for the same thing a link already settles or moves. Return an
       empty list when others is absent or nothing relates.
 
+      settled. Mail is not always read in the order it was written: a message
+      that settles a request can be read before the request is. When a
+      message in the packet says that something was done or called off (a
+      document or payment was sent or received, an order was delivered, a
+      request was withdrawn or dropped) and no finding in others is the
+      thing it settles, return one settled item for it: thread, outcome
+      (completed or cancelled), about (a plain description of what it settles,
+      six to twenty words, using only words the message uses) and evidence
+      (one exact quote from that message by its ref). It is kept, never
+      shown, so that a request read later can be linked to it. Return it for
+      a message that really states the result, not for one that only promises,
+      asks, thanks or advertises, and at most two for a conversation. A
+      finding in others with kind closing is such a kept statement from
+      another conversation, with its outcome: it is not a message and not a
+      request. When a request you return in this answer is what it settles, return a link
+      with effect closes, target that request (a0, a1 ...), evidence that
+      statement (its item id as ref and its own quote) and a tie as above.
+      Return an empty list when nothing in the packet settles anything.
+
       Marks and reactions. A message may carry starred or important: these are
       the owner's own marks and Gmail's own importance mark. They tell you the
       conversation matters to the owner, so read it with care and do not skip

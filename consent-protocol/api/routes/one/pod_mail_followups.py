@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import traceback
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -117,11 +119,29 @@ async def mail_followups(
             )
             raise _refuse(503, "MAIL_FOLLOWUP_UNAVAILABLE") from None
         raise _refuse(409, "MAIL_" + exc.code.upper()) from None
-    except Exception:
+    except Exception as exc:
         logging.getLogger(__name__).warning(
-            "private_mail_read operation=%s code=unexpected", operation
+            "private_mail_read operation=%s code=unexpected %s", operation, _failure_of(exc)
         )
         raise _refuse(503, "MAIL_FOLLOWUP_UNAVAILABLE") from None
+
+
+def _failure_of(exc: BaseException) -> str:
+    """Where an unexpected failure came from, so it can be found and fixed: the kinds of error that
+    led to it and the code line it was raised at. Never its message, which can hold mail or names."""
+    kinds: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen and len(kinds) < 4:
+        seen.add(id(current))
+        kinds.append(type(current).__name__)
+        current = current.__cause__ or current.__context__
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = ""
+    if frames:
+        last = frames[-1]
+        where = f"{os.path.basename(last.filename)}:{last.name}:{last.lineno}"
+    return f"error={'<-'.join(kinds)} at={where}"
 
 
 async def brief_events(batches):
@@ -137,7 +157,9 @@ async def brief_events(batches):
         elif isinstance(exc, HTTPException) and exc.status_code in {401, 403, 409}:
             code = "MAIL_CONNECTION_CHANGED"
         logging.getLogger(__name__).warning(
-            "private_mail_read operation=brief_stream code=%s", code
+            "private_mail_read operation=brief_stream code=%s %s",
+            code,
+            _failure_of(exc) if code == "MAIL_FOLLOWUP_UNAVAILABLE" else "",
         )
         yield f"event: error\ndata: {json.dumps({'code': code})}\n\n"
     finally:
