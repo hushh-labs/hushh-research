@@ -28,9 +28,24 @@ class CipherObjects(Protocol):
 
 
 class PrivateGcsCipherObjects:
-    def __init__(self, *, bucket: str, identity: str, store=None):
+    def __init__(
+        self,
+        *,
+        bucket: str,
+        identity: str,
+        store=None,
+        prefix: str = "document-delivery/v1",
+        max_ciphertext_bytes: int | None = None,
+    ):
         self.bucket, self.identity = bucket, identity
-        self.store = store or SharedCipherStore(bucket, prefix="document-delivery/v1")
+        self.max_ciphertext_bytes = (
+            max(28, int(max_ciphertext_bytes)) if max_ciphertext_bytes is not None else 4_325_376
+        )
+        self.store = store or SharedCipherStore(
+            bucket,
+            prefix=prefix,
+            max_ciphertext_bytes=self.max_ciphertext_bytes,
+        )
 
     async def qualify(self) -> None:
         try:
@@ -92,7 +107,7 @@ class PrivateGcsCipherObjects:
         # An ambiguous write is reconciled by an exact bounded read first. A
         # delete never acts on an unrecorded later object generation.
         if generation is None:
-            _, generation = await self.read(key, limit=4_325_376)
+            _, generation = await self.read(key, limit=self.max_ciphertext_bytes)
             if generation is None:
                 return True
         if not generation.isdecimal() or int(generation) <= 0:

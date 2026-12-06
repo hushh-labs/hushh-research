@@ -61,8 +61,10 @@ import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import {
+  decryptAndVerifySharedCipherObject,
   isInlinePreviewableVaultBlob,
   isPdfVaultBlob,
+  parseSharedCipherRefPayload,
   saveDecryptedVaultBlobToPrivateFiles,
   verifyDecryptedUnifiedReplyPayload,
   verifyDecryptedVaultBlobPayload,
@@ -363,6 +365,30 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
       if (!current())
         return;
       const value = decrypted as Record<string, unknown>;
+      const sharedRef = parseSharedCipherRefPayload(value);
+      if (sharedRef) {
+        const ciphertext = await AnswerRequestService.downloadSharedCipherObject(token, requestId);
+        if (!current()) return;
+        const verifiedDoc = await decryptAndVerifySharedCipherObject(sharedRef, ciphertext);
+        if (!current()) return;
+        const blobUrl =
+          typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+            ? URL.createObjectURL(
+                new Blob([verifiedDoc.blobBytes], {
+                  type: verifiedDoc.mimeType || "application/octet-stream",
+                }),
+              )
+            : "";
+        setAnswer({
+          kind: "vault_blob",
+          userId: owner,
+          epoch,
+          document: verifiedDoc,
+          blobUrl,
+          ...(sharedRef.note ? { note: sharedRef.note } : {}),
+        });
+        return;
+      }
       if (value?.version === 1 && value.answerMode === "unified_reply") {
         const verifiedReply = await verifyDecryptedUnifiedReplyPayload(value);
         if (!current()) return;

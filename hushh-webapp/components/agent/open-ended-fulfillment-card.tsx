@@ -33,13 +33,16 @@ import {
 } from "@/lib/services/answer-request-service";
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import {
+  encryptBytesWithFreshDek,
   inspectLocalVaultStatements,
   isInlinePreviewableVaultBlob,
   isNamedFinancialInstitution,
   loadSavedStatementCandidatePdf,
+  MAX_VAULT_BLOB_BYTES,
   normalizeInstitutionLabel,
   readAndVerifyVaultBlob,
   saveStatementToOwnerVault,
+  sealSharedCipherRefForRecipient,
   sealUnifiedReplyForRecipient,
   sealVaultBlobForRecipient,
   shouldSuggestBrowserForRequest,
@@ -794,10 +797,20 @@ export function OpenEndedOwnerFulfillmentCard({
       if (!file) return;
       setError(null);
       try {
+        let maxBytes = MAX_VAULT_BLOB_BYTES;
+        if (file.size > MAX_VAULT_BLOB_BYTES) {
+          const token = await AuthService.getIdToken();
+          if (token && typeof AnswerRequestService.sharedCipherCapabilities === "function") {
+            const caps = await AnswerRequestService.sharedCipherCapabilities(token);
+            maxBytes = caps.maxFileBytes;
+          }
+        }
         const verified = await readAndVerifyVaultBlob(file, {
           fileName: file.name,
           mimeType: file.type || null,
           institution,
+          maxBytes,
+          skipBase64: file.size > MAX_VAULT_BLOB_BYTES,
         });
         selectedOriginRef.current = "upload";
         stageVerifiedPdf(verified);
@@ -1040,19 +1053,48 @@ export function OpenEndedOwnerFulfillmentCard({
               selectedOriginRef.current === "personal_wiki",
           });
 
-          const envelope = await sealVaultBlobForRecipient({
-            pdf: pdfToSeal,
-            recipientKey,
-            ownerIdentity: user
-              ? {
-                  displayName: user.displayName,
-                  email: user.email,
-                  photoUrl: user.photoURL,
-                }
-              : null,
-          });
-
+          const ownerIdentityPayload = user
+            ? {
+                displayName: user.displayName,
+                email: user.email,
+                photoUrl: user.photoURL,
+              }
+            : null;
           const blobRef = toVaultBlobRef(pdfToSeal);
+
+          const sharedCaps =
+            typeof AnswerRequestService.sharedCipherCapabilities === "function"
+              ? await AnswerRequestService.sharedCipherCapabilities(token)
+              : null;
+          const useSharedStore = Boolean(sharedCaps?.sharedCipherEnabled);
+
+          let envelope: unknown;
+          let sharedObjectId: string | null = null;
+          if (useSharedStore) {
+            const encryptedObj = await encryptBytesWithFreshDek(pdfToSeal.blobBytes);
+            const uploaded = await AnswerRequestService.uploadSharedCipherObject(token, {
+              ciphertext: encryptedObj.ciphertext,
+              sha256: pdfToSeal.sha256,
+              plaintextBytes: pdfToSeal.bytes,
+              mimeType: pdfToSeal.mimeType,
+            });
+            sharedObjectId = uploaded.objectId;
+            envelope = await sealSharedCipherRefForRecipient({
+              objectId: uploaded.objectId,
+              dekBase64Url: encryptedObj.dekBase64Url,
+              blobIvBase64Url: encryptedObj.blobIvBase64Url,
+              document: pdfToSeal,
+              recipientKey,
+              ownerIdentity: ownerIdentityPayload,
+            });
+          } else {
+            envelope = await sealVaultBlobForRecipient({
+              pdf: pdfToSeal,
+              recipientKey,
+              ownerIdentity: ownerIdentityPayload,
+            });
+          }
+
           const released = await AnswerRequestService.releaseVaultBlob(
             token,
             request.requestId,
@@ -1060,7 +1102,8 @@ export function OpenEndedOwnerFulfillmentCard({
               vaultBlobRef: blobRef,
               releasePriceCents,
               remindMonthly,
-              envelope: envelope as unknown as Record<string, unknown>,
+              ...(sharedObjectId ? { sharedObjectId } : {}),
+              envelope: envelope as Record<string, unknown>,
             },
           );
 
