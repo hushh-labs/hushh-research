@@ -623,3 +623,145 @@ def test_retired_post_restoration_revision_requires_authenticated_service_comple
         }
         loader.assert_called_once_with(restoration_sha)
         op_loader.assert_called_once_with(restoration_sha)
+
+
+def _sample_revision(
+    name: str, *, sha: str, run_id: str, digest: str, binding_version: str
+) -> dict:
+    return {
+        "metadata": {
+            "name": name,
+            "labels": {
+                "serving.knative.dev/service": "consent-protocol",
+                "deploy-env": "production",
+                "deploy-source": "deploy-production",
+                "deploy-sha": sha,
+                "github-run-id": run_id,
+                "account-deletion-contract": "v201",
+                "managed-by": "hushh-github-actions",
+            },
+        },
+        "spec": {
+            "serviceAccountName": "consent-protocol-runtime@hushh-pda.iam.gserviceaccount.com",
+            "containerConcurrency": 20,
+            "timeoutSeconds": 300,
+            "containers": [
+                {
+                    "image": digest,
+                    "env": [
+                        {"name": "ENVIRONMENT", "value": "production"},
+                        {
+                            "name": "ONE_METRICS_ADOPTION_BINDING_JSON",
+                            "valueFrom": {
+                                "secretKeyRef": {
+                                    "name": "ONE_METRICS_ADOPTION_BINDING_JSON",
+                                    "key": binding_version,
+                                }
+                            },
+                        },
+                        {
+                            "name": "DB_PASSWORD",
+                            "valueFrom": {"secretKeyRef": {"name": "DB_PASSWORD", "key": "2"}},
+                        },
+                    ],
+                }
+            ],
+        },
+        "status": {
+            "imageDigest": digest,
+            "conditions": [{"type": "Ready", "status": "True"}],
+        },
+    }
+
+
+def test_qualify_release_admits_allowlisted_secret_version_rotation_and_rejects_drift(
+    monkeypatch,
+):
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
+    pr = importlib.import_module("production_receipt")
+    sha = "1366ce3a59ad17c2080912b39fff8b341df4b7ba"
+    run_id = "46378380426"
+    digest = "gcr.io/hushh-pda/consent-protocol@sha256:" + "d" * 64
+    authority = {
+        "id": int(run_id),
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "success",
+        "event": "workflow_dispatch",
+        "path": ".github/workflows/deploy-production.yml",
+        "head_branch": "main",
+    }
+    receipt = {
+        "sha": sha,
+        "status": "healthy",
+        "candidate": {"backend_revision": "consent-protocol-00374-caw"},
+        "final": {"backend_revision": "consent-protocol-00374-caw"},
+    }
+    monkeypatch.setattr(pr, "_authority", lambda _rid: authority)
+    monkeypatch.setattr(pr, "_original_receipt", lambda _a, _r: (receipt, {"id": 99}))
+
+    baseline = _sample_revision(
+        "consent-protocol-00374-caw", sha=sha, run_id=run_id, digest=digest, binding_version="3"
+    )
+    rotated = _sample_revision(
+        "consent-protocol-00211-gcx", sha=sha, run_id=run_id, digest=digest, binding_version="4"
+    )
+    docs = {"consent-protocol-00374-caw": baseline, "consent-protocol-00211-gcx": rotated}
+    monkeypatch.setattr(pr, "cloud_document", lambda _k, n: docs[n])
+
+    qualified = pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00211-gcx")
+    assert qualified["revision"] == "consent-protocol-00211-gcx"
+    assert qualified["secret_version_rotation"] == {
+        "accepted_revision": "consent-protocol-00374-caw",
+        "serving_revision": "consent-protocol-00211-gcx",
+        "image_digest": digest,
+        "rotated_secrets": {
+            "ONE_METRICS_ADOPTION_BINDING_JSON": {
+                "secret": "ONE_METRICS_ADOPTION_BINDING_JSON",
+                "from_version": "3",
+                "to_version": "4",
+            }
+        },
+    }
+
+    # Downgrade refused
+    downgrade = copy.deepcopy(rotated)
+    downgrade["spec"]["containers"][0]["env"][1]["valueFrom"]["secretKeyRef"]["key"] = "2"
+    docs["consent-protocol-00211-gcx"] = downgrade
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00211-gcx")
+
+    # Non-allowlisted secret rotation refused
+    bad_secret = copy.deepcopy(rotated)
+    bad_secret["spec"]["containers"][0]["env"][2]["valueFrom"]["secretKeyRef"]["key"] = "3"
+    docs["consent-protocol-00211-gcx"] = bad_secret
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00211-gcx")
+
+    # Plain env mutation refused
+    plain_drift = copy.deepcopy(rotated)
+    plain_drift["spec"]["containers"][0]["env"][0]["value"] = "uat"
+    docs["consent-protocol-00211-gcx"] = plain_drift
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00211-gcx")
+
+    # Image digest drift refused
+    img_drift = copy.deepcopy(rotated)
+    img_drift["status"]["imageDigest"] = "gcr.io/hushh-pda/consent-protocol@sha256:" + "e" * 64
+    docs["consent-protocol-00211-gcx"] = img_drift
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00211-gcx")
+
+    # Extra env var refused
+    extra_env = copy.deepcopy(rotated)
+    extra_env["spec"]["containers"][0]["env"].append({"name": "EXTRA", "value": "1"})
+    docs["consent-protocol-00211-gcx"] = extra_env
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00211-gcx")
+
+    # Unready revision refused
+    unready = copy.deepcopy(rotated)
+    unready["status"]["conditions"] = [{"type": "Ready", "status": "False"}]
+    docs["consent-protocol-00211-gcx"] = unready
+    with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
+        pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00211-gcx")
