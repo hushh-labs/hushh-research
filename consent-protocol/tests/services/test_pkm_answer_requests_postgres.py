@@ -80,6 +80,8 @@ MIGRATIONS.append(
     / "db/migrations/477_unified_shared_ciphertext_envelopes.sql"
 )
 
+MIGRATIONS.append(Path(__file__).resolve().parents[2] / "db/migrations/478_live_file_grants.sql")
+
 # The owner's registry. attr.financial.holdings is deliberately present so a
 # resolver over-reach can be distinguished from a legitimate narrow answer.
 OWNER_SCOPES = [

@@ -227,6 +227,7 @@ export interface AnswerRequestState {
   requesterKeyReady?: boolean;
   deliveryRecipientKeyId?: string | null;
   deliveryRecipientKeyActive?: boolean;
+  fileGrant?: FileGrantSummary | null;
 }
 
 const CHECKOUT_HOSTS = new Set(["checkout.stripe.com", "checkout.stripe.dev"]);
@@ -307,6 +308,7 @@ export interface PendingAnswerRequest {
   currencyLabel?: string;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
+  fileGrant?: FileGrantSummary | null;
   institutionName?: string;
   recipientKey?: RecipientPublicKeyInfo | null;
   arrivalSurface?: unknown;
@@ -327,8 +329,36 @@ export interface EngageAnswerRequestResult {
   fulfillmentSurface?: unknown;
 }
 
+export type FileGrantMode = "snapshot" | "live";
+
+export interface FileGrantSummary {
+  grantId: string;
+  requestId: string;
+  ownerUserId: string;
+  recipientUserId: string;
+  sourceFileId?: string | null;
+  mode: FileGrantMode;
+  currentRevision: number;
+  currentObjectId?: string | null;
+  currentSha256?: string | null;
+  currentFileName?: string | null;
+  currentBytes?: number | null;
+  dekEpoch: number;
+  needsDekRotation: boolean;
+  status: "active" | "revoked" | "expired";
+  expiresAt?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  revokedAt?: string | null;
+}
+
+export interface OwnerLiveFileGrant extends FileGrantSummary {
+  recipientKey?: RecipientPublicKeyInfo | null;
+}
+
 export interface SharedCipherCapabilities {
   sharedCipherEnabled: boolean;
+  liveFileGrantsEnabled: boolean;
   maxFileBytes: number;
   ownerQuotaBytes: number;
   maxRecipientsPerObject: number;
@@ -355,6 +385,7 @@ export interface VaultBlobReleaseResult {
   vaultBlobRef: OpenEndedVaultBlobRef;
   sharedObjectId?: string | null;
   sharedObjectRefCount?: number | null;
+  fileGrant?: FileGrantSummary | null;
   remindMonthly: boolean;
   monthlyReminderPrompt: string | null;
 }
@@ -797,6 +828,7 @@ export class AnswerRequestService {
   ): Promise<SharedCipherCapabilities> {
     const fallback: SharedCipherCapabilities = {
       sharedCipherEnabled: false,
+      liveFileGrantsEnabled: false,
       maxFileBytes: 12 * 1024 * 1024,
       ownerQuotaBytes: 250 * 1024 * 1024,
       maxRecipientsPerObject: 50,
@@ -811,6 +843,7 @@ export class AnswerRequestService {
       if (!response.ok) return fallback;
       const value = await readJson(response);
       const enabled = value.sharedCipherEnabled === true;
+      const liveGrants = value.liveFileGrantsEnabled === true;
       const maxFileBytes =
         typeof value.maxFileBytes === "number" && value.maxFileBytes > 0
           ? value.maxFileBytes
@@ -819,6 +852,7 @@ export class AnswerRequestService {
             : fallback.maxFileBytes;
       return {
         sharedCipherEnabled: enabled,
+        liveFileGrantsEnabled: liveGrants,
         maxFileBytes,
         ownerQuotaBytes:
           typeof value.ownerQuotaBytes === "number" && value.ownerQuotaBytes > 0
@@ -933,6 +967,8 @@ export class AnswerRequestService {
       sourceKind?: "vault_blob" | "unified_reply";
       linkedBrowserTaskId?: string | null;
       sharedObjectId?: string | null;
+      shareMode?: FileGrantMode;
+      sourceFileId?: string | null;
       envelope?: Record<string, unknown>;
     },
   ): Promise<VaultBlobReleaseResult> {
@@ -970,10 +1006,83 @@ export class AnswerRequestService {
         typeof value.sharedObjectId === "string" ? value.sharedObjectId : body.sharedObjectId ?? null,
       sharedObjectRefCount:
         typeof value.sharedObjectRefCount === "number" ? value.sharedObjectRefCount : null,
+      fileGrant:
+        value.fileGrant && typeof value.fileGrant === "object"
+          ? (value.fileGrant as FileGrantSummary)
+          : null,
       remindMonthly: Boolean(value.remindMonthly),
       monthlyReminderPrompt:
         typeof value.monthlyReminderPrompt === "string" ? value.monthlyReminderPrompt : null,
     };
+  }
+
+  /** List active `live` file grants owned by this user (optionally for one Private File ID). */
+  static async listLiveFileGrants(
+    firebaseIdToken: string,
+    sourceFileId?: string | null,
+  ): Promise<OwnerLiveFileGrant[]> {
+    if (!firebaseIdToken) return [];
+    const qs = sourceFileId?.trim()
+      ? `?source_file_id=${encodeURIComponent(sourceFileId.trim())}`
+      : "";
+    const response = await ApiService.apiFetch(`/api/one/file-grants${qs}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) return [];
+    const value = await readJson(response);
+    return Array.isArray(value.grants) ? (value.grants as OwnerLiveFileGrant[]) : [];
+  }
+
+  /** Publish a monotonic CAS revision (`Rev N -> Rev N+1`) for an active `live` file grant. */
+  static async publishFileGrantRevision(
+    firebaseIdToken: string,
+    grantId: string,
+    body: {
+      expectedRevision: number;
+      dekEpoch: number;
+      vaultBlobRef: OpenEndedVaultBlobRef;
+      sharedObjectId?: string | null;
+      envelope: Record<string, unknown>;
+    },
+  ): Promise<FileGrantSummary> {
+    if (!firebaseIdToken) throw new Error("Sign in to publish an updated revision.");
+    if (!REQUEST_UUID.test(grantId)) throw new Error("Invalid file grant identifier.");
+    const response = await ApiService.apiFetch(
+      `/api/one/file-grants/${encodeURIComponent(grantId)}/revisions`,
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${firebaseIdToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!response.ok) {
+      if (response.status === 409) {
+        const errBody = await response.json().catch(() => ({}));
+        const msg =
+          typeof errBody?.detail === "string" && errBody.detail
+            ? errBody.detail
+            : "Revision conflict. Refresh before publishing.";
+        const conflictErr = new Error(msg) as Error & { status?: number };
+        conflictErr.status = 409;
+        throw conflictErr;
+      }
+      if (response.status === 413) {
+        throw new Error("Updated file exceeds the 25 MB maximum encrypted share size.");
+      }
+      throw new Error("Could not publish the updated file revision.");
+    }
+    const value = await readJson(response);
+    const summary = value as unknown as FileGrantSummary;
+    if (summary.requestId) {
+      dispatchConsentStateChanged({ requestId: `answer_request:${summary.requestId}` });
+    }
+    return summary;
   }
 
   /** Propose a counter-offer (0 or $1..$500 whole USD / hussh Coins). */

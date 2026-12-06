@@ -2080,7 +2080,8 @@
       "exact_tables": [
         "pkm_answer_deliveries",
         "shared_cipher_envelopes",
-        "shared_cipher_objects"
+        "shared_cipher_objects",
+        "shared_file_grants"
       ],
       "primary_access_path": "The unlocked owner device retrieves exact approved scope slices from the shared encrypted source-linked memory.md, refreshing stale/missing slices from authoritative PKM/account facts before absence. Every successful answer is composed by consent-gated Gemini with approved values and freshness metadata only, then sealed to the requester ECDH P-256 key. New staging requires a request-bound composition receipt; requester access is released only after verified settlement. Historical immutable staged orders retain recovery and settlement eligibility.",
       "retention_policy": "Retained while the requester may still read the delivered answer; removed with the request.",

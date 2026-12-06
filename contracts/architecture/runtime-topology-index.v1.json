@@ -1997,7 +1997,8 @@
       "exact_tables": [
         "pkm_answer_deliveries",
         "shared_cipher_envelopes",
-        "shared_cipher_objects"
+        "shared_cipher_objects",
+        "shared_file_grants"
       ],
       "id": "pkm_answer_deliveries",
       "lifecycle_status": "customer0",
@@ -7584,7 +7585,7 @@
     "action_gateway": "7e64b273731d9b35429996539cb321ab17431df9d6b21d5bf7f2eeafa775cf0c",
     "agent_registry": "28bfeab716fb62af5592f187fc98b2e6de51dee32e897587269dad7d9b0b9d09",
     "cache_manifest": "516007b6fb7780078f954de203d5788928cfcabd730ff2e4eb286dbde8cbc982",
-    "data_plane": "a585740104e3f5f3f51d0c643403249c790673c5cfa64de3c74709dccf0e2643",
+    "data_plane": "9a9ff8bd28d506a26dee241829711e426e07d41bca57f42bb78b1c94adbd706f",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "630ad432913303011c8b3d20b5799b04adc28ab07992f6d5fc8093a02b79d573",
     "route_index": "a6a286221a8823e417d06477d1df777f47b37709ce5b15d500e5275ee1df6db0",
