@@ -25,6 +25,9 @@ import {
 } from "@/lib/agent/chat-onboarding/chat-onboarding-preferences";
 import { ALL_WELCOME_PROMPTS } from "@/lib/agent/agent-welcome-prompts";
 import { ROUTES } from "@/lib/navigation/routes";
+import { saveOneName } from "@/lib/agent/one-name-preference-writer";
+import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
+import { buildConfirmedPkmMutationPlanV2 } from "@/lib/personal-knowledge-model/mutation-plan";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 
 vi.mock("@/lib/services/pkm-write-coordinator", () => ({
@@ -249,6 +252,31 @@ describe("encrypted preference write", () => {
         updated_at: "2026-09-27T00:00:00.000Z",
       },
     });
+  });
+
+  it("binds the alias write to its authorized private branch alongside existing identity scopes", async () => {
+    vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockResolvedValue({ success: true, saveState: "saved", fullBlob: {} });
+    await saveOneName({ userId: "u1", vaultKey: "k", vaultOwnerToken: "t", name: "One",
+      surface: "web", isCurrent: () => true });
+    const request = vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.calls[0]![0];
+    const currentManifest = { top_level_scope_paths: ["communication_preferences"] } as DomainManifest;
+    const identity = { communication_preferences: { preferred_name: "Alex" },
+      _private_agent_preferences: { display_name: "Atlas" } };
+    const write = await request.build({
+      currentDomainData: identity, currentManifest, currentEncryptedDomain: null,
+      baseFullBlob: { identity }, attempt: 0, upgradedInSession: false,
+    });
+    expect(write.domainData).toEqual({ communication_preferences: { preferred_name: "Alex" } });
+    expect(write.mergeDecision?.merge_mode).toBe("replace_domain");
+    const planInput = { domain: request.domain, userId: request.userId, currentManifest,
+      scopePath: write.scopePath, confirmation: request.confirmation };
+    const plan = await buildConfirmedPkmMutationPlanV2(planInput);
+    expect(plan.proposed_scope).toBe("_private_agent_preferences");
+    expect(plan.affected_grant_ids).toEqual([]);
+    await expect(buildConfirmedPkmMutationPlanV2({
+      ...planInput,
+      confirmation: { confirmedByUser: true, surface: "chat", source: "one_chat_preferred_name" },
+    })).rejects.toThrow("not present in the current manifest");
   });
 
   it("writes tone through the confirmed PKM coordinator", async () => {
