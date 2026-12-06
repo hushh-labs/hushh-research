@@ -16,6 +16,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="dev.one.hushh.ai" />
+                <data android:scheme="https" android:host="dev.one.hussh.ai" />
                 <data android:pathPrefix="/one/kai/plaid/oauth/return" />
                 <data android:pathPrefix="/one/profile/google/oauth/return" />
                 <data android:pathPrefix="/one/profile/gmail/oauth/return" />
@@ -25,6 +26,29 @@
                 <data android:pathPrefix="/kai/plaid/oauth/return" />
                 <data android:pathPrefix="/profile/google/oauth/return" />
                 <data android:pathPrefix="/profile/gmail/oauth/return" />
+                <data android:path="/one" />
+                <data android:path="/one/location" />
+                <data android:path="/one/location/check-in" />
+                <data android:path="/one/location/map" />
+                <data android:path="/one/email" />
+                <data android:path="/one/calendar" />
+                <data android:path="/one/kai" />
+                <data android:pathPrefix="/one/kai/" />
+                <data android:path="/one/files" />
+                <data android:path="/one/consent" />
+                <data android:path="/one/connect" />
+                <data android:path="/one/wallet" />
+                <data android:path="/one/wallet-card" />
+                <data android:path="/one/pkm" />
+                <data android:path="/one/career" />
+                <data android:path="/one/tasks" />
+                <data android:path="/one/todos" />
+                <data android:path="/one/goals" />
+                <data android:path="/one/kyc" />
+                <data android:path="/one/connected-systems" />
+                <data android:path="/one/marketplace" />
+                <data android:pathPrefix="/one/setup/" />
+                <data android:path="/ria/onboarding" />
                 <data android:path="/circle/join" />
                 <data android:path="/" />
                 <data android:path="/circle/join/" />
