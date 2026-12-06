@@ -566,6 +566,18 @@ def test_a_merged_chat_save_into_the_sibling_is_not_refused_for_the_branches_it_
     assert refused.json()["detail"]["branches"] == ["visit_notes"]
 
 
+def test_private_agent_preferences_stay_out_of_the_model_routing_table() -> None:
+    branch = "_private_agent_preferences"
+    entry = reserved_branches.reserved_entry_for("identity", branch)
+    assert entry is not None
+    assert entry.writer_ids == {"one_agent_display_name"}
+    model_branches = {
+        row["reserved_branch"] for row in reserved_branches.reserved_table_for_prompt()
+    }
+    assert f"identity.{branch}" not in model_branches
+    assert "identity.communication_preferences" in model_branches
+
+
 def _concrete_branch(entry: reserved_branches.ReservedEntry) -> str:
     if entry.branch_prefix != reserved_branches.WILDCARD_BRANCH:
         return entry.branch_prefix
