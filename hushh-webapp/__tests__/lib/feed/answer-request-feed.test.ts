@@ -29,8 +29,12 @@ describe("paid-answer rows reach the card that owns the decision", () => {
   it.each([
     ["answer_request_received", "pending"],
     ["answer_request_payment_ready", "pending"],
+    ["answer_request_counter_offer", "pending"],
+    ["answer_request_offer_accepted", "pending"],
     ["answer_delivered", "pending"],
     ["answer_request_declined", "previous"],
+    ["answer_request_not_found", "previous"],
+    ["answer_request_revoked", "previous"],
   ])("%s links into the Consent Center (%s)", (event, tab) => {
     const presented = presentFeedItem(item(event));
     expect(presented.href).toContain(tab);

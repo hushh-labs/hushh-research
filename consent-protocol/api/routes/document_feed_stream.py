@@ -512,7 +512,7 @@ async def document_feed_event_generator(
                 # Installed v1 builds ignore it; it never shortens their long-poll.
                 yield _general_feed_frame(item)
             elif v2 and (
-                event_type == "information_request_updated"
+                event_type in ("information_request_updated", "answer_request_changed")
                 or (
                     event_type is None
                     and item.get("action")

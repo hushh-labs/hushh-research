@@ -501,7 +501,13 @@ import {
   useOpenEndedTimelineRequests,
 } from "@/components/agent/open-ended-fulfillment-card";
 import { receiptSetupExperience } from "@/lib/agent/mail-chat-experiences";
-import { redactReceiptAnswer, retireReceiptAnswer, withoutSyncingReceiptCard } from "@/lib/agent/receipt-answer-redaction";
+import {
+  TURN_DETACHED_STOPPED_TEXT,
+  TURN_STOPPED_TEXT,
+  redactReceiptAnswer,
+  retireReceiptAnswer,
+  withoutSyncingReceiptCard,
+} from "@/lib/agent/receipt-answer-redaction";
 import { cn } from "@/lib/utils";
 import {
   useConsentActions,
@@ -662,6 +668,7 @@ import {
   labelRestoredConnectorSteps,
   storedMessagesToAgentMessages,
   agentMessagesToStoredMessages,
+  settleStaleStreamingMessages,
 } from "./workspace/agent-message-transforms";
 import {
   readResolvedConsentCardReceipts,
@@ -5909,10 +5916,34 @@ export function AgentChatWorkspace({
     return subscribeAgentTurnSettled((turn) => {
       if (turn.ownerId !== applicationOwnerId || turn.conversationId !== conversationIdRef.current) return;
       const token = getVaultOwnerToken();
+      const vaultEpoch = snapshotVaultSessionEpoch();
+      const activeSession = peekActiveAgentTurnSession(turn.ownerId, vaultEpoch);
+      const staleTurnToken =
+        activeSession?.conversationId === turn.conversationId ? activeSession.turnToken : null;
+      if (staleTurnToken) {
+        patchActiveAgentTurnSession(turn.ownerId, staleTurnToken, {
+          isChatLoading: false,
+          isStreaming: false,
+          stoppableTurn: false,
+          stop: null,
+          abort: null,
+        });
+      }
+      const clearStaleSession = () => {
+        if (!staleTurnToken) return;
+        const latest = peekActiveAgentTurnSession(turn.ownerId, snapshotVaultSessionEpoch());
+        if (latest?.turnToken === staleTurnToken) {
+          clearActiveAgentTurnSession(turn.ownerId, {
+            abort: false,
+            reason: "detached_turn_settled",
+          });
+        }
+      };
       setIsChatLoading(false);
       setIsStreaming(false);
       if (!token) {
-        setMessages((current) => current.filter((message) => message.id !== `reattach-${turn.conversationId}`));
+        setMessages((current) => settleStaleStreamingMessages(current));
+        clearStaleSession();
         return;
       }
       // A prompt queued meanwhile starts only after this reload lands.
@@ -5921,7 +5952,14 @@ export function AgentChatWorkspace({
         token,
         () => conversationIdRef.current === turn.conversationId && workspaceOwnerIdRef.current === turn.ownerId,
         true,
-      ).catch(() => undefined);
+      )
+        .then(() => {
+          setMessages((current) => settleStaleStreamingMessages(current));
+        })
+        .catch(() => {
+          setMessages((current) => settleStaleStreamingMessages(current));
+        })
+        .finally(clearStaleSession);
     });
   }, [getVaultOwnerToken, restoreConversationMessages, applicationOwnerId]);
 
@@ -7014,13 +7052,19 @@ export function AgentChatWorkspace({
       pendingThinkingDelta = "";
     };
 
-    const finishCanceledTurn = () => {
+    const finishCanceledTurn = (reason: "stopped" | "detached" = "stopped") => {
       if (!isTurnSessionActive()) return;
       flushThinkingDelta(false);
       flushAssistantDelta();
       updateMessage(assistantMessageId, (message) => ({
         ...message,
-        text: message.text || "Agent turn canceled.",
+        text:
+          message.text ||
+          (message.structuredExperiences?.length
+            ? ""
+            : reason === "detached"
+              ? TURN_DETACHED_STOPPED_TEXT
+              : TURN_STOPPED_TEXT),
         status: "done",
         isThinkingStreaming: false,
         structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
@@ -7409,14 +7453,15 @@ export function AgentChatWorkspace({
         : {}),
     };
 
+    const settledPriorMessages = settleStaleStreamingMessages(messagesRef.current);
     const nextInitialMessages = options.replaceAssistantMessageId
       ? replaceAssistantResponse(
-          messagesRef.current,
+          settledPriorMessages,
           options.replaceAssistantMessageId,
           assistantMessage,
         )
       : [
-          ...messagesRef.current,
+          ...settledPriorMessages,
           ...(appendUserMessage ? userMessages : []),
           assistantMessage,
         ];
@@ -8465,7 +8510,7 @@ export function AgentChatWorkspace({
         flushAssistantDelta();
         if (streamResult.conversationId) updateTurnConversationId(streamResult.conversationId);
         // Left before the server's turn was running: nothing to reattach to.
-        if (!isAgentTurnWatched(userId, streamResult.conversationId)) finishCanceledTurn();
+        if (!isAgentTurnWatched(userId, streamResult.conversationId)) finishCanceledTurn("detached");
         return;
       }
       if (!isTurnSessionActive()) return;
@@ -8524,10 +8569,21 @@ export function AgentChatWorkspace({
       }
       if (isWorkspaceMountedRef.current) slowNotice.finish("failed");
       flushAssistantDelta();
-      const message =
+      const rawMessage =
         error instanceof Error && error.message
           ? error.message
           : "Agent chat request failed.";
+      const isCanceledError =
+        (typeof DOMException !== "undefined" &&
+          error instanceof DOMException &&
+          error.name === "AbortError") ||
+        (error instanceof Error && error.name === "AbortError") ||
+        /^agent turn cancell?ed\.?$/i.test(rawMessage.trim());
+      if (isCanceledError) {
+        finishCanceledTurn();
+        return;
+      }
+      const message = rawMessage;
       updateMessage(assistantMessageId, (current) =>
         settleAssistantMessageError(current, message, error),
       );
@@ -8660,7 +8716,9 @@ export function AgentChatWorkspace({
       if (chatSessionRef.current.isCurrent(chatEpoch)) updateWorkspaceMessage(...args);
     };
     const appendMessage = (message: AgentMessage) => {
-      if (chatSessionRef.current.isCurrent(chatEpoch)) appendWorkspaceMessage(message);
+      if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+      setMessages((current) => settleStaleStreamingMessages(current));
+      appendWorkspaceMessage(message);
     };
     const userId = applicationOwnerId;
     const token = getVaultOwnerToken();
@@ -8905,8 +8963,9 @@ export function AgentChatWorkspace({
         flushAssistantDelta();
         updateMessage(assistantMessageId, (message) => ({
           ...message,
-          text: message.text || "Agent turn canceled.",
+          text: message.text || (message.structuredExperiences?.length ? "" : TURN_STOPPED_TEXT),
           status: "done",
+          isThinkingStreaming: false,
         }));
         setIsChatLoading(false);
         setIsStreaming(false);
@@ -8944,8 +9003,9 @@ export function AgentChatWorkspace({
       if (streamAbortController.signal.aborted) {
         updateMessage(assistantMessageId, (message) => ({
           ...message,
-          text: message.text || "Agent turn canceled.",
+          text: message.text || (message.structuredExperiences?.length ? "" : TURN_STOPPED_TEXT),
           status: "done",
+          isThinkingStreaming: false,
         }));
       } else {
         const message =
@@ -9049,9 +9109,12 @@ export function AgentChatWorkspace({
       status: "streaming",
     };
     setPendingAppAction(null);
-    setMessages((current) => replaceAssistantMessageId
-      ? replaceAssistantResponse(current, replaceAssistantMessageId, assistantMessage)
-      : [...current, userMessage, assistantMessage]);
+    setMessages((current) => {
+      const settled = settleStaleStreamingMessages(current);
+      return replaceAssistantMessageId
+        ? replaceAssistantResponse(settled, replaceAssistantMessageId, assistantMessage)
+        : [...settled, userMessage, assistantMessage];
+    });
     setActiveToolCalls([]);
     setIsChatLoading(true);
     responseOutputRef.current = false;
@@ -9178,8 +9241,9 @@ export function AgentChatWorkspace({
       if (streamAbortController.signal.aborted) {
         updateIntroMessage(assistantMessageId, (message) => ({
           ...message,
-          text: message.text || "Agent turn canceled.",
+          text: message.text || (message.structuredExperiences?.length ? "" : TURN_STOPPED_TEXT),
           status: "done",
+          isThinkingStreaming: false,
         }));
       } else {
         const message =
@@ -13058,11 +13122,17 @@ export function AgentChatWorkspace({
                       ? personSelectionHandler
                       : null}>
                     <AgentBubble
-                      message={message}
+                      message={
+                        message.role === "assistant" &&
+                        message.status === "streaming" &&
+                        message.id !== latestVisibleMessage?.id
+                          ? { ...message, status: "done", isThinkingStreaming: false }
+                          : message
+                      }
                       animateEntrance={!initialMessageIds.has(message.id)}
                       showAgentTrace={showAgentTrace}
                       pendingPhase={
-                        message.status === "streaming"
+                        message.status === "streaming" && message.id === latestVisibleMessage?.id
                           ? isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
                             ? "waking"
                             : slowNoticeState === "connecting"

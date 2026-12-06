@@ -11767,9 +11767,10 @@ html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="on
   -webkit-backdrop-filter: none;
   background: linear-gradient(
     to bottom,
-    var(--one-chat-canvas) 0%,
-    color-mix(in srgb, var(--one-chat-canvas) 94%, transparent) 48%,
-    color-mix(in srgb, var(--one-chat-canvas) 52%, transparent) 78%,
+    var(--one-chat-canvas) 0,
+    var(--one-chat-canvas) calc(var(--agent-chat-header-safe-top) + 58px),
+    color-mix(in srgb, var(--one-chat-canvas) 92%, transparent) calc(var(--agent-chat-header-safe-top) + 78px),
+    color-mix(in srgb, var(--one-chat-canvas) 48%, transparent) calc(var(--agent-chat-header-safe-top) + 98px),
     transparent 100%
   );
   -webkit-mask-image: none;
@@ -11868,10 +11869,35 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
 
 @media (max-width: 767px) {
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-    height: calc(116px + var(--agent-chat-header-safe-top));
+    height: calc(124px + var(--agent-chat-header-safe-top));
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(var(--agent-chat-header-safe-top) + 56px),
+      rgba(0, 0, 0, 0.88) calc(var(--agent-chat-header-safe-top) + 76px),
+      rgba(0, 0, 0, 0.52) calc(var(--agent-chat-header-safe-top) + 96px),
+      rgba(0, 0, 0, 0.16) calc(var(--agent-chat-header-safe-top) + 112px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(var(--agent-chat-header-safe-top) + 56px),
+      rgba(0, 0, 0, 0.88) calc(var(--agent-chat-header-safe-top) + 76px),
+      rgba(0, 0, 0, 0.52) calc(var(--agent-chat-header-safe-top) + 96px),
+      rgba(0, 0, 0, 0.16) calc(var(--agent-chat-header-safe-top) + 112px),
+      transparent 100%
+    );
   }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
-    height: calc(68px + var(--agent-chat-header-safe-top));
+    height: calc(84px + var(--agent-chat-header-safe-top));
+    background: linear-gradient(
+      to bottom,
+      var(--one-chat-canvas) 0,
+      var(--one-chat-canvas) calc(var(--agent-chat-header-safe-top) + 52px),
+      color-mix(in srgb, var(--one-chat-canvas) 72%, transparent) calc(var(--agent-chat-header-safe-top) + 68px),
+      transparent 100%
+    );
   }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
     transform: translate3d(0, calc(-2px * var(--one-header-compact, 0)), 0)

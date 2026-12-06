@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { RECEIPT_ANSWER_UNFINISHED_TEXT, retireReceiptAnswer } from "@/lib/agent/receipt-answer-redaction";
+import {
+  RECEIPT_ANSWER_UNFINISHED_TEXT,
+  TURN_DETACHED_STOPPED_TEXT,
+  TURN_STOPPED_TEXT,
+  retireReceiptAnswer,
+} from "@/lib/agent/receipt-answer-redaction";
+import { settleStaleStreamingMessages } from "@/components/agent/workspace/agent-message-transforms";
+import type { AgentMessage } from "@/components/agent/workspace/types";
 
 describe("retiring a receipt answer", () => {
   it("settles a turn still running, so it never streams forever with its outcome hidden", () => {
@@ -17,4 +24,42 @@ describe("retiring a receipt answer", () => {
 
 it("retires account facts with an account receipt", () => {
   expect(retireReceiptAnswer({ text: "Private name", status: "done" as const, receiptPrivate: { ownerId: "owner", kind: "account" as const } })).toMatchObject({ text: "A private account answer was shown for that turn. Ask again to read your account.", receiptPrivate: undefined });
+});
+
+describe("detached turn settlement and calm stopped copy", () => {
+  it("uses plain human stop copy instead of raw cancellation jargon", () => {
+    expect(TURN_STOPPED_TEXT).toBe("Stopped.");
+    expect(TURN_DETACHED_STOPPED_TEXT).toContain("Try again");
+    expect(TURN_STOPPED_TEXT).not.toMatch(/agent turn canceled/i);
+  });
+
+  it("settles orphaned streaming assistant turns while preserving structured brief cards and drops empty reattach placeholders", () => {
+    const messages = [
+      {
+        id: "msg-1-assistant",
+        role: "assistant",
+        text: "",
+        timestamp: "11:37 PM",
+        status: "streaming",
+        isThinkingStreaming: true,
+        structuredExperiences: [{ kind: "mail_brief", threads: [] }],
+        streamEvents: [{ id: "ev-1", label: "Gmail", status: "running", createdAtMs: 1 }],
+      },
+      {
+        id: "reattach-conv-1",
+        role: "assistant",
+        text: "",
+        timestamp: "11:38 PM",
+        status: "streaming",
+      },
+    ] as unknown as AgentMessage[];
+
+    const settled = settleStaleStreamingMessages(messages);
+    expect(settled).toHaveLength(1);
+    expect(settled[0]?.id).toBe("msg-1-assistant");
+    expect(settled[0]?.status).toBe("done");
+    expect(settled[0]?.isThinkingStreaming).toBe(false);
+    expect(settled[0]?.structuredExperiences).toHaveLength(1);
+    expect(settled[0]?.streamEvents?.[0]?.status).toBe("done");
+  });
 });

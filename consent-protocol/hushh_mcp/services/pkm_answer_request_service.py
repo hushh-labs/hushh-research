@@ -337,6 +337,34 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
     # ------------------------------------------------------------------ feed
 
     @staticmethod
+    def _notify_answer_request_changed(
+        connection,
+        *,
+        user_ids: tuple[str, ...],
+        request_id: str,
+        tag: str,
+    ) -> None:
+        """Emit zero-PII realtime wake on one_user_state_changed when status stays unchanged."""
+        seen: set[str] = set()
+        for uid in user_ids:
+            if not uid or uid in seen:
+                continue
+            seen.add(uid)
+            payload = json.dumps(
+                {
+                    "type": "answer_request_changed",
+                    "user_id": uid,
+                    "request_id": request_id,
+                    "event_id": f"pkm_answer_requests:{request_id}:{tag}",
+                },
+                separators=(",", ":"),
+            )
+            connection.execute(
+                text("SELECT pg_notify('one_user_state_changed', :payload)"),
+                {"payload": payload},
+            )
+
+    @staticmethod
     def _feed(
         connection,
         *,
@@ -344,6 +372,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         event_type: str,
         request_id: str,
         status: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> None:
         """Project one answer-lane milestone into the person's Feed.
 
@@ -354,6 +383,14 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         not.
         """
         started = time.monotonic()
+        meta: dict[str, Any] = {"lane": "answer_request", "request_id": request_id}
+        if status:
+            meta["status"] = status
+        if extra_metadata:
+            for key in ("round", "negotiation_state", "audience"):
+                val = extra_metadata.get(key)
+                if val is not None:
+                    meta[key] = val
         connection.execute(
             text(
                 """INSERT INTO feed_events
@@ -368,12 +405,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 "user": user_id,
                 "event": event_type,
                 # The opaque request UUID travels so the Feed row can link to
-                # the right card. Still no question, scopes or answer.
-                "meta": json.dumps(
-                    {"lane": "answer_request", "request_id": request_id, "status": status}
-                    if status
-                    else {"lane": "answer_request", "request_id": request_id}
-                ),
+                # the right card. Still no question, scopes, amounts or answer.
+                "meta": json.dumps(meta),
                 "row": f"answer_request:{request_id}",
             },
         )
@@ -1030,6 +1063,17 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 event_type="answer_request_counter_offer",
                 request_id=request_id,
                 status=row["status"],
+                extra_metadata={
+                    "round": next_round,
+                    "negotiation_state": next_state,
+                    "audience": "requester" if is_owner else "owner",
+                },
+            )
+            self._notify_answer_request_changed(
+                connection,
+                user_ids=(str(row["owner_user_id"]), str(row["requester_user_id"])),
+                request_id=request_id,
+                tag=f"{next_state}:r{next_round}",
             )
             return (
                 counterpart,
@@ -1136,6 +1180,17 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 event_type="answer_request_offer_accepted",
                 request_id=request_id,
                 status=row["status"],
+                extra_metadata={
+                    "round": round_num,
+                    "negotiation_state": "accepted",
+                    "audience": "requester" if is_owner else "owner",
+                },
+            )
+            self._notify_answer_request_changed(
+                connection,
+                user_ids=(str(row["owner_user_id"]), str(row["requester_user_id"])),
+                request_id=request_id,
+                tag=f"accepted:r{round_num}",
             )
             return (
                 counterpart,
@@ -1751,12 +1806,17 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     fmt_val = (
                         format_pref if format_pref in ("pdf", "structured", "either") else "either"
                     )
+                    effective_amount_cents = (
+                        row.get("agreed_amount_cents")
+                        if row.get("agreed_amount_cents") is not None
+                        else offered_cents
+                    )
                     entry["arrivalSurface"] = build_owner_arrival_surface(
                         request_id=str(row["request_id"]),
                         requester_name=requester_name,
                         question=row["question"],
                         format_preference=fmt_val,
-                        offered_amount_cents=int(offered_cents or 0),
+                        offered_amount_cents=int(effective_amount_cents or 0),
                     )
                 out.append(entry)
             return out

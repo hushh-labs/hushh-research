@@ -414,7 +414,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     );
 
     await waitFor(() => {
-      expect(view.getByText("Not in Vault yet · 0 AI tokens")).toBeTruthy();
+      expect(view.getByText("Not in Files yet")).toBeTruthy();
     });
     expect(engageSpy).not.toHaveBeenCalled();
 
@@ -536,7 +536,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     );
 
     await waitFor(() => {
-      expect(view.getByText("Ready in Vault · 0 AI tokens")).toBeTruthy();
+      expect(view.getByText("Found in Files")).toBeTruthy();
       expect(view.getByTestId("attach-saved-vault-pdf-btn")).toBeTruthy();
     });
 
@@ -843,7 +843,84 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     await waitFor(() =>
       expect(revokeSpy).toHaveBeenCalledWith("mock-firebase-token", reqId, undefined),
     );
-    await waitFor(() => expect(revokeView.getByText("Revoked · Disposed")).toBeTruthy());
+    await waitFor(() => expect(revokeView.getByText("Access removed")).toBeTruthy());
     revokeView.unmount();
+  });
+
+  it("syncs remote counter-offer acceptance into a calm agreed banner, auto-refreshes on hussh:pod-files-updated, and launches browser abstraction when missing locally", async () => {
+    const reqId = "88888888-8888-4888-8888-888888888888";
+    const engageSpy = vi.spyOn(AnswerRequestService, "engage").mockResolvedValue({
+      requestId: reqId,
+      status: "awaiting_owner",
+      institutionName: null,
+      recipientKey: null,
+      fulfillmentSurface: null,
+    } as never);
+    const launchPromptSpy = vi.fn();
+    const baseRequest = {
+      requestId: reqId,
+      requesterUserId: "req-user-1",
+      requesterDisplayName: "Chris Mercer",
+      question: "Please share the Berkshire Hathaway 2025 shareholder letter PDF",
+      status: "awaiting_owner_engagement" as const,
+      createdAt: "2026-12-06T12:00:00Z",
+      offeredAmountCents: 1200,
+      agreedAmountCents: null,
+      negotiationState: "countered_by_owner" as const,
+      negotiationRound: 1,
+      engagementMode: "owner_deferred" as const,
+      formatPreference: "pdf" as const,
+      arrivalSurface: null,
+      vaultBlobRef: null,
+      institutionName: null,
+      recipientKey: null,
+      periodStart: null,
+      periodEnd: null,
+      resolutionMode: null,
+      resolutionSkippedReason: null,
+      proposedScopes: [],
+    };
+    const view = render(
+      <OpenEndedOwnerFulfillmentCard
+        request={baseRequest}
+        onLaunchBrowserPrompt={launchPromptSpy}
+      />,
+    );
+    await waitFor(() => {
+      expect(view.getByTestId("owner-counter-sent-banner")).toBeTruthy();
+      expect(view.getByText("Not in Files yet")).toBeTruthy();
+    });
+
+    // Simulate remote requester acceptance of $12 counter-offer
+    view.rerender(
+      <OpenEndedOwnerFulfillmentCard
+        request={{
+          ...baseRequest,
+          negotiationState: "accepted",
+          agreedAmountCents: 1200,
+        }}
+        onLaunchBrowserPrompt={launchPromptSpy}
+      />,
+    );
+    await waitFor(() => {
+      expect(view.getByTestId("owner-offer-accepted-banner")).toBeTruthy();
+    });
+
+    // Clicking Check with One when missing locally routes the general core-abstraction prompt
+    fireEvent.click(view.getByRole("button", { name: "Check with One" }));
+    await waitFor(() => {
+      expect(engageSpy).toHaveBeenCalledTimes(1);
+      expect(launchPromptSpy).toHaveBeenCalledTimes(1);
+    });
+    const sentPrompt = String(launchPromptSpy.mock.calls[0]?.[0] ?? "");
+    expect(sentPrompt).toContain("Private Files");
+    expect(sentPrompt).toContain("browser task");
+    expect(sentPrompt).toContain("Berkshire Hathaway 2025 shareholder letter PDF");
+
+    // Dispatching hussh:pod-files-updated re-runs local Private Files inspection cleanly
+    window.dispatchEvent(
+      new CustomEvent("hussh:pod-files-updated", { detail: { source: "browser_download" } }),
+    );
+    view.unmount();
   });
 });

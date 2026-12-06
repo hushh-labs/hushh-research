@@ -72,7 +72,11 @@ async def start_browser_task(
     the browser stays open under owner control and follow-up chat instructions
     seamlessly continue that same live browser session without needing to close
     it first. allowed_origins may list explicit public origins or be omitted
-    when open public HTTPS browsing is qualified behind Sentinel. Select only
+    when open public HTTPS browsing is qualified behind Sentinel. When a needed
+    web document or PDF is absent from the owner's local files and connected
+    sources, omit allowed_origins for open public HTTPS browsing and instruct
+    the goal to navigate directly to the official document or PDF download so
+    the browser captures it for the owner's Save to Files action. Select only
     exact non-secret field scopes/revisions already granted to the browser
     specialist; never put a raw password, sign-in secret or provider key in the
     goal. When the owner asks to sign in using a saved website login, preserve
