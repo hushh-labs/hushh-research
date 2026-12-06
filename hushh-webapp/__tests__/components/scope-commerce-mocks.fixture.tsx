@@ -43,7 +43,10 @@ vi.mock("@/components/ui/button", async () => {
   const { Slot } = await import("@radix-ui/react-slot");
   return { buttonVariants: () => "", Button: ({ children, variant: _variant, asChild, size: _size, showRipple: _ripple, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; asChild?: boolean; size?: string; showRipple?: boolean }) => asChild ? <Slot {...props}>{children}</Slot> : <button {...props}>{children}</button> };
 });
-vi.mock("@/components/app-ui/settings-ui", () => ({ SettingsGroup: ({ title, children }: { title: string; children: ReactNode }) => <section aria-label={title}>{children}</section> }));
+vi.mock("@/components/app-ui/settings-ui", () => ({
+  SettingsGroup: ({ title, children }: { title: string; children: ReactNode }) => <section aria-label={title}>{children}</section>,
+  SettingsRow: ({ title, description }: { title: ReactNode; description?: ReactNode }) => <div><span>{title}</span>{description ? <span>{description}</span> : null}</div>,
+}));
 
 export { mocks };
 
