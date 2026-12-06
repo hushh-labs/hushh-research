@@ -344,6 +344,7 @@ def _record_service_completions(
     container_name: str | None,
     bridge_scope: bool,
     bridge_name: str | None,
+    nonce_revisions: dict[str, tuple[str, str]] | None = None,
 ) -> dict:
     if not service_completions:
         return {}
@@ -379,6 +380,15 @@ def _record_service_completions(
             metadata = template.get("metadata") or {}
             sha = _source(metadata.get("labels") or {}, check)
             name = completed_name or metadata.get("name")
+            if nonce_revisions is not None and isinstance(name, str) and name:
+                nonce = (metadata.get("labels") or {}).get("client.knative.dev/nonce")
+                if isinstance(nonce, str) and re.fullmatch(r"[a-z0-9]{6,32}", nonce):
+                    if nonce in nonce_revisions and nonce_revisions[nonce] != (
+                        name,
+                        sha,
+                    ):
+                        raise ValueError("workos_audit_revision_ambiguous")
+                    nonce_revisions[nonce] = (name, sha)
             closed = _completion_closed(template, flag, container_name)
             if name in preserved and closed:
                 stamps.pop(name, None)
@@ -469,6 +479,7 @@ def review_history(
             instant=_instant,
         )
     templates, completions, request_stamps = [], {}, {}
+    nonce_revisions: dict[str, tuple[str, str]] = {}
     service_stamps = (
         _record_service_completions(
             service_completions,
@@ -482,6 +493,7 @@ def review_history(
             container_name=container_name,
             bridge_scope=bridge_scope,
             bridge_name=bridge_name,
+            nonce_revisions=nonce_revisions,
         )
         if not require_retained
         else {}
@@ -499,6 +511,13 @@ def review_history(
         for template, completed_name, completion in audit_templates:
             metadata = template.get("metadata") or {}
             sha = _source(metadata.get("labels") or {}, check)
+            if not completion and not metadata.get("name") and completed_name is None:
+                nonce = (metadata.get("labels") or {}).get("client.knative.dev/nonce")
+                mapped = nonce_revisions.get(nonce) if isinstance(nonce, str) else None
+                if mapped is not None:
+                    if mapped[1] != sha:
+                        raise ValueError("workos_audit_revision_source_changed")
+                    completed_name = mapped[0]
             name = revision_name(metadata, completed_name, service)
             if not in_displaced and not completion:
                 request_stamps[name] = max(request_stamps.get(name, stamp), stamp)
@@ -684,8 +703,10 @@ def qualify(
     from restoration_workos_observation import receipt_provenance, review
     from workos_history import (
         SERVICE_COMPLETION_FORMAT,
+        autonamed_request_nonces,
         retired_capable_revisions,
         service_completion_filter,
+        service_completion_nonce_filter,
     )
     from workos_recovery_bridge import (
         completion_filter,
@@ -735,8 +756,13 @@ def qualify(
         check=lambda sha: _capable(sha, restoration_sha, emergency_sha, project),
         excluded=excluded,
     )
-    if retired:
+    autonamed_nonces = autonamed_request_nonces(
+        events,
+        check=lambda sha: _capable(sha, restoration_sha, emergency_sha, project),
+    )
+    if retired or autonamed_nonces:
         service_completions = []
+        seen_completion_ids: set[str] = set()
         for index in range(0, len(retired), 8):
             batch = _document(
                 [
@@ -758,7 +784,41 @@ def qualify(
             )
             if not isinstance(batch, list) or len(batch) >= 64:
                 raise ValueError("workos_audit_history_incomplete")
-            service_completions.extend(batch)
+            for row in batch:
+                rid = row.get("insertId") if isinstance(row, dict) else None
+                if isinstance(rid, str) and rid in seen_completion_ids:
+                    continue
+                if isinstance(rid, str) and rid:
+                    seen_completion_ids.add(rid)
+                service_completions.append(row)
+        for index in range(0, len(autonamed_nonces), 8):
+            batch = _document(
+                [
+                    "gcloud",
+                    "logging",
+                    "read",
+                    service_completion_nonce_filter(
+                        project,
+                        SERVICE,
+                        HISTORY_START,
+                        until,
+                        autonamed_nonces[index : index + 8],
+                    ),
+                    f"--project={project}",
+                    "--limit=64",
+                    "--order=asc",
+                    f"--format={SERVICE_COMPLETION_FORMAT}",
+                ]
+            )
+            if not isinstance(batch, list) or len(batch) >= 64:
+                raise ValueError("workos_audit_history_incomplete")
+            for row in batch:
+                rid = row.get("insertId") if isinstance(row, dict) else None
+                if isinstance(rid, str) and rid in seen_completion_ids:
+                    continue
+                if isinstance(rid, str) and rid:
+                    seen_completion_ids.add(rid)
+                service_completions.append(row)
         reviewer = partial(reviewer, service_completions=service_completions)
     count, historical = review(
         events,
