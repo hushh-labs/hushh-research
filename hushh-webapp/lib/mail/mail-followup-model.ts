@@ -9,6 +9,15 @@ export const mailboxSchema = z.object({
   address: z.string().email(),
 });
 export type FollowupMailbox = z.infer<typeof mailboxSchema>;
+/** A file held privately by the owner's pod for a reply: what is reviewed, never its bytes. */
+export const attachmentSchema = z.object({
+  id: z.string().regex(/^att_[A-Za-z0-9_-]{24}$/),
+  name: z.string().min(1).max(120),
+  mime: z.string().min(3).max(127),
+  size: z.number().int().min(1).max(3 * 1024 * 1024),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type MailAttachment = z.infer<typeof attachmentSchema>;
 export const followupSchema = mailboxSchema.omit({ address: true }).extend({
   source_kind: z.literal("mail_thread"),
   key: z.string().regex(/^[a-f0-9]{64}$/),
@@ -60,6 +69,8 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
       replyAll: z.boolean().optional(),
       /** When the writer produced this text, so an old draft is never mistaken for a fresh one. */
       draftedAt: z.string().datetime().optional(),
+      /** Files the owner attached: named here by digest only. The pod holds the bytes until it is sent. */
+      attachments: z.array(attachmentSchema).max(10).optional(),
     })
     .optional(),
 });

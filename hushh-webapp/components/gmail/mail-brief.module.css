@@ -360,6 +360,12 @@
 .moreButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .moreButton:active { opacity: 0.7; }
 /* A mark from the owner's mailbox (a star, an emoji reaction) is a hint, drawn quietly. */
+.priorityDot { width: 6px; height: 6px; flex: none; margin: 7px 5px 0; border-radius: 999px; background: var(--app-warning); }
+.fact[data-level="urgent"] .priorityDot,
+.priorityNote[data-level="urgent"] .priorityDot { background: var(--app-destructive); }
+.priorityNote { display: flex; align-items: flex-start; margin: 2px 0 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+.priorityNote .priorityDot { margin: 6px 6px 0 0; }
+.priorityNote > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .signalDot { width: 6px; height: 6px; flex: none; margin: 7px 5px 0; border-radius: 999px; background: var(--app-accent); }
 .fact[data-signal="starred"] > svg { color: #ff9f0a; }
 .pillPrimary { background: var(--app-accent); color: var(--app-accent-fg); }
@@ -393,10 +399,17 @@
   width: 44px;
   height: 44px;
   place-items: center;
-  border-radius: 999px;
+  border-radius: 14px;
   background: var(--app-accent-tint);
   color: var(--app-accent);
 }
+/* What kind of update it is, by colour as well as by shape: a tick is green, a change is blue, a document is neutral. */
+.rowIcon[data-kind="approval"],
+.rowIcon[data-kind="confirmation"] { background: var(--app-success-tint); color: var(--app-success-deep); }
+:global(.dark) .rowIcon[data-kind="approval"],
+:global(.dark) .rowIcon[data-kind="confirmation"] { color: var(--app-success-bright); }
+.rowIcon[data-kind="change"] { background: var(--app-accent-tint); color: var(--app-accent); }
+.rowIcon[data-kind="received"] { background: var(--app-neutral-fill); color: var(--app-label); }
 .rowText { grid-area: text; min-width: 0; }
 .rowTitle {
   margin: 0;

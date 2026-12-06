@@ -1320,3 +1320,52 @@ async def test_the_schedule_booking_door_takes_only_the_reviewed_terms(agent, ex
         "/api/one/pod/actions/calendar/proposals", json=body, headers=OWNER_SESSION
     )
     assert refused.status_code == 422 and google.calls("POST", EVENTS) == []
+
+
+async def test_an_owner_holds_a_reply_file_in_the_pod_and_can_let_it_go(agent, monkeypatch):
+    import base64 as b64
+
+    from hushh_mcp.services import mail_attachment_staging as staging_module
+
+    fresh = staging_module.AttachmentStaging()
+    monkeypatch.setattr(staging_module, "_STAGING", fresh)
+    client = _client()
+    content = b"%PDF-1.4 synthetic"
+    upload = {
+        "name": "Plan.pdf",
+        "mime": "application/pdf",
+        "content": b64.b64encode(content).decode(),
+    }
+    url = "/api/one/pod/actions/gmail/attachments"
+
+    assert (
+        client.post(url, json=upload, headers={"X-Consent-Token": "hub-consent"}).status_code == 403
+    )
+    assert fresh.held_count() == 0, "a hub-relayed token holds nothing"
+    held = client.post(url, json=upload, headers=OWNER_SESSION)
+    assert held.status_code == 200, held.text
+    meta = held.json()["attachment"]
+    assert meta["name"] == "Plan.pdf" and meta["size"] == len(content) and "content" not in meta
+    assert fresh.take(owner=h.OWNER_UID, refs=[meta])[0][2] == content
+
+    for bad, code in [
+        ({**upload, "content": "not base64!!"}, "GMAIL_ATTACHMENT_INVALID"),
+        ({**upload, "name": "setup.exe"}, "GMAIL_ATTACHMENT_TYPE_REFUSED"),
+        ({**upload, "extra": 1}, "GMAIL_ATTACHMENT_INVALID"),
+    ]:
+        refused = client.post(url, json=bad, headers=OWNER_SESSION)
+        assert refused.status_code == 422 and refused.json()["detail"]["code"] == code
+    huge = client.post(
+        url,
+        content=b'{"name":"a.pdf","content":"' + b"A" * (5 * 1024 * 1024) + b'"}',
+        headers={**OWNER_SESSION, "Content-Type": "application/json"},
+    )
+    assert huge.status_code == 413
+    assert fresh.held_count() == 1
+
+    gone = client.post(
+        f"{url}/discard", json={"ids": [meta["id"], "att_unknown"]}, headers=OWNER_SESSION
+    )
+    assert gone.status_code == 200 and gone.json() == {"discarded": 1}
+    assert fresh.held_count() == 0
+    assert client.post(f"{url}/discard", json={"ids": []}, headers=OWNER_SESSION).status_code == 422

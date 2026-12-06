@@ -34,6 +34,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from email.utils import getaddresses
 from typing import Any
 
 from cryptography.exceptions import InvalidTag
@@ -694,6 +695,9 @@ class OverviewMailReader(GmailMetadataReader):
         text, text_cut = cap_utf8(text, text_bytes or BRIEF_TEXT_BYTES)
         subject, _ = _label(headers.get("subject"), 320)
         details = _extract_attachment_details(payload.get("payload"))
+        to_addresses = _addresses(headers.get("to", ""))
+        cc_addresses = _addresses(headers.get("cc", ""))
+        me = (self._account_email or "").strip().lower()
         return {
             "message_id": str(payload["id"]),
             "thread_id": str(payload.get("threadId") or ""),
@@ -701,6 +705,17 @@ class OverviewMailReader(GmailMetadataReader):
             "from_name": _label(name, 160)[0] or None,
             "from_address": (address or "").strip().lower() or None,
             "to": _recipient_label(headers.get("to", "")) or None,
+            # Whether the owner was written to or only copied, and who else was on it. The addresses
+            # only feed the owner's own contact counts; they are never shown or sent to the model.
+            "audience": (
+                "direct"
+                if me and me in to_addresses
+                else "copied"
+                if me and me in cc_addresses
+                else None
+            ),
+            "recipients": len(to_addresses | cc_addresses),
+            "to_addresses": sorted(to_addresses)[:8],
             "subject": _field(subject, _NO_SUBJECT),
             "received_at": received.isoformat(),
             "unread": "UNREAD" in labels,
@@ -779,6 +794,17 @@ class OverviewMailReader(GmailMetadataReader):
 
         result: list[dict[str, Any]] = await self._session(body, reads_bodies=True)
         return result
+
+
+def _addresses(value: Any) -> set[str]:
+    """The lowercase addresses in a To or Cc header. Never more than 40, never a name."""
+    if not isinstance(value, str) or len(value) > 8000:
+        return set()
+    return {
+        address.strip().lower()
+        for _, address in getaddresses([value])[:40]
+        if address and "@" in address
+    }
 
 
 def _header_id(value: Any) -> str | None:

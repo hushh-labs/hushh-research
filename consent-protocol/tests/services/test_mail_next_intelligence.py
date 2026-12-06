@@ -722,8 +722,24 @@ async def test_a_conversation_without_marks_has_the_signature_it_always_had():
 
 async def test_only_a_star_or_important_mark_is_part_of_what_a_conversation_is():
     assert thread_marks([{"id": "a"}, {"id": "b", "starred": False}]) == ""
-    assert thread_marks([{"id": "a", "starred": True}]) == "s"
-    assert thread_marks([{"id": "a", "important": True}, {"id": "b", "starred": True}]) == "si"
+    assert thread_marks([{"id": "a", "starred": True}]) == "a:s"
+    assert thread_marks([{"id": "a", "important": True}, {"id": "b", "starred": True}]) == "a:i,b:s"
+    assert thread_marks([{"id": "a", "starred": True, "important": True}]) == "a:si"
+
+
+async def test_a_star_that_moves_to_another_message_changes_the_conversation():
+    """The mark is on a message. Moving it leaves 'a star' on the conversation but not the same
+    conversation: the old aggregate mark could not tell, so the finding was never read again."""
+    first = [{"id": "a", "starred": True}, {"id": "b"}]
+    moved = [{"id": "a"}, {"id": "b", "starred": True}]
+    ids = ["a", "b"]
+    assert thread_signature("t", ids, thread_marks(first)) != thread_signature(
+        "t", ids, thread_marks(moved)
+    )
+    assert thread_signature("t", ids, thread_marks(first)) != thread_signature("t", ids, "")
+    # An unmarked conversation keeps the signature it always had.
+    assert thread_marks([{"id": "a"}, {"id": "b"}]) == ""
+    assert thread_signature("t", ids, "") == thread_signature("t", ids)
 
 
 @pytest.mark.parametrize("value", [True, False, 0, 2, 14, 21, 365, "7", None, 7.0])

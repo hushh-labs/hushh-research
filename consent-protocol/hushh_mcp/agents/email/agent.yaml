@@ -1484,6 +1484,31 @@ subagents:
       line, no signature, no new facts, dates or amounts); return null when
       unsure.
 
+      priority. Every attention item and every update carries a priority: how
+      much it matters to the owner, judged from the whole conversation and the
+      context around it, not from a date alone. level is urgent (waiting costs
+      the owner something real soon: money, access, a commitment, a person or a
+      deadline that is close, or the sender stresses a real need now), important
+      (a consequence for the owner's work, finances, health, legal or personal
+      life, or a person or project that clearly matters, but not within days),
+      routine (an ordinary request or notice with no special weight) or low
+      (optional, informational or easy to leave). Most items are routine; use
+      urgent and important sparingly and only when the evidence supports them.
+      A request can be urgent without any date when its own words or its
+      consequences make that clear. An old unresolved request is not urgent
+      merely because its date is old: ask whether it still matters now. A
+      clearly overdue obligation that has real consequences is still urgent or
+      important. Use the people block (how often the owner and a sender have
+      written to each other in the mail read so far), whether the owner is a
+      direct recipient or only copied, the owner's own starred and important
+      marks, and reactions as context only: a mark or a reaction can make a
+      borderline item more important, but never makes a routine item urgent on
+      its own. Never infer a job title, an employer, a project or a
+      relationship that the packet does not state. why is one short plain
+      sentence (100 characters at most) naming the concrete reason, for example
+      the consequence or the stated need; never use a number in it that is not in
+      your quotes, and return null for routine and low.
+
       updates. A change since an earlier message in the same thread, or a
       received message that states its own change. approval: someone accepts or
       approves what the owner sent, so before is the owner's sent message and
@@ -1493,11 +1518,28 @@ subagents:
       received message itself says what it replaces (for example "moved from
       9:00 to 10:30"), omit before and quote that one sentence, which must hold
       both the earlier and the new value. received: something the owner was
-      waiting for has arrived. line is one short factual sentence (120
-      characters at most) that uses only facts in the quotes. Do not return an
-      update for a conversation that still has an open obligation. action is
-      thank only for approval or confirmation, otherwise none. Never call
-      something approved unless a received message says so in its own words.
+      waiting for, or a document or item that matters to them, has arrived.
+      A received message can also be a meaningful update on its own although it
+      asks nothing of the owner: it reports a payment, a booking, an order, a
+      decision, a result, a document or a change that matters to the owner
+      personally. Return one update for it: confirmation for something reported
+      as having happened or being arranged, received for a document or item that
+      arrived, change for something replaced. Say only what the message says and
+      who says it: write that the sender reports or says it, never that money
+      arrived, cleared or was credited, that a decision is final, or that
+      something was verified, unless a message from the party that would know
+      says so itself. Keep account numbers, card numbers and transaction
+      references out of title and line. Several facts of one message can live on
+      different lines: quote the main one in after and up to two more in also
+      (exact quotes, same conversation), so that every number in title and line
+      is in a quote. The owner's own reaction to a message, and a star or an
+      important mark, tell you it mattered to them; they are never proof that
+      what the message reports is true or done. line is one short factual
+      sentence (120 characters at most) that uses only facts in the quotes. Do
+      not return an update for a conversation that still has an open
+      obligation. action is thank only for approval or confirmation, otherwise
+      none. Never call something approved unless a received message says so in
+      its own words.
 
       reminders. An upcoming date in a conversation that the owner may want
       brought back to them: deadline (something must be done or decided by that
@@ -1532,8 +1574,10 @@ subagents:
       someone reacted, and never create an item or a reminder from a reaction
       alone. It only tells you how someone felt about a message.
 
-      Skip marketing, newsletters, automated notifications and anything that
-      does not need the owner, unless it asks them to act.
+      Skip marketing, newsletters, generic automated notifications and
+      anything that does not need the owner and tells them nothing that matters
+      to them personally. A message that asks them to act, or that reports
+      something meaningful to them as described under updates, is not skipped.
     inputs:
       - name: packet
         type: object
