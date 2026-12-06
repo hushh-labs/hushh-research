@@ -711,16 +711,31 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
     // answer. The generic consent path would grant the scopes without ever
     // showing the question or what it costs.
     case "answer_request_received":
+    case "answer_request_counter_offer":
+    case "answer_request_offer_accepted":
     case "answer_request_payment_ready":
     case "answer_request_declined":
+    case "answer_request_not_found":
+    case "answer_request_revoked":
     case "answer_delivered": {
       const answerRequestId = metadataString(item.metadata, "request_id");
+      const audience = metadataString(item.metadata, "audience");
       const copy: Record<string, [string, string]> = {
         answer_request_received: [
           // The owner's row names the lane it belongs to, in the same words as
           // the profile CTA and the Consent Center row.
           "Request scope",
           "Review the question; set a price",
+        ],
+        answer_request_counter_offer: [
+          "Counter-offer",
+          "Review the updated offer",
+        ],
+        answer_request_offer_accepted: [
+          "Offer accepted",
+          audience === "owner"
+            ? "Agreed. Open the request to share your reply."
+            : "Offer agreed. Waiting for reply.",
         ],
         answer_request_payment_ready: [
           "Answer priced",
@@ -730,6 +745,14 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
           "Question declined",
           "Check payment details",
         ],
+        answer_request_not_found: [
+          "Not found",
+          "No matching item was available. Zero charge.",
+        ],
+        answer_request_revoked: [
+          "Access removed",
+          "The shared file is no longer available.",
+        ],
         answer_delivered: ["Answer ready", ""],
       };
       const state = metadataString(item.metadata, "status");
@@ -738,6 +761,8 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
         "declined",
         "cancelled",
         "expired",
+        "revoked",
+        "not_found",
       ].includes(state || "");
       const [label, originalDescription] = copy[item.event_type] ?? [
         "Question",
@@ -746,11 +771,20 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
       const description =
         item.event_type === "answer_request_payment_ready" && state === "staged"
           ? "Their answer is prepared. Open the request to review the price and pay."
-          : terminal
-            ? `Request ${state}. Open its current status.`
-            : state === "answering"
-              ? "Payment verified. Open the request to continue."
-              : originalDescription;
+          : item.event_type === "answer_request_offer_accepted" ||
+              item.event_type === "answer_request_counter_offer" ||
+              item.event_type === "answer_request_revoked" ||
+              item.event_type === "answer_request_not_found"
+            ? originalDescription
+            : terminal
+              ? `Request ${state}. Open its current status.`
+              : state === "answering"
+                ? "Payment verified. Open the request to continue."
+                : originalDescription;
+      const requestView =
+        audience === "owner" || item.event_type === "answer_request_received"
+          ? "received"
+          : "sent";
       return {
         icon,
         domainLabel,
@@ -758,14 +792,17 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
         description,
         exactDestination: answerRequestId ? "request" : undefined,
         href: buildConsentCenterHref(
-          terminal || item.event_type === "answer_request_declined"
+          terminal ||
+            item.event_type === "answer_request_declined" ||
+            item.event_type === "answer_request_revoked" ||
+            item.event_type === "answer_request_not_found"
             ? "previous"
             : "pending",
           {
             requestId: answerRequestId
               ? `answer_request:${answerRequestId}`
               : undefined,
-            requestView: item.event_type === "answer_request_received" ? "received" : "sent",
+            requestView,
             from: ROUTES.ONE_FEED,
           },
         ),

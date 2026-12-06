@@ -280,6 +280,28 @@ describe("keeping decisions true to the mail", () => {
     expect(reconcileMailItems({ attention: [], reminders: [] }, [own], box, NOW)).toEqual([]);
   });
 
+  it("lifts a reminder a later email closed, and only one the brief names as closed", () => {
+    const set = task({ subject: "reminder", item: "rem_a", state: "set", stamp: "2026-12-20" }, remindAt(new Date(2026, 11, 19, 9)));
+    // Missing from a brief that does not say it was closed (a partial read): the reminder stays.
+    expect(reconcileMailItems({ attention: [], reminders: [] }, [set], box, NOW)).toEqual([]);
+    expect(
+      reconcileMailItems({ attention: [], reminders: [], closedReminders: [{ id: "rem_other" }] }, [set], box, NOW),
+    ).toEqual([]);
+    // The delivery arrived or the request was withdrawn, said by another email: the reminder is lifted.
+    expect(
+      reconcileMailItems({ attention: [], reminders: [], closedReminders: [{ id: "rem_a" }] }, [set], box, NOW),
+    ).toEqual([{ kind: "clear", task: set }]);
+    // A reminder still suggested is never lifted by a stale closed list.
+    expect(
+      reconcileMailItems(
+        { attention: [], reminders: [suggestion("rem_a", "2026-12-20")], closedReminders: [{ id: "rem_a" }] },
+        [set],
+        box,
+        NOW,
+      ),
+    ).toEqual([]);
+  });
+
   it("never touches a reminder the owner wrote or a decision already finished", () => {
     const mine = task({ subject: "reminder", item: "own_1", state: "set", manual: true }, { date: "2026-12-15" });
     const finished = task({ subject: "attention", item: "a", state: "snoozed", stamp: sid("a") }, { status: "deleted" });

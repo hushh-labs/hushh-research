@@ -366,12 +366,17 @@ export const CARD_DUE_ITEM = "due_";
  * nothing about it any more.
  */
 export function reconcileMailItems(
-  brief: { attention: readonly AttentionItem[]; reminders: readonly BriefReminder[] },
+  brief: {
+    attention: readonly AttentionItem[];
+    reminders: readonly BriefReminder[];
+    closedReminders?: readonly { id: string }[];
+  },
   tasks: readonly TodoItem[],
   mailbox: Mailbox,
   now: Date,
 ): Reconcile[] {
   const out: Reconcile[] = [];
+  const closed = new Set((brief.closedReminders ?? []).map((item) => item.id));
   const cards = new Map(brief.attention.map((card) => [card.id, card]));
   const suggestions = new Map(brief.reminders.map((reminder) => [reminder.id, reminder]));
   for (const task of mailItemTasks(tasks, mailbox)) {
@@ -399,6 +404,10 @@ export function reconcileMailItems(
       if (suggestion && suggestion.eventDate !== meta.stamp) {
         const remindAt = suggestedReminderTime(suggestion, now);
         if (remindAt) out.push({ kind: "revise", task, suggestion, remindAt });
+      } else if (!suggestion && closed.has(meta.item)) {
+        // A later email said the delivery arrived or the request was withdrawn. Only a reminder the
+        // brief names as closed is lifted: one that is merely missing from a partial brief stays.
+        out.push({ kind: "clear", task });
       }
     }
   }

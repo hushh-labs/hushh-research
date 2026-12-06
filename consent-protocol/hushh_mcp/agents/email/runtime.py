@@ -639,9 +639,39 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                 "required": ["kind", "thread", "title", "reason", "date", "date_text", "evidence"],
             },
         },
+        "links": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    # The conversation of the packet whose message does the changing.
+                    "thread": _S,
+                    # What it changes: an item of `others` (f1...), or an item returned in this same
+                    # answer (a0... for attention, r0... for reminders).
+                    "target": _S,
+                    "effect": {"type": "STRING", "enum": ["closes", "revises"]},
+                    # completed or cancelled for closes, null for revises; the service checks it.
+                    "outcome": _NS,
+                    "evidence": {"type": "ARRAY", "items": _BRIEF_QUOTE},
+                    "tie": _S,
+                    "date": _NS,
+                    "date_text": _NS,
+                },
+                "required": [
+                    "thread",
+                    "target",
+                    "effect",
+                    "outcome",
+                    "evidence",
+                    "tie",
+                    "date",
+                    "date_text",
+                ],
+            },
+        },
         "none_reason": _S,
     },
-    "required": ["attention", "updates", "reminders", "threads", "none_reason"],
+    "required": ["attention", "updates", "reminders", "threads", "links", "none_reason"],
 }
 
 

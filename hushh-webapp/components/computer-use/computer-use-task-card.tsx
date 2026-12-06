@@ -388,6 +388,11 @@ export function ComputerUseTaskCard({
     void controller.saveDownload(downloadId).then(
       (saved) => {
         morphyToast.info("Saved to Files.");
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("hussh:pod-files-updated", { detail: { source: "browser_download" } }),
+          );
+        }
         onDownloadSaved?.(saved);
       },
       () => morphyToast.error("Couldn’t verify the save. Check Files before trying again."),
