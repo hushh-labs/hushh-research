@@ -153,33 +153,6 @@ CREATE TRIGGER one_lifecycle_email_preference_fence
   AFTER UPDATE OR DELETE ON one_lifecycle_email_preferences
   FOR EACH ROW EXECUTE FUNCTION public.fence_one_lifecycle_email_preference();
 
-CREATE OR REPLACE FUNCTION public.sync_marketing_optout_to_lifecycle_reminders() RETURNS TRIGGER
-LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
-BEGIN
-  IF NOT NEW.enabled THEN
-    UPDATE public.one_lifecycle_email_preferences
-       SET enabled = FALSE, revision = revision + 1, chosen_at = NOW(), updated_at = NOW()
-     WHERE user_id = NEW.user_id AND enabled;
-    UPDATE public.one_lifecycle_email_outbox
-       SET status = 'suppressed', suppress_reason = 'global_opted_out', updated_at = NOW()
-     WHERE owner_user_id = NEW.user_id AND status = 'pending';
-  ELSIF TG_OP = 'UPDATE' AND NOT OLD.enabled AND NEW.enabled THEN
-    UPDATE public.one_lifecycle_email_preferences
-       SET enabled = TRUE,
-           revision = revision + 1,
-           generation = gen_random_uuid(),
-           chosen_at = NOW(),
-           updated_at = NOW()
-     WHERE user_id = NEW.user_id AND NOT enabled AND NOT delivery_blocked;
-  END IF;
-  RETURN NEW;
-END $$;
-
-DROP TRIGGER IF EXISTS one_marketing_optout_lifecycle_fence ON one_marketing_preferences;
-CREATE TRIGGER one_marketing_optout_lifecycle_fence
-  AFTER INSERT OR UPDATE OF enabled ON one_marketing_preferences
-  FOR EACH ROW EXECUTE FUNCTION public.sync_marketing_optout_to_lifecycle_reminders();
-
 CREATE OR REPLACE FUNCTION public.reset_one_lifecycle_email_state() RETURNS TRIGGER
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 BEGIN
@@ -194,25 +167,6 @@ DROP TRIGGER IF EXISTS one_lifecycle_email_reset ON one_product_activity_epochs;
 CREATE TRIGGER one_lifecycle_email_reset
   AFTER UPDATE OF generation ON one_product_activity_epochs
   FOR EACH ROW EXECUTE FUNCTION public.reset_one_lifecycle_email_state();
-
-CREATE OR REPLACE FUNCTION public.erase_one_lifecycle_email_state() RETURNS TRIGGER
-LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
-BEGIN
-  IF NEW.cleanup_intent_kind = 'phone_orphan' THEN
-    RETURN NEW;
-  END IF;
-  DELETE FROM public.one_lifecycle_email_outbox
-   WHERE ('sha256:' || encode(digest(owner_user_id, 'sha256'), 'hex')) = NEW.user_id_hash;
-  DELETE FROM public.one_workflow_resume_checkpoints
-   WHERE ('sha256:' || encode(digest(owner_user_id, 'sha256'), 'hex')) = NEW.user_id_hash;
-  DELETE FROM public.one_lifecycle_email_preferences WHERE user_hash = NEW.user_id_hash;
-  RETURN NEW;
-END $$;
-
-DROP TRIGGER IF EXISTS one_lifecycle_email_erasure ON account_deletion_tombstones;
-CREATE TRIGGER one_lifecycle_email_erasure
-  AFTER INSERT ON account_deletion_tombstones
-  FOR EACH ROW EXECUTE FUNCTION public.erase_one_lifecycle_email_state();
 
 ALTER TABLE one_lifecycle_email_preferences ENABLE ROW LEVEL SECURITY;
 ALTER TABLE one_workflow_resume_checkpoints ENABLE ROW LEVEL SECURITY;
