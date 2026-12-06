@@ -1,13 +1,23 @@
 /** Synthetic service ports only. The machine, hook, writer, coordinator,
  * domain resource, display-name hook and AES implementation remain production. */
+import type { Ref } from "react";
 import { decryptData, encryptData, type EncryptedPayload } from "@/lib/vault/encrypt";
 import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
 import type { PersonalKnowledgeModelService as ProductionService } from "@/lib/services/personal-knowledge-model-service";
+
+export { isMarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
+
+export const GEMINI_RUNTIME_CREDENTIAL_REF = "fixture:gemini_credential";
+export const GEMINI_RUNTIME_TRANSPORT_REF = "fixture:gemini_transport";
+export const GEMINI_VERTEX_LOCATION_REF = "fixture:gemini_vertex_location";
+export const GEMINI_VERTEX_PROJECT_REF = "fixture:gemini_vertex_project";
+export const RUNTIME_CREDENTIAL_MODE_REF = "fixture:credential_mode";
 
 const userId = "synthetic-owner";
 const vaultKey = "ab".repeat(32);
 export const useAuth = () => ({ user: { uid: userId }, userId });
 export const useVault = () => ({ isVaultUnlocked: true, vaultKey, vaultOwnerToken: "synthetic-owner-token" });
+export function useNativeNavigationOverlayRef<T extends HTMLElement>(ref?: Ref<T>) { return ref; }
 export const useLiveMirrorView = () => ({ status: "locked" as const });
 export const PreVaultUserStateService = {
   bootstrapState: async () => ({ oneChatOnboarding: null }),

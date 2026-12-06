@@ -485,6 +485,7 @@ DOMAIN_SHARING_POLICY_REGISTRY: dict[str, DomainSharingPolicy] = {
     ),
     "identity": DomainSharingPolicy(
         domain_key="identity",
+        denied_manifest_path_prefixes=("_private_agent_preferences",),
         allow_public_projection=False,
     ),
     "financial": DomainSharingPolicy(

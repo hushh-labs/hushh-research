@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { OneNameDialog } from "../../components/agent/one-name-dialog";
 import { OneAccessOverview } from "../../components/agent/one-access-overview";
 import { createRoot } from "react-dom/client";
 
@@ -33,11 +34,11 @@ import {
  */
 const TURNS: ChatOnboardingTurn[] = [
   { id: "t1", role: "assistant", text: welcomeText("Kushal"), anchor: null },
-  { id: "t2", role: "user", text: "Call me Kushal", anchor: null },
+  { id: "t2", role: "user", text: "Jack", anchor: null },
   {
     id: "t3",
     role: "assistant",
-    text: "Nice to meet you, Kushal. What should I help with first?",
+    text: "You can call me Jack. What should I help with first?",
     anchor: null,
     chips: focusChips(),
   },
@@ -54,8 +55,7 @@ function Harness() {
     markShown: () => undefined,
     busy: false,
     onChip: () => undefined,
-    captureComposerText: () => false,
-    composerPlaceholder: null,
+    onCustomName: () => undefined,
     dailyTip: null,
     dismissDailyTip: () => undefined,
   };
@@ -117,51 +117,47 @@ function NameJourney() {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState("");
-  const input = useRef<HTMLInputElement>(null);
   const name = useOneDisplayName();
   const controller = useChatOnboarding({
     userId: "synthetic-owner", displayName: "Owner", vaultKey: "ab".repeat(32),
     vaultOwnerToken: "synthetic-owner-token", isVaultUnlocked: true, startSignal: !ordinary,
     messages: [], conversationId: "synthetic-chat", visiblePrompts: [],
-    onFocusComposer: () => input.current?.focus(),
   });
   async function submit() {
     if (!text.trim() || sending || controller.busy) return;
-    const turn = ordinary ? null : controller.beginNameTurn?.(() => true);
-    const nameTurn = ordinary ? beginChatPreferredNameTurn({
+    const nameTurn = beginChatPreferredNameTurn({
       isCurrent: () => true,
       save: (chosen, beforeEffect, mayPublish) => saveChatPreferredName({
         userId: "synthetic-owner", vaultKey: "ab".repeat(32),
         vaultOwnerToken: "synthetic-owner-token", name: chosen, beforeEffect, mayPublish,
       }),
-    }) : null;
+    });
     setSending(true);
     setMessage("");
     try {
-      const response = await ApiService.apiFetch("/__fixture/one", { method: "POST", body: JSON.stringify({ text, ...turn?.screenState }) });
+      const response = await ApiService.apiFetch("/__fixture/one", { method: "POST", body: JSON.stringify({ text }) });
       if (!response.ok) throw new Error("Synthetic turn failure");
       const result = await response.json();
-      turn?.stage(result, "name-call");
       nameTurn?.stage(result, "name-call");
-      turn?.finish(true);
       const saved = await nameTurn?.finish(true);
       if (saved === true) setMessage("Preferred name saved.");
       else if (saved === false) setMessage("Couldn't save your name. Please try again.");
       setText("");
     } catch {
-      turn?.finish(false);
       void nameTurn?.finish(false);
       setMessage("I couldn't read that reply. Please try again.");
     } finally { setSending(false); }
   }
   return <main className="mx-auto flex h-dvh max-w-4xl flex-col gap-6 overflow-y-auto p-4 text-foreground">
     <div aria-label="Chat profile name" className="text-center">{name}</div>
+    <OneNameDialog userId="synthetic-owner" vaultKey={"ab".repeat(32)}
+      vaultOwnerToken="synthetic-owner-token" name={name} />
     <ChatOnboardingTurns controller={controller} slot={{ kind: "top" }}
       renderBubble={message => <p>{message.text}</p>} onConnect={() => undefined}
       completion={<AgentSuggestionList suggestions={["What's on my calendar this week?", "Which emails need a reply?", "What do you remember about me?"]}
         layout="starter-grid" label="Start a conversation" onSelect={setText} />} />
     <form onSubmit={event => { event.preventDefault(); void submit(); }} className="flex gap-2">
-      <input ref={input} aria-label="Your reply" placeholder={controller.composerPlaceholder ?? "Message One"}
+      <input aria-label="Your reply" placeholder="Message One"
         value={text} onChange={event => setText(event.target.value)} disabled={sending || controller.busy}
         className="min-h-11 min-w-0 flex-1 rounded-full border px-4" />
       <button disabled={sending || controller.busy || !text.trim()} className="min-h-11 px-4">Send</button>
