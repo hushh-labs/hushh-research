@@ -60,7 +60,7 @@ class BrowserDownloads:
             raise BrowserRefused("BROWSER_DOWNLOAD_LIMIT")
         from hushh_mcp.services.pod_files.contracts import display_name
 
-        default_name = "statement.pdf" if is_inline_pdf else "download"
+        default_name = "document.pdf" if is_inline_pdf else "download"
         name = (header.get_filename() if disposition_values else None) or default_name
         try:
             display_name(name)

@@ -1836,6 +1836,43 @@ export function ConsentNotificationProvider({
         return;
       }
 
+      // Closed allowlist for zero-PII open-ended request umbrella notifications
+      // (sent with include_user_id=False). Copy stays strictly client-authored.
+      const ANSWER_REQUEST_UMBRELLA_TOASTS: Record<string, string | null> = {
+        answer_request_received: "New private request received.",
+        answer_request_counter_offer: "New counter-offer received.",
+        answer_request_offer_accepted: "Your offer was accepted. Ready to share.",
+        answer_request_payment_ready: "Answer is priced and ready to review.",
+        answer_delivered: "A shared reply is ready to open.",
+        answer_request_declined: "Request was declined.",
+        answer_request_not_found: "No matching file was found.",
+        answer_request_revoked: "Shared access was removed.",
+      };
+      if (msgType && Object.prototype.hasOwnProperty.call(ANSWER_REQUEST_UMBRELLA_TOASTS, msgType)) {
+        const rawReqId = String(data.request_id || data.resource_id || "").trim();
+        if (
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawReqId)
+        ) {
+          return;
+        }
+        detail.accepted = true;
+        if (applicationOwnerId) {
+          CacheSyncService.onConsentMutated(applicationOwnerId);
+        }
+        dispatchConsentStateChanged({
+          userId: applicationOwnerId || undefined,
+          source: msgType,
+          requestId: `answer_request:${rawReqId}`,
+          messageId: data.event_id,
+        });
+        dispatchFeedStateChanged("arrived");
+        const toastLine = ANSWER_REQUEST_UMBRELLA_TOASTS[msgType];
+        if (toastLine && String(data.sync_only || "").toLowerCase() !== "true") {
+          toast.info(toastLine);
+        }
+        return;
+      }
+
       // Drive-sharing notifications are an intentionally closed, opaque
       // vocabulary. A new `document_share_*` producer cannot make the client
       // refresh consent state or select a review until it is explicitly

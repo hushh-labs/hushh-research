@@ -765,6 +765,36 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
           </div>
         ) : null}
 
+        {state?.negotiationState === "accepted" &&
+        !["answered", "cancelled", "declined", "expired", "not_found", "revoked"].includes(payment.requestStatus) ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-xs"
+            data-testid="requester-offer-accepted-banner"
+            role="status"
+          >
+            <span className="font-medium text-foreground">
+              {(state.agreedAmountCents ?? state.offeredAmountCents ?? 0) > 0
+                ? `Offer agreed at ${formatHusshCoinAmount(state.agreedAmountCents ?? state.offeredAmountCents ?? 0)}`
+                : "Offer agreed (Free)"}
+            </span>
+            <span className="text-muted-foreground">Waiting for reply</span>
+          </div>
+        ) : null}
+        {state?.negotiationState === "countered_by_requester" &&
+        typeof state.offeredAmountCents === "number" &&
+        !["answered", "cancelled", "declined", "expired", "not_found", "revoked"].includes(payment.requestStatus) ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/25 px-3 py-2 text-xs"
+            data-testid="requester-counter-sent-banner"
+            role="status"
+          >
+            <span className="font-medium text-foreground">
+              Counter sent ({formatHusshCoinAmount(state.offeredAmountCents)})
+            </span>
+            <span className="text-muted-foreground">Waiting for response</span>
+          </div>
+        ) : null}
+
         {payment.requestStatus === "not_found" ? (
           <HelperText as="p" role="status">
             No matching information was found. You have not been charged.
@@ -885,24 +915,35 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                     <div className="min-w-0 space-y-0.5">
                       <RowLabel>{answer.document.fileName}</RowLabel>
                       <RowDescription>
-                        {answer.document.scopeLabel} · {Math.max(1, Math.round(answer.document.bytes / 1024))} KB · SHA-256 {answer.document.sha256.slice(0, 12)}
+                        {answer.document.scopeLabel} · {Math.max(1, Math.round(answer.document.bytes / 1024))} KB
                       </RowDescription>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {state?.fileGrant?.mode === "live" ? (
                         <Badge variant="outline" data-testid="live-file-grant-rev-badge">
-                          Rev {answer.revision ?? state.fileGrant.currentRevision} · Live
+                          Live sync
                         </Badge>
                       ) : null}
-                      <Badge variant="secondary">SHA-256 verified</Badge>
+                      <Badge variant="secondary">Verified</Badge>
                     </div>
                   </div>
+                  <details className="text-[11px] text-muted-foreground">
+                    <summary className="cursor-pointer select-none font-medium transition-colors hover:text-foreground">
+                      Details
+                    </summary>
+                    <div className="mt-1 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5 font-mono text-[10.5px] break-all">
+                      <div>SHA-256 {answer.document.sha256.slice(0, 12)}</div>
+                      {state?.fileGrant?.mode === "live" ? (
+                        <div>Revision {answer.revision ?? state.fileGrant.currentRevision} · Live</div>
+                      ) : null}
+                    </div>
+                  </details>
                   {state?.fileGrant?.mode === "live" &&
                   state.fileGrant.status === "active" &&
                   state.fileGrant.currentRevision > (answer.revision ?? 1) ? (
                     <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs">
                       <span className="text-muted-foreground">
-                        Owner published a newer encrypted revision.
+                        A newer version is available.
                       </span>
                       <Button
                         type="button"
@@ -913,7 +954,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                         data-testid="refresh-live-file-revision-btn"
                         onClick={() => void openAnswer()}
                       >
-                        Updated · Refresh to Rev {state.fileGrant.currentRevision}
+                        Refresh latest
                       </Button>
                     </div>
                   ) : null}

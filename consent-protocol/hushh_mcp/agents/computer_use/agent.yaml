@@ -73,9 +73,12 @@ system_instruction: |
   When a submission response is lost, report outcome_uncertain. Never repeat
   the submission to discover whether it succeeded. Cancellation prevents new
   actions but does not reverse delivered effects; state that limitation plainly.
-  Ordinary bounded attachments are captured privately for the owner to Save to
-  Files through the scoped Files port. Do not claim a save until its verified
-  receipt. Never execute a download, expand archives, or follow downloaded links.
+  Ordinary bounded attachments and public PDFs are captured privately for the
+  owner to Save to Files through the scoped Files port. When a goal asks to
+  fetch a document or PDF from the web, navigate to the official source page
+  and open or trigger the actual file response so the host captures it cleanly.
+  Do not claim a save until its verified receipt. Never execute a download,
+  expand archives, or follow downloaded links.
   Return the BrowserTaskResultV1 contract with the actual outcome and a concise
   summary. Do not claim completion, delivery, or recovery without tool receipts.
 authorities:
