@@ -293,6 +293,7 @@ POST /api/one/pod/mcp-approval/consume
 POST /api/one/pod/mcp-approval/issue
 POST /api/one/pod/mcp-approval/rebind
 POST /api/one/u/{hushh_id}/chat-grants
+POST /api/one/u/{hushh_id}/live-grants
 POST /api/one/u/{hushh_id}/memory/provider-consent
 POST /api/one/u/{hushh_id}/memory/provider-grant
 POST /api/one/u/{hushh_id}/memory/revoke

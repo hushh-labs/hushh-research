@@ -225,8 +225,17 @@ async def create_pod_live_session(
         if isinstance(k, str) and isinstance(v, str) and 0 < len(v.strip()) <= 4096
     }
     consent_tok = str(x_consent_token or "").strip()
-    if not consent_tok and is_local_floci:
-        consent_tok = f"local-floci-consent:{user_id}:{hushh_id}"
+    if not consent_tok:
+        if is_local_floci:
+            consent_tok = f"local-floci-consent:{user_id}:{hushh_id}"
+        else:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "POD_VOICE_CONSENT_REQUIRED",
+                    "reason": "missing_consent_token",
+                },
+            )
     ticket, record = issue_pod_live_ticket(
         user_id=user_id,
         hushh_id=hushh_id,

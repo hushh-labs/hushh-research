@@ -289,6 +289,58 @@ describe("ApiService owner-direct pod path", () => {
     expect(stream).toHaveBeenCalledTimes(1);
   });
 
+  it("mints scoped live-grants from the hub and attaches X-Consent-Token and data_door_grants to live/session", async () => {
+    ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(PIN);
+    ownerPodMocks.currentPodSession.mockResolvedValue(SESSION);
+    ownerPodMocks.verifyHubSignature.mockResolvedValue(undefined);
+    mockFetch
+      .mockResolvedValueOnce(
+        json({
+          endpoint: PIN,
+          consentToken: "HCT:synthetic-pkm-read",
+          dataDoorGrants: { invoke: "synthetic-invoke-grant" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        json({
+          ticket: "ticket-1",
+          session_id: "voice_1",
+          expires_at: 9999999999,
+          model: "gemini-3.8-live",
+        }),
+      );
+
+    const response = await ApiService.ownerPodRequest("live/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(response.ok).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[0][0]).toContain("/api/one/u/ha1_owner/live-grants");
+    expect(mockFetch.mock.calls[0][1].body).toBeUndefined();
+
+    const [podUrl, podInit] = mockFetch.mock.calls[1] as [string, RequestInit];
+    expect(podUrl).toBe(`${POD_URL}/api/one/pod/live/session`);
+    const podHeaders = new Headers(podInit.headers);
+    expect(podHeaders.get("Authorization")).toBe("Bearer pst1.claims.mac");
+    expect(podHeaders.get("X-Consent-Token")).toBe("HCT:synthetic-pkm-read");
+    expect(JSON.parse(String(podInit.body))).toEqual({
+      data_door_grants: { invoke: "synthetic-invoke-grant" },
+    });
+
+    mockFetch.mockResolvedValueOnce(
+      json({ endpoint: PIN, consentToken: "", dataDoorGrants: {} }),
+    );
+    await expect(
+      ApiService.ownerPodRequest("live/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+    ).rejects.toThrow("POD_LIVE_GRANTS_INVALID");
+  });
+
   it("requires explicit Shared authority when no admitted pod is pinned", async () => {
     ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(null);
     vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValueOnce({ hostingMode: "unknown" });
