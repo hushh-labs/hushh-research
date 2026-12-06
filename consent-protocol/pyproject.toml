@@ -2,7 +2,7 @@
 
 [project]
 name = "hushh-consent-protocol"
-version = "26.12.3"
+version = "26.12.4"
 description = "Consent-first backend for Hussh Personal Data Agents"
 requires-python = ">=3.13"
 license = "Apache-2.0"
