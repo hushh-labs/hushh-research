@@ -62,6 +62,7 @@ import {
 
 import { useVault } from "@/lib/vault/vault-context";
 import { OneAgentPresenceForOwner } from "@/components/dashboard/one-agent-presence";
+import { OneNameDialog } from "./one-name-dialog";
 import { OneTodoPreview } from "./one-todo-preview";
 
 import styles from "./one-agent-profile-sheet.module.css";
@@ -767,6 +768,7 @@ function NativeOneAgentProfile({
   sessionActions,
 }: OneAgentProfileProps) {
   const { user, userId } = useAuth();
+  const profileName = useOneDisplayName(open && nativeReady);
   const context = JSON.stringify([userId, snapshotVaultSessionEpoch(), "one-profile"]);
   const todoBack = useRef<(() => boolean) | null>(null);
   const close = () => onOpenChange(false);
@@ -774,7 +776,7 @@ function NativeOneAgentProfile({
     <NativeFeaturePage
       pane
       open={open && nativeReady && !!user}
-      title="One"
+      title={profileName}
       owner={userId}
       context={context}
       backLabel="Back to Chat"
@@ -1139,6 +1141,10 @@ function OneProfileContent({
               >
                 {profileName}
               </h2>
+              {open && userId && isVaultUnlocked && vaultKey && vaultOwnerToken ? (
+                <OneNameDialog key={userId} userId={userId} vaultKey={vaultKey}
+                  vaultOwnerToken={vaultOwnerToken} name={profileName} />
+              ) : null}
             </div>
             <div className={styles.presenceSlot}>
               <OneAgentPresenceForOwner

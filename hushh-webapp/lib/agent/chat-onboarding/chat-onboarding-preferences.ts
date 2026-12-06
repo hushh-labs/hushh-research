@@ -1,8 +1,7 @@
 "use client";
 
 /**
- * Saves the onboarding answers the person confirmed (what to call them, how
- * One should talk) to their encrypted memory.
+ * Saves the confirmed onboarding reply style in encrypted memory.
  *
  * This is a typed structured write through `PkmWriteCoordinator` (client-side
  * encryption, optimistic version guard with conflict retry), the same path the
@@ -62,11 +61,10 @@ export async function saveChatOnboardingPreferences(params: {
   userId: string;
   vaultKey: string | null;
   vaultOwnerToken: string | null;
-  name: string | null;
-  tone: ChatOnboardingTone | null;
+  tone: ChatOnboardingTone;
   beforeEffect?: () => Promise<void>;
+  mayPublish?: () => boolean;
 }): Promise<boolean> {
-  if (!params.name && !params.tone) return true;
   if (params.tone && !(params.tone in CHAT_ONBOARDING_TONE_LABEL)) return false;
   const savedAt = new Date().toISOString();
   const result = await PkmWriteCoordinator.saveMergedDomain({
@@ -75,6 +73,7 @@ export async function saveChatOnboardingPreferences(params: {
     vaultKey: params.vaultKey,
     vaultOwnerToken: params.vaultOwnerToken,
     beforeEffect: params.beforeEffect,
+    mayPublish: params.mayPublish,
     confirmation: {
       confirmedByUser: true,
       surface: "chat",
@@ -83,7 +82,7 @@ export async function saveChatOnboardingPreferences(params: {
     build: (context) => ({
       domainData: mergeCommunicationPreferences(
         context.currentDomainData,
-        { name: params.name, tone: params.tone },
+        { name: null, tone: params.tone },
         savedAt,
       ),
       // Keep the values out of the readable projection, as identity writes do.

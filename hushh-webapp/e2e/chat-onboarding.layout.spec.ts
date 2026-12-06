@@ -61,7 +61,7 @@ test("access explanations fit a narrow phone without requesting device permissio
   await page.screenshot({ path: test.info().outputPath("access-phone.png"), fullPage: true });
 });
 
-test("an ordinary chat name saves encrypted memory, updates the label and survives re-entry", async ({ page }) => {
+test("a personal name saves encrypted memory and leaves the private agent named One", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let encrypted: unknown = null;
   let revision = 0;
@@ -89,7 +89,7 @@ test("an ordinary chat name saves encrypted memory, updates the label and surviv
   await expect(page.getByLabel("Chat profile name")).toHaveText("One");
   await submit();
   await expect(page.getByRole("status")).toHaveText("Preferred name saved.");
-  await expect(page.getByLabel("Chat profile name")).toHaveText("Ruby");
+  await expect(page.getByLabel("Chat profile name")).toHaveText("One");
   await page.screenshot({ path: test.info().outputPath("preferred-name-saved.png") });
   expect(writes).toHaveLength(2);
   for (const write of writes) {
@@ -98,11 +98,12 @@ test("an ordinary chat name saves encrypted memory, updates the label and surviv
   }
   await page.reload();
   await page.addScriptTag({ content: script });
-  await expect(page.getByLabel("Chat profile name")).toHaveText("Ruby");
+  await expect(page.getByLabel("Chat profile name")).toHaveText("One");
   expect(errors).toEqual([]);
 });
 
-test("preferred name entry saves privately, refreshes the profile label, and recovers from failure", async ({ page }) => {
+test("names stack on a phone, and a typed name can be saved, renamed and reset", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   let encrypted: unknown = null;
   let revision = 0;
@@ -111,129 +112,56 @@ test("preferred name entry saves privately, refreshes the profile label, and rec
   await page.route("**/__fixture/identity", async route => {
     if (route.request().method() === "PUT") {
       writes.push(route.request().postData()!);
-      if (failWrite) { failWrite = false; await route.fulfill({ status: 500 }); return; }
+      if (failWrite) {
+        failWrite = false;
+        await route.fulfill({ status: 500 });
+        return;
+      }
       encrypted = route.request().postDataJSON().encrypted;
       revision++;
     }
     await route.fulfill({ json: { encrypted, revision } });
   });
+  const chatRequests: string[] = [];
   await page.route("**/__fixture/one", async route => {
-    const request = route.request().postDataJSON();
-    await route.fulfill({ json: { status: "onboarding_name_assessed", request_id: request.onboarding_name_request,
-      decision: "name", preferred_name: "Roopmann" } });
+    chatRequests.push(route.request().url());
+    await route.fulfill({ status: 500 });
   });
+
   const errors = await mount(page, "light", true);
-  await page.getByRole("button", { name: "Something else" }).click();
-  await expect(page.getByText("Okay. What should I call you?")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Skip this question" })).toBeVisible();
-  await page.getByRole("textbox", { name: "Your reply" }).fill("Please call me Roopmann");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const options = page.getByRole("group", { name: "Reply options" }).getByRole("button");
+  await expect(options).toHaveText(["Jack", "Max", "One", "Choose another name", "Skip this question"]);
+  const boxes = await options.evaluateAll(nodes => nodes.slice(0, 3).map(node => node.getBoundingClientRect().toJSON()));
+  expect(boxes[1]!.y).toBeGreaterThanOrEqual(boxes[0]!.bottom);
+  expect(boxes[2]!.y).toBeGreaterThanOrEqual(boxes[1]!.bottom);
+
+  await page.getByRole("button", { name: "Choose another name" }).click();
+  await page.getByRole("textbox", { name: "Name for your private agent" }).fill("Atlas");
+  await page.getByRole("button", { name: "Save name" }).click();
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(page.getByLabel("Chat profile name")).toHaveText("One");
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByLabel("Chat profile name")).toHaveText("Roopmann");
-  await expect(page.getByText("Nice to meet you, Roopmann. What should I help with first?")).toBeVisible();
-  expect(writes).toHaveLength(2);
+  await expect(page.getByLabel("Chat profile name")).toHaveText("Atlas");
+  await expect(page.getByText("You can call me Atlas. What should I help with first?")).toBeVisible();
+  expect(chatRequests).toEqual([]);
+
+  await page.reload();
+  await page.addScriptTag({ content: script });
+  await expect(page.getByLabel("Chat profile name")).toHaveText("Atlas");
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Rename your private agent" });
+  await dialog.getByRole("textbox", { name: "Name for your private agent" }).fill("Max");
+  await dialog.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByLabel("Chat profile name")).toHaveText("Max");
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await dialog.getByRole("button", { name: "Reset to One" }).click();
+  await expect(page.getByLabel("Chat profile name")).toHaveText("One");
+  expect(writes).toHaveLength(4);
   for (const write of writes) {
-    expect(write).not.toContain("Roopmann");
+    expect(write).not.toMatch(/Atlas|Max/);
     expect(JSON.parse(write).encrypted.algorithm).toBe("aes-256-gcm");
   }
-  // Re-entering uses persisted ciphertext, not an optimistic component label.
-  await page.reload();
-  await page.addScriptTag({ content: script });
-  await expect(page.getByLabel("Chat profile name")).toHaveText("Roopmann");
   expect(errors).toEqual([]);
-});
-
-test("a picked name labels One at once, holds through the save, and reverts when declined", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  let encrypted: unknown = null;
-  let revision = 0;
-  const writes: string[] = [];
-  await page.route("**/__fixture/identity", async route => {
-    if (route.request().method() === "PUT") {
-      writes.push(route.request().postData()!);
-      encrypted = route.request().postDataJSON().encrypted;
-      revision++;
-    }
-    await route.fulfill({ json: { encrypted, revision } });
-  });
-  const errors = await mount(page, "light", true);
-  const label = page.getByLabel("Chat profile name");
-  // Every distinct text the label shows, so a drop back to "One" cannot hide.
-  const watchLabel = () => page.evaluate(() => {
-    const target = document.querySelector('[aria-label="Chat profile name"]')!;
-    const seen = [target.textContent ?? ""];
-    new MutationObserver(() => {
-      const text = target.textContent ?? "";
-      if (seen.at(-1) !== text) seen.push(text);
-    }).observe(target, { childList: true, characterData: true, subtree: true });
-    (window as unknown as { labelSeen: string[] }).labelSeen = seen;
-  });
-  const labelSeen = () => page.evaluate(() => (window as unknown as { labelSeen: string[] }).labelSeen);
-  const answerRest = async () => {
-    await page.getByRole("button", { name: "Skip this question" }).click();
-    await page.getByRole("button", { name: "Casual" }).click();
-  };
-
-  // Declined: the pick shows at once, then nothing is stored or kept.
-  await watchLabel();
-  await page.getByRole("button", { name: "Call me Owner" }).click();
-  await expect(label).toHaveText("Owner");
-  await answerRest();
-  await page.getByRole("button", { name: "Don't save" }).click();
-  await expect(page.getByRole("button", { name: "What do you remember about me?" })).toBeVisible();
-  await expect(label).toHaveText("One");
-  expect(writes).toHaveLength(0);
-  expect(await labelSeen()).toEqual(["One", "Owner", "One"]);
-
-  // Saved: the label never drops to "One" between the write and the re-read.
-  await page.reload();
-  await page.addScriptTag({ content: script });
-  await expect(label).toHaveText("One");
-  await watchLabel();
-  await page.getByRole("button", { name: "Call me Owner" }).click();
-  await answerRest();
-  await page.getByRole("button", { name: "Save to memory" }).click();
-  await expect(page.getByText(/^Saved\. You can change it anytime in Memory/)).toBeVisible();
-  const starter = page.getByRole("button", { name: "What's on my calendar this week?" });
-  await starter.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: test.info().outputPath("saved-starters-phone.png") });
-  await starter.click();
-  await expect(page.getByRole("textbox", { name: "Your reply" })).toHaveValue("What's on my calendar this week?");
-  await expect(label).toHaveText("Owner");
-  expect(writes).toHaveLength(1);
-  expect(writes[0]).not.toContain("Owner");
-  expect(await labelSeen()).toEqual(["One", "Owner"]);
-  expect(errors).toEqual([]);
-});
-
-test("Skip invalidates a slow semantic answer before it can save", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  let finishReply!: () => Promise<void>;
-  let writes = 0;
-  await page.route("**/__fixture/identity", async route => {
-    if (route.request().method() === "PUT") writes++;
-    await route.fulfill({ json: { encrypted: null, revision: 0 } });
-  });
-  await page.route("**/__fixture/one", async route => {
-    const request = route.request().postDataJSON();
-    await new Promise<void>(resolve => { finishReply = async () => {
-      await route.fulfill({ json: { status: "onboarding_name_assessed", request_id: request.onboarding_name_request,
-        decision: "name", preferred_name: "Stale" } }); resolve();
-    }; });
-  });
-  await mount(page, "dark", true);
-  await page.getByRole("button", { name: "Something else" }).click();
-  await page.getByRole("textbox", { name: "Your reply" }).fill("Stale");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect.poll(() => typeof finishReply).toBe("function");
-  await page.getByRole("button", { name: "Skip this question" }).click();
-  await finishReply();
-  await expect(page.getByRole("textbox", { name: "Your reply" })).toBeEnabled();
-  await expect(page.getByLabel("Chat profile name")).toHaveText("One");
-  expect(writes).toBe(0);
 });
 
 async function assertContract(page: Page, viewportWidth: number) {

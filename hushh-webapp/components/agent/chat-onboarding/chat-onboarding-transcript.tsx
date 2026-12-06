@@ -25,10 +25,11 @@ import {
 } from "react";
 import { CheckCircle2, ChevronRight, X } from "@/components/icons";
 
+import { OneNameForm } from "@/components/agent/one-name-form";
 import { ConnectorBrandMark } from "@/components/agent/connector-brand-mark";
 import type { ChatOnboardingController } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 import type { ChatOnboardingTurn } from "@/lib/agent/chat-onboarding/chat-onboarding-machine";
-import { CHAT_ONBOARDING_QUESTIONS, CHAT_ONBOARDING_SKIP_HELP } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
+import { CHAT_ONBOARDING_QUESTIONS, CHAT_ONBOARDING_SKIP_HELP, suggestedOneName } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
 import type {
   ChatOnboardingChip,
   ChatOnboardingChipId,
@@ -133,6 +134,7 @@ export function ChatOnboardingChips({
 }) {
   const group = useRef<HTMLDivElement>(null);
   const isFocusChoice = chips.some((chip) => chip.id.startsWith("focus_"));
+  const isNameChoice = chips.some((chip) => suggestedOneName(chip.id));
 
   useEffect(() => {
     // Only recover focus the previous chip group dropped when it unmounted;
@@ -170,7 +172,10 @@ export function ChatOnboardingChips({
       aria-label={label}
       data-testid="chat-onboarding-chips"
       onKeyDown={onKeyDown}
-      className={isFocusChoice ? "mt-2 grid grid-cols-3 gap-2 px-1 sm:flex sm:flex-wrap" : "mt-2 flex flex-wrap gap-2 px-1"}
+      className={cn("mt-2 gap-2 px-1",
+        isNameChoice ? "grid grid-cols-2 justify-items-start" : "flex flex-wrap",
+        isFocusChoice && "grid grid-cols-3 sm:flex sm:flex-wrap",
+      )}
     >
       {action}
       {chips.map((chip) => (
@@ -180,7 +185,12 @@ export function ChatOnboardingChips({
           disabled={disabled}
           data-chip-id={chip.id}
           onClick={() => onChip(chip.id)}
-          className={`${chip.id === "skip" || chip.id === "dont_save" ? QUIET_CHIP_CLASS : CHIP_CLASS} ${chip.id === "skip" ? "col-span-3 basis-full" : ""} ${isFocusChoice && chip.id !== "skip" ? "justify-center px-2 sm:px-4" : ""}`}
+          className={cn(
+            chip.id === "skip" || chip.id === "dont_save" || chip.id === "name_other" ? QUIET_CHIP_CLASS : CHIP_CLASS,
+            chip.id === "skip" && !isNameChoice && "col-span-3 basis-full",
+            isFocusChoice && chip.id !== "skip" && "justify-center px-2 sm:px-4",
+            suggestedOneName(chip.id) && "col-span-2 w-full border-dashed bg-transparent shadow-none",
+          )}
         >
           {chip.label}
         </button>
@@ -239,6 +249,7 @@ function OnboardingTurnView({
   renderBubble,
   onShown,
   onChip,
+  onCustomName,
   onConnect,
   gmailConnected,
   afterTurn,
@@ -257,6 +268,7 @@ function OnboardingTurnView({
   renderBubble: (message: ChatOnboardingBubbleMessage) => ReactNode;
   onShown: (turnId: string, timeLabel: string, shownAtMs?: number) => void;
   onChip: (chipId: ChatOnboardingChipId) => void;
+  onCustomName: (name: string) => void;
   onConnect: (action: ChatOnboardingConnectAction, trigger: HTMLButtonElement) => void;
   gmailConnected: boolean;
 }) {
@@ -318,6 +330,11 @@ function OnboardingTurnView({
       })}
       {extrasReady && controlsLive && turn.chips?.length ? (
         <>
+          {turn.customName ? (
+            <div className="mt-2 px-1">
+              <OneNameForm busy={busy} focusOnMount={autoFocusChips} onSave={onCustomName} />
+            </div>
+          ) : null}
           <ChatOnboardingChips
             chips={turn.chips}
             label={turn.action ? "Continue setup" : "Reply options"}
@@ -325,7 +342,7 @@ function OnboardingTurnView({
               <ConnectActionButton action={turn.action} onConnect={onConnect} gmailConnected={gmailConnected} disabled={busy} />
             ) : undefined}
             disabled={busy}
-            autoFocus={autoFocusChips}
+            autoFocus={autoFocusChips && !turn.customName}
             onChip={onChip}
           />
           {turn.question ? <p className="mt-1 px-1 text-xs leading-5 text-muted-foreground">{CHAT_ONBOARDING_SKIP_HELP[turn.question]}</p> : null}
@@ -381,6 +398,7 @@ export function ChatOnboardingTurns({
           setChipChosen(true);
           controller.onChip(turn, chipId);
         }}
+        onCustomName={(name) => controller.onCustomName(turn, name)}
         onConnect={(action, trigger) => {
           if (controller.isActiveTurn(turn)) onConnect(action, trigger);
         }}

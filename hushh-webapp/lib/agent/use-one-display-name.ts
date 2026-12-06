@@ -5,27 +5,17 @@ import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revi
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
-import { ownerStyleFromBranch } from "@/lib/agent/owner-style-settings";
-import { useChatOnboardingPickedName } from "@/lib/agent/chat-onboarding/chat-onboarding-session";
+import { DEFAULT_ONE_NAME, ONE_NAME_DOMAIN, oneNameFromIdentity } from "@/lib/agent/one-name-preference";
 
-/**
- * The name on One's label, in order:
- * 1. the name the owner just picked in onboarding that memory does not hold yet;
- * 2. the saved preferred name;
- * 3. while memory is re-read, the name shown a moment ago; if the read fails,
- *    only the last confirmed saved name from this unlocked owner;
- * 4. "One".
- *
- * Never display another owner's snapshot or information from a locked vault.
- */
+/** The agent label reads only the selected name from the current unlocked owner. */
 export function useOneDisplayName(enabled = true): string {
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
   const canRead = Boolean(enabled && userId && isVaultUnlocked && vaultKey && vaultOwnerToken);
-  const revision = usePkmDomainChangeRevision(userId, "identity");
+  const revision = usePkmDomainChangeRevision(userId, ONE_NAME_DOMAIN);
   const identity = usePkmDomainResource({
     userId: userId ?? "",
-    domain: "identity",
+    domain: ONE_NAME_DOMAIN,
     vaultKey,
     vaultOwnerToken,
     enabled: canRead,
@@ -36,13 +26,12 @@ export function useOneDisplayName(enabled = true): string {
   }, [canRead, revision, refresh]);
 
   const ownerId = canRead ? userId : null;
-  const pickedName = useChatOnboardingPickedName(ownerId);
   const hasOwnerSnapshot = Boolean(ownerId && identity.data?.key.userId === ownerId);
   const savedName =
     hasOwnerSnapshot
-      ? ownerStyleFromBranch(identity.data?.data.communication_preferences).preferred_name || null
+      ? oneNameFromIdentity(identity.data?.data)
       : null;
-  const shownName = pickedName ?? savedName;
+  const shownName = savedName;
   // A failed read cannot confirm that the owner removed their saved name.
   // Keep only confirmed PKM values through errors, never an unsaved draft.
   const [confirmed, setConfirmed] = useState<{ ownerId: string; vaultKey: string; name: string } | null>(null);
@@ -77,5 +66,5 @@ export function useOneDisplayName(enabled = true): string {
   if (shownName) return shownName;
   if (rereading && lastShown?.ownerId === ownerId && lastShown.vaultKey === vaultKey) return lastShown.name;
   return ((rereading || identity.error) && confirmed?.ownerId === ownerId && confirmed.vaultKey === vaultKey
-    ? confirmed.name : null) ?? "One";
+    ? confirmed.name : null) ?? DEFAULT_ONE_NAME;
 }

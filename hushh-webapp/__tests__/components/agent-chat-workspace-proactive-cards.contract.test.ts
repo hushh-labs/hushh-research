@@ -103,18 +103,6 @@ describe("Agent One chat workspace wiring contract", () => {
       // the workspace's own AgentBubble.
       /renderBubble=\{\(message: ChatOnboardingBubbleMessage\) => \((?:(?!renderBubble)[\s\S]){0,400}?<AgentBubble message=\{message\}\s[^>]*\/>/,
     );
-    // Only an explicitly armed name answer is kept from the model; everything
-    // else typed in the composer is an ordinary turn.
-    const submit = source.slice(
-      // Both the DOM form and native committed snapshot use this guarded
-      // entrypoint. Its optional input must not invalidate onboarding coverage.
-      source.indexOf("const submitComposerText = async ("),
-      source.indexOf("const handleSubmit = async"),
-    );
-    expect(submit).toContain("chatOnboarding.captureComposerText(typedText)");
-    expect(submit.indexOf("chatOnboarding.captureComposerText")).toBeLessThan(
-      submit.indexOf("transcriptUserScrollRef.current = false;"),
-    );
     // Returning people with an empty chat keep the welcome panel and starters.
     expect(source).toContain("<AgentWelcomePanel");
     expect(source).toContain("prompts={welcomePrompts}");
