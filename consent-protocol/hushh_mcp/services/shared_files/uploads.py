@@ -22,13 +22,11 @@ class SharedCipherStore(FilesGcsStore):
 
     def __init__(
         self,
-        bucket: str,
-        *,
-        prefix: str = "",
+        *args: Any,
         max_ciphertext_bytes: int = MAX_CIPHERTEXT_BYTES,
         **kwargs: Any,
     ) -> None:
-        super().__init__(bucket, prefix=prefix, **kwargs)
+        super().__init__(*args, **kwargs)
         self._max_ciphertext_bytes = max(28, int(max_ciphertext_bytes))
 
     def _session_uri(self, uri: str, path: str) -> str:
