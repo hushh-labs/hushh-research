@@ -10,6 +10,8 @@ import asyncio
 import hashlib
 import hmac
 from email.message import Message
+from pathlib import PurePosixPath
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from pydantic import Field
@@ -36,7 +38,9 @@ class BrowserDownloads:
     def offers(self) -> tuple[BrowserDownloadOffer, ...]:
         return (self._offer,) if self._offer is not None and self._receipt is None else ()
 
-    def capture(self, response: BrowserResponse) -> BrowserResponse:
+    def capture(
+        self, response: BrowserResponse, *, source_url: str | None = None
+    ) -> BrowserResponse:
         if not 200 <= response.status < 300:
             return response
         disposition_values = [v for n, v in response.headers if n.lower() == "content-disposition"]
@@ -61,11 +65,27 @@ class BrowserDownloads:
         from hushh_mcp.services.pod_files.contracts import display_name
 
         default_name = "document.pdf" if is_inline_pdf else "download"
-        name = (header.get_filename() if disposition_values else None) or default_name
+        url_candidate: str | None = None
+        if source_url:
+            raw_leaf = unquote(PurePosixPath(urlsplit(source_url).path).name).strip()
+            if raw_leaf and raw_leaf not in {".", ".."}:
+                if not is_inline_pdf or raw_leaf.lower().endswith(".pdf"):
+                    url_candidate = raw_leaf
+        raw_name = (
+            (header.get_filename() if disposition_values else None) or url_candidate or default_name
+        )
+        name = raw_name
         try:
             display_name(name)
         except Exception:
-            name = default_name
+            if url_candidate and name != url_candidate:
+                try:
+                    display_name(url_candidate)
+                    name = url_candidate
+                except Exception:
+                    name = default_name
+            else:
+                name = default_name
         self._offer = BrowserDownloadOffer(
             download_id=uuid4().hex,
             name=name,

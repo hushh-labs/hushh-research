@@ -9712,6 +9712,19 @@ html.native-android [data-app-pane-material="profile"] {
   }
 }
 
+.one-card-swap-enter {
+  transition:
+    opacity var(--motion-duration-lg, 140ms) var(--motion-curve-enter, cubic-bezier(0.19, 1, 0.22, 1)),
+    transform var(--motion-duration-lg, 140ms) var(--motion-curve-enter, cubic-bezier(0.19, 1, 0.22, 1));
+}
+
+@starting-style {
+  .one-card-swap-enter {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+}
+
 .hosting-check-enter {
   transition:
     opacity var(--motion-duration-md) var(--ease-out),
@@ -9733,6 +9746,7 @@ html.native-android [data-app-pane-material="profile"] {
   .agent-suggestion-item,
   .one-presence-enter,
   .one-presence-label-enter,
+  .one-card-swap-enter,
   [data-agent-composer-action] svg,
   .hosting-check-enter {
     transition: none !important;
@@ -11832,9 +11846,15 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] {
   z-index: 1;
 }
-[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-one-profile-trigger],
+[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-one-profile-trigger] {
+  pointer-events: auto;
+}
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-identity-pill] {
   pointer-events: auto;
+  background: rgba(255, 255, 255, 0.94);
+}
+.dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-identity-pill] {
+  background: rgba(14, 14, 18, 0.94);
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
@@ -11869,34 +11889,50 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
 
 @media (max-width: 767px) {
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-    height: calc(124px + var(--agent-chat-header-safe-top));
+    height: calc(156px + var(--agent-chat-header-safe-top, 0px));
     -webkit-mask-image: linear-gradient(
       to bottom,
       #000 0,
-      #000 calc(var(--agent-chat-header-safe-top) + 56px),
-      rgba(0, 0, 0, 0.88) calc(var(--agent-chat-header-safe-top) + 76px),
-      rgba(0, 0, 0, 0.52) calc(var(--agent-chat-header-safe-top) + 96px),
-      rgba(0, 0, 0, 0.16) calc(var(--agent-chat-header-safe-top) + 112px),
-      transparent 100%
+      #000 calc(118px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.84) calc(130px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.44) calc(142px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.14) calc(150px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
     );
     mask-image: linear-gradient(
       to bottom,
       #000 0,
-      #000 calc(var(--agent-chat-header-safe-top) + 56px),
-      rgba(0, 0, 0, 0.88) calc(var(--agent-chat-header-safe-top) + 76px),
-      rgba(0, 0, 0, 0.52) calc(var(--agent-chat-header-safe-top) + 96px),
-      rgba(0, 0, 0, 0.16) calc(var(--agent-chat-header-safe-top) + 112px),
-      transparent 100%
+      #000 calc(118px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.84) calc(130px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.44) calc(142px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.14) calc(150px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
     );
   }
-  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
-    height: calc(84px + var(--agent-chat-header-safe-top));
+  html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
+    height: calc(156px + var(--agent-chat-header-safe-top, 0px));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     background: linear-gradient(
       to bottom,
       var(--one-chat-canvas) 0,
-      var(--one-chat-canvas) calc(var(--agent-chat-header-safe-top) + 52px),
-      color-mix(in srgb, var(--one-chat-canvas) 72%, transparent) calc(var(--agent-chat-header-safe-top) + 68px),
-      transparent 100%
+      var(--one-chat-canvas) calc(124px + var(--agent-chat-header-safe-top, 0px)),
+      color-mix(in srgb, var(--one-chat-canvas) 82%, transparent) calc(136px + var(--agent-chat-header-safe-top, 0px)),
+      color-mix(in srgb, var(--one-chat-canvas) 36%, transparent) calc(148px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
+    );
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after,
+  .dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
+    height: calc(152px + var(--agent-chat-header-safe-top, 0px));
+    background: linear-gradient(
+      to bottom,
+      var(--one-chat-canvas) 0,
+      var(--one-chat-canvas) calc(124px + var(--agent-chat-header-safe-top, 0px)),
+      color-mix(in srgb, var(--one-chat-canvas) 72%, transparent) calc(138px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(152px + var(--agent-chat-header-safe-top, 0px))
     );
   }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
@@ -11908,7 +11944,7 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
       scale(calc(1 - 0.05 * var(--one-header-compact, 0)));
   }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] > [role="region"] {
-    padding-top: calc(136px + var(--agent-chat-header-safe-top));
+    padding-top: calc(148px + var(--agent-chat-header-safe-top, 0px));
   }
 }
 

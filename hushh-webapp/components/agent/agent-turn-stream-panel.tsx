@@ -484,8 +484,12 @@ export function driveBatchProgressToVisibleStreamEvent(
 
 /** Cards One introduces with a sentence: text first, then the card. */
 export const CONSENT_ASK_EXPERIENCE_TYPES: ReadonlySet<string> = new Set([
+  "one.person_selection.v1",
   "one.scope_discovery.v1",
   "one.information_request_review.v1",
+  "one.document_request_review.v1",
+  "one.drive_share_review.v1",
+  "one.drive_bulk_share_review.v1",
   "one.open_ended_ask.v1",
   "one.open_ended_action.v1",
   // One's one-line reply reads first, then the secure card it points to (C6).

@@ -178,8 +178,8 @@ export function AgentCalendarProposalCard({
       data-review-pulse={reviewPulse ? "true" : undefined}
       className={
         isCancel
-          ? `${calendarPresentation.chatCard} w-full rounded-[var(--app-card-radius-compact)] bg-destructive/5 p-4 sm:p-5`
-          : `${calendarPresentation.chatCard} w-full rounded-[var(--app-card-radius-compact)] bg-[color:var(--app-card-surface-compact)] p-4 sm:p-5`
+          ? `${calendarPresentation.chatCard} w-full rounded-[var(--app-card-radius-standard)] border border-destructive/25 bg-destructive/5 p-4 sm:p-5`
+          : `${calendarPresentation.chatCard} w-full rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-compact))] p-4 sm:p-5`
       }
     >
       <div className="flex items-start gap-3">
@@ -310,29 +310,46 @@ export function AgentCalendarProposalCard({
           <SelectContent className={calendarPresentation.portal}>{timeOptions.map(start => <SelectItem key={start} value={start}>{formatDateTime(start, displayZone)}</SelectItem>)}</SelectContent>
         </Select> : <p className="text-sm text-muted-foreground">This window has passed. Ask One to find a new available time.</p>}
       </div> : null}
-      <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
-        <Button
-          data-testid="agent-calendar-proposal-cancel"
-          size="compact"
-          variant="ghost"
-          disabled={busy}
-          className={`${calendarPresentation.utility} w-full sm:w-auto`}
-          onClick={onCancel}
-        >
-          Not now
-        </Button>
-        {onChangeTime && !isCancel ? <Button size="compact" variant="ghost" disabled={busy} className={`${calendarPresentation.utility} w-full sm:w-auto`} onClick={() => setChangingTime(value => !value)}>Change time</Button> : null}
-        <Button
-          data-testid="agent-calendar-proposal-confirm"
-          data-review-pulse={reviewPulse ? "true" : undefined}
-          size="standard"
-          variant={isCancel ? "destructive" : "default"}
-          disabled={busy || !!reviewError || changingTime}
-          className="w-full sm:w-auto"
-          onClick={onConfirm}
-        >
-          {busy ? "Working…" : confirmLabel}
-        </Button>
+      <div className="mt-5 space-y-2">
+        {onChangeTime && !isCancel ? (
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              disabled={busy}
+              className="h-8 min-h-8 px-3"
+              onClick={() => setChangingTime(value => !value)}
+            >
+              Change time
+            </Button>
+          </div>
+        ) : null}
+        <div className="grid w-full grid-cols-2 items-stretch gap-2">
+          <Button
+            type="button"
+            data-testid="agent-calendar-proposal-cancel"
+            size="standard"
+            variant="subdued"
+            disabled={busy}
+            className="h-auto min-h-9 w-full justify-center px-3.5 py-1.5"
+            onClick={onCancel}
+          >
+            Not now
+          </Button>
+          <Button
+            type="button"
+            data-testid="agent-calendar-proposal-confirm"
+            data-review-pulse={reviewPulse ? "true" : undefined}
+            size="standard"
+            variant={isCancel ? "destructive" : "default"}
+            disabled={busy || !!reviewError || changingTime}
+            className="h-auto min-h-9 w-full justify-center px-3.5 py-1.5"
+            onClick={onConfirm}
+          >
+            {busy ? "Working…" : confirmLabel}
+          </Button>
+        </div>
       </div>
     </div>
   );

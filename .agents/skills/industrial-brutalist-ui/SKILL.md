@@ -1,6 +1,7 @@
 ---
 name: industrial-brutalist-ui
-description: Raw mechanical interfaces fusing Swiss typographic print with military terminal aesthetics. Rigid grids, extreme type scale contrast, utilitarian color, analog degradation effects. For data-heavy dashboards, portfolios, or editorial sites that need to feel like declassified blueprints.
+description: Optional non-product reference for explicitly requested brutalist posters or mockups. Do not apply to hussh One product surfaces (which follow Quiet Precision under frontend-design-system).
+disable-model-invocation: true
 ---
 
 Read `AGENTS.md` and `.agents/skills/frontend-design-system/SKILL.md` first. This is an optional reference for a requested design or image task. Existing product components, brand, truthful information, accessibility, dependencies and motion tokens govern. Examples below do not authorize new dependencies, invented metrics, a redesign, or extra image generation beyond the user’s brief.

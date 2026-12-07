@@ -111,67 +111,46 @@ export function AgentPkmReviewPanel({
   const groups = groupReviewCards(reviewableCards, destinationOf);
   const multiGroup = groups.length > 1;
 
+  const hasFooterPair = showDismissAction || Boolean(onEdit);
+  const editInHeader = Boolean(onEdit && showDismissAction);
+
   return (
     <div
       className={cn(
-        compact ? "flex flex-col gap-4 text-sm" : "rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm",
+        compact
+          ? "flex flex-col gap-4 text-sm"
+          : "rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))] p-4 text-sm",
         className
       )}
     >
-      <div className={compact ? "contents" : "flex flex-wrap items-start justify-between gap-3"}>
-        <div className="flex min-w-0 gap-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 gap-2.5">
           {!compact && <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
             <Brain className="h-4 w-4" />
           </div>}
           <div className="min-w-0">
             <p className="font-medium text-foreground">{compact ? "Save details" : "Save this memory?"}</p>
-            {!compact && <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            {!compact && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
               One needs your review before this is stored.
             </p>}
           </div>
         </div>
-        <div className={compact ? "order-3 flex justify-end gap-2" : "flex shrink-0 gap-2"}>
-          {onEdit ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-2"
-              onClick={onEdit}
-              disabled={saving}
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              Edit
-            </Button>
-          ) : null}
-          {showDismissAction && <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-2"
-            onClick={onDismiss}
-            disabled={saving}
-          >
-            <X className="h-3.5 w-3.5" />
-            Skip
-          </Button>}
+        {editInHeader ? (
           <Button
             type="button"
-            size="sm"
-            className="h-8 gap-2"
-            onClick={onSave}
-            disabled={saving || selectedCount === 0}
-            data-testid="agent-pkm-review-save"
+            variant="ghost"
+            size="compact"
+            className="shrink-0 gap-1.5"
+            onClick={onEdit}
+            disabled={saving}
           >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-            {saveLabel || (selectable && selectedCount !== reviewableCards.length
-              ? `Save ${selectedCount} of ${reviewableCards.length}`
-              : `Save all ${reviewableCards.length}`)}
+            <Pencil className="h-3.5 w-3.5" />
+            Edit
           </Button>
-        </div>
+        ) : null}
       </div>
 
-      <div className={compact ? "order-2 space-y-4" : "mt-3 max-h-96 space-y-3 overflow-y-auto rounded-md border border-border/60 bg-background p-2 pr-1"} data-testid="agent-pkm-review-list">
+      <div className={compact ? "space-y-4" : "mt-3 max-h-96 space-y-3 overflow-y-auto rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-background p-2 pr-1"} data-testid="agent-pkm-review-list">
         {reviewContent ?? groups.map((group) => {
           const groupIds = group.cards.map((card) => card.card_id);
           const groupSelected = group.cards.filter(isSelected).length;
@@ -252,6 +231,53 @@ export function AgentPkmReviewPanel({
             </section>
           );
         })}
+      </div>
+
+      <div
+        className={cn(
+          hasFooterPair ? "grid w-full grid-cols-2 items-center gap-2" : "flex justify-end gap-2",
+          !compact && "mt-3.5 border-t border-[color:var(--app-card-border-standard)] pt-3",
+        )}
+      >
+        {onEdit && !editInHeader ? (
+          <Button
+            type="button"
+            variant="subdued"
+            size="sm"
+            className="h-9 min-h-9 w-full justify-center gap-1.5"
+            onClick={onEdit}
+            disabled={saving}
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Edit
+          </Button>
+        ) : null}
+        {showDismissAction ? (
+          <Button
+            type="button"
+            variant="subdued"
+            size="sm"
+            className="h-9 min-h-9 w-full justify-center gap-1.5"
+            onClick={onDismiss}
+            disabled={saving}
+          >
+            <X className="h-3.5 w-3.5" />
+            Skip
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          size="sm"
+          className={cn("h-9 min-h-9 gap-1.5", hasFooterPair && "w-full justify-center")}
+          onClick={onSave}
+          disabled={saving || selectedCount === 0}
+          data-testid="agent-pkm-review-save"
+        >
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+          {saveLabel || (selectable && selectedCount !== reviewableCards.length
+            ? `Save ${selectedCount} of ${reviewableCards.length}`
+            : `Save all ${reviewableCards.length}`)}
+        </Button>
       </div>
     </div>
   );

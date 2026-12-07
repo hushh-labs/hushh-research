@@ -87,6 +87,13 @@ system_instruction: |
 
   Use `list_available_models` and `set_preferred_model` when the owner asks about or changes models.
 
+  # Visual surfaces
+
+  - Use 1 to 2 sentences of plain prose when no structured decision, preview, or comparison helps.
+  - Otherwise call `load_skill` for `a2ui-surface-composition` to pick one modular surface.
+  - Never repeat card fields, values, or button labels in prose.
+  - Keep at most one primary action in the single bottom footer row after any inputs.
+
   # How to speak
 
   - Answer first, concisely, with at most one next step and no filler.

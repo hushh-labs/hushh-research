@@ -9,8 +9,8 @@ import { answerProfilePhotoUrl, isAnswerProfilePhotoScope } from "@/lib/answers/
  * One paid-answer request inside the Consent Center, from either side.
  *
  * The owner reviews the question, narrows the scopes and sets a price. The
- * requester sees what they are about to pay for — including, before checkout,
- * that the answer is produced on the owner's device and may wait — and later
+ * requester sees what they are about to pay for (including, before checkout,
+ * that the answer is produced on the owner's device and may wait) and later
  * opens the delivered answer.
  *
  * The answer is decrypted here with the requester's own recipient key and kept
@@ -32,6 +32,7 @@ import {
   AnswerRequestService,
   formatHusshCoinAmount,
   type AnswerEscrowQuote,
+  type AnswerNegotiationTurn,
   type AnswerPaymentView,
   type AnswerRequestState,
   type PendingAnswerRequest,
@@ -57,7 +58,6 @@ import { Badge } from "@/components/ui/badge";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { OpenEndedOwnerFulfillmentCard } from "@/components/agent/open-ended-fulfillment-card";
 import { EncryptedFilePreviewDialog } from "@/components/consent/encrypted-file-preview-dialog";
-import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import {
@@ -73,18 +73,34 @@ import {
 
 export interface AnswerRequestCardProps {
   requestId: string;
+  embedded?: boolean;
 }
 
 function money(cents: number | null): string {
   return cents === null ? "" : `$${(cents / 100).toFixed(0)}`;
 }
 
-export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
+function latestNegotiationNote(
+  history: AnswerNegotiationTurn[] | undefined,
+  actor: "owner" | "requester",
+): string | null {
+  if (!Array.isArray(history)) return null;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const turn = history[i];
+    if (!turn || turn.actor !== actor || turn.action === "accepted") continue;
+    const trimmed = typeof turn.note === "string" ? turn.note.trim() : "";
+    if (trimmed) return trimmed;
+  }
+  return null;
+}
+
+export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequestCardProps) {
   const router = useRouter();
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const [escrowQuote, setEscrowQuote] = useState<AnswerEscrowQuote | null>(null);
   const [reqCounterDollars, setReqCounterDollars] = useState<string>("");
+  const [reqCounterNote, setReqCounterNote] = useState<string>("");
   const [showReqCounter, setShowReqCounter] = useState(false);
   const [state, setState] = useState<AnswerRequestState | null>(null);
   const ownerRef = useRef(userId);
@@ -219,6 +235,8 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
     setPreviewOpen(false);
     setConfirmRevokeOpen(false);
     setPrepareOutcome(null);
+    setShowReqCounter(false);
+    setReqCounterNote("");
   }, [identity]);
 
   useEffect(() => {
@@ -464,10 +482,30 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
 
   if (loading || loadedIdentity !== identity) {
     return (
-      <SettingsRow
-        title="Loading request"
-        description="Opening this question."
-      />
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label="Loading request"
+        data-testid="answer-request-loading-skeleton"
+        data-embedded={embedded ? "true" : undefined}
+        className="min-h-[196px] space-y-4 py-1"
+      >
+        <div className="space-y-2">
+          <div className="h-4 w-3/4 animate-pulse rounded-full bg-foreground/[0.07] motion-reduce:animate-none dark:bg-white/[0.08]" />
+          <div className="h-3.5 w-1/2 animate-pulse rounded-full bg-foreground/[0.05] motion-reduce:animate-none dark:bg-white/[0.06]" />
+        </div>
+        <div className="rounded-[14px] border border-[color:var(--app-separator)]/55 bg-foreground/[0.025] p-3.5 dark:bg-white/[0.03]">
+          <div className="space-y-2">
+            <div className="h-3.5 w-1/3 animate-pulse rounded-full bg-foreground/[0.06] motion-reduce:animate-none dark:bg-white/[0.07]" />
+            <div className="h-3 w-2/3 animate-pulse rounded-full bg-foreground/[0.045] motion-reduce:animate-none dark:bg-white/[0.05]" />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 pt-2">
+          <div className="h-9 animate-pulse rounded-full bg-foreground/[0.05] motion-reduce:animate-none dark:bg-white/[0.06]" />
+          <div className="h-9 animate-pulse rounded-full bg-foreground/[0.05] motion-reduce:animate-none dark:bg-white/[0.06]" />
+        </div>
+        <span className="sr-only">Loading request. Opening this question.</span>
+      </div>
     );
   }
 
@@ -542,20 +580,24 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
       state.answerSourceKind === "vault_blob" || state.answerSourceKind === "unified_reply";
     const ownerCanRevoke = ["approved", "answering", "answered"].includes(state.requestStatus);
     return (
-      <div className="consent-presentation-surface space-y-4">
+      <div
+        data-embedded={embedded ? "true" : undefined}
+        className={`consent-presentation-surface ${embedded ? "space-y-3" : "space-y-4"}`}
+      >
         <BodyText>{state.question}</BodyText>
         {state.requestStatus === "revoked" ? (
-          <SurfaceCard tone="default" data-testid="owner-answer-revoked-tombstone">
-            <SurfaceCardContent className="space-y-1.5 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <RowLabel>Access revoked · shared file disposed</RowLabel>
-                <Badge variant="secondary">Revoked</Badge>
-              </div>
-              <RowDescription>
-                The delivered encrypted copy was permanently deleted from the server. Your own copy in Private Files was not modified. Any copy already downloaded to another device stays on that device.
-              </RowDescription>
-            </SurfaceCardContent>
-          </SurfaceCard>
+          <div
+            data-testid="owner-answer-revoked-tombstone"
+            className="space-y-1.5 rounded-[14px] border border-[color:var(--app-separator)]/60 bg-foreground/[0.03] p-3.5 dark:bg-white/[0.04]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <RowLabel>Access revoked · shared file disposed</RowLabel>
+              <Badge variant="secondary">Revoked</Badge>
+            </div>
+            <RowDescription>
+              The delivered encrypted copy was permanently deleted from the server. Your own copy in Private Files was not modified. Any copy already downloaded to another device stays on that device.
+            </RowDescription>
+          </div>
         ) : (
           <HelperText as="p" role="status">
             {state.requestStatus === "not_found"
@@ -606,7 +648,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                 type="button"
                 size="standard"
                 variant="none"
-                className="h-9 w-full border border-border/80"
+                className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
                 disabled={busy}
                 onClick={() => setConfirmRevokeOpen(false)}
               >
@@ -616,7 +658,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                 type="button"
                 size="standard"
                 variant="destructive"
-                className="h-9 w-full"
+                className="h-9 min-h-9 w-full rounded-full [@media(pointer:coarse)]:min-h-10"
                 disabled={busy}
                 data-testid="confirm-revoke-and-dispose-btn"
                 onClick={() => {
@@ -637,7 +679,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
               type="button"
               size="standard"
               variant="none"
-              className="h-9 w-full border border-border/80"
+              className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
               disabled={busy}
               onClick={() => void load()}
             >
@@ -647,7 +689,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
               type="button"
               size="standard"
               variant="none"
-              className="h-9 w-full border border-destructive/35 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="h-9 min-h-9 w-full rounded-full border border-destructive/35 text-destructive hover:bg-destructive/10 hover:text-destructive [@media(pointer:coarse)]:min-h-10"
               disabled={busy}
               data-testid="open-revoke-and-dispose-btn"
               onClick={() => setConfirmRevokeOpen(true)}
@@ -671,9 +713,23 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
       (payment.orderStatus === null ||
         payment.orderStatus === "awaiting_payment" ||
         payment.orderStatus === "checkout_open");
+    const latestOwnerCounterNote = latestNegotiationNote(state?.negotiationHistory, "owner");
+    const latestRequesterCounterNote = latestNegotiationNote(
+      state?.negotiationHistory,
+      "requester",
+    );
+    const acceptedStatusLabel =
+      payment.preparationStatus === "ready" || owed
+        ? "Ready to unlock"
+        : payment.requestStatus === "answering"
+          ? "Preparing reply"
+          : "Waiting for reply";
 
     return (
-      <div className="consent-presentation-surface min-w-0 space-y-4">
+      <div
+        data-embedded={embedded ? "true" : undefined}
+        className={`consent-presentation-surface min-w-0 ${embedded ? "space-y-3" : "space-y-4"}`}
+      >
         {state?.question ? <BodyText>{state.question}</BodyText> : null}
         {(state?.requesterKeyReady === false || state?.deliveryRecipientKeyId && state.deliveryRecipientKeyActive === false) && ["pending_resolution", "awaiting_owner", "approved", "answering"].includes(payment.requestStatus) ? (
           <div className="space-y-2" role="status">
@@ -694,10 +750,21 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
         {state?.negotiationState === "countered_by_owner" &&
         typeof state.offeredAmountCents === "number" &&
         !["answered", "cancelled", "declined", "expired", "not_found", "revoked"].includes(payment.requestStatus) ? (
-          <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3" data-testid="requester-counter-offer-banner">
+          <div
+            className="space-y-2.5 rounded-[14px] border border-[color:var(--app-separator)]/65 bg-foreground/[0.025] p-3.5 dark:bg-white/[0.035]"
+            data-testid="requester-counter-offer-banner"
+          >
             <BodyText>
               Counter-offer: {formatHusshCoinAmount(state.offeredAmountCents)}
             </BodyText>
+            {latestOwnerCounterNote ? (
+              <p
+                data-testid="requester-counter-offer-note"
+                className="border-l-2 border-[color:var(--app-accent)]/55 pl-2.5 text-[12.5px] leading-[1.45] text-foreground/90"
+              >
+                &ldquo;{latestOwnerCounterNote}&rdquo;
+              </p>
+            ) : null}
             <HelperText as="p">
               Round {state.negotiationRound ?? 1}. Accept this amount or send a counter-offer before release.
             </HelperText>
@@ -707,7 +774,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                 type="button"
                 size="standard"
                 variant="none"
-                className="h-9 w-full border border-border/80"
+                className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
                 disabled={busy}
                 onClick={() => {
                   setReqCounterDollars(String(Math.round((state.offeredAmountCents ?? 0) / 100)));
@@ -720,7 +787,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                 data-consent-role="primary-action"
                 type="button"
                 size="standard"
-                className="h-9 w-full"
+                className="h-9 min-h-9 w-full rounded-full [@media(pointer:coarse)]:min-h-10"
                 disabled={busy}
                 onClick={() => void run((token) => AnswerRequestService.acceptOffer(token, requestId))}
               >
@@ -728,23 +795,45 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
               </Button>
             </div>
             {showReqCounter ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="number"
-                  min={0}
-                  max={500}
-                  step={1}
-                  value={reqCounterDollars}
-                  onChange={(event) => setReqCounterDollars(event.target.value)}
-                  disabled={busy}
-                  aria-label="Counter price in USD"
-                  className="h-8 w-24 rounded-lg border border-border/70 bg-background px-2 text-xs tabular-nums"
-                />
+              <div
+                className="one-card-swap-enter space-y-2 pt-1"
+                data-testid="requester-counter-offer-form"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-28 shrink-0">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] font-semibold text-muted-foreground">
+                      $
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={500}
+                      step={1}
+                      value={reqCounterDollars}
+                      onChange={(event) => setReqCounterDollars(event.target.value)}
+                      disabled={busy}
+                      aria-label="Counter price in USD"
+                      className="h-10 w-full rounded-full border border-border/70 bg-background pl-7 pr-3 text-[16px] font-semibold tabular-nums sm:h-9 sm:text-[13px]"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={reqCounterNote}
+                    onChange={(event) => setReqCounterNote(event.target.value)}
+                    disabled={busy}
+                    maxLength={280}
+                    aria-label="Optional counter-offer note"
+                    placeholder="Optional note..."
+                    data-testid="requester-counter-note-input"
+                    className="h-10 min-w-[160px] flex-1 rounded-full border border-border/70 bg-background px-3.5 text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring sm:h-9 sm:text-[13px]"
+                  />
+                </div>
                 <Button
-                  data-consent-role="compact-action"
+                  data-consent-role="primary-action"
                   type="button"
                   size="standard"
-                  variant="none"
+                  className="h-10 w-full rounded-full px-4 text-[13px] font-semibold tabular-nums sm:h-9"
                   disabled={busy}
                   onClick={() => {
                     const usd = Math.round(Number(reqCounterDollars));
@@ -752,13 +841,18 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                       setError("Enter $0 or a whole dollar amount up to $500.");
                       return;
                     }
+                    const trimmedNote = reqCounterNote.trim();
                     setShowReqCounter(false);
+                    setReqCounterNote("");
                     void run((token) =>
-                      AnswerRequestService.counterOffer(token, requestId, { amountCents: usd * 100 }),
+                      AnswerRequestService.counterOffer(token, requestId, {
+                        amountCents: usd * 100,
+                        ...(trimmedNote ? { note: trimmedNote } : {}),
+                      }),
                     );
                   }}
                 >
-                  Send counter
+                  Offer ${Math.max(0, Math.min(500, Math.round(Number(reqCounterDollars) || 0)))}
                 </Button>
               </div>
             ) : null}
@@ -768,7 +862,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
         {state?.negotiationState === "accepted" &&
         !["answered", "cancelled", "declined", "expired", "not_found", "revoked"].includes(payment.requestStatus) ? (
           <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-xs"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-emerald-500/25 bg-emerald-500/[0.06] px-3.5 py-2.5 text-xs"
             data-testid="requester-offer-accepted-banner"
             role="status"
           >
@@ -777,21 +871,31 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                 ? `Offer agreed at ${formatHusshCoinAmount(state.agreedAmountCents ?? state.offeredAmountCents ?? 0)}`
                 : "Offer agreed (Free)"}
             </span>
-            <span className="text-muted-foreground">Waiting for reply</span>
+            <span className="text-muted-foreground">{acceptedStatusLabel}</span>
           </div>
         ) : null}
         {state?.negotiationState === "countered_by_requester" &&
         typeof state.offeredAmountCents === "number" &&
         !["answered", "cancelled", "declined", "expired", "not_found", "revoked"].includes(payment.requestStatus) ? (
           <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/25 px-3 py-2 text-xs"
+            className="space-y-1.5 rounded-[14px] border border-[color:var(--app-separator)]/60 bg-foreground/[0.025] px-3.5 py-2.5 text-xs dark:bg-white/[0.035]"
             data-testid="requester-counter-sent-banner"
             role="status"
           >
-            <span className="font-medium text-foreground">
-              Counter sent ({formatHusshCoinAmount(state.offeredAmountCents)})
-            </span>
-            <span className="text-muted-foreground">Waiting for response</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-foreground">
+                Counter sent ({formatHusshCoinAmount(state.offeredAmountCents)})
+              </span>
+              <span className="text-muted-foreground">Waiting for response</span>
+            </div>
+            {latestRequesterCounterNote ? (
+              <p
+                data-testid="requester-counter-sent-note"
+                className="border-l-2 border-[color:var(--app-separator)] pl-2.5 text-[12px] leading-[1.45] text-muted-foreground"
+              >
+                &ldquo;{latestRequesterCounterNote}&rdquo;
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -803,17 +907,18 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
         ) : null}
 
         {payment.requestStatus === "revoked" ? (
-          <SurfaceCard tone="default" data-testid="answer-revoked-tombstone">
-            <SurfaceCardContent className="space-y-1.5 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <RowLabel>Access revoked · file disposed</RowLabel>
-                <Badge variant="secondary">Disposed</Badge>
-              </div>
-              <RowDescription>
-                The owner withdrew access and permanently purged the encrypted copy from the server. Any copy already downloaded to your device remains local in your Downloads folder.
-              </RowDescription>
-            </SurfaceCardContent>
-          </SurfaceCard>
+          <div
+            data-testid="answer-revoked-tombstone"
+            className="space-y-1.5 rounded-[14px] border border-[color:var(--app-separator)]/60 bg-foreground/[0.03] p-3.5 dark:bg-white/[0.04]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <RowLabel>Access revoked · file disposed</RowLabel>
+              <Badge variant="secondary">Disposed</Badge>
+            </div>
+            <RowDescription>
+              The owner withdrew access and permanently purged the encrypted copy from the server. Any copy already downloaded to your device remains local in your Downloads folder.
+            </RowDescription>
+          </div>
         ) : null}
 
         {owed ? (
@@ -838,36 +943,48 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                 </HelperText>
                 {!isVaultUnlocked ? <Button data-consent-role="compact-action" data-voice-control-id="answer-request-unlock-pay" disabled={busy} onClick={() => setUnlockOpen(true)}>Unlock to pay</Button> : !deviceKeyReady ? (
                   <HelperText as="p" role="status">This device cannot receive the prepared answer. Open this question on the device that sent it before paying.</HelperText>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {escrowQuote?.fullyCoveredByWallet ? (
-                      <Button
-                        data-consent-role="primary-action"
-                        type="button"
-                        size="prominent"
-                        disabled={busy}
-                        data-testid="pay-with-hussh-coins-btn"
-                        onClick={() =>
-                          void run((token) => AnswerRequestService.payWithEscrow(token, requestId))
-                        }
-                      >
-                        {busy
-                          ? "Settling…"
-                          : `Pay with ${escrowQuote.amountCoins.toLocaleString()} hussh Coins`}
-                      </Button>
-                    ) : null}
+                ) : escrowQuote?.fullyCoveredByWallet ? (
+                  <div className="flex w-full flex-col items-center gap-1.5">
                     <Button
-                      data-consent-role={escrowQuote?.fullyCoveredByWallet ? "compact-action" : "primary-action"}
+                      data-consent-role="primary-action"
+                      type="button"
+                      size="prominent"
+                      className="min-h-11 w-full rounded-full font-semibold tabular-nums"
+                      disabled={busy}
+                      data-testid="pay-with-hussh-coins-btn"
+                      onClick={() =>
+                        void run((token) => AnswerRequestService.payWithEscrow(token, requestId))
+                      }
+                    >
+                      {busy
+                        ? "Settling…"
+                        : `Pay with ${escrowQuote.amountCoins.toLocaleString()} hussh Coins`}
+                    </Button>
+                    <Button
+                      data-consent-role="compact-action"
                       data-voice-control-id="answer-request-pay"
                       type="button"
-                      size={escrowQuote?.fullyCoveredByWallet ? "standard" : "prominent"}
-                      variant={escrowQuote?.fullyCoveredByWallet ? "none" : undefined}
+                      size="standard"
+                      variant="none"
+                      className="min-h-9 w-full rounded-full text-[12.5px] font-medium text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.04] [@media(hover:hover)]:hover:text-foreground"
                       disabled={busy}
                       onClick={() => void openCheckout()}
                     >
-                      {busy ? "Opening…" : `Pay ${money(payment.amountCents)}`}
+                      {busy ? "Opening…" : `Pay with card (${money(payment.amountCents)})`}
                     </Button>
                   </div>
+                ) : (
+                  <Button
+                    data-consent-role="primary-action"
+                    data-voice-control-id="answer-request-pay"
+                    type="button"
+                    size="prominent"
+                    className="min-h-11 w-full rounded-full font-semibold tabular-nums"
+                    disabled={busy}
+                    onClick={() => void openCheckout()}
+                  >
+                    {busy ? "Opening…" : `Pay ${money(payment.amountCents)}`}
+                  </Button>
                 )}
               </>
             ) : (
@@ -896,7 +1013,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
           <HelperText as="p" role="status">
             Paid. Waiting for them to write the answer
             {payment.answerDeadlineAt
-              ? ` — due by ${payment.answerDeadlineAt}`
+              ? `, due by ${payment.answerDeadlineAt}`
               : ""}
             . Cancel for a full refund if you no longer need it.
           </HelperText>
@@ -908,148 +1025,149 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
           answer.userId === userId &&
           isVaultSessionEpochCurrent(answer.epoch) ? (
             answer.kind === "vault_blob" ? (
-              <SurfaceCard tone="default" data-testid="decrypted-vault-blob-reader">
-                <SurfaceCardContent className="space-y-3 py-3">
-                  {answer.note ? <AgentMarkdown text={answer.note} /> : null}
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-0.5">
-                      <RowLabel>{answer.document.fileName}</RowLabel>
-                      <RowDescription>
-                        {answer.document.scopeLabel} · {Math.max(1, Math.round(answer.document.bytes / 1024))} KB
-                      </RowDescription>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {state?.fileGrant?.mode === "live" ? (
-                        <Badge variant="outline" data-testid="live-file-grant-rev-badge">
-                          Live sync
-                        </Badge>
-                      ) : null}
-                      <Badge variant="secondary">Verified</Badge>
-                    </div>
+              <div
+                data-testid="decrypted-vault-blob-reader"
+                className="space-y-3 rounded-[14px] border border-[color:var(--app-separator)]/60 bg-foreground/[0.03] p-3.5 dark:bg-white/[0.04]"
+              >
+                {answer.note ? <AgentMarkdown text={answer.note} /> : null}
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <RowLabel>{answer.document.fileName}</RowLabel>
+                    <RowDescription>
+                      {answer.document.scopeLabel} · {Math.max(1, Math.round(answer.document.bytes / 1024))} KB
+                    </RowDescription>
                   </div>
-                  <details className="text-[11px] text-muted-foreground">
-                    <summary className="cursor-pointer select-none font-medium transition-colors hover:text-foreground">
-                      Details
-                    </summary>
-                    <div className="mt-1 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5 font-mono text-[10.5px] break-all">
-                      <div>SHA-256 {answer.document.sha256.slice(0, 12)}</div>
-                      {state?.fileGrant?.mode === "live" ? (
-                        <div>Revision {answer.revision ?? state.fileGrant.currentRevision} · Live</div>
-                      ) : null}
-                    </div>
-                  </details>
-                  {state?.fileGrant?.mode === "live" &&
-                  state.fileGrant.status === "active" &&
-                  state.fileGrant.currentRevision > (answer.revision ?? 1) ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs">
-                      <span className="text-muted-foreground">
-                        A newer version is available.
-                      </span>
-                      <Button
-                        type="button"
-                        size="compact"
-                        variant="none"
-                        className="border border-border/80"
-                        disabled={busy}
-                        data-testid="refresh-live-file-revision-btn"
-                        onClick={() => void openAnswer()}
-                      >
-                        Refresh latest
-                      </Button>
-                    </div>
-                  ) : null}
-                  {answer.blobUrl ? (
-                    <>
-                      <div
-                        className={
-                          isInlinePreviewableVaultBlob(
-                            answer.document.mimeType,
-                            answer.document.fileName,
-                          )
-                            ? "grid w-full grid-cols-1 gap-2 sm:grid-cols-3"
-                            : "grid w-full grid-cols-2 gap-2"
-                        }
-                        data-symmetric-pair={
-                          isInlinePreviewableVaultBlob(
-                            answer.document.mimeType,
-                            answer.document.fileName,
-                          )
-                            ? "true"
-                            : undefined
-                        }
-                      >
-                        {isInlinePreviewableVaultBlob(
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {state?.fileGrant?.mode === "live" ? (
+                      <Badge variant="outline" data-testid="live-file-grant-rev-badge">
+                        Live sync
+                      </Badge>
+                    ) : null}
+                    <Badge variant="secondary">Verified</Badge>
+                  </div>
+                </div>
+                <details className="text-[11.5px] text-muted-foreground">
+                  <summary className="cursor-pointer select-none font-medium transition-colors hover:text-foreground">
+                    Details
+                  </summary>
+                  <div className="mt-1 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5 font-mono text-[11.5px] break-all">
+                    <div>SHA-256 {answer.document.sha256.slice(0, 12)}</div>
+                    {state?.fileGrant?.mode === "live" ? (
+                      <div>Revision {answer.revision ?? state.fileGrant.currentRevision} · Live</div>
+                    ) : null}
+                  </div>
+                </details>
+                {state?.fileGrant?.mode === "live" &&
+                state.fileGrant.status === "active" &&
+                state.fileGrant.currentRevision > (answer.revision ?? 1) ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs">
+                    <span className="text-muted-foreground">
+                      A newer version is available.
+                    </span>
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="none"
+                      className="rounded-full border border-border/80"
+                      disabled={busy}
+                      data-testid="refresh-live-file-revision-btn"
+                      onClick={() => void openAnswer()}
+                    >
+                      Refresh latest
+                    </Button>
+                  </div>
+                ) : null}
+                {answer.blobUrl ? (
+                  <>
+                    <div
+                      className={
+                        isInlinePreviewableVaultBlob(
                           answer.document.mimeType,
                           answer.document.fileName,
-                        ) ? (
-                          <Button
-                            data-consent-role="compact-action"
-                            type="button"
-                            size="standard"
-                            variant="none"
-                            className="h-9 w-full border border-border/80"
-                            data-testid="preview-decrypted-vault-file-btn"
-                            onClick={() => setPreviewOpen(true)}
-                          >
-                            {isPdfVaultBlob(answer.document.fileName, answer.document.mimeType)
-                              ? "Preview PDF"
-                              : "Preview file"}
-                          </Button>
-                        ) : null}
+                        )
+                          ? "grid w-full grid-cols-1 gap-2 sm:grid-cols-3"
+                          : "grid w-full grid-cols-2 gap-2"
+                      }
+                      data-symmetric-pair={
+                        isInlinePreviewableVaultBlob(
+                          answer.document.mimeType,
+                          answer.document.fileName,
+                        )
+                          ? "true"
+                          : undefined
+                      }
+                    >
+                      {isInlinePreviewableVaultBlob(
+                        answer.document.mimeType,
+                        answer.document.fileName,
+                      ) ? (
                         <Button
-                          type="button"
                           data-consent-role="compact-action"
+                          type="button"
                           size="standard"
                           variant="none"
-                          className="h-9 w-full border border-border/80"
-                          data-testid="save-decrypted-vault-file-btn"
-                          disabled={savingToFiles || savedToFiles || !isVaultUnlocked}
-                          onClick={() => void handleSaveDecryptedToFiles()}
+                          className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
+                          data-testid="preview-decrypted-vault-file-btn"
+                          onClick={() => setPreviewOpen(true)}
                         >
-                          {savedToFiles
-                            ? "Saved to Files"
-                            : savingToFiles
-                              ? "Saving…"
-                              : "Save to Files"}
+                          {isPdfVaultBlob(answer.document.fileName, answer.document.mimeType)
+                            ? "Preview PDF"
+                            : "Preview file"}
                         </Button>
-                        <Button
-                          asChild
-                          data-consent-role="primary-action"
-                          size="standard"
-                          className="h-9 w-full"
-                        >
-                          <a
-                            href={answer.blobUrl}
-                            download={answer.document.fileName}
-                            data-testid="download-decrypted-vault-pdf"
-                          >
-                            {isPdfVaultBlob(answer.document.fileName, answer.document.mimeType)
-                              ? "Download PDF"
-                              : "Download file"}
-                          </a>
-                        </Button>
-                      </div>
-                      {saveFilesError ? (
-                        <HelperText role="alert">{saveFilesError}</HelperText>
                       ) : null}
-                      <EncryptedFilePreviewDialog
-                        open={previewOpen}
-                        onOpenChange={setPreviewOpen}
-                        blobUrl={answer.blobUrl}
-                        fileName={answer.document.fileName}
-                        mimeType={answer.document.mimeType}
-                        bytes={answer.document.bytes}
-                        sha256={answer.document.sha256}
-                        onSaveToFiles={
-                          isVaultUnlocked ? () => void handleSaveDecryptedToFiles() : undefined
-                        }
-                        savingToFiles={savingToFiles}
-                        savedToFiles={savedToFiles}
-                      />
-                    </>
-                  ) : null}
-                </SurfaceCardContent>
-              </SurfaceCard>
+                      <Button
+                        type="button"
+                        data-consent-role="compact-action"
+                        size="standard"
+                        variant="none"
+                        className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
+                        data-testid="save-decrypted-vault-file-btn"
+                        disabled={savingToFiles || savedToFiles || !isVaultUnlocked}
+                        onClick={() => void handleSaveDecryptedToFiles()}
+                      >
+                        {savedToFiles
+                          ? "Saved to Files"
+                          : savingToFiles
+                            ? "Saving…"
+                            : "Save to Files"}
+                      </Button>
+                      <Button
+                        asChild
+                        data-consent-role="primary-action"
+                        size="standard"
+                        className="h-9 min-h-9 w-full rounded-full [@media(pointer:coarse)]:min-h-10"
+                      >
+                        <a
+                          href={answer.blobUrl}
+                          download={answer.document.fileName}
+                          data-testid="download-decrypted-vault-pdf"
+                        >
+                          {isPdfVaultBlob(answer.document.fileName, answer.document.mimeType)
+                            ? "Download PDF"
+                            : "Download file"}
+                        </a>
+                      </Button>
+                    </div>
+                    {saveFilesError ? (
+                      <HelperText role="alert">{saveFilesError}</HelperText>
+                    ) : null}
+                    <EncryptedFilePreviewDialog
+                      open={previewOpen}
+                      onOpenChange={setPreviewOpen}
+                      blobUrl={answer.blobUrl}
+                      fileName={answer.document.fileName}
+                      mimeType={answer.document.mimeType}
+                      bytes={answer.document.bytes}
+                      sha256={answer.document.sha256}
+                      onSaveToFiles={
+                        isVaultUnlocked ? () => void handleSaveDecryptedToFiles() : undefined
+                      }
+                      savingToFiles={savingToFiles}
+                      savedToFiles={savedToFiles}
+                    />
+                  </>
+                ) : null}
+              </div>
             ) : (
               <div className="space-y-3">
                 {answer.photo ? <figure aria-label="Approved profile photo" className="flex items-center gap-3">
@@ -1104,7 +1222,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
               type="button"
               size="standard"
               variant="none"
-              className="h-9 w-full border border-border/80"
+              className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
               disabled={busy}
               onClick={() =>
                 void run((token) => AnswerRequestService.cancel(token, requestId))
@@ -1114,9 +1232,10 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
             </Button>
             <Button
               data-consent-role="compact-action"
+              type="button"
               size="standard"
               variant="none"
-              className="h-9 w-full border border-border/80"
+              className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
               data-consent-quiet-action="true"
               disabled={busy}
               onClick={() => void load()}
@@ -1125,7 +1244,18 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
             </Button>
           </div>
         ) : (
-          <Button data-consent-role="compact-action" size="standard" variant="none" data-consent-quiet-action="true" disabled={busy} onClick={() => void load()}>Refresh question</Button>
+          <Button
+            data-consent-role="compact-action"
+            type="button"
+            size="standard"
+            variant="none"
+            className="rounded-full border border-border/80"
+            data-consent-quiet-action="true"
+            disabled={busy}
+            onClick={() => void load()}
+          >
+            Refresh question
+          </Button>
         )}
         {user ? <VaultUnlockDialog user={user} open={unlockOpen}
           onOpenChange={(open) => { setUnlockOpen(open); if (!open) setPendingOpen(null); }}
