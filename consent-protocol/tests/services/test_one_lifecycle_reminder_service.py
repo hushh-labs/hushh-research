@@ -307,8 +307,8 @@ async def test_no_quiet_hours_or_global_cap_blocks_late_night_multi_agent_remind
 
     for subagent in ("location", "career", "finance", "mail", "calendar"):
         conn = AsyncMock()
-        # No recent send for this subagent, no recent discovery email, not active in last 5m
-        conn.fetchval = AsyncMock(side_effect=[False, True, False, True, False])
+        # No recent send for this subagent, no recent discovery email (None), not active in last 5m
+        conn.fetchval = AsyncMock(side_effect=[False, True, None, True, False])
         decision, defer_until, reason = await svc._check_owner_anti_spam_guards(
             conn,
             owner_id="u1",
@@ -629,9 +629,10 @@ async def test_anti_spam_guards_mute_cooldown_discovery_and_active_grace():
     )
     assert decision_u == "send"
 
-    # 4. Recent discovery guide within 30m defers normal reminder by 30m
+    # 4. Recent discovery guide accepted 26m ago defers normal reminder to exact +30m boundary (now + 4m)
     conn_disc = AsyncMock()
-    conn_disc.fetchval = AsyncMock(side_effect=[False, True, True])
+    recent_disc_at = now - timedelta(minutes=26)
+    conn_disc.fetchval = AsyncMock(side_effect=[False, True, recent_disc_at])
     decision_d, defer_d, _ = await svc._check_owner_anti_spam_guards(
         conn_disc,
         owner_id="u1",
@@ -641,7 +642,7 @@ async def test_anti_spam_guards_mute_cooldown_discovery_and_active_grace():
         now=now,
     )
     assert decision_d == "defer"
-    assert defer_d == now + timedelta(minutes=svc.DISCOVERY_DECONFLICT_MINUTES)
+    assert defer_d == recent_disc_at + timedelta(minutes=svc.DISCOVERY_DECONFLICT_MINUTES)
 
     # 5. Active in app within 5m -> deferred 10m
     conn_active = AsyncMock()
@@ -785,3 +786,78 @@ async def test_claim_and_deliver_single_handles_uncertain_vs_send_error(monkeypa
     assert status3 == "accepted"
     fake_sender.send_prepared_raw.assert_called_once()
     assert any("SET status = 'accepted'" in q for q, _ in conn3.executed)
+
+
+@pytest.mark.asyncio
+async def test_cross_subagent_sweep_isolates_failures_and_sweeps_drive_live_queries():
+    now = datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
+    created_at = now - timedelta(minutes=20)
+    expires_at = now + timedelta(days=5)
+    q_id = uuid4()
+    w_id = uuid4()
+
+    class _FakeSweepConn:
+        async def fetchval(self, query: str, *args: Any, **kwargs: Any):
+            return True
+
+        async def fetch(self, query: str, *args: Any, **kwargs: Any):
+            if "FROM public.drive_share_requests" in query:
+                raise RuntimeError("simulated transient failure in drive_share_requests")
+            if "FROM public.drive_live_query_requests" in query:
+                return [
+                    {
+                        "request_id": q_id,
+                        "user_id": "owner-a",
+                        "requester_user_id": "user-b",
+                        "revision": 1,
+                        "created_at": created_at,
+                        "expires_at": expires_at,
+                    }
+                ]
+            if "FROM public.wallet_card_requests" in query:
+                return [
+                    {
+                        "id": w_id,
+                        "target_user_id": "owner-a",
+                        "requester_user_id": "user-b",
+                        "created_at": created_at,
+                        "expires_at": expires_at,
+                    }
+                ]
+            if "FROM public.actor_identity_cache" in query:
+                return [{"user_id": "user-b", "display_name": "Neelesh Hushh"}]
+            return []
+
+    candidates = await svc._sweep_cross_subagent_candidates(
+        _FakeSweepConn(),
+        now,
+        allowed_subagents=frozenset({"files", "wallet"}),
+    )
+    by_trigger = {c.trigger_key: c for c in candidates}
+    assert "files.query_request_pending" in by_trigger
+    assert (
+        by_trigger["files.query_request_pending"].payload_safe["requester_first_name"] == "Neelesh"
+    )
+    assert by_trigger["files.query_request_pending"].resume_path == "/one/files"
+    assert "wallet.card_request_pending" in by_trigger
+    assert (
+        by_trigger["wallet.card_request_pending"].payload_safe["requester_first_name"] == "Neelesh"
+    )
+
+    copy = svc._build_reminder_copy(
+        subagent_key="files",
+        trigger_key="files.query_request_pending",
+        payload_safe=by_trigger["files.query_request_pending"].payload_safe,
+    )
+    assert copy["subject"] == "Neelesh asked a question about your documents."
+    assert copy["cta_label"] == "Review Question"
+
+
+def test_lifecycle_service_never_joins_nonexistent_actor_profiles_display_name():
+    import inspect
+
+    source = inspect.getsource(svc)
+    assert "actor_profiles ap" not in source
+    assert "actor_profiles ap_recv" not in source
+    assert "actor_profiles ap_owner" not in source
+    assert "actor_identity_cache" in source
