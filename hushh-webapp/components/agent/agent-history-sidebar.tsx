@@ -292,6 +292,14 @@ export function AgentHistorySidebar({
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
+  const pinnedOneConversation = useMemo(
+    () =>
+      pinnedOneConversationId
+        ? conversations.find((c) => c.id === pinnedOneConversationId) ?? null
+        : null,
+    [conversations, pinnedOneConversationId],
+  );
+
   const chatConversations = useMemo(
     () => focusedHistory(conversations, pinnedOneConversationId, showPinnedOneStream),
     [conversations, pinnedOneConversationId, showPinnedOneStream],
@@ -659,13 +667,13 @@ export function AgentHistorySidebar({
         {isMobileMode ? (
           <>
             {showPinnedOneStream ? (
-              <div data-agent-history-controls className="relative z-10 shrink-0 border-b border-[color:var(--profile-pane-hair)] bg-[color:var(--background)] px-[var(--page-inline-gutter-standard)] pb-3 pt-1">
+              <div data-agent-history-controls className="relative z-10 flex shrink-0 items-center gap-1.5 border-b border-[color:var(--profile-pane-hair)] bg-[color:var(--background)] px-[var(--page-inline-gutter-standard)] pb-3 pt-1">
                 <button
                   type="button"
                   data-testid="agent-history-pinned-one"
                   data-state={oneStreamActive ? "active" : undefined}
                   className={cn(
-                    "group/one relative isolate flex min-h-11 w-full items-center justify-between gap-3 overflow-hidden rounded-[14px] border px-3.5 py-2 text-left outline-none transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60",
+                    "group/one relative isolate flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 overflow-hidden rounded-[14px] border px-3.5 py-2 text-left outline-none transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60",
                     oneStreamActive
                       ? "border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
                       : "border-black/[0.05] bg-black/[0.025] hover:border-black/[0.09] hover:bg-black/[0.045] dark:border-white/[0.07] dark:bg-white/[0.04] dark:hover:border-white/[0.12] dark:hover:bg-white/[0.07]",
@@ -696,6 +704,20 @@ export function AgentHistorySidebar({
                   </span>
                   <MaterialRipple variant="none" effect="glass" disableHover />
                 </button>
+                {pinnedOneConversation ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    disabled={disabled || actionPendingId === pinnedOneConversation.id}
+                    aria-label="Clear main chat"
+                    title="Clear main chat"
+                    className="size-10 shrink-0 rounded-full text-muted-foreground hover:text-destructive"
+                    onClick={() => setDeleteTarget(pinnedOneConversation)}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </Button>
+                ) : null}
               </div>
             ) : null}
             {puppyFootnote}

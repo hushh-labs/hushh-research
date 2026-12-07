@@ -46,8 +46,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
 import { SurfaceDataTableShell } from "@/components/app-ui/surfaces";
-import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import { RowDescription, RowLabel, SectionLabel } from "@/components/app-ui/typography";
+import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { CheckIcon, FileText, Globe } from "@/components/icons";
 import {
   a2uiTableRows,
@@ -121,20 +120,23 @@ function SurfaceTable({
 
   const canExpand = previewRows !== undefined && previewRows < rows.length;
   const visible = canExpand && !expanded ? rows.slice(0, previewRows) : rows;
-  const numericCols = columns.map((_, colIdx) =>
-    visible.some((row) => isA2uiNumericValue(row[colIdx] ?? null)),
-  );
+  const numericCols = columns.map((_, colIdx) => {
+    const nonNull = visible
+      .map((row) => row[colIdx] ?? null)
+      .filter((cell) => cell !== null && String(cell).trim().length > 0);
+    return nonNull.length > 0 && nonNull.every((cell) => isA2uiNumericValue(cell));
+  });
   return (
     <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
-      <SurfaceDataTableShell className="border-t-[1.5px] border-t-[color:var(--app-accent)]/40 dark:bg-[#0A0A0C]">
+      <SurfaceDataTableShell className="rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
         <Table id={tableId} aria-label={label}>
           <TableHeader>
-            <TableRow className="bg-[color:color-mix(in_srgb,var(--app-accent)_6%,transparent)]">
+            <TableRow className="bg-foreground/[0.025] dark:bg-white/[0.03]">
               {columns.map((column, index) => (
                 <TableHead
                   key={index}
                   className={cn(
-                    "text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground",
+                    "text-[12px] font-semibold text-muted-foreground",
                     numericCols[index] && "text-right",
                   )}
                 >
@@ -147,14 +149,14 @@ function SurfaceTable({
             {visible.map((row, index) => (
               <TableRow
                 key={index}
-                className="transition-colors hover:bg-[color:var(--app-accent-tint)]/35"
+                className="transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025]"
               >
                 {row.map((cell, columnIndex) => (
                   <TableCell
                     key={columnIndex}
                     className={cn(
                       "tabular-nums",
-                      numericCols[columnIndex] && "text-right font-medium",
+                      numericCols[columnIndex] && "text-right font-semibold",
                     )}
                   >
                     {cell ?? "Unavailable"}
@@ -194,81 +196,103 @@ export function renderA2uiDisplayPrimitive(
         ? resolveSemanticRoleClasses(node.semanticRole).glyph
         : undefined;
       if (node.emphasis === "title") {
-        return <h3 className={cn("ui-text-row-label-emphasized", roleClasses)}>{text}</h3>;
+        return (
+          <h3 className={cn("text-[15.5px] font-semibold leading-[1.35] tracking-[-0.015em] text-foreground", roleClasses)}>
+            {text}
+          </h3>
+        );
       }
       if (node.emphasis === "code") {
         return (
-          <code className="block overflow-x-auto rounded-md border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-2.5 py-1.5 font-mono text-xs text-foreground">
+          <code className="block overflow-x-auto rounded-[10px] bg-foreground/[0.04] px-3 py-2 font-mono text-[12px] text-foreground dark:bg-white/[0.06]">
             {text}
           </code>
         );
       }
       if (node.emphasis === "muted") {
-        return <RowDescription className={roleClasses}>{text}</RowDescription>;
+        return (
+          <p className={cn("text-[13px] font-normal leading-[1.45] text-muted-foreground [overflow-wrap:anywhere]", roleClasses)}>
+            {text}
+          </p>
+        );
       }
-      return <RowLabel className={cn("font-normal", roleClasses)}>{text}</RowLabel>;
+      return (
+        <p className={cn("text-[14.5px] font-normal leading-[1.5] text-foreground [overflow-wrap:anywhere]", roleClasses)}>
+          {text}
+        </p>
+      );
     }
     case "KeyValueList": {
       const title = readA2uiString(surface, node.title);
+      // Quiet Precision standard: flat single-layer <dl>, zero nested bordered box,
+      // and zero forced single-line ellipsis truncation on money, dates, or questions.
       return (
-        <SettingsGroup
-          title={title ?? undefined}
-          embedded
-          data-slot="a2ui-key-value-list"
-        >
-          {node.rows.map((row, index) => {
-            const val = readA2uiString(surface, row.value) ?? "";
-            const desc = readA2uiString(surface, row.description) ?? undefined;
-            const roleClasses = row.semanticRole
-              ? resolveSemanticRoleClasses(row.semanticRole).glyph
-              : undefined;
-            const shouldStack = val.length > 36 || val.includes("\n");
-            if (shouldStack) {
+        <div data-slot="a2ui-key-value-list" className="min-w-0 space-y-2">
+          {title ? (
+            <p className="text-[12px] font-semibold leading-[1.3] text-muted-foreground">
+              {title}
+            </p>
+          ) : null}
+          <dl className="min-w-0 divide-y divide-[color:var(--app-separator)]/55 border-y border-[color:var(--app-separator)]/45">
+            {node.rows.map((row, index) => {
+              const val = readA2uiString(surface, row.value) ?? "";
+              const desc = readA2uiString(surface, row.description) ?? undefined;
+              const roleClasses = row.semanticRole
+                ? resolveSemanticRoleClasses(row.semanticRole).glyph
+                : undefined;
+              const isCompactInline =
+                val.length <= 18 &&
+                row.label.length <= 16 &&
+                !val.includes("\n") &&
+                !desc;
+              if (!isCompactInline) {
+                return (
+                  <div
+                    key={`${row.label}-${index}`}
+                    data-slot="a2ui-kv-stacked"
+                    className="min-w-0 space-y-1.5 py-3 first:pt-2.5 last:pb-2.5"
+                  >
+                    <dt className="text-[12px] font-normal leading-[1.35] text-muted-foreground">
+                      {row.label}
+                    </dt>
+                    <dd
+                      className={cn(
+                        "text-[15px] font-semibold leading-[1.4] tracking-[-0.01em] text-foreground tabular-nums [overflow-wrap:anywhere]",
+                        roleClasses,
+                      )}
+                    >
+                      {val}
+                    </dd>
+                    {desc ? (
+                      <p className="text-[12.5px] leading-[1.4] text-muted-foreground [overflow-wrap:anywhere]">
+                        {desc}
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              }
               return (
                 <div
                   key={`${row.label}-${index}`}
-                  data-slot="a2ui-kv-stacked"
-                  className="min-w-0 space-y-1 px-3 py-2.5 not-last:border-b not-last:border-[color:var(--app-separator)]/70"
+                  data-slot="a2ui-kv-inline"
+                  className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5"
                 >
-                  <p className="text-[11.5px] font-medium leading-[1.3] text-muted-foreground">
+                  <dt className="shrink-0 text-[13px] font-normal leading-[1.35] text-muted-foreground">
                     {row.label}
-                  </p>
-                  <p
+                  </dt>
+                  <dd
                     className={cn(
-                      "text-[13.5px] font-medium leading-[1.45] text-foreground [overflow-wrap:anywhere]",
+                      "min-w-0 text-right text-[14.5px] font-semibold leading-[1.35] text-foreground tabular-nums [overflow-wrap:anywhere]",
                       roleClasses,
                     )}
                   >
                     {val}
-                  </p>
-                  {desc ? (
-                    <p className="text-xs leading-[1.4] text-muted-foreground [overflow-wrap:anywhere]">
-                      {desc}
-                    </p>
-                  ) : null}
+                  </dd>
                 </div>
               );
-            }
-            return (
-              <SettingsRow
-                key={`${row.label}-${index}`}
-                title={row.label}
-                description={desc}
-                className="[&_[data-slot=settings-row-title]]:whitespace-nowrap [&>*:first-child]:shrink-0"
-                trailing={
-                  <span
-                    className={cn(
-                      "min-w-0 text-right text-sm font-medium text-foreground tabular-nums [overflow-wrap:anywhere]",
-                      roleClasses,
-                    )}
-                  >
-                    {val}
-                  </span>
-                }
-              />
-            );
-          })}
-        </SettingsGroup>
+            })}
+          </dl>
+        </div>
       );
     }
     case "PersonBadge": {
@@ -286,7 +310,7 @@ export function renderA2uiDisplayPrimitive(
       return (
         <div
           data-slot="a2ui-person-badge"
-          className="flex min-w-0 items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-3 py-2"
+          className="flex min-w-0 items-center justify-between gap-3 rounded-[12px] bg-foreground/[0.03] px-3 py-2.5 dark:bg-white/[0.04]"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <Avatar className="size-8 shrink-0">
@@ -295,12 +319,18 @@ export function renderA2uiDisplayPrimitive(
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
-              <RowLabel className="truncate">{name}</RowLabel>
-              {subtitle ? <RowDescription className="truncate">{subtitle}</RowDescription> : null}
+              <p className="text-[13.5px] font-semibold leading-[1.25] text-foreground [overflow-wrap:anywhere]">
+                {name}
+              </p>
+              {subtitle ? (
+                <p className="text-[12px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
+                  {subtitle}
+                </p>
+              ) : null}
             </div>
           </div>
           {node.roleLabel ? (
-            <Badge variant="outline" className={cn("shrink-0 text-[11px]", role.tile, role.border, role.glyph)}>
+            <Badge variant="outline" className={cn("shrink-0 text-[11.5px]", role.tile, role.border, role.glyph)}>
               {node.roleLabel}
             </Badge>
           ) : null}
@@ -315,7 +345,12 @@ export function renderA2uiDisplayPrimitive(
         <Badge
           data-slot="a2ui-status-badge"
           variant="outline"
-          className={cn("w-fit text-[11px] font-medium", role.tile, role.border, role.glyph)}
+          className={cn(
+            "w-fit text-[11.5px] font-semibold tabular-nums whitespace-normal [overflow-wrap:anywhere]",
+            role.tile,
+            role.border,
+            role.glyph,
+          )}
         >
           {label}
         </Badge>
@@ -498,44 +533,51 @@ export function renderA2uiDisplayPrimitive(
         </Empty>
       );
     }
-    case "MetricStrip":
+    case "MetricStrip": {
+      const gridColsClass =
+        node.items.length === 1
+          ? "grid-cols-1"
+          : node.items.length === 2
+            ? "grid-cols-2"
+            : node.items.length === 3
+              ? "grid-cols-2 sm:grid-cols-3"
+              : "grid-cols-2 sm:grid-cols-4";
       return (
         <div
           data-slot="a2ui-metric-strip"
-          className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+          className={cn("grid gap-3", gridColsClass)}
         >
-          {node.items.map((item) => {
+          {node.items.map((item, idx) => {
             const val = readA2uiString(surface, item.value) ?? "";
             const delta = readA2uiString(surface, item.delta);
             const role = item.semanticRole ? resolveSemanticRoleClasses(item.semanticRole) : null;
             return (
               <div
-                key={item.label}
-                className="min-w-0 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--app-accent)_4%,var(--app-card-surface-default-solid)),var(--app-card-surface-default-solid))] p-3.5 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] transition-[border-color,transform] duration-[160ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:border-[color:var(--app-accent-border)]/80 dark:border-white/[0.09] dark:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--app-accent)_8%,#0A0A0C),#0A0A0C)] dark:shadow-none"
+                key={`${item.label}-${idx}`}
+                className="min-w-0 rounded-[12px] bg-foreground/[0.03] p-3.5 dark:bg-white/[0.04]"
               >
-                <SectionLabel className="truncate text-[10.5px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                <p className="text-[12px] font-normal leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
                   {item.label}
-                </SectionLabel>
-                <div className="mt-1.5 truncate text-[19px] font-semibold leading-6 tracking-[-0.025em] text-foreground tabular-nums">
+                </p>
+                <div className="mt-1.5 text-[20px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums [overflow-wrap:anywhere]">
                   {val}
                 </div>
                 {delta ? (
-                  <div
+                  <p
                     className={cn(
-                      "mt-1.5 inline-flex max-w-full items-center truncate rounded-full border border-transparent px-2 py-0.5 text-[11px] font-semibold tabular-nums",
-                      role
-                        ? cn(role.tile, role.border, role.glyph)
-                        : "border-[color:var(--app-accent-border)]/40 bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]",
+                      "mt-1 text-[12px] font-semibold leading-[1.3] tabular-nums [overflow-wrap:anywhere]",
+                      role ? role.glyph : "text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]",
                     )}
                   >
                     {delta}
-                  </div>
+                  </p>
                 ) : null}
               </div>
             );
           })}
         </div>
       );
+    }
     case "DataTable": {
       const rows = a2uiTableRows(readA2uiBinding(surface, node.rows), node.columns.length);
       return rows ? (
@@ -554,6 +596,9 @@ export function renderA2uiDisplayPrimitive(
             <PaginationItem>
               <PaginationPrevious
                 href="#"
+                aria-disabled={node.page <= 1 ? "true" : undefined}
+                tabIndex={node.page <= 1 ? -1 : undefined}
+                className={node.page <= 1 ? "pointer-events-none opacity-45" : undefined}
                 onClick={(event) => {
                   event.preventDefault();
                   if (node.page > 1) {
@@ -570,6 +615,9 @@ export function renderA2uiDisplayPrimitive(
             <PaginationItem>
               <PaginationNext
                 href="#"
+                aria-disabled={node.page >= node.totalPages ? "true" : undefined}
+                tabIndex={node.page >= node.totalPages ? -1 : undefined}
+                className={node.page >= node.totalPages ? "pointer-events-none opacity-45" : undefined}
                 onClick={(event) => {
                   event.preventDefault();
                   if (node.page < node.totalPages) {
@@ -590,30 +638,30 @@ export function renderA2uiDisplayPrimitive(
       return (
         <div
           data-slot="a2ui-allocation-bar"
-          className="space-y-2.5 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-white/[0.09] dark:bg-[#0A0A0C] dark:shadow-none"
+          className="space-y-3 rounded-[12px] bg-foreground/[0.025] p-3.5 dark:bg-white/[0.035]"
         >
           {label ? (
-            <RowLabel className="text-[13.5px] font-semibold tracking-[-0.01em]">{label}</RowLabel>
+            <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">{label}</p>
           ) : null}
-          <div className="flex h-3 w-full gap-[2px] overflow-hidden rounded-full bg-foreground/[0.06] p-[2px]">
+          <div className="flex h-2 w-full gap-[3px] overflow-hidden rounded-full bg-foreground/[0.06]">
             {items.map((item, idx) => (
               <div
-                key={item.name}
+                key={`${item.name}-${idx}`}
                 style={{ width: `${(item.value / total) * 100}%` }}
                 className={cn(
-                  "h-full first:rounded-l-full last:rounded-r-full",
+                  "h-full rounded-full",
                   ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length],
                 )}
                 title={`${item.name}: ${item.displayValue ?? `${Math.round((item.value / total) * 100)}%`}`}
               />
             ))}
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[12px]">
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[12.5px]">
             {items.map((item, idx) => (
-              <div key={item.name} className="inline-flex items-center gap-1.5">
-                <span className={cn("size-2.5 rounded-full", ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length])} />
-                <span className="font-medium text-foreground">{item.name}</span>
-                <span className="font-medium text-muted-foreground tabular-nums">
+              <div key={`${item.name}-${idx}`} className="inline-flex items-center gap-1.5">
+                <span className={cn("size-2 rounded-full", ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length])} />
+                <span className="font-normal text-foreground">{item.name}</span>
+                <span className="font-semibold text-muted-foreground tabular-nums">
                   {item.displayValue ?? `${Math.round((item.value / total) * 100)}%`}
                 </span>
               </div>
@@ -683,15 +731,15 @@ export function renderA2uiDisplayPrimitive(
           </AspectRatio>
           <div className="flex flex-wrap items-center gap-2">
             {node.openIntent ? (
-              <MorphyButton
+              <Button
                 type="button"
                 size="compact"
-                variant="blue-gradient"
+                variant="default"
                 data-a2ui-intent={node.openIntent}
                 onClick={() => triggerAction(node.openIntent!)}
               >
                 {node.phase === "needs_owner" ? "Take control" : "Open browser"}
-              </MorphyButton>
+              </Button>
             ) : null}
             {node.phase === "running" && node.haltIntent ? (
               <Button
@@ -723,25 +771,53 @@ export function renderA2uiDisplayPrimitive(
       const fileName = readA2uiString(surface, node.fileName) ?? "Document.pdf";
       const subtitle = readA2uiString(surface, node.subtitle);
       const role = resolveSemanticRoleClasses("success");
+      const lower = fileName.toLowerCase();
+      const previewLabel = lower.endsWith(".pdf")
+        ? "Preview PDF"
+        : lower.endsWith(".csv")
+          ? "Preview CSV"
+          : "Preview";
+      const extTag = lower.endsWith(".pdf")
+        ? "PDF"
+        : lower.endsWith(".csv")
+          ? "CSV"
+          : lower.endsWith(".md")
+            ? "MD"
+            : null;
       return (
         <div
           data-slot="a2ui-document-preview-tile"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-foreground/[0.035] p-3.5 dark:bg-white/[0.045]"
         >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg border", role.tile, role.border, role.glyph)}>
-              <FileText className="size-4" />
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div
+              className={cn(
+                "flex h-11 w-9 shrink-0 flex-col items-center justify-center rounded-[8px] border border-black/[0.08] bg-background shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:border-white/[0.1]",
+              )}
+            >
+              <FileText className="size-3.5 text-muted-foreground" />
+              {extTag ? (
+                <span className="mt-0.5 text-[8px] font-bold tracking-[0.04em] text-rose-600 dark:text-rose-400">
+                  {extTag}
+                </span>
+              ) : null}
             </div>
-            <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
-                <RowLabel className="truncate">{fileName}</RowLabel>
+                <p className="text-[14px] font-semibold leading-[1.3] text-foreground [overflow-wrap:anywhere]">
+                  {fileName}
+                </p>
                 {node.badge ? (
-                  <Badge variant="outline" className={cn("text-[10px]", role.tile, role.border, role.glyph)}>
+                  <Badge variant="outline" className={cn("text-[11.5px]", role.tile, role.border, role.glyph)}>
                     {node.badge}
                   </Badge>
                 ) : null}
               </div>
-              {subtitle ? <RowDescription>{subtitle}</RowDescription> : null}
+              {subtitle ? (
+                <p className="text-[12px] leading-[1.35] text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
+                  {subtitle}
+                </p>
+              ) : null}
               {node.institutionBadge ? <A2uiInstitutionChip badge={node.institutionBadge} /> : null}
             </div>
           </div>
@@ -749,11 +825,11 @@ export function renderA2uiDisplayPrimitive(
             <Button
               type="button"
               size="compact"
-              variant="outline"
+              variant="secondary"
               data-a2ui-intent={node.previewIntent}
               onClick={() => triggerAction(node.previewIntent!)}
             >
-              Preview PDF
+              {previewLabel}
             </Button>
           ) : null}
         </div>

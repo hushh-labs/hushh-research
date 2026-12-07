@@ -258,7 +258,7 @@ function SharedItem({ item, personName, status, onRetry, compact = false, useDet
   const hideToggle = canHide ? (
     <button data-consent-role="utility" type="button" aria-pressed={hidden} onClick={() => setHidden((current) => !current)}
       aria-label={hidden ? `Show ${item.label}` : `Hide ${item.label}`}
-      className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      className="inline-flex h-8 min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {hidden ? <Eye className="size-3.5" aria-hidden="true" /> : <EyeOff className="size-3.5" aria-hidden="true" />}
       <span>{hidden ? "Show" : "Hide"}</span>
     </button>
@@ -305,7 +305,7 @@ function SharedItem({ item, personName, status, onRetry, compact = false, useDet
           <>
             <div
               data-testid="shared-with-you-chat-summary"
-              className="flex flex-wrap items-center justify-between gap-2.5 rounded-[12px] border border-black/[0.07] bg-muted/30 px-3.5 py-2.5 dark:border-white/[0.08]"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] border border-[color:var(--app-card-border-standard)] bg-muted/30 px-3.5 py-2.5"
             >
               <div className="min-w-0 space-y-0.5">
                 <p className="text-[13px] font-medium leading-[18px] text-foreground tabular-nums">
@@ -350,7 +350,7 @@ function SharedItem({ item, personName, status, onRetry, compact = false, useDet
                     {hideToggle}
                   </div>
                 </DialogHeader>
-                <div className="max-h-[62vh] overflow-y-auto rounded-[12px] border border-black/[0.07] bg-muted/25 dark:border-white/[0.08]">
+                <div className="max-h-[62vh] overflow-y-auto rounded-[14px] border border-[color:var(--app-card-border-standard)] bg-muted/25">
                   <ValueRows
                     rows={rows}
                     hidden={hidden}
@@ -429,7 +429,7 @@ export function SharedWithYouCardView({
 
       {status === "locked" ? (
         <footer className={cn("border-t border-border/50", embedded ? "pt-3" : "px-4 py-3.5 sm:px-5")}>
-          <MorphyButton data-consent-role="primary-action" type="button" size="default" className="w-full sm:w-auto" onClick={onUnlock} disabled={!onUnlock}>
+          <MorphyButton data-consent-role="primary-action" type="button" size="default" className="h-9 min-h-9 w-full rounded-full sm:w-auto" onClick={onUnlock} disabled={!onUnlock}>
             <LockKeyhole className="mr-1.5 size-4" aria-hidden="true" />
             Unlock to view
           </MorphyButton>

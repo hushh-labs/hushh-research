@@ -31,6 +31,7 @@ ONE_SKILL_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 EXPECTED_ONE_SKILL_NAMES: tuple[str, ...] = (
+    "a2ui-surface-composition",
     "calendar-scheduling",
     "consent-and-connections",
     "drive-and-files",
@@ -40,6 +41,7 @@ EXPECTED_ONE_SKILL_NAMES: tuple[str, ...] = (
 )
 
 SKILL_TRACE_PROVIDERS: dict[str, str] = {
+    "a2ui-surface-composition": "one",
     "calendar-scheduling": "calendar",
     "consent-and-connections": "consent",
     "drive-and-files": "drive",

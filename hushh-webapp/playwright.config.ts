@@ -75,12 +75,8 @@ export default defineConfig({
       // one that matters for layout contracts -- Chromium passing proves
       // nothing about the shipped container.
       //
-      // Scoped to the specs written against it. The existing suite has never
-      // run on WebKit and two of its assertions do not hold there yet (the
-      // root layout's `interactive-widget` viewport key, which WebKit logs as
-      // an error, and a profile redirect that behaves differently). Widening
-      // this project to `e2e/**` would turn those red without fixing them.
-      // Opt specs in as they are made WebKit-clean.
+      // Scoped to the specs verified against WebKit; opt additional specs in
+      // as they are validated on WebKit.
       name: "webkit",
       use: { ...devices["Desktop Safari"] },
       // `gemini-endpoint-fields.layout` is opted in deliberately and is the
@@ -235,6 +231,8 @@ export default defineConfig({
         // prove its cascade in the same engine as the shipped WKWebView.
         /profile-pane-close\.layout\.spec\.ts/,
         /legal-pages\.spec\.ts/,
+        /smoke\.spec\.ts/,
+        /navigation\.spec\.ts/,
         /connect-living-circles\.layout\.spec\.ts/,
         /check-in-task\.layout\.spec\.ts/,
         // boot-surface: the one cold-start surface continues the iOS splash

@@ -729,12 +729,13 @@ export function PlaidConnectorChatCard({
       title={title}
       detail={detail}
       action={allowAction ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={connected ? "grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto" : "flex flex-wrap items-center gap-2"}>
           {connected ? (
             <Button
               type="button"
               variant="muted"
               size="compact"
+              className="w-full justify-center sm:w-auto"
               disabled={busyAction !== null}
               onClick={() => void handleRefresh()}
             >
@@ -743,8 +744,8 @@ export function PlaidConnectorChatCard({
           ) : null}
           <Button
             type="button"
-            variant="muted"
             size="compact"
+            className={connected ? "w-full justify-center sm:w-auto" : undefined}
             disabled={busyAction !== null}
             onClick={(event) => void handleConnect(event.currentTarget)}
           >
@@ -867,11 +868,22 @@ function StripeConnectorChatCard({
           : "Set up Stripe Connect to receive payouts from shared marketplace requests.")
       }
       action={allowAction ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={onOpenConnections ? "grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto" : "flex flex-wrap items-center gap-2"}>
+          {onOpenConnections ? (
+            <Button
+              type="button"
+              variant="muted"
+              size="compact"
+              className="w-full justify-center sm:w-auto"
+              onClick={(event) => onOpenConnections("stripe", event.currentTarget)}
+            >
+              Connectors
+            </Button>
+          ) : null}
           <Button
             type="button"
-            variant="muted"
             size="compact"
+            className={onOpenConnections ? "w-full justify-center sm:w-auto" : undefined}
             disabled={busy || loading}
             onClick={(event) => void startStripeOnboarding(event.currentTarget)}
           >
@@ -883,16 +895,6 @@ function StripeConnectorChatCard({
                   ? "Continue Stripe setup"
                   : "Set up Stripe"}
           </Button>
-          {onOpenConnections ? (
-            <Button
-              type="button"
-              variant="muted"
-              size="compact"
-              onClick={(event) => onOpenConnections("stripe", event.currentTarget)}
-            >
-              Connectors
-            </Button>
-          ) : null}
         </div>
       ) : null}
     />

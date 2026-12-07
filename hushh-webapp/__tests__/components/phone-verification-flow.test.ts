@@ -109,6 +109,16 @@ describe("PhoneVerificationFlow phone input normalization", () => {
     expect(maskPhoneNumberForOtp("+16505550101")).toBe("••••••0101");
   });
 
+  it("resolves shared calling codes to their primary country instead of alphabetical territories", () => {
+    expect(derivePhoneFields("+44")).toEqual({ countryValue: "GB", localPhoneNumber: "" });
+    expect(derivePhoneFields("+4477009")).toEqual({ countryValue: "GB", localPhoneNumber: "77009" });
+    expect(derivePhoneFields("+47")).toEqual({ countryValue: "NO", localPhoneNumber: "" });
+    expect(derivePhoneFields("+358")).toEqual({ countryValue: "FI", localPhoneNumber: "" });
+    expect(derivePhoneFields("+7")).toEqual({ countryValue: "RU", localPhoneNumber: "" });
+    expect(derivePhoneFields("+61")).toEqual({ countryValue: "AU", localPhoneNumber: "" });
+    expect(derivePhoneFields("+1")).toEqual({ countryValue: "US", localPhoneNumber: "" });
+  });
+
   it("preserves empty phone input normalization stability", () => {
     expect(resolvePhoneInputChange("")).toEqual({
       localPhoneNumber: "",

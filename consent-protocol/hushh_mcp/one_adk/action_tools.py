@@ -3447,8 +3447,11 @@ async def propose_information_request(
 
     Call it directly when someone asks about another person's information
     ("What is Kushal's favorite restaurant?") or asks you to request it. Pass
-    the person, the things in the person's own words as ``fields``, their
-    question as they said it as ``question``, optional whole-dollar
+    the person, the requested item in the person's own words as ``fields``, a
+    clean, concise recipient-facing request or question as ``question`` naming
+    only what is being asked for (omit meta-commands like "Ask <Name> to..."
+    and omit any payment or offer phrase because the recipient and offer amount
+    appear in dedicated card fields), optional whole-dollar
     ``offered_amount_usd`` (0 to 500) when they mention a payment or offer, and
     ``purpose``: their reason if
     they gave one, otherwise a short reason you infer from the question ("To
