@@ -1,0 +1,337 @@
+"""Real PostgreSQL schema qualification for One Lifecycle Reminder sweeps.
+
+Replays the real canonical migrations for ``actor_profiles`` (which deliberately
+carries NO ``display_name`` column), ``actor_identity_cache``, Location tables,
+Drive share/live-query tables, PKM answer requests, Advisor review requests,
+Calendar holds, and migration ``479`` onto a disposable PostgreSQL database, then
+executes every sweep, pre-send live check, and anti-spam guard against live
+PostgreSQL so any column/schema mismatch fails CI immediately.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+import asyncpg
+import pytest
+from sqlalchemy.engine import make_url
+
+from db.migration_authority import MigrationMode, apply_manifest_entries, build_manifest_entries
+from hushh_mcp.services import one_lifecycle_reminder_service as svc
+from hushh_mcp.services.one_workflow_checkpoints_service import ALLOWED_LIFECYCLE_SUBAGENTS
+
+pytestmark = pytest.mark.db
+
+MIGRATIONS = Path(__file__).resolve().parents[2] / "db" / "migrations"
+
+_REAL_MIGRATION_FILES = [
+    "015_vault_multi_wrapper.sql",
+    "020_ria_iam_foundation.sql",
+    "037_actor_identity_cache.sql",
+    "061_one_location_agent.sql",
+    "126_one_location_nearby_presence.sql",
+    "134_one_location_named_circles.sql",
+    "136_one_location_circle_member_invites.sql",
+    "190_one_location_place_ratings.sql",
+    "219_location_presence_rating_visit.sql",
+    "232_drive_document_sharing.sql",
+    "242_drive_live_query_requests.sql",
+    "300_pkm_answer_requests.sql",
+    "447_finance_advisor_handshake.sql",
+    "473_calendar_holds.sql",
+    "479_one_lifecycle_reminder_emails.sql",
+]
+
+
+async def _exercise_real_postgres_sweeps(
+    admin_dsn: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db_name = f"lifecycle_reminders_test_{uuid4().hex}"
+    admin = await asyncpg.connect(admin_dsn)
+    try:
+        await admin.execute(f'CREATE DATABASE "{db_name}"')
+    finally:
+        await admin.close()
+
+    parsed = make_url(admin_dsn).set(drivername="postgresql", database=db_name)
+    test_dsn = parsed.render_as_string(hide_password=False)
+
+    conn = await asyncpg.connect(test_dsn)
+    try:
+        await conn.execute(
+            """
+            DO $$ DECLARE role_name TEXT; BEGIN
+              FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+                  EXECUTE format('CREATE ROLE %I NOLOGIN', role_name);
+                END IF;
+              END LOOP;
+            END $$;
+            """
+        )
+
+        # Replay all 15 real production migrations verbatim
+        await apply_manifest_entries(
+            conn,
+            build_manifest_entries(MIGRATIONS, _REAL_MIGRATION_FILES),
+            mode=MigrationMode.REPLAY,
+        )
+
+        # Also create exact-column wallet_card_requests and connection_scope_proposals
+        # projections (their full migrations require direct-message triggers/tables).
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS public.connection_scope_proposals (
+              id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+              connection_request_id UUID NOT NULL,
+              scope_handle TEXT NOT NULL,
+              capability_key TEXT NOT NULL,
+              direction TEXT NOT NULL CHECK (direction IN ('requested', 'offered')),
+              owner_user_id TEXT NOT NULL,
+              receiver_user_id TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending',
+              created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              expires_at TIMESTAMPTZ NOT NULL,
+              resolved_at TIMESTAMPTZ
+            );
+            CREATE TABLE IF NOT EXISTS public.wallet_card_requests (
+              id UUID PRIMARY KEY,
+              requester_user_id TEXT NOT NULL REFERENCES public.actor_profiles(user_id) ON DELETE CASCADE,
+              target_user_id TEXT NOT NULL REFERENCES public.actor_profiles(user_id) ON DELETE CASCADE,
+              client_request_id UUID NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending',
+              created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+              expires_at TIMESTAMPTZ NOT NULL,
+              resolved_at TIMESTAMPTZ
+            );
+            """
+        )
+
+        now = datetime.now(timezone.utc)
+        old_ts = now - timedelta(minutes=25)
+        future_exp = now + timedelta(days=3)
+        now_ms = int(time.time() * 1000)
+
+        owner_id = f"acct_{uuid4().hex}"
+        requester_id = f"acct_{uuid4().hex}"
+
+        for uid in (owner_id, requester_id):
+            await conn.execute(
+                """
+                INSERT INTO public.vault_keys(
+                  user_id, vault_key_hash, primary_method,
+                  recovery_encrypted_vault_key, recovery_salt, recovery_iv,
+                  created_at, updated_at
+                ) VALUES ($1, $2, 'passkey', 'enc', 'salt', 'iv', $3, $3)
+                """,
+                uid,
+                f"hash_{uid}",
+                now_ms,
+            )
+            await conn.execute("INSERT INTO public.actor_profiles(user_id) VALUES ($1)", uid)
+
+        # Confirm actor_profiles really has NO display_name column (regression guard!)
+        has_ap_display_name = await conn.fetchval(
+            """
+            SELECT EXISTS(
+              SELECT 1 FROM information_schema.columns
+               WHERE table_schema = 'public'
+                 AND table_name = 'actor_profiles'
+                 AND column_name = 'display_name'
+            )
+            """
+        )
+        assert has_ap_display_name is False
+
+        await conn.execute(
+            """
+            INSERT INTO public.actor_identity_cache(user_id, display_name, source)
+            VALUES ($1, 'Neelesh Hushh', 'firebase')
+            """,
+            requester_id,
+        )
+
+        # 1. Location access request (LOC-3)
+        await conn.execute(
+            """
+            INSERT INTO public.one_location_access_requests(
+              id, owner_user_id, requester_user_id, status, requested_at
+            ) VALUES ($1, $2, $3, 'pending', $4)
+            """,
+            uuid4(),
+            owner_id,
+            requester_id,
+            old_ts,
+        )
+
+        # 2. Wallet card request
+        await conn.execute(
+            """
+            INSERT INTO public.wallet_card_requests(
+              id, requester_user_id, target_user_id, client_request_id,
+              status, created_at, expires_at
+            ) VALUES ($1, $2, $3, $4, 'pending', $5, $6)
+            """,
+            uuid4(),
+            requester_id,
+            owner_id,
+            uuid4(),
+            old_ts,
+            old_ts + timedelta(days=7),
+        )
+
+        # 3. Drive live query request ("Ask about files")
+        await conn.execute(
+            """
+            INSERT INTO public.drive_live_query_requests(
+              request_id, user_id, requester_user_id, client_request_id,
+              query_envelope, query_digest, status, created_at, expires_at
+            ) VALUES ($1, $2, $3, $4, '{}'::jsonb, repeat('a', 64), 'pending', $5, $6)
+            """,
+            uuid4(),
+            owner_id,
+            requester_id,
+            uuid4(),
+            old_ts,
+            future_exp,
+        )
+
+        # 4. Connection scope proposal (Consent)
+        await conn.execute(
+            """
+            INSERT INTO public.connection_scope_proposals(
+              id, connection_request_id, scope_handle, capability_key,
+              direction, owner_user_id, receiver_user_id, status, created_at, expires_at
+            ) VALUES ($1, $2, 'location', 'cap.location.live.view', 'requested', $3, $4, 'pending', $5, $6)
+            """,
+            uuid4(),
+            uuid4(),
+            owner_id,
+            requester_id,
+            old_ts,
+            future_exp,
+        )
+
+        # 5. PKM answer request (Consent)
+        await conn.execute(
+            """
+            INSERT INTO public.pkm_answer_requests(
+              request_id, owner_user_id, requester_user_id, question,
+              status, created_at, expires_at
+            ) VALUES ($1, $2, $3, 'What is your favorite coffee spot?', 'awaiting_owner', $4, $5)
+            """,
+            uuid4(),
+            owner_id,
+            requester_id,
+            old_ts,
+            future_exp,
+        )
+
+        # 6. Tier-B workflow checkpoint
+        await conn.execute(
+            """
+            INSERT INTO public.one_workflow_resume_checkpoints(
+              id, owner_user_id, subagent_key, workflow_kind, entity_ref,
+              resume_path, started_at, remind_after, expires_at
+            ) VALUES ($1, $2, 'career', 'resume_review_pending', 'draft-1', '/one/career', $3, $4, $5)
+            """,
+            uuid4(),
+            owner_id,
+            old_ts,
+            now - timedelta(minutes=5),
+            future_exp,
+        )
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            loc_candidates = await svc._sweep_location_candidates(conn, now)
+            cross_candidates = await svc._sweep_cross_subagent_candidates(
+                conn, now, allowed_subagents=ALLOWED_LIFECYCLE_SUBAGENTS
+            )
+            cp_candidates = await svc._sweep_checkpoint_candidates(
+                conn, now, allowed_subagents=ALLOWED_LIFECYCLE_SUBAGENTS
+            )
+
+        sweep_warnings = [
+            rec.getMessage()
+            for rec in caplog.records
+            if "lifecycle_reminder.sweep_failed" in rec.getMessage()
+            or "lifecycle_reminder.display_name_lookup_failed" in rec.getMessage()
+        ]
+        assert not sweep_warnings, f"SQL sweep warnings against real Postgres: {sweep_warnings}"
+
+        all_candidates = loc_candidates + cross_candidates + cp_candidates
+        by_trigger = {c.trigger_key: c for c in all_candidates}
+
+        assert (
+            by_trigger["location.access_request_pending"].payload_safe["requester_first_name"]
+            == "Neelesh"
+        )
+        assert (
+            by_trigger["wallet.card_request_pending"].payload_safe["requester_first_name"]
+            == "Neelesh"
+        )
+        assert (
+            by_trigger["files.query_request_pending"].payload_safe["requester_first_name"]
+            == "Neelesh"
+        )
+        assert (
+            by_trigger["consent.scope_proposal_pending"].payload_safe["counterpart_first_name"]
+            == "Neelesh"
+        )
+        assert (
+            by_trigger["consent.answer_request_pending"].payload_safe["requester_first_name"]
+            == "Neelesh"
+        )
+        assert "checkpoint.career.resume_review_pending" in by_trigger
+
+        inserted = await svc.enqueue_lifecycle_candidates(conn, all_candidates)
+        assert inserted == len(all_candidates)
+
+        outbox_rows = await conn.fetch(
+            "SELECT * FROM public.one_lifecycle_email_outbox WHERE owner_user_id = $1",
+            owner_id,
+        )
+        assert len(outbox_rows) == len(all_candidates)
+        for row in outbox_rows:
+            ok, reason = await svc._verify_still_actionable(conn, row, now)
+            assert ok is True, f"Expected actionable row for {row['trigger_key']}, got {reason}"
+
+        decision, defer_until, reason = await svc._check_owner_anti_spam_guards(
+            conn,
+            owner_id=owner_id,
+            subagent_key="wallet",
+            priority="normal",
+            pref_row={"muted_subagents": []},
+            now=now,
+        )
+        assert decision == "send"
+        assert defer_until is None
+        assert reason is None
+    finally:
+        await conn.close()
+        admin2 = await asyncpg.connect(admin_dsn)
+        try:
+            await admin2.execute(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)')
+        finally:
+            await admin2.close()
+
+
+def test_lifecycle_reminder_sweeps_execute_cleanly_on_disposable_postgres(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    configured = os.getenv("ONE_COMMAND_TEST_DATABASE_URL")
+    if not configured:
+        pytest.skip("Canonical disposable PostgreSQL administrator URL is required")
+
+    admin_dsn = (
+        make_url(configured).set(drivername="postgresql").render_as_string(hide_password=False)
+    )
+    asyncio.run(_exercise_real_postgres_sweeps(admin_dsn, caplog))

@@ -1826,3 +1826,4 @@ tests/test_pod_live_resumption_floci.py
 tests/services/test_one_email_collection_templates.py
 tests/services/test_subagent_discovery_email_service.py
 tests/services/test_one_lifecycle_reminder_service.py
+tests/services/test_one_lifecycle_reminder_postgres.py
