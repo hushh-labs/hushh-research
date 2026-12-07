@@ -66,6 +66,24 @@ function messagesPane(token = session.vaultOwnerToken, vaultKey = session.vaultK
   </VaultContext.Provider>;
 }
 
+it("shows the empty conversation prompt only after history loads successfully", async () => {
+  const intro = "Start the conversation. Say hello or share a file.";
+  let rejectHistory!: (reason: Error) => void;
+  api.messages.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectHistory = reject; }));
+  render(<CircleChat session={session} circleName="Family" initialOpen />);
+  await waitFor(() => expect(rejectHistory).toBeDefined());
+  expect(screen.queryByText(intro)).not.toBeInTheDocument();
+
+  await act(async () => rejectHistory(new ApiError("History unavailable", 500)));
+  expect(await screen.findByRole("alert")).toHaveTextContent("History unavailable");
+  expect(screen.queryByText(intro)).not.toBeInTheDocument();
+
+  api.messages.mockResolvedValue({ items: [], hasMore: false });
+  act(() => window.dispatchEvent(new Event("online")));
+  await screen.findByText(intro);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("returns directly to the latest circle transcript while revalidation is pending", async () => {
   api.messages.mockImplementation(async current => ({ items: [{ ...message, id: current.circleId }], hasMore: false }));
   api.open.mockImplementation(async (_session, row) => ({ text: `${row.id} latest message` }));
