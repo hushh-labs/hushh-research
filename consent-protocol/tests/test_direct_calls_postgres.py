@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -273,13 +274,17 @@ def native_tokens(monkeypatch, invoke):
 
 
 class SyntheticAPNS:
-    def __init__(self, status=200):
+    def __init__(self, status=200, reason=None):
         self.requests = []
         self.status = status
+        self.reason = reason
+        self.invalid_json = False
 
     def post(self, url, *, headers, json):
         self.requests.append((url, headers, json))
-        return SimpleNamespace(status_code=self.status)
+        if self.invalid_json:
+            return httpx.Response(self.status, content=b"{")
+        return httpx.Response(self.status, json={"reason": self.reason})
 
 
 def test_native_outbox_is_atomic_opaque_once_and_fenced_to_registration(calls, monkeypatch):
@@ -337,7 +342,20 @@ def test_native_pending_delivery_rechecks_authority_and_token_generation(
         assert conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == 0
 
 
-def test_native_retry_and_invalid_token_cleanup(calls, monkeypatch):
+@pytest.mark.parametrize(
+    "status,reason,invalid_json,retained",
+    [
+        (410, "Unregistered", False, 0),
+        (400, "BadDeviceToken", False, 0),
+        (400, "DeviceTokenNotForTopic", False, 0),
+        (400, "BadTopic", False, 2),
+        (403, "InvalidProviderToken", False, 2),
+        (400, None, True, 2),
+    ],
+)
+def test_native_retry_and_invalid_token_cleanup(
+    calls, monkeypatch, status, reason, invalid_json, retained
+):
     from hushh_mcp.services.direct_call_voip import drain
 
     service, engine, invoke = calls
@@ -348,10 +366,15 @@ def test_native_retry_and_invalid_token_cleanup(calls, monkeypatch):
     assert drain(service.db, client=client)["retry"] == 0  # scheduled backoff
     with engine.begin() as conn:
         conn.execute(text("UPDATE direct_call_voip_outbox SET next_attempt_at=clock_timestamp()"))
-    client.status = 410
+    client.status, client.reason = status, reason
+    client.invalid_json = invalid_json
     assert drain(service.db, client=client)["rejected"] == 2
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM direct_call_voip_tokens")).scalar_one() == 0
+        assert (
+            conn.execute(text("SELECT count(*) FROM direct_call_voip_tokens")).scalar_one()
+            == retained
+        )
+        assert conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == 0
 
 
 def test_native_registration_rejects_other_platform_and_wrong_environment(calls, monkeypatch):

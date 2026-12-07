@@ -204,10 +204,11 @@ public class HushhNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Backgrounding is not acknowledgement. iOS suspends the in-app player, so a
     /// ringing alarm continues as bounded notification sound until acknowledged.
     private func handOffEmergencyCue() {
+        // Stop local playback even if the owner/grant was retired while inactive.
+        emergencyPlayer?.pause()
         guard !emergencyGrants.isEmpty, let owner = emergencyOwner,
               HushhFirebaseIdentity.app != nil, HushhFirebaseIdentity.auth.currentUser?.uid == emergencyFirebaseUid,
               ChatPreviewKeys.recipientKey(["user_id": owner]) != nil else { return }
-        emergencyPlayer?.pause()
         guard emergencyGrants.contains(where: { !SmsAlarmLedger.acknowledged(user: owner, grant: $0) }) else { return }
         var task = UIBackgroundTaskIdentifier.invalid
         task = UIApplication.shared.beginBackgroundTask {

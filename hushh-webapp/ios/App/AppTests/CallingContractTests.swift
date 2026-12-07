@@ -1,7 +1,84 @@
 import XCTest
 @testable import App
 
+@MainActor
+private final class DeferredWebMedia: NativeWebMediaTarget {
+    var captureStops = 0
+    var playbackSuspended = false
+    var pending: [(Bool, @MainActor () -> Void)] = []
+
+    func stopForegroundCapture() { captureStops += 1 }
+    func setForegroundPlaybackSuspended(_ suspended: Bool, completion: @escaping @MainActor () -> Void) {
+        pending.append((suspended, completion))
+    }
+    func complete(_ index: Int = 0) {
+        let (suspended, completion) = pending.remove(at: index)
+        playbackSuspended = suspended
+        completion()
+    }
+}
+
 final class CallingContractTests: XCTestCase {
+    @MainActor
+    func testNativeLifecycleStopsCaptureWithoutRestoringItAndFencesLateWebKitCompletion() {
+        var active = false
+        let lifecycle = NativeWebMediaLifecycle(isAppActive: { active })
+        let web = DeferredWebMedia()
+        lifecycle.attach(web)
+        XCTAssertEqual(web.captureStops, 1, "A bridge loaded while inactive must not retain capture.")
+        active = true
+        lifecycle.resumePlayback()
+        web.complete(1)
+        XCTAssertFalse(web.playbackSuspended)
+        web.complete() // The old inactive request completes after foreground resume.
+        web.complete() // Reconcile against the latest lifecycle, not its captured state.
+        XCTAssertFalse(web.playbackSuspended)
+        XCTAssertEqual(web.captureStops, 1, "Foreground must never restore microphone or camera capture.")
+
+        active = false
+        lifecycle.resumePlayback() // A premature scene callback cannot allow playback.
+        web.complete()
+        XCTAssertTrue(web.playbackSuspended)
+        XCTAssertEqual(web.captureStops, 2)
+    }
+
+    @MainActor
+    func testRetiredWebViewCompletionCannotChangeReplacementHost() {
+        var active = true
+        let lifecycle = NativeWebMediaLifecycle(isAppActive: { active })
+        let previous = DeferredWebMedia(), replacement = DeferredWebMedia()
+        lifecycle.attach(previous)
+        active = false
+        lifecycle.attach(replacement)
+        previous.complete(1) // Retirement suspends before the old resume completes.
+        previous.complete() // A delayed resume on the old host must be undone there.
+        previous.complete()
+        XCTAssertTrue(previous.playbackSuspended)
+        XCTAssertEqual(replacement.pending.count, 1)
+        replacement.complete()
+        XCTAssertTrue(replacement.playbackSuspended)
+    }
+
+    func testCallKitAudioRequiresExactTypedActivatedOwnerAndFreshClaim() {
+        let call = NSObject(), voice = NSObject()
+        defer { NativeAudioOwnership.release(call); NativeAudioOwnership.release(voice) }
+        XCTAssertTrue(NativeAudioOwnership.claim(voice))
+        XCTAssertFalse(NativeAudioOwnership.claim(voice, kind: .callKit), "A foreground lease cannot upgrade itself.")
+        XCTAssertFalse(NativeAudioOwnership.setCallKitActivated(true, for: voice))
+        NativeAudioOwnership.release(voice)
+        XCTAssertTrue(NativeAudioOwnership.claim(call, kind: .callKit))
+        XCTAssertFalse(NativeAudioOwnership.allowsCallKitAudio(for: call))
+        XCTAssertFalse(NativeAudioOwnership.setCallKitActivated(true, for: voice))
+        XCTAssertTrue(NativeAudioOwnership.setCallKitActivated(true, for: call))
+        XCTAssertTrue(NativeAudioOwnership.allowsCallKitAudio(for: call))
+        NativeAudioOwnership.release(voice)
+        XCTAssertTrue(NativeAudioOwnership.allowsCallKitAudio(for: call))
+        NativeAudioOwnership.release(call)
+        XCTAssertFalse(NativeAudioOwnership.setCallKitActivated(true, for: call))
+        XCTAssertTrue(NativeAudioOwnership.claim(call, kind: .callKit))
+        XCTAssertFalse(NativeAudioOwnership.allowsCallKitAudio(for: call), "Replacement calls require fresh OS activation.")
+    }
+
     func testCanonicalAccountAdmissionRejectsMalformedOrRetiredIdentityBindings() throws {
         let owner = "acct_" + String(repeating: "a", count: 32)
         let admitted: [String: Any] = ["active": true, "firebase_uid": "firebase-alice",
