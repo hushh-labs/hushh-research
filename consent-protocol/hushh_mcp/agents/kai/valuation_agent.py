@@ -10,6 +10,7 @@ Key Responsibilities:
 - Relative valuation vs peers
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -200,11 +201,16 @@ def _provider_snapshot(quote: Dict[str, Any]) -> Dict[str, Any]:
         "last_price": quote.get("price"),
         "observed_at": quote.get("quoted_at"),
         "change_pct": quote.get("change_percent"),
+        "company_name": quote.get("company_name"),
+        "sector": quote.get("sector"),
+        "market_cap": quote.get("market_cap"),
+        "pe_ratio": quote.get("pe_ratio"),
+        "pb_ratio": quote.get("pb_ratio"),
         "source": quote.get("source"),
         "quote_delay_minutes": quote.get("quote_delay_minutes"),
         "is_stale": bool(quote.get("is_stale")),
         "stale_reason": quote.get("stale_reason"),
-        "currency": "USD",
+        "currency": str(quote.get("currency") or "USD"),
     }
 
 
@@ -214,14 +220,38 @@ valuation_agent = ValuationAgent()
 
 def _validate_consensus_targets(gemini_analysis, consensus):
     supplied_targets = {
-        name: consensus[name]
+        name: round(float(consensus[name]), 2)
         for name in ("conservative", "base_case", "optimistic")
         if consensus.get("status") == "available"
         and isinstance(consensus.get(name), (int, float))
+        and not isinstance(consensus.get(name), bool)
         and consensus[name] > 0
     }
-    if gemini_analysis.get("price_targets", {}) != supplied_targets:
-        raise ValueError("Valuation targets must exactly match supplied provider consensus")
+    raw_targets = gemini_analysis.get("price_targets")
+    cleaned_targets = {
+        k: round(float(v), 2)
+        for k, v in (raw_targets.items() if isinstance(raw_targets, dict) else [])
+        if k in ("conservative", "base_case", "optimistic")
+        and isinstance(v, (int, float))
+        and not isinstance(v, bool)
+        and v > 0
+    }
+    if not supplied_targets:
+        if cleaned_targets:
+            raise ValueError(
+                "Valuation targets must be empty when provider consensus is unavailable"
+            )
+        gemini_analysis["price_targets"] = {}
+        return
+
+    # If Gemini returned targets within rounding tolerance or omitted an optional band,
+    # normalize directly to the observed provider consensus rather than throwing away a
+    # valid valuation report. Reject fabricated out-of-range targets.
+    for key, val in cleaned_targets.items():
+        expected = supplied_targets.get(key)
+        if expected is None or abs(val - expected) > max(0.05, expected * 0.01):
+            raise ValueError("Valuation targets must exactly match supplied provider consensus")
+    gemini_analysis["price_targets"] = dict(supplied_targets)
 
 
 async def _valuation_measurements(
@@ -233,9 +263,59 @@ async def _valuation_measurements(
     fetch_peer_data,
     unavailable_error,
 ):
-    market_data = await fetch_market_data(ticker, user_id, consent_token)
-    consensus = await fetch_price_target_consensus(ticker, user_id, consent_token)
+    from hushh_mcp.operons.kai import fetchers as kai_fetchers
+
+    market_data_raw, consensus = await asyncio.gather(
+        fetch_market_data(ticker, user_id, consent_token),
+        fetch_price_target_consensus(ticker, user_id, consent_token),
+    )
+    market_data = dict(market_data_raw) if isinstance(market_data_raw, dict) else {}
     market_data["target_consensus"] = consensus
+
+    # Enrich price-only quotes (where Yahoo Chart sets pe_ratio/market_cap/pb_ratio to None)
+    # with cached company valuation multiples so ValuationAgent can evaluate real ratios and
+    # unlock peer comparison. Skip when tests monkeypatch fetch_market_data.
+    is_live_quote_fetcher = (
+        getattr(fetch_market_data, "__module__", "") == kai_fetchers.__name__
+        and getattr(kai_fetchers.fetch_market_company_facts, "__module__", "")
+        == kai_fetchers.__name__
+    )
+    has_pe = (
+        isinstance(market_data.get("pe_ratio"), (int, float))
+        and (market_data.get("pe_ratio") or 0) > 0
+    )
+    has_mcap = (
+        isinstance(market_data.get("market_cap"), (int, float))
+        and (market_data.get("market_cap") or 0) > 0
+    )
+    if is_live_quote_fetcher and (not has_pe or not has_mcap):
+        try:
+            facts = await kai_fetchers.fetch_market_company_facts(ticker)
+            if isinstance(facts, dict):
+                for field in (
+                    "company_name",
+                    "sector",
+                    "industry",
+                    "market_cap",
+                    "pe_ratio",
+                    "forward_pe",
+                    "pb_ratio",
+                    "ps_ratio",
+                    "ev_ebitda",
+                    "enterprise_value",
+                    "52w_low",
+                    "52w_high",
+                    "dividend_yield",
+                    "debt_to_equity",
+                ):
+                    val = facts.get(field)
+                    if val is not None and market_data.get(field) in (None, 0, "", "Unknown"):
+                        market_data[field] = val
+        except Exception as facts_err:
+            logger.debug(
+                "[Valuation] Company facts enrichment skipped for %s: %s", ticker, facts_err
+            )
+
     peer_data = []
     if isinstance(market_data.get("pe_ratio"), (int, float)) and market_data["pe_ratio"] > 0:
         try:

@@ -388,6 +388,88 @@ def _build_fallback_valuation_insight(ticker: str, error: Exception) -> Valuatio
     )
 
 
+def _build_deterministic_synthesis(
+    *,
+    ticker: str,
+    risk_profile: str,
+    fundamental_insight: Any,
+    sentiment_insight: Any,
+    valuation_insight: Any,
+    debate_result: Any,
+    renaissance_context: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a crisp, investor-ready synthesis card whenever LLM synthesis times out."""
+    decision = str(getattr(debate_result, "decision", "hold") or "hold").upper()
+    confidence_pct = max(
+        0, min(100, round(float(getattr(debate_result, "confidence", 0.5) or 0.5) * 100))
+    )
+    fund_summary = _clean_display_text(getattr(fundamental_insight, "summary", "") or "")
+    sent_summary = _clean_display_text(getattr(sentiment_insight, "summary", "") or "")
+    val_summary = _clean_display_text(getattr(valuation_insight, "summary", "") or "")
+    bull = _clean_display_text(getattr(fundamental_insight, "bull_case", "") or "")
+    bear = _clean_display_text(getattr(fundamental_insight, "bear_case", "") or "")
+    tier = renaissance_context.get("tier")
+    tier_note = f" (Renaissance {tier} tier)" if tier else ""
+
+    thesis_parts = [f"{decision} {ticker}{tier_note} ({confidence_pct}% conviction)."]
+    if fund_summary:
+        thesis_parts.append(fund_summary.split(".")[0].strip() + ".")
+    if val_summary and "unavailable" not in val_summary.lower():
+        thesis_parts.append(val_summary.split(".")[0].strip() + ".")
+
+    key_drivers = [
+        item[:140]
+        for item in [
+            bull,
+            *(getattr(sentiment_insight, "key_catalysts", None) or [])[:2],
+        ]
+        if isinstance(item, str) and item.strip()
+    ]
+    key_risks = [
+        item[:140]
+        for item in [
+            bear,
+            *(getattr(debate_result, "dissenting_opinions", None) or [])[:2],
+        ]
+        if isinstance(item, str) and item.strip()
+    ]
+    if decision == "BUY":
+        action_plan = [
+            f"Build or add to {ticker} in staged tranches aligned with your {risk_profile} risk budget.",
+            "Confirm position sizing stays within single-stock concentration limits.",
+            "Monitor upcoming earnings and valuation targets for exit discipline.",
+        ]
+    elif decision == "REDUCE":
+        action_plan = [
+            f"Trim existing {ticker} exposure or avoid adding until fundamentals and valuation improve.",
+            "Reallocate trimmed capital toward higher-conviction, stronger cash-flow names.",
+            "Watch for earnings stabilization before reconsidering an entry.",
+        ]
+    else:
+        action_plan = [
+            f"Hold existing {ticker} shares if already owned; avoid chasing new shares at current levels.",
+            "Wait for a stronger valuation discount or earnings inflection before upgrading to BUY.",
+            f"Keep sizing balanced for your {risk_profile} profile while tracking catalysts.",
+        ]
+
+    watchlist_triggers = [
+        "Upgrade to BUY if earnings growth accelerates or price pulls back to a clear valuation discount.",
+        "Downgrade to REDUCE if free cash flow margins contract or balance-sheet leverage worsens.",
+    ]
+    if sent_summary:
+        watchlist_triggers.append(f"Sentiment check: {sent_summary[:115]}")
+
+    return {
+        "thesis": " ".join(thesis_parts).strip(),
+        "key_drivers": key_drivers[:5],
+        "key_risks": key_risks[:5],
+        "action_plan": action_plan,
+        "watchlist_triggers": watchlist_triggers[:4],
+        "horizon_fit": f"Aligned with a {risk_profile} investor profile using available fundamental, sentiment, and valuation signals.",
+        "fallback": True,
+    }
+
+
 def _build_short_recommendation(
     decision: str,
     confidence: float,
@@ -1692,7 +1774,6 @@ async def analyze_stream_generator(
                 ],
             },
         )
-        await asyncio.sleep(0.05)
 
         # Emit agent starts before the concurrent provider work begins so the stream
         # contract still reflects real analysis start, not work that already completed.
@@ -2329,8 +2410,6 @@ async def analyze_stream_generator(
                 ],
             },
         )
-        await asyncio.sleep(0.3)
-
         if debate_result.consensus_reached:
             yield create_event(
                 "kai_thinking",
@@ -2368,56 +2447,81 @@ async def analyze_stream_generator(
                     ],
                 },
             )
-        await asyncio.sleep(0.2)
 
-        synthesis_payload = await asyncio.wait_for(
-            synthesize_debate_recommendation_card(
+        try:
+            synthesis_payload = await asyncio.wait_for(
+                synthesize_debate_recommendation_card(
+                    ticker=ticker,
+                    risk_profile=risk_profile,
+                    user_context=full_user_context,
+                    renaissance_context=renaissance_context,
+                    fundamental_payload={
+                        "summary": fundamental_insight.summary,
+                        "recommendation": fundamental_insight.recommendation,
+                        "confidence": fundamental_insight.confidence,
+                        "business_moat": fundamental_insight.business_moat,
+                        "financial_resilience": fundamental_insight.financial_resilience,
+                        "growth_efficiency": fundamental_insight.growth_efficiency,
+                        "bull_case": fundamental_insight.bull_case,
+                        "bear_case": fundamental_insight.bear_case,
+                        "key_metrics": fundamental_insight.key_metrics,
+                        "quant_metrics": fundamental_insight.quant_metrics,
+                    },
+                    sentiment_payload={
+                        "summary": sentiment_insight.summary,
+                        "recommendation": sentiment_insight.recommendation,
+                        "confidence": sentiment_insight.confidence,
+                        "sentiment_score": sentiment_insight.sentiment_score,
+                        "key_catalysts": sentiment_insight.key_catalysts,
+                    },
+                    valuation_payload={
+                        "summary": valuation_insight.summary,
+                        "recommendation": valuation_insight.recommendation,
+                        "confidence": valuation_insight.confidence,
+                        "valuation_metrics": valuation_insight.valuation_metrics,
+                        "peer_comparison": valuation_insight.peer_comparison,
+                        "peer_ranking": valuation_insight.peer_ranking,
+                        "price_targets": valuation_insight.price_targets,
+                    },
+                    debate_payload={
+                        "decision": debate_result.decision,
+                        "confidence": debate_result.confidence,
+                        "consensus_reached": debate_result.consensus_reached,
+                        "agent_votes": debate_result.agent_votes,
+                        "dissenting_opinions": debate_result.dissenting_opinions,
+                        "final_statement": debate_result.final_statement,
+                    },
+                    highlights=debate_highlights,
+                    user_id=user_id,
+                    consent_token=consent_token,
+                ),
+                timeout=min(remaining_timeout(), 45.0),
+            )
+            if not isinstance(synthesis_payload, dict) or synthesis_payload.get("error"):
+                synthesis_payload = _build_deterministic_synthesis(
+                    ticker=ticker,
+                    risk_profile=risk_profile,
+                    fundamental_insight=fundamental_insight,
+                    sentiment_insight=sentiment_insight,
+                    valuation_insight=valuation_insight,
+                    debate_result=debate_result,
+                    renaissance_context=renaissance_context,
+                )
+        except Exception as synth_err:
+            logger.warning(
+                "[Kai Stream] Synthesis card fallback for %s: %s",
+                ticker,
+                type(synth_err).__name__,
+            )
+            synthesis_payload = _build_deterministic_synthesis(
                 ticker=ticker,
                 risk_profile=risk_profile,
-                user_context=full_user_context,
+                fundamental_insight=fundamental_insight,
+                sentiment_insight=sentiment_insight,
+                valuation_insight=valuation_insight,
+                debate_result=debate_result,
                 renaissance_context=renaissance_context,
-                fundamental_payload={
-                    "summary": fundamental_insight.summary,
-                    "recommendation": fundamental_insight.recommendation,
-                    "confidence": fundamental_insight.confidence,
-                    "business_moat": fundamental_insight.business_moat,
-                    "financial_resilience": fundamental_insight.financial_resilience,
-                    "growth_efficiency": fundamental_insight.growth_efficiency,
-                    "bull_case": fundamental_insight.bull_case,
-                    "bear_case": fundamental_insight.bear_case,
-                    "key_metrics": fundamental_insight.key_metrics,
-                    "quant_metrics": fundamental_insight.quant_metrics,
-                },
-                sentiment_payload={
-                    "summary": sentiment_insight.summary,
-                    "recommendation": sentiment_insight.recommendation,
-                    "confidence": sentiment_insight.confidence,
-                    "sentiment_score": sentiment_insight.sentiment_score,
-                    "key_catalysts": sentiment_insight.key_catalysts,
-                },
-                valuation_payload={
-                    "summary": valuation_insight.summary,
-                    "recommendation": valuation_insight.recommendation,
-                    "confidence": valuation_insight.confidence,
-                    "valuation_metrics": valuation_insight.valuation_metrics,
-                    "peer_comparison": valuation_insight.peer_comparison,
-                    "peer_ranking": valuation_insight.peer_ranking,
-                    "price_targets": valuation_insight.price_targets,
-                },
-                debate_payload={
-                    "decision": debate_result.decision,
-                    "confidence": debate_result.confidence,
-                    "consensus_reached": debate_result.consensus_reached,
-                    "agent_votes": debate_result.agent_votes,
-                    "dissenting_opinions": debate_result.dissenting_opinions,
-                    "final_statement": debate_result.final_statement,
-                },
-                highlights=debate_highlights,
-                user_id=user_id,
-                consent_token=consent_token,
-            ),
-            timeout=min(remaining_timeout(), 30.0),
-        )
+            )
         _collect_degraded_agents(
             degraded_agents, fundamental_insight, sentiment_insight, valuation_insight
         )
@@ -2499,7 +2603,16 @@ async def analyze_stream_generator(
         # Build raw_card structure
         cleaned_highlights = [_clean_display_text(item) for item in debate_highlights[:20]]
         owns_position = _user_owns_symbol(full_user_context, ticker)
+        resolved_company_name = (
+            str(
+                (market_snapshot or {}).get("company_name")
+                or (renaissance_context or {}).get("company_name")
+                or ""
+            ).strip()
+            or None
+        )
         raw_card = {
+            "company_name": resolved_company_name,
             "owns_position": owns_position,
             "fundamental_insight": {
                 "summary": _clean_display_text(fundamental_insight.summary),

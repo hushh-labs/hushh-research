@@ -3,7 +3,7 @@
 import { NativeFinanceLayer } from "@/components/kai/native-finance-workspace";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, X } from "@/components/icons";
+import { ArrowLeft, Loader2, X } from "@/components/icons";
 import { ClientRedirect } from "@/components/navigation/client-redirect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -956,6 +956,18 @@ export function KaiAnalysisPageContent() {
     return { status: "started", summary: "Starting the confirmed analysis debate." };
   });
   const headerSnapshot = marketSnapshotForTicker(headerSnapshotState, activeTicker);
+  const activeRawCard = (activeEntry?.raw_card || {}) as Record<string, unknown>;
+  const activeSnapshotRaw =
+    activeRawCard.market_snapshot &&
+    typeof activeRawCard.market_snapshot === "object" &&
+    !Array.isArray(activeRawCard.market_snapshot)
+      ? (activeRawCard.market_snapshot as Record<string, unknown>)
+      : null;
+  const activeCompanyName = [
+    typeof activeRawCard.company_name === "string" ? activeRawCard.company_name.trim() : "",
+    typeof activeSnapshotRaw?.company_name === "string" ? activeSnapshotRaw.company_name.trim() : "",
+    typeof headerSnapshot?.company_name === "string" ? headerSnapshot.company_name.trim() : "",
+  ].find((name) => Boolean(name) && name.toUpperCase() !== activeTicker) || null;
   const headerPriceLabel =
     headerSnapshotLoading && (headerSnapshot?.last_price ?? null) === null
       ? "Loading price..."
@@ -1167,13 +1179,18 @@ export function KaiAnalysisPageContent() {
               <SurfaceCardContent className="px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
-                  <SymbolAvatar symbol={activeTicker} name={activeTicker} size="lg" />
-                  <div
-                    role="heading"
-                    aria-level={2}
-                    className="ui-text-section-label"
-                  >
-                    {activeTicker}
+                  <SymbolAvatar symbol={activeTicker} name={activeCompanyName || activeTicker} size="lg" />
+                  <div className="min-w-0">
+                    <div
+                      role="heading"
+                      aria-level={2}
+                      className="ui-text-section-label"
+                    >
+                      {activeTicker}
+                    </div>
+                    {activeCompanyName ? (
+                      <p className="truncate text-xs text-muted-foreground">{activeCompanyName}</p>
+                    ) : null}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1233,9 +1250,24 @@ export function KaiAnalysisPageContent() {
                     />
                   </div>
                 ) : (
-                  <div className="rounded-2xl border border-dashed border-border/60 bg-background/80 p-4 text-sm text-muted-foreground">
-                    Your summary will appear as soon as the first recommendation is ready.
-                  </div>
+                  <SurfaceCard>
+                    <SurfaceCardContent className="flex items-start gap-3 p-4">
+                      <Icon
+                        icon={Loader2}
+                        size="sm"
+                        className="mt-0.5 shrink-0 animate-spin text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <div className="space-y-1">
+                        <p className="text-sm font-semibold text-foreground">
+                          Analyzing {activeTicker || "stock"} across 3 specialist desks
+                        </p>
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                          Fundamentals, Market Sentiment, and Valuation analysts are debating a clear Buy, Hold, or Sell call in real time below.
+                        </p>
+                      </div>
+                    </SurfaceCardContent>
+                  </SurfaceCard>
                 )}
               </div>
               <div className="min-w-0 max-w-full">
@@ -1254,7 +1286,7 @@ export function KaiAnalysisPageContent() {
                     onDecisionReady={handleLiveDecisionReady}
                     onDecisionPersisted={handleLiveDecisionPersisted}
                     showHeader={false}
-                    detailsExpanded={workspaceTab === "debate"}
+                    detailsExpanded={workspaceTab === "debate" || !activeEntry}
                     onDetailsExpandedChange={open => setWorkspaceView(open ? "debate" : "summary")}
                   />
                 ) : focusedRunTask ? (
@@ -1272,7 +1304,7 @@ export function KaiAnalysisPageContent() {
                     onDecisionReady={handleLiveDecisionReady}
                     onDecisionPersisted={handleLiveDecisionPersisted}
                     showHeader={false}
-                    detailsExpanded={workspaceTab === "debate"}
+                    detailsExpanded={workspaceTab === "debate" || !activeEntry}
                     onDetailsExpandedChange={open => setWorkspaceView(open ? "debate" : "summary")}
                   />
                 ) : canStartNewRun && analysisParams ? (
@@ -1289,7 +1321,7 @@ export function KaiAnalysisPageContent() {
                     onDecisionReady={handleLiveDecisionReady}
                     onDecisionPersisted={handleLiveDecisionPersisted}
                     showHeader={false}
-                    detailsExpanded={workspaceTab === "debate"}
+                    detailsExpanded={workspaceTab === "debate" || !activeEntry}
                     onDetailsExpandedChange={open => setWorkspaceView(open ? "debate" : "summary")}
                   />
                 ) : activeEntry ? (

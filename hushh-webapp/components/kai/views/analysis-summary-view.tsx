@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, RefreshCw, Scale } from "@/components/icons";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  RefreshCw,
+  Scale,
+  Target,
+  TrendingDown,
+  TrendingUp,
+} from "@/components/icons";
 import { APP_MEASURE_STYLES } from "@/components/app-ui/app-page-shell";
 
 import { Button } from "@/lib/morphy-ux/button";
@@ -20,8 +29,9 @@ import {
   type TickerMarketSnapshot,
 } from "@/lib/kai/market-snapshot";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatCompactNumber, formatCurrency } from "@/lib/kai/market-value-format";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+
 interface AnalysisSummaryViewProps {
   entry: AnalysisHistoryEntry;
   onBack?: () => void;
@@ -34,22 +44,49 @@ interface AnalysisSummaryViewProps {
   compact?: boolean;
 }
 
+const COMMITTEE_BOILERPLATE_RE = /^after\s+\d+\s+rounds?\s+of\s+analysis\b/i;
+
 function readNumber(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value.replace("%", ""));
+    const cleaned = value.replace(/[$,%xX,]/g, "").trim();
+    const parsed = Number(cleaned);
     return Number.isFinite(parsed) ? parsed : null;
   }
   return null;
 }
 
-function pickString(values: unknown[], fallback: string): string {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isCommitteeBoilerplate(text: string): boolean {
+  return COMMITTEE_BOILERPLATE_RE.test(text.trim());
+}
+
+function pickCleanDetail(values: unknown[], fallback: string): string {
   for (const value of values) {
-    if (typeof value === "string" && value.trim()) {
-      return value.trim();
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed && !isCommitteeBoilerplate(trimmed)) {
+        return trimmed;
+      }
     }
   }
   return fallback;
+}
+
+function readStringArray(value: unknown, limit = 5): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || isCommitteeBoilerplate(trimmed)) continue;
+    if (!out.includes(trimmed)) out.push(trimmed);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 function formatTimestamp(value: string | undefined): string {
@@ -80,11 +117,9 @@ function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): bool
     cachedPortfolio && Array.isArray(cachedPortfolio.holdings)
       ? cachedPortfolio.holdings
       : cachedPortfolio &&
-          cachedPortfolio.portfolio &&
-          typeof cachedPortfolio.portfolio === "object" &&
-          !Array.isArray(cachedPortfolio.portfolio) &&
-          Array.isArray((cachedPortfolio.portfolio as Record<string, unknown>).holdings)
-        ? ((cachedPortfolio.portfolio as Record<string, unknown>).holdings as unknown[])
+          isRecord(cachedPortfolio.portfolio) &&
+          Array.isArray(cachedPortfolio.portfolio.holdings)
+        ? cachedPortfolio.portfolio.holdings
         : [];
   const targetTicker = String(entry.ticker || "").trim().toUpperCase();
   if (!targetTicker) return null;
@@ -93,24 +128,21 @@ function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): bool
     targetTicker.replace(/\./g, "-"),
     targetTicker.replace(/-/g, "."),
   ]);
-  const found = holdingsRaw.some((row) => {
-    if (!row || typeof row !== "object") return false;
-    const symbol = String((row as Record<string, unknown>).symbol || "")
-      .trim()
-      .toUpperCase();
+  return holdingsRaw.some((row) => {
+    if (!isRecord(row)) return false;
+    const symbol = String(row.symbol || "").trim().toUpperCase();
     return targetVariants.has(symbol);
   });
-  return found;
 }
 
 function resolveCurrentPrice(rawCard: Record<string, unknown>): number | null {
-  const snapshot = rawCard.market_snapshot as Record<string, unknown> | undefined;
-  return snapshot && typeof snapshot === "object" ? readNumber(snapshot.last_price) : null;
+  const snapshot = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : undefined;
+  return snapshot ? readNumber(snapshot.last_price) : null;
 }
 
 function resolveDailyChangePct(rawCard: Record<string, unknown>): number | null {
-  const snapshot = rawCard.market_snapshot as Record<string, unknown> | undefined;
-  return snapshot && typeof snapshot === "object" ? readNumber(snapshot.change_pct) : null;
+  const snapshot = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : undefined;
+  return snapshot ? readNumber(snapshot.change_pct) : null;
 }
 
 function resolveRawCardMarketSnapshot(
@@ -118,14 +150,9 @@ function resolveRawCardMarketSnapshot(
   ticker: string,
   _fallbackObservedAt?: string
 ): TickerMarketSnapshot | null {
-  const marketSnapshotRaw =
-    rawCard.market_snapshot &&
-    typeof rawCard.market_snapshot === "object" &&
-    !Array.isArray(rawCard.market_snapshot)
-      ? (rawCard.market_snapshot as Record<string, unknown>)
-      : {};
+  const marketSnapshotRaw = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : {};
   const direct = readNumber(marketSnapshotRaw.last_price);
-  if (rawCard.market_snapshot && typeof rawCard.market_snapshot === "object") {
+  if (isRecord(rawCard.market_snapshot)) {
     return {
       ticker: ticker.trim().toUpperCase(),
       last_price: direct !== null && direct > 0 ? direct : null,
@@ -151,6 +178,101 @@ function resolveRawCardMarketSnapshot(
   }
 
   return null;
+}
+
+function formatAgentVoteLabel(agent: string): string {
+  const normalized = agent.trim().toLowerCase();
+  if (normalized === "fundamental") return "Fundamentals";
+  if (normalized === "sentiment") return "Sentiment";
+  if (normalized === "valuation") return "Valuation";
+  return agent.charAt(0).toUpperCase() + agent.slice(1);
+}
+
+function normalizeVoteDisplay(vote: string): { label: string; tone: "positive" | "negative" | "neutral" } {
+  const lower = String(vote || "").trim().toLowerCase();
+  if (["buy", "bullish", "undervalued", "outperform", "strong_buy"].includes(lower)) {
+    return { label: lower === "buy" ? "BUY" : lower.toUpperCase(), tone: "positive" };
+  }
+  if (["sell", "reduce", "bearish", "overvalued", "underperform"].includes(lower)) {
+    return { label: lower === "reduce" ? "SELL" : lower.toUpperCase(), tone: "negative" };
+  }
+  return { label: lower ? lower.toUpperCase() : "HOLD", tone: "neutral" };
+}
+
+function resolvePriceTargets(rawCard: Record<string, unknown>): {
+  low: number | null;
+  mean: number | null;
+  high: number | null;
+  analystCount: number | null;
+} {
+  const direct = isRecord(rawCard.price_targets) ? rawCard.price_targets : null;
+  const nested =
+    isRecord(rawCard.valuation_insight) && isRecord(rawCard.valuation_insight.price_targets)
+      ? rawCard.valuation_insight.price_targets
+      : null;
+  const src = direct && Object.keys(direct).length > 0 ? direct : nested;
+  if (!src) return { low: null, mean: null, high: null, analystCount: null };
+
+  const low = readNumber(src.conservative ?? src.low ?? src.target_low);
+  const mean = readNumber(src.base_case ?? src.mean ?? src.median ?? src.target_mean);
+  const high = readNumber(src.optimistic ?? src.high ?? src.target_high);
+  const analystCount = readNumber(src.analyst_count ?? src.number_of_analysts);
+
+  const validLow = low !== null && low > 0 ? low : null;
+  const validMean = mean !== null && mean > 0 ? mean : null;
+  const validHigh = high !== null && high > 0 ? high : null;
+  return {
+    low: validLow,
+    mean: validMean,
+    high: validHigh,
+    analystCount: analystCount !== null && analystCount > 0 ? Math.round(analystCount) : null,
+  };
+}
+
+function resolveKeyMetrics(rawCard: Record<string, unknown>): Array<{ label: string; value: string }> {
+  const snapshot = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : {};
+  const keyMetrics = isRecord(rawCard.key_metrics) ? rawCard.key_metrics : {};
+  const valMetrics = isRecord(keyMetrics.valuation) ? keyMetrics.valuation : {};
+  const fundMetrics = isRecord(keyMetrics.fundamental) ? keyMetrics.fundamental : {};
+  const quantMetrics = isRecord(rawCard.quant_metrics) ? rawCard.quant_metrics : {};
+
+  const items: Array<{ label: string; value: string }> = [];
+
+  const marketCap = readNumber(snapshot.market_cap ?? valMetrics.market_cap ?? fundMetrics.market_cap);
+  if (marketCap !== null && marketCap > 0) {
+    items.push({ label: "Market Cap", value: formatCompactNumber(marketCap) });
+  }
+
+  const peRatio = readNumber(snapshot.pe_ratio ?? valMetrics.pe_ratio ?? valMetrics.pe ?? fundMetrics.pe_ratio);
+  if (peRatio !== null && peRatio > 0 && peRatio < 500) {
+    items.push({ label: "P/E Ratio", value: `${peRatio.toFixed(1)}x` });
+  }
+
+  const pbRatio = readNumber(snapshot.pb_ratio ?? valMetrics.pb_ratio ?? valMetrics.pb);
+  if (pbRatio !== null && pbRatio > 0 && pbRatio < 200) {
+    items.push({ label: "P/B Ratio", value: `${pbRatio.toFixed(1)}x` });
+  }
+
+  const revCagr = readNumber(quantMetrics.revenue_cagr_3y ?? quantMetrics.revenue_cagr ?? fundMetrics.revenue_growth);
+  if (revCagr !== null) {
+    const pct = Math.abs(revCagr) <= 2 ? revCagr * 100 : revCagr;
+    items.push({ label: "3Y Rev CAGR", value: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` });
+  }
+
+  const fcf = readNumber(quantMetrics.free_cash_flow ?? fundMetrics.free_cash_flow);
+  if (fcf !== null && Math.abs(fcf) > 1_000_000) {
+    items.push({ label: "Free Cash Flow", value: formatCompactNumber(fcf) });
+  }
+
+  const divYield = readNumber(snapshot.dividend_yield ?? valMetrics.dividend_yield ?? fundMetrics.dividend_yield);
+  if (divYield !== null && divYield > 0) {
+    const pct = divYield <= 0.25 ? divYield * 100 : divYield;
+    if (pct > 0 && pct < 25) {
+      items.push({ label: "Div Yield", value: `${pct.toFixed(2)}%` });
+    }
+  }
+
+  return items.slice(0, 4);
 }
 
 function ScoreBar({
@@ -181,7 +303,7 @@ function ScoreBar({
             "h-full w-full rounded-full transition-transform duration-150",
             tone === "positive" && "bg-emerald-500",
             tone === "negative" && "bg-rose-500",
-            tone === "warning" && "bg-blue-500",
+            tone === "warning" && "bg-amber-500",
             tone === "neutral" && "bg-zinc-900 dark:bg-zinc-100"
           )}
           style={{ transform: `translateX(-${100 - (clamped === null ? 0 : clamped * 10)}%)` }}
@@ -205,10 +327,7 @@ export function AnalysisSummaryView({
 }: AnalysisSummaryViewProps) {
   useMarketCurrency();
   const rawCard = useMemo(
-    () =>
-      entry.raw_card && typeof entry.raw_card === "object"
-        ? (entry.raw_card as Record<string, unknown>)
-        : {},
+    () => (isRecord(entry.raw_card) ? entry.raw_card : {}),
     [entry.raw_card]
   );
   const entryRecord = entry as unknown as Record<string, unknown>;
@@ -239,9 +358,11 @@ export function AnalysisSummaryView({
       setMarketSnapshot((prev) => pickPreferredMarketSnapshot(prev, cached, entry.ticker));
     }
 
-    if (!vaultOwnerToken) return () => {
-      cancelled = true;
-    };
+    if (!vaultOwnerToken) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     void (async () => {
       try {
@@ -273,40 +394,67 @@ export function AnalysisSummaryView({
   const currentPrice = marketSnapshot?.last_price ?? resolveCurrentPrice(rawCard);
   const todayChangePct = marketSnapshot?.change_pct ?? resolveDailyChangePct(rawCard);
   const priceLabel = formatCurrency(currentPrice);
+
+  const priceTargets = useMemo(() => resolvePriceTargets(rawCard), [rawCard]);
+  const targetUpsidePct =
+    priceTargets.mean !== null && currentPrice !== null && currentPrice > 0
+      ? ((priceTargets.mean - currentPrice) / currentPrice) * 100
+      : fairValueGapPct;
+
   const fairValueGapLabel =
-    fairValueGapPct === null
+    targetUpsidePct === null
       ? null
-      : `${fairValueGapPct >= 0 ? "+" : ""}${fairValueGapPct.toFixed(1)}% gap at analysis`;
-  const companyStrengthDetail = pickString(
+      : `${targetUpsidePct >= 0 ? "+" : ""}${targetUpsidePct.toFixed(1)}% vs target`;
+
+  const fundamentalInsight = isRecord(rawCard.fundamental_insight) ? rawCard.fundamental_insight : {};
+  const sentimentInsight = isRecord(rawCard.sentiment_insight) ? rawCard.sentiment_insight : {};
+  const valuationInsight = isRecord(rawCard.valuation_insight) ? rawCard.valuation_insight : {};
+  const llmSynthesis = isRecord(rawCard.llm_synthesis) ? rawCard.llm_synthesis : {};
+
+  const companyStrengthDetail = pickCleanDetail(
     [
-      (rawCard.fundamental_insight as Record<string, unknown> | undefined)?.summary,
+      fundamentalInsight.summary,
       entryRecord.fundamental_summary,
       entry.final_statement,
     ],
     "Company fundamentals summary is being refreshed."
   );
-  const marketTrendDetail = pickString(
+
+  const sentimentCatalysts = readStringArray(sentimentInsight.key_catalysts, 3);
+  const marketTrendFallback =
+    sentimentCatalysts.length > 0
+      ? `Key market signals: ${sentimentCatalysts.join(" · ")}.`
+      : marketTrendLabel !== "Trend unavailable"
+        ? `Market sentiment reads ${marketTrendLabel.toLowerCase()} across recent coverage.`
+        : "Market trend context is being refreshed.";
+  const marketTrendDetail = pickCleanDetail(
     [
-      (rawCard.sentiment_insight as Record<string, unknown> | undefined)?.summary,
+      sentimentInsight.summary,
       entryRecord.sentiment_summary,
       rawCard.sentiment_summary,
     ],
-    marketTrendLabel !== "Trend unavailable"
-      ? `Market sentiment currently reads ${marketTrendLabel.toLowerCase()}.`
-      : "Market trend context is being refreshed."
+    marketTrendFallback
   );
-  const fairValueDetail = pickString(
+
+  const fairValueFallback =
+    priceTargets.mean !== null && currentPrice !== null && currentPrice > 0
+      ? `Analyst consensus target of ${formatCurrency(priceTargets.mean)} implies ${
+          targetUpsidePct !== null && targetUpsidePct >= 0 ? "+" : ""
+        }${(targetUpsidePct ?? 0).toFixed(1)}% from ${formatCurrency(currentPrice)}.`
+      : fairValueGapLabel
+        ? `Valuation assessment: ${fairValueLabel} (${fairValueGapLabel}).`
+        : fairValueLabel.toLowerCase().includes("unavailable")
+          ? "Wall Street analyst price targets are not available for this stock right now."
+          : `Valuation assessment: ${fairValueLabel}.`;
+  const fairValueDetail = pickCleanDetail(
     [
-      (rawCard.valuation_insight as Record<string, unknown> | undefined)?.summary,
+      valuationInsight.summary,
       entryRecord.valuation_summary,
       rawCard.valuation_summary,
     ],
-    fairValueGapLabel
-      ? `Valuation assessment: ${fairValueLabel} (${fairValueGapLabel}).`
-      : fairValueLabel !== "Fair value unavailable"
-        ? `Valuation assessment: ${fairValueLabel}.`
-        : "Fair value context is being refreshed."
+    fairValueFallback
   );
+
   const marketTrendLower = marketTrendLabel.toLowerCase();
   const marketTrendTone: "neutral" | "positive" | "warning" | "negative" =
     marketTrendLower.includes("bear") ||
@@ -318,6 +466,7 @@ export function AnalysisSummaryView({
           marketTrendLower.includes("up")
         ? "positive"
         : "neutral";
+
   const fairValueLower = fairValueLabel.toLowerCase();
   const fairValueTone: "neutral" | "positive" | "warning" | "negative" =
     fairValueLower.includes("under")
@@ -325,24 +474,112 @@ export function AnalysisSummaryView({
       : fairValueLower.includes("over")
         ? "negative"
         : "warning";
+
   const shortRecommendation = String(
     rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable."
   );
-  const updatedAt = formatTimestamp(String(rawCard.analysis_updated_at || entry.timestamp || ""));
-  const ownsPosition = useMemo(() => resolveOwnsPosition(entry, userId), [entry, userId]);
-  const decisionPresentation = useMemo(
-    () => toInvestorDecisionLabel(entry.decision, ownsPosition),
-    [entry.decision, ownsPosition]
+  const thesisText = pickCleanDetail(
+    [llmSynthesis.thesis, rawCard.short_recommendation, entry.final_statement],
+    ""
   );
-  const decisionToneClass =
+  const synthesisDrivers = readStringArray(llmSynthesis.key_drivers, 4);
+  const bullCaseText =
+    typeof fundamentalInsight.bull_case === "string" ? fundamentalInsight.bull_case.trim() : "";
+  const keyDrivers =
+    synthesisDrivers.length > 0
+      ? synthesisDrivers
+      : bullCaseText && !isCommitteeBoilerplate(bullCaseText)
+        ? [bullCaseText]
+        : [];
+
+  const synthesisRisks = readStringArray(llmSynthesis.key_risks, 4);
+  const bearCaseText =
+    typeof fundamentalInsight.bear_case === "string" ? fundamentalInsight.bear_case.trim() : "";
+  const keyRisks =
+    synthesisRisks.length > 0
+      ? synthesisRisks
+      : bearCaseText && !isCommitteeBoilerplate(bearCaseText)
+        ? [bearCaseText]
+        : [];
+
+  const actionPlan = readStringArray(llmSynthesis.action_plan, 4);
+  const watchlistTriggers = readStringArray(llmSynthesis.watchlist_triggers, 4);
+  const horizonFit =
+    typeof llmSynthesis.horizon_fit === "string" && llmSynthesis.horizon_fit.trim()
+      ? llmSynthesis.horizon_fit.trim()
+      : null;
+
+  const keyMetrics = resolveKeyMetrics(rawCard);
+
+  const updatedAt = formatTimestamp(String(rawCard.analysis_updated_at || entry.timestamp || ""));
+  const ownsPosition = resolveOwnsPosition(entry, userId);
+  const decisionPresentation = toInvestorDecisionLabel(entry.decision, ownsPosition);
+
+  const confidenceRaw = readNumber(entry.confidence);
+  const confidencePct =
+    confidenceRaw !== null
+      ? Math.round(Math.max(0, Math.min(100, confidenceRaw > 1 ? confidenceRaw : confidenceRaw * 100)))
+      : null;
+
+  const agentVotes =
+    entry.agent_votes && typeof entry.agent_votes === "object"
+      ? Object.entries(entry.agent_votes)
+          .filter(([, vote]) => typeof vote === "string" && vote.trim().length > 0)
+          .map(([agent, vote]) => ({
+            agent: formatAgentVoteLabel(agent),
+            ...normalizeVoteDisplay(vote),
+          }))
+      : [];
+
+  const verdictBadgeClass =
     decisionPresentation.tone === "positive"
-      ? "text-emerald-700 dark:text-emerald-400"
+      ? "bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:text-emerald-300"
       : decisionPresentation.tone === "negative"
-        ? "text-rose-700 dark:text-rose-400"
-        : "text-foreground";
+        ? "bg-rose-500/15 text-rose-700 border-rose-500/30 dark:text-rose-300"
+        : "bg-amber-500/15 text-amber-800 border-amber-500/30 dark:text-amber-300";
+
+  const VerdictIcon =
+    decisionPresentation.tone === "positive"
+      ? TrendingUp
+      : decisionPresentation.tone === "negative"
+        ? TrendingDown
+        : Scale;
+
+  const hasTargetRange =
+    priceTargets.low !== null &&
+    priceTargets.high !== null &&
+    priceTargets.high > priceTargets.low;
+  const targetMarkerPct =
+    hasTargetRange && currentPrice !== null
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            ((currentPrice - (priceTargets.low as number)) /
+              ((priceTargets.high as number) - (priceTargets.low as number))) *
+              100
+          )
+        )
+      : null;
+
+  const meanMarkerPct =
+    hasTargetRange && priceTargets.mean !== null
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            ((priceTargets.mean - (priceTargets.low as number)) /
+              ((priceTargets.high as number) - (priceTargets.low as number))) *
+              100
+          )
+        )
+      : null;
 
   return (
-    <div className={cn(financeStyles.detail, "mx-auto w-full space-y-5 pt-1")} style={APP_MEASURE_STYLES.reading}>
+    <div
+      className={cn(financeStyles.detail, "mx-auto w-full space-y-4 pt-1")}
+      style={APP_MEASURE_STYLES.reading}
+    >
       {!embedded ? (
         <div className="flex items-center justify-between gap-3">
           <Button type="button" variant="none" effect="fade" size="sm" onClick={onBack} disabled={!onBack}>
@@ -375,7 +612,7 @@ export function AnalysisSummaryView({
               {todayChangePct !== null ? (
                 <span
                   className={cn(
-                    "rounded px-1.5 py-0.5 text-xs font-semibold",
+                    "rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums",
                     todayChangePct >= 0
                       ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                       : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
@@ -385,10 +622,17 @@ export function AnalysisSummaryView({
                   {todayChangePct.toFixed(2)}%
                 </span>
               ) : (
-                <span className="text-xs text-muted-foreground">Today's status unavailable</span>
+                <span className="text-xs text-muted-foreground">Today&apos;s status unavailable</span>
               )}
               {fairValueGapLabel ? (
-                <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                <span
+                  className={cn(
+                    "rounded px-1.5 py-0.5 text-xs font-medium tabular-nums",
+                    (targetUpsidePct ?? 0) >= 0
+                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                  )}
+                >
                   {fairValueGapLabel}
                 </span>
               ) : null}
@@ -397,26 +641,80 @@ export function AnalysisSummaryView({
         </div>
       ) : null}
 
+      {/* Executive Verdict & 3-Pillar Scorecard */}
       <SurfaceCard className={compact ? "!bg-transparent shadow-none" : undefined}>
-        <SurfaceCardContent className={compact ? "space-y-2 p-0" : "space-y-3 p-4"}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <SurfaceCardContent className={compact ? "space-y-2 p-0" : "space-y-4 p-4"}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {compact ? null : <span className="text-sm font-semibold text-foreground">Analysis</span>}
-            <span className="text-xs font-medium text-muted-foreground">At analysis · {updatedAt}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {confidencePct !== null && !compact ? (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                  {confidencePct}% conviction
+                </span>
+              ) : null}
+              <span className="text-xs font-medium text-muted-foreground">At analysis · {updatedAt}</span>
+            </div>
           </div>
 
-          {rawCard.analysis_degraded ? <p role="status" className="text-sm text-muted-foreground">
-            Limited analysis{Array.isArray(rawCard.degraded_agents) && rawCard.degraded_agents.length ? ` · ${rawCard.degraded_agents.join(", ")}` : ""}
-          </p> : null}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-muted-foreground">
-                Overall Decision
-              </p>
-              <span className={cn("text-sm font-medium", decisionToneClass)}>
+          {rawCard.analysis_degraded ? (
+            <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
+              Limited live coverage
+              {Array.isArray(rawCard.degraded_agents) && rawCard.degraded_agents.length
+                ? ` · ${rawCard.degraded_agents.join(", ")}`
+                : ""}
+            </p>
+          ) : null}
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-xs font-medium text-muted-foreground">Overall Decision</p>
+                {compact ? null : (
+                  <p className="text-sm text-muted-foreground">{decisionPresentation.guidance}</p>
+                )}
+              </div>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-bold tracking-wide",
+                  verdictBadgeClass
+                )}
+              >
+                <Icon icon={VerdictIcon} size="xs" aria-hidden="true" />
                 {decisionPresentation.label}
               </span>
             </div>
-            {compact ? null : <p className="mt-2 text-sm text-muted-foreground">{decisionPresentation.guidance}</p>}
+
+            {!compact && thesisText && thesisText !== shortRecommendation ? (
+              <div className="rounded-xl border border-border/70 bg-muted/40 px-3.5 py-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Bottom Line
+                </p>
+                <p className="mt-1 text-sm leading-relaxed text-foreground">{thesisText}</p>
+              </div>
+            ) : null}
+
+            {!compact && agentVotes.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5" aria-label="Committee votes">
+                {agentVotes.map((item) => (
+                  <span
+                    key={item.agent}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+                  >
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        item.tone === "positive" && "bg-emerald-500",
+                        item.tone === "negative" && "bg-rose-500",
+                        item.tone === "neutral" && "bg-amber-500"
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="text-muted-foreground">{item.agent}:</span>
+                    <span>{item.label}</span>
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </div>
 
           <ScoreBar
@@ -444,22 +742,205 @@ export function AnalysisSummaryView({
         </SurfaceCardContent>
       </SurfaceCard>
 
-      {compact ? null : <SurfaceCard>
-        <SurfaceCardContent className="space-y-3 p-4">
-          <div className="space-y-2">
-            <p className="text-sm font-medium leading-relaxed">{shortRecommendation}</p>
-            <p className="mt-2 text-xs font-medium text-muted-foreground">
-              What to consider
+      {/* Wall Street Analyst Price Target Range (only when real targets exist) */}
+      {!compact && priceTargets.mean !== null ? (
+        <SurfaceCard>
+          <SurfaceCardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Icon icon={Target} size="sm" className="text-muted-foreground" aria-hidden="true" />
+                <span className="text-sm font-semibold text-foreground">Analyst Price Targets</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold tabular-nums text-foreground">
+                  Avg {formatCurrency(priceTargets.mean)}
+                </span>
+                {targetUpsidePct !== null ? (
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
+                      targetUpsidePct >= 0
+                        ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                        : "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+                    )}
+                  >
+                    {targetUpsidePct >= 0 ? "+" : ""}
+                    {targetUpsidePct.toFixed(1)}%
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            {hasTargetRange ? (
+              <div className="space-y-2 pt-1">
+                <div className="relative h-2.5 w-full rounded-full bg-muted">
+                  <div className="absolute inset-y-0 left-0 right-0 rounded-full bg-gradient-to-r from-rose-500/35 via-amber-500/35 to-emerald-500/35" />
+                  {meanMarkerPct !== null ? (
+                    <div
+                      className="absolute top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-foreground/70"
+                      style={{ left: `${meanMarkerPct}%` }}
+                      title={`Average target ${formatCurrency(priceTargets.mean)}`}
+                    />
+                  ) : null}
+                  {targetMarkerPct !== null ? (
+                    <div
+                      className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-blue-600 shadow-sm"
+                      style={{ left: `${targetMarkerPct}%` }}
+                      title={`Current price ${priceLabel}`}
+                    />
+                  ) : null}
+                </div>
+                <div className="flex items-center justify-between text-xs tabular-nums text-muted-foreground">
+                  <span>Low {formatCurrency(priceTargets.low)}</span>
+                  {currentPrice !== null ? (
+                    <span className="font-medium text-foreground">Current {priceLabel}</span>
+                  ) : null}
+                  <span>High {formatCurrency(priceTargets.high)}</span>
+                </div>
+              </div>
+            ) : null}
+
+            {priceTargets.analystCount ? (
+              <p className="text-[11px] text-muted-foreground">
+                Consensus across {priceTargets.analystCount} Wall Street{" "}
+                {priceTargets.analystCount === 1 ? "analyst" : "analysts"}.
+              </p>
+            ) : null}
+          </SurfaceCardContent>
+        </SurfaceCard>
+      ) : null}
+
+      {/* Observed Valuation & Fundamental Snapshot */}
+      {!compact && keyMetrics.length >= 2 ? (
+        <SurfaceCard>
+          <SurfaceCardContent className="p-4">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Key Valuation & Financials
             </p>
-          </div>
-          {!embedded && onOpenDebate ? (
-            <Button type="button" variant="none" effect="fade" size="sm" onClick={onOpenDebate}>
-              <Icon icon={Scale} size="sm" className="mr-1" aria-hidden="true" />
-              Open Detailed Debate
-            </Button>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {keyMetrics.map((metric) => (
+                <div
+                  key={metric.label}
+                  className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2"
+                >
+                  <p className="text-[11px] font-medium text-muted-foreground">{metric.label}</p>
+                  <p className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
+                    {metric.value}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </SurfaceCardContent>
+        </SurfaceCard>
+      ) : null}
+
+      {/* Bull Case vs Bear Case */}
+      {!compact && (keyDrivers.length > 0 || keyRisks.length > 0) ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {keyDrivers.length > 0 ? (
+            <SurfaceCard>
+              <SurfaceCardContent className="space-y-2.5 p-4">
+                <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                  <Icon icon={TrendingUp} size="xs" aria-hidden="true" />
+                  <p className="text-xs font-semibold uppercase tracking-wide">Bull Case</p>
+                </div>
+                <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+                  {keyDrivers.map((item, idx) => (
+                    <li key={`bull-${idx}`} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </SurfaceCardContent>
+            </SurfaceCard>
           ) : null}
-        </SurfaceCardContent>
-      </SurfaceCard>}
+          {keyRisks.length > 0 ? (
+            <SurfaceCard>
+              <SurfaceCardContent className="space-y-2.5 p-4">
+                <div className="flex items-center gap-1.5 text-rose-700 dark:text-rose-400">
+                  <Icon icon={AlertTriangle} size="xs" aria-hidden="true" />
+                  <p className="text-xs font-semibold uppercase tracking-wide">Key Risks</p>
+                </div>
+                <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+                  {keyRisks.map((item, idx) => (
+                    <li key={`bear-${idx}`} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </SurfaceCardContent>
+            </SurfaceCard>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Action Plan, Triggers & Rationale */}
+      {compact ? null : (
+        <SurfaceCard>
+          <SurfaceCardContent className="space-y-4 p-4">
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                What to consider
+              </p>
+              <p className="text-sm font-medium leading-relaxed text-foreground">
+                {shortRecommendation}
+              </p>
+            </div>
+
+            {actionPlan.length > 0 ? (
+              <div className="space-y-2 border-t border-border pt-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Recommended Action Plan
+                </p>
+                <ol className="space-y-1.5 text-xs leading-relaxed text-foreground">
+                  {actionPlan.map((step, idx) => (
+                    <li key={`action-${idx}`} className="flex items-start gap-2">
+                      <Icon
+                        icon={CheckCircle2}
+                        size="xs"
+                        className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                        aria-hidden="true"
+                      />
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+
+            {watchlistTriggers.length > 0 ? (
+              <div className="space-y-2 border-t border-border pt-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  What Would Change This Call
+                </p>
+                <ul className="space-y-1 text-xs leading-relaxed text-muted-foreground">
+                  {watchlistTriggers.map((trigger, idx) => (
+                    <li key={`trigger-${idx}`} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                      <span>{trigger}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {horizonFit ? (
+              <p className="border-t border-border pt-3 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">Horizon fit:</span> {horizonFit}
+              </p>
+            ) : null}
+
+            {!embedded && onOpenDebate ? (
+              <Button type="button" variant="none" effect="fade" size="sm" onClick={onOpenDebate}>
+                <Icon icon={Scale} size="sm" className="mr-1" aria-hidden="true" />
+                Open Detailed Debate
+              </Button>
+            ) : null}
+          </SurfaceCardContent>
+        </SurfaceCard>
+      )}
     </div>
   );
 }

@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from defusedxml import ElementTree as DefusedET
 
+from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.movers import assemble_movers, observation_time
 from hushh_mcp.services.market_news_images import publisher_logo_url
 
@@ -61,7 +62,7 @@ NSE_LARGE_CAPS: tuple[str, ...] = (
 )  # fmt: skip
 INDIA_MOVERS_MIN_COVERAGE = len(NSE_LARGE_CAPS) * 4 // 5
 INDIA_MOVERS_MAX_QUOTE_SPREAD = timedelta(minutes=20)
-INDIA_MOVERS_CONCURRENCY = 5
+INDIA_MOVERS_CONCURRENCY = 10
 INDIA_MOVERS_DEADLINE_SECONDS = 12.0
 INDIA_NEWS_QUERY = "NIFTY OR SENSEX OR NSE OR BSE"
 INDIA_NEWS_LIMIT = 20
@@ -227,8 +228,12 @@ async def fetch_india_news(
     url = f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="india_news",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         response = await client.get(url)
         response.raise_for_status()
@@ -278,12 +283,19 @@ def parse_nse_chart(chart: dict[str, Any], name: str) -> dict[str, Any] | None:
                 return None
         else:
             return None
+    ordered_closes = [sessions[day] for day in sorted(sessions)]
+    if len(ordered_closes) < 2 or ordered_closes[-1] != price:
+        sparkline = [*ordered_closes[-9:], price]
+    else:
+        sparkline = ordered_closes[-10:]
     return {
         "symbol": name,
         "company_name": str(meta.get("longName") or meta.get("shortName") or name).strip(),
         "price": price,
+        "change": round(price - previous_close, 4),
         "change_pct": change_pct,
         "volume": _finite(meta.get("regularMarketVolume")),
+        "sparkline": sparkline if len(sparkline) >= 2 else None,
         "as_of": observed.isoformat(),
         "source_tags": ["Yahoo Finance", "NSE"],
         "degraded": False,
@@ -331,8 +343,12 @@ async def fetch_india_movers() -> dict[str, Any]:
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
     semaphore = asyncio.Semaphore(INDIA_MOVERS_CONCURRENCY)
     throttled = asyncio.Event()
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="india_movers",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
 
         async def one(name: str) -> dict[str, Any] | None:

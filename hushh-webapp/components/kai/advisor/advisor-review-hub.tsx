@@ -41,14 +41,14 @@ export function AdvisorReviewHub({
   model?: DashboardViewModel;
 }) {
   const { capture, ready, session } = useFinanceShareContext();
-  const [generation, setGeneration] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [creating, setCreating] = useState(false);
   const { context, workspaceKey } = useMemo(
     () => ({
       context: ready ? capture() : null,
-      workspaceKey: `${session}:${generation}`,
+      workspaceKey: `${session}`,
     }),
-    [capture, ready, session, generation],
+    [capture, ready, session],
   );
   const [state, setState] = useState<{
     context: typeof context;
@@ -75,9 +75,9 @@ export function AdvisorReviewHub({
   });
   useEffect(() => {
     const visibility = () => {
-      setState(null);
-      setCreating(false);
-      setGeneration((n) => n + 1);
+      if (!document.hidden) {
+        setRefreshTick((n) => n + 1);
+      }
     };
     document.addEventListener("visibilitychange", visibility);
     return () => document.removeEventListener("visibilitychange", visibility);
@@ -101,7 +101,7 @@ export function AdvisorReviewHub({
     return () => {
       disposed = true;
     };
-  }, [context, id, creating]);
+  }, [context, id, creating, refreshTick]);
   const items =
     state?.context === context
       ? state.items.filter((row) =>
@@ -197,6 +197,7 @@ export function AdvisorReviewHub({
           context={context}
           source={source}
           scope={session}
+          initialModel={model}
         />
       ) : !advisor && source && model ? (
         <>

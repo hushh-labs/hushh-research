@@ -10,8 +10,11 @@ Provides:
 
 import asyncio
 import logging
+import os
+import threading
+import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from hushh_mcp.services.symbol_master_service import get_symbol_master_service
 from hushh_mcp.services.universe_list_service import SecurityListDescriptor, SecurityListMember
@@ -59,10 +62,112 @@ class RenaissanceService:
     1. Check if a stock is investable
     2. Get tier-based conviction weights
     3. Provide investment thesis context
+
+    Static reference tables (universe, avoid list, screening criteria) are
+    cached in-memory per DB client identity with a bounded TTL so portfolio
+    analysis, stock debates, and market hub renders avoid redundant N+1 SQL
+    round-trips.
     """
+
+    _CACHE_TTL_SECONDS = max(
+        60.0,
+        float(os.getenv("KAI_RENAISSANCE_CACHE_TTL_SECONDS", "600") or "600"),
+    )
 
     def __init__(self):
         self._db = None
+        self._cache_lock = threading.RLock()
+        self._universe_cache: (
+            tuple[int, float, list[dict[str, Any]], dict[str, dict[str, Any]]] | None
+        ) = None
+        self._ticker_cache: dict[tuple[int, str], tuple[float, dict[str, Any] | None]] = {}
+        self._avoid_cache: tuple[int, float, dict[str, dict[str, Any]]] | None = None
+        self._criteria_cache: tuple[int, float, list[dict[str, Any]], str] | None = None
+
+    def invalidate_cache(self) -> None:
+        """Clear all in-memory reference table caches."""
+        with self._cache_lock:
+            self._universe_cache = None
+            self._ticker_cache.clear()
+            self._avoid_cache = None
+            self._criteria_cache = None
+
+    @staticmethod
+    def _row_to_stock(row: dict[str, Any]) -> RenaissanceStock:
+        return RenaissanceStock(
+            ticker=row["ticker"],
+            company_name=row["company_name"],
+            sector=row["sector"],
+            tier=row["tier"],
+            fcf_billions=row.get("fcf_billions"),
+            investment_thesis=row.get("investment_thesis", ""),
+            tier_rank=row.get("tier_rank", 0),
+        )
+
+    async def _load_universe_snapshot(
+        self,
+    ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]] | None:
+        """Load and cache the full Renaissance universe table for the current DB."""
+        db = self.db
+        db_id = id(db)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._universe_cache
+            if (
+                cached is not None
+                and cached[0] == db_id
+                and (now - cached[1]) <= self._CACHE_TTL_SECONDS
+            ):
+                return cached[2], cached[3]
+
+        try:
+            response = await asyncio.to_thread(
+                lambda: db.table("renaissance_universe").select("*").order("tier_rank").execute()
+            )
+            rows = [
+                dict(row)
+                for row in (response.data or [])
+                if isinstance(row, dict) and row.get("ticker")
+            ]
+        except Exception as exc:
+            logger.error("Error getting all investable stocks: %s", exc, exc_info=True)
+            return None
+
+        by_ticker = {str(row["ticker"]).strip().upper(): row for row in rows}
+        with self._cache_lock:
+            self._universe_cache = (db_id, time.monotonic(), rows, by_ticker)
+        return rows, by_ticker
+
+    async def _load_avoid_map(self) -> dict[str, dict[str, Any]]:
+        """Load and cache the full Renaissance avoid table; fails closed on DB error."""
+        db = self.db
+        db_id = id(db)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._avoid_cache
+            if (
+                cached is not None
+                and cached[0] == db_id
+                and (now - cached[1]) <= self._CACHE_TTL_SECONDS
+            ):
+                return cached[2]
+
+        try:
+            response = await asyncio.to_thread(
+                lambda: db.table("renaissance_avoid").select("*").execute()
+            )
+            rows = response.data or []
+        except Exception as exc:
+            logger.error("renaissance_avoid_lookup_unavailable")
+            raise RuntimeError("Renaissance avoid screening unavailable") from exc
+
+        avoid_map: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            if isinstance(row, dict) and row.get("ticker"):
+                avoid_map[str(row["ticker"]).strip().upper()] = dict(row)
+        with self._cache_lock:
+            self._avoid_cache = (db_id, time.monotonic(), avoid_map)
+        return avoid_map
 
     _DELISTED_TICKERS = frozenset({"K"})
 
@@ -139,10 +244,8 @@ class RenaissanceService:
 
         if normalized == "renaissance_avoid":
             try:
-                response = await asyncio.to_thread(
-                    lambda: self.db.table("renaissance_avoid").select("*").order("ticker").execute()
-                )
-                rows = response.data or []
+                avoid_map = await self._load_avoid_map()
+                rows = sorted(avoid_map.values(), key=lambda r: str(r.get("ticker") or ""))
             except Exception as exc:  # noqa: BLE001
                 logger.error("Error listing Renaissance avoid members: %s", exc)
                 return []
@@ -187,31 +290,53 @@ class RenaissanceService:
         Returns:
             Tuple of (is_investable, stock_info)
         """
+        normalized = str(ticker or "").strip().upper()
+        if not normalized:
+            return False, None
+        db = self.db
+        db_id = id(db)
+        now = time.monotonic()
+
+        with self._cache_lock:
+            cached_universe = self._universe_cache
+            if (
+                cached_universe is not None
+                and cached_universe[0] == db_id
+                and (now - cached_universe[1]) <= self._CACHE_TTL_SECONDS
+            ):
+                row = cached_universe[3].get(normalized)
+                if row and self._is_supported_symbol(row["ticker"]):
+                    return True, self._row_to_stock(row)
+                return False, None
+
+            cached_ticker = self._ticker_cache.get((db_id, normalized))
+            if cached_ticker is not None and (now - cached_ticker[0]) <= self._CACHE_TTL_SECONDS:
+                row = cached_ticker[1]
+                if row and self._is_supported_symbol(row["ticker"]):
+                    return True, self._row_to_stock(row)
+                return False, None
+
         try:
             response = await asyncio.to_thread(
                 lambda: (
-                    self.db.table("renaissance_universe")
-                    .select("*")
-                    .eq("ticker", ticker.upper())
-                    .execute()
+                    db.table("renaissance_universe").select("*").eq("ticker", normalized).execute()
                 )
             )
 
             if response.data and len(response.data) > 0:
-                row = response.data[0]
+                row = dict(response.data[0])
+                with self._cache_lock:
+                    if len(self._ticker_cache) > 2048:
+                        self._ticker_cache.clear()
+                    self._ticker_cache[(db_id, normalized)] = (time.monotonic(), row)
                 if not self._is_supported_symbol(row["ticker"]):
                     return False, None
-                stock = RenaissanceStock(
-                    ticker=row["ticker"],
-                    company_name=row["company_name"],
-                    sector=row["sector"],
-                    tier=row["tier"],
-                    fcf_billions=row.get("fcf_billions"),
-                    investment_thesis=row.get("investment_thesis", ""),
-                    tier_rank=row.get("tier_rank", 0),
-                )
-                return True, stock
+                return True, self._row_to_stock(row)
 
+            with self._cache_lock:
+                if len(self._ticker_cache) > 2048:
+                    self._ticker_cache.clear()
+                self._ticker_cache[(db_id, normalized)] = (time.monotonic(), None)
             return False, None
 
         except Exception as e:
@@ -232,92 +357,39 @@ class RenaissanceService:
 
     async def get_all_investable(self) -> list[RenaissanceStock]:
         """Get all stocks in the Renaissance investable universe."""
-        try:
-            response = await asyncio.to_thread(
-                lambda: (
-                    self.db.table("renaissance_universe").select("*").order("tier_rank").execute()
-                )
-            )
-
-            return [
-                RenaissanceStock(
-                    ticker=row["ticker"],
-                    company_name=row["company_name"],
-                    sector=row["sector"],
-                    tier=row["tier"],
-                    fcf_billions=row.get("fcf_billions"),
-                    investment_thesis=row.get("investment_thesis", ""),
-                    tier_rank=row.get("tier_rank", 0),
-                )
-                for row in (response.data or [])
-                if self._is_supported_symbol(row["ticker"])
-            ]
-
-        except Exception as e:
-            logger.error("Error getting all investable stocks: %s", e, exc_info=True)
+        snapshot = await self._load_universe_snapshot()
+        if snapshot is None:
             return []
+        rows, _ = snapshot
+        return [self._row_to_stock(row) for row in rows if self._is_supported_symbol(row["ticker"])]
 
     async def get_by_tier(self, tier: str) -> list[RenaissanceStock]:
         """Get all stocks in a specific tier."""
-        try:
-            response = await asyncio.to_thread(
-                lambda: (
-                    self.db.table("renaissance_universe")
-                    .select("*")
-                    .eq("tier", tier.upper())
-                    .order("tier_rank")
-                    .execute()
-                )
-            )
-
+        target = str(tier or "").strip().upper()
+        snapshot = await self._load_universe_snapshot()
+        if snapshot is not None:
+            rows, _ = snapshot
             return [
-                RenaissanceStock(
-                    ticker=row["ticker"],
-                    company_name=row["company_name"],
-                    sector=row["sector"],
-                    tier=row["tier"],
-                    fcf_billions=row.get("fcf_billions"),
-                    investment_thesis=row.get("investment_thesis", ""),
-                    tier_rank=row.get("tier_rank", 0),
-                )
-                for row in (response.data or [])
-                if self._is_supported_symbol(row["ticker"])
+                self._row_to_stock(row)
+                for row in rows
+                if str(row.get("tier") or "").strip().upper() == target
+                and self._is_supported_symbol(row["ticker"])
             ]
-
-        except Exception as e:
-            logger.error("Error getting tier %s: %s", tier, e, exc_info=True)
-            return []
+        return []
 
     async def get_by_sector(self, sector: str) -> list[RenaissanceStock]:
         """Get all stocks in a specific sector."""
-        try:
-            response = await asyncio.to_thread(
-                lambda: (
-                    self.db.table("renaissance_universe")
-                    .select("*")
-                    .ilike("sector", f"%{sector}%")
-                    .order("tier_rank")
-                    .execute()
-                )
-            )
-
+        needle = str(sector or "").strip().lower()
+        snapshot = await self._load_universe_snapshot()
+        if snapshot is not None:
+            rows, _ = snapshot
             return [
-                RenaissanceStock(
-                    ticker=row["ticker"],
-                    company_name=row["company_name"],
-                    sector=row["sector"],
-                    tier=row["tier"],
-                    fcf_billions=row.get("fcf_billions"),
-                    investment_thesis=row.get("investment_thesis", ""),
-                    tier_rank=row.get("tier_rank", 0),
-                )
-                for row in (response.data or [])
-                if self._is_supported_symbol(row["ticker"])
+                self._row_to_stock(row)
+                for row in rows
+                if needle in str(row.get("sector") or "").lower()
+                and self._is_supported_symbol(row["ticker"])
             ]
-
-        except Exception as e:
-            logger.error("Error getting sector %s: %s", sector, e, exc_info=True)
-            return []
+        return []
 
     async def get_avoid_context(self, ticker: str) -> dict:
         """
@@ -329,35 +401,23 @@ class RenaissanceService:
         - why_avoid: str | None
         - source: str | None
         """
-        try:
-            response = await asyncio.to_thread(
-                lambda: (
-                    self.db.table("renaissance_avoid")
-                    .select("*")
-                    .eq("ticker", ticker.upper())
-                    .limit(1)
-                    .execute()
-                )
-            )
-            rows = response.data or []
-            if rows:
-                row = rows[0]
-                return {
-                    "is_avoid": True,
-                    "ticker": row.get("ticker", ticker.upper()),
-                    "category": row.get("category"),
-                    "company_name": row.get("company_name"),
-                    "sector": row.get("sector"),
-                    "why_avoid": row.get("why_avoid"),
-                    "source": row.get("source"),
-                }
-        except Exception as exc:
-            logger.error("renaissance_avoid_lookup_unavailable")
-            raise RuntimeError("Renaissance avoid screening unavailable") from exc
+        normalized = str(ticker or "").strip().upper()
+        avoid_map = await self._load_avoid_map()
+        row = avoid_map.get(normalized)
+        if row:
+            return {
+                "is_avoid": True,
+                "ticker": row.get("ticker", normalized),
+                "category": row.get("category"),
+                "company_name": row.get("company_name"),
+                "sector": row.get("sector"),
+                "why_avoid": row.get("why_avoid"),
+                "source": row.get("source"),
+            }
 
         return {
             "is_avoid": False,
-            "ticker": ticker.upper(),
+            "ticker": normalized,
             "category": None,
             "company_name": None,
             "sector": None,
@@ -367,9 +427,21 @@ class RenaissanceService:
 
     async def get_screening_criteria(self) -> list[dict]:
         """Return all screening criteria rows (for UI and LLM prompting)."""
+        db = self.db
+        db_id = id(db)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._criteria_cache
+            if (
+                cached is not None
+                and cached[0] == db_id
+                and (now - cached[1]) <= self._CACHE_TTL_SECONDS
+            ):
+                return list(cached[2])
+
         try:
             result = await asyncio.to_thread(
-                self.db.execute_raw,
+                db.execute_raw,
                 """
                     SELECT section, rule_index, title, detail, value_text
                     FROM renaissance_screening_criteria
@@ -379,9 +451,14 @@ class RenaissanceService:
                         id ASC
                 """,
             )
-            return result.data or []
+            rows = list(result.data or [])
         except Exception:
             return []
+
+        rubric = screening_rubric(rows)
+        with self._cache_lock:
+            self._criteria_cache = (db_id, time.monotonic(), rows, rubric)
+        return list(rows)
 
     async def get_screening_context(self) -> str:
         """
@@ -390,6 +467,18 @@ class RenaissanceService:
         This is intentionally short: it’s meant to ground the LLM in the
         criteria-first approach, not to duplicate the entire rubric verbatim.
         """
+        db = self.db
+        db_id = id(db)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._criteria_cache
+            if (
+                cached is not None
+                and cached[0] == db_id
+                and (now - cached[1]) <= self._CACHE_TTL_SECONDS
+            ):
+                return cached[3]
+
         rows = await self.get_screening_criteria()
         return screening_rubric(rows)
 
@@ -406,9 +495,16 @@ class RenaissanceService:
         - fcf_billions: float or None
         - sector_peers: list of tickers in same sector/tier
         """
-        is_inv, stock = await self.is_investable(ticker)
-        avoid_ctx = await self.get_avoid_context(ticker)
-        screening_ctx = await self.get_screening_context()
+        normalized = str(ticker or "").strip().upper()
+        # Load universe snapshot, avoid context, and screening rubric concurrently.
+        # Warming the full universe snapshot once eliminates repeated per-ticker
+        # and peer queries across portfolio analysis and multi-agent stock debates.
+        (is_inv, stock), avoid_ctx, screening_ctx, snapshot = await asyncio.gather(
+            self.is_investable(normalized),
+            self.get_avoid_context(normalized),
+            self.get_screening_context(),
+            self._load_universe_snapshot(),
+        )
 
         if not is_inv or avoid_ctx.get("is_avoid"):
             return {
@@ -428,23 +524,36 @@ class RenaissanceService:
                 "screening_criteria": screening_ctx,
             }
 
-        # Get sector peers in same or higher tier
-        sector_peers = []
-        try:
-            response = await asyncio.to_thread(
-                lambda: (
-                    self.db.table("renaissance_universe")
-                    .select("ticker")
-                    .eq("sector", stock.sector)
-                    .neq("ticker", ticker.upper())
-                    .limit(5)
-                    .execute()
+        # Resolve sector peers in O(1) from cached universe snapshot when available.
+        sector_peers: list[str] = []
+        if snapshot is not None:
+            rows, _ = snapshot
+            for row in rows:
+                row_ticker = str(row.get("ticker") or "").strip().upper()
+                if (
+                    row_ticker
+                    and row_ticker != normalized
+                    and row.get("sector") == stock.sector
+                    and self._is_supported_symbol(row_ticker)
+                ):
+                    sector_peers.append(row_ticker)
+                    if len(sector_peers) >= 5:
+                        break
+        else:
+            try:
+                response = await asyncio.to_thread(
+                    lambda: (
+                        self.db.table("renaissance_universe")
+                        .select("ticker")
+                        .eq("sector", stock.sector)
+                        .neq("ticker", normalized)
+                        .limit(5)
+                        .execute()
+                    )
                 )
-            )
-
-            sector_peers = [row["ticker"] for row in response.data]
-        except Exception:
-            pass
+                sector_peers = [row["ticker"] for row in (response.data or [])]
+            except Exception:
+                pass
 
         # Determine recommendation bias based on tier
         bias_map = {

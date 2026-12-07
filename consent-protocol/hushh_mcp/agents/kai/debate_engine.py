@@ -276,82 +276,89 @@ class DebateEngine:
             },
         }
 
-        round2_statements = {}
-
-        # Agent 1: Fundamental Rebuttal
-        yield {
-            "event": "kai_thinking",
-            "data": {
-                "phase": "round2",
-                "message": "Fundamental Agent is reviewing peer arguments...",
-                "tokens": ["Comparing", "intrinsic", "value", "against", "market", "sentiment."],
-            },
-        }
-        async for event in self._stream_agent_turn(
-            2, "fundamental", "challenge_positions", round2_statements
-        ):
-            yield event
-        round2_statements["fundamental"] = self.current_statements.get(
-            "fundamental",
-            self._build_deterministic_statement("fundamental", fundamental_insight),
-        )
+        round2_statements: Dict[str, str] = {}
 
         if self._disconnection_event and self._disconnection_event.is_set():
             return
 
-        # Agent 2: Sentiment Rebuttal (Moved to 2nd position)
+        # Run all 3 Round 2 rebuttals concurrently: each prompt challenges Round 1
+        # peer arguments and does not depend on other Round 2 outputs, cutting
+        # Round 2 wall time by ~3x while streaming every event live via a queue.
         yield {
             "event": "kai_thinking",
             "data": {
                 "phase": "round2",
-                "message": "Sentiment Agent is analyzing reaction risks...",
+                "message": "Specialists are cross-examining peer arguments in parallel...",
                 "tokens": [
-                    "Assessing",
-                    "potential",
-                    "volatility",
-                    "from",
-                    "conflicting",
-                    "signals.",
+                    "Fundamental,",
+                    "Sentiment,",
+                    "and",
+                    "Valuation",
+                    "agents",
+                    "are",
+                    "refining",
+                    "positions.",
                 ],
             },
         }
-        async for event in self._stream_agent_turn(
-            2, "sentiment", "challenge_positions", round2_statements
-        ):
-            yield event
-        round2_statements["sentiment"] = self.current_statements.get(
-            "sentiment",
-            self._build_deterministic_statement("sentiment", sentiment_insight),
+
+        event_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        round2_specs = (
+            ("fundamental", fundamental_insight),
+            ("sentiment", sentiment_insight),
+            ("valuation", valuation_insight),
         )
 
-        if self._disconnection_event and self._disconnection_event.is_set():
-            return
+        async def _run_round2_agent(agent_id: str, insight_obj: Any) -> None:
+            try:
+                async for ev in self._stream_agent_turn(
+                    2, agent_id, "challenge_positions", round2_statements
+                ):
+                    await event_queue.put(("event", ev))
+                round2_statements[agent_id] = self.current_statements.get(
+                    agent_id,
+                    self._build_deterministic_statement(agent_id, insight_obj),
+                )
+            except Exception as err:
+                logger.warning("[DebateEngine] Round 2 turn failed for %s: %s", agent_id, err)
+                round2_statements[agent_id] = self._build_deterministic_statement(
+                    agent_id, insight_obj
+                )
+            finally:
+                await event_queue.put(("done", agent_id))
 
-        # Agent 3: Valuation Rebuttal (Moved to 3rd position)
-        yield {
-            "event": "kai_thinking",
-            "data": {
-                "phase": "round2",
-                "message": "Valuation Agent is stress-testing assumptions...",
-                "tokens": [
-                    "Checking",
-                    "if",
-                    "fundamentals",
-                    "justify",
-                    "the",
-                    "current",
-                    "premium.",
-                ],
-            },
-        }
-        async for event in self._stream_agent_turn(
-            2, "valuation", "challenge_positions", round2_statements
-        ):
-            yield event
-        round2_statements["valuation"] = self.current_statements.get(
-            "valuation",
-            self._build_deterministic_statement("valuation", valuation_insight),
-        )
+        round2_tasks = [
+            asyncio.create_task(_run_round2_agent(agent_id, insight_obj))
+            for agent_id, insight_obj in round2_specs
+        ]
+        completed_agents = 0
+        try:
+            while completed_agents < len(round2_tasks):
+                if self._disconnection_event and self._disconnection_event.is_set():
+                    for task in round2_tasks:
+                        task.cancel()
+                    await asyncio.gather(*round2_tasks, return_exceptions=True)
+                    return
+                kind, item = await event_queue.get()
+                if kind == "done":
+                    completed_agents += 1
+                else:
+                    yield item
+        finally:
+            for task in round2_tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*round2_tasks, return_exceptions=True)
+
+        # Ensure every specialist has a recorded Round 2 statement in canonical order.
+        for agent_id, insight_obj in round2_specs:
+            round2_statements.setdefault(
+                agent_id,
+                self.current_statements.get(
+                    agent_id,
+                    self._build_deterministic_statement(agent_id, insight_obj),
+                ),
+            )
 
         # Record Round 2
         self.rounds.append(DebateRound(2, round2_statements, datetime.utcnow()))
@@ -1109,27 +1116,43 @@ class DebateEngine:
             "valuation": self._rec_to_score(valuation.recommendation),
         }
 
-        # Calculate weighted score
+        # Discount degraded/fallback specialists so missing-data neutral defaults
+        # cannot drown out evidence-backed analysts into a flat 50% HOLD.
+        insights_map = {
+            "fundamental": fundamental,
+            "sentiment": sentiment,
+            "valuation": valuation,
+        }
+        effective_weights = {
+            agent_id: self.agent_weights[agent_id]
+            * (0.35 if bool(getattr(insight, "analysis_degraded", False)) else 1.0)
+            for agent_id, insight in insights_map.items()
+        }
+        total_weight = sum(effective_weights.values()) or 1.0
+
+        # Calculate normalized weighted score
         weighted_score = (
-            scores["fundamental"] * self.agent_weights["fundamental"]
-            + scores["sentiment"] * self.agent_weights["sentiment"]
-            + scores["valuation"] * self.agent_weights["valuation"]
+            sum(scores[agent_id] * effective_weights[agent_id] for agent_id in scores)
+            / total_weight
         )
         weighted_score += self._context_score_shift(scores)
         weighted_score = max(-1.0, min(1.0, weighted_score))
 
-        # Calculate weighted confidence
+        # Calculate reliability-weighted confidence
         weighted_confidence = (
-            fundamental.confidence * self.agent_weights["fundamental"]
-            + sentiment.confidence * self.agent_weights["sentiment"]
-            + valuation.confidence * self.agent_weights["valuation"]
+            sum(
+                float(getattr(insights_map[agent_id], "confidence", 0.5) or 0.0)
+                * effective_weights[agent_id]
+                for agent_id in insights_map
+            )
+            / total_weight
         )
         weighted_confidence = max(0.0, min(1.0, weighted_confidence))
 
-        # Convert score to decision
-        if weighted_score > 0.3:
+        # Convert score to decisive BUY / HOLD / REDUCE call
+        if weighted_score >= 0.28:
             decision = "buy"
-        elif weighted_score < -0.3:
+        elif weighted_score <= -0.28:
             decision = "reduce"
         else:
             decision = "hold"

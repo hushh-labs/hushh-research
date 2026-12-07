@@ -16,8 +16,8 @@ export function subscribeReviewSession(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 if (typeof window !== "undefined") {
+  // Only reset review approval when the vault session actually changes (lock,
+  // sign-out, or account switch). Switching browser tabs while a portfolio
+  // review is running must not cancel or wipe the user's in-flight analysis.
   subscribeVaultSessionEpoch(() => setReviewSession(null));
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) setReviewSession(null);
-  });
 }

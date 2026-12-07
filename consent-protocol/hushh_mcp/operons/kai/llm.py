@@ -410,18 +410,60 @@ async def analyze_stock_with_gemini(
     - Use sector exposure/holdings to avoid redundant bets and highlight concentration risks.
     """
 
+    def _fmt_usd(val: Any) -> str:
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return f"${val:,.0f}"
+        return "unavailable"
+
+    def _fmt_ratio(numerator: Any, denominator: Any, suffix: str = "x") -> str:
+        if (
+            isinstance(numerator, (int, float))
+            and not isinstance(numerator, bool)
+            and isinstance(denominator, (int, float))
+            and not isinstance(denominator, bool)
+            and denominator != 0
+        ):
+            val = (numerator / denominator) * (100.0 if suffix == "%" else 1.0)
+            return f"{val:.2f}{suffix}"
+        return "unavailable"
+
+    total_assets = latest_10k.get("total_assets")
+    total_liabilities = latest_10k.get("total_liabilities")
+    current_assets = latest_10k.get("current_assets")
+    current_liabilities = latest_10k.get("current_liabilities")
+    long_term_debt = latest_10k.get("long_term_debt")
+    equity = latest_10k.get("equity")
+    revenue_val = latest_10k.get("revenue")
+    op_inc_val = latest_10k.get("operating_income")
+    net_inc_val = latest_10k.get("net_income")
+    fcf_val = latest_10k.get("free_cash_flow")
+    mcap_val = market_data.get("market_cap") if market_data else None
+    pe_val = market_data.get("pe_ratio") if market_data else None
+    pb_val = market_data.get("pb_ratio") if market_data else None
+    div_val = market_data.get("dividend_yield") if market_data else None
+    dte_val = market_data.get("debt_to_equity") if market_data else None
+
     context = f"""
     --- SENIOR ANALYST TERMINAL ({ticker}) ---
-    Company: {sec_data.get("entity_name", ticker)}
+    Company: {sec_data.get("entity_name", (market_data or {}).get("company_name") or ticker)}
+    Filing Period End: {latest_10k.get("period_end") or "unavailable"}
     {personalization}
     
-    [Current Fundamentals]
-    Revenue: ${format(latest_10k["revenue"], ",") if latest_10k.get("revenue") is not None else "unavailable"}
-    Net Income: ${format(latest_10k["net_income"], ",") if latest_10k.get("net_income") is not None else "unavailable"}
-    Operating Income: ${format(latest_10k["operating_income"], ",") if latest_10k.get("operating_income") is not None else "unavailable"}
-    Operating Cash Flow: ${format(latest_10k["operating_cash_flow"], ",") if latest_10k.get("operating_cash_flow") is not None else "unavailable"}
-    Free Cash Flow: ${format(latest_10k["free_cash_flow"], ",") if latest_10k.get("free_cash_flow") is not None else "unavailable"}
-    R&D Investment: ${format(latest_10k["research_and_development"], ",") if latest_10k.get("research_and_development") is not None else "unavailable"}
+    [Income & Cash Flow (Latest 10-K)]
+    Revenue: {_fmt_usd(revenue_val)}
+    Operating Income: {_fmt_usd(op_inc_val)} (Operating Margin: {_fmt_ratio(op_inc_val, revenue_val, "%")})
+    Net Income: {_fmt_usd(net_inc_val)} (Net Margin: {_fmt_ratio(net_inc_val, revenue_val, "%")})
+    Operating Cash Flow: {_fmt_usd(latest_10k.get("operating_cash_flow"))}
+    Free Cash Flow: {_fmt_usd(fcf_val)} (FCF Margin: {_fmt_ratio(fcf_val, revenue_val, "%")})
+    R&D Investment: {_fmt_usd(latest_10k.get("research_and_development"))}
+
+    [Balance Sheet (Latest 10-K)]
+    Total Assets: {_fmt_usd(total_assets)}
+    Total Liabilities: {_fmt_usd(total_liabilities)}
+    Current Assets / Current Liabilities: {_fmt_usd(current_assets)} / {_fmt_usd(current_liabilities)} (Current Ratio: {_fmt_ratio(current_assets, current_liabilities, "x")})
+    Long-Term Debt: {_fmt_usd(long_term_debt)}
+    Stockholders' Equity: {_fmt_usd(equity)}
+    Long-Term Debt / Equity (10-K): {_fmt_ratio(long_term_debt, equity, "x")} | Total Debt / Equity (Market): {f"{dte_val:.2f}x" if isinstance(dte_val, (int, float)) else "unavailable"}
     
     [3-Year Quant Trends]
     Revenue Trend: {quant_metrics.get("revenue_trend_data") if quant_metrics else "N/A"}
@@ -430,13 +472,16 @@ async def analyze_stock_with_gemini(
     R&D Trend: {quant_metrics.get("rnd_trend_data") if quant_metrics else "N/A"}
     
     [Efficiency Ratios]
-    Revenue CAGR (3Y): {format(quant_metrics["revenue_cagr_3y"] * 100, ".2f") if quant_metrics.get("revenue_cagr_3y") is not None else "unavailable"}%
-    Revenue Growth (YoY): {format(quant_metrics["revenue_growth_yoy"] * 100, ".2f") if quant_metrics.get("revenue_growth_yoy") is not None else "unavailable"}%
-    Net Income Growth (YoY): {format(quant_metrics["net_income_growth_yoy"] * 100, ".2f") if quant_metrics.get("net_income_growth_yoy") is not None else "unavailable"}%
+    Revenue CAGR (3Y): {format(quant_metrics["revenue_cagr_3y"] * 100, ".2f") if quant_metrics and quant_metrics.get("revenue_cagr_3y") is not None else "unavailable"}%
+    Revenue Growth (YoY): {format(quant_metrics["revenue_growth_yoy"] * 100, ".2f") if quant_metrics and quant_metrics.get("revenue_growth_yoy") is not None else "unavailable"}%
+    Net Income Growth (YoY): {format(quant_metrics["net_income_growth_yoy"] * 100, ".2f") if quant_metrics and quant_metrics.get("net_income_growth_yoy") is not None else "unavailable"}%
     
-    --- MARKET DATA ---
+    --- MARKET & VALUATION SNAPSHOT ---
     Current Price: {market_data.get("price", "N/A") if market_data else "N/A"}
-    Market Cap: {market_data.get("market_cap", "N/A") if market_data else "N/A"}
+    Market Cap: {_fmt_usd(mcap_val) if isinstance(mcap_val, (int, float)) and mcap_val > 0 else "unavailable"}
+    P/E Ratio: {f"{pe_val:.2f}x" if isinstance(pe_val, (int, float)) and pe_val > 0 else "unavailable"} | P/B Ratio: {f"{pb_val:.2f}x" if isinstance(pb_val, (int, float)) and pb_val > 0 else "unavailable"}
+    Dividend Yield: {f"{div_val * 100:.2f}%" if isinstance(div_val, (int, float)) and div_val > 0 else "unavailable"}
+    FCF Yield: {_fmt_ratio(fcf_val, mcap_val, "%") if isinstance(mcap_val, (int, float)) and mcap_val > 0 else "unavailable"}
     Sector: {market_data.get("sector", "Unknown") if market_data else "Unknown"}
     """
 
@@ -658,18 +703,18 @@ Your task: produce a concise, institution-grade synthesis that explicitly fuses:
 3) Renaissance screening signals.
 
 Return STRICT JSON with keys:
-- thesis: string (1 short paragraph)
-- key_drivers: string[] (3-6 bullets, specific and evidence-backed)
-- key_risks: string[] (3-6 bullets, concrete downside risks)
-- action_plan: string[] (3-5 practical next actions for this user)
-- watchlist_triggers: string[] (3-6 measurable triggers users should monitor)
-- horizon_fit: string (how this fits user's horizon/style/risk)
+- thesis: string (2-3 crisp sentences starting with the explicit BUY, HOLD, or REDUCE call and the core financial reason why)
+- key_drivers: string[] (3-5 specific, evidence-backed bullish drivers with exact numbers when supplied)
+- key_risks: string[] (3-5 concrete downside risks with exact numbers when supplied)
+- action_plan: string[] (3-4 direct, actionable steps stating clearly what an existing holder vs prospective buyer should do now)
+- watchlist_triggers: string[] (3-5 measurable price, earnings, margin, or valuation triggers that would flip the call to BUY or REDUCE)
+- horizon_fit: string (1 clear sentence on how this fits the investor's horizon, style, and risk tolerance)
 
 Constraints:
 - No markdown.
-- No generic filler.
+- No generic filler or vague hedging ("after 2 rounds of analysis..."). Give the investor a direct, crystal-clear answer.
 - Use investor-friendly language suitable for portfolio owners.
-- Must mention Renaissance tier/screening signal explicitly.
+- Must mention Renaissance tier/screening signal explicitly when present.
 - Must include at least one concrete user-context personalization (holdings/risk/horizon/style).
 - Must include at least one portfolio impact statement (concentration, diversification, drawdown, or risk tradeoff).
 - If Renaissance signal conflicts with debate recommendation, state the conflict and risk-control framing.

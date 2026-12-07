@@ -6,11 +6,19 @@ import { cn } from "@/lib/utils";
 
 const DARK_BACKING_LOGO_SYMBOLS = new Set([
   "DIS",
+  "HSY",
   "SONY",
   "UBER",
   "NKE",
   "UA",
   "UAA",
+  "PYPL",
+  "SBUX",
+  "ADBE",
+  "NFLX",
+  "MCD",
+  "BA",
+  "IBM",
 ]);
 
 function hashText(value: string): number {
@@ -119,7 +127,7 @@ export function SymbolAvatar({
         logoUrl && !logoFailed
           ? needsDarkLogoBacking
             ? "border-slate-700/60 bg-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
-            : "border-black/10 bg-white dark:border-white/25 shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+            : "border-border/60 bg-zinc-100/90 dark:border-white/25 dark:bg-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.14)]"
           : "text-white/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
         sizeClasses.shell,
         sizeClasses.text,
@@ -140,6 +148,11 @@ export function SymbolAvatar({
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
+          onLoad={(event) => {
+            if (event.currentTarget.naturalWidth === 0) {
+              setFailedLogoUrl(logoUrl);
+            }
+          }}
           onError={() => setFailedLogoUrl(logoUrl)}
         />
       ) : (

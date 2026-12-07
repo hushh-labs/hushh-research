@@ -1033,7 +1033,7 @@ export function KaiMarketPreviewView() {
                 <section className="min-w-0" aria-label="Market movers">
                   <OneMarketSectionHeader title="Market movers" />
                   <SurfaceCard><SurfaceCardContent className={marketBriefingStyles.cardBody}>
-                  <OneMarketMovers groups={moverGroups} linkable={!inIndia} balanced={inIndia} onSelect={row => setSelectedMover({ row, market: inIndia ? "IN" : "US" })}
+                  <OneMarketMovers groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={row => setSelectedMover({ row, market: inIndia ? "IN" : "US" })}
                     note={[
                       effectivePayload?.movers?.stale ? "Saved prices" : null,
                       inIndia && effectivePayload?.movers?.universe_size

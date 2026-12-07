@@ -10,6 +10,7 @@ Key Responsibilities:
 - Earnings call interpretation
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -84,33 +85,58 @@ class SentimentAgent(HushhAgent):
 
         logger.info("[Sentiment] Orchestrating analysis for %s (user=[redacted])", ticker)
 
-        # Operon 1: Fetch news articles (with consent check)
+        # Operon 1: Fetch news articles and market snapshot concurrently
+        from hushh_mcp.operons.kai import fetchers as kai_fetchers
         from hushh_mcp.operons.kai.fetchers import (
             RealtimeDataUnavailable,
             fetch_market_data,
             fetch_market_news,
+            fetch_yahoo_finance_news,
         )
 
-        news_articles = []
+        news_articles: List[Dict[str, Any]] = []
         realtime_news_detail: str | None = None
-        try:
-            news_articles = await fetch_market_news(ticker, user_id, consent_token)
-        except PermissionError as e:
-            logger.error(f"[Sentiment] News access denied: {e}")
-            raise
-        except RealtimeDataUnavailable as e:
-            realtime_news_detail = e.detail
-            logger.warning(f"[Sentiment] Realtime news unavailable for {ticker}: {e.detail}")
-        except Exception as e:
-            logger.error(f"[Sentiment] News fetch failed: {e}")
-            raise
-
         market_data: Optional[Dict[str, Any]] = None
-        try:
-            # Reuse quote cache pipeline so sentiment reasoning is anchored to latest price context.
-            market_data = await fetch_market_data(ticker, user_id, consent_token)
-        except Exception as e:
-            logger.warning(f"[Sentiment] Market snapshot unavailable for {ticker}: {e}")
+
+        news_outcome, market_outcome = await asyncio.gather(
+            fetch_market_news(ticker, user_id, consent_token),
+            fetch_market_data(ticker, user_id, consent_token),
+            return_exceptions=True,
+        )
+
+        if isinstance(news_outcome, PermissionError):
+            logger.error(f"[Sentiment] News access denied: {news_outcome}")
+            raise news_outcome
+        if isinstance(news_outcome, RealtimeDataUnavailable):
+            realtime_news_detail = news_outcome.detail
+            logger.warning(
+                f"[Sentiment] Realtime news unavailable for {ticker}: {news_outcome.detail}"
+            )
+        elif isinstance(news_outcome, BaseException):
+            logger.error(f"[Sentiment] News fetch failed: {news_outcome}")
+            raise news_outcome
+        else:
+            news_articles = list(news_outcome or [])
+
+        if isinstance(market_outcome, dict):
+            market_data = market_outcome
+        elif isinstance(market_outcome, BaseException):
+            logger.warning(
+                f"[Sentiment] Market snapshot unavailable for {ticker}: {market_outcome}"
+            )
+
+        # If primary news providers returned empty/unavailable in live mode, try keyless Yahoo News
+        # so sentiment reasoning still has fresh headlines instead of a blank neutral fallback.
+        is_live_news_fetcher = (
+            getattr(kai_fetchers.fetch_market_news, "__module__", "") == kai_fetchers.__name__
+        )
+        if not news_articles and is_live_news_fetcher:
+            try:
+                news_articles = await fetch_yahoo_finance_news(ticker, news_count=10)
+            except Exception as yahoo_err:
+                logger.debug(
+                    "[Sentiment] Yahoo news fallback skipped for %s: %s", ticker, yahoo_err
+                )
 
         if not news_articles:
             summary = (

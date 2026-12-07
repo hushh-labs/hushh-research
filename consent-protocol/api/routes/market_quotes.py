@@ -27,13 +27,18 @@ nothing derived from anyone's holdings, picks or vault. It is the same public po
 import hashlib
 import logging
 import math
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
 from api.routes.kai._market_presentation import quote_observation_fields
 from api.routes.kai.market_insights import _get_or_refresh_public_module
+from hushh_mcp.market_data.ports import MarketDataRequest
 from hushh_mcp.operons.kai.fetchers import fetch_market_data_batch
+from hushh_mcp.services.market_cache_store import get_market_cache_store_service
+from hushh_mcp.services.market_provider_cache import _resolve_closed_shared_quote_fallback
+from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
 from hushh_mcp.types import UserID
 
 logger = logging.getLogger(__name__)
@@ -116,6 +121,7 @@ async def public_market_quotes(
             raise RuntimeError("public_quotes_unavailable")
         return {"quotes": quotes if isinstance(quotes, dict) else {}}
 
+    cache_key = quotes_cache_key(requested)
     try:
         (
             payload,
@@ -124,12 +130,32 @@ async def public_market_quotes(
             cache_tier,
             cache_hit,
         ) = await _get_or_refresh_public_module(
-            key=quotes_cache_key(requested),
+            key=cache_key,
             fresh_ttl_seconds=FRESH_TTL_SECONDS,
             stale_ttl_seconds=STALE_TTL_SECONDS,
             fetcher=load,
             warm_source="public_quotes",
         )
+    except MarketPriceRefreshPaused:
+        # When US markets are closed and this exact batch hash has never been cached,
+        # replay last-close quotes already stored in shared picks/history caches
+        # instead of failing with 503.
+        fallback_quotes = await _resolve_closed_shared_quote_fallback(
+            MarketDataRequest("quotes", tuple(requested)),
+            key=cache_key,
+            moment=datetime.now(timezone.utc),
+            store=get_market_cache_store_service(),
+        )
+        if isinstance(fallback_quotes, dict) and fallback_quotes:
+            payload = {"quotes": fallback_quotes}
+            stale = True
+            age_seconds = 0
+            cache_tier = "memory"
+            cache_hit = True
+        else:
+            raise HTTPException(
+                status_code=503, detail="Market quotes are temporarily unavailable."
+            )
     except Exception:
         logger.error("market.public_quotes.error", exc_info=True)
         raise HTTPException(status_code=503, detail="Market quotes are temporarily unavailable.")
