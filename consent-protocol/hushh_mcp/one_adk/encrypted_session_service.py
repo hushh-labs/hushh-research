@@ -342,7 +342,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         inv_order: list[str] = []
         seen_inv: set[str] = set()
         for ev in events:
-            inv_id = getattr(ev, "invocation_id", None) or getattr(ev, "id", "")
+            inv_id = str(getattr(ev, "invocation_id", None) or getattr(ev, "id", None) or "")
             if inv_id not in seen_inv:
                 seen_inv.add(inv_id)
                 inv_order.append(inv_id)
@@ -352,10 +352,10 @@ class EncryptedAdkSessionService(BaseSessionService):
         compacted: list[Event] = []
         changed = False
         for ev in events:
-            inv_id = getattr(ev, "invocation_id", None) or getattr(ev, "id", "")
+            inv_id = str(getattr(ev, "invocation_id", None) or getattr(ev, "id", None) or "")
             content = getattr(ev, "content", None)
             parts = list(getattr(content, "parts", None) or []) if content is not None else []
-            if inv_id in protected_invs or not parts:
+            if inv_id in protected_invs or content is None or not parts:
                 compacted.append(ev)
                 continue
             new_parts = []
