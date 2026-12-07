@@ -43,7 +43,10 @@ _REAL_MIGRATION_FILES = [
     "232_drive_document_sharing.sql",
     "242_drive_live_query_requests.sql",
     "300_pkm_answer_requests.sql",
+    "365_one_product_activity_observations.sql",
+    "366_one_product_activity_correlation.sql",
     "447_finance_advisor_handshake.sql",
+    "450_one_attempt_email_outbox.sql",
     "473_calendar_holds.sql",
     "479_one_lifecycle_reminder_emails.sql",
 ]
@@ -74,10 +77,14 @@ async def _exercise_real_postgres_sweeps(
                 END IF;
               END LOOP;
             END $$;
+            CREATE TABLE IF NOT EXISTS public.connections (id UUID PRIMARY KEY, status TEXT);
+            CREATE TABLE IF NOT EXISTS public.direct_message_blocks (id UUID PRIMARY KEY);
+            CREATE OR REPLACE FUNCTION public.install_account_deletion_write_guards()
+              RETURNS VOID LANGUAGE plpgsql AS $$ BEGIN END $$;
             """
         )
 
-        # Replay all 15 real production migrations verbatim
+        # Replay all 18 real production migrations verbatim
         await apply_manifest_entries(
             conn,
             build_manifest_entries(MIGRATIONS, _REAL_MIGRATION_FILES),
