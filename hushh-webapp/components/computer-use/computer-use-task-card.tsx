@@ -666,17 +666,17 @@ export function ComputerUseTaskCard({
       aria-label="Browser task"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+        <div className="min-w-[170px] flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${backgroundStatusDot}`} />
             <span
               data-testid="browser-chip-title"
-              className="text-[13px] font-semibold leading-[1.35] tracking-[-0.01em] text-foreground"
+              className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-[1.35] tracking-[-0.01em] text-foreground"
             >
               {headerTitle}
             </span>
             {verifiedDomain ? (
-              <span className="truncate font-mono text-[11px] leading-tight text-muted-foreground">
+              <span className="min-w-0 truncate font-mono text-[11px] leading-tight text-muted-foreground">
                 {verifiedDomain}
               </span>
             ) : null}

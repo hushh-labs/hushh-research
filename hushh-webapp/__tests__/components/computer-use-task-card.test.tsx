@@ -1668,3 +1668,58 @@ it("hands control directly to the owner when clicking the live canvas while One 
   );
   view.unmount();
 });
+
+it("keeps browser status chip title on a single line and auto-reconnects transient preview drops", async () => {
+  vi.useFakeTimers();
+  try {
+    const wire = transport();
+    vi.mocked(wire.read).mockResolvedValue(
+      snapshot({
+        phase: "running",
+        controlOwner: "agent",
+        approvedOrigins: ["https://www.berkshirehathaway.com"],
+      }),
+    );
+    let calls = 0;
+    vi.mocked(wire.watchFrames).mockImplementation(async (_b, signal) => {
+      calls += 1;
+      if (calls === 1) {
+        throw new Error("BROWSER_FRAME_UNAVAILABLE");
+      }
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    });
+
+    const view = render(
+      <WorkspaceSplitPaneProvider>
+        <ComputerUseTaskCard binding={binding} transport={wire} />
+        <WorkspaceSplitPaneDock />
+      </WorkspaceSplitPaneProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const chipTitle = screen.getByTestId("browser-chip-title");
+    expect(chipTitle.className).toContain("whitespace-nowrap");
+    expect(chipTitle.className).toContain("shrink-0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/Preview disconnected/i)).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/Preview disconnected/i)).toBeNull();
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});

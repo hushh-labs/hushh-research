@@ -154,7 +154,7 @@ def build_open_ended_ask_surface(
                     "density": "default",
                 },
                 {
-                    "label": f"Send to {recipient_name}",
+                    "label": "Send request",
                     "intent": "confirm_open_ended_request",
                     "variant": "primary",
                     "semanticRole": "action",
