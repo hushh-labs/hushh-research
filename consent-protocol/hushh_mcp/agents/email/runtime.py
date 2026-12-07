@@ -669,6 +669,21 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                 ],
             },
         },
+        # Optional: what a message says was done or called off, kept so a request read later can be
+        # linked to it. Not required, so an answer without it is exactly the answer it always was.
+        "settled": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "thread": _S,
+                    "outcome": {"type": "STRING", "enum": ["completed", "cancelled"]},
+                    "about": _S,
+                    "evidence": {"type": "ARRAY", "items": _BRIEF_QUOTE},
+                },
+                "required": ["thread", "outcome", "about", "evidence"],
+            },
+        },
         "none_reason": _S,
     },
     "required": ["attention", "updates", "reminders", "threads", "links", "none_reason"],

@@ -39,6 +39,13 @@ MAX_ANCHORS = 12
 OTHERS_LIMIT = 8
 FILLER_LIMIT = 4
 _RAW_LINK_GUARD = 24
+# What a conversation may keep of a message that says something was done or called off when nothing
+# the owner holds open was there to settle yet (the closing mail was read before the request it
+# closes), and for how long such a statement can still settle a request read later.
+MAX_CLOSINGS = 2
+CLOSING_RETENTION_DAYS = 120
+_ABOUT_MIN, _ABOUT_MAX = 6, 140
+_RAW_CLOSING_GUARD = 8
 _TIE_MIN, _TIE_MAX = 4, 60
 _QUOTE_FROM_FINDING = 320
 _REMINDER_HORIZON_DAYS = 400
@@ -247,6 +254,34 @@ def update_finding(
     }
 
 
+def closing_finding(
+    thread: str, closing: dict[str, Any], addresses: frozenset[str], anchors: frozenset[str]
+) -> dict[str, Any] | None:
+    """A saved statement that something was done or called off, offered like any other finding so a
+    request read later can be linked to it. It is never shown to the owner and never a link target."""
+    evidence = closing.get("evidence") if isinstance(closing.get("evidence"), dict) else {}
+    quote = str(evidence.get("quote") or "")
+    if not closing.get("id") or not quote or closing.get("outcome") not in OUTCOMES:
+        return None
+    about = str(closing.get("about") or "")
+    return {
+        "thread": thread,
+        "kind": "closing",
+        "target_kind": None,
+        "key": str(closing["id"]),
+        "title": about,
+        "person": evidence.get("from"),
+        "date": None,
+        "on": str(closing.get("on") or evidence.get("on") or ""),
+        "quote": quote[:_QUOTE_FROM_FINDING],
+        "text": f"{about} {quote}",
+        "evidence": evidence,
+        "addresses": addresses,
+        "anchors": anchors,
+        "outcome": closing["outcome"],
+    }
+
+
 def select_others(
     findings: list[dict[str, Any]],
     profiles: list[Profile],
@@ -296,7 +331,7 @@ def select_others(
             (
                 f
                 for score, f in scored
-                if score == 0 and f["kind"] != "update" and id(f) not in taken
+                if score == 0 and f["kind"] not in ("update", "closing") and id(f) not in taken
             ),
             key=soon,
         )
@@ -319,6 +354,8 @@ def prompt_entries(others: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             entry["from"] = finding["person"]
         if finding.get("date"):
             entry["date"] = finding["date"]
+        if finding.get("outcome"):
+            entry["outcome"] = finding["outcome"]
         out.append(entry)
     return out
 
@@ -406,6 +443,68 @@ def verify_links(
         if held is None or (link["on"], link["id"]) > (held["on"], held["id"]):
             accepted[slot] = link
     return list(accepted.values()), dict(rejected)
+
+
+def verify_closings(
+    raw: Any,
+    packet: Any,
+    *,
+    owner_user_id: str,
+    account: str,
+    seal: Any,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """The statements the model found that something was done or called off, kept when proved.
+
+    A statement is a real message, quoted exactly, written no later than today, in a conversation of
+    the packet, with a short plain description of what it settles. It names no request: the request it
+    settles may not have been read yet, and is linked later, by the same checks as any link. Never
+    raises for a bad item: one that fails costs only itself.
+    """
+    from hushh_mcp.services import mail_overview_brief as brief
+
+    rejected: Counter[str] = Counter()
+    kept: dict[str, dict[str, Any]] = {}
+    if not isinstance(raw, list):
+        return [], {}
+    aliases = {message.thread for message in packet.messages}
+    for item in raw[:_RAW_CLOSING_GUARD]:
+        try:
+            if not isinstance(item, dict):
+                raise brief.Reject("closing_shape")
+            if item.get("outcome") not in OUTCOMES:
+                raise brief.Reject("closing_outcome")
+            alias = item.get("thread")
+            if alias not in aliases:
+                raise brief.Reject("closing_thread")
+            about = " ".join(str(item.get("about") or "").split())
+            if not _ABOUT_MIN <= len(about) <= _ABOUT_MAX:
+                raise brief.Reject("closing_about_length")
+            evidence_raw = item.get("evidence")
+            if not isinstance(evidence_raw, list) or len(evidence_raw) != 1:
+                raise brief.Reject("closing_evidence_count")
+            message, quote = brief._quote(evidence_raw[0], packet, alias)
+            if message.at.date() > packet.today:
+                raise brief.Reject("closing_future")
+            evidence = brief._evidence_out(
+                [(message, quote)], owner_user_id=owner_user_id, account=account, seal=seal
+            )[0]
+        except brief.Reject as exc:
+            rejected[str(exc)] += 1
+            continue
+        identity = str(evidence["source_id"])
+        kept[identity] = {
+            "id": "cls_"
+            + hashlib.sha256(f"{owner_user_id}|{account}|{identity}".encode("utf-8")).hexdigest()[
+                :20
+            ],
+            "outcome": item["outcome"],
+            "about": about,
+            "on": evidence["on"],
+            "evidence": evidence,
+            "_thread": message.thread_id,
+        }
+    newest = sorted(kept.values(), key=lambda closing: (closing["on"], closing["id"]), reverse=True)
+    return newest, dict(rejected)
 
 
 def _verify_link(

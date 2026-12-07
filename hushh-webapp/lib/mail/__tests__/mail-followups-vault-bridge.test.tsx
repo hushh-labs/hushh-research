@@ -155,6 +155,54 @@ it("starts on vault unlock in Chat and writes only the opted-in task from its cu
   expect(mocks.schedulerControl).not.toHaveBeenCalled();
 });
 
+async function runWatch(answer: Record<string, unknown>) {
+  const { TodoListPkmService, buildTodo } =
+    await vi.importActual<typeof import("@/lib/services/todo-list-pkm-service")>(
+      "@/lib/services/todo-list-pkm-service",
+    );
+  const watched = {
+    ...buildTodo({ id: task.id, title: promise.title, source: "gmail", type: "automatic" }),
+    ...task, personalReminder: reminder,
+  };
+  let stored: Record<string, unknown> = { _private: { tasks: [watched] } };
+  vi.mocked(PersonalKnowledgeModelService.loadDomainData).mockImplementation(async () => stored);
+  vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockImplementation(async (write) => {
+    const plan = await write.build({
+      currentDomainData: stored, currentManifest: null, currentEncryptedDomain: null,
+      baseFullBlob: {}, attempt: 0, upgradedInSession: false,
+    });
+    await write.beforeEffect?.();
+    stored = plan.domainData;
+    return { success: true, saveState: "saved", fullBlob: {} };
+  });
+  mocks.load.mockImplementation(TodoListPkmService.load);
+  mocks.update.mockImplementation(TodoListPkmService.updateMail);
+  mocks.check.mockResolvedValue(answer);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce());
+  const { tasks: saved } = await TodoListPkmService.load(session);
+  return saved.find((item) => item.id === task.id);
+}
+
+it("closes a follow-up whose request a later email withdrew and cancels its reminder", async () => {
+  const later = "ms1.withdrawing-message-source";
+  expect(await runWatch({ source: later, filename: null, outcome: "cancelled" })).toMatchObject({
+    status: "done",
+    mailFollowup: { watching: false, received: { source: later, filename: null, outcome: "cancelled" } },
+    personalReminder: { ...reminder, state: "cancelled" },
+  });
+});
+
+it("moves the date of a follow-up a later email changed, on the same task and with its reminder kept", async () => {
+  const later = "ms1.moving-message-source-xx";
+  expect(await runWatch({ source: null, filename: null, due: { due: "2026-12-20", source: later } })).toMatchObject({
+    status: "pending",
+    date: "2026-12-20",
+    mailFollowup: { due_date: "2026-12-20", watching: true },
+    personalReminder: reminder,
+  });
+});
+
 it("keeps a promise open when the file that arrived cannot be read, and completes it only when the owner confirms", async () => {
   const { TodoListPkmService, buildTodo } =
     await vi.importActual<typeof import("@/lib/services/todo-list-pkm-service")>(

@@ -642,6 +642,7 @@ export const TodoListPkmService = {
     | { reviewed: true }
     | { arrived: NonNullable<MailFollowup["arrived"]> }
     | { confirmArrived: true }
+    | { due: { due: string; source: string } }
     | { sent: NonNullable<MailFollowup["sent"]>; keepOpen?: boolean }
     | { draft: NonNullable<MailFollowup["draft"]> }, isCurrent?: () => boolean, verifyAuthority?: () => Promise<void>) {
     const expected = task.mailFollowup;
@@ -650,7 +651,7 @@ export const TodoListPkmService = {
     const autoSettle = "received" in change && (expected.watching === true || !!expected.draftPlan) && !!verifyAuthority;
     const autoDraft = "draft" in change && !!verifyAuthority;
     // A file the watch found but could not read is recorded by the watch. Confirming it is the owner's.
-    const autoArrive = "arrived" in change && !!verifyAuthority;
+    const autoArrive = ("arrived" in change || "due" in change) && !!verifyAuthority;
     return write(persistence, autoSettle || autoDraft || autoArrive ? "one_todo_list_mail_watch" : "one_todo_list_gmail_follow_up", `one_todo_list:mail:${task.id}:${crypto.randomUUID()}`,
       current => {
         if (!current.tasks.some(row => row.id === task.id)) throw new Error("This task no longer exists.");
@@ -664,6 +665,11 @@ export const TodoListPkmService = {
           // Idempotent: a task already settled, or already holding this file, is left as it is.
           if (row.status !== "pending" || item.received || item.arrived?.source === change.arrived.source) return row;
           return { ...row, mailFollowup: followupSchema.parse({ ...item, arrived: change.arrived }), updatedAt: now };
+        }
+        if ("due" in change) {
+          // A later email moved the date: the same task takes it, once. A settled task is left alone.
+          if (row.status !== "pending" || item.received || item.due_date === change.due.due) return row;
+          return { ...row, date: change.due.due, mailFollowup: followupSchema.parse({ ...item, due_date: change.due.due }), updatedAt: now };
         }
         if ("sent" in change) {
           // Only a send Gmail confirmed gets here. A reply to something the owner owed settles that

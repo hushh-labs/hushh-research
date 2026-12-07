@@ -40,6 +40,8 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
       filename: z.string().max(255).nullable(),
       /** The file arrived but could not be read here, so the owner checks it is the right one. */
       review: z.boolean().optional(),
+      /** A later email in another conversation closed the request: it was done, or it was withdrawn. */
+      outcome: z.enum(["completed", "cancelled"]).optional(),
     })
     .optional(),
   /**
