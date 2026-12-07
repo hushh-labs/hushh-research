@@ -79,6 +79,10 @@ async def _exercise_real_postgres_sweeps(
             END $$;
             CREATE TABLE IF NOT EXISTS public.connections (id UUID PRIMARY KEY, status TEXT);
             CREATE TABLE IF NOT EXISTS public.direct_message_blocks (id UUID PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS public.account_deletion_tombstones (
+              user_id_hash TEXT,
+              cleanup_intent_kind TEXT
+            );
             CREATE OR REPLACE FUNCTION public.install_account_deletion_write_guards()
               RETURNS VOID LANGUAGE plpgsql AS $$ BEGIN END $$;
             """
