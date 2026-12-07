@@ -410,7 +410,8 @@
     "475_open_ended_negotiation_escrow_and_push.sql",
     "476_open_ended_answer_revocation_and_disposal.sql",
     "477_unified_shared_ciphertext_envelopes.sql",
-    "478_live_file_grants.sql"
+    "478_live_file_grants.sql",
+    "479_one_lifecycle_reminder_emails.sql"
   ],
   "environment_overlays": {
     "uat": [

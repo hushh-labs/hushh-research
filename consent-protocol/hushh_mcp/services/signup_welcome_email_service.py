@@ -274,6 +274,13 @@ async def unsubscribe_welcome_followups(token: str) -> dict[str, Any]:
     Database or pool failures are intentionally never swallowed so callers
     surface `503` instead of a false-positive `200`.
     """
+    if str(token or "").strip().startswith("lifecycle."):
+        from hushh_mcp.services.one_lifecycle_reminder_service import (
+            unsubscribe_lifecycle_reminders,
+        )
+
+        return await unsubscribe_lifecycle_reminders(token)
+
     from db.connection import get_pool
 
     claims = _parse_welcome_unsubscribe_token(token)

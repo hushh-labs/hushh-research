@@ -60,6 +60,9 @@ function knownOrigins(): string[] {
     "https://one.hushh.ai",
     "https://uat.one.hushh.ai",
     "https://dev.one.hushh.ai",
+    "https://one.hussh.ai",
+    "https://uat.one.hussh.ai",
+    "https://dev.one.hussh.ai",
   ];
   return origins.filter(Boolean);
 }
@@ -97,8 +100,23 @@ export function resolveDeepLinkPath(rawUrl: string): string | null {
 
   const origin = `${parsed.protocol}//${parsed.host}`;
   if (!knownOrigins().includes(origin)) return null;
-  if ([ROUTES.PROFILE_ACCOUNT, ROUTES.PROFILE_PAYOUTS].some(route => route === parsed.pathname) &&
-      !commerceReturnAttempt(parsed.pathname + parsed.search + parsed.hash)) return null;
+  if (parsed.pathname.startsWith("/email/unsubscribe")) return null;
+  const fullPath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  if (
+    parsed.pathname === ROUTES.PROFILE_ACCOUNT &&
+    parsed.hash === "#email-updates" &&
+    !parsed.search
+  ) {
+    return fullPath;
+  }
+  if (
+    [ROUTES.PROFILE_ACCOUNT, ROUTES.PROFILE_PAYOUTS].some(
+      (route) => route === parsed.pathname,
+    ) &&
+    !commerceReturnAttempt(fullPath)
+  ) {
+    return null;
+  }
 
   // Never route a real invite token to a dynamic page that the native static
   // export did not emit. This is only a transport alias, not an acceptance.
