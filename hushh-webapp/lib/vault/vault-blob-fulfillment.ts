@@ -726,17 +726,19 @@ export async function inspectLocalVaultStatements(params: {
       }
       if (queue.length > 0) hitScanLimit = true;
 
-      try {
-        const trashPage = await FilesService.list(PRIVATE_FILES_ROOT_PARENT, "", true);
-        for (const entry of trashPage?.entries ?? []) {
-          if (entry.state !== "trashed") continue;
-          trashedIds.add(entry.id);
-          if (entry.receivedHash) trashedHashes.add(entry.receivedHash);
-          const tName = (entry.name || entry.originalName || "").trim().toLowerCase();
-          if (tName && entry.size > 0) trashedNameSizes.add(`${tName}::${entry.size}`);
+      if (pkmCandidates.length > 0) {
+        try {
+          const trashPage = await FilesService.list(PRIVATE_FILES_ROOT_PARENT, "", true);
+          for (const entry of trashPage?.entries ?? []) {
+            if (entry.state !== "trashed") continue;
+            trashedIds.add(entry.id);
+            if (entry.receivedHash) trashedHashes.add(entry.receivedHash);
+            const tName = (entry.name || entry.originalName || "").trim().toLowerCase();
+            if (tName && entry.size > 0) trashedNameSizes.add(`${tName}::${entry.size}`);
+          }
+        } catch {
+          // Non-fatal if trash listing is unavailable.
         }
-      } catch {
-        // Non-fatal if trash listing is unavailable.
       }
 
       return {
