@@ -804,6 +804,33 @@ test("inbox search keyboard keeps a completed command visible and dismissible", 
   await expect(page.locator("[data-bottom-shell-navigation-slot]")).toBeVisible();
   expect(errors).toEqual([]);
 });
+test("Messages fills the viewport when global shell styles load last", async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await mount(page, false, false, true);
+  // Production may load the shared shell rule after the route's CSS module.
+  await page.addStyleTag({ content: '.app-page-shell[data-app-shell-width="expanded"] { max-width: 96rem; }' });
+  const canvas = page.locator('[data-direct-message-page]');
+  const expectFullWidth = async () => {
+    const box = (await canvas.boundingBox())!;
+    expect(Math.abs(box.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.width - 2560)).toBeLessThanOrEqual(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  };
+  await expectFullWidth();
+  await page.getByRole("button", { name: /^Maya Rao/ }).click();
+  await expect(page.getByRole("textbox", { name: "Message Maya Rao" })).toBeVisible();
+  await expectFullWidth();
+  await page.getByRole("tab", { name: "Circles 3" }).click();
+  await expect(page.locator('[data-circle-messages-pane]')).toBeVisible();
+  await expectFullWidth();
+  // Changing the effective viewport models browser zoom without a reload.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('[data-circle-messages-pane]')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await expectFullWidth();
+});
+
 for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [768, 500], [768, 852], [959, 852], [960, 852], [1024, 499], [1024, 500], [1024, 768], [1100, 500], [1440, 1000], [1920, 1080], [2560, 1440], [844, 390]]) {
   test(`keeps chat navigation and keyboard controls reachable at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width: width!, height: height! });

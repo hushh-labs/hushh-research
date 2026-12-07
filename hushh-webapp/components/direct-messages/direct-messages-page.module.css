@@ -1179,7 +1179,7 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
 /* The earlier Chats visual language uses the shared app tokens and chrome.
    Both pane headers share one track, while the transcript and composer keep
    space above the retained shared composer and navigation. */
-.shell[data-app-shell-width] {
+.shell:global(.app-page-shell)[data-app-shell-width] {
   --messages-top-clearance: var(--app-safe-area-top-effective, 0px);
   width: 100%;
   max-width: none;
