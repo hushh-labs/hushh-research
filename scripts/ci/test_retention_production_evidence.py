@@ -345,10 +345,26 @@ class ProductionGuardEvidenceTest(unittest.TestCase):
                 path: {"sha": blob, "size": size}
                 for path, (blob, size) in profile.items()
             }
+            profile_log = log.replace(sha, profile_sha)
+            command = evidence.MANUAL_STATIC_PREPARE_COMMANDS.get(profile_sha)
+            if command is not None:
+                following = evidence.PREPARE_COMMAND[5]
+                lines = profile_log.splitlines()
+                position = next(i for i, line in enumerate(lines) if following in line)
+                lines.insert(position, lines[position].replace(following, command[5]))
+                profile_log = "\n".join(lines)
+                self.assertIsNone(
+                    qualify(
+                        {**run, "head_sha": profile_sha},
+                        {**job, "head_sha": profile_sha},
+                        log.replace(sha, profile_sha),
+                        profile_blobs,
+                    )
+                )
             proof = qualify(
                 {**run, "head_sha": profile_sha},
                 {**job, "head_sha": profile_sha},
-                log.replace(sha, profile_sha),
+                profile_log,
                 profile_blobs,
             )
             self.assertEqual(
