@@ -41,7 +41,10 @@ import {
   OpenEndedAskA2uiView,
   OpenEndedOwnerFulfillmentCard,
   buildCompactActivityReceiptRecord,
+  resolveReceiptEyebrow,
 } from "@/components/agent/open-ended-fulfillment-card";
+import { AnswerRequestCard } from "@/components/consent/answer-request-card";
+import { nativeFeedbackToast } from "@/lib/capacitor/native-feedback";
 import { bindFilesConnection } from "@/lib/files/connection";
 import { FilesService, type FileEntry } from "@/lib/files/service";
 import { getActiveA2uiMorphySummary } from "@/lib/a2ui/active-bridge-registry";
@@ -891,6 +894,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(view.getByText("Not in Files yet")).toBeTruthy();
     });
 
+    const toastSpy = vi.spyOn(nativeFeedbackToast, "info");
     // Simulate remote requester acceptance of $12 counter-offer
     view.rerender(
       <OpenEndedOwnerFulfillmentCard
@@ -905,6 +909,10 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     await waitFor(() => {
       expect(view.getByTestId("owner-offer-accepted-banner")).toBeTruthy();
     });
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Ready to share."),
+      { id: `answer-request:answer_request_offer_accepted:${baseRequest.requestId}` },
+    );
 
     // Clicking Check with One when missing locally routes the general core-abstraction prompt
     fireEvent.click(view.getByRole("button", { name: "Check with One" }));
@@ -921,6 +929,529 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     window.dispatchEvent(
       new CustomEvent("hussh:pod-files-updated", { detail: { source: "browser_download" } }),
     );
+    view.unmount();
+  });
+
+  it("excludes trashed Private Files and deleted privateFileId-linked statement blobs from vault inspection", async () => {
+    const trashedBytes = new TextEncoder().encode("%PDF-1.7\nTrashed Letter\n%%EOF");
+    const trashedSha = await sha256Hex(trashedBytes);
+    const purgedBytes = new TextEncoder().encode("%PDF-1.7\nPurged Letter\n%%EOF");
+    const purgedSha = await sha256Hex(purgedBytes);
+    const activeBytes = new TextEncoder().encode("%PDF-1.7\nActive Letter\n%%EOF");
+    const activeSha = await sha256Hex(activeBytes);
+
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue({
+      statements: {
+        items: [
+          { sha256: trashedSha, privateFileId: "file-trashed-1" },
+          { sha256: purgedSha, privateFileId: "file-purged-1" },
+          { sha256: activeSha, privateFileId: "file-active-1" },
+        ],
+      },
+      _private: {
+        statement_blobs: [
+          {
+            fileId: "vault_trashed",
+            fileName: "old-trashed.pdf",
+            bytes: trashedBytes.byteLength,
+            sha256: trashedSha,
+            institution: "Brokerage",
+            pdfBase64: encodeBytesToBase64(trashedBytes),
+          },
+          {
+            fileId: "vault_purged",
+            fileName: "old-purged.pdf",
+            bytes: purgedBytes.byteLength,
+            sha256: purgedSha,
+            institution: "Brokerage",
+            pdfBase64: encodeBytesToBase64(purgedBytes),
+          },
+          {
+            fileId: "vault_active",
+            fileName: "fresh-active.pdf",
+            bytes: activeBytes.byteLength,
+            sha256: activeSha,
+            institution: "Brokerage",
+            pdfBase64: encodeBytesToBase64(activeBytes),
+          },
+        ],
+      },
+    });
+
+    const releaseConnection = bindFilesConnection(
+      {
+        ownerId: "manish_uid",
+        request: async () => new Response(null, { status: 200 }),
+        check: () => undefined,
+      },
+      false,
+    );
+    try {
+      vi.spyOn(FilesService, "list").mockImplementation(async (parent, _cursor = "", trash = false) => {
+        if (trash) {
+          return {
+            entries: [
+              {
+                id: "file-trashed-1",
+                name: "old-trashed.pdf",
+                originalName: "old-trashed.pdf",
+                parent: "root",
+                kind: "file",
+                size: trashedBytes.byteLength,
+                received: trashedBytes.byteLength,
+                receivedHash: trashedSha,
+                state: "trashed",
+                revision: 2,
+              },
+            ],
+            cursor: "",
+            chunkBytes: 4 * 1024 * 1024,
+          };
+        }
+        if (parent === "root") {
+          return {
+            entries: [
+              {
+                id: "trashed-dir",
+                name: "Old Folder",
+                originalName: "Old Folder",
+                parent: "root",
+                kind: "folder",
+                size: 0,
+                received: 0,
+                receivedHash: "",
+                state: "trashed",
+                revision: 2,
+              },
+              {
+                id: "file-active-1",
+                name: "fresh-active.pdf",
+                originalName: "fresh-active.pdf",
+                parent: "root",
+                kind: "file",
+                size: activeBytes.byteLength,
+                received: activeBytes.byteLength,
+                receivedHash: activeSha,
+                state: "ready",
+                revision: 1,
+              },
+            ],
+            cursor: "",
+            chunkBytes: 4 * 1024 * 1024,
+          };
+        }
+        return {
+          entries: [
+            {
+              id: "inside-trashed-dir",
+              name: "ghost.pdf",
+              originalName: "ghost.pdf",
+              parent,
+              kind: "file",
+              size: 512,
+              received: 512,
+              receivedHash: "9".repeat(64),
+              state: "ready",
+              revision: 1,
+            },
+          ],
+          cursor: "",
+          chunkBytes: 4 * 1024 * 1024,
+        };
+      });
+
+      const inspection = await inspectLocalVaultStatements({
+        userId: "manish_uid",
+        vaultKey: "test-vault-key",
+        vaultOwnerToken: "test-vault-owner-token",
+        institution: "Brokerage",
+      });
+
+      expect(inspection.status).toBe("ready_in_vault");
+      expect(inspection.candidates.map((c) => c.fileName)).toEqual(["fresh-active.pdf"]);
+    } finally {
+      releaseConnection();
+    }
+  });
+
+  it("renders declined receipt as a slim Request row (never Shared) and uses No change when keeping a share active", async () => {
+    expect(
+      resolveReceiptEyebrow({ v: 1, kind: "request_declined", id: "r1", status: "declined", cents: 0 }),
+    ).toBe("Request");
+    expect(
+      resolveReceiptEyebrow({ v: 1, kind: "request_declined", id: "r2", status: "not_found", cents: 0 }),
+    ).toBe("Request");
+    expect(
+      resolveReceiptEyebrow({ v: 1, kind: "ask_cancelled", id: "r3", status: "cancelled", cents: 0 }),
+    ).toBe("Request");
+    expect(
+      resolveReceiptEyebrow({ v: 1, kind: "ask_sent", id: "r4", status: "awaiting_owner", cents: 500 }),
+    ).toBe("Request");
+    expect(
+      resolveReceiptEyebrow({ v: 1, kind: "request_declined", id: "r5", status: "revoked", cents: 0 }),
+    ).toBe("Share");
+    expect(
+      resolveReceiptEyebrow({ v: 1, kind: "vault_blob_settled", id: "r6", status: "approved", cents: 1200 }),
+    ).toBe("Share");
+    expect(
+      resolveReceiptEyebrow({ v: 1, kind: "vault_blob_settled", id: "r7", status: "answered", cents: 1200 }),
+    ).toBe("Share");
+
+    const view = render(
+      <OpenEndedOwnerFulfillmentCard
+        request={{
+          requestId: "99999999-1111-4111-8111-111111111111",
+          requesterUserId: "chris_uid",
+          requesterDisplayName: "Chris Mercer",
+          question: "Share 2025 K-1 packet",
+          status: "declined",
+          engagementMode: "owner_deferred",
+          formatPreference: "pdf",
+          offeredAmountCents: 500,
+          remindMonthly: false,
+          periodStart: null,
+          periodEnd: null,
+          resolutionMode: null,
+          resolutionSkippedReason: null,
+          proposedScopes: [],
+        }}
+      />,
+    );
+
+    const receipt = view.getByTestId("compact-activity-receipt");
+    expect(receipt.getAttribute("data-receipt-variant")).toBe("slim");
+    expect(view.getByText("Request")).toBeTruthy();
+    expect(view.getByText("Declined")).toBeTruthy();
+    expect(view.queryByText("Shared")).toBeNull();
+
+    const toggle = receipt.querySelector("button[aria-expanded]");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle!);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    view.unmount();
+
+    const revokeCancelParsed = parseAgentToolResultExperience("propose_request_revocation", {
+      status: "proposal_ready",
+      openEndedAction: {
+        action: "revoke_and_dispose",
+        requestId: "99999999-1111-4111-8111-111111111112",
+        counterpartName: "Chris Mercer",
+        question: "Share 2025 K-1 packet",
+        fileName: "k1.pdf",
+        surface: {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "revoke_keep_test",
+            catalogId: ONE_A2UI_CATALOG,
+            components: [
+              { id: "root", component: "SurfaceCard", title: "Revoke access", children: ["actions"] },
+              {
+                id: "actions",
+                component: "ActionRow",
+                actions: [
+                  { label: "Keep shared", intent: "cancel_open_ended_action", variant: "outline" },
+                  { label: "Revoke & dispose", intent: "confirm_open_ended_revoke", variant: "destructive" },
+                ],
+              },
+            ],
+            dataModel: {},
+          },
+        },
+      },
+    });
+    expect(revokeCancelParsed?.type).toBe("one.open_ended_action.v1");
+    if (revokeCancelParsed && revokeCancelParsed.type === "one.open_ended_action.v1") {
+      const cancelView = render(<OpenEndedActionA2uiView experience={revokeCancelParsed} />);
+      fireEvent.click(cancelView.getByRole("button", { name: "Keep shared" }));
+      await waitFor(() => {
+        expect(cancelView.getByText("Kept shared")).toBeTruthy();
+        expect(cancelView.getByText("No change")).toBeTruthy();
+        expect(cancelView.queryByText("Cancelled")).toBeNull();
+      });
+      cancelView.unmount();
+    }
+  });
+
+  it("displays counter-offer optional note on AnswerRequestCard, passes note on requester counter, and shows Ready to unlock + single primary wallet Pay CTA", async () => {
+    authState.userId = "chris_uid";
+    const reqId = "99999999-2222-4222-8222-222222222222";
+    const ownerNote = "Includes the signed Q4 appendix PDF as well.";
+    vi.spyOn(AnswerRequestService, "inbox").mockResolvedValue([]);
+    vi.spyOn(AnswerRequestService, "gates").mockResolvedValue({
+      requests: true,
+      payments: true,
+      payouts: true,
+    });
+    const stateSpy = vi.spyOn(AnswerRequestService, "state").mockResolvedValue({
+      role: "requester",
+      requestStatus: "awaiting_owner",
+      question: "Share your signed Q4 brief",
+      requesterKeyReady: true,
+      deliveryRecipientKeyId: null,
+      negotiationState: "countered_by_owner",
+      negotiationRound: 2,
+      offeredAmountCents: 1200,
+      agreedAmountCents: null,
+      negotiationHistory: [
+        {
+          round: 1,
+          actor: "requester",
+          amountCents: 500,
+          note: "Initial offer",
+          at: "2026-12-06T10:00:00Z",
+        },
+        {
+          round: 2,
+          actor: "owner",
+          amountCents: 1200,
+          note: ownerNote,
+          at: "2026-12-06T10:05:00Z",
+        },
+      ],
+    } as never);
+    const paymentSpy = vi.spyOn(AnswerRequestService, "payment").mockResolvedValue({
+      requestStatus: "awaiting_owner",
+      orderStatus: null,
+      preparationStatus: "preparing",
+      amountCents: 1200,
+      reconciliationRequired: false,
+      answerDeadlineHours: 72,
+    } as never);
+    const counterSpy = vi.spyOn(AnswerRequestService, "counterOffer").mockResolvedValue({
+      requestId: reqId,
+      negotiationState: "countered_by_requester",
+      negotiationRound: 3,
+      offeredAmountCents: 1000,
+      negotiationHistory: [],
+    });
+
+    const view = render(<AnswerRequestCard requestId={reqId} embedded />);
+    await waitFor(() => {
+      const noteEl = view.getByTestId("requester-counter-offer-note");
+      expect(noteEl.textContent).toContain(ownerNote);
+    });
+
+    fireEvent.click(view.getByRole("button", { name: "Counter price" }));
+    fireEvent.change(view.getByLabelText("Counter price in USD"), { target: { value: "10" } });
+    fireEvent.change(view.getByTestId("requester-counter-note-input"), {
+      target: { value: "Meet at $10?" },
+    });
+    fireEvent.click(view.getByRole("button", { name: "Offer $10" }));
+    await waitFor(() => {
+      expect(counterSpy).toHaveBeenCalledWith("mock-firebase-token", reqId, {
+        amountCents: 1000,
+        note: "Meet at $10?",
+      });
+    });
+
+    // Verify accepted + ready banner shows "Ready to unlock" (not stale "Waiting for reply")
+    // and wallet-covered checkout renders full-width primary hussh Coins CTA + secondary card link.
+    const chrisKey = await ensureMarketplaceRecipientKey("chris_uid");
+    stateSpy.mockResolvedValue({
+      role: "requester",
+      requestStatus: "approved",
+      question: "Share your signed Q4 brief",
+      requesterKeyReady: true,
+      deliveryRecipientKeyId: chrisKey.keyId,
+      coverage: {
+        included: [{ scope: "attr.financial.statements", label: "Statements" }],
+        notIncluded: [],
+      },
+      negotiationState: "accepted",
+      negotiationRound: 2,
+      offeredAmountCents: 1200,
+      agreedAmountCents: 1200,
+    } as never);
+    paymentSpy.mockResolvedValue({
+      requestStatus: "approved",
+      orderStatus: "awaiting_payment",
+      preparationStatus: "ready",
+      amountCents: 1200,
+      reconciliationRequired: false,
+      answerDeadlineHours: 72,
+    } as never);
+    vi.spyOn(AnswerRequestService, "quoteEscrow").mockResolvedValue({
+      requestId: reqId,
+      requestStatus: "approved",
+      currencyLabel: "hussh Coins",
+      amountCents: 1200,
+      amountCoins: 1200,
+      availableWalletCoins: 2500,
+      walletCoveredCoins: 1200,
+      stripeShortfallCents: 0,
+      fullyCoveredByWallet: true,
+    } as never);
+
+    fireEvent.click(view.getByRole("button", { name: "Refresh question" }));
+    await waitFor(() => {
+      const acceptedBanner = view.getByTestId("requester-offer-accepted-banner");
+      expect(acceptedBanner.textContent).toContain("Ready to unlock");
+      expect(acceptedBanner.textContent).not.toContain("Waiting for reply");
+      expect(view.getByTestId("pay-with-hussh-coins-btn").textContent).toContain(
+        "Pay with 1,200 hussh Coins",
+      );
+      expect(view.getByRole("button", { name: "Pay with card ($12)" })).toBeTruthy();
+    });
+    view.unmount();
+  });
+
+  it("renders owner arrival card in strict top-to-bottom order with direction input before Decline and Check with One", async () => {
+    const reqId = "99999999-3333-4333-8333-333333333333";
+    // Pre-PR arrival surface with inline bounty_badge and ActionRow above host controls.
+    const prePrArrivalSurface = {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "incoming_pre_pr_test",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Request from Chris Mercer",
+            subtitle: "Private request. Check with One or reply directly.",
+            capabilityAccent: "consent",
+            children: ["badges", "details", "actions"],
+          },
+          {
+            id: "badges",
+            component: "SectionStack",
+            direction: "horizontal",
+            gap: "tight",
+            children: ["vault_badge", "bounty_badge"],
+          },
+          { id: "vault_badge", component: "StatusBadge", label: "Private", semanticRole: "neutral" },
+          {
+            id: "bounty_badge",
+            component: "StatusBadge",
+            label: "$5.00 offered",
+            semanticRole: "success",
+          },
+          {
+            id: "details",
+            component: "KeyValueList",
+            rows: [{ label: "Asked for", value: "Share your 2025 shareholder letter" }],
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            align: "end",
+            actions: [
+              { label: "Decline", intent: "decline_open_ended_request", variant: "outline" },
+              { label: "Check with One", intent: "check_fulfillment_with_one", variant: "primary" },
+            ],
+          },
+        ],
+        dataModel: { requestId: reqId },
+      },
+    };
+
+    const view = render(
+      <OpenEndedOwnerFulfillmentCard
+        request={{
+          requestId: reqId,
+          requesterUserId: "chris_uid",
+          requesterDisplayName: "Chris Mercer",
+          question: "Share your 2025 shareholder letter",
+          status: "awaiting_owner_engagement",
+          engagementMode: "owner_deferred",
+          formatPreference: "pdf",
+          offeredAmountCents: 500,
+          negotiationState: "countered_by_requester",
+          negotiationRound: 2,
+          negotiationHistory: [
+            {
+              round: 2,
+              actor: "requester",
+              amountCents: 500,
+              note: "Happy to adjust if it takes extra lookup.",
+              at: "2026-12-06T12:00:00Z",
+            },
+          ],
+          arrivalSurface: prePrArrivalSurface,
+          remindMonthly: false,
+          periodStart: null,
+          periodEnd: null,
+          resolutionMode: null,
+          resolutionSkippedReason: null,
+          proposedScopes: [],
+        }}
+      />,
+    );
+
+    const directionInput = view.getByTestId("owner-check-direction-input");
+    const declineBtn = view.getByRole("button", { name: "Decline" });
+    const checkBtn = view.getByRole("button", { name: "Check with One" });
+    const offerRow = view.getByTestId("owner-offer-status-row");
+
+    // Duplicate bounty_badge from arrivalSurface is stripped; single Offer row owns price display.
+    expect(view.queryByText("$5.00 offered")).toBeNull();
+    expect(view.getByTestId("owner-counter-offer-note").textContent).toContain(
+      "Happy to adjust if it takes extra lookup.",
+    );
+
+    // Strict top-to-bottom DOM order: Offer row -> direction input -> Decline -> Check with One.
+    expect(
+      offerRow.compareDocumentPosition(directionInput) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      directionInput.compareDocumentPosition(declineBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      directionInput.compareDocumentPosition(checkBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    view.unmount();
+  });
+
+  it("renders OpenEndedAskA2uiView as a single unified card when renderLiveRequest is provided", async () => {
+    authState.userId = "chris_uid";
+    vi.spyOn(keyBootstrap, "bootstrapCurrentUserMarketplaceRecipientKey").mockResolvedValue({
+      keyId: "chris-key-unified",
+      publicKeyJwk: { kty: "EC", crv: "P-256", x: "AQ", y: "AQ" },
+      algorithm: "ECDH-P256-AES256-GCM",
+    });
+    vi.spyOn(AnswerRequestService, "create").mockResolvedValue({
+      requestId: "99999999-4444-4444-8444-444444444444",
+    });
+
+    const parsed = parseAgentToolResultExperience("propose_information_request", {
+      status: "nothing_requestable",
+      person: {
+        displayName: "Manish Kumar",
+        personRef: "manish_public_ref_123456",
+        profilePath: "/people/manish_public_ref_123456",
+      },
+      openEndedAsk: {
+        personRef: "manish_public_ref_123456",
+        displayName: "Manish Kumar",
+        question: "Latest Charles Schwab brokerage statements",
+        purpose: "Quarterly portfolio review",
+        formatPreference: "pdf",
+        offeredAmountCents: 2500,
+        surface: ASK_SURFACE,
+      },
+    });
+    expect(parsed?.type).toBe("one.open_ended_ask.v1");
+    if (!parsed || parsed.type !== "one.open_ended_ask.v1") return;
+
+    const view = render(
+      <OpenEndedAskA2uiView
+        experience={parsed}
+        renderLiveRequest={(id) => <div data-testid="live-child">Live {id}</div>}
+      />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "Send to Manish Kumar" }));
+
+    await waitFor(() => {
+      const outer = view.getByTestId(
+        "open-ended-sent-live-99999999-4444-4444-8444-444444444444",
+      );
+      expect(outer.getAttribute("data-compact-receipt")).toBeTruthy();
+      expect(view.getByTestId("inline-requester-live-request-card")).toBeTruthy();
+      expect(view.getByTestId("live-child")).toBeTruthy();
+      expect(view.queryByTestId("compact-activity-receipt")).toBeNull();
+      expect(view.queryByText("Hide status")).toBeNull();
+      expect(view.queryByText("Waiting")).toBeNull();
+    });
     view.unmount();
   });
 });

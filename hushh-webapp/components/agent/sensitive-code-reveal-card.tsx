@@ -167,7 +167,7 @@ function SensitiveCodeRevealCardInner({
     <section
       aria-label="Protected verification code"
       data-testid="sensitive-code-reveal-card"
-      className="w-full min-w-0 rounded-[16px] border border-border/70 bg-card/90 p-3.5 text-sm shadow-sm"
+      className="w-full min-w-0 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))] p-4 text-sm"
     >
       <div className="flex items-start gap-2.5">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -191,7 +191,7 @@ function SensitiveCodeRevealCardInner({
             {revealed.codes.map((code) => (
               <div
                 key={code}
-                className="flex items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-1.5"
+                className="flex items-center gap-2 rounded-[12px] border border-primary/30 bg-primary/5 px-3 py-1.5"
               >
                 <span
                   data-testid="sensitive-code-reveal-value"

@@ -1553,12 +1553,18 @@ export function storedMessageToAgentMessage(
           messageId: message.id,
         })
       : undefined;
+  const normalizedDisplayText =
+    message.role === "assistant" && /^agent turn cancell?ed\.?$/i.test(displayText.trim())
+      ? connectorRead
+        ? ""
+        : "Stopped before replying. Try again."
+      : displayText;
   return {
     id: message.id,
     ...(compactActivityReceipts(message.metadata?.compactActivityReceipts).length ? { compactActivityReceipts: compactActivityReceipts(message.metadata?.compactActivityReceipts) } : {}),
     serverMessageId: message.role === "assistant" ? message.id : undefined,
     role: message.role,
-    text: displayText,
+    text: normalizedDisplayText,
     ...(message.metadata?.locationChatProposal ? { locationChatProposal: message.metadata.locationChatProposal } : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),

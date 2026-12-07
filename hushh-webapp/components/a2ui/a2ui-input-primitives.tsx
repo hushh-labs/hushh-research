@@ -1,12 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { format, parseISO } from "date-fns";
+import { format, isValid, parseISO } from "date-fns";
 
 import { FilterChip, FilterChipRow } from "@/lib/morphy-ux/ui/filter-chip";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
 import { Calendar, type DateRangeValue } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -55,6 +54,7 @@ export interface A2uiInputContext {
   surfaceId: string;
   surface: A2uiSurface;
   fieldValues: A2uiSurfaceFieldValues;
+  pendingIntent?: string | null;
   setFieldValue: (fieldName: string, value: A2uiFieldValue) => void;
   setSecretRefValue: (secretRef: string, value: string) => void;
   hasSecretRefValue: (secretRef: string) => boolean;
@@ -66,10 +66,21 @@ function renderActionButton(
   action: A2uiActionItem,
   onTrigger: (intent: string) => void,
   key: string,
-  options?: { uniformSize?: "compact" | "standard"; fullWidth?: boolean },
+  options?: {
+    uniformSize?: "compact" | "standard" | "prominent";
+    fullWidth?: boolean;
+    pendingIntent?: string | null;
+  },
 ) {
   const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
-  const symmetryClass = options?.fullWidth ? "h-9 min-h-9 w-full justify-center" : "h-9 min-h-9";
+  const isBusy = Boolean(options?.pendingIntent);
+  const isThisPending = options?.pendingIntent === action.intent;
+  const symmetryClass = cn(
+    "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4 text-[13.5px] font-semibold tabular-nums whitespace-normal leading-[1.2] text-center",
+    options?.fullWidth && "w-full min-w-0 justify-center",
+    isThisPending && "opacity-75",
+  );
+  const isDisabled = Boolean(action.disabled || isBusy);
   if (action.variant === "primary" || (!action.variant && action.semanticRole === "action")) {
     return (
       <Button
@@ -77,7 +88,8 @@ function renderActionButton(
         type="button"
         size={size}
         variant="default"
-        disabled={action.disabled}
+        disabled={isDisabled}
+        aria-busy={isThisPending || undefined}
         data-a2ui-intent={action.intent}
         className={symmetryClass}
         onClick={() => onTrigger(action.intent)}
@@ -104,7 +116,8 @@ function renderActionButton(
       type="button"
       size={size}
       variant={stockVariant}
-      disabled={action.disabled}
+      disabled={isDisabled}
+      aria-busy={isThisPending || undefined}
       data-a2ui-intent={action.intent}
       className={symmetryClass}
       onClick={() => onTrigger(action.intent)}
@@ -196,16 +209,20 @@ function DateRangeFieldView({
       ? raw
       : { start: node.defaultStart, end: node.defaultEnd };
 
+  const parsedFrom = current.start ? parseISO(current.start) : undefined;
+  const parsedTo = current.end ? parseISO(current.end) : undefined;
+  const safeFrom = parsedFrom && isValid(parsedFrom) ? parsedFrom : undefined;
+  const safeTo = parsedTo && isValid(parsedTo) ? parsedTo : undefined;
   const selectedRange: DateRangeValue = {
-    from: current.start ? parseISO(current.start) : undefined,
-    to: current.end ? parseISO(current.end) : undefined,
+    from: safeFrom,
+    to: safeTo,
   };
 
   const formatted =
-    selectedRange.from && selectedRange.to
-      ? `${format(selectedRange.from, "MMM d, yyyy")} to ${format(selectedRange.to, "MMM d, yyyy")}`
-      : selectedRange.from
-        ? `From ${format(selectedRange.from, "MMM d, yyyy")}`
+    safeFrom && safeTo
+      ? `${format(safeFrom, "MMM d, yyyy")} to ${format(safeTo, "MMM d, yyyy")}`
+      : safeFrom
+        ? `From ${format(safeFrom, "MMM d, yyyy")}`
         : "Pick date range";
 
   return (
@@ -263,28 +280,30 @@ function OtpSecretFieldView({
           Device-only
         </span>
       </div>
-      <InputOTP
-        maxLength={length}
-        value={localOtp}
-        masked={node.masked ?? true}
-        aria-label={label}
-        onChange={(next) => {
-          setLocalOtp(next);
-          ctx.setSecretRefValue(node.secretRef, next);
-        }}
-      >
-        <InputOTPGroup>
-          {Array.from({ length: half }, (_, i) => (
-            <InputOTPSlot key={i} index={i} />
-          ))}
-        </InputOTPGroup>
-        <InputOTPSeparator />
-        <InputOTPGroup>
-          {Array.from({ length: length - half }, (_, i) => (
-            <InputOTPSlot key={i + half} index={i + half} />
-          ))}
-        </InputOTPGroup>
-      </InputOTP>
+      <div className="max-w-full overflow-x-auto pb-0.5 tabular-nums">
+        <InputOTP
+          maxLength={length}
+          value={localOtp}
+          masked={node.masked ?? true}
+          aria-label={label}
+          onChange={(next) => {
+            setLocalOtp(next);
+            ctx.setSecretRefValue(node.secretRef, next);
+          }}
+        >
+          <InputOTPGroup>
+            {Array.from({ length: half }, (_, i) => (
+              <InputOTPSlot key={i} index={i} className="tabular-nums" />
+            ))}
+          </InputOTPGroup>
+          <InputOTPSeparator />
+          <InputOTPGroup>
+            {Array.from({ length: length - half }, (_, i) => (
+              <InputOTPSlot key={i + half} index={i + half} className="tabular-nums" />
+            ))}
+          </InputOTPGroup>
+        </InputOTP>
+      </div>
     </Field>
   );
 }
@@ -325,29 +344,92 @@ function PasswordSecretFieldView({
   );
 }
 
+function CurrencyFieldView({
+  node,
+  ctx,
+}: {
+  node: Extract<A2uiComponent, { component: "CurrencyField" }>;
+  ctx: A2uiInputContext;
+}) {
+  const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
+  const description = readA2uiString(ctx.surface, node.description);
+  const min = node.min ?? 0;
+  const max = node.max ?? 100000;
+  const current =
+    typeof ctx.fieldValues[node.fieldName] === "number"
+      ? (ctx.fieldValues[node.fieldName] as number)
+      : (node.defaultAmount ?? 0);
+  const [draft, setDraft] = useState<string | null>(null);
+  const inputId = `${ctx.surfaceId}-${node.id}-currency`;
+  const displayed = draft !== null ? draft : String(current);
+
+  return (
+    <Field data-slot="a2ui-currency-field">
+      <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
+      <InputGroup>
+        <InputGroupAddon align="inline-start">
+          {node.currency === "USD" || !node.currency ? "$" : node.currency}
+        </InputGroupAddon>
+        <InputGroupInput
+          id={inputId}
+          type="number"
+          inputMode="decimal"
+          min={min}
+          max={max}
+          step="any"
+          value={displayed}
+          aria-label={label}
+          className="text-base tabular-nums sm:text-sm"
+          onChange={(event) => {
+            const raw = event.target.value;
+            setDraft(raw);
+            if (raw.trim() === "") {
+              ctx.setFieldValue(node.fieldName, min);
+              return;
+            }
+            const parsed = Number(raw);
+            if (Number.isFinite(parsed)) {
+              const clamped = Math.max(min, Math.min(max, parsed));
+              ctx.setFieldValue(node.fieldName, clamped);
+            }
+          }}
+          onBlur={() => setDraft(null)}
+        />
+        <InputGroupAddon align="inline-end">{node.currency ?? "USD"}</InputGroupAddon>
+      </InputGroup>
+      {description ? <FieldDescription>{description}</FieldDescription> : null}
+    </Field>
+  );
+}
+
 export function renderA2uiInputPrimitive(
   node: A2uiComponent,
   ctx: A2uiInputContext,
 ): React.ReactNode | undefined {
   switch (node.component) {
     case "ActionRow": {
-      const isSymmetricPair = node.actions.length === 2;
+      const isPair = node.actions.length === 2;
+      const bothFitSideBySide =
+        isPair && node.actions.every((action) => action.label.trim().length <= 15);
       return (
         <div
           data-slot="a2ui-action-row"
-          data-symmetric-pair={isSymmetricPair ? "true" : undefined}
+          data-symmetric-pair={isPair ? "true" : undefined}
+          data-pair-layout={isPair ? (bothFitSideBySide ? "inline" : "responsive-stack") : undefined}
           className={cn(
             "pt-1",
-            isSymmetricPair
+            bothFitSideBySide
               ? "grid w-full grid-cols-2 items-center gap-2"
-              : cn(
-                  "flex flex-wrap items-center gap-2",
-                  node.align === "end"
-                    ? "justify-end"
-                    : node.align === "between"
-                      ? "justify-between"
-                      : "justify-start",
-                ),
+              : isPair
+                ? "flex w-full flex-col gap-2 sm:grid sm:grid-cols-2"
+                : cn(
+                    "flex flex-wrap items-center gap-2",
+                    node.align === "end"
+                      ? "justify-end"
+                      : node.align === "between"
+                        ? "justify-between"
+                        : "justify-start",
+                  ),
           )}
         >
           {node.actions.map((action, index) =>
@@ -355,7 +437,11 @@ export function renderA2uiInputPrimitive(
               action,
               ctx.triggerAction,
               action.id ?? `${action.intent}-${index}`,
-              { uniformSize: "standard", fullWidth: isSymmetricPair },
+              {
+                uniformSize: resolveStockButtonSize(action.density),
+                fullWidth: isPair,
+                pendingIntent: ctx.pendingIntent,
+              },
             ),
           )}
         </div>
@@ -363,20 +449,26 @@ export function renderA2uiInputPrimitive(
     }
     case "ButtonGroupRow":
       return (
-        <ButtonGroup data-slot="a2ui-button-group-row" className="flex-wrap">
+        <div data-slot="a2ui-button-group-row" className="flex flex-wrap items-center gap-2">
           {node.actions.map((action, index) =>
-            renderActionButton(action, ctx.triggerAction, action.id ?? `${action.intent}-${index}`),
+            renderActionButton(
+              action,
+              ctx.triggerAction,
+              action.id ?? `${action.intent}-${index}`,
+              { pendingIntent: ctx.pendingIntent },
+            ),
           )}
-        </ButtonGroup>
+        </div>
       );
     case "FollowUpChips":
       return (
-        <FilterChipRow data-slot="a2ui-follow-up-chips" className="gap-1.5 pt-0.5">
-          {node.chips.map((chip) => (
+        <FilterChipRow data-slot="a2ui-follow-up-chips" className="gap-2 pt-0.5">
+          {node.chips.map((chip, index) => (
             <FilterChip
-              key={chip.label}
+              key={`${chip.label}-${index}`}
               active={false}
-              className="border-[color:var(--app-accent-border)]/55 bg-[color:var(--app-accent-tint)]/45 text-foreground transition-[background-color,border-color,color] duration-[140ms] hover:border-[color:var(--app-accent)] hover:bg-[color:var(--app-accent-tint)]"
+              disabled={!ctx.triggerFollowUp}
+              className="border-[color:var(--app-accent-border)]/55 bg-[color:var(--app-accent-tint)]/45 text-foreground transition-[background-color,border-color,color] duration-[140ms] [@media(hover:hover)]:hover:border-[color:var(--app-accent)] [@media(hover:hover)]:hover:bg-[color:var(--app-accent-tint)]"
               onClick={() => ctx.triggerFollowUp?.(chip.prompt)}
             >
               {chip.label}
@@ -462,41 +554,8 @@ export function renderA2uiInputPrimitive(
       return <ComboboxFieldView node={node} ctx={ctx} />;
     case "DateRangeField":
       return <DateRangeFieldView node={node} ctx={ctx} />;
-    case "CurrencyField": {
-      const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
-      const description = readA2uiString(ctx.surface, node.description);
-      const current =
-        typeof ctx.fieldValues[node.fieldName] === "number"
-          ? (ctx.fieldValues[node.fieldName] as number)
-          : (node.defaultAmount ?? 0);
-      return (
-        <Field data-slot="a2ui-currency-field">
-          <FieldLabel>{label}</FieldLabel>
-          <InputGroup>
-            <InputGroupAddon align="inline-start">
-              {node.currency === "USD" || !node.currency ? "$" : node.currency}
-            </InputGroupAddon>
-            <InputGroupInput
-              type="number"
-              inputMode="decimal"
-              min={node.min ?? 0}
-              max={node.max ?? 100000}
-              step="1"
-              value={String(current)}
-              aria-label={label}
-              onChange={(event) => {
-                const parsed = Number(event.target.value);
-                if (Number.isFinite(parsed) && parsed >= 0) {
-                  ctx.setFieldValue(node.fieldName, parsed);
-                }
-              }}
-            />
-            <InputGroupAddon align="inline-end">{node.currency ?? "USD"}</InputGroupAddon>
-          </InputGroup>
-          {description ? <FieldDescription>{description}</FieldDescription> : null}
-        </Field>
-      );
-    }
+    case "CurrencyField":
+      return <CurrencyFieldView node={node} ctx={ctx} />;
     case "SliderField": {
       const label = readA2uiString(ctx.surface, node.label) ?? node.fieldName;
       const current =

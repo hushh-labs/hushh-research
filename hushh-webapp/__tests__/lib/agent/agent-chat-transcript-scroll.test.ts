@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   countUnseenTranscriptMessages,
+  findLatestUserTurn,
   formatTranscriptMessageCount,
   findPendingAssistantTurn,
   measureTranscriptReveal,
@@ -79,44 +80,74 @@ describe("transcriptRevealScrollTop", () => {
   it("never scrolls past the end of the history", () => {
     expect(transcriptRevealScrollTop(geometry({ top: 5_000, bottom: 5_060 }))).toBe(2_200);
   });
+
+  it("clears the floating header when visibleTop is provided", () => {
+    const withHeader: TranscriptRevealGeometry = {
+      ...geometry({ top: 90, bottom: 150 }),
+      visibleTop: 140,
+    };
+    const top = transcriptRevealScrollTop(withHeader);
+    // Row top moves down to visibleTop + gap (140 + 16 = 156).
+    expect(90 - (top - 1_000)).toBe(156);
+
+    // Tall prompt clears visibleTop + gap rather than tucking under the header.
+    const tallWithHeader: TranscriptRevealGeometry = {
+      ...geometry({ top: 700, bottom: 1_500 }),
+      visibleTop: 140,
+    };
+    const tallTop = transcriptRevealScrollTop(tallWithHeader);
+    expect(700 - (tallTop - 1_000)).toBe(156);
+  });
 });
 
-/**
- * Localhost run 2026-09-28 (screenshot 09, 393x852): the continuation reply was
- * revealed with its end at y 693, 16 px above the composer at 708. The reserved
- * padding is taller than the composer band, so that position is 86 px short of
- * the scroll bottom, and every later token of One's answer was treated as the
- * reader being away from the bottom: its last lines and actions grew under the
- * composer and bottom bar.
- */
 describe("transcriptFollowsLatest", () => {
-  const revealed: TranscriptFollowState = {
-    userScrolled: false, submittedTurn: false, programmatic: false, scrollTop: 1_200,
-    stuckToEnd: true, distanceFromBottom: 86, endBelowBand: 0,
+  const baseState: TranscriptFollowState = {
+    userScrolled: false,
+    submittedTurn: false,
+    programmatic: false,
+    scrollTop: 1_200,
+    stuckToEnd: true,
+    distanceFromBottom: 0,
+    endBelowBand: 0,
   };
-  /** The gate before the fix: the raw scroll bottom with a 48 px slack. */
-  const oldGate = (state: TranscriptFollowState) => !state.userScrolled
-    && (state.submittedTurn || state.programmatic || state.scrollTop <= 2 || state.distanceFromBottom <= 48);
 
-  it("keeps following an answer that grows after it was revealed above the composer", () => {
-    const grown = { ...revealed, distanceFromBottom: 86 + 60, endBelowBand: 60 };
-    expect(transcriptFollowsLatest(grown)).toBe(true);
-    // Not stuck (a fresh effect), the end a few lines below the composer: still the end.
-    expect(transcriptFollowsLatest({ ...grown, stuckToEnd: false, endBelowBand: 30 })).toBe(true);
+  it("only reveals on an explicit submittedTurn and never auto-follows streaming growth", () => {
+    expect(transcriptFollowsLatest({ ...baseState, submittedTurn: true })).toBe(true);
+    expect(transcriptFollowsLatest({ ...baseState, distanceFromBottom: 20, endBelowBand: 20 })).toBe(false);
+    expect(transcriptFollowsLatest({ ...baseState, scrollTop: 0, stuckToEnd: true })).toBe(false);
+    expect(transcriptFollowsLatest({ ...baseState, programmatic: true })).toBe(false);
   });
 
-  it("negative control: the old raw-bottom gate stops following after the first reveal", () => {
-    expect(oldGate({ ...revealed, distanceFromBottom: 86 + 60, endBelowBand: 60 })).toBe(false);
-  });
-
-  it("never pulls a reader who scrolled away, or who is reading older history", () => {
-    expect(transcriptFollowsLatest({ ...revealed, userScrolled: true, endBelowBand: 10 })).toBe(false);
-    expect(transcriptFollowsLatest({ ...revealed, stuckToEnd: false, distanceFromBottom: 1_000, endBelowBand: 914 }))
-      .toBe(false);
+  it("never pulls a reader who scrolled away, even when submittedTurn is set", () => {
+    expect(transcriptFollowsLatest({ ...baseState, userScrolled: true, submittedTurn: true })).toBe(false);
+    expect(transcriptFollowsLatest({ ...baseState, userScrolled: true, endBelowBand: 10 })).toBe(false);
   });
 });
 
-describe("findPendingAssistantTurn", () => {
+describe("findLatestUserTurn and findPendingAssistantTurn", () => {
+  it("measures topInsetPx into visibleTop and clamps negative values to viewportTop", () => {
+    const transcript = document.createElement("div");
+    const row = document.createElement("div");
+    const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top } as DOMRect);
+    vi.spyOn(transcript, "getBoundingClientRect").mockReturnValue(rect(40, 840));
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(rect(120, 180));
+
+    expect(measureTranscriptReveal(transcript, row, null).visibleTop).toBe(40);
+    expect(measureTranscriptReveal(transcript, row, null, 140).visibleTop).toBe(180);
+    expect(measureTranscriptReveal(transcript, row, null, -25).visibleTop).toBe(40);
+  });
+
+  it("targets the newest user turn in the transcript", () => {
+    const transcript = document.createElement("div");
+    expect(findLatestUserTurn(transcript)).toBeNull();
+    transcript.innerHTML = `
+      <div data-message-role="user" id="u1"></div>
+      <div data-message-role="assistant" data-message-status="done" id="a1"></div>
+      <div data-message-role="user" id="u2"></div>
+      <div data-message-role="assistant" data-message-status="streaming" id="a2"></div>`;
+    expect(findLatestUserTurn(transcript)?.id).toBe("u2");
+  });
+
   it("reveals above the visible dock even when its form is hidden, clamping to the transcript", () => {
     const transcript = document.createElement("div");
     const row = document.createElement("div");
@@ -172,23 +203,28 @@ describe("chat workspace send path", () => {
     expect(handler).not.toContain("scrollToSubmittedTurnRef");
   });
 
-  it("scrolls to the pending turn, measured against the composer", () => {
-    expect(source).toContain(
-      "(submittedTurn ? findPendingAssistantTurn(transcript) : null) ?? messagesEnd",
-    );
-    expect(source).toContain(
-      "measureTranscriptReveal(transcript, target, isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current)",
-    );
+  it("uses one-shot user-owned send reveal with header clearance and removes streaming hijackers", () => {
+    expect(source).toContain("if (!scrollToSubmittedTurnRef.current) return;");
+    expect(source).toContain("findLatestUserTurn(transcript) ??");
+    expect(source).toContain("findPendingAssistantTurn(transcript) ??");
+    expect(source).toContain("measureTranscriptReveal(transcript, target, overlay, topInsetPx)");
+    expect(source).toContain("const shouldReveal = transcriptFollowsLatest({");
     expect(source).not.toMatch(/messagesEnd\.scrollIntoView\(/);
-    // The follow gate is measured against the composer and sticky once followed.
-    expect(source).toContain("measureTranscriptReveal(transcript, messagesEnd, isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current)");
-    expect(source).toContain("const shouldFollowTranscript = transcriptFollowsLatest({");
     expect(source).not.toContain("oneScrollTopRef.current <= 2 || distanceFromBottom <= 48");
+    // No 1500ms streaming anchor-hold ResizeObserver or unconditional composer bottom snap.
+    expect(source).not.toContain("performance.now() + 1500");
+    expect(source).not.toContain("else if (atEnd && !transcriptUserScrollRef.current)");
+    // Initial bottom pin starts disarmed and pins each restored conversation once.
+    expect(source).toContain("const initialBottomPinPendingRef = useRef(false);");
+    expect(source).toContain("const lastInitialPinnedConversationIdRef = useRef<string | null>(null);");
   });
 
-  it("uses the composer-aware transcript end before counting messages below", () => {
+  it("uses the composer-aware transcript end before counting messages below and skips programmatic glides", () => {
+    expect(source).toContain("if (transcriptProgrammaticScrollRef.current) return;");
     expect(source).toContain("measureTranscriptReveal(transcript, end, overlay)");
     expect(source).toContain("if (endTargetTop <= transcript.scrollTop + 4)");
+    expect(source).toContain("const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);");
+    expect(source).toContain('"Jump to latest"');
   });
 });
 

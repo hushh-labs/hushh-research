@@ -583,8 +583,11 @@ export async function inspectLocalVaultStatements(params: {
     return { status: "vault_locked", candidates: [], foldersScanned: 0, wikiPagesScanned: 0, suggestBrowser };
   }
 
-  const candidates: SavedVaultStatementCandidate[] = [];
-  const seenHashes = new Set<string>();
+  const pkmCandidates: Array<{
+    candidate: SavedVaultStatementCandidate;
+    linkedPrivateFileId: string | null;
+  }> = [];
+  const pkmPrivateIdBySha = new Map<string, string>();
   let foldersScanned = 0;
   let wikiPagesScanned = 0;
 
@@ -595,6 +598,19 @@ export async function inspectLocalVaultStatements(params: {
       vaultOwnerToken,
       domain: "financial",
     });
+    const statementsBranch = asRecord(financial?.statements);
+    const statementItems = Array.isArray(statementsBranch?.items) ? statementsBranch.items : [];
+    for (const rawItem of statementItems) {
+      const rec = asRecord(rawItem);
+      if (
+        rec &&
+        typeof rec.sha256 === "string" &&
+        typeof rec.privateFileId === "string" &&
+        rec.privateFileId.trim()
+      ) {
+        pkmPrivateIdBySha.set(rec.sha256, rec.privateFileId.trim());
+      }
+    }
     const privateBranch = asRecord(financial?._private);
     const blobs = Array.isArray(privateBranch?.statement_blobs) ? privateBranch.statement_blobs : [];
     for (const raw of blobs) {
@@ -617,25 +633,31 @@ export async function inspectLocalVaultStatements(params: {
         typeof item.institution === "string" ? item.institution : institution,
       );
       if (!institutionMatchesQuery(inst, item.fileName, institution)) continue;
-      seenHashes.add(item.sha256);
       const mimeType = inferVaultBlobMimeType(
         item.fileName,
         typeof item.mimeType === "string" ? item.mimeType : null,
       );
-      candidates.push({
-        id: typeof item.fileId === "string" ? item.fileId : `vault_${item.sha256.slice(0, 24)}`,
-        fileName: item.fileName,
-        mimeType,
-        bytes: typeof item.bytes === "number" ? item.bytes : 0,
-        sha256: item.sha256,
-        institution: inst,
-        scopeLabel:
-          typeof item.scopeLabel === "string"
-            ? item.scopeLabel
-            : buildStatementScopeLabel(inst),
-        savedAt: typeof item.savedAt === "string" ? item.savedAt : null,
-        origin: "pkm_vault",
-        inlinePdfBase64: inlineBase64,
+      const linkedPrivateFileId =
+        typeof item.privateFileId === "string" && item.privateFileId.trim()
+          ? item.privateFileId.trim()
+          : (pkmPrivateIdBySha.get(item.sha256) ?? null);
+      pkmCandidates.push({
+        linkedPrivateFileId,
+        candidate: {
+          id: typeof item.fileId === "string" ? item.fileId : `vault_${item.sha256.slice(0, 24)}`,
+          fileName: item.fileName,
+          mimeType,
+          bytes: typeof item.bytes === "number" ? item.bytes : 0,
+          sha256: item.sha256,
+          institution: inst,
+          scopeLabel:
+            typeof item.scopeLabel === "string"
+              ? item.scopeLabel
+              : buildStatementScopeLabel(inst),
+          savedAt: typeof item.savedAt === "string" ? item.savedAt : null,
+          origin: "pkm_vault",
+          inlinePdfBase64: inlineBase64,
+        },
       });
     }
   } catch {
@@ -646,11 +668,16 @@ export async function inspectLocalVaultStatements(params: {
     { userId, vaultKey, vaultOwnerToken },
     async () => {
       const collected: Array<{ entry: FileEntry; folderPath: string }> = [];
+      const trashedIds = new Set<string>();
+      const trashedHashes = new Set<string>();
+      const trashedNameSizes = new Set<string>();
       const queue: Array<{ parentId: string; path: string }> = [
         { parentId: PRIVATE_FILES_ROOT_PARENT, path: "" },
       ];
       const visited = new Set<string>([PRIVATE_FILES_ROOT_PARENT]);
       let scannedFolders = 0;
+      let hitScanLimit = false;
+      let listFailed = false;
 
       while (
         queue.length > 0 &&
@@ -663,11 +690,21 @@ export async function inspectLocalVaultStatements(params: {
         try {
           page = await FilesService.list(current.parentId);
         } catch {
+          listFailed = true;
           continue;
         }
         if (!page?.entries) continue;
+        if (page.cursor) hitScanLimit = true;
         for (const entry of page.entries) {
+          if (entry.state === "trashed") {
+            trashedIds.add(entry.id);
+            if (entry.receivedHash) trashedHashes.add(entry.receivedHash);
+            const tName = (entry.name || entry.originalName || "").trim().toLowerCase();
+            if (tName && entry.size > 0) trashedNameSizes.add(`${tName}::${entry.size}`);
+            continue;
+          }
           if (entry.kind === "folder") {
+            if (entry.state !== "ready") continue;
             if (!visited.has(entry.id) && scannedFolders + queue.length < MAX_RECURSIVE_PRIVATE_FOLDERS) {
               visited.add(entry.id);
               const folderLabel = entry.name?.trim() || "Folder";
@@ -675,17 +712,82 @@ export async function inspectLocalVaultStatements(params: {
                 parentId: entry.id,
                 path: current.path ? `${current.path}/${folderLabel}` : folderLabel,
               });
+            } else if (!visited.has(entry.id)) {
+              hitScanLimit = true;
             }
             continue;
           }
           if (collected.length < MAX_RECURSIVE_PRIVATE_FILES) {
             collected.push({ entry, folderPath: current.path });
+          } else {
+            hitScanLimit = true;
           }
         }
       }
-      return { collected, scannedFolders };
+      if (queue.length > 0) hitScanLimit = true;
+
+      if (pkmCandidates.length > 0) {
+        try {
+          const trashPage = await FilesService.list(PRIVATE_FILES_ROOT_PARENT, "", true);
+          for (const entry of trashPage?.entries ?? []) {
+            if (entry.state !== "trashed") continue;
+            trashedIds.add(entry.id);
+            if (entry.receivedHash) trashedHashes.add(entry.receivedHash);
+            const tName = (entry.name || entry.originalName || "").trim().toLowerCase();
+            if (tName && entry.size > 0) trashedNameSizes.add(`${tName}::${entry.size}`);
+          }
+        } catch {
+          // Non-fatal if trash listing is unavailable.
+        }
+      }
+
+      return {
+        collected,
+        scannedFolders,
+        trashedIds,
+        trashedHashes,
+        trashedNameSizes,
+        scanComplete: !hitScanLimit && !listFailed,
+      };
     },
   );
+
+  const activeFileIds = new Set<string>();
+  const activeFileHashes = new Set<string>();
+  if (privateScan) {
+    for (const { entry } of privateScan.collected) {
+      if (entry.kind === "file" && entry.state === "ready") {
+        activeFileIds.add(entry.id);
+        if (entry.receivedHash) activeFileHashes.add(entry.receivedHash);
+      }
+    }
+  }
+
+  const candidates: SavedVaultStatementCandidate[] = [];
+  const seenHashes = new Set<string>();
+  for (const { candidate, linkedPrivateFileId } of pkmCandidates) {
+    if (privateScan) {
+      const nameSizeKey = `${candidate.fileName.trim().toLowerCase()}::${candidate.bytes}`;
+      const isTrashed =
+        (candidate.sha256 && privateScan.trashedHashes.has(candidate.sha256)) ||
+        privateScan.trashedIds.has(candidate.id) ||
+        (linkedPrivateFileId !== null && privateScan.trashedIds.has(linkedPrivateFileId)) ||
+        (candidate.bytes > 0 && privateScan.trashedNameSizes.has(nameSizeKey));
+      if (isTrashed) continue;
+      if (
+        privateScan.scanComplete &&
+        linkedPrivateFileId !== null &&
+        !activeFileIds.has(linkedPrivateFileId) &&
+        !(candidate.sha256 && activeFileHashes.has(candidate.sha256))
+      ) {
+        continue;
+      }
+    }
+    if (candidate.sha256 && seenHashes.has(candidate.sha256)) continue;
+    if (candidate.sha256) seenHashes.add(candidate.sha256);
+    candidates.push(candidate);
+  }
+
   // Deduplicate candidates across PKM vault records and Private Files by sha256 or (name + byte size).
   const seenNameSize = new Set<string>(
     candidates.map((c) => `${c.fileName.trim().toLowerCase()}::${c.bytes}`),
@@ -747,7 +849,23 @@ export async function inspectLocalVaultStatements(params: {
       if (aRev !== bRev) return bRev - aRev;
       return a.fileName.localeCompare(b.fileName);
     });
-    candidates.push(...privateCandidates);
+    // Prefer real active Private Files entries ahead of legacy generic PKM fallback names
+    // (such as unlinked "statement.pdf" / "document.pdf") and drop generic duplicates
+    // sharing an identical byte size with an active Private Files PDF.
+    const activePdfSizes = new Set(
+      privateCandidates
+        .filter((item) => isPdfVaultBlob(item.fileName, item.mimeType) && item.bytes > 0)
+        .map((item) => item.bytes),
+    );
+    const filteredLegacy = candidates.filter((item) => {
+      const lower = item.fileName.trim().toLowerCase();
+      const isGenericName = lower === "statement.pdf" || lower === "document.pdf";
+      if (!isGenericName) return true;
+      if (item.bytes > 0 && activePdfSizes.has(item.bytes)) return false;
+      return privateCandidates.length === 0;
+    });
+    candidates.length = 0;
+    candidates.push(...privateCandidates, ...filteredLegacy);
   }
 
   return {

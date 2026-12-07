@@ -19,29 +19,50 @@ test.describe("Application Boot", () => {
 
   test("landing page renders onboarding content", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "One" })).toBeVisible({
+    await expect(
+      page.getByRole("heading", {
+        name: "Your private AI agent for everyday life.",
+      }),
+    ).toBeVisible({
       timeout: 15_000,
     });
     await expect(
-      page.getByRole("button", { name: /Claim your One/i }),
+      page.getByRole("button", { name: "Create your One", exact: true }),
     ).toBeVisible();
   });
 
-  test("no console errors on landing page", async ({ page }) => {
-    const errors: string[] = [];
+  test("no console errors on landing page", async ({ page, browserName }) => {
+    const errors: Array<{ text: string; url: string }> = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") {
-        errors.push(msg.text());
+        errors.push({ text: msg.text(), url: msg.location().url });
       }
     });
-    await page.goto("/");
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("button", { name: "Create your One", exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(2000);
-    // Filter out known non-critical errors (e.g., Firebase init without config)
+    // Filter out known non-critical errors (e.g., Firebase init without config).
+    // WebKit logs `interactive-widget` at error level even though mobile Chromium needs it in layout.tsx.
+    const isFirebaseAuthIframeLoadError = (text: string, url: string) => {
+      if (!text.startsWith("Failed to load resource:")) return false;
+      try {
+        return new URL(url).pathname === "/__/auth/iframe";
+      } catch {
+        return false;
+      }
+    };
     const criticalErrors = errors.filter(
-      (e) =>
-        !e.includes("Firebase") &&
-        !e.includes("analytics") &&
-        !e.includes("__NEXT"),
+      ({ text, url }) =>
+        !text.includes("Firebase") &&
+        !text.includes("analytics") &&
+        !text.includes("__NEXT") &&
+        !isFirebaseAuthIframeLoadError(text, url) &&
+        !(
+          browserName === "webkit" &&
+          text.includes('Viewport argument key "interactive-widget" not recognized')
+        ),
     );
     expect(criticalErrors).toHaveLength(0);
   });
