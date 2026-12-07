@@ -1,6 +1,7 @@
 ---
 name: stitch-design-taste
-description: Semantic Design System Skill for Google Stitch. Generates agent-friendly DESIGN.md files that enforce premium, anti-generic UI standards — strict typography, calibrated color, asymmetric layouts, perpetual micro-motion, and hardware-accelerated performance.
+description: Optional external Google Stitch DESIGN.md prompt generator. Do not apply its 40px radii, anti-emoji bans, or perpetual animation loops to hussh One product surfaces (which follow Quiet Precision under frontend-design-system).
+disable-model-invocation: true
 ---
 
 Read `AGENTS.md` and `.agents/skills/frontend-design-system/SKILL.md` first. This is an optional reference for a requested design or image task. Existing product components, brand, truthful information, accessibility, dependencies and motion tokens govern. Examples below do not authorize new dependencies, invented metrics, a redesign, or extra image generation beyond the user’s brief.

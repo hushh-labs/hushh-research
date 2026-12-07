@@ -812,7 +812,7 @@ def test_native_mail_brief_only_displays_cited_findings_in_dev(monkeypatch):
     surface = json.loads(frame[6:])["content"]["parts"][0]["functionResponse"]["response"]
     card = surface["validated_a2ui_json"][0]["createSurface"]
     assert card["catalogId"] == "hussh.ai:morphy-one/v1"
-    assert card["components"][1]["rows"] == [["Review contract", "active", "mail:1"]]
+    assert card["components"][1]["rows"] == [["Review contract", "active"]]
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
     assert encode_native_chat_output(event) == b""
 

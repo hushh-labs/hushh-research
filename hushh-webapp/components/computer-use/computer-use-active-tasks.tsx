@@ -456,7 +456,7 @@ function OwnerBrowserTasks({
       ) : (
         <section
           key={task.binding.taskId}
-          className="flex flex-wrap items-start justify-between gap-2.5 rounded-xl border border-[color:var(--app-separator)]/80 bg-foreground/[0.018] px-3 py-2.5"
+          className="flex flex-wrap items-start justify-between gap-2.5 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.018] px-3 py-2.5"
           aria-label="Interrupted browser task"
         >
           <div className="space-y-0.5">

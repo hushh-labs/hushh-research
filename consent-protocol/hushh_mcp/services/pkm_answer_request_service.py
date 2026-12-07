@@ -1817,6 +1817,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                         question=row["question"],
                         format_preference=fmt_val,
                         offered_amount_cents=int(effective_amount_cents or 0),
+                        negotiation_state=row.get("negotiation_state"),
                     )
                 out.append(entry)
             return out
@@ -2238,7 +2239,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     text(
                         """SELECT r.request_id, r.requester_user_id, r.question, r.status,
                                   r.offered_amount_cents, r.agreed_amount_cents, r.amount_cents,
-                                  r.negotiation_state, r.negotiation_round, r.vault_blob_ref,
+                                  r.negotiation_state, r.negotiation_round, r.negotiation_history,
+                                  r.vault_blob_ref,
                                   r.created_at, r.answered_at, r.revoked_at,
                                   COALESCE(i.display_name, 'Connected person') AS requester_label
                            FROM pkm_answer_requests r
@@ -2272,6 +2274,11 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                         "amountCents": row.get("amount_cents"),
                         "negotiationState": str(row.get("negotiation_state") or "none"),
                         "negotiationRound": int(row.get("negotiation_round") or 0),
+                        "negotiationHistory": (
+                            list(row["negotiation_history"])
+                            if isinstance(row.get("negotiation_history"), list)
+                            else []
+                        ),
                         "fileName": str(blob.get("fileName") or "").strip() if blob else None,
                         "answeredAt": row["answered_at"].isoformat()
                         if row.get("answered_at")

@@ -78,7 +78,7 @@ export function EmailDeliveryHistoryCard({
 
   return (
     <details
-      className="group mb-4 overflow-hidden rounded-[var(--app-card-radius-compact)] border border-border/70 bg-muted/35"
+      className="group mb-4 overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))]"
       data-testid={`one-email-history-${item.status}`}
     >
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden [&::-webkit-details-marker]:hidden">
@@ -108,7 +108,7 @@ export function EmailDeliveryHistoryCard({
         <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-180" aria-hidden />
       </summary>
 
-      <div className="space-y-3 border-t border-border/60 px-4 py-4 text-sm">
+      <div className="space-y-3 border-t border-[color:var(--app-card-border-standard)] px-4 py-4 text-sm">
         {item.restoredOnly ? (
           <p className="text-muted-foreground">
             {item.status === "sent"
@@ -164,7 +164,7 @@ export function EmailDeliveryHistoryCard({
           </p>
           {item.draft.body ? (
             <EmailRichTextPreview
-              className="mt-1 rounded-xl border border-border/60 bg-background/60 px-3 py-3"
+              className="mt-1 rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-background/60 px-3 py-3"
               value={item.draft.body}
             />
           ) : (

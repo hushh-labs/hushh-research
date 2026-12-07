@@ -74,7 +74,7 @@ describe("buildConsentExportForScope", () => {
 
   it("excludes private-agent memory from a root export while retaining approved ordinary information", async () => {
     pkmMocks.getEncryptedData.mockResolvedValue(null);
-    pkmMocks.loadFullBlob.mockResolvedValue({ one_memory: { markdown: "must stay private" }, " OnE_LiViNg_SoUrCeS ": { records: "must stay private" }, source_library: { catalog: "must stay private" }, one_wiki: { pages: "must stay private" }, credentials: { summary: "must stay private" }, secrets: { items: "must stay private" }, " WaLLeT ": { secrets: { pan: "must stay private" } }, travel: { seat: "aisle" } });
+    pkmMocks.loadFullBlob.mockResolvedValue({ one_memory: { markdown: "must stay private" }, " OnE_LiViNg_SoUrCeS ": { records: "must stay private" }, source_library: { catalog: "must stay private" }, one_wiki: { pages: "must stay private" }, credentials: { summary: "must stay private" }, secrets: { items: "must stay private" }, " WaLLeT ": { secrets: { pan: "must stay private" } }, travel: { seat: "aisle" }, identity: { _private_agent_preferences: { display_name: "Atlas" }, name: "Alex" } });
     const built = await buildConsentExportForScope({ userId: "user_1", scope: "pkm.read", vaultKey: "vault-key", vaultOwnerToken: "vault-owner" });
     expect(built.payload).toMatchObject({ travel: { seat: "aisle" } });
     expect(built.payload).not.toHaveProperty("one_memory");
@@ -82,7 +82,16 @@ describe("buildConsentExportForScope", () => {
     expect(built.payload).not.toHaveProperty("one_wiki");
     expect(built.payload).not.toHaveProperty("secrets");
     expect(built.payload).not.toHaveProperty("credentials");
-    expect(built.payload.__export_metadata).toMatchObject({ available_domains: ["travel"] });
+    expect(built.payload.identity).toEqual({ name: "Alex" });
+    expect(built.payload.__export_metadata).toMatchObject({ available_domains: ["travel", "identity"] });
+  });
+
+  it("refuses direct exports of the private agent name", async () => {
+    await expect(buildConsentExportForScope({
+      userId: "user_1", scope: "attr.identity._private_agent_preferences.display_name",
+      vaultKey: "vault-key", vaultOwnerToken: "vault-owner",
+    })).rejects.toBeInstanceOf(ConsentExportNoDataError);
+    expect(pkmMocks.getDomainManifest).not.toHaveBeenCalled();
   });
 
   it("exports broad domain scopes without forcing the root segment", async () => {

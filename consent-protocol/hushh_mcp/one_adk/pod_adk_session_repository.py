@@ -22,12 +22,26 @@ from hushh_mcp.services.pod_object_version import ABSENT
 
 _KIND = "pod.adk.session.v1"
 _MAX_SESSIONS = 1000
+_MAX_TOMBSTONES = 50_000
 _MAX_PROJECTION_BYTES = 32 * 1024 * 1024
 _MAX_SEALED_BYTES = 1024 * 1024
 
 
 class PodAdkSessionUnavailable(RuntimeError):
     """Stable refusal; no storage payload or credentials enter the error."""
+
+
+class PodAdkSessionPayloadTooLarge(PodAdkSessionUnavailable):
+    """Single sealed conversation snapshot exceeds `_MAX_SEALED_BYTES`."""
+
+
+class PodAdkSessionCapacityReached(PodAdkSessionUnavailable):
+    """Live session count, tombstone cap, or projection byte limit exceeded."""
+
+
+def _count_live_and_tombstone(entries: dict[Any, dict[str, Any]]) -> tuple[int, int]:
+    live = sum(1 for row in entries.values() if row.get("deleted") is not True)
+    return live, len(entries) - live
 
 
 @dataclass
@@ -120,15 +134,19 @@ class PodAdkSessionProjection:
                     }
                 )
             entries[app, session] = row
+        live_count, tombstone_count = _count_live_and_tombstone(entries)
         if (
-            len(entries) > _MAX_SESSIONS
+            live_count > _MAX_SESSIONS
+            or tombstone_count > _MAX_TOMBSTONES
             or len(json.dumps(list(entries.values())).encode()) > _MAX_PROJECTION_BYTES
         ):
-            raise PodAdkSessionUnavailable("Pod conversation capacity reached.")
+            raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
         return entries
 
 
 class PodAdkSessionRepository:
+    max_sealed_bytes: int = _MAX_SEALED_BYTES
+
     def __init__(
         self,
         *,
@@ -172,9 +190,10 @@ class PodAdkSessionRepository:
             set(payload) != {"ciphertext", "iv", "tag", "algorithm"}
             or not all(isinstance(v, str) and v for v in payload.values())
             or not payload["ciphertext"].startswith(CHAT_CIPHERTEXT_LIKE.removesuffix("%"))
-            or len(json.dumps(payload).encode()) > _MAX_SEALED_BYTES
         ):
             raise PodAdkSessionUnavailable("Owner-encrypted conversation required.")
+        if len(json.dumps(payload).encode()) > _MAX_SEALED_BYTES:
+            raise PodAdkSessionPayloadTooLarge("Pod conversation snapshot exceeds sealed limit.")
 
     async def _write(
         self,
@@ -193,8 +212,9 @@ class PodAdkSessionRepository:
         for _ in range(3):
             seq, entries = await self._snapshot(user)
             previous = entries.get((app, session))
-            if previous is None and len(entries) >= _MAX_SESSIONS:
-                raise PodAdkSessionUnavailable("Pod conversation capacity reached.")
+            live_count, _ = _count_live_and_tombstone(entries)
+            if previous is None and live_count >= _MAX_SESSIONS:
+                raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
             if (previous and previous.get("deleted")) or (
                 previous["revision"] if previous else 0
             ) != revision:
@@ -215,7 +235,7 @@ class PodAdkSessionRepository:
                 (app, session): {**row, "_sequence": row.get("_sequence", seq + 1)},
             }
             if len(json.dumps(list(proposed.values())).encode()) > _MAX_PROJECTION_BYTES:
-                raise PodAdkSessionUnavailable("Pod conversation capacity reached.")
+                raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
             record = {
                 "format": 1,
                 "owner": user,

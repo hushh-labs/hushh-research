@@ -412,7 +412,7 @@ class BrowserNetworkBroker:
                         commitment,
                         uncertain=False,
                     )
-                return self.downloads.capture(result)
+                return self.downloads.capture(result, source_url=request.url)
             finally:
                 await response.aclose()
         except BaseException as exc:

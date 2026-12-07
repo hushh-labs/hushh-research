@@ -371,6 +371,16 @@ def reserved_table_for_prompt() -> list[dict[str, str | None]]:
     """The model-facing table: which branches an app owns and where chat facts go."""
     rows: list[dict[str, str | None]] = []
     for entry in _entries():
+        # Internal app state has neither a fact to reroute nor a screen to
+        # suggest from chat. Its writer authorization still uses the full table.
+        if (
+            entry.branch_prefix.startswith("_")
+            and entry.shareable == "never"
+            and entry.send_to_model == "never"
+            and entry.agent_memory_sibling is None
+            and entry.offer_action is None
+        ):
+            continue
         branch = (
             f"{entry.domain}.* (except {', '.join(entry.except_prefixes)})"
             if entry.branch_prefix == WILDCARD_BRANCH and entry.except_prefixes
