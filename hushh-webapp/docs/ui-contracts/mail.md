@@ -359,14 +359,13 @@ With two or more readable mailboxes, Mail opens as **All Mail** unless the owner
 | First scan | A mailbox that is waiting for the owner's window choice asks on its own (**For {address}.**); the others are read meanwhile. |
 | Decisions | A snooze, dismissal or reminder on an item is saved for the mailbox that item came from, never for the one open. **Add reminder** has no mailbox of its own and is kept with the working mailbox. |
 | Opening an email, drafting | An email is read from its own mailbox. **Draft reply** moves the working mailbox to that item's mailbox and opens the review there, without leaving All Mail. |
-| Follow-ups and Receipts | Work in one mailbox at a time: a **Follow-ups for** and **Receipts for** picker names the mailbox and changes it in one tap. |
+| Follow-ups and Receipts | Work in one mailbox at a time and show no list of mailboxes: the mailbox they work in is the working one (the last one acted on, otherwise the default), and the header menu changes it. Their tabs carry no **Follow-ups for** or **Receipts for** picker. |
 | Cost | Opening All Mail asks no model question. Each mailbox is read with its own cached check; a mailbox with nothing new costs one cheap read. |
 
 Sources: [All Mail model](../../lib/mail/mail-all-mail.ts),
 [session lanes](../../lib/mail/private-mail-session.tsx),
 [private Overview](../../components/gmail/private-mail-overview.tsx),
 [mailbox status](../../components/gmail/mail-mailbox-status.tsx),
-[mailbox picker](../../components/gmail/mail-mailbox-picker.tsx),
 [mailbox tag](../../components/gmail/mail-origin-tag.tsx),
 [header](../../components/gmail/mail-header.tsx).
 
@@ -376,6 +375,7 @@ Sources: [All Mail model](../../lib/mail/mail-all-mail.ts),
 | --- | --- |
 | **Follow-ups** | Every item that needs the owner, from the same read as the Overview's **Needs your attention** (no second request), nearest date first, with the count (**4 need you**, **None waiting**). Each item is the same card: who, the date or term the email states, **Why this?** and **Draft follow-up**/**Draft reply**, with the same verification, sheet and draft behavior. |
 | States | Loading skeleton; **Nothing is waiting on you right now.** only after a read that found nothing; a failed check shows its cause with **Try again**, **Reconnect** or **Unlock** and never reads as empty; items stay on screen when only a refresh fails. |
+| A later email changes a watched follow-up | A follow-up that is being watched is also settled by a later email in another conversation, under the same proof as Overview's related mail. If the sender withdrew the request or it was done elsewhere, the card moves to **Done** with **A later email withdrew the request.** or **A later email settled it.**, **View email** opens that email, and the follow-up's reminder is cancelled. If a later email moved the date, the same card takes the new day, once, and stays where it is with its reminder; nothing is made twice. Nothing here sends mail or asks the model: it reads findings already saved for the mailbox. A follow-up that is not being watched is never changed. |
 | KYC requests | Not listed here and not linked from here. Requests for the owner's personal details have their own screen (`/one/kyc`); Follow-ups lists only the mail that needs a reply or a follow-up. |
 | Changes outside this tab | Receipts is unchanged except that it opens a named finding on request (`reviewRequest`, once per request); Follow-ups reads no Calendar follow-up monitor, and Mail Overview works with Mail connected on its own. |
 
