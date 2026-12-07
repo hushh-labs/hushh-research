@@ -42,6 +42,7 @@ import {
   OpenEndedOwnerFulfillmentCard,
   buildCompactActivityReceiptRecord,
 } from "@/components/agent/open-ended-fulfillment-card";
+import { nativeFeedbackToast } from "@/lib/capacitor/native-feedback";
 import { bindFilesConnection } from "@/lib/files/connection";
 import { FilesService, type FileEntry } from "@/lib/files/service";
 import { getActiveA2uiMorphySummary } from "@/lib/a2ui/active-bridge-registry";
@@ -891,6 +892,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(view.getByText("Not in Files yet")).toBeTruthy();
     });
 
+    const toastSpy = vi.spyOn(nativeFeedbackToast, "info");
     // Simulate remote requester acceptance of $12 counter-offer
     view.rerender(
       <OpenEndedOwnerFulfillmentCard
@@ -905,6 +907,10 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     await waitFor(() => {
       expect(view.getByTestId("owner-offer-accepted-banner")).toBeTruthy();
     });
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Ready to share."),
+      { id: `answer-request:answer_request_offer_accepted:${baseRequest.requestId}` },
+    );
 
     // Clicking Check with One when missing locally routes the general core-abstraction prompt
     fireEvent.click(view.getByRole("button", { name: "Check with One" }));
@@ -922,5 +928,147 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       new CustomEvent("hussh:pod-files-updated", { detail: { source: "browser_download" } }),
     );
     view.unmount();
+  });
+
+  it("excludes trashed Private Files and deleted privateFileId-linked statement blobs from vault inspection", async () => {
+    const trashedBytes = new TextEncoder().encode("%PDF-1.7\nTrashed Letter\n%%EOF");
+    const trashedSha = await sha256Hex(trashedBytes);
+    const purgedBytes = new TextEncoder().encode("%PDF-1.7\nPurged Letter\n%%EOF");
+    const purgedSha = await sha256Hex(purgedBytes);
+    const activeBytes = new TextEncoder().encode("%PDF-1.7\nActive Letter\n%%EOF");
+    const activeSha = await sha256Hex(activeBytes);
+
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue({
+      statements: {
+        items: [
+          { sha256: trashedSha, privateFileId: "file-trashed-1" },
+          { sha256: purgedSha, privateFileId: "file-purged-1" },
+          { sha256: activeSha, privateFileId: "file-active-1" },
+        ],
+      },
+      _private: {
+        statement_blobs: [
+          {
+            fileId: "vault_trashed",
+            fileName: "old-trashed.pdf",
+            bytes: trashedBytes.byteLength,
+            sha256: trashedSha,
+            institution: "Brokerage",
+            pdfBase64: encodeBytesToBase64(trashedBytes),
+          },
+          {
+            fileId: "vault_purged",
+            fileName: "old-purged.pdf",
+            bytes: purgedBytes.byteLength,
+            sha256: purgedSha,
+            institution: "Brokerage",
+            pdfBase64: encodeBytesToBase64(purgedBytes),
+          },
+          {
+            fileId: "vault_active",
+            fileName: "fresh-active.pdf",
+            bytes: activeBytes.byteLength,
+            sha256: activeSha,
+            institution: "Brokerage",
+            pdfBase64: encodeBytesToBase64(activeBytes),
+          },
+        ],
+      },
+    });
+
+    const releaseConnection = bindFilesConnection(
+      {
+        ownerId: "manish_uid",
+        request: async () => new Response(null, { status: 200 }),
+        check: () => undefined,
+      },
+      false,
+    );
+    try {
+      vi.spyOn(FilesService, "list").mockImplementation(async (parent, _cursor = "", trash = false) => {
+        if (trash) {
+          return {
+            entries: [
+              {
+                id: "file-trashed-1",
+                name: "old-trashed.pdf",
+                originalName: "old-trashed.pdf",
+                parent: "root",
+                kind: "file",
+                size: trashedBytes.byteLength,
+                received: trashedBytes.byteLength,
+                receivedHash: trashedSha,
+                state: "trashed",
+                revision: 2,
+              },
+            ],
+            cursor: "",
+            chunkBytes: 4 * 1024 * 1024,
+          };
+        }
+        if (parent === "root") {
+          return {
+            entries: [
+              {
+                id: "trashed-dir",
+                name: "Old Folder",
+                originalName: "Old Folder",
+                parent: "root",
+                kind: "folder",
+                size: 0,
+                received: 0,
+                receivedHash: "",
+                state: "trashed",
+                revision: 2,
+              },
+              {
+                id: "file-active-1",
+                name: "fresh-active.pdf",
+                originalName: "fresh-active.pdf",
+                parent: "root",
+                kind: "file",
+                size: activeBytes.byteLength,
+                received: activeBytes.byteLength,
+                receivedHash: activeSha,
+                state: "ready",
+                revision: 1,
+              },
+            ],
+            cursor: "",
+            chunkBytes: 4 * 1024 * 1024,
+          };
+        }
+        return {
+          entries: [
+            {
+              id: "inside-trashed-dir",
+              name: "ghost.pdf",
+              originalName: "ghost.pdf",
+              parent,
+              kind: "file",
+              size: 512,
+              received: 512,
+              receivedHash: "9".repeat(64),
+              state: "ready",
+              revision: 1,
+            },
+          ],
+          cursor: "",
+          chunkBytes: 4 * 1024 * 1024,
+        };
+      });
+
+      const inspection = await inspectLocalVaultStatements({
+        userId: "manish_uid",
+        vaultKey: "test-vault-key",
+        vaultOwnerToken: "test-vault-owner-token",
+        institution: "Brokerage",
+      });
+
+      expect(inspection.status).toBe("ready_in_vault");
+      expect(inspection.candidates.map((c) => c.fileName)).toEqual(["fresh-active.pdf"]);
+    } finally {
+      releaseConnection();
+    }
   });
 });

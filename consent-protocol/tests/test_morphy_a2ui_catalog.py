@@ -90,6 +90,8 @@ def test_all_morphy_one_builders_emit_valid_v1_surfaces() -> None:
     ask_components = {c["id"]: c for c in surfaces[0]["createSurface"]["components"]}
     assert not ({"format_choice", "period_range", "remind_monthly"} & set(ask_components))
     assert "institutionBadge" not in ask_components["root"]
+    ask_primary = ask_components["actions"]["actions"][1]
+    assert ask_primary["label"] == "Send request"
 
     arrival_details = next(
         c for c in surfaces[1]["createSurface"]["components"] if c["id"] == "details"

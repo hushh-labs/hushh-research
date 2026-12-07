@@ -69,7 +69,14 @@ function renderActionButton(
   options?: { uniformSize?: "compact" | "standard"; fullWidth?: boolean },
 ) {
   const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
-  const symmetryClass = options?.fullWidth ? "h-9 min-h-9 w-full justify-center" : "h-9 min-h-9";
+  const symmetryClass = options?.fullWidth
+    ? "h-9 min-h-9 w-full min-w-0 justify-center px-3 text-[13px] sm:px-4"
+    : "h-9 min-h-9";
+  const labelNode = options?.fullWidth ? (
+    <span className="truncate">{action.label}</span>
+  ) : (
+    action.label
+  );
   if (action.variant === "primary" || (!action.variant && action.semanticRole === "action")) {
     return (
       <Button
@@ -82,7 +89,7 @@ function renderActionButton(
         className={symmetryClass}
         onClick={() => onTrigger(action.intent)}
       >
-        {action.label}
+        {labelNode}
       </Button>
     );
   }
@@ -109,7 +116,7 @@ function renderActionButton(
       className={symmetryClass}
       onClick={() => onTrigger(action.intent)}
     >
-      {action.label}
+      {labelNode}
     </Button>
   );
 }

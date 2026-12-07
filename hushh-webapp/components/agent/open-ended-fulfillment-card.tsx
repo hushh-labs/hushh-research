@@ -796,6 +796,9 @@ export function OpenEndedOwnerFulfillmentCard({
           nextOfferCents > 0
             ? `${peer} accepted ${formatHusshCoinAmount(nextOfferCents)}. Ready to share.`
             : `${peer} accepted your offer. Ready to share.`,
+          {
+            id: `answer-request:answer_request_offer_accepted:${request.requestId}`,
+          },
         );
       }
     }
@@ -1603,6 +1606,9 @@ export function OpenEndedOwnerFulfillmentCard({
                       setReplyPriceDollars(String(Math.round(res.agreedAmountCents / 100)));
                       toast.info(
                         `Offer agreed (${formatHusshCoinAmount(res.agreedAmountCents)}).`,
+                        {
+                          id: `answer-request:answer_request_offer_accepted:${request.requestId}`,
+                        },
                       );
                     } catch (err) {
                       setError(err instanceof Error ? err.message : "Could not accept offer.");
@@ -1735,6 +1741,9 @@ export function OpenEndedOwnerFulfillmentCard({
                       const peer = request.requesterDisplayName?.trim() || "requester";
                       toast.info(
                         `Counter sent (${formatHusshCoinAmount(res.offeredAmountCents)}). Waiting on ${peer}.`,
+                        {
+                          id: `answer-request:answer_request_counter_offer:${request.requestId}:r${res.negotiationRound}`,
+                        },
                       );
                     } catch (err) {
                       setError(err instanceof Error ? err.message : "Could not send counter-offer.");
