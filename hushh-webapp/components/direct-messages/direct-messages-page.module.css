@@ -3,8 +3,9 @@
 .conversationMetrics, .page, .composer, .newChatDialog, .messageMenu,
 .attachmentMenu, .editDialog, .photoDialog {
   --messages-control-size: 44px;
-  --messages-action-gap: 6px;
-  --messages-action-gutter: calc(2 * var(--messages-control-size) + var(--messages-action-gap));
+  --messages-action-size: var(--messages-control-size);
+  --messages-action-gap: 2px;
+  --messages-action-gutter: calc(2 * var(--messages-action-size) + var(--messages-action-gap));
   --messages-receipt-icon-size: 14px;
   --messages-list-avatar-size: 44px;
   --messages-header-avatar-size: 40px;
@@ -38,6 +39,10 @@
   --messages-avatar-gutter: calc(var(--messages-transcript-avatar-size) + var(--messages-gap));
   --messages-bubble-max-width: min(85%, 40rem);
   --messages-peer-bubble-max-width: min(calc(85% + var(--messages-avatar-gutter) * .85), calc(100% - 2px));
+}
+/* Pointer actions stay compact; touch and narrow-screen controls retain 44px targets. */
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .conversationMetrics, .page, .composer { --messages-action-size: 32px; }
 }
 @media (min-width: 768px) and (min-height: 500px), (min-width: 1024px) {
   .conversationMetrics, .page, .composer {
@@ -1524,9 +1529,10 @@ article[data-message-role="user"] .messageActions {
 /* One active row owns the controls; keep a compact visual within its touch target. */
 .messageActionButton,
 .messageActionButton[data-compact="true"] {
-  width: var(--messages-control-size);
-  min-width: var(--messages-control-size);
-  height: var(--messages-control-size);
+  width: var(--messages-action-size);
+  min-width: var(--messages-action-size);
+  min-height: var(--messages-action-size);
+  height: var(--messages-action-size);
   border: 0;
   background: radial-gradient(circle, var(--one-chat-raised) 14px, transparent 15px);
   box-shadow: none;

@@ -116,12 +116,13 @@ async function expectSharedDockFrame(page: Page) {
     return {
       width: root.clientWidth,
       maxWidth: parseFloat(getComputedStyle(root).getPropertyValue("--app-bottom-shell-max-width")),
-      inset: 2 * parseFloat(style.paddingRight),
+      start: parseFloat(style.paddingLeft),
+      end: parseFloat(style.paddingRight),
     };
   });
   const dock = (await page.locator("[data-bottom-shell-motion-stack]").boundingBox())!;
-  expect(Math.abs(dock.x + dock.width / 2 - shared.width / 2), "Messages footer follows the shared viewport center").toBeLessThanOrEqual(1);
-  expect(Math.abs(dock.width - Math.min(shared.maxWidth, shared.width - shared.inset)), "Messages uses the shared footer width cap and insets").toBeLessThanOrEqual(1);
+  expect(Math.abs(dock.x + dock.width / 2 - (shared.width + shared.start - shared.end) / 2), "Messages footer follows the conversation column").toBeLessThanOrEqual(1);
+  expect(Math.abs(dock.width - Math.min(shared.maxWidth, shared.width - shared.start - shared.end)), "Messages uses the shared footer width cap and insets").toBeLessThanOrEqual(1);
   for (const selector of ["[data-bottom-shell-navigation-slot]", "[data-agent-bar-shell]"]) {
     const bar = (await page.locator(selector).boundingBox())!;
     expect(Math.abs(bar.x - dock.x)).toBeLessThanOrEqual(1);
@@ -1095,6 +1096,7 @@ test.describe("compact message layout", () => {
   test.use({ timezoneId: "UTC", locale: "en-US" });
   for (const width of [393, 768, 1440]) test(`long received quotes keep actions clear and avoid extra boxes at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
+    const actionSize = await touchMessageActions(page) ? 44 : 32;
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mount(page, width === 1440);
     if (width >= 768) {
@@ -1128,8 +1130,8 @@ test.describe("compact message layout", () => {
       const button = (await control.boundingBox())!;
       const time = (await bubble.locator("time").boundingBox())!;
       const list = (await transcript(page).boundingBox())!;
-      expect(button.width).toBeGreaterThanOrEqual(44);
-      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.width).toBe(actionSize);
+      expect(button.height).toBe(actionSize);
       expect(button.x).toBeGreaterThanOrEqual(list.x);
       expect(button.x + button.width).toBeLessThanOrEqual(list.x + list.width);
       expect(button.x + button.width <= time.x || button.x >= time.x + time.width || button.y + button.height <= time.y || button.y >= time.y + time.height,
@@ -1148,6 +1150,7 @@ test.describe("compact message layout", () => {
   });
   for (const width of [768, 1440]) test(`Circle action circles stay outside messages and timestamps at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
+    const actionSize = await touchMessageActions(page) ? 44 : 32;
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mount(page, width === 1440, false, true);
     await page.evaluate(() => document.documentElement.style.setProperty("--app-messages-sidebar-width", "360px"));
@@ -1172,8 +1175,8 @@ test.describe("compact message layout", () => {
         const target = (await control.boundingBox())!;
         const time = (await bubble.locator("time").boundingBox())!;
         const frame = (await list.boundingBox())!;
-        expect(target.width).toBeGreaterThanOrEqual(44);
-        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(target.width).toBe(actionSize);
+        expect(target.height).toBe(actionSize);
         expect(target.x).toBeGreaterThanOrEqual(frame.x);
         expect(target.x + target.width).toBeLessThanOrEqual(frame.x + frame.width);
         expect(target.x + target.width <= time.x || target.x >= time.x + time.width || target.y + target.height <= time.y || target.y >= time.y + time.height,
@@ -1186,6 +1189,7 @@ test.describe("compact message layout", () => {
   });
   for (const width of [320, 393, 768, 1440]) test(`message timestamps share the text baseline at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
+    const actionSize = await touchMessageActions(page) ? 44 : 32;
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mount(page, width === 393);
     if (width === 320) await transcript(page).evaluate(element => {
@@ -1227,8 +1231,8 @@ test.describe("compact message layout", () => {
       for (const label of ["React to message", "Message options"]) {
         const button = row.getByRole("button", { name: label });
         const rect = (await button.boundingBox())!;
-        expect(rect.width).toBeGreaterThanOrEqual(44);
-        expect(rect.height).toBeGreaterThanOrEqual(44);
+        expect(rect.width).toBe(actionSize);
+        expect(rect.height).toBe(actionSize);
         expect(rect.x).toBeGreaterThanOrEqual(0);
         expect(rect.x + rect.width).toBeLessThanOrEqual(width);
         const time = (await bubble.locator("time").boundingBox())!;
