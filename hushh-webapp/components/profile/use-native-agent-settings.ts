@@ -101,7 +101,7 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
     if (mode === "shared" || isPod) current.push(read("updates-version", "Current version", summary.versionLabel ?? "Unavailable"));
     if (summary.release && update.available) current.push(read("updates-new-version", "New version", releaseLabel(summary.release.version, summary.release.releasedAt)));
     const stage = updateProgressStage(update);
-    if (isPod && stage !== null) current.push({ ...read("updates-progress", "Update progress", summary.stateLabel), progress: { value: stage, total: 4 } });
+    if (isPod && !summary.isPersonalSandbox && stage !== null) current.push({ ...read("updates-progress", "Update progress", summary.stateLabel), progress: { value: stage, total: 4 } });
     const progress = model.azureUpdate.progress;
     if (progress.kind !== "idle") current.push(read("updates-azure-progress", "Azure update", progress.kind === "updated" ? azureUpdatedLabel(progress.version, progress.releasedAt) :
       progress.kind === "failed" ? progress.message : progress.kind === "unconfirmed" ? AZURE_UPDATE_COPY.unconfirmed : progress.kind === "updating" ? progress.confirming ? AZURE_UPDATE_COPY.confirming : AZURE_UPDATE_COPY.running : website));
@@ -115,7 +115,7 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
     if (mode === "byoc" && status?.updateAvailable === true && !canInstallUpdate(status) && !working && (status.updateBlockedReason === "PREDECESSOR_NOT_QUALIFIED" || status.updateBlockedReason === "INSTALLED_RELEASE_UNVERIFIED")) {
       actions.push(action("updates-hosting", "Review cloud hosting", model.chooseHosting, busy));
     }
-    if (isPod && canInstallUpdate(status) && update.releaseId && !working) {
+    if (isPod && !summary.isPersonalSandbox && canInstallUpdate(status) && update.releaseId && !working) {
       actions.push(ownerCloudProvider(status?.deploymentTarget) === "azure" ? read("updates-approve", "Update now", website) : action("updates-approve", "Update now", () => model.act("approve"), busy), action("updates-later", "Later", () => model.act("defer"), busy));
     }
     actions.push(action("updates-check", "Check for updates", model.checkStatus, busy));
