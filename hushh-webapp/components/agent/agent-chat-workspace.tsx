@@ -577,6 +577,7 @@ import {
 import { AgentComposerTextAttachment } from "@/components/agent/agent-text-attachment-editor";
 import {
   countUnseenTranscriptMessages,
+  findLatestUserTurn,
   findPendingAssistantTurn,
   formatTranscriptMessageCount,
   measureTranscriptReveal,
@@ -1311,15 +1312,19 @@ export function AgentChatWorkspace({
   const transcriptProgrammaticScrollRef = useRef(false);
   const transcriptProgrammaticTargetRef = useRef<number | null>(null);
   const transcriptProgrammaticScrollTimeoutRef = useRef<number | null>(null);
+  const onProgrammaticScrollSettledRef = useRef<(() => void) | null>(null);
   const transcriptUserScrollRef = useRef(false);
-  // The last follow left the latest turn in view; growth keeps following it.
-  const transcriptStuckToEndRef = useRef(true);
+  // User-owned transcript scrolling: never auto-stick during streaming updates.
+  const transcriptStuckToEndRef = useRef(false);
   const scrollToSubmittedTurnRef = useRef(false);
   const wasPuppySurfaceRef = useRef(false);
-  const initialBottomPinPendingRef = useRef(true);
+  const initialBottomPinPendingRef = useRef(false);
+  const lastInitialPinnedConversationIdRef = useRef<string | null>(null);
+  const initialHydratedHistoryCheckedRef = useRef(false);
   const initialBottomPinHoldUntilRef = useRef(0);
 
   const clearTranscriptProgrammaticScroll = useCallback(() => {
+    const wasProgrammatic = transcriptProgrammaticScrollRef.current;
     transcriptProgrammaticScrollRef.current = false;
     transcriptProgrammaticTargetRef.current = null;
     if (
@@ -1328,6 +1333,9 @@ export function AgentChatWorkspace({
     ) {
       window.clearTimeout(transcriptProgrammaticScrollTimeoutRef.current);
       transcriptProgrammaticScrollTimeoutRef.current = null;
+    }
+    if (wasProgrammatic) {
+      onProgrammaticScrollSettledRef.current?.();
     }
   }, []);
 
@@ -1352,14 +1360,27 @@ export function AgentChatWorkspace({
   );
 
   // A card that just appeared (the ask card's Send row) is lifted above the
-  // composer the same way a sent turn is; it never lands behind it.
+  // composer only when the reader has not scrolled away.
   const revealInTranscript = useCallback((element: HTMLElement) => {
     if (typeof window === "undefined") return;
+    if (transcriptUserScrollRef.current) return;
     window.requestAnimationFrame(() => {
+      if (transcriptUserScrollRef.current) return;
       const transcript = transcriptRef.current;
       if (!transcript || !transcript.contains(element)) return;
+      const computed = window.getComputedStyle(transcript);
+      const rawTopInset =
+        Number.parseFloat(computed.paddingTop) ||
+        Number.parseFloat(computed.scrollPaddingTop) ||
+        0;
+      const topInsetPx = Math.max(0, rawTopInset - 8);
       const top = transcriptRevealScrollTop(
-        measureTranscriptReveal(transcript, element, isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current),
+        measureTranscriptReveal(
+          transcript,
+          element,
+          isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current,
+          topInsetPx,
+        ),
       );
       if (Math.abs(top - transcript.scrollTop) < 1) return;
       beginTranscriptProgrammaticScroll(top);
@@ -2815,150 +2836,59 @@ export function AgentChatWorkspace({
     }
   }, [isCanonicalChatActive]);
 
+  // One-shot user-owned send glide (Antigravity behavior): runs strictly when
+  // the user submits a turn (or a consent continuation asks to reveal). While
+  // One streams tokens or cards update/resize, the reader keeps full ownership
+  // of the scroll viewport and is never pulled downward automatically.
   useEffect(() => {
+    if (!scrollToSubmittedTurnRef.current) return;
     const transcript = transcriptRef.current;
     const messagesEnd = messagesEndRef.current;
     if (!transcript || !messagesEnd || isPuppySurface) return;
 
-    const distanceFromBottom =
-      transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop;
-    // Keep the latest-turn behavior for a fresh/initial conversation, but do
-    // not yank a reader back to the bottom after they have started browsing
-    // older messages. The refs are intentionally session-local and do not
-    // add a render to the scroll path. "At the end" is measured against the
-    // composer, not the raw scroll bottom, and is sticky once followed, so a
-    // growing answer never slides under the composer and bottom bar.
-    const endBelowBand = transcriptRevealScrollTop(
-      measureTranscriptReveal(transcript, messagesEnd, isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current),
-    ) - transcript.scrollTop;
-    const shouldFollowTranscript = transcriptFollowsLatest({
+    const shouldReveal = transcriptFollowsLatest({
       userScrolled: transcriptUserScrollRef.current,
       submittedTurn: scrollToSubmittedTurnRef.current,
       programmatic: transcriptProgrammaticScrollRef.current,
       scrollTop: oneScrollTopRef.current,
-      stuckToEnd: transcriptStuckToEndRef.current,
-      distanceFromBottom,
-      endBelowBand,
+      stuckToEnd: false,
+      distanceFromBottom: Math.max(
+        0,
+        transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop,
+      ),
+      endBelowBand: 0,
     });
-    transcriptStuckToEndRef.current = shouldFollowTranscript;
-    if (!shouldFollowTranscript) return;
-
-    const submittedTurn = scrollToSubmittedTurnRef.current;
     scrollToSubmittedTurnRef.current = false;
-    // After a send the target is One's pending turn (the "One is preparing
-    // your response" row), not the end of the person's own prompt. Both it
-    // and the follow target are revealed ABOVE the composer overlay: a plain
-    // `scrollIntoView({ block: "end" })` lands inside the transcript's
-    // reserved bottom band, behind the composer, which is what hid the
-    // working indicator under a long prompt.
+    transcriptStuckToEndRef.current = false;
+    if (!shouldReveal) return;
+
     const target =
-      (submittedTurn ? findPendingAssistantTurn(transcript) : null) ?? messagesEnd;
+      findLatestUserTurn(transcript) ??
+      findPendingAssistantTurn(transcript) ??
+      messagesEnd;
+    const computed = window.getComputedStyle(transcript);
+    const rawTopInset =
+      Number.parseFloat(computed.paddingTop) ||
+      Number.parseFloat(computed.scrollPaddingTop) ||
+      0;
+    const topInsetPx = Math.max(0, rawTopInset - 8);
+    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
     const top = transcriptRevealScrollTop(
-      measureTranscriptReveal(transcript, target, isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current),
+      measureTranscriptReveal(transcript, target, overlay, topInsetPx),
     );
     if (Math.abs(top - transcript.scrollTop) < 1) return;
     beginTranscriptProgrammaticScroll(top);
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     transcript.scrollTo({
       top,
-      behavior: submittedTurn && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "smooth" : "auto",
+      behavior: prefersReducedMotion ? "auto" : "smooth",
     });
   }, [
     beginTranscriptProgrammaticScroll,
-    emailDraftOpen,
     isPuppySurface,
     messages,
-    pendingSpecialistDirective,
     agentDockOccluder,
     isCanonicalChatRoute,
-  ]);
-
-  // Muse Track-A 1500ms bounded streaming anchor-hold loop:
-  // Compensates layout growth > 1px synchronously inside the display frame,
-  // auto-sleeps after 3 settled frames, and yields instantaneously on user input.
-  useEffect(() => {
-    if (!isChatLoading || isPuppySurface) return;
-    const transcript = transcriptRef.current;
-    const messagesEnd = messagesEndRef.current;
-    if (!transcript || !messagesEnd || typeof ResizeObserver === "undefined") return;
-
-    let holdUntil = performance.now() + 1500;
-    let quietFrames = 0;
-    let rafId = 0;
-    let userYielded = false;
-
-    const abortHold = () => {
-      userYielded = true;
-      transcriptUserScrollRef.current = true;
-      transcriptStuckToEndRef.current = false;
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    };
-
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (["ArrowUp", "PageUp", "Home"].includes(event.key)) abortHold();
-    };
-
-    const step = () => {
-      rafId = 0;
-      if (
-        userYielded ||
-        transcriptUserScrollRef.current ||
-        !transcriptStuckToEndRef.current ||
-        performance.now() > holdUntil
-      ) {
-        return;
-      }
-      const occluder = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
-      const top = transcriptRevealScrollTop(
-        measureTranscriptReveal(transcript, messagesEnd, occluder),
-      );
-      const delta = top - transcript.scrollTop;
-      if (delta > 1) {
-        quietFrames = 0;
-        beginTranscriptProgrammaticScroll(top);
-        transcript.scrollTop = top;
-        oneScrollTopRef.current = transcript.scrollTop;
-      } else {
-        quietFrames += 1;
-      }
-      if (quietFrames < 3 && performance.now() <= holdUntil) {
-        rafId = window.requestAnimationFrame(step);
-      }
-    };
-
-    const armHold = () => {
-      if (userYielded || transcriptUserScrollRef.current || !transcriptStuckToEndRef.current) {
-        return;
-      }
-      holdUntil = performance.now() + 1500;
-      quietFrames = 0;
-      if (!rafId) rafId = window.requestAnimationFrame(step);
-    };
-
-    const contentRoot = messagesEnd.parentElement ?? transcript;
-    const observer = new ResizeObserver(armHold);
-    observer.observe(contentRoot);
-    transcript.addEventListener("wheel", abortHold, { passive: true });
-    transcript.addEventListener("touchstart", abortHold, { passive: true });
-    window.addEventListener("keydown", onKeyDown);
-    armHold();
-
-    return () => {
-      observer.disconnect();
-      if (rafId) window.cancelAnimationFrame(rafId);
-      transcript.removeEventListener("wheel", abortHold);
-      transcript.removeEventListener("touchstart", abortHold);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [
-    agentDockOccluder,
-    beginTranscriptProgrammaticScroll,
-    isCanonicalChatRoute,
-    isChatLoading,
-    isPuppySurface,
   ]);
 
   // Put One's transcript back where the reader left it after a look at Puppy.
@@ -2988,6 +2918,24 @@ export function AgentChatWorkspace({
     });
   }, [beginTranscriptProgrammaticScroll, isPuppySurface]);
 
+  // Arm the one-time initial bottom pin when the first render already carries
+  // synchronously hydrated non-empty history for an existing conversation.
+  useLayoutEffect(() => {
+    if (initialHydratedHistoryCheckedRef.current) return;
+    initialHydratedHistoryCheckedRef.current = true;
+    const hasRealInitialHistory = messages.some((m) => m.id !== "agent-greeting");
+    const activeConversationId = conversationId ?? conversationIdRef.current;
+    if (
+      hasRealInitialHistory &&
+      activeConversationId !== null &&
+      lastInitialPinnedConversationIdRef.current !== activeConversationId &&
+      !transcriptUserScrollRef.current &&
+      recoveryScrollTopRef.current === null
+    ) {
+      initialBottomPinPendingRef.current = true;
+    }
+  }, [conversationId, messages]);
+
   useLayoutEffect(() => {
     if (
       isPuppySurface ||
@@ -3002,7 +2950,8 @@ export function AgentChatWorkspace({
     const hasRealHistory = messages.some((m) => m.id !== "agent-greeting");
     if (!hasRealHistory) return;
     initialBottomPinPendingRef.current = false;
-    transcriptStuckToEndRef.current = true;
+    lastInitialPinnedConversationIdRef.current = conversationId ?? conversationIdRef.current;
+    transcriptStuckToEndRef.current = false;
     const snapToEnd = () => {
       if (transcriptUserScrollRef.current || isPuppySurface) return;
       const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
@@ -3016,20 +2965,46 @@ export function AgentChatWorkspace({
     };
     snapToEnd();
     initialBottomPinHoldUntilRef.current =
-      (typeof performance !== "undefined" ? performance.now() : Date.now()) + 900;
+      (typeof performance !== "undefined" ? performance.now() : Date.now()) + 320;
     if (typeof ResizeObserver === "undefined") return;
+    let disconnected = false;
+    const disconnectAll = () => {
+      if (disconnected) return;
+      disconnected = true;
+      observer.disconnect();
+      element.removeEventListener("wheel", onUserInterrupt);
+      element.removeEventListener("touchstart", onUserInterrupt);
+      element.removeEventListener("pointerdown", onUserInterrupt);
+    };
+    const onUserInterrupt = (event: Event) => {
+      if (event.type !== "pointerdown") {
+        transcriptUserScrollRef.current = true;
+      }
+      clearTranscriptProgrammaticScroll();
+      disconnectAll();
+    };
     const observer = new ResizeObserver(() => {
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-      if (now > initialBottomPinHoldUntilRef.current || transcriptUserScrollRef.current) {
-        observer.disconnect();
+      if (disconnected || now > initialBottomPinHoldUntilRef.current || transcriptUserScrollRef.current) {
+        disconnectAll();
         return;
       }
       snapToEnd();
     });
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
-    return () => observer.disconnect();
-  }, [beginTranscriptProgrammaticScroll, isPuppySurface, messages, recoveryScrollTop]);
+    element.addEventListener("wheel", onUserInterrupt, { passive: true });
+    element.addEventListener("touchstart", onUserInterrupt, { passive: true });
+    element.addEventListener("pointerdown", onUserInterrupt, { passive: true });
+    return disconnectAll;
+  }, [
+    beginTranscriptProgrammaticScroll,
+    clearTranscriptProgrammaticScroll,
+    conversationId,
+    isPuppySurface,
+    messages,
+    recoveryScrollTop,
+  ]);
 
   useLayoutEffect(() => {
     if (recoveryScrollTop === null || isPuppySurface) return;
@@ -3363,9 +3338,13 @@ export function AgentChatWorkspace({
           if (canonicalMainId && targetConversationId === canonicalMainId) {
             setIsOneStreamDraft(true);
           }
-          if (!transcriptUserScrollRef.current && recoveryScrollTopRef.current === null) {
+          if (
+            restored.length > 0 &&
+            lastInitialPinnedConversationIdRef.current !== targetConversationId &&
+            !transcriptUserScrollRef.current &&
+            recoveryScrollTopRef.current === null
+          ) {
             initialBottomPinPendingRef.current = true;
-            transcriptStuckToEndRef.current = true;
           }
           updateConversationId(targetConversationId, false);
           setMessages((current) =>
@@ -3419,7 +3398,15 @@ export function AgentChatWorkspace({
     abortAgentTurnWork();
     clearTranscriptProgrammaticScroll();
     transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = false;
+    scrollToSubmittedTurnRef.current = false;
+    initialBottomPinPendingRef.current = false;
+    lastInitialPinnedConversationIdRef.current = null;
     oneScrollTopRef.current = 0;
+    if (transcriptRef.current) {
+      transcriptRef.current.scrollTop = 0;
+      syncHeaderScrollCompaction(transcriptRef.current, { reset: true });
+    }
     const restoredSession = nextIdentity.unlocked
       ? peekActiveAgentTurnSession<AgentMessage>(nextIdentity.ownerId, snapshotVaultSessionEpoch())
       : null;
@@ -3443,6 +3430,14 @@ export function AgentChatWorkspace({
     historyListOwner.current = null;
     setCalendarSlot(null);
     setHistoryActionPendingId(null);
+    const restoredHasHistory = Boolean(
+      restoredSession &&
+        restoredSession.conversationId &&
+        restoredSession.messages.some((m) => m.id !== "agent-greeting"),
+    );
+    if (restoredHasHistory && recoveryScrollTopRef.current === null) {
+      initialBottomPinPendingRef.current = true;
+    }
     setMessages(
       restoredSession && restoredSession.messages.length > 0
         ? restoredSession.messages
@@ -3514,7 +3509,15 @@ export function AgentChatWorkspace({
     abortAgentTurnWork();
     clearTranscriptProgrammaticScroll();
     transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = false;
+    scrollToSubmittedTurnRef.current = false;
+    initialBottomPinPendingRef.current = false;
+    lastInitialPinnedConversationIdRef.current = null;
     oneScrollTopRef.current = 0;
+    if (transcriptRef.current) {
+      transcriptRef.current.scrollTop = 0;
+      syncHeaderScrollCompaction(transcriptRef.current, { reset: true });
+    }
     historyRestoreEpochRef.current += 1;
     latestVisibleTurnIdRef.current = null;
     inlineConsentRequestIdsRef.current.clear();
@@ -4851,10 +4854,15 @@ export function AgentChatWorkspace({
           if (!req?.id || req.status !== "pending") continue;
           const actor = req.counterpartDisplayName?.trim() || "Someone";
           const hasScopes = Array.isArray(req.scopes) && req.scopes.length > 0;
+          const reqRecord = req as {
+            createdAt?: string | number | null;
+            requestedAt?: string | number | null;
+            created_at?: string | null;
+          };
           const reqTs =
-            (req as { requestedAt?: string | number | null; created_at?: string | null })
-              .requestedAt ??
-            (req as { created_at?: string | null }).created_at ??
+            reqRecord.createdAt ??
+            reqRecord.requestedAt ??
+            reqRecord.created_at ??
             null;
           appendStreamItem(
             {
@@ -5366,6 +5374,14 @@ export function AgentChatWorkspace({
       if (canonicalMainId && targetConversationId === canonicalMainId) {
         setIsOneStreamDraft(true);
       }
+      if (
+        restored.length > 0 &&
+        lastInitialPinnedConversationIdRef.current !== targetConversationId &&
+        !transcriptUserScrollRef.current &&
+        recoveryScrollTopRef.current === null
+      ) {
+        initialBottomPinPendingRef.current = true;
+      }
       updateConversationId(targetConversationId, false);
       setMessages((current) =>
         mergePendingConsentMessages(
@@ -5508,9 +5524,14 @@ export function AgentChatWorkspace({
     ) => {
       if (!applicationOwnerId) return;
       const chatEpoch = chatSessionRef.current.value;
-      clearTranscriptProgrammaticScroll();
-      transcriptUserScrollRef.current = false;
-      oneScrollTopRef.current = 0;
+      const isSamePinnedConversation =
+        lastInitialPinnedConversationIdRef.current !== null &&
+        nextConversationId === lastInitialPinnedConversationIdRef.current;
+      if (!isSamePinnedConversation) {
+        clearTranscriptProgrammaticScroll();
+        transcriptUserScrollRef.current = false;
+        oneScrollTopRef.current = 0;
+      }
       let history: Awaited<ReturnType<typeof loadAgentChatConversationHistory>>;
       try {
         history = await loadAgentChatConversationHistory({
@@ -5538,9 +5559,14 @@ export function AgentChatWorkspace({
           : message,
       );
       latestVisibleTurnIdRef.current = null;
-      if (!transcriptUserScrollRef.current && recoveryScrollTopRef.current === null) {
+      if (
+        restored.length > 0 &&
+        !isSamePinnedConversation &&
+        lastInitialPinnedConversationIdRef.current !== nextConversationId &&
+        !transcriptUserScrollRef.current &&
+        recoveryScrollTopRef.current === null
+      ) {
         initialBottomPinPendingRef.current = true;
-        transcriptStuckToEndRef.current = true;
       }
       updateConversationId(nextConversationId);
       const nextMessages = restored.length > 0 ? restored : [createGreetingMessage()];
@@ -10945,6 +10971,7 @@ export function AgentChatWorkspace({
     markEngaged: markOpenEndedEngaged,
     markCompleted: markOpenEndedCompleted,
   } = useOpenEndedTimelineRequests(openEndedTimelineEnabled);
+  const [showAllClosedOpenEnded, setShowAllClosedOpenEnded] = useState(false);
   const openEndedTimeline = useMemo(
     () =>
       bucketOpenEndedTimelineItems(
@@ -11328,6 +11355,74 @@ export function AgentChatWorkspace({
     });
   };
   const handleWelcomePromptSelect = submitSuggestedPrompt;
+  const renderOpenEndedTimelineGroup = (
+    items: ReadonlyArray<(typeof openEndedTimelineRequests)[number]>,
+    containerTestId?: string,
+  ) => {
+    if (items.length === 0) return null;
+    const isClosedStatus = (status: string | undefined) => {
+      const s = String(status || "").toLowerCase();
+      return s === "declined" || s === "not_found" || s === "cancelled" || s === "revoked";
+    };
+    const closedItems = items.filter((req) => isClosedStatus(req.status));
+    const activeItems = items.filter((req) => !isClosedStatus(req.status));
+    const hiddenCount =
+      !showAllClosedOpenEnded && closedItems.length > 3 ? closedItems.length - 3 : 0;
+    const visibleClosed = hiddenCount > 0 ? closedItems.slice(-3) : closedItems;
+    return (
+      <div className="my-2 space-y-2.5" data-testid={containerTestId}>
+        {visibleClosed.length > 0 ? (
+          <div
+            className="one-card-swap-enter overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/50 bg-card/75 divide-y divide-[color:var(--app-separator)]/35 dark:bg-white/[0.03]"
+            data-testid="open-ended-closed-group"
+          >
+            {visibleClosed.map((req) => (
+              <div key={req.requestId} data-testid="open-ended-timeline-item">
+                <OpenEndedOwnerFulfillmentCard
+                  request={req}
+                  grouped
+                  onEngaged={markOpenEndedEngaged}
+                  onCompleted={markOpenEndedCompleted}
+                  onLaunchBrowserPrompt={(prompt) => {
+                    markOpenEndedEngaged(req.requestId);
+                    handleWelcomePromptSelect(prompt);
+                  }}
+                  onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                />
+              </div>
+            ))}
+            {closedItems.length > 3 ? (
+              <button
+                type="button"
+                onClick={() => setShowAllClosedOpenEnded((prev) => !prev)}
+                className="flex min-h-[36px] w-full items-center justify-center px-4 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025] [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+              >
+                {showAllClosedOpenEnded ? "Show fewer" : `Show ${hiddenCount} earlier`}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {activeItems.length > 0 ? (
+          <div className="space-y-3">
+            {activeItems.map((req) => (
+              <div key={req.requestId} data-testid="open-ended-timeline-item">
+                <OpenEndedOwnerFulfillmentCard
+                  request={req}
+                  onEngaged={markOpenEndedEngaged}
+                  onCompleted={markOpenEndedCompleted}
+                  onLaunchBrowserPrompt={(prompt) => {
+                    markOpenEndedEngaged(req.requestId);
+                    handleWelcomePromptSelect(prompt);
+                  }}
+                  onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                />
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
   const welcomePromptRef = useRef(handleWelcomePromptSelect);
   useEffect(() => {
     welcomePromptRef.current = handleWelcomePromptSelect;
@@ -11387,37 +11482,45 @@ export function AgentChatWorkspace({
   }, [conversations.length, drawerMode, isHistoryDrawerOpen, isPuppySurface, loadConversationList]);
   // Seen messages stay acknowledged when the reader returns to older history.
   const [messagesBelow, setMessagesBelow] = useState(0);
+  const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
   const messagesBelowFrameRef = useRef<number | null>(null);
   const seenTranscriptMessagesRef = useRef<SeenTranscriptMessages>({
     scope: "", conversationId: null, ids: new Set(),
   });
   const countMessagesBelow = useCallback(() => {
     messagesBelowFrameRef.current = null;
+    if (transcriptProgrammaticScrollRef.current) return;
     const scope = JSON.stringify([applicationOwnerId, vaultSessionEpoch]);
     seenTranscriptMessagesRef.current = prepareSeenTranscriptMessages(
       seenTranscriptMessagesRef.current, scope, conversationId,
     );
     const transcript = transcriptRef.current;
     if (!transcript || isPuppySurface || document.visibilityState === "hidden") {
-      setMessagesBelow(0);
+      setMessagesBelow((current) => (current === 0 ? current : 0));
+      setIsAwayFromBottom((current) => (current ? false : current));
       return;
     }
     const seenIds = seenTranscriptMessagesRef.current.ids;
     const messageNodes = transcript.querySelectorAll<HTMLElement>("[data-message-id]");
+    const rawDistanceFromBottom =
+      transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight;
     // O(1) fast path when the reader is already pinned at the bottom of the
     // transcript: mark present IDs seen without any getBoundingClientRect()
     // reflows so subsequent upward scrolling through read history stays free.
-    if (transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 8) {
+    if (rawDistanceFromBottom <= 8) {
       for (let i = 0; i < messageNodes.length; i += 1) {
         const id = messageNodes[i]?.dataset.messageId;
         if (id) seenIds.add(id);
       }
       setMessagesBelow((current) => (current === 0 ? current : 0));
+      setIsAwayFromBottom((current) => (current ? false : current));
       return;
     }
-    // Collect ONLY message nodes not yet marked seen before triggering any layout
-    // read. Ordinary upward scrolling through history touches zero rects and never
-    // wakes off-screen content-visibility rows on WKWebView.
+    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+    const end = messagesEndRef.current;
+    // Collect ONLY message nodes not yet marked seen before triggering any row
+    // layout read. Ordinary upward scrolling through history touches zero
+    // message rects and never wakes off-screen content-visibility rows on WKWebView.
     const unseenNodes: HTMLElement[] = [];
     for (let i = 0; i < messageNodes.length; i += 1) {
       const node = messageNodes[i];
@@ -11427,17 +11530,26 @@ export function AgentChatWorkspace({
       }
     }
     if (unseenNodes.length === 0) {
+      const away =
+        rawDistanceFromBottom > 96 && end !== null
+          ? transcriptRevealScrollTop(
+              measureTranscriptReveal(transcript, end, overlay),
+            ) -
+              transcript.scrollTop >
+            96
+          : false;
+      setIsAwayFromBottom((current) => (current === away ? current : away));
       setMessagesBelow((current) => (current === 0 ? current : 0));
       return;
     }
     // The composer floats over the transcript, so "in view" ends at its top.
     const transcriptRect = transcript.getBoundingClientRect();
-    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
     const overlayRect = overlay?.getBoundingClientRect();
     const visibleBottom = Math.max(transcriptRect.top, Math.min(transcriptRect.bottom,
       overlayRect && overlayRect.height > 0 ? overlayRect.top : transcriptRect.bottom));
     if (visibleBottom <= transcriptRect.top) {
-      setMessagesBelow(0);
+      setMessagesBelow((current) => (current === 0 ? current : 0));
+      setIsAwayFromBottom((current) => (current ? false : current));
       return;
     }
     const rows = unseenNodes.map((row) => {
@@ -11445,27 +11557,32 @@ export function AgentChatWorkspace({
       return { id: row.dataset.messageId!, top: rect.top, bottom: rect.bottom };
     });
     const count = countUnseenTranscriptMessages(rows, visibleBottom, seenIds);
-    const end = messagesEndRef.current;
     if (end) {
       const endTargetTop = transcriptRevealScrollTop(
         measureTranscriptReveal(transcript, end, overlay),
       );
+      const endBelowBand = endTargetTop - transcript.scrollTop;
+      const away = endBelowBand > 96;
+      setIsAwayFromBottom((current) => (current === away ? current : away));
       if (endTargetTop <= transcript.scrollTop + 4) {
-        setMessagesBelow(0);
+        setMessagesBelow((current) => (current === 0 ? current : 0));
         return;
       }
+    } else {
+      setIsAwayFromBottom((current) => (current ? false : current));
     }
-    setMessagesBelow(current => current === count ? current : count);
+    setMessagesBelow((current) => (current === count ? current : count));
   }, [agentDockOccluder, conversationId, isCanonicalChatRoute, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
   const countMessagesBelowRef = useRef(countMessagesBelow);
-  useLayoutEffect(() => {
-    countMessagesBelowRef.current = countMessagesBelow;
-  }, [countMessagesBelow]);
   const scheduleMessagesBelowCount = useCallback(() => {
     if (messagesBelowFrameRef.current !== null) return;
     // A queued frame must use the latest committed conversation/owner scope.
     messagesBelowFrameRef.current = window.requestAnimationFrame(() => countMessagesBelowRef.current());
   }, []);
+  useLayoutEffect(() => {
+    countMessagesBelowRef.current = countMessagesBelow;
+    onProgrammaticScrollSettledRef.current = scheduleMessagesBelowCount;
+  }, [countMessagesBelow, scheduleMessagesBelowCount]);
   useEffect(() => {
     scheduleMessagesBelowCount();
   }, [messages, chatOnboarding.turns.length, countMessagesBelow, scheduleMessagesBelowCount]);
@@ -11482,37 +11599,47 @@ export function AgentChatWorkspace({
     const end = messagesEndRef.current;
     if (!transcript || !end) return;
     transcriptUserScrollRef.current = false;
-    // Straight to the latest message in one step (founder direction,
-    // 2026-09-29): a smooth scroll counted down "2 messages, 1 message" on the
-    // way. The very end of the transcript is past the composer's band.
+    transcriptStuckToEndRef.current = false;
+    const scope = JSON.stringify([applicationOwnerId, vaultSessionEpoch]);
+    seenTranscriptMessagesRef.current = prepareSeenTranscriptMessages(
+      seenTranscriptMessagesRef.current,
+      scope,
+      conversationId,
+    );
+    const seenIds = seenTranscriptMessagesRef.current.ids;
+    const messageNodes = transcript.querySelectorAll<HTMLElement>("[data-message-id]");
+    for (let i = 0; i < messageNodes.length; i += 1) {
+      const id = messageNodes[i]?.dataset.messageId;
+      if (id) seenIds.add(id);
+    }
+    setMessagesBelow(0);
+    setIsAwayFromBottom(false);
+    // Programmatic scroll skips countMessagesBelow until landing, so a smooth
+    // glide never flickers intermediate counts on the way down.
     const top = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
     beginTranscriptProgrammaticScroll(top);
-    transcript.scrollTo({ top, behavior: "instant" });
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    transcript.scrollTo({ top, behavior: prefersReducedMotion ? "auto" : "smooth" });
     snapKaiBottomChromeVisible();
-    setMessagesBelow(0);
-  }, [beginTranscriptProgrammaticScroll]);
+  }, [applicationOwnerId, beginTranscriptProgrammaticScroll, conversationId, vaultSessionEpoch]);
   const revealOnboardingStarters = useCallback(() => {
     if (transcriptUserScrollRef.current && !transcriptStuckToEndRef.current) return;
     jumpToLatestMessage();
   }, [jumpToLatestMessage]);
   // The transcript's bottom band tracks the composer's real height, so a
-  // draft that grows to several lines never covers the last message. A
-  // reader already at the end stays at the end while it grows.
+  // draft that grows to several lines never covers the last message.
   useEffect(() => {
     const stack = isCanonicalChatRoute ? agentDockFrame : composerStackRef.current;
     const transcript = transcriptRef.current;
     if (!stack || !transcript || isPuppySurface || typeof ResizeObserver === "undefined") return;
     const publish = () => {
-      const atEnd =
-        transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <= 120 ||
-        (transcriptStuckToEndRef.current && !transcriptUserScrollRef.current);
       const height = `${Math.ceil(isCanonicalChatRoute && nativeDockPorts?.layout ? nativeDockPorts.layout.frame.height : stack.getBoundingClientRect().height)}px`;
       const nativeLayout = isCanonicalChatRoute && nativeDockPorts?.owned ? nativeDockPorts.layout : null;
       const occlusion = nativeLayout && nativeLayout.viewport.width === window.innerWidth && nativeLayout.viewport.height === window.innerHeight
         ? `${Math.max(0, Math.ceil(transcript.getBoundingClientRect().bottom - nativeLayout.frame.y + 16))}px`
         : "";
       // Read geometry before changing padding, and leave identical observer
-      // deliveries alone. Following below still uses the updated scroll range.
+      // deliveries alone.
       if (transcript.style.getPropertyValue("--agent-chat-composer-stack-height") !== height) {
         transcript.style.setProperty("--agent-chat-composer-stack-height", height);
       }
@@ -11522,7 +11649,7 @@ export function AgentChatWorkspace({
       }
       // A keyboard can move the dock without changing its measured height.
       // Follow the displayed turn only while the composer owns the keyboard
-      // and the reader was following the end before the viewport changed.
+      // and the reader was explicitly following the end before the resize.
       const composerFocused = stack.contains(document.activeElement) ||
         (nativeDockPorts?.owned && document.documentElement.classList.contains("kb-open"));
       const end = messagesEndRef.current;
@@ -11533,8 +11660,6 @@ export function AgentChatWorkspace({
           beginTranscriptProgrammaticScroll(top);
           transcript.scrollTop = top;
         }
-      } else if (atEnd && !transcriptUserScrollRef.current) {
-        transcript.scrollTop = transcript.scrollHeight;
       }
       scheduleMessagesBelowCount();
     };
@@ -11609,6 +11734,7 @@ export function AgentChatWorkspace({
       clearTranscriptProgrammaticScroll();
       transcriptUserScrollRef.current = true;
       initialBottomPinPendingRef.current = false;
+      lastInitialPinnedConversationIdRef.current = result.conversation.id;
       searchMessageTarget.current = match ? { id: result.messageId, owner, epoch, chatEpoch } : null;
       setMessages(current => result.conversation.id === pinnedOneConversationIdRef.current
         ? mergePendingConsentMessages(restored, current) : restored);
@@ -12101,7 +12227,7 @@ export function AgentChatWorkspace({
       <div
         key={widget.id}
         data-testid="agent-chat-wallet-list"
-        className={`${walletPresentationStyles.walletSurface} rounded-2xl border border-border/60 bg-card/60 p-3`}
+        className={`${walletPresentationStyles.walletSurface} rounded-[var(--app-card-radius-standard)] border border-border/60 bg-card/60 p-3`}
       >
         <p className="px-1 pb-2 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
           Your cards. Revealing one decrypts it on this device only.
@@ -12828,9 +12954,7 @@ export function AgentChatWorkspace({
                   if (scrollTop < previousScrollTop - 2 && !clampedToEnd) {
                     clearTranscriptProgrammaticScroll();
                     transcriptUserScrollRef.current = true;
-                  } else if (distanceFromBottom <= 96) {
-                    // Re-enable following when the reader returns to the latest message
-                    transcriptUserScrollRef.current = false;
+                    transcriptStuckToEndRef.current = false;
                   }
 
                   // Lazy upward history pagination for persistent One & long threads:
@@ -12928,7 +13052,7 @@ export function AgentChatWorkspace({
                 transcriptUserScrollRef.current = true;
               }}
               className={cn(
-                "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
+                "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))] [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
                 "pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(5.5rem,var(--agent-chat-composer-stack-height,0px)+1.75rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(5.5rem,var(--agent-chat-composer-stack-height,0px)+1.75rem)))] lg:px-6",
               )}
               tabIndex={0}
@@ -13044,24 +13168,9 @@ export function AgentChatWorkspace({
                 }
                 return (
                 <ChatTranscriptRowErrorBoundary key={message.id} resetKey={message.id}>
-                  {(openEndedTimeline.itemsBeforeMessage.get(message.id) ?? []).map((req) => (
-                    <div
-                      key={req.requestId}
-                      className="my-3"
-                      data-testid="open-ended-timeline-item"
-                    >
-                      <OpenEndedOwnerFulfillmentCard
-                        request={req}
-                        onEngaged={markOpenEndedEngaged}
-                        onCompleted={markOpenEndedCompleted}
-                        onLaunchBrowserPrompt={(prompt) => {
-                          markOpenEndedEngaged(req.requestId);
-                          handleWelcomePromptSelect(prompt);
-                        }}
-                        onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                      />
-                    </div>
-                  ))}
+                  {renderOpenEndedTimelineGroup(
+                    openEndedTimeline.itemsBeforeMessage.get(message.id) ?? [],
+                  )}
                   {renderChatOnboarding({ kind: "before", messageId: message.id, visibleMessageIds })}
                   {timeSeparators.has(message.id) ? (
                     <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
@@ -13097,7 +13206,7 @@ export function AgentChatWorkspace({
                       message={
                         message.role === "assistant" &&
                         message.status === "streaming" &&
-                        message.id !== latestVisibleMessage?.id
+                        (message.id !== latestVisibleMessage?.id || !isStreaming)
                           ? { ...message, status: "done", isThinkingStreaming: false }
                           : message
                       }
@@ -13192,7 +13301,19 @@ export function AgentChatWorkspace({
                           }
                           clearAgentChatHistoryCache(ownerUid, { includeDevice: false });
                           if (historyRestoreEpochRef.current !== epoch || conversationIdRef.current !== threadId) return;
-                          showSent(review);
+                          const samePersistedReview =
+                            review.bundleId === receipt.review.bundleId &&
+                            review.status === receipt.review.status &&
+                            review.phase === receipt.review.phase &&
+                            review.requestId === receipt.review.requestId &&
+                            review.personName === receipt.review.personName &&
+                            review.purpose === receipt.review.purpose &&
+                            review.durationLabel === receipt.review.durationLabel &&
+                            review.direction === receipt.review.direction &&
+                            JSON.stringify(review.fields) === JSON.stringify(receipt.review.fields);
+                          if (!samePersistedReview) {
+                            showSent(review);
+                          }
                         } catch (error) {
                           // Nothing scary for the person: the request was sent
                           // and its card stays true. Without a receipt the server
@@ -14509,24 +14630,10 @@ export function AgentChatWorkspace({
               {pendingReview === "specialist" && calendarConnectDirective &&
                 (!calendarConnectAnchorId || !visibleMessageIds.includes(calendarConnectAnchorId))
                 ? renderCalendarConnectCard(calendarConnectDirective) : null}
-              {openEndedTimeline.trailingItems.length > 0 ? (
-                <div className="my-3 space-y-3" data-testid="open-ended-arrival-stack">
-                  {openEndedTimeline.trailingItems.map((req) => (
-                    <div key={req.requestId} data-testid="open-ended-timeline-item">
-                      <OpenEndedOwnerFulfillmentCard
-                        request={req}
-                        onEngaged={markOpenEndedEngaged}
-                        onCompleted={markOpenEndedCompleted}
-                        onLaunchBrowserPrompt={(prompt) => {
-                          markOpenEndedEngaged(req.requestId);
-                          handleWelcomePromptSelect(prompt);
-                        }}
-                        onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                      />
-                    </div>
-                  ))}
-                </div>
-              ) : null}
+              {renderOpenEndedTimelineGroup(
+                openEndedTimeline.trailingItems,
+                "open-ended-arrival-stack",
+              )}
               {emailDeliveryTimeline.trailingItems.map((item) => (
                 <EmailDeliveryHistoryCard
                   key={item.id}
@@ -14569,16 +14676,22 @@ export function AgentChatWorkspace({
               isPuppySurface && "hidden",
             )}
           >
-            {!isCanonicalChatRoute && messagesBelow > 0 ? (
-              <div className="pointer-events-none mx-auto mb-2 flex w-full justify-center">
+            {!isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
+              <div className="one-card-swap-enter pointer-events-none mx-auto mb-2 flex w-full justify-center">
                 <button
                   type="button"
                   data-testid="agent-chat-messages-below"
                   onClick={jumpToLatestMessage}
-                  aria-label={`Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`}
-                  className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-colors hover:bg-[color:var(--app-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1"
+                  aria-label={
+                    messagesBelow > 0
+                      ? `Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`
+                      : "Jump to latest"
+                  }
+                  className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none"
                 >
-                  {formatTranscriptMessageCount(messagesBelow)} {messagesBelow === 1 ? "message" : "messages"}
+                  {messagesBelow > 0
+                    ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`
+                    : "Jump to latest"}
                   <ChevronDown className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
@@ -14603,16 +14716,22 @@ export function AgentChatWorkspace({
                 routeActive={isCanonicalChatActive}
                 visible={!showVoiceBar}
               >
-                {isCanonicalChatRoute && messagesBelow > 0 ? (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-full mx-auto mb-2 flex w-full justify-center">
+                {isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
+                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full mx-auto mb-2 flex w-full justify-center">
                     <button
                       type="button"
                       data-testid="agent-chat-messages-below"
                       onClick={jumpToLatestMessage}
-                      aria-label={`Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`}
-                      className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-colors hover:bg-[color:var(--app-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1"
+                      aria-label={
+                        messagesBelow > 0
+                          ? `Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`
+                          : "Jump to latest"
+                      }
+                      className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none"
                     >
-                      {formatTranscriptMessageCount(messagesBelow)} {messagesBelow === 1 ? "message" : "messages"}
+                      {messagesBelow > 0
+                        ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`
+                        : "Jump to latest"}
                       <ChevronDown className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>

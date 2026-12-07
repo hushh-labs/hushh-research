@@ -15,6 +15,10 @@ from hushh_mcp.adk_bridge.contract import SpecialistReadResult
 from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
 from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, goal_plan_proposal_from_result
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
+from hushh_mcp.one_adk.morphy_a2ui import (
+    build_mail_brief_surface,
+    validate_surface_message,
+)
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
 
@@ -68,11 +72,18 @@ def _read_only_visual_message(value: Any) -> bool:
         return False
     if "createSurface" in value:
         surface = value["createSurface"]
-        return (
-            isinstance(surface, dict)
-            and surface.get("catalogId") == _CATALOG
-            and surface.get("sendDataModel", False) is False
-        )
+        if (
+            not isinstance(surface, dict)
+            or surface.get("catalogId") != _CATALOG
+            or surface.get("sendDataModel", False) is not False
+        ):
+            return False
+        if "components" in surface:
+            try:
+                validate_surface_message(value)
+            except ValueError:
+                return False
+        return True
     return any(isinstance(value.get(operation), dict) for operation in _VISUAL_UPDATES)
 
 
@@ -90,31 +101,17 @@ def _mail_brief_surface(result: Any) -> dict[str, Any] | None:
     if provenance.connector != "mail" or provenance.status != "ok" or provenance.metadata_only:
         return None
     refs = {source.source_ref for source in provenance.sources if source.kind == "message"}
-    rows = [
-        [item.subject or "Mail", item.detail or item.state, item.source_ref]
+    cited_items = [
+        (item.subject or "Mail", item.detail or item.state)
         for item in brief.items
         if item.source_ref in refs
     ]
-    if not rows:
+    if not cited_items:
         return None
-    return {
-        "version": "1.0",
-        "createSurface": {
-            "surfaceId": uuid4().hex,
-            "catalogId": _CATALOG,
-            "components": [
-                {"id": "root", "component": "SurfaceCard", "children": ["findings"]},
-                {
-                    "id": "findings",
-                    "component": "DataTable",
-                    "label": "Mail findings",
-                    "columns": ["Email", "Finding", "Source"],
-                    "rows": rows,
-                    "previewRows": 3,
-                },
-            ],
-        },
-    }
+    try:
+        return build_mail_brief_surface(items=cited_items, surface_id=uuid4().hex)
+    except ValueError:
+        return None
 
 
 def encode_native_chat_output(event: Event, *, location_chat_review: bool = False) -> bytes:

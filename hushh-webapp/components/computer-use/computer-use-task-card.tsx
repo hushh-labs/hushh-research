@@ -37,10 +37,9 @@ const PHASE_COPY: Record<ComputerUsePhase, string> = {
   cancelled: "Browser task closed.",
 };
 
-// Explicit responsive override so ShellActionSurface's `sm:px-4 sm:text-base`
-// pill rule never inflates inline browser controls above 12px / 28px height.
+// Quiet Precision unified pill action sizing inside inline browser cards.
 const COMPACT_BROWSER_ACTION_CLASS =
-  "h-7 min-h-7 rounded-md px-2.5 text-[12px] font-medium leading-none tracking-[-0.005em] sm:gap-1.5 sm:px-2.5 sm:text-[12px]";
+  "h-8 min-h-8 [@media(pointer:coarse)]:min-h-9 rounded-full px-3.5 text-[12.5px] font-semibold leading-none tracking-[-0.005em] sm:gap-1.5 sm:px-3.5 sm:text-[12.5px]";
 
 function InlineBrowserThumbnail({
   controller,
@@ -87,7 +86,7 @@ function InlineBrowserThumbnail({
       data-testid="browser-inline-thumbnail"
       onClick={onOpen}
       aria-label="Open browser preview"
-      className="group relative flex w-full min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-[color:var(--app-separator)]/75 bg-background/70 px-2 py-1.5 text-left transition-colors duration-[120ms] hover:bg-foreground/[0.04]"
+      className="group relative flex w-full min-w-0 items-center gap-3 overflow-hidden rounded-[12px] bg-foreground/[0.035] p-2.5 text-left transition-colors duration-[120ms] [@media(hover:hover)]:hover:bg-foreground/[0.06] dark:bg-white/[0.045]"
     >
       <div className="relative flex aspect-video w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-[color:var(--app-separator)]/80 bg-muted">
         <canvas
@@ -662,21 +661,21 @@ export function ComputerUseTaskCard({
     <section
       ref={cardRef}
       data-testid="browser-background-chip"
-      className="w-full min-w-0 space-y-2 rounded-xl border border-[color:var(--app-separator)]/80 bg-foreground/[0.018] px-3 py-2.5"
+      className="w-full min-w-0 space-y-3 rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(20,20,22,0.035),0_10px_28px_-16px_rgba(20,20,22,0.10)] dark:shadow-none dark:ring-1 dark:ring-white/[0.08]"
       aria-label="Browser task"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+        <div className="min-w-[170px] flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${backgroundStatusDot}`} />
             <span
               data-testid="browser-chip-title"
-              className="text-[13px] font-semibold leading-[1.35] tracking-[-0.01em] text-foreground"
+              className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-[1.35] tracking-[-0.01em] text-foreground"
             >
               {headerTitle}
             </span>
             {verifiedDomain ? (
-              <span className="truncate font-mono text-[11px] leading-tight text-muted-foreground">
+              <span className="min-w-0 truncate font-mono text-[11px] leading-tight text-muted-foreground">
                 {verifiedDomain}
               </span>
             ) : null}

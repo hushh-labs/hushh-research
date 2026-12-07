@@ -21,12 +21,12 @@
     "bug-triage"
   ],
   "required_reads": [
+    "hushh-webapp/DESIGN.md",
+    ".agents/skills/frontend-design-system/references/visual-taste-benchmark.md",
+    ".agents/skills/frontend-design-system/references/design-review-kernel.md",
     "docs/development/quality/design.md",
     "docs/development/quality/design-system.md",
-    "docs/development/quality/frontend-ui-architecture-map.md",
     "docs/development/quality/app-surface-design-system.md",
-    "docs/development/quality/frontend-pattern-catalog.md",
-    ".agents/skills/frontend-design-system/references/design-review-kernel.md",
     "docs/development/mobile/render-performance-charter.md",
     "hushh-webapp/docs/ios-native-surface-adoption.md"
   ],

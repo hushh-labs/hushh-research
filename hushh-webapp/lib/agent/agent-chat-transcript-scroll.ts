@@ -1,18 +1,16 @@
 /**
- * Where One's transcript scrolls after a send, and while it follows a reply.
+ * Where One's transcript scrolls on an explicit one-shot turn reveal.
  *
  * The composer is an overlay: it sits `absolute` over the bottom of the
  * transcript, and the transcript reserves that band with padding-bottom.
- * `scrollIntoView({ block: "end" })` aligns a row with the bottom of the
- * scrollport, which is INSIDE that reserved band, so the last row landed
- * behind the composer (measured in Chromium: a 200 px reserve left the end
- * marker 199 px short of the real bottom). After a long prompt that hid the
- * "One is preparing your response" row below the fold.
+ * The floating header also overlays the top band via `visibleTop` (computed
+ * from `topInsetPx`). `scrollIntoView({ block: "end" })` aligns a row with
+ * the bottom of the scrollport, which is INSIDE that reserved band, so the
+ * last row landed behind the composer.
  *
- * The fix is geometric: measure the composer's top edge and reveal the target
- * above it. Measuring (rather than assuming the reserve) also covers a taller
- * composer and the native keyboard lift, which moves the composer on
- * `translate` without resizing the WebView.
+ * The fix is geometric: measure the composer's top edge and optional top
+ * header inset, and reveal the target cleanly inside that visible band.
+ * Streaming tokens and card resizes never pull the reader down automatically.
  */
 
 /** Space kept between a revealed row and the composer's top edge. */
@@ -24,6 +22,8 @@ export type TranscriptRevealGeometry = {
   clientHeight: number;
   /** Viewport y of the transcript's top edge. */
   viewportTop: number;
+  /** Optional viewport y below any floating header overlay; defaults to `viewportTop`. */
+  visibleTop?: number;
   /** Viewport y below which the transcript is covered (the composer's top). */
   visibleBottom: number;
   elementTop: number;
@@ -31,17 +31,18 @@ export type TranscriptRevealGeometry = {
 };
 
 /**
- * The smallest scroll that shows the element fully between the transcript's
- * top and the composer, like `block: "nearest"` with the overlay subtracted.
- * An element taller than that band shows its start. Already visible means no
- * movement, so a reader is never nudged by a row that is on screen.
+ * The smallest scroll that shows the element fully between the visible top
+ * edge (clearing any floating header inset) and the composer, like
+ * `block: "nearest"` with both overlays subtracted. An element taller than
+ * that band shows its start. Already visible means no movement, so a reader
+ * is never nudged by a row that is on screen.
  */
 export function transcriptRevealScrollTop(
   geometry: TranscriptRevealGeometry,
   gap: number = TRANSCRIPT_REVEAL_GAP_PX,
 ): number {
   const maxScrollTop = Math.max(0, geometry.scrollHeight - geometry.clientHeight);
-  const bandTop = geometry.viewportTop + gap;
+  const bandTop = (geometry.visibleTop ?? geometry.viewportTop) + gap;
   const bandBottom = geometry.visibleBottom - gap;
   const elementHeight = geometry.elementBottom - geometry.elementTop;
 
@@ -56,6 +57,12 @@ export function transcriptRevealScrollTop(
   return Math.min(maxScrollTop, Math.max(0, geometry.scrollTop + delta));
 }
 
+/** The newest user turn in the transcript, targeted by the one-shot send glide. */
+export function findLatestUserTurn(transcript: HTMLElement): HTMLElement | null {
+  const rows = transcript.querySelectorAll<HTMLElement>('[data-message-role="user"]');
+  return rows.length ? rows[rows.length - 1]! : null;
+}
+
 /** The assistant turn a send just created: the last row still streaming. */
 export function findPendingAssistantTurn(transcript: HTMLElement): HTMLElement | null {
   const rows = transcript.querySelectorAll<HTMLElement>(
@@ -66,23 +73,27 @@ export function findPendingAssistantTurn(transcript: HTMLElement): HTMLElement |
 
 /**
  * One layout read per element. `overlay` is the composer stack; when it is
- * hidden or absent the transcript's own bottom edge is the limit.
+ * hidden or absent the transcript's own bottom edge is the limit. Optional
+ * `topInsetPx` clears the floating top header overlay.
  */
 export function measureTranscriptReveal(
   transcript: HTMLElement,
   element: HTMLElement,
   overlay: Pick<HTMLElement, "getBoundingClientRect"> | null,
+  topInsetPx: number = 0,
 ): TranscriptRevealGeometry {
   const transcriptRect = transcript.getBoundingClientRect();
   const elementRect = element.getBoundingClientRect();
   const overlayRect = overlay?.getBoundingClientRect();
   const overlayTop =
     overlayRect && overlayRect.height > 0 ? overlayRect.top : transcriptRect.bottom;
+  const safeTopInset = Number.isFinite(topInsetPx) ? Math.max(0, topInsetPx) : 0;
   return {
     scrollTop: transcript.scrollTop,
     scrollHeight: transcript.scrollHeight,
     clientHeight: transcript.clientHeight,
     viewportTop: transcriptRect.top,
+    visibleTop: transcriptRect.top + safeTopInset,
     visibleBottom: Math.max(transcriptRect.top, Math.min(transcriptRect.bottom, overlayTop)),
     elementTop: elementRect.top,
     elementBottom: elementRect.bottom,
@@ -112,21 +123,17 @@ export type TranscriptFollowState = {
 };
 
 /**
- * Whether the transcript keeps following the latest turn as it grows.
+ * Whether the transcript runs a scroll reveal for the current update.
  *
- * The follow scroll lands the end ABOVE the composer, which is short of the
- * scroll bottom by however much the reserved padding exceeds the composer
- * (measured 2026-09-28 on a 393x852 phone: 87 px). The old gate compared the
- * raw scroll bottom with a 48 px slack, so after the first reveal every
- * further token was "away from the bottom" and One's answer grew under the
- * composer. Following is sticky instead: once a follow left the end in view,
- * growth keeps it there until the reader scrolls away.
+ * User-owned scroll contract (Antigravity behavior): streaming token updates
+ * and inline card growth never pull the reader down automatically. Only an
+ * explicit `submittedTurn` (sending a prompt or receiving a consent
+ * continuation reply) triggers the one-shot reveal, and it always yields once
+ * the reader has scrolled (`userScrolled`).
  */
 export function transcriptFollowsLatest(state: TranscriptFollowState): boolean {
   if (state.userScrolled) return false;
-  return state.submittedTurn || state.programmatic || state.scrollTop <= 2 || state.stuckToEnd
-    || state.distanceFromBottom <= TRANSCRIPT_FOLLOW_SLACK_PX
-    || state.endBelowBand <= TRANSCRIPT_FOLLOW_SLACK_PX;
+  return state.submittedTurn;
 }
 
 /** Reached messages stay seen when scrolling back through history. */

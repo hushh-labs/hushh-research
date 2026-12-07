@@ -1868,7 +1868,9 @@ export function ConsentNotificationProvider({
         dispatchFeedStateChanged("arrived");
         const toastLine = ANSWER_REQUEST_UMBRELLA_TOASTS[msgType];
         if (toastLine && String(data.sync_only || "").toLowerCase() !== "true") {
-          toast.info(toastLine);
+          toast.info(toastLine, {
+            id: `answer-request:${msgType}:${rawReqId}`,
+          });
         }
         return;
       }

@@ -36,8 +36,10 @@ rule set a surface inherits when it is built.
 10. Paints `0ms` Frame-1 tactile feedback on `pointerdown`. Never use web
     components or ripple wrappers that hold touch feedback behind a `100-150ms`
     scroll-disambiguation timer or attach per-button `MutationObserver`s. Use
-    lightweight CSS/GPU `pointerdown` ripple + subtle press scale (`0.97` to
-    `0.985`) with `touch-action: manipulation` across interactive controls.
+    lightweight CSS/GPU `pointerdown` ripple + flat opacity press state
+    (`active:enabled:opacity-[0.86]`, no press-scale bounce per
+    `press-ripple.contract.test.tsx`) with `touch-action: manipulation` across
+    interactive controls.
 11. Commits route transitions immediately. `useRouteTransition` must never block
     `startViewTransition` behind multi-frame `setTimeout` holds or delay
     `router.push` behind exit animations. Isolate `usePathname`/`useSearchParams`

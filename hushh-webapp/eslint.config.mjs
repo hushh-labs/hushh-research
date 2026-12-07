@@ -1,4 +1,4 @@
-import { dirname } from "path";
+import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import nextConfig from "eslint-config-next/core-web-vitals";
 import tseslint from "typescript-eslint";
@@ -129,6 +129,70 @@ export default [
     files: ["components/ui/**/*.tsx"],
     rules: {
       "@typescript-eslint/no-unused-vars": "off",
+    },
+  },
+  // Enforce design-system purity: base UI primitives must not import app, services, or app-ui.
+  {
+    files: ["components/ui/**/*.{ts,tsx}"],
+    settings: {
+      "import/resolver": {
+        typescript: {
+          project: join(__dirname, "tsconfig.json"),
+        },
+      },
+    },
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/app",
+                "@/app/**",
+                "@/lib/services",
+                "@/lib/services/**",
+                "@/components/app-ui",
+                "@/components/app-ui/**",
+                "../**/app-ui",
+                "../**/app-ui/**",
+                "../**/app",
+                "../**/app/**",
+                "../**/lib/services",
+                "../**/lib/services/**",
+              ],
+              message:
+                "Base primitives in components/ui cannot import app routes, services, or app-ui.",
+            },
+          ],
+        },
+      ],
+      "import/no-restricted-paths": [
+        "error",
+        {
+          basePath: __dirname,
+          zones: [
+            {
+              target: "./components/ui",
+              from: "./app",
+              message:
+                "Base primitives in components/ui cannot import from app/.",
+            },
+            {
+              target: "./components/ui",
+              from: "./lib/services",
+              message:
+                "Base primitives in components/ui cannot import from lib/services/.",
+            },
+            {
+              target: "./components/ui",
+              from: "./components/app-ui",
+              message:
+                "Base primitives in components/ui cannot import from components/app-ui/.",
+            },
+          ],
+        },
+      ],
     },
   },
   // Override for API routes, services, and plugins (fetch allowed, storage allowed)
