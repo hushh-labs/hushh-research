@@ -849,7 +849,23 @@ export async function inspectLocalVaultStatements(params: {
       if (aRev !== bRev) return bRev - aRev;
       return a.fileName.localeCompare(b.fileName);
     });
-    candidates.push(...privateCandidates);
+    // Prefer real active Private Files entries ahead of legacy generic PKM fallback names
+    // (such as unlinked "statement.pdf" / "document.pdf") and drop generic duplicates
+    // sharing an identical byte size with an active Private Files PDF.
+    const activePdfSizes = new Set(
+      privateCandidates
+        .filter((item) => isPdfVaultBlob(item.fileName, item.mimeType) && item.bytes > 0)
+        .map((item) => item.bytes),
+    );
+    const filteredLegacy = candidates.filter((item) => {
+      const lower = item.fileName.trim().toLowerCase();
+      const isGenericName = lower === "statement.pdf" || lower === "document.pdf";
+      if (!isGenericName) return true;
+      if (item.bytes > 0 && activePdfSizes.has(item.bytes)) return false;
+      return privateCandidates.length === 0;
+    });
+    candidates.length = 0;
+    candidates.push(...privateCandidates, ...filteredLegacy);
   }
 
   return {

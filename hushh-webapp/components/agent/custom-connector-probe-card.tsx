@@ -171,7 +171,7 @@ export function CustomConnectorProbeCard({ experience, onOpenConnections }: {
     const copy = PROBE_FAILURE_COPY[experience.failure];
     return (
       <section aria-label="MCP server check" data-testid="custom-connector-probe"
-        className="w-full min-w-0 rounded-[16px] bg-foreground/[0.035] p-4 text-sm dark:bg-white/[0.045]">
+        className="w-full min-w-0 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.035] p-4 text-sm dark:bg-white/[0.045]">
         <div className="flex items-start gap-3" data-probe-line>
           <span aria-hidden className={GLYPH_WELL} data-probe-glyph>
             <ConnectedSystemsAgentIcon className={GLYPH} />
@@ -195,7 +195,7 @@ export function CustomConnectorProbeCard({ experience, onOpenConnections }: {
 
   return (
     <section aria-label={`MCP server ${name}`} data-testid="custom-connector-probe"
-      className="w-full min-w-0 rounded-[16px] bg-foreground/[0.035] p-4 text-sm dark:bg-white/[0.045]">
+      className="w-full min-w-0 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.035] p-4 text-sm dark:bg-white/[0.045]">
       <div className="flex items-start gap-3" data-probe-header data-probe-line>
         <span aria-hidden className={GLYPH_WELL} data-probe-glyph>
           <ConnectedSystemsAgentIcon className={GLYPH} />
@@ -246,15 +246,38 @@ export function CustomConnectorProbeCard({ experience, onOpenConnections }: {
       </div>
       {!access ? <p className="mt-4 pl-11 text-muted-foreground">Unlock your vault to connect.</p> : null}
       {!settled ? (
-        <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap" data-probe-actions>
+        <div
+          className={
+            primary && experience.auth.kind === "none" && writes.length
+              ? "mt-4 grid w-full grid-cols-2 items-center gap-2"
+              : "mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap"
+          }
+          data-probe-actions
+        >
           {primary ? (
-            <Button type="button" size="compact" disabled={!canConnect} onClick={primary.run}>{primary.label}</Button>
+            <Button
+              type="button"
+              size="compact"
+              className={experience.auth.kind === "none" && writes.length ? "w-full justify-center" : undefined}
+              disabled={!canConnect}
+              onClick={primary.run}
+            >
+              {primary.label}
+            </Button>
           ) : onOpenConnections ? (
             <Button type="button" size="compact" variant="muted" onClick={event => onOpenConnections("custom", event.currentTarget)}>Open Connectors</Button>
           ) : null}
           {experience.auth.kind === "none" && writes.length ? (
-            <Button type="button" size="compact" variant="muted" disabled={!canConnect}
-              onClick={() => void connect({ blockWrites: true })}>Connect read-only</Button>
+            <Button
+              type="button"
+              size="compact"
+              variant="muted"
+              className={primary ? "w-full justify-center" : undefined}
+              disabled={!canConnect}
+              onClick={() => void connect({ blockWrites: true })}
+            >
+              Connect read-only
+            </Button>
           ) : null}
         </div>
       ) : null}

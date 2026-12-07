@@ -68,15 +68,19 @@ class SessionFold:
         from hushh_mcp.one_adk.pod_adk_session_repository import (
             _MAX_PROJECTION_BYTES,
             _MAX_SESSIONS,
-            PodAdkSessionUnavailable,
+            _MAX_TOMBSTONES,
+            PodAdkSessionCapacityReached,
+            _count_live_and_tombstone,
         )
 
         entries = {**self.baseline, **self.latest}
+        live_count, tombstone_count = _count_live_and_tombstone(entries)
         if (
-            len(entries) > _MAX_SESSIONS
+            live_count > _MAX_SESSIONS
+            or tombstone_count > _MAX_TOMBSTONES
             or len(json.dumps(list(entries.values())).encode()) > _MAX_PROJECTION_BYTES
         ):
-            raise PodAdkSessionUnavailable("Pod conversation capacity reached.")
+            raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
 
     def finish(self) -> dict:
         from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionUnavailable

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 import threading
@@ -307,24 +308,21 @@ class EncryptedAdkSessionService(BaseSessionService):
         finally:
             self._record_phase("decrypt", started_at)
 
-    def _encode(self, session: Session) -> dict[str, str]:
-        session = _without_invocation_state(
-            without_message_reactions(durable_external_read_projection(session))
-        )
+    def _seal_session(self, projected: Session) -> dict[str, str]:
         try:
-            plain = session.model_dump_json(by_alias=True)
+            plain = projected.model_dump_json(by_alias=True)
         except PydanticSerializationError as exc:
             if "MockValSer" not in str(exc):
                 raise
             # One bounded repair for deferred SDK serializers. Healthy sessions
             # pay no traversal/rebuild cost; unrelated serialization errors remain
             # failures rather than silently dropping or stringifying information.
-            _prepare_deferred_model_serializers(session)
-            plain = session.model_dump_json(by_alias=True)
+            _prepare_deferred_model_serializers(projected)
+            plain = projected.model_dump_json(by_alias=True)
         payload = self._cipher.seal(
             redact_drive_session_json(plain),
-            owner_id=session.user_id,
-            aad=session_payload_aad(session.app_name, session.id),
+            owner_id=projected.user_id,
+            aad=session_payload_aad(projected.app_name, projected.id),
         )
         return {
             "ciphertext": payload.ciphertext,
@@ -332,6 +330,195 @@ class EncryptedAdkSessionService(BaseSessionService):
             "tag": payload.tag,
             "algorithm": payload.algorithm,
         }
+
+    @staticmethod
+    def _compact_historical_events(
+        projected: Session, *, keep_recent_invocations: int = 4
+    ) -> Session:
+        """Pass 1: strip reasoning thoughts & huge tool responses on older turns."""
+        events = list(projected.events or [])
+        if len(events) <= 2:
+            return projected
+        inv_order: list[str] = []
+        seen_inv: set[str] = set()
+        for ev in events:
+            inv_id = getattr(ev, "invocation_id", None) or getattr(ev, "id", "")
+            if inv_id not in seen_inv:
+                seen_inv.add(inv_id)
+                inv_order.append(inv_id)
+        protected_invs = (
+            set(inv_order[-keep_recent_invocations:]) if keep_recent_invocations > 0 else set()
+        )
+        compacted: list[Event] = []
+        changed = False
+        for ev in events:
+            inv_id = getattr(ev, "invocation_id", None) or getattr(ev, "id", "")
+            content = getattr(ev, "content", None)
+            parts = list(getattr(content, "parts", None) or []) if content is not None else []
+            if inv_id in protected_invs or not parts:
+                compacted.append(ev)
+                continue
+            new_parts = []
+            ev_changed = False
+            for part in parts:
+                if getattr(part, "thought", False):
+                    ev_changed = True
+                    continue
+                fr = getattr(part, "function_response", None)
+                if fr is not None and isinstance(getattr(fr, "response", None), dict):
+                    raw_len = len(json.dumps(fr.response, default=str))
+                    if raw_len > 1024:
+                        stub: dict[str, Any] = {
+                            "compacted_for_storage": True,
+                            "original_bytes": raw_len,
+                        }
+                        for k in ("status", "code", "action_id", "ok", "error"):
+                            if k in fr.response:
+                                stub[k] = fr.response[k]
+                        new_parts.append(
+                            part.model_copy(
+                                update={
+                                    "function_response": fr.model_copy(update={"response": stub})
+                                }
+                            )
+                        )
+                        ev_changed = True
+                        continue
+                new_parts.append(part)
+            if ev_changed:
+                changed = True
+                if not new_parts:
+                    continue
+                compacted.append(
+                    ev.model_copy(
+                        update={"content": content.model_copy(update={"parts": new_parts})}
+                    )
+                )
+            else:
+                compacted.append(ev)
+        if not changed:
+            return projected
+        return projected.model_copy(update={"events": compacted})
+
+    @staticmethod
+    def _drop_oldest_invocation(projected: Session) -> tuple[Session, int]:
+        """Pass 2: silently drop the oldest completed invocation while keeping the latest intact."""
+        events = list(projected.events or [])
+        if len(events) <= 1:
+            return projected, 0
+        inv_groups: list[tuple[str, list[Event]]] = []
+        by_inv: dict[str, list[Event]] = {}
+        for idx, ev in enumerate(events):
+            inv_id = getattr(ev, "invocation_id", None) or f"ev:{idx}"
+            if inv_id not in by_inv:
+                by_inv[inv_id] = []
+                inv_groups.append((inv_id, by_inv[inv_id]))
+            by_inv[inv_id].append(ev)
+        if len(inv_groups) <= 1:
+            return projected, 0
+
+        # Track unresolved function calls so pending MCP/LRO pairs are never split.
+        answered_ids: set[str] = set()
+        for ev in events:
+            content = getattr(ev, "content", None)
+            for part in (getattr(content, "parts", None) or []) if content is not None else []:
+                fr = getattr(part, "function_response", None)
+                if fr is not None and getattr(fr, "id", None):
+                    answered_ids.add(str(fr.id))
+
+        drop_idx: int | None = None
+        for idx in range(len(inv_groups) - 1):
+            _, group_events = inv_groups[idx]
+            has_pending_call = False
+            for ev in group_events:
+                content = getattr(ev, "content", None)
+                for part in (getattr(content, "parts", None) or []) if content is not None else []:
+                    fc = getattr(part, "function_call", None)
+                    fc_id = getattr(fc, "id", None) if fc is not None else None
+                    if fc_id and str(fc_id) not in answered_ids:
+                        has_pending_call = True
+                        break
+                if has_pending_call:
+                    break
+            if not has_pending_call:
+                drop_idx = idx
+                break
+        if drop_idx is None:
+            drop_idx = 0
+
+        dropped_count = len(inv_groups[drop_idx][1])
+        remaining = [ev for i, (_, grp) in enumerate(inv_groups) if i != drop_idx for ev in grp]
+        next_state = dict(projected.state or {})
+        prev_dropped = int(next_state.get("hussh:compacted_prefix_events") or 0)
+        next_state["hussh:compacted_prefix_events"] = prev_dropped + dropped_count
+        return projected.model_copy(
+            update={"events": remaining, "state": next_state}
+        ), dropped_count
+
+    def _encode(self, session: Session) -> dict[str, str]:
+        projected = _without_invocation_state(
+            without_message_reactions(durable_external_read_projection(session))
+        )
+        encoded = self._seal_session(projected)
+        max_bytes = getattr(self._repository, "max_sealed_bytes", None)
+        if not isinstance(max_bytes, int) or max_bytes <= 0:
+            return encoded
+        sealed_len = len(json.dumps(encoded).encode())
+        if sealed_len <= max_bytes:
+            return encoded
+
+        target_bytes = int(max_bytes * 0.82)
+        # Pass 1: lossless trim of older reasoning thoughts and oversized tool responses.
+        compacted = self._compact_historical_events(projected, keep_recent_invocations=4)
+        if compacted is not projected:
+            encoded = self._seal_session(compacted)
+            sealed_len = len(json.dumps(encoded).encode())
+            if sealed_len <= max_bytes:
+                session.events = list(compacted.events)
+                logger.info(
+                    "one_adk_session.storage_compacted pass=1 sealed_bytes=%s max_bytes=%s",
+                    sealed_len,
+                    max_bytes,
+                )
+                return encoded
+            projected = compacted
+
+        # Pass 2: silently roll off oldest completed invocations in place (same session_id).
+        dropped_total = 0
+        while sealed_len > target_bytes:
+            next_projected, dropped = self._drop_oldest_invocation(projected)
+            if dropped == 0:
+                break
+            projected = next_projected
+            dropped_total += dropped
+            encoded = self._seal_session(projected)
+            sealed_len = len(json.dumps(encoded).encode())
+        if dropped_total > 0:
+            session.events = list(projected.events)
+            session.state["hussh:compacted_prefix_events"] = projected.state.get(
+                "hussh:compacted_prefix_events", dropped_total
+            )
+            logger.info(
+                "one_adk_session.storage_compacted pass=2 dropped_events=%s remaining_events=%s sealed_bytes=%s",
+                dropped_total,
+                len(projected.events),
+                sealed_len,
+            )
+            if sealed_len <= max_bytes:
+                return encoded
+
+        # Pass 3: single-invocation extreme tool-response backstop.
+        last_resort = self._compact_historical_events(projected, keep_recent_invocations=0)
+        if last_resort is not projected:
+            encoded = self._seal_session(last_resort)
+            sealed_len = len(json.dumps(encoded).encode())
+            session.events = list(last_resort.events)
+            logger.info(
+                "one_adk_session.storage_compacted pass=3 sealed_bytes=%s max_bytes=%s",
+                sealed_len,
+                max_bytes,
+            )
+        return encoded
 
     def _decode(
         self, row: dict[str, Any], *, app_name: str, user_id: str, session_id: str

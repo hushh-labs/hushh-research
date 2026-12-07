@@ -1,7 +1,7 @@
 "use client";
 
 import { Lock, ShieldCheck } from "@/components/icons";
-import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -117,18 +117,26 @@ export function ComputerUseReview({ review, pending, open, onClose, onConfirm }:
           ) : null}
         </div>
 
-        <DialogFooter className="shrink-0 border-t border-[color:var(--app-separator)] bg-foreground/[0.015] px-5 py-3">
-          <ShellActionSurface variant="pill" className="min-h-10" onClick={onClose}>
+        <DialogFooter className="grid shrink-0 grid-cols-2 items-center gap-2 border-t border-[color:var(--app-separator)] bg-foreground/[0.015] px-5 py-3 sm:grid-cols-2">
+          <Button
+            type="button"
+            variant="subdued"
+            size="prominent"
+            className="w-full justify-center"
+            onClick={onClose}
+          >
             Not now
-          </ShellActionSurface>
-          <ShellActionSurface
-            variant="pill"
-            className="min-h-10"
+          </Button>
+          <Button
+            type="button"
+            variant="default"
+            size="prominent"
+            className="w-full justify-center"
             disabled={pending}
             onClick={() => onConfirm(review.id)}
           >
             {copy.action}
-          </ShellActionSurface>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -42,7 +42,7 @@ export function ClarificationCard({
   return (
     <div
       data-testid="clarification-card"
-      className={`${className ?? ""} rounded-2xl border border-primary/20 bg-primary/5 p-4`}
+      className={`${className ?? ""} rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] p-4`}
     >
       <p className="text-sm font-medium">{prompt.question}</p>
 
@@ -84,11 +84,23 @@ export function ClarificationCard({
         </div>
       ) : null}
 
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3 grid w-full grid-cols-2 items-center gap-2">
+        <Button
+          data-testid="clarification-cancel"
+          size="sm"
+          variant="subdued"
+          className="h-9 min-h-9 w-full justify-center px-3.5"
+          disableHoverRipple
+          disabled={busy}
+          onClick={onCancel}
+        >
+          {prompt.cancelLabel ?? "Cancel"}
+        </Button>
         {prompt.kind === "confirm" ? (
           <Button
             data-testid="clarification-confirm"
             size="sm"
+            className="h-9 min-h-9 w-full justify-center px-3.5"
             isLoading={busy}
             variant={prompt.destructive ? "destructive" : "default"}
             onClick={() => onConfirm(true)}
@@ -99,6 +111,7 @@ export function ClarificationCard({
           <Button
             data-testid="clarification-confirm"
             size="sm"
+            className="h-9 min-h-9 w-full justify-center px-3.5"
             isLoading={busy}
             disabled={busy || (!single && picked.length < (prompt.minSelections ?? 1))}
             onClick={() => onAnswer(picked)}
@@ -106,16 +119,6 @@ export function ClarificationCard({
             {prompt.confirmLabel ?? "Confirm"}
           </Button>
         )}
-        <Button
-          data-testid="clarification-cancel"
-          size="sm"
-          variant="link"
-          disableHoverRipple
-          disabled={busy}
-          onClick={onCancel}
-        >
-          {prompt.cancelLabel ?? "Cancel"}
-        </Button>
       </div>
     </div>
   );

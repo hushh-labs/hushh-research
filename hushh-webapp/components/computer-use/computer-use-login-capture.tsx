@@ -4,7 +4,7 @@
 
 import { useState } from "react";
 import { Lock } from "@/components/icons";
-import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { Button } from "@/components/ui/button";
 import {
   isValidatedAuthSessionOwnerCurrent,
   snapshotValidatedAuthSessionOwner,
@@ -106,11 +106,11 @@ export function ComputerUseLoginCapture({
   return (
     <div
       data-testid="browser-login-capture-card"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-2.5 text-sm"
+      className="space-y-3 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))] p-3.5 text-sm"
       role="region"
       aria-label="Save website login to Secrets"
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2">
+      <div className="flex min-w-0 items-start gap-2">
         <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
         <div className="min-w-0">
           <p className="font-medium text-foreground">
@@ -121,25 +121,29 @@ export function ComputerUseLoginCapture({
           </p>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <ShellActionSurface
-          variant="pill"
-          data-testid="browser-save-captured-login"
-          className="min-h-10"
-          disabled={busy}
-          onClick={() => void handleSave()}
-        >
-          {saving ? "Saving…" : "Save login to Secrets"}
-        </ShellActionSurface>
-        <ShellActionSurface
-          variant="pill"
+      <div className="grid w-full grid-cols-2 items-center gap-2">
+        <Button
+          type="button"
+          variant="subdued"
+          size="standard"
           data-testid="browser-dismiss-captured-login"
-          className="min-h-10"
+          className="h-auto min-h-9 w-full justify-center px-3 py-1.5"
           disabled={busy}
           onClick={handleDismiss}
         >
           Not now
-        </ShellActionSurface>
+        </Button>
+        <Button
+          type="button"
+          variant="default"
+          size="standard"
+          data-testid="browser-save-captured-login"
+          className="h-auto min-h-9 w-full justify-center px-3 py-1.5"
+          disabled={busy}
+          onClick={() => void handleSave()}
+        >
+          {saving ? "Saving…" : "Save login to Secrets"}
+        </Button>
       </div>
     </div>
   );

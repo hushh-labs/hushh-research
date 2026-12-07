@@ -9,39 +9,32 @@ description: Use when changing Hussh UI architecture, shared components, shell c
 - Avoid overlap with `frontend-architecture` and `frontend-surface-placement`.
 
 ## Coverage and Ownership
-
 - Role: `spoke`
 - Owner family: `frontend`
-
 Owned repo surfaces:
-
 1. `hushh-webapp/components/ui`
 2. `hushh-webapp/lib/morphy-ux`
 3. `hushh-webapp/components/app-ui`
 4. `docs/development/quality/design-system.md`
-
 Non-owned surfaces:
-
 1. `frontend`
 2. `mobile-native`
 3. `docs-governance`
-
 ## Do Use
 1. Shared component, shell chrome, Morphy UX, and app-ui work.
 2. Design-system rules that require docs or verification updates.
 3. Reusable visual, layout, interaction, form, and copy primitives.
-
 ## Do Not Use
 1. Broad frontend intake where the correct spoke is unclear.
 2. Native plugin or mobile parity work.
 3. Route-contract and package-convention work without a design-system rule change.
 ## Read First
-1. `docs/development/quality/design.md`
-2. `docs/development/quality/design-system.md`
-3. `docs/development/quality/frontend-ui-architecture-map.md`
-4. `docs/development/quality/app-surface-design-system.md`
-5. `docs/development/quality/frontend-pattern-catalog.md`
-6. `.agents/skills/frontend-design-system/references/design-review-kernel.md`
+1. `hushh-webapp/DESIGN.md`
+2. `.agents/skills/frontend-design-system/references/visual-taste-benchmark.md`
+3. `.agents/skills/frontend-design-system/references/design-review-kernel.md`
+4. `docs/development/quality/design.md`
+5. `docs/development/quality/design-system.md`
+6. `docs/development/quality/app-surface-design-system.md`
 7. `docs/development/mobile/render-performance-charter.md`
 8. `hushh-webapp/docs/ios-native-surface-adoption.md`
 
@@ -66,11 +59,12 @@ Hybrid iOS renderer, overlap and first-paint gates: `hushh-webapp/docs/ios-nativ
 17. Give every modal floating surface the shared backdrop thump. Dialogs/sheets/drawers/command palette/vault dialog inherit it from `DialogOverlay`; modal popovers opt in with `PopoverContent withBackdrop` (renders `data-slot="popover-scrim"` animated by the shared `overlay-scrim-*` keyframes). Do not hand-roll per-surface scrim opacity, blur, or duration. Bottom navigation is the four-item signed-in sequence `Chat`, `One`, `Connect`, `Feed`, with `Chat` rooted at `/`; App-wide Search is disabled and archived; Finance/RIA contextual tabs are route-driven inside the unified top shell, never route-local or bottom-navigation tabs. Profile is the rightmost signed-in top-bar control with the shared image/generic fallback. The voice control is a narrower slot in the same bottom surface, with no divider, nested material, or chat-overlay launcher. There is one route-motion owner: `useRouteTransition`, mounted once in `app/providers.tsx`. It captures route content through browser View Transitions while shell controls stay live, with a CSS fallback; contextual selections stay instant. Keep synchronous History writes under the current committing intent until settlement. Never add a parallel per-route engine or replay entrances on retained content. Popover portals need one DOM-backed child each so Radix can observe dismissal. Ordinary sheet openers use the shared registered trigger so dismissal restores focus. Keep hook timers and CSS motion tokens aligned. See the Overlay Backdrop Contract and Bottom Navigation Contract in `app-surface-design-system.md` and the Route transitions section in `lib/morphy-ux/README.md`.
 18. Agent Chat and portfolio import streaming surfaces use `components/app-ui/stream-progress-panel.tsx` as the shared primitive. Active assistant stream panels must be full-width, progress/thinking/response sections stay distinct, marketplace opportunity accordions preload when possible, and mobile chat history drawers use shared glass chrome rather than flat white desktop panes. Composer `+` attachment menus use a single modular trigger (`Popover` on desktop, grouped `Sheet` on mobile, `ConnectorBrandMark` for Drive, and one shared `ComposerAttachmentChip` across attachment types) with no standalone sibling camera icon outside `+`. Scroll-compacted bottom composers must reveal and focus on first tap without capture-phase focus interception; header presence avatars expand directionally on upward scroll anywhere in a thread; and every restored transcript item and structured card renders inside an isolated error boundary with `ChunkLoadError` recovery so a bad record or deploy skew never crashes `GlobalError`. In-flow Chat banners and notification prompts mount inside the header-padded transcript clearance region (never as a bare sibling immediately after an `absolute`/`fixed` floating header), drop outer horizontal gutter padding when already inside a padded column, and mobile drawer headers never repeat `Chats` beneath a pinned row. See the Agent Chat Stream Surface Contract in `app-surface-design-system.md`.
 19. Batch geometry and style reads before publishing chrome changes; do not invalidate style between measurements. New content and deliberate wizard steps may use the shared `.motion-step-enter` utility (`app/globals.css`, motion tokens, reduced-motion safe). Retained tabs and restored transcripts stay visible immediately. Never stack content fades beneath a parent entrance or pager, or add ad-hoc `animate-in fade-in slide-in-* duration-N`. Dark chrome tints (bar glass, chrome-glass-surface, morphy-app-bg, route palettes like `--one-bg`/`--one-card`) derive from `color-mix(in oklab, var(--background) N%, transparent)`, never hardcoded `rgb(28,28,30)`/`#1c1c1e` (lighter than true `--background` = milky band / "double card" partition). Full-window mobile drawers whose outer container owns top safe-area padding must keep inner header rows transparent on the shared canvas so no lighter wash starts below the status bar and makes the status-bar band read darker. Visualizations are honest: sparklines only from real series scaled to their own min/max, degraded rows get a `Delayed` chip + flat dashed baseline, never invented always-green paths. Drawer flows (vault unlock) keep ONE surface: no opaque card inside `DrawerContent` (morphy `Card effect="fill"` needs `!bg-transparent`).
-20. Frame pacing and `0ms` Frame-1 tactile feedback are contracts, not audits: follow `references/render-performance-kernel.md` (`0ms` `pointerdown` GPU ripple/press scale with zero touch-hold timers or DOM `MutationObserver` wrappers, zero pre-paint `startViewTransition` holds, transform/opacity only, leaf composer state isolation, `CHART_ANIMATION_ACTIVE`, the `--z-*` ladder) and ship shell/sheet/streaming changes with probe numbers.
+20. Frame pacing and `0ms` Frame-1 tactile feedback are contracts, not audits: follow `references/render-performance-kernel.md` (`0ms` `pointerdown` GPU ripple + flat opacity press state, zero touch-hold timers or DOM `MutationObserver` wrappers, zero pre-paint `startViewTransition` holds, transform/opacity only, leaf composer state isolation, `CHART_ANIMATION_ACTIVE`, the `--z-*` ladder) and ship shell/sheet/streaming changes with probe numbers.
 21. Initial source/import decisions are short task selectors, not dashboards: use `PageHeader` plus one `SettingsGroup`/`SettingsRow` list at the reading measure. The first mobile viewport must contain the choices and deferral action; do not add badge clusters, drag-and-drop panels, duplicate CTA buttons, or a setup-terminal action until the user completes or defers a source choice.
-22. Ambient shell material has one owner: `AmbientChromeMask` and `lib/morphy-ux/ambient-chrome.ts`; both edges render on desktop/mobile with no route gradients or second engine. The top mask spans resolved shell height, stays solid through the `bar-with-tabs` underline, and stops there with a hard edge: the top has no fade band or gradient tail. Use the route-layout body-offset contract for additional reading space; never add a second mask or route-local gradient.
+22. Ambient shell material has one owner: `AmbientChromeMask` and `lib/morphy-ux/ambient-chrome.ts`; both edges render on desktop/mobile with no route gradients or second engine. The top mask keeps a solid opaque cushion clearing the compact floating header pill (`One · Ready`) plus a soft progressive dissolve tail (`--top-fade-active`), paired with `scroll-pt-*` on scroll containers so interactive cards never hide under the header.
 23. Finance is one query-tabbed One workspace: Profile's `AppPageShell width="reading"` owns the gutter and the top shell owns tabs; render one primary `PageHeader`, never route-local tabs, second fixed headers, or a wider dashboard canvas.
 24. **Single Canonical Tab Grammar, Side-Pane Space Efficiency & Theme Order:** Every signed-in hub, card, modal, and side drawer (`Connect`, `Finance`, `Calendar`, `Location`, `Wallet`, `Consent`, `Circles`, and `One` Profile `Activity / Tasks / Profile`) uses the canonical `Connect` segmented strip (`36px` `rounded-[10px]` track, `rounded-[8px]` elevated active pill, `--app-accent` active label, GPU `translate3d` glide). Quiet inline filter chips are reserved strictly for genuine sub-filters. Never mutate tab bar style, layout geometry, or drawer width when switching sibling tabs. Mirrored left/right drawers (`430px` flush desktop width, shared `side-pane-surface.ts` GPU timing, immediate `pointerdown` activation with trailing-click dedup) use a compact inline header on the unified `20px` rail, a single flat canvas (zero card-inside-card nesting), and zero `both-edges` scrollbar gutter waste. Keep full verbose `Action logs` runs and durations intact inside `One` Profile `Activity` for diagnostic visibility while enforcing crisp alignment. Every persistent bottom dock maintains equal twin `48px` Agent Bar (`44px` hit targets with `36px` concentric bookend orbs, `24px` capsule ends) + `4px` gap + `48px` bottom navigation pill across both mobile stacked and desktop inline styles (`0px` breakpoint height drift). Every web, native, and labs theme selector orders options `Light | System | Dark` with `System` centered.
+25. **Six Quiet Precision A2UI & Scroll Laws:** Enforce core symmetry (uniform `density`, matched heights/radii, 50/50 `grid-cols-2` paired footers with `secondary` left and `primary` right, uniform `ActionRow.align = "end"`, max 1 `primary` action), top-to-bottom reading order (`Header -> Evidence/Body -> Optional Inputs/Steering -> Single Commitment Footer`, banning premature `ActionRow` above inputs), hybrid host-wrapper slots (shared `18px`/`20px` flat card shell, zero nested cards, zero `!important` strip hacks where composable slots apply, footer hoisted below device-local inputs), slim `~42px` single-line closed receipts (`Declined`, `Not found`, `Access removed`, honest category eyebrows, never `"Shared · Declined"`, expandable chevron), user-owned chat scroll (existing chats open at latest once, fresh chats start at top, send glides prompt once below header then releases control, zero scroll hijack during streaming/card swaps, smooth `Jump to latest` pill, GPU-only `@starting-style` / `grid-template-rows` `<= 150ms`), and agent-native modular A2UI selection (1 to 2 sentence prose when no card helps, lazy `OneSkillToolset` disclosure via `a2ui-surface-composition`, programmatic `validate_surface_message` checks against `morphy-one.v1.catalog.json`). See `visual-taste-benchmark.md`.
 ## Handoff Rules
 1. Broad or ambiguous frontend work routes back to `frontend`.
 2. Route contracts or verification ownership route to `frontend-architecture`.

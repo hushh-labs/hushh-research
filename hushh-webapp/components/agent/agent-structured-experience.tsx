@@ -26,7 +26,6 @@ import { ConsentCardPhaseContext, RequesterProgressBody } from "@/components/age
 import { AskProposalCard, type AskProposalDraft } from "@/components/agent/consent/ask-proposal-card";
 import { SharedWithYouCard } from "@/components/agent/consent/shared-with-you-card";
 import {
-  DocumentRequestA2uiBridgeCard,
   OpenEndedActionA2uiView,
   OpenEndedAskA2uiView,
 } from "@/components/agent/open-ended-fulfillment-card";
@@ -243,7 +242,7 @@ function AgentStructuredExperienceBody({
       return (
         <OpenEndedAskA2uiView
           experience={experience}
-          renderLiveRequest={(requestId) => <AnswerRequestCard requestId={requestId} />}
+          renderLiveRequest={(requestId) => <AnswerRequestCard requestId={requestId} embedded />}
         />
       );
     case "one.open_ended_action.v1":
@@ -321,21 +320,12 @@ function DocumentRequestReviewView({ experience }: { experience: DocumentRequest
       <DocumentRequestButton
         personRef={experience.personRef}
         personName={experience.personName}
-        hideWhenUnavailable
         draft={{
           clientRequestId: experience.clientRequestId,
           purpose: experience.purpose,
           periodStart: experience.periodStart,
           periodEnd: experience.periodEnd,
         }}
-      />
-      <DocumentRequestA2uiBridgeCard
-        personRef={experience.personRef}
-        personName={experience.personName}
-        clientRequestId={experience.clientRequestId}
-        purpose={experience.purpose}
-        periodStart={experience.periodStart}
-        periodEnd={experience.periodEnd}
       />
     </ExperienceShell>
   );
@@ -433,6 +423,11 @@ function ScopeDiscoveryView({
   } | null>(null);
   const generation = useRef(0);
   const inFlight = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [current, setCurrent] = useState<{ owner: string; profile: ViewerPersonProfile } | null>(null);
   const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -532,8 +527,25 @@ function ScopeDiscoveryView({
         purpose: draftPurpose, durationHours: draftHours, scopes,
       });
       if (review) {
-        setSubmitted({ ownerUid: userId, subjectRef: personRef, review });
-        void onInformationRequestSubmitted?.({ bundleId: bundle.bundleId, subjectRef: personRef, idempotencyKey, review });
+        if (onInformationRequestSubmitted) {
+          const submittedRun = generation.current;
+          void Promise.resolve(
+            onInformationRequestSubmitted({
+              bundleId: bundle.bundleId,
+              subjectRef: personRef,
+              idempotencyKey,
+              review,
+            }),
+          )
+            .catch(() => undefined)
+            .finally(() => {
+              if (mountedRef.current && generation.current === submittedRun) {
+                setSubmitted({ ownerUid: userId, subjectRef: personRef, review });
+              }
+            });
+        } else {
+          setSubmitted({ ownerUid: userId, subjectRef: personRef, review });
+        }
       }
       else setSent(true);
       setReviewing(false); setSelectedIds(new Set()); setPurpose("");
@@ -621,7 +633,7 @@ function ScopeDiscoveryView({
         </MorphyButton>
       </div> : unavailable ? <MorphyButton type="button" size="sm" variant="none" data-consent-quiet-action="true" onClick={() => setRetry(value => value + 1)}>Try again</MorphyButton> : null}
 
-      {reviewing && profile ? <section aria-label="Review information request" className="consent-presentation-surface space-y-4 rounded-[22px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_6px_24px_-12px_rgba(15,23,42,0.10),0_1px_3px_rgba(15,23,42,0.04)] dark:border-white/[0.11] sm:p-5">
+      {reviewing && profile ? <section aria-label="Review information request" className="consent-presentation-surface one-card-swap-enter space-y-4 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))] p-4 sm:p-5">
         <div className="space-y-1">
           <h4 className="text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">Request information from {profile.displayName}</h4>
           <p className="text-sm text-muted-foreground">They will see exactly what you asked for, why, and for how long. Nothing is sent until you confirm.</p>
@@ -629,9 +641,9 @@ function ScopeDiscoveryView({
         <InformationRequestReviewFields scopes={selectedScopes} purpose={purpose} durationHours={durationHours}
           onPurposeChange={setPurpose} onDurationChange={setDurationHours} disabled={request.pending} personRef={personRef ?? undefined} onPriceChange={setRequestPrice} testIdPrefix="chat-request" />
         {request.error ? <p role="alert" className="text-sm text-destructive">{request.error}</p> : null}
-        <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-black/[0.06] pt-3.5 dark:border-white/[0.08]">
-          <MorphyButton type="button" size="default" variant="none" data-consent-quiet-action="true" disabled={request.pending} onClick={() => setReviewing(false)}>Edit information</MorphyButton>
-          <MorphyButton type="button" size="default" className="px-5" disabled={!requestPrice || requestPrice.shortfallCoins > 0 || !request.available || request.pending || purpose.trim().length < 8 || !selectedScopes.length || selectedScopes.length > 50}
+        <div className="grid w-full grid-cols-2 items-center gap-2.5 border-t border-[color:var(--app-card-border-standard)] pt-3.5">
+          <MorphyButton type="button" size="default" variant="none" className="w-full justify-center" data-consent-quiet-action="true" disabled={request.pending} onClick={() => setReviewing(false)}>Edit information</MorphyButton>
+          <MorphyButton type="button" size="default" className="w-full justify-center px-4" disabled={!requestPrice || requestPrice.shortfallCoins > 0 || !request.available || request.pending || purpose.trim().length < 8 || !selectedScopes.length || selectedScopes.length > 50}
             onClick={() => { if (requestPrice && !requestPrice.shortfallCoins) sendRequest({ scopes: selectedScopes, purpose, durationHours, priceBinding: requestPrice.binding }); }}>{request.pending ? "Sending…" : "Send request"}</MorphyButton>
         </div>
       </section> : null}
@@ -661,9 +673,23 @@ function informationRequestStatusLabel(
             : "Revoked";
 }
 
+function domainMapFromFieldsKey(key: string): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!key) return map;
+  for (const entry of key.split("\u0001")) {
+    const sep = entry.indexOf("\u0000");
+    if (sep > 0) map.set(entry.slice(0, sep), entry.slice(sep + 1));
+  }
+  return map;
+}
+
 function InformationRequestReviewView({ experience }: { experience: InformationRequestReviewExperience }) {
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
+  const experienceFieldsKey = experience.fields
+    .filter((field) => field.requestId)
+    .map((field) => `${field.requestId}\u0000${field.domain ?? ""}`)
+    .join("\u0001");
   const [latest, setCurrent] = useState<{
     /** The request this reading is for; a different card never shows it. */
     bundleId: string;
@@ -775,13 +801,13 @@ function InformationRequestReviewView({ experience }: { experience: InformationR
         : "mixed" as const;
       // The bundle is the role-authorized source of truth. A restored card's
       // labels are display hints, never keys for assigning a current status.
-      const byRequestId = new Map(experience.fields.filter((field) => field.requestId).map((field) => [field.requestId, field]));
+      const domainByRequestId = domainMapFromFieldsKey(experienceFieldsKey);
       const fields = bundle.items.map((item) => {
         // The ledger's own reading (C7); nothing said is sensitive.
         const ledger = String(item.sensitivity ?? "").trim().toLowerCase();
         return {
         label: item.label,
-        domain: byRequestId.get(item.requestId)?.domain || "Information",
+        domain: domainByRequestId.get(item.requestId) || "Information",
         sensitivity: ledger === "standard" ? "standard" as const : ledger === "restricted" ? "restricted" as const : "sensitive" as const,
         requestId: item.requestId,
         status: item.status,
@@ -796,7 +822,7 @@ function InformationRequestReviewView({ experience }: { experience: InformationR
       if (active) setRefreshState("unavailable");
     });
     return () => { active = false; };
-  }, [experience.bundleId, experience.fields, experience.phase, experience.subjectRef, isVaultUnlocked, vaultOwnerToken, refreshRevision]);
+  }, [experience.bundleId, experienceFieldsKey, experience.phase, experience.subjectRef, isVaultUnlocked, vaultOwnerToken, refreshRevision]);
 
   // A request this person sent from this chat: while it waits, the app shell
   // watches it; once it is answered, this chat continues exactly once.
@@ -847,19 +873,20 @@ function InformationRequestReviewView({ experience }: { experience: InformationR
           .catch(() => null);
         if (!done || bundleId.toLowerCase() in done) return;
         if (!claimConsentContinuation(ownerId, bundleId)) return;
+        const domainByRequestId = domainMapFromFieldsKey(experienceFieldsKey);
         const started = await continuation.continueWithOutcome({
           bundleId,
           subjectRef,
           outcome: answer,
           domainFor: (requestId) => fieldsRef.current?.find((field) => field.requestId === requestId)?.domain
-            ?? experience.fields.find((field) => field.requestId === requestId)?.domain,
+            ?? (domainByRequestId.get(requestId) || undefined),
         }).catch(() => false);
         if (!started) releaseConsentContinuation(ownerId, bundleId);
       } finally {
         if (continuingRef.current === bundleId) continuingRef.current = null;
       }
     })();
-  }, [answer, continuation, experience.bundleId, experience.fields, experience.subjectRef,
+  }, [answer, continuation, experience.bundleId, experienceFieldsKey, experience.subjectRef,
     isOutgoingSubmitted, isVaultUnlocked, refreshRevision, refreshState, userId, vaultKey, vaultOwnerToken]);
 
   const displayFields = current?.fields || experience.fields;
@@ -1046,7 +1073,7 @@ function KycReadinessView({ experience }: { experience: KycReadinessExperience }
         {experience.items.map((item) => (
           <li key={`${item.domain}:${item.label}`} className="flex items-center justify-between gap-3 py-2.5">
             <div><p className="text-sm font-medium text-foreground">{item.label}</p><p className="text-xs text-muted-foreground">{item.domain}</p></div>
-            <span className={item.status === "available" ? "text-xs font-semibold text-emerald-600" : "text-xs font-semibold text-accent-strong"}>{KYC_STATUS_LABEL[item.status]}</span>
+            <span className={item.status === "available" ? "text-xs font-semibold text-emerald-700 dark:text-emerald-400" : "text-xs font-semibold text-accent-strong"}>{KYC_STATUS_LABEL[item.status]}</span>
           </li>
         ))}
       </ul>
@@ -1060,7 +1087,7 @@ function MemoryImportReviewView({ experience }: { experience: MemoryImportReview
   const total = experience.groups.reduce((count, group) => count + group.candidates.length, 0);
   return (
     <ExperienceShell experienceType={experience.type} label="Memory review" title={`${total} memories ready to review`} summary={`${experience.accountedBlockCount} of ${experience.sourceBlockCount} source sections accounted for`} icon={<FolderLock className="h-5 w-5" aria-hidden="true" />}>
-      <p className={complete ? "mb-3 flex items-center gap-2 text-xs font-semibold text-emerald-600" : "mb-3 flex items-center gap-2 text-xs font-semibold text-destructive"}>{complete ? <Check className="h-4 w-4" /> : <CircleAlert className="h-4 w-4" />}{complete ? "Complete coverage" : "Review required before saving"}</p>
+      <p className={complete ? "mb-3 flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400" : "mb-3 flex items-center gap-2 text-xs font-semibold text-destructive"}>{complete ? <Check className="h-4 w-4" /> : <CircleAlert className="h-4 w-4" />}{complete ? "Complete coverage" : "Review required before saving"}</p>
       <div className="space-y-4">
         {experience.groups.map((group) => <section key={group.domain}><h4 className="ui-text-section-label text-muted-foreground">{group.domain}</h4><ul className="mt-1 divide-y divide-border/35">{group.candidates.map((candidate) => <li key={candidate.candidateRef} className="py-2.5"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-medium text-foreground">{candidate.label}</p><p className="mt-0.5 text-xs leading-5 text-muted-foreground">{candidate.preview}</p></div><span className="shrink-0 text-[11px] font-semibold text-accent-strong">{candidate.sharingPosture.replace("_", " ")}</span></div></li>)}</ul></section>)}
       </div>
