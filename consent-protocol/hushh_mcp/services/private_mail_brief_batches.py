@@ -411,6 +411,8 @@ class _Run:
         # same messages: a model that missed a quote usually gets it right the second time. What
         # verified the first time is kept unless the second read verified more.
         retried: set[str] = set()
+        # What code rejected the first time, by conversation, so the one repeat can say what to fix.
+        feedback: dict[str, tuple[str, ...]] = {}
         stash: dict[str, tuple[list, list, list, list]] = {}
         # The owner's other open findings that these conversations may change or be changed by. Chosen
         # once for the whole call from what the ledger already holds: no Gmail read, no model call.
@@ -437,8 +439,16 @@ class _Run:
                         "PRIVATE_MAIL_MODEL_UNAVAILABLE", "Mail analysis unavailable.", 503
                     )
             try:
+                corrections = {
+                    alias: list(feedback[thread_id])
+                    for alias, thread_id in thread_of.items()
+                    if thread_id in feedback
+                }
                 raw = await _assess_once(
-                    brief.model_prompt(packet, others), self.owner, self.consent, self.model
+                    brief.model_prompt(packet, others, corrections),
+                    self.owner,
+                    self.consent,
+                    self.model,
                 )
             except MailOverviewError as exc:
                 asked = sorted(set(thread_of.values()))
@@ -507,6 +517,16 @@ class _Run:
                 if failed and thread not in retried:
                     redo.add(thread)
                     stash[thread] = round_items[thread]
+                    feedback[thread] = tuple(
+                        sorted(
+                            {
+                                code
+                                for alias, listed in reasons.items()
+                                if alias is None or thread_of.get(alias) == thread
+                                for code in listed
+                            }
+                        )
+                    )
                     continue
                 items = round_items[thread]
                 kept = stash.pop(thread, None)

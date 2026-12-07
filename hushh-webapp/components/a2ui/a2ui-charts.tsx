@@ -20,7 +20,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { Badge } from "@/components/ui/badge";
-import { RowDescription, RowLabel } from "@/components/app-ui/typography";
+import { RowDescription } from "@/components/app-ui/typography";
 import { resolveSemanticRoleClasses } from "@/lib/a2ui/theme";
 import type { A2uiChartPoint } from "@/lib/a2ui/surface-store";
 import { cn } from "@/lib/utils";
@@ -62,33 +62,27 @@ export function A2uiTimeSeriesChart({
   return (
     <div
       data-slot="a2ui-time-series-chart"
-      className="relative min-w-0 space-y-2.5 overflow-hidden rounded-2xl border border-[color:var(--app-card-border-standard)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] dark:border-white/[0.09] dark:border-t-[color:var(--app-accent)]/50 dark:bg-[#0A0A0C] dark:shadow-none"
+      className="relative min-w-0 space-y-3 overflow-hidden rounded-[12px] bg-foreground/[0.025] p-3.5 dark:bg-white/[0.035]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="size-2 shrink-0 rounded-full bg-[color:var(--app-accent)] shadow-[0_0_0_3px_var(--app-accent-tint)]"
-          />
-          <RowLabel className="truncate text-[13.5px] font-semibold tracking-[-0.015em]">
-            {label}
-          </RowLabel>
-        </div>
-        <div className="flex items-center gap-1.5">
+        <p className="min-w-0 text-[13.5px] font-semibold tracking-[-0.015em] text-foreground [overflow-wrap:anywhere]">
+          {label}
+        </p>
+        <div className="flex items-center gap-2">
           {latestPoint ? (
-            <span className="rounded-full border border-[color:var(--app-accent-border)]/60 bg-[color:var(--app-accent-tint)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+            <span className="text-[13px] font-semibold tabular-nums text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
               {formatCompactChartNumber(latestPoint.value, unit)}
             </span>
           ) : null}
           {delayed ? (
             <Badge
               variant="outline"
-              className={cn("text-[11px]", warningRole.tile, warningRole.border, warningRole.glyph)}
+              className={cn("text-[11.5px]", warningRole.tile, warningRole.border, warningRole.glyph)}
             >
               Delayed
             </Badge>
           ) : unit && !latestPoint ? (
-            <span className="rounded-full bg-foreground/[0.045] px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+            <span className="text-[12px] text-muted-foreground tabular-nums">
               {unit}
             </span>
           ) : null}
@@ -115,9 +109,10 @@ export function A2uiTimeSeriesChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={46}
+            width={52}
             domain={["dataMin", "dataMax"]}
-            tick={{ fontSize: 11 }}
+            tickFormatter={(v) => formatCompactChartNumber(Number(v), unit)}
+            tick={{ fontSize: 11, style: { fontVariantNumeric: "tabular-nums" } }}
           />
           <ChartTooltip
             trigger={CHART_TOOLTIP_TRIGGER}
@@ -157,19 +152,13 @@ export function A2uiBarChart({
   return (
     <div
       data-slot="a2ui-bar-chart"
-      className="relative min-w-0 space-y-2.5 overflow-hidden rounded-2xl border border-[color:var(--app-card-border-standard)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] dark:border-white/[0.09] dark:border-t-[color:var(--app-accent)]/50 dark:bg-[#0A0A0C] dark:shadow-none"
+      className="relative min-w-0 space-y-3 overflow-hidden rounded-[12px] bg-foreground/[0.025] p-3.5 dark:bg-white/[0.035]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="size-2 shrink-0 rounded-full bg-[color:var(--app-accent)] shadow-[0_0_0_3px_var(--app-accent-tint)]"
-          />
-          <RowLabel className="truncate text-[13.5px] font-semibold tracking-[-0.015em]">
-            {label}
-          </RowLabel>
-        </div>
-        <span className="rounded-full border border-[color:var(--app-accent-border)]/60 bg-[color:var(--app-accent-tint)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+        <p className="min-w-0 text-[13.5px] font-semibold tracking-[-0.015em] text-foreground [overflow-wrap:anywhere]">
+          {label}
+        </p>
+        <span className="text-[12.5px] font-semibold tabular-nums text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
           Peak {peakBar.label}: {formatCompactChartNumber(peakBar.value, unit)}
         </span>
       </div>
@@ -189,7 +178,13 @@ export function A2uiBarChart({
             tickMargin={8}
             tick={{ fontSize: 11 }}
           />
-          <YAxis tickLine={false} axisLine={false} width={46} tick={{ fontSize: 11 }} />
+          <YAxis
+            tickLine={false}
+            axisLine={false}
+            width={52}
+            tickFormatter={(v) => formatCompactChartNumber(Number(v), unit)}
+            tick={{ fontSize: 11, style: { fontVariantNumeric: "tabular-nums" } }}
+          />
           <ChartTooltip
             trigger={CHART_TOOLTIP_TRIGGER}
             content={<ChartTooltipContent indicator="dot" />}

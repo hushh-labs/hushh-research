@@ -73,7 +73,7 @@ function AttentionCard({ item, onOpenItem, onAct }: {
 }) {
   const when = item.receivedAt ? formatRelativeTime(Date.parse(item.receivedAt)) : "";
   return (
-    <div data-testid="mail-attention-card" className={cn(styles.surface, styles.card, "p-3 sm:p-4")}>
+    <div data-testid="mail-attention-card" className={cn(styles.surface, styles.card, "rounded-[var(--app-card-radius-standard)] p-3 sm:p-4")}>
       <div className="flex min-w-0 items-start gap-3">
         <ItemIcon item={item} />
         <ItemText item={item} onOpenItem={onOpenItem}>
@@ -85,13 +85,13 @@ function AttentionCard({ item, onOpenItem, onAct }: {
           </span>
         </ItemText>
       </div>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <Button type="button" variant="secondary" size="compact" aria-label={`Remind me later: ${item.title}`}
+      <div className="mt-3 grid w-full grid-cols-2 items-center gap-2">
+        <Button type="button" variant="secondary" size="compact" className="h-9 min-h-9 w-full justify-center px-3" aria-label={`Remind me later: ${item.title}`}
           onClick={(event) => onAct(item, "later", event.detail === 0)}>
           <Bell aria-hidden="true" />
           Remind me later
         </Button>
-        <Button type="button" variant="default" size="compact" aria-label={`Mark as done: ${item.title}`}
+        <Button type="button" variant="default" size="compact" className="h-9 min-h-9 w-full justify-center px-3" aria-label={`Mark as done: ${item.title}`}
           onClick={(event) => onAct(item, "done", event.detail === 0)}>
           <Check aria-hidden="true" />
           Mark as done
@@ -107,7 +107,7 @@ function AttentionRow({ item, onOpenItem }: {
 }) {
   const date = item.receivedAt ? formatLocalDateTime(item.receivedAt, { month: "short", day: "numeric" }) : null;
   return (
-    <div className={cn(styles.surface, "flex min-w-0 items-center gap-3 p-3")}>
+    <div className={cn(styles.surface, "flex min-w-0 items-center gap-3 rounded-[var(--app-card-radius-standard)] p-3")}>
       <ItemIcon item={item} />
       <ItemText item={item} onOpenItem={onOpenItem}>
         <span data-profile-role="label" className="block truncate">{item.title}</span>

@@ -22,8 +22,20 @@ export function SpecialistDirectiveActions({
 }: Props) {
   if (brand === "calendar") {
     return (
-      <div className="mt-3 flex min-h-9 items-center gap-2">
+      <div className="mt-3 grid w-full grid-cols-2 items-stretch gap-2">
+        <Button
+          type="button"
+          variant="subdued"
+          size="compact"
+          className={`${calendarPresentation.utility} min-h-9 w-full justify-center px-3.5`}
+          onClick={onCancel}
+          disabled={busy && !cancelWhileBusy}
+          data-testid="specialist-directive-cancel"
+        >
+          Cancel
+        </Button>
         <CalendarCompactAction
+          className="min-h-9 w-full justify-center px-3.5"
           onClick={onConfirm}
           disabled={busy}
           data-testid="specialist-directive-confirm"
@@ -31,16 +43,6 @@ export function SpecialistDirectiveActions({
         >
           {busy ? busyLabel ?? "Working…" : confirmLabel}
         </CalendarCompactAction>
-        <Button
-          variant="ghost"
-          size="compact"
-          className={calendarPresentation.utility}
-          onClick={onCancel}
-          disabled={busy && !cancelWhileBusy}
-          data-testid="specialist-directive-cancel"
-        >
-          Cancel
-        </Button>
       </div>
     );
   }

@@ -238,6 +238,11 @@ describe("Initial history warm return", () => {
         setPendingMainChatId: vi.fn(),
         isOneStreamDraftRef: { current: true },
         setIsOneStreamDraft: vi.fn(),
+        initialBottomPinPendingRef: { current: false },
+        lastInitialPinnedConversationIdRef: { current: null },
+        transcriptUserScrollRef: { current: false },
+        transcriptStuckToEndRef: { current: false },
+        recoveryScrollTopRef: { current: null },
       };
       const restore = new Function(...Object.keys(deps), compiled)(...Object.values(deps)) as () => Promise<void>;
       const pending = restore();

@@ -952,7 +952,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "348941caa19f11a04b45385649a601ce0b5d8e5a1195ddc986546885ff8b003a",
+      "system_instruction_sha256": "249741c0d98432509e81abb5903dfa23afe5c1484de342815f274086f8836273",
       "telemetry_namespace": "agent.computer_use",
       "tools": [],
       "ui_type": "chat",
@@ -5647,7 +5647,7 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "6574121a3357c781286563ae57a844f899728ec6dd32e9d18345776a9e9c0e4f",
+      "system_instruction_sha256": "2be39b75c3b32de19d1dd703cb718bca876e46ff34dcd6140c64ef4f52a14d7c",
       "telemetry_namespace": "agent.one",
       "tools": [
         {
