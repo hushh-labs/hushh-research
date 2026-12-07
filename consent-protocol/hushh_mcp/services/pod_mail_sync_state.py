@@ -339,6 +339,43 @@ class MailboxLedger:
         entry = self.threads.get(thread)
         return _entry_links(entry) if entry else []
 
+    def settlement_of(self, key: str) -> dict[str, Any] | None:
+        """How a later email in another conversation settled or moved the request with this key.
+
+        A request is identified by the message that made it (the sealed id of its first quote). The
+        newest closing link wins, then the newest change of date; what comes back names the later email
+        by its sealed id so the owner can open it. Read from links the ledger already proved.
+        """
+        closing: dict | None = None
+        moving: dict | None = None
+        for entry in self.threads.values():
+            for link in _entry_links(entry):
+                target = link.get("target") if isinstance(link.get("target"), dict) else {}
+                evidence = link.get("evidence") if isinstance(link.get("evidence"), dict) else {}
+                if (
+                    target.get("kind") != "obligation"
+                    or target.get("key") != key
+                    or not isinstance(evidence.get("source_id"), str)
+                ):
+                    continue
+                rank = (str(link.get("on") or ""), str(link.get("id") or ""))
+                if link.get("effect") == "closes":
+                    if closing is None or rank > closing["rank"]:
+                        closing = {"rank": rank, "link": link}
+                elif link.get("effect") == "revises" and link.get("date"):
+                    if moving is None or rank > moving["rank"]:
+                        moving = {"rank": rank, "link": link}
+        if closing is not None:
+            link = closing["link"]
+            return {
+                "outcome": "cancelled" if link.get("outcome") == "cancelled" else "completed",
+                "source": link["evidence"]["source_id"],
+            }
+        if moving is not None:
+            link = moving["link"]
+            return {"due": str(link["date"]), "source": link["evidence"]["source_id"]}
+        return None
+
     def closings_of(self, thread: str) -> list[dict]:
         entry = self.threads.get(thread)
         return _entry_closings(entry) if entry else []

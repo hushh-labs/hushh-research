@@ -125,6 +125,16 @@ export async function checkMailFollowup(
   ensureCurrent();
   const found = await client.check(box, item, signal);
   ensureCurrent();
+  if (!found.source && found.due) {
+    // A later email moved the date. The task keeps its place and takes the new day; nothing is made twice.
+    if (item.watching || item.draftPlan) {
+      await ensureGrant();
+      const moved = await tasks.updateMail(session, task, { due: found.due }, current, ensureGrant);
+      ensureCurrent();
+      if (!moved.success) throw new Error("The task changed. Reopen Follow-ups.");
+    }
+    return false;
+  }
   if (!found.source) {
     // A file arrived that could not be read here: the promise is not settled. It is noted on the
     // task, still open, for the owner to review. Only a task that is being watched is written to.
@@ -142,7 +152,12 @@ export async function checkMailFollowup(
   await cancelScheduledSend(session, task, scheduler, signal, ensureCurrent, ensureGrant);
 
   const result = await tasks.updateMail(session, task, {
-    received: { source: found.source, filename: found.filename, ...(found.review ? { review: true } : {}) },
+    received: {
+      source: found.source,
+      filename: found.filename,
+      ...(found.review ? { review: true } : {}),
+      ...(found.outcome ? { outcome: found.outcome } : {}),
+    },
   }, current, ensureGrant);
   ensureCurrent();
   if (!result.success) throw new Error("The task changed. Reopen Follow-ups.");

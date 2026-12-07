@@ -1037,3 +1037,43 @@ def test_a_saved_statement_survives_a_save_and_restore_and_an_old_entry_has_none
         "threads": {"a": ["s", 1.0, [], [], None, [], {}, [], []]},
     }
     assert MailboxLedger.restore(old, "grant", "subject", "fp", now).closings_of("a") == []
+
+
+# --- what became of one request, for the follow-up that watches it -------------------------------
+
+
+def _obligation_link(effect, key="src-ask", **over):
+    link = {
+        "id": f"lnk_{effect}",
+        "effect": effect,
+        "on": "2026-11-24",
+        "target": {"thread": "thread-ask", "kind": "obligation", "key": key},
+        "evidence": _evidence("src-later", "later words", "2026-11-24"),
+    }
+    link.update(over)
+    return link
+
+
+def test_a_request_a_later_email_closed_or_moved_is_found_by_its_key():
+    ledger, now = _ledger(), _now()
+    ledger.put("thread-ask", "s1", now, [_card(_request())], [])
+    assert ledger.settlement_of("src-ask") is None
+    ledger.put(
+        "thread-move", "s2", now, [], [], links=[_obligation_link("revises", date="2026-12-20")]
+    )
+    assert ledger.settlement_of("src-ask") == {"due": "2026-12-20", "source": "src-later"}
+    # Closing outranks moving, and the newest closing wins.
+    ledger.put(
+        "thread-done",
+        "s3",
+        now,
+        [],
+        [],
+        links=[
+            {**_obligation_link("closes", outcome="completed"), "on": "2026-11-23", "id": "a"},
+            {**_obligation_link("closes", outcome="cancelled"), "on": "2026-11-25", "id": "b"},
+        ],
+    )
+    assert ledger.settlement_of("src-ask") == {"outcome": "cancelled", "source": "src-later"}
+    # Another request is untouched.
+    assert ledger.settlement_of("src-other") is None

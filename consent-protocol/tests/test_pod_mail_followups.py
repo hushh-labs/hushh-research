@@ -127,6 +127,7 @@ async def test_exact_request_and_received_attachment(
 def _forget_judged_replies():
     mail._CHECKED.clear()
     mail._SEARCHED.clear()
+    mail._SAVED_FINDINGS.clear()
     yield
     mail._CHECKED.clear()
     mail._SEARCHED.clear()
@@ -1028,3 +1029,104 @@ def test_an_unexpected_failure_is_located_by_kind_and_line_and_never_by_its_mess
         line = _failure_of(exc)
     assert line.startswith("error=RuntimeError<-KeyError at=test_pod_mail_followups.py:")
     assert "owner@example.com" not in line and "private" not in line
+
+
+def _settled_elsewhere(monkeypatch, link):
+    """A mailbox whose saved findings hold a link from a later email to the tracked request."""
+    from hushh_mcp.services import pod_mail_sync_state as saved
+
+    ledger = saved.MailboxLedger("slot-c", "subject-c", "fp")
+    ledger.put("t-later", "s", 1.0, [], [], links=[link])
+
+    class Store:
+        async def load(self, *_args):
+            return ledger
+
+    monkeypatch.setattr(saved, "resolve_store", lambda owner: Store())
+    monkeypatch.setattr(saved, "fingerprint", lambda identity: "fp")
+
+
+async def _check_with_thanks_only(monkeypatch):
+    rows = [
+        row("mail:1", REQUEST["quote"], "2026-11-19T11:00:00Z"),
+        row("mail:2", "Thanks!", "2026-11-20T11:00:00Z"),
+    ]
+    held = SimpleNamespace(
+        credential_id="slot-c", account_subject="subject-c", account_id="mail-c", status="connected"
+    )
+    monkeypatch.setattr(
+        mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
+    )
+    monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+    monkeypatch.setattr(
+        mail,
+        "GmailMetadataReader",
+        lambda **kwargs: SimpleNamespace(
+            read_threads=AsyncMock(
+                return_value={"untrusted_external_content": rows, "truncated": False}
+            ),
+            offered_message_ids=lambda: ("abcd", "ef01"),
+            offered_thread_ids=lambda: ("cafe", "cafe"),
+            require_current=AsyncMock(),
+            search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
+        ),
+    )
+    monkeypatch.setattr(mail, "run_email_gene", AsyncMock(return_value={"match": None}))
+    return await mail.run_mail(
+        "check",
+        mail.Tracked(**REQUEST),
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=None,
+        model_factory=lambda: object(),
+    )
+
+
+def _link(effect, **over):
+    link = {
+        "id": "lnk_1",
+        "effect": effect,
+        "on": "2026-11-24",
+        "target": {"thread": "t-ask", "kind": "obligation", "key": SOURCE},
+        "evidence": {
+            "source_id": "ms1." + "L" * 20,
+            "quote": "please disregard it",
+            "on": "2026-11-24",
+        },
+    }
+    link.update(over)
+    return link
+
+
+@pytest.mark.asyncio
+async def test_a_request_a_later_email_withdrew_is_reported_with_the_email_that_did(monkeypatch):
+    _settled_elsewhere(monkeypatch, {**_link("closes"), "outcome": "cancelled"})
+    result = await _check_with_thanks_only(monkeypatch)
+    assert result == {"source": "ms1." + "L" * 20, "filename": None, "outcome": "cancelled"}
+
+
+@pytest.mark.asyncio
+async def test_a_request_a_later_email_moved_is_reported_with_the_new_day(monkeypatch):
+    _settled_elsewhere(monkeypatch, {**_link("revises"), "date": "2026-12-20"})
+    result = await _check_with_thanks_only(monkeypatch)
+    assert result["source"] is None
+    assert result["due"] == {"due": "2026-12-20", "source": "ms1." + "L" * 20}
+
+
+@pytest.mark.asyncio
+async def test_a_link_to_a_different_request_changes_nothing_here(monkeypatch):
+    other = _link("closes", target={"thread": "t", "kind": "obligation", "key": "ms1." + "Z" * 20})
+    _settled_elsewhere(monkeypatch, {**other, "outcome": "completed"})
+    assert await _check_with_thanks_only(monkeypatch) == {"source": None, "filename": None}
+
+
+@pytest.mark.asyncio
+async def test_unreadable_saved_findings_are_no_answer_and_never_fail_the_check(monkeypatch):
+    from hushh_mcp.services import pod_mail_sync_state as saved
+
+    class Broken:
+        async def load(self, *_args):
+            raise RuntimeError("the object store is away")
+
+    monkeypatch.setattr(saved, "resolve_store", lambda owner: Broken())
+    assert await _check_with_thanks_only(monkeypatch) == {"source": None, "filename": None}

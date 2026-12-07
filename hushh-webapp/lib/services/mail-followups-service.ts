@@ -375,6 +375,15 @@ function mailFollowupsClient() {
             .nullable(),
           filename: z.string().max(255).nullable(),
           review: z.boolean().optional(),
+          /** A later email in another conversation settled or withdrew the request. */
+          outcome: z.enum(["completed", "cancelled"]).optional(),
+          /** A later email moved the date the request is due. */
+          due: z
+            .object({
+              due: z.string().date(),
+              source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/),
+            })
+            .optional(),
           /** A file arrived that this agent could not read: the promise stays open for the owner to review. */
           arrived: z
             .object({ source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/), filename: z.string().min(1).max(255) })

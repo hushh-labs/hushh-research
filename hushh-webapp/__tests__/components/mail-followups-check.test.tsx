@@ -94,6 +94,44 @@ describe("a promised file arrives", () => {
   });
 });
 
+describe("a later email in another conversation settles or moves the request", () => {
+  const later = sid("later");
+
+  it("closes a watched follow-up the sender withdrew, remembering the email that did", async () => {
+    const client = { check: vi.fn(async () => ({ source: later, filename: null, outcome: "cancelled" })) };
+    expect(await checkMailFollowup(session, task, box, scheduler, new AbortController().signal, client as never)).toBe(true);
+    expect(todos.updateMail).toHaveBeenCalledWith(
+      session, task, { received: { source: later, filename: null, outcome: "cancelled" } }, expect.anything(), expect.anything(),
+    );
+  });
+
+  it("takes the new day on the same task and does not close it", async () => {
+    const client = { check: vi.fn(async () => ({ source: null, filename: null, due: { due: "2026-12-20", source: later } })) };
+    expect(await checkMailFollowup(session, task, box, scheduler, new AbortController().signal, client as never)).toBe(false);
+    expect(todos.updateMail).toHaveBeenCalledWith(
+      session, task, { due: { due: "2026-12-20", source: later } }, expect.anything(), expect.anything(),
+    );
+  });
+
+  it("moves only a follow-up that is being watched", async () => {
+    const idle = { ...(task as object), mailFollowup: { ...item, watching: false } } as never;
+    const client = { check: vi.fn(async () => ({ source: null, filename: null, due: { due: "2026-12-20", source: later } })) };
+    expect(await checkMailFollowup(session, idle, box, scheduler, new AbortController().signal, client as never)).toBe(false);
+    expect(todos.updateMail).not.toHaveBeenCalled();
+  });
+
+  it("is told on the board as the later email's doing, in Done", () => {
+    const withdrawn = {
+      ...(task as object), status: "done", completedAt: new Date().toISOString(),
+      mailFollowup: { ...item, watching: false, received: { source: later, filename: null, outcome: "cancelled" } },
+    } as never;
+    render(<MailFollowupsBoard tasks={[withdrawn]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    const done = screen.getByRole("region", { name: "Done" });
+    expect(within(done).getByText("A later email withdrew the request.")).toBeVisible();
+    expect(within(done).getByRole("button", { name: "View email" })).toBeVisible();
+  });
+});
+
 describe("how the owner sees it", () => {
   const done = (review: boolean) => ({
     ...(task as object), status: "done", completedAt: new Date().toISOString(),
