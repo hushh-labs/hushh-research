@@ -123,8 +123,13 @@ CI/core authorization and required CI remain mandatory; merging never deploys.
 
 Main merging and production deployment require current `deploy-production` membership;
 they remain separately requested operations. CI/release/fundamental `.agents` changes need the configured pipeline editors' approval.
-An explicit user instruction approving this bounded change is authorization to
-execute its reviewed implementation; generic admin credentials alone are not.
+An explicit operator-approved bounded plan covers both implementing the change
+and executing the two-step exact-head `admin-merge` (`--apply`) for that plan's
+own verified `pipeline-editors` PR once all required checks turn green, without
+a redundant second pause unless scope, base risk, or review state changed
+unexpectedly. Generic admin credentials alone are never authorization. Closing
+pull requests, changing GitHub team rings, deploying UAT or Production, and
+shipping native releases always remain explicit separate approvals.
 
 **Owner self-approval:** GitHub's native queue admission does not reliably honor
 its review-bypass allowance for an author. Do not request another owner merely
@@ -159,7 +164,9 @@ From reviewed tooling synchronized with Main, use:
 ```
 
 The first command is read-only apart from fetching Git objects and writing its
-local receipt. The second is explicit approval to merge that captured head. It
+local receipt. The second records the owner's authorization to merge that exact
+captured head (supplied either by the operator's approved bounded plan for this
+change or by a direct merge confirmation). It
 requires the authenticated pipeline-editor member to be the PR author, live policy parity,
 resolved conversations, no outstanding/withdrawn review objection, the current
 successful CI attempt and immutable evidence for the exact current merge tree.
