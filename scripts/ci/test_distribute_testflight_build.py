@@ -55,7 +55,9 @@ class FakeApple:
         }
         self.calls: list[tuple[str, str, dict[str, Any] | None]] = []
 
-    def request(self, method: str, url: str, payload: dict[str, Any] | None) -> dict[str, Any]:
+    def request(
+        self, method: str, url: str, payload: dict[str, Any] | None
+    ) -> dict[str, Any]:
         self.calls.append((method, url, payload))
         path = url.split(".com", 1)[-1]
         if method == "GET" and path.startswith(f"/v1/apps/{APP_ID}/buildUploads?"):
@@ -90,7 +92,11 @@ class FakeApple:
                     }
                 ]
             }
-        if method == "GET" and path.startswith("/v1/betaGroups/") and "relationships/builds" not in path:
+        if (
+            method == "GET"
+            and path.startswith("/v1/betaGroups/")
+            and "relationships/builds" not in path
+        ):
             group_id = path.split("/v1/betaGroups/", 1)[1].split("?", 1)[0]
             return {
                 "data": {
@@ -112,11 +118,15 @@ class FakeApple:
             group_id = path.split("/v1/betaGroups/", 1)[1].split("/", 1)[0]
             self.assignments[group_id].add(payload["data"][0]["id"])
             return {"data": payload["data"]}
-        if method == "GET" and path.startswith(f"/v1/apps/{APP_ID}/betaAppReviewDetail"):
+        if method == "GET" and path.startswith(
+            f"/v1/apps/{APP_ID}/betaAppReviewDetail"
+        ):
             return {"data": None}
         if method == "POST" and path == "/v1/betaAppReviewDetails":
             return {"data": {"type": "betaAppReviewDetails", "id": "detail-1"}}
-        if method == "GET" and path.startswith(f"/v1/builds/{BUILD_ID}/betaBuildLocalizations"):
+        if method == "GET" and path.startswith(
+            f"/v1/builds/{BUILD_ID}/betaBuildLocalizations"
+        ):
             params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
             assert set(params) <= {"limit", "fields[betaBuildLocalizations]"}, params
             return {"data": []}
@@ -157,25 +167,48 @@ class DistributeTestFlightBuildTests(unittest.TestCase):
                 filters = urllib.parse.parse_qs(parsed.query)
                 self.assertEqual(filters["filter[email]"], [email])
                 self.assertEqual(filters["filter[apps]"], [APP_ID])
-                return {"data": [{"id": "tester-1", "type": "betaTesters",
-                                  "attributes": {"email": email, "state": "ACCEPTED"}}]}
+                return {
+                    "data": [
+                        {
+                            "id": "tester-1",
+                            "type": "betaTesters",
+                            "attributes": {"email": email, "state": "ACCEPTED"},
+                        }
+                    ]
+                }
             group = EXTERNAL_GROUP_ID if external else INTERNAL_GROUP_ID
             if parsed.path == "/v1/betaTesters/tester-1/relationships/betaGroups":
                 return {"data": [{"type": "betaGroups", "id": group}]}
             if parsed.path == f"/v1/builds/{BUILD_ID}":
-                return {"data": {"type": "builds", "id": BUILD_ID,
-                                 "attributes": {"expired": False, "processingState": "VALID"}}}
+                return {
+                    "data": {
+                        "type": "builds",
+                        "id": BUILD_ID,
+                        "attributes": {"expired": False, "processingState": "VALID"},
+                    }
+                }
             if parsed.path == f"/v1/builds/{BUILD_ID}/buildBetaDetail":
-                return {"data": {"type": "buildBetaDetails", "id": "beta-1", "attributes": {
-                    "internalBuildState": "IN_BETA_TESTING",
-                    "externalBuildState": "READY_FOR_BETA_SUBMISSION",
-                }}}
-            self.assertEqual(parsed.path, f"/v1/betaGroups/{group}/relationships/builds")
+                return {
+                    "data": {
+                        "type": "buildBetaDetails",
+                        "id": "beta-1",
+                        "attributes": {
+                            "internalBuildState": "IN_BETA_TESTING",
+                            "externalBuildState": "READY_FOR_BETA_SUBMISSION",
+                        },
+                    }
+                }
+            self.assertEqual(
+                parsed.path, f"/v1/betaGroups/{group}/relationships/builds"
+            )
             return {"data": [{"type": "builds", "id": build} for build in assigned]}
 
         client = subject.AppStoreConnectClient("synthetic", request=read)
+
         def access():
-            return subject.configured_tester_access(client, APP_ID, BUILD_ID, configuration(), email)
+            return subject.configured_tester_access(
+                client, APP_ID, BUILD_ID, configuration(), email
+            )
 
         self.assertEqual(access(), "eligible_internal")
         assigned.clear()
@@ -186,18 +219,47 @@ class DistributeTestFlightBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(subject.DistributionError, "expected API origin"):
             client.get("https://example.invalid/v1/betaTesters")
 
-    def test_localization_update_finds_locale_on_later_page_and_only_patches_notes(self) -> None:
+    def test_localization_update_finds_locale_on_later_page_and_only_patches_notes(
+        self,
+    ) -> None:
         calls = []
+
         def request(method, url, payload):
             calls.append((method, url, payload))
             if method == "PATCH":
-                self.assertEqual(payload["data"]["attributes"], {"whatsNew": "new notes"})
+                self.assertEqual(
+                    payload["data"]["attributes"], {"whatsNew": "new notes"}
+                )
                 return {}
             if "cursor=next" in url:
-                return {"data": [{"type": "betaBuildLocalizations", "id": "loc-en", "attributes": {"locale": "en-US"}}]}
+                return {
+                    "data": [
+                        {
+                            "type": "betaBuildLocalizations",
+                            "id": "loc-en",
+                            "attributes": {"locale": "en-US"},
+                        }
+                    ]
+                }
             self.assertNotIn("filter", url)
-            return {"data": [{"type": "betaBuildLocalizations", "id": "loc-fr", "attributes": {"locale": "fr-FR"}}], "links": {"next": f"{subject.ASC_API_ROOT}/v1/builds/{BUILD_ID}/betaBuildLocalizations?cursor=next"}}
-        subject.upsert_beta_build_localization(subject.AppStoreConnectClient("test", request=request), BUILD_ID, "new notes")
+            return {
+                "data": [
+                    {
+                        "type": "betaBuildLocalizations",
+                        "id": "loc-fr",
+                        "attributes": {"locale": "fr-FR"},
+                    }
+                ],
+                "links": {
+                    "next": f"{subject.ASC_API_ROOT}/v1/builds/{BUILD_ID}/betaBuildLocalizations?cursor=next"
+                },
+            }
+
+        subject.upsert_beta_build_localization(
+            subject.AppStoreConnectClient("test", request=request),
+            BUILD_ID,
+            "new notes",
+        )
         self.assertEqual([call[0] for call in calls], ["GET", "GET", "PATCH"])
 
     def run_distribution(self, apple: FakeApple) -> dict[str, str]:
@@ -217,25 +279,53 @@ class DistributeTestFlightBuildTests(unittest.TestCase):
         self.assertEqual(result["external"], "active")
         self.assertEqual(apple.assignments[INTERNAL_GROUP_ID], {BUILD_ID})
         self.assertEqual(apple.assignments[EXTERNAL_GROUP_ID], {BUILD_ID})
-        self.assertFalse(any("appStoreVersions" in url or "reviewSubmissions" in url for _, url, _ in apple.calls))
-        self.assertFalse(any(method == "POST" and url.endswith("/betaAppReviewSubmissions") for method, url, _ in apple.calls))
+        self.assertFalse(
+            any(
+                "appStoreVersions" in url or "reviewSubmissions" in url
+                for _, url, _ in apple.calls
+            )
+        )
+        self.assertFalse(
+            any(
+                method == "POST" and url.endswith("/betaAppReviewSubmissions")
+                for method, url, _ in apple.calls
+            )
+        )
 
-        detail_post = next(index for index, (method, url, _) in enumerate(apple.calls) if method == "POST" and url.endswith("/betaAppReviewDetails"))
-        localization_post = next(index for index, (method, url, _) in enumerate(apple.calls) if method == "POST" and url.endswith("/betaBuildLocalizations"))
-        relationship_posts = [index for index, (method, url, _) in enumerate(apple.calls) if method == "POST" and "relationships/builds" in url]
+        detail_post = next(
+            index
+            for index, (method, url, _) in enumerate(apple.calls)
+            if method == "POST" and url.endswith("/betaAppReviewDetails")
+        )
+        localization_post = next(
+            index
+            for index, (method, url, _) in enumerate(apple.calls)
+            if method == "POST" and url.endswith("/betaBuildLocalizations")
+        )
+        relationship_posts = [
+            index
+            for index, (method, url, _) in enumerate(apple.calls)
+            if method == "POST" and "relationships/builds" in url
+        ]
         self.assertLess(detail_post, relationship_posts[0])
         self.assertLess(localization_post, relationship_posts[0])
 
     def test_internal_only_leaves_external_groups_and_review_untouched(self) -> None:
         apple = FakeApple(external_review_state="REJECTED")
         internal = subject.DistributionConfiguration.from_values(
-            internal_group_id=INTERNAL_GROUP_ID, external_group_id="",
-            review_contact_json="", review_notes="", internal_only=True,
+            internal_group_id=INTERNAL_GROUP_ID,
+            external_group_id="",
+            review_contact_json="",
+            review_notes="",
+            internal_only=True,
         )
         result = subject.distribute_valid_build(
             client=subject.AppStoreConnectClient("test", request=apple.request),
-            app_id=APP_ID, marketing_version="1.4.0", build_number="69",
-            configuration=internal, build_id=BUILD_ID,
+            app_id=APP_ID,
+            marketing_version="1.4.0",
+            build_number="69",
+            configuration=internal,
+            build_id=BUILD_ID,
         )
         self.assertEqual(result["external"], "not_requested")
         self.assertEqual(apple.assignments[INTERNAL_GROUP_ID], {BUILD_ID})
@@ -305,7 +395,12 @@ class DistributeTestFlightBuildTests(unittest.TestCase):
 
         self.assertEqual(result["external"], "pending_apple_beta_review")
         self.assertEqual(result["external_beta_review_state"], "NOT_SUBMITTED")
-        self.assertFalse(any(method == "POST" and url.endswith("/betaAppReviewSubmissions") for method, url, _ in apple.calls))
+        self.assertFalse(
+            any(
+                method == "POST" and url.endswith("/betaAppReviewSubmissions")
+                for method, url, _ in apple.calls
+            )
+        )
 
     def test_external_review_rejection_fails_closed(self) -> None:
         with self.assertRaisesRegex(subject.DistributionError, "rejected"):
@@ -333,6 +428,39 @@ class DistributeTestFlightBuildTests(unittest.TestCase):
                 ),
                 review_notes="",
             )
+
+    def test_http_error_surfaces_enum_codes_without_leaking_payload_text(self) -> None:
+        body = json.dumps(
+            {
+                "errors": [
+                    {
+                        "status": "404",
+                        "code": "ENTITY_ERROR.RELATIONSHIP.INVALID",
+                        "title": "Sensitive reviewer title",
+                        "detail": "Private detail for group 1234567892",
+                    },
+                    {
+                        "status": "404",
+                        "code": "not-an-enum-code with spaces",
+                        "detail": "Ignored",
+                    },
+                    {
+                        "status": "404",
+                        "code": "ENTITY_ERROR.RELATIONSHIP.INVALID",
+                    },
+                ]
+            }
+        ).encode("utf-8")
+        codes = subject._extract_error_codes(body)
+        self.assertEqual(codes, ("ENTITY_ERROR.RELATIONSHIP.INVALID",))
+        err = subject.AppStoreConnectHTTPError(
+            "POST", "/v1/betaGroups/g/relationships/builds", 404, codes
+        )
+        self.assertIn("HTTP 404 (codes: ENTITY_ERROR.RELATIONSHIP.INVALID)", str(err))
+        self.assertNotIn("Sensitive", str(err))
+        self.assertNotIn("Private detail", str(err))
+        self.assertNotIn("not-an-enum-code", str(err))
+        self.assertEqual(subject._extract_error_codes(b"not-json"), ())
 
 
 if __name__ == "__main__":
