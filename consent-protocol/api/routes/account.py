@@ -575,7 +575,7 @@ async def drain_account_deletion_cleanup(
                 timeout=12,
             )
         except Exception:  # noqa: BLE001
-            logger.debug("lifecycle_reminder.opportunistic_cleanup_drain_skipped", exc_info=True)
+            logger.warning("lifecycle_reminder.opportunistic_cleanup_drain_skipped", exc_info=True)
     logger.info(
         "account_deletion.cleanup_scheduler_completed settled=%s limit=%s paused_reason=%s",
         report.settled,
