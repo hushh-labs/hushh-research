@@ -71,6 +71,27 @@ def _historical_owner(db):
     return scoring.publish_leaderboard_snapshot()
 
 
+@pytest.mark.parametrize("kind", ["location_operation", "crm_intent", "drive_permission"])
+def test_initial_pilot_cannot_mint_receipts_for_unapproved_source_kinds(
+    referral_database, matrix_ready, kind
+):
+    _actor(referral_database, "pilot-owner")
+    with referral_database.begin() as connection:
+        _activate(connection)
+    with pytest.raises(DBAPIError, match="one_referral_completions_source_kind_check"):
+        with referral_database.begin() as connection:
+            connection.execute(
+                text("""INSERT INTO one_referral_completions
+                  (user_id,source_kind,source_key,completed_at)
+                  VALUES('pilot-owner',:kind,'outside-pilot',clock_timestamp())"""),
+                {"kind": kind},
+            )
+    with referral_database.connect() as connection:
+        assert (
+            connection.execute(text("SELECT COUNT(*) FROM one_referral_completions")).scalar() == 0
+        )
+
+
 def test_uat_verified_pilot_atomically_publishes_zero_and_retains_history_and_replay(
     referral_database, matrix_ready
 ):

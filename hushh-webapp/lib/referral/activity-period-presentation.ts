@@ -14,7 +14,7 @@ export function activityPeriodPresentation(policy: ReferralPolicy) {
     bonuses: "No referral or streak bonuses apply in this period.",
     retainedRewards: "Past earned rewards are retained.",
     coverageNotice: period.coverage_scope === "verified_sources"
-      ? "UAT counts only actions with a verified database completion. Other activity is not included yet."
+      ? "This UAT pilot counts only confirmed email sends, Calendar changes, and confirmed saves. Other actions are not counted."
       : null,
   };
 }

@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from db.db_client import get_db_connection
 from hushh_mcp.services.one_referral_completion_coverage import (
+    VERIFIED_UAT_SOURCES,
     CompletionRuntime,
     completion_coverage_blockers,
 )
@@ -35,7 +36,7 @@ def activation_blockers(coverage_scope="all_features") -> list[str]:
     if coverage_scope not in {"all_features", "verified_sources"}:
         raise ValueError("unsupported scoring coverage")
     coverage = (
-        completion_coverage_blockers((CompletionRuntime.SHARED,))
+        completion_coverage_blockers((CompletionRuntime.SHARED,), sources=VERIFIED_UAT_SOURCES)
         if coverage_scope == "verified_sources"
         else completion_coverage_blockers()
     )

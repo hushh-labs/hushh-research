@@ -21,7 +21,7 @@ flowchart LR
 
 ## Current definitions
 
-Migrations 480–483 support the **UAT verified-source pilot**. Installation does
+Migrations 480, 481 and 483 support the **UAT verified-source pilot**. Installation does
 not reset either environment. The bounded UAT operator phase activates a fresh
 10-point period only after serving and Matrix reader verification. Production is
 pending. Rules and acceptance are tracked in the [rollout contract](../../operations/releases/referral-activity-period.md).

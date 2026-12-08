@@ -1,5 +1,5 @@
 -- UAT overlay only. Canonical migrator owns the per-entry transaction.
--- Failure leaves 480-482 installed but inert; no scoring period is activated here.
+-- Failure leaves 480-481 installed but inert; no scoring period is activated here.
 -- Matrix source: hushh-labs/hussh-matrix-dashboard e0f8ced3c08956799dc9bdc81c5c1667aac3931c
 -- Path: src/server/referral-rankings.sql
 -- Raw SHA256: b7fe862e87f8998b95259124e765ed5d53ce1bbddcfba79e03a74e4136dc30a9 (15129 bytes)

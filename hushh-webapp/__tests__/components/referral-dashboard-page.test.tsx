@@ -332,7 +332,7 @@ describe("ReferralDashboardPage", () => {
     expect(screen.queryByText("100 coins")).toBeNull();
     expect(screen.queryByText("Keep your streak")).toBeNull();
     expect(screen.queryByText("Flash boost")).toBeNull();
-    const notice = screen.queryByText("UAT counts only actions with a verified database completion. Other activity is not included yet.");
+    const notice = screen.queryByText("This UAT pilot counts only confirmed email sends, Calendar changes, and confirmed saves. Other actions are not counted.");
     if (scope === "verified_sources") expect(notice).toBeInTheDocument();
     else expect(notice).toBeNull();
   });
@@ -364,7 +364,7 @@ describe("ReferralDashboardPage", () => {
       ]));
       expect(rows.some(row => row.label === "Keep your streak" || row.label === "Flash boost" || row.label === "Earn 100 coins")).toBe(false);
       expect(rows.some(row => row.label === "UAT activity coverage" && row.detail ===
-        "UAT counts only actions with a verified database completion. Other activity is not included yet.")).toBe(scope === "verified_sources");
+        "This UAT pilot counts only confirmed email sends, Calendar changes, and confirmed saves. Other actions are not counted.")).toBe(scope === "verified_sources");
     } finally {
       publishValidatedAuthSessionOwner(null);
       if (bootstrap) Object.defineProperty(window, "__HUSHH_NATIVE_DRAWER_BOOTSTRAP__", bootstrap);

@@ -58,6 +58,7 @@ disabled for a rollout claiming all runtimes. Do not display unobserved private
 actions as zero completed activity or assert that an app/Matrix reset fixed them.
 
 The separately authorized initial UAT pilot uses `verified_sources` instead. It
-awards only existing authoritative database completions and explicitly discloses
-that unsupported activity is not included. This does not admit private-runtime
+awards only confirmed shared email sends, Calendar changes and canonical PKM saves.
+The coverage catalog keeps other product operations and private runtimes blocked;
+web and native copy list this scope explicitly. This does not admit private-runtime
 assertions, and the database restricts this scope to UAT. Production remains pending.

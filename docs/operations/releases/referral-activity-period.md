@@ -14,14 +14,12 @@ after the boundary. A PKM save shared across agent views earns once.
 
 The initial UAT scope is `verified_sources`: provider-confirmed hosted email,
 executed Calendar proposals, owner-confirmed canonical PKM saves (including task
-information), command-backed Location effects, approved CRM changes with readback,
-and approved succeeded Drive grants. Failed, uncertain, no-op and duplicate
-effects do not earn points. The server verifies a task-information save without
+information). These three sources are the approved first pilot. Other operations
+are not counted. Failed, uncertain, no-op and duplicate effects do not earn points. The server verifies a task-information save without
 reading encrypted task text or claiming it verified an underlying real-world task.
 
 Private-runtime assertions and optional analytics do not authorize awards.
-Some private/direct flows have no independent completion record yet and remain
-outside this pilot. Web and native rules disclose that boundary. See the
+Private/direct flows and other product operations remain outside this pilot. Web and native rules disclose that boundary. See the
 [private completion authority note](../../architecture/one/referral-private-completions.md).
 `all_features` remains blocked by the coverage catalog. Both code and a database
 constraint restrict `verified_sources` activation to UAT; production is unchanged.
@@ -30,11 +28,11 @@ constraint restrict `verified_sources` activation to UAT; production is unchange
 
 1. Integrate the app through Dev intake, then the governed UAT promotion lane;
    qualify both the app and Matrix PRs through existing checks. Core migrations
-   480-482 are shared and inactive until operator activation; reader 483 is UAT-only.
+   480-481 are shared and inactive until operator activation; reader 483 is UAT-only.
    No CI/CD pipeline is changed. Matrix main must remain unmerged while production is pending because
    its normal main push deploys production.
 2. The canonical UAT app migration lane installs 480 (receipts/periods), 481
-   (presence), 482 (domain completions), then 483 (the exact reviewed Matrix reader
+   (presence), then 483 (the exact reviewed Matrix reader
    artifact). Matrix remains the authored SQL source; the UAT artifact is pinned
    to commit `e0f8ced3c08956799dc9bdc81c5c1667aac3931c`, payload SHA-256
    `b7fe862e87f8998b95259124e765ed5d53ce1bbddcfba79e03a74e4136dc30a9`.

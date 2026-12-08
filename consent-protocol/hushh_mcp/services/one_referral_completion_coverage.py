@@ -40,6 +40,13 @@ class CompletionProof(StrEnum):
     CLIENT_SUCCESS = "client_success"
 
 
+VERIFIED_UAT_SOURCES = (
+    CompletionSource.GMAIL_SEND,
+    CompletionSource.CALENDAR_CHANGE,
+    CompletionSource.PKM_COMMIT,
+)
+
+
 @dataclass(frozen=True)
 class CompletionCoverage:
     runtime: CompletionRuntime
@@ -56,11 +63,6 @@ _SHARED_PROOFS = {
     CompletionSource.GMAIL_SEND: CompletionProof.HUB_SENT_TRANSITION,
     CompletionSource.CALENDAR_CHANGE: CompletionProof.HUB_EXECUTED_PROPOSAL,
     CompletionSource.PKM_COMMIT: CompletionProof.HUB_CONFIRMED_COMMIT,
-    # Command-backed domain receipts only; direct Location observations do not
-    # establish a durable action and remain outside this source kind.
-    CompletionSource.LOCATION_OPERATION: CompletionProof.HUB_LOCATION_DOMAIN_RECEIPT,
-    CompletionSource.CRM_INTENT: CompletionProof.HUB_CRM_APPROVED_READBACK,
-    CompletionSource.DRIVE_PERMISSION: CompletionProof.HUB_APPROVED_DRIVE_GRANT,
 }
 _PRIVATE_BLOCKERS = {
     CompletionSource.GMAIL_SEND: "independent_send_receipt_required",
@@ -77,7 +79,10 @@ def completion_coverage(runtime: CompletionRuntime, source: CompletionSource) ->
     runtime = CompletionRuntime(runtime)
     source = CompletionSource(source)
     if runtime is CompletionRuntime.SHARED:
-        return CompletionCoverage(runtime, source, _SHARED_PROOFS[source], None)
+        proof = _SHARED_PROOFS.get(source)
+        return CompletionCoverage(
+            runtime, source, proof, None if proof else "outside_verified_uat_pilot"
+        )
     return CompletionCoverage(runtime, source, None, _PRIVATE_BLOCKERS[source])
 
 
@@ -99,16 +104,24 @@ def completion_proof_is_admitted(
 
 def completion_coverage_blockers(
     runtimes: Iterable[CompletionRuntime] = tuple(CompletionRuntime),
+    *,
+    sources: Iterable[CompletionSource] = tuple(CompletionSource),
 ) -> list[str]:
     """Fail closed for every required runtime, including unknown future ones."""
     blockers: set[str] = set()
+    requested_sources = []
+    for source in sources:
+        try:
+            requested_sources.append(CompletionSource(source))
+        except (TypeError, ValueError):
+            blockers.add("completion_coverage:unknown_source")
     for raw_runtime in runtimes:
         try:
             runtime = CompletionRuntime(raw_runtime)
         except (TypeError, ValueError):
             blockers.add("completion_coverage:unknown_runtime")
             continue
-        for source in CompletionSource:
+        for source in requested_sources:
             coverage = completion_coverage(runtime, source)
             if not coverage.ready:
                 blockers.add(f"completion_coverage:{runtime}:{source}:{coverage.blocker}")

@@ -501,7 +501,6 @@ def private_agent_adoption_sql(entry: MigrationManifestEntryV2) -> str:
     additions += "('account_deletion_tombstones','account_shared_provider_authority'),"
     additions += "('account_deletion_tombstones','one_area_discovery_erasure'),"
     additions += f"('personal_agent_registry','{UPGRADE_HOST_TRIGGER}'),"
-    additions += "('one_action_directive_ledger','one_referral_location_completion'),"
     additions += "('account_deletion_tombstones','one_attempt_email_erasure'),"
     block = f"DO $pod_414$\nBEGIN\n{inventory[0]}\nEND\n$pod_414$;"
     if entry.sql.count(block) != 1:
