@@ -104,8 +104,12 @@ def _qualify_hosted_azure_target_check_successor(sql: str) -> str:
 def qualify_private_agent_successors(sql: str) -> str:
     """Accept only measured successor validators under the full custody-family GUC."""
     from db.browser_credential_authority import qualify_foundation_sql
+    from db.referral_completion_adoption import (
+        qualify_foundation_sql as qualify_referral_completion,
+    )
 
     sql = qualify_foundation_sql(sql)
+    sql = qualify_referral_completion(sql)
     sql = _qualify_vm_publication_successor(sql)
     sql = _qualify_erasure_substrate_successor(sql)
     sql = _qualify_worker_event_successor(sql)

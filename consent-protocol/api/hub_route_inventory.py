@@ -233,6 +233,7 @@ GET /api/one/referrals/circle-wars/leaderboard
 POST /api/one/referrals/circle-wars/participation
 GET /api/one/referrals/milestones
 GET /api/one/referrals/engagement
+POST /api/one/referrals/presence
 POST /api/one/capabilities/execute
 GET /api/one/commands/location/circle-name/active
 POST /api/one/commands/location/circle-name/{run_id}/submit

@@ -316,7 +316,7 @@ def test_serving_runtime_drift_blocks_schedule_update_and_database_activation(
 def test_existing_connection_explicit_transaction_dry_run_commit_and_rollback(
     operator, matrix_db, monkeypatch, capsys, apply, fail
 ):
-    import pg8000
+    import sqlalchemy
 
     from hushh_mcp.services import one_referral_period_service as periods
 
@@ -337,14 +337,8 @@ def test_existing_connection_explicit_transaction_dry_run_commit_and_rollback(
         assert revision["metadata"]["name"] == "consent-protocol-ready"
         assert scoring_period is True
         operator._require_scoring_runtime(_runtime(operator), lambda name: None)
-        url = matrix_db.url
-        raw = pg8000.connect(
-            user=url.username,
-            password=url.password,
-            host=url.host,
-            port=url.port,
-            database=url.database,
-        )
+        args, kwargs = matrix_db.dialect.create_connect_args(matrix_db.url)
+        raw = matrix_db.dialect.connect(*args, **kwargs)
         connections.append(raw)
         try:
             yield raw
@@ -352,12 +346,38 @@ def test_existing_connection_explicit_transaction_dry_run_commit_and_rollback(
             raw.rollback()
             raw.close()
 
+    # Cloud SQL's optional pg8000 driver is an operator-install dependency, not
+    # part of frozen backend CI. Substitute only the dialect at the factory
+    # boundary; retain a real PostgreSQL transaction on the exact borrowed raw
+    # connection and exercise production BorrowedConnection.close ownership.
+    create_engine = sqlalchemy.create_engine
+    monkeypatch.setitem(sys.modules, "pg8000", None)
+
+    def local_postgres_engine(url, *, creator, poolclass):
+        assert url == "postgresql+pg8000://"
+        borrowed = creator()
+        assert borrowed.connection is connections[-1]
+        engine = create_engine(
+            matrix_db.url, creator=lambda: borrowed.connection, poolclass=poolclass
+        )
+
+        def release_borrowed(raw):
+            assert raw is borrowed.connection
+            borrowed.close()
+            assert not raw.closed, "Only uat_database may close the borrowed connection"
+
+        engine.dialect.do_close = release_borrowed
+        return engine
+
+    monkeypatch.setattr(sqlalchemy, "create_engine", local_postgres_engine)
+
     calls = []
 
     def activate(connection, **identity):
         assert operator._one_minute_schedule(operator.test_job["schedule"])
         assert operator.test_cloud_calls[-1][0:3] == ("scheduler", "jobs", "describe")
         assert connection.in_transaction()
+        assert connection.connection.driver_connection is connections[-1]
         assert not connection.connection.driver_connection.autocommit
         assert identity == {
             "period_id": "pilot",
@@ -373,7 +393,14 @@ def test_existing_connection_explicit_transaction_dry_run_commit_and_rollback(
 
     monkeypatch.setattr(operator, "uat_database", database)
     monkeypatch.setattr(periods, "activate_period", activate)
-    monkeypatch.setattr(periods, "active_period", lambda connection: None)
+
+    def current_period(connection):
+        assert connection.in_transaction()
+        assert connection.connection.driver_connection is connections[-1]
+        assert connection.execute(text("SHOW transaction_read_only")).scalar() == "on"
+        return None
+
+    monkeypatch.setattr(periods, "active_period", current_period)
     if fail in {"revision", "post_schedule_revision"}:
         verify = operator._scoring_revisions
         checks = []
