@@ -8,6 +8,7 @@ import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-brief.module.css";
 import ui from "./mail-followup-dialog.module.css";
 import { MailFollowupDocument } from "./mail-followup-document";
+import { MailLinkedText } from "./mail-linked-text";
 import { MailFollowupNextStep } from "./mail-followup-next-step";
 import { MailDraftRecipients } from "./mail-draft-recipients";
 import { MailDraftAttachments } from "./mail-draft-attachments";
@@ -1149,7 +1150,7 @@ export function MailFollowupsScreen({
         <article className={ui.body}>
           <h3 className={ui.letterHeading}>{evidence.subject}</h3>
           <p className={ui.from}>{evidence.sender}</p>
-          <p className={ui.mailText}>{evidence.body}</p>
+          <p className={ui.mailText}><MailLinkedText text={evidence.body} /></p>
           {evidence.body_truncated && <p className={ui.hint}>Showing part of this email.</p>}
           {replyTask && (
             <div className={ui.footer}>
