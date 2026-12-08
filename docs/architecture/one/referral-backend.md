@@ -21,6 +21,12 @@ flowchart LR
 
 ## Current definitions
 
+Migrations 480–483 support the **UAT verified-source pilot**. Installation does
+not reset either environment. The bounded UAT operator phase activates a fresh
+10-point period only after serving and Matrix reader verification. Production is
+pending. Rules and acceptance are tracked in the [rollout contract](../../operations/releases/referral-activity-period.md).
+The definitions below remain the serving rules while no scoring period is active.
+
 | Metric | Authority and meaning |
 | --- | --- |
 | Coins | `SUM(points)` in the existing lifetime score ledger, including reversals. Response `points` and `coins` are aliases of one total; never add them. The historical database `coins` column remains unchanged. No cash-wallet balance or weekly subtotal is involved. |

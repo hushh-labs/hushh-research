@@ -44,6 +44,7 @@ def _latest_snapshot(connection) -> tuple[str, datetime] | None:
             """
             SELECT snapshot_id, generated_at
               FROM one_referral_leaderboard_snapshots
+             WHERE period_id IS NOT DISTINCT FROM (SELECT period_id FROM one_referral_active_period)
              ORDER BY generated_at DESC
              LIMIT 1
             """
@@ -97,7 +98,9 @@ def get_individual_leaderboard(
         if snapshot_id:
             selected = connection.execute(
                 text(
-                    "SELECT snapshot_id,generated_at FROM one_referral_leaderboard_snapshots WHERE snapshot_id=CAST(:sid AS UUID)"
+                    """SELECT snapshot_id,generated_at FROM one_referral_leaderboard_snapshots
+                    WHERE snapshot_id=CAST(:sid AS UUID) AND period_id IS NOT DISTINCT FROM
+                      (SELECT period_id FROM one_referral_active_period)"""
                 ),
                 {"sid": snapshot_id},
             ).fetchone()
