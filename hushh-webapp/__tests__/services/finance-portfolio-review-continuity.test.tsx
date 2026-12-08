@@ -11,15 +11,19 @@ const boundary = vi.hoisted(() => ({
   readSavedReview: vi.fn(),
   saveReview: vi.fn(),
   readReceipt: vi.fn(),
+  readSource: vi.fn(),
+  writeReceipt: vi.fn(),
 }));
 
 vi.mock("@/lib/advisor-review/service", () => ({
   AdvisorReviewError: class extends Error {},
   advisorRequest: boundary.advisorRequest,
 }));
-vi.mock("@/lib/finance-sharing/saved-source", () => ({}));
+vi.mock("@/lib/finance-sharing/saved-source", () => ({ readSavedFinance: boundary.readSource }));
 vi.mock("@/lib/services/secure-durable-resource-service", () => ({
-  SecureDurableResourceService: { read: boundary.readReceipt },
+  SecureDurableResourceService: {
+    read: boundary.readReceipt, version: async () => ({ generation: 0, revision: 0 }), write: boundary.writeReceipt,
+  },
 }));
 vi.mock("@/lib/finance-sharing/portfolio-review-cache", () => ({
   portfolioReviewCacheGeneration: async () => 7,
@@ -113,5 +117,51 @@ describe("portfolio review admission and tab continuity", () => {
     await act(async () => { finish(review); });
     expect(result.current.review).toBeUndefined();
     expect(boundary.saveReview).not.toHaveBeenCalled();
+  });
+
+  it("reviews an existing portfolio only after the owner confirms its displayed source", async () => {
+    boundary.readReceipt.mockResolvedValue(null);
+    boundary.readSource.mockResolvedValue({ sourceFence: "saved-portfolio" });
+    boundary.writeReceipt.mockImplementation(async ({ value }) => {
+      boundary.readReceipt.mockResolvedValue({ value });
+    });
+    boundary.advisorRequest.mockResolvedValue(review);
+    const { result } = renderHook(() => usePortfolioReview(context, source));
+    await waitFor(() => expect(result.current.state.status).toBe("unselected"));
+    expect(boundary.advisorRequest).not.toHaveBeenCalled();
+    expect(boundary.writeReceipt).not.toHaveBeenCalled();
+    const state = result.current.state;
+    if (state.status !== "unselected") throw new Error("Missing consent action");
+    await act(async () => { await Promise.all([state.confirm(), state.confirm()]); });
+    await waitFor(() => expect(result.current.review).toEqual(review));
+    expect(boundary.readSource).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), source, true, { requireActiveSource: true, ownerPortfolioReview: true },
+    );
+    expect(boundary.writeReceipt).toHaveBeenCalledTimes(1);
+    expect(boundary.advisorRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["changed source", "closed vault"] as const)("refuses confirming a stale review after a %s", async change => {
+    boundary.readReceipt.mockResolvedValue(null);
+    let finish!: (value: { sourceFence: string }) => void;
+    boundary.readSource.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const { result, rerender } = renderHook(
+      ({ owner }: { owner: FinanceShareContext | null }) => usePortfolioReview(owner, source),
+      { initialProps: { owner: context } },
+    );
+    await waitFor(() => expect(result.current.state.status).toBe("unselected"));
+    const state = result.current.state;
+    if (state.status !== "unselected") throw new Error("Missing consent action");
+    let pending!: Promise<void>;
+    act(() => { pending = state.confirm(); });
+    expect(result.current.state.status).toBe("authorizing");
+    if (change === "closed vault") rerender({ owner: null });
+    await act(async () => {
+      finish({ sourceFence: change === "changed source" ? "another-source" : "saved-portfolio" });
+      await pending;
+    });
+    expect(result.current.state.status).toBe(change === "changed source" ? "failed" : "loading");
+    expect(boundary.writeReceipt).not.toHaveBeenCalled();
+    expect(boundary.advisorRequest).not.toHaveBeenCalled();
   });
 });
