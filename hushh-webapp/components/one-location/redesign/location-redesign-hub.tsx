@@ -4957,9 +4957,9 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
               <SettingsRow
                 density="compact"
                 leading={<LinkIdentityMark />}
-                title="Link is live"
+                title={<span data-location-type-role="row-title">Link is live</span>}
                 description={
-                  <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span data-location-type-role="row-description" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--app-success)]" />
                     <span>
                       {temp
@@ -4989,8 +4989,8 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
               <SettingsRow
                 density="compact"
                 leading={<LinkIdentityMark />}
-                title="Link is live"
-                description="People who have this link can still see your location until it expires. Stop it to create a new link."
+                title={<span data-location-type-role="row-title">Link is live</span>}
+                description={<span data-location-type-role="row-description">People who have this link can still see your location until it expires. Stop it to create a new link.</span>}
               />
               <div className="px-4 pb-4 pt-2">
                 <button data-location-type-role="compact-action"
@@ -5013,8 +5013,8 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
             <SettingsRow
               density="compact"
               leading={<LinkIdentityMark />}
-              title="Create a temporary link"
-              description={<span className="block truncate">Anyone with the link can view.</span>}
+              title={<span data-location-type-role="row-title">Create a temporary link</span>}
+              description={<span data-location-type-role="row-description">Anyone with the link can view.</span>}
               className="after:hidden"
             />
             <div className={PUBLIC_LINK_CREATE_FORM_CLASSNAME}>
