@@ -26,7 +26,7 @@ export function LocationCommandCard() {
     <div
       className="agent-approval-glass pointer-events-auto max-h-[min(40dvh,24rem)] w-full overflow-y-auto rounded-3xl p-4"
       role="region"
-      aria-label="Agent One command"
+      aria-label="Location command"
     >
       <button
         type="button"
