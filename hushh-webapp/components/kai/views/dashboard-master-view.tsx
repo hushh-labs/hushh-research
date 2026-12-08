@@ -90,7 +90,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
-import { isSpecificSectorLabel, mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import {
   getTickerUniverseSnapshot,
   preloadTickerUniverse,
