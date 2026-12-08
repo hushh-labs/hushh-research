@@ -85,7 +85,8 @@ describe("Goals sharing the encrypted task domain", () => {
   it("roundtrips goal links through existing task writes and preserves raw task records", async () => {
     const save = mockSuccessfulWrite();
     const rawTask = { ...task, futureField: { keep: "verbatim" } };
-    const domain = goalDomain([goal], [rawTask]);
+    const targetDate = "2028-02-29";
+    const domain = goalDomain([{ ...goal, targetDate }], [rawTask]);
     await GoalsPkmService.setTaskLinks({ ...goalEdit, taskIds: [task.id] });
     const goalWrite = save.mock.calls[0]![0];
     const first = await goalWrite.build({ ...coordinatorContext, currentDomainData: domain });
@@ -103,7 +104,14 @@ describe("Goals sharing the encrypted task domain", () => {
     await GoalsPkmService.update({ ...goalEdit, expectedRevision: 2, update: { title: "Updated goal", outcome: goal.outcome } });
     const third = await save.mock.calls[2]![0].build({ ...coordinatorContext, currentDomainData: second.domainData });
     expect((third.domainData._private as Record<string, unknown>).tasks).toEqual((second.domainData._private as Record<string, unknown>).tasks);
-    expect(readGoals(third.domainData)[0]?.category).toBe(goal.category);
+    expect(readGoals(third.domainData)[0]).toMatchObject({ category: goal.category, targetDate });
+
+    await GoalsPkmService.savePlan({
+      ...goalEdit, expectedRevision: 3,
+      plan: { title: goal.title, outcome: goal.outcome, targetDate: null, taskIds: [task.id] },
+    });
+    const cleared = await save.mock.calls[3]![0].build({ ...coordinatorContext, currentDomainData: third.domainData });
+    expect(readGoals(cleared.domainData)[0]).toMatchObject({ targetDate: null, taskIds: [task.id] });
   });
 
   it("creates one unscheduled goal identity across retries without overwriting other goals", async () => {
@@ -122,14 +130,16 @@ describe("Goals sharing the encrypted task domain", () => {
   it("commits reviewed steps and their goal links together and does not recreate steps on replay", async () => {
     const save = mockSuccessfulWrite();
     const { goalId } = await GoalsPkmService.create({
-      title: goal.title, outcome: goal.outcome, taskIds: [task.id], steps: ["Organize the approved file"],
+      title: goal.title, outcome: goal.outcome, targetDate: "2028-02-29",
+      taskIds: [task.id], steps: ["Organize the approved file"],
     }, goalPersistence);
     const build = save.mock.calls[0]![0].build;
     const rawTask = { ...task, futureField: "preserve" };
     const first = await build({ ...coordinatorContext, currentDomainData: goalDomain([goal], [rawTask]) });
     const step = readTodoListState(first.domainData).tasks.find(item => item.title === "Organize the approved file");
-    expect(step).toMatchObject({ type: "manual", status: "pending", revision: 1 });
-    expect(readGoals(first.domainData).find(item => item.id === goalId)?.taskIds).toEqual([task.id, step?.id]);
+    expect(step).toMatchObject({ type: "manual", status: "pending", revision: 1, date: null, time: null });
+    expect(readGoals(first.domainData).find(item => item.id === goalId))
+      .toMatchObject({ targetDate: "2028-02-29", taskIds: [task.id, step?.id] });
     expect(first.domainData).toMatchObject({ _private: { tasks: [expect.any(Object), rawTask] } });
     expect(await build({ ...coordinatorContext, attempt: 1, currentDomainData: first.domainData }))
       .toMatchObject({ unchanged: true, domainData: first.domainData });
