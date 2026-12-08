@@ -318,7 +318,10 @@ function maybeHealSetupCompletion(state: PreVaultUserState): void {
   // Only heal an EXPLICIT mismatch: the backend says setupCompleted === false
   // while this device holds the sticky "dismissed" latch. A null/unknown
   // backend is the legacy fail-open case and must not trigger a write.
+  // Never flip setupCompleted=true for an account that explicitly has NO vault
+  // in the active environment (e.g. a fresh account after an environment shift).
   if (state.setupCompleted !== false) return;
+  if (state.hasVault === false) return;
   if (!state.userId) return;
   if (!OneSetupCompletionHintService.isResolved(state.userId)) return;
   if (setupCompletionHealInFlight.has(state.userId)) return;

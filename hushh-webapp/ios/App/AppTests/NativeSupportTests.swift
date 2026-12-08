@@ -6191,6 +6191,126 @@ final class NativeSupportTests: XCTestCase {
             "HUSHH_HTTP_503"
         )
     }
+
+    private func makeTestJwt(payload: [String: Any]) throws -> String {
+        let header = try JSONSerialization.data(withJSONObject: ["alg": "RS256", "typ": "JWT"])
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        func b64url(_ data: Data) -> String {
+            data.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+        return "\(b64url(header)).\(b64url(body)).sig"
+    }
+
+    func testCachedIdTokenRejectsCrossProjectUatJwtOnProduction() throws {
+        let futureExp = Int(Date().timeIntervalSince1970) + 1800
+        let uatJwt = try makeTestJwt(payload: [
+            "aud": "hushh-pda-uat",
+            "iss": "https://securetoken.google.com/hushh-pda-uat",
+            "exp": futureExp,
+        ])
+        let prodJwt = try makeTestJwt(payload: [
+            "aud": "hushh-pda",
+            "iss": "https://securetoken.google.com/hushh-pda",
+            "exp": futureExp,
+        ])
+
+        XCTAssertFalse(
+            HushhAuthPlugin.jwtProjectMatches(uatJwt, expectedProjectId: "hushh-pda")
+        )
+        XCTAssertFalse(
+            HushhAuthPlugin.isUsableCachedIdToken(uatJwt, expectedProjectId: "hushh-pda")
+        )
+        XCTAssertTrue(
+            HushhAuthPlugin.jwtProjectMatches(prodJwt, expectedProjectId: "hushh-pda")
+        )
+        XCTAssertTrue(
+            HushhAuthPlugin.isUsableCachedIdToken(prodJwt, expectedProjectId: "hushh-pda")
+        )
+    }
+
+    func testRuntimeEnvironmentGuardResetsUatToDarkProdAndPreservesDarkProdToProd() throws {
+        let darkStageFp = try XCTUnwrap(
+            HushhRuntimeEnvironmentGuard.fingerprint(
+                projectId: "hushh-pda",
+                backendUrl: "https://stage.api.hussh.ai"
+            )
+        )
+        let publicProdFp = try XCTUnwrap(
+            HushhRuntimeEnvironmentGuard.fingerprint(
+                projectId: "hushh-pda",
+                backendUrl: "https://api.hushh.ai"
+            )
+        )
+        let uatFp = try XCTUnwrap(
+            HushhRuntimeEnvironmentGuard.fingerprint(
+                projectId: "hushh-pda-uat",
+                backendUrl: "https://uat.api.hushh.ai"
+            )
+        )
+        XCTAssertEqual(darkStageFp, "hushh-pda|production")
+        XCTAssertEqual(publicProdFp, darkStageFp)
+        XCTAssertEqual(uatFp, "hushh-pda-uat|uat")
+
+        // Explicit UAT -> Dark Production boundary shift resets cleanly.
+        XCTAssertTrue(
+            HushhRuntimeEnvironmentGuard.shouldResetForEnvironmentSwitch(
+                storedFingerprint: uatFp,
+                currentFingerprint: darkStageFp,
+                cachedJwtToken: nil,
+                currentProjectId: "hushh-pda",
+                hasForeignUatFirebaseKeychain: false
+            )
+        )
+
+        // Legacy un-fingerprinted UAT install upgrading to Dark Production resets
+        // even if the cached UAT JWT has already expired.
+        let expiredUatJwt = try makeTestJwt(payload: [
+            "aud": "hushh-pda-uat",
+            "iss": "https://securetoken.google.com/hushh-pda-uat",
+            "exp": 1_700_000_000,
+        ])
+        XCTAssertTrue(
+            HushhRuntimeEnvironmentGuard.shouldResetForEnvironmentSwitch(
+                storedFingerprint: nil,
+                currentFingerprint: darkStageFp,
+                cachedJwtToken: expiredUatJwt,
+                currentProjectId: "hushh-pda",
+                hasForeignUatFirebaseKeychain: false
+            )
+        )
+        XCTAssertTrue(
+            HushhRuntimeEnvironmentGuard.shouldResetForEnvironmentSwitch(
+                storedFingerprint: nil,
+                currentFingerprint: darkStageFp,
+                cachedJwtToken: nil,
+                currentProjectId: "hushh-pda",
+                hasForeignUatFirebaseKeychain: true
+            )
+        )
+
+        // Same-environment upgrades (Dark Prod -> Prod and Prod -> Prod) never reset.
+        XCTAssertFalse(
+            HushhRuntimeEnvironmentGuard.shouldResetForEnvironmentSwitch(
+                storedFingerprint: darkStageFp,
+                currentFingerprint: publicProdFp,
+                cachedJwtToken: nil,
+                currentProjectId: "hushh-pda",
+                hasForeignUatFirebaseKeychain: false
+            )
+        )
+        XCTAssertFalse(
+            HushhRuntimeEnvironmentGuard.shouldResetForEnvironmentSwitch(
+                storedFingerprint: nil,
+                currentFingerprint: publicProdFp,
+                cachedJwtToken: nil,
+                currentProjectId: "hushh-pda",
+                hasForeignUatFirebaseKeychain: false
+            )
+        )
+    }
 }
 
 @MainActor private final class OwnedMenuTestAnimator: NSObject, UIContextMenuInteractionAnimating {
