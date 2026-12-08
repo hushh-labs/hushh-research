@@ -134,6 +134,9 @@ describe("portfolio review admission and tab continuity", () => {
     if (state.status !== "unselected") throw new Error("Missing consent action");
     await act(async () => { await Promise.all([state.confirm(), state.confirm()]); });
     await waitFor(() => expect(result.current.review).toEqual(review));
+    expect(boundary.readSource).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), source, true, { requireActiveSource: true, ownerPortfolioReview: true },
+    );
     expect(boundary.writeReceipt).toHaveBeenCalledTimes(1);
     expect(boundary.advisorRequest).toHaveBeenCalledTimes(1);
   });

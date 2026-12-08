@@ -16,7 +16,7 @@ export async function authorizeSelectedPortfolioReview(
   confirmation?: { sourceFence: string; signal: AbortSignal },
 ) {
   const [{ sourceFence }, expected] = await Promise.all([
-    readSavedFinance(context, source, true, { requireActiveSource: true }),
+    readSavedFinance(context, source, true, { requireActiveSource: true, ownerPortfolioReview: true }),
     SecureDurableResourceService.version(context.userId, RESOURCE_KEY),
   ]);
   if (confirmation && (confirmation.sourceFence !== sourceFence || confirmation.signal.aborted)) {
