@@ -29,14 +29,20 @@ STATIC_GUARD_SOURCES = (
     # The history-partition and serving-template readers still admit publication
     # before provider work; qualify only this immutable four-blob source tuple.
     "b1d5470f175876aaf349fb43aaecad99dc923150",
+    # The retired standalone Drive worker NOT_FOUND reader (9236487d3f) still
+    # admits publication before restore_state or any provider mutation; qualify
+    # only this immutable four-blob source tuple.
+    "1c5e37c2b0f649e9858b4b59479b274090bcfd33",
 )
 STATIC_GUARD_PATHS = (*production.SOURCE_PATHS, records.PASS_DIAGNOSTICS)
+_RESTORE_TEMPLATE_PREPARE_COMMAND = (
+    *production.PREPARE_COMMAND[:5],
+    'if [[ "${RESTORE_SERVING_TEMPLATE:-}" = true ]]; then flags+=(--restore-serving-template); fi',
+    *production.PREPARE_COMMAND[5:],
+)
 STATIC_GUARD_PREPARE_COMMANDS = {
-    "b1d5470f175876aaf349fb43aaecad99dc923150": (
-        *production.PREPARE_COMMAND[:5],
-        'if [[ "${RESTORE_SERVING_TEMPLATE:-}" = true ]]; then flags+=(--restore-serving-template); fi',
-        *production.PREPARE_COMMAND[5:],
-    ),
+    "b1d5470f175876aaf349fb43aaecad99dc923150": _RESTORE_TEMPLATE_PREPARE_COMMAND,
+    "1c5e37c2b0f649e9858b4b59479b274090bcfd33": _RESTORE_TEMPLATE_PREPARE_COMMAND,
 }
 PROFILE_TEMPLATE_SOURCE = "publication-84b"
 PROFILE_NAME = "publication-aec6-blobless-v2"
