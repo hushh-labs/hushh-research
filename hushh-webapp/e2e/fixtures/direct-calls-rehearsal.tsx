@@ -1,7 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { connectAuthEmulator, inMemoryPersistence, setPersistence, signInWithEmailAndPassword } from "firebase/auth";
 import { auth } from "@/lib/firebase/config";
-import { DirectCallControl } from "@/components/direct-messages/direct-call-control";
+import { DirectCallingProvider, DirectCallTrigger } from "@/components/direct-messages/direct-calling-provider";
+import { navigate, usePathname } from "./direct-calls-shell";
 import { parseAccountPrincipal, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
 
@@ -16,6 +17,19 @@ if (!endpoint?.startsWith("http://127.0.0.1:")) throw new Error("An isolated Aut
 connectAuthEmulator(auth, endpoint, { disableWarnings: true });
 await setPersistence(auth, inMemoryPersistence);
 const root = createRoot(document.getElementById("root")!);
+function Rehearsal({ owner }: { owner: "alice" | "bob" }) {
+  const pathname = usePathname();
+  return <DirectCallingProvider><main>
+    <h1>Calling rehearsal: {owner}</h1>
+    <p>Disposable accounts, real encrypted signaling and relay audio.</p>
+    <button onClick={() => navigate("/profile")}>Open profile</button>
+    <button onClick={() => navigate("/one/messages")}>Open messages</button>
+    {pathname === "/one/messages" ? <DirectCallTrigger
+      conversationId="00000000-0000-4000-8000-000000000001" canCall
+      peerName={owner === "alice" ? "Synthetic Bob" : "Synthetic Alice"} className="calling-trigger" />
+      : <p>Profile settings</p>}
+  </main></DirectCallingProvider>;
+}
 window.callingRehearsalSignIn = async (owner, password) => {
   const { user } = await signInWithEmailAndPassword(auth, `${owner}@calling.invalid`, password);
   if (user.uid !== owner) throw new Error("Synthetic owner mismatch.");
@@ -26,11 +40,6 @@ window.callingRehearsalSignIn = async (owner, password) => {
   const principal = parseAccountPrincipal(await response.json(), user.uid);
   if (!principal || principal.ownerId === user.uid) throw new Error("Canonical owner admission was not exercised.");
   publishValidatedAuthSessionPrincipal(principal);
-  root.render(<main>
-    <h1>Calling rehearsal: {owner}</h1>
-    <p>Disposable accounts, real encrypted signaling and relay audio.</p>
-    <DirectCallControl ownerId={principal.ownerId} getIdToken={() => user.getIdToken()}
-      conversationId="00000000-0000-4000-8000-000000000001" canCall
-      peerName={owner === "alice" ? "Synthetic Bob" : "Synthetic Alice"} className="calling-trigger" />
-  </main>);
+  navigate("/one/messages");
+  root.render(<Rehearsal owner={owner} />);
 };
