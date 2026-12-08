@@ -57,6 +57,23 @@ def prepare_enrollment(engine):
           ALTER TABLE trusted_devices ADD COLUMN created_at BIGINT;
           ALTER TABLE trusted_devices ADD COLUMN last_used_at BIGINT;
           ALTER TABLE trusted_devices ADD COLUMN revoked_at BIGINT;
+          -- Enrollment's active-browser cap reads the device presentation
+          -- columns owned by migrations 176 and 189, even for its first row.
+          ALTER TABLE trusted_devices ADD COLUMN last_synced_at BIGINT;
+          ALTER TABLE trusted_devices ADD COLUMN last_sync_cursor BIGINT;
+          ALTER TABLE trusted_devices ADD COLUMN sealed_at BIGINT;
+          ALTER TABLE trusted_devices ADD COLUMN last_heartbeat_at BIGINT;
+          ALTER TABLE trusted_devices ADD COLUMN heartbeat JSONB;
+          -- Auth presentation reads the identity-cache shape from 037 and 047.
+          ALTER TABLE actor_identity_cache ADD COLUMN email TEXT;
+          ALTER TABLE actor_identity_cache ADD COLUMN photo_url TEXT;
+          ALTER TABLE actor_identity_cache ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+          ALTER TABLE actor_identity_cache ADD COLUMN phone_number TEXT;
+          ALTER TABLE actor_identity_cache ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT FALSE;
+          ALTER TABLE actor_identity_cache ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown';
+          ALTER TABLE actor_identity_cache ADD COLUMN last_synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+          ALTER TABLE actor_identity_cache ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+          ALTER TABLE actor_identity_cache ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
           CREATE TABLE trusted_device_audit_events(
             user_id TEXT,device_id TEXT,event_type TEXT,created_at BIGINT,metadata JSONB);
           CREATE TABLE account_deletion_tombstones(user_id_hash TEXT PRIMARY KEY);

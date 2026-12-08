@@ -267,7 +267,15 @@ Remaining release blockers:
 
 ## Schema and integration
 
-Migration 450 owns public device-key bindings, calls, busy slots, replay nonces,
+The authenticated app mounts one owner-and-validation-episode-bound calling host
+above route and retained-tab lifetimes. The People header registers its current
+destination and button placement without creating another transport. Incoming
+calls and first-pair verification remain available on signed-in Home and Profile;
+Back dismisses the active verifier or call before leaving the current route.
+Pending or withdrawn account admission cannot enroll an installation. Android
+and unqualified environments retain the unavailable control.
+
+Migration 452 owns public device-key bindings, calls, busy slots, replay nonces,
 encrypted signals, purpose-bound PushKit registrations and the delivery outbox.
 Its manifest, rollback and environment schema contracts
 are aligned with the current migration sequence. Rollback refuses live calls and never
@@ -288,7 +296,10 @@ requests also capture the validation episode, so returning to the same owner
 does not revive requests or devices from an earlier episode. Native admission
 resolves `/api/account/session-status` before opening owner-bound key storage.
 
-The disposable media rehearsal enables generation admission and exercises
+The disposable media rehearsal uses the production app-wide host with test-only
+auth and route-shell adapters. One recipient leaves Messages before answering
+and verifying the first call from Profile; the reverse direction exercises
+declining without capture. It enables generation admission and exercises
 canonical owners distinct from Firebase UIDs through the real session-status
 and device-enrollment routes. This proves the calling control and backend, not
 the entire Messages route or physical native behavior.

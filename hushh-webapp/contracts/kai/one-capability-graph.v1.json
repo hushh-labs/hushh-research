@@ -17244,6 +17244,157 @@
     },
     {
       "aliases": [
+        "Start voice call"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "messages.start_voice_call",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Starts an encrypted voice call to the selected accepted People connection when calling is available.",
+      "execution": {
+        "binding_ref": "render:messages.start_voice_call",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.messages.start_voice_call",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Start voice call",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/messages"
+        ],
+        "screens": [
+          "one_messages"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "messages",
+        "voice call"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Copy message text"
       ],
       "authorization": {
@@ -57480,7 +57631,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "fdd64ed5f9fef429a431ad33a1a7b0682cdcc9d7600eacd26eb688aba28c9dc1",
+      "projection_digest": "379f2d57536bb540c14387acbf74ec3ef185dda7bc44c1c370ad68bbb3e4cd65",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -57499,7 +57650,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "78c9076f56f80061",
+      "source_revision": "bb6aafdd35439578",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -59017,7 +59168,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "78c9076f56f80061",
+    "source_revision": "bb6aafdd35439578",
     "web": {
       "actions": [
         {
@@ -59060,7 +59211,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "d39f39aaa48094179fc87b7f89318709176649b1ca6a521a7f0a2ace2dc34d28",
+      "projection_digest": "cea560e3434fc8abb668fdb6ce66dbab2b585d95a8f6ee3d9fa73fecdad9d289",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59079,7 +59230,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "78c9076f56f80061",
+      "source_revision": "bb6aafdd35439578",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -60636,7 +60787,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "78c9076f56f80061",
+  "revision": "bb6aafdd35439578",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -62713,12 +62864,14 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:messages.start_voice_call"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "d4bbefd5691d2775",
     "migrated": [],
     "removed": []
   },
@@ -65092,7 +65245,7 @@
     "capability_graph_evolution": "524759964b7dd2e3abd94a78de223f6577ca09fbf6133bc101f9f8d900c31385",
     "capability_runtime_compiler": "ee6aa2e4c6426d214008d5eea361b08311cf44d82e2ccff50e2a462ec0d679ff",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "7e64b273731d9b35429996539cb321ab17431df9d6b21d5bf7f2eeafa775cf0c",
+    "kai_action_gateway": "17b58a09fba15c730820475500b4e374d917dbfa674edb2e2d221e7615f031ef",
     "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
@@ -65101,9 +65254,9 @@
     "route_orchestration_index": "a6a286221a8823e417d06477d1df777f47b37709ce5b15d500e5275ee1df6db0",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "78c9076f56f80061",
+  "source_revision": "bb6aafdd35439578",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "78c9076f56f80061",
+    "current_graph_revision": "bb6aafdd35439578",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -65391,6 +65544,7 @@
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
           "78753b750b4bc978",
+          "78c9076f56f80061",
           "78cb31ddc8e95ba8",
           "793d7494bf839d4a",
           "79b9fbe94c97f299",
@@ -65932,6 +66086,7 @@
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
           "78753b750b4bc978",
+          "78c9076f56f80061",
           "78cb31ddc8e95ba8",
           "79b9fbe94c97f299",
           "7a5a0827c34b0f5c",
@@ -66248,6 +66403,7 @@
           "775c9fab0b9bed32",
           "77a090b2f496b7ec",
           "78753b750b4bc978",
+          "78c9076f56f80061",
           "78cb31ddc8e95ba8",
           "7a5a0827c34b0f5c",
           "7ba2d5afaf467baa",
@@ -66997,6 +67153,7 @@
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
           "78753b750b4bc978",
+          "78c9076f56f80061",
           "78cb31ddc8e95ba8",
           "793d7494bf839d4a",
           "79b9fbe94c97f299",
@@ -67479,6 +67636,7 @@
           "775c9fab0b9bed32",
           "77a090b2f496b7ec",
           "78753b750b4bc978",
+          "78c9076f56f80061",
           "7ba2d5afaf467baa",
           "7c22ad3250d2b409",
           "7dcb9a3d5d7002f7",
@@ -68306,6 +68464,7 @@
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
           "78753b750b4bc978",
+          "78c9076f56f80061",
           "78cb31ddc8e95ba8",
           "793d7494bf839d4a",
           "79b9fbe94c97f299",
@@ -68949,6 +69108,7 @@
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
           "78753b750b4bc978",
+          "78c9076f56f80061",
           "78cb31ddc8e95ba8",
           "793d7494bf839d4a",
           "79b9fbe94c97f299",
@@ -69590,6 +69750,7 @@
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
           "78753b750b4bc978",
+          "78c9076f56f80061",
           "78cb31ddc8e95ba8",
           "793d7494bf839d4a",
           "79b9fbe94c97f299",

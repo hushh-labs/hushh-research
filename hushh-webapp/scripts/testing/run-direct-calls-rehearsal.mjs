@@ -19,7 +19,7 @@ if (!firebase || !process.env.ONE_COMMAND_TEST_DATABASE_URL) {
 }
 const children = [];
 const inherited = Object.fromEntries(["PATH", "Path", "PATHEXT", "SystemRoot", "SYSTEMROOT", "COMSPEC", "WINDIR",
-  "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "JAVA_HOME", "GOPATH", "GOCACHE", "GOMODCACHE"]
+  "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "JAVA_HOME", "GOPATH", "GOCACHE", "GOMODCACHE", "GOMAXPROCS"]
   .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
 const database = new URL(process.env.ONE_COMMAND_TEST_DATABASE_URL);
 if (database.protocol !== "postgresql+psycopg2:" || !["127.0.0.1", "localhost"].includes(database.hostname)
@@ -146,7 +146,11 @@ async function fixtureServer(backendPort, authPort) {
   await writeFile(path.join(temporary, "index.html"), `<html><body data-auth-emulator="http://127.0.0.1:${authPort}"><div id="root"></div><script type="module" src="${entry}"></script></body></html>`);
   const server = await createServer({ root: temporary, configFile: false, envDir: false, publicDir: false, logLevel: "error",
     plugins: [react()], define: { "process.env": JSON.stringify(publicEnvironment) },
-    resolve: { alias: { "@": web }, dedupe: ["react", "react-dom"] },
+    resolve: { alias: [
+      { find: "@/hooks/use-auth", replacement: path.join(web, "e2e/fixtures/direct-calls-shell.ts") },
+      { find: "next/navigation", replacement: path.join(web, "e2e/fixtures/direct-calls-shell.ts") },
+      { find: "@", replacement: web },
+    ], dedupe: ["react", "react-dom"] },
     server: { host: "127.0.0.1", port: await unusedPort(), strictPort: true,
       fs: { allow: [web, temporary] }, proxy: { "/api": `http://127.0.0.1:${backendPort}` } } });
   await server.listen();
