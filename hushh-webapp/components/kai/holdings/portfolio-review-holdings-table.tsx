@@ -8,7 +8,7 @@ import financeStyles from "@/components/kai/shared/finance-workspace.module.css"
 import type { Holding } from "@/components/kai/types/portfolio";
 import type { HoldingPosition } from "@/lib/kai/holding-positions";
 import { isCashEquivalentHolding } from "@/lib/kai/holding-validation";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatReviewMoney } from "@/lib/kai/import/review-currency";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 import { cn } from "@/lib/utils";
 import { HoldingGainLoss } from "./holding-gain-loss";
@@ -68,7 +68,7 @@ export function PortfolioReviewHoldingsTable({
         }
         return (
           <>
-            <p>{position.price_unavailable ? "—" : formatCurrency(position.price, position.currency || position.iso_currency_code)}</p>
+            <p>{position.price_unavailable ? "—" : formatReviewMoney(position.price, position.currency || position.iso_currency_code)}</p>
             <p className="text-muted-foreground">
               {quantity.toLocaleString(undefined, { maximumFractionDigits: 4 })} {quantity === 1 ? "share" : "shares"}
             </p>
@@ -80,7 +80,7 @@ export function PortfolioReviewHoldingsTable({
       accessorKey: "market_value",
       header: "Market Value",
       cell: ({ row: { original: position } }) => (
-        <span className="font-semibold">{formatCurrency(position.market_value, position.currency || position.iso_currency_code)}</span>
+        <span className="font-semibold">{formatReviewMoney(position.market_value, position.currency || position.iso_currency_code)}</span>
       ),
     },
     {
@@ -88,7 +88,7 @@ export function PortfolioReviewHoldingsTable({
       header: "Gain / Loss",
       cell: ({ row: { original: position } }) => (
         <div className="flex items-center justify-end gap-1 sm:gap-2">
-          <HoldingGainLoss holding={toHoldingViewModel(position, totalValue)} className="min-w-0 font-semibold" />
+          <HoldingGainLoss holding={toHoldingViewModel(position, totalValue)} formatAmount={formatReviewMoney} className="min-w-0 font-semibold" />
           <ShellActionSurface
             variant="icon"
             className="size-11 border-transparent bg-transparent shadow-none hover:bg-transparent"
