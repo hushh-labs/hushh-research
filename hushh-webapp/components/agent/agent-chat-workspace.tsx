@@ -115,8 +115,10 @@ import {
 } from "@/components/agent/agent-structured-experience";
 import {
   AgentConnectorContinuationContext,
+  SILENT_CALENDAR_CONTINUATION_PROMPT,
   isSilentConnectorContinuationPrompt,
 } from "@/components/agent/connector-read-receipt";
+import { notifyCalendarConnectionChanged } from "@/lib/calendar/use-calendar-connection-status";
 import { CustomConnectorChatContext } from "@/components/agent/custom-connector-probe-card";
 import { vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
 import type { FinancialDomain } from "@/lib/kai/plaid-vault/types";
@@ -1644,6 +1646,7 @@ export function AgentChatWorkspace({
   // Chat cards and History's footer use Profile's connector destination
   // without replacing the Chat workspace or its draft.
   const calendarChatRecoveryRef = useRef<() => void>(() => undefined);
+  const calendarConnectInPlaceRef = useRef<() => void>(() => undefined);
   const calendarChatRecoveryBusy = useRef(false);
   const openConnectorSurface = useCallback((
     provider?: WorkspaceConnectorProvider,
@@ -1651,7 +1654,11 @@ export function AgentChatWorkspace({
   ) => {
     if (trigger) historyDrawerTriggerRef.current = trigger;
     if (provider === "calendar") {
-      calendarChatRecoveryRef.current();
+      if (trigger?.dataset.connectorAction === "continue") {
+        calendarChatRecoveryRef.current();
+      } else {
+        calendarConnectInPlaceRef.current();
+      }
       return;
     }
     // The pane is the one modal surface: leave the history drawer first.
@@ -4006,7 +4013,10 @@ export function AgentChatWorkspace({
             setPendingSpecialistDirective(null);
           }
           toast.success(kind === "calendar" ? "Calendar access updated." : inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
-          if (kind === "calendar") calendarChatRecoveryRef.current();
+          if (kind === "calendar") {
+            notifyCalendarConnectionChanged(ownerId);
+            if (conversationIdRef.current) calendarChatRecoveryRef.current();
+          }
         } else if (outcome === "failed") {
           if (!sourceDirective || (pending && ownsDirective(pending))) {
             toast.error(inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
@@ -4026,6 +4036,9 @@ export function AgentChatWorkspace({
       setPendingSpecialistDirective(null);
       addErrorMessage("Allow Gmail changes from One on the web for now.");
     }
+  };
+  calendarConnectInPlaceRef.current = () => {
+    runDirectiveConnect("calendar");
   };
 
   const openGmailEmailDraftFromDirective = useCallback(
@@ -10367,7 +10380,7 @@ export function AgentChatWorkspace({
     // Re-enter the existing typed tools with this conversation's context.
     // Authorization is not confirmation: the backend proposal executor still
     // requires a new, explicit review confirmation before any write.
-    void runAgentTurn("Continue my pending Calendar request in this conversation. Check the connected account and the permissions required for that request. If access is missing, show the inline authorization action. If the request changes Calendar, show its proposal for my review; do not execute it yet.")
+    void runAgentTurn(SILENT_CALENDAR_CONTINUATION_PROMPT)
       .finally(() => { calendarChatRecoveryBusy.current = false; });
   };
 

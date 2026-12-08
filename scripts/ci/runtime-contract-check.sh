@@ -330,4 +330,74 @@ for workflow in "$REPO_ROOT"/.github/workflows/*.yml; do
   fi
 done
 
+# --- Hosted Google Web OAuth origin parity --------------------------------
+# Browser GIS popup authorization (Mail, Calendar, Drive, Contacts) rejects any
+# origin missing from Google Cloud Console with `Error 400: origin_mismatch`.
+# Keep the frontend origin allowlist, backend sentinel allowlist, and canonical
+# Cloud Console OAuth origin registry strictly synchronized across all four
+# canonical domains (hussh.si, hushh.si, hussh.ai, hushh.ai) and lanes
+# (production, Dark Production stage, UAT, dev).
+python3 - \
+  "$REPO_ROOT/deploy/google-oauth-web-origins.json" \
+  "$REPO_ROOT/hushh-webapp/lib/one/hosted-web-oauth-origins.ts" \
+  "$REPO_ROOT/consent-protocol/hushh_mcp/services/agent_sandbox/sentinel_proxy_server.py" <<'PY_OAUTH_ORIGINS'
+import json
+import re
+import sys
+from pathlib import Path
+
+registry = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+frontend_src = Path(sys.argv[2]).read_text(encoding="utf-8")
+backend_src = Path(sys.argv[3]).read_text(encoding="utf-8")
+
+def extract_set(src: str, pattern: str, label: str) -> set[str]:
+    match = re.search(pattern, src, re.DOTALL)
+    if not match:
+        raise SystemExit(f"Could not locate HOSTED_WEB_OAUTH_ORIGINS in {label}")
+    return set(re.findall(r'"(https://[^"]+)"', match.group(1)))
+
+registry_origins = set(registry.get("hosted_web_oauth_origins", []))
+frontend_origins = extract_set(
+    frontend_src,
+    r"HOSTED_WEB_OAUTH_ORIGINS\s*=\s*new Set<string>\(\[(.*?)\]\)",
+    "hosted-web-oauth-origins.ts",
+)
+backend_origins = extract_set(
+    backend_src,
+    r"HOSTED_WEB_OAUTH_ORIGINS:\s*frozenset\[str\]\s*=\s*frozenset\(\s*\{(.*?)\}\s*\)",
+    "sentinel_proxy_server.py",
+)
+
+if frontend_origins != backend_origins:
+    raise SystemExit(
+        f"Frontend/backend HOSTED_WEB_OAUTH_ORIGINS drift: "
+        f"frontend_only={sorted(frontend_origins - backend_origins)}, "
+        f"backend_only={sorted(backend_origins - frontend_origins)}"
+    )
+
+if frontend_origins != registry_origins:
+    raise SystemExit(
+        f"Code vs deploy/google-oauth-web-origins.json drift: "
+        f"code_only={sorted(frontend_origins - registry_origins)}, "
+        f"registry_only={sorted(registry_origins - frontend_origins)}"
+    )
+
+expected_canonical = {
+    f"https://{prefix}{domain}"
+    for prefix in ("one.", "stage.one.", "uat.one.", "dev.one.")
+    for domain in ("hussh.si", "hushh.si", "hussh.ai", "hushh.ai")
+}
+missing_canonical = sorted(expected_canonical - registry_origins)
+if missing_canonical:
+    raise SystemExit(f"Missing canonical hosted OAuth origins: {missing_canonical}")
+
+registered_js_origins = set()
+for client in registry.get("clients", {}).values():
+    registered_js_origins.update(client.get("required_javascript_origins", []))
+
+uncovered = sorted(registry_origins - registered_js_origins)
+if uncovered:
+    raise SystemExit(f"Hosted OAuth origins missing owning Cloud Console client entry: {uncovered}")
+PY_OAUTH_ORIGINS
+
 echo "✅ Runtime contract check passed."

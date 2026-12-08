@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
+  SILENT_CALENDAR_CONTINUATION_PROMPT,
   SILENT_LOCATION_CONTINUATION_PROMPT,
   isSilentConnectorContinuationPrompt,
 } from "@/components/agent/connector-read-receipt";
@@ -8,8 +9,9 @@ import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
 
 describe("Craft elevation: silent chat continuations, brokerage tables, and Plaid metrics", () => {
-  it("suppresses synthetic Location and Plaid continuation prompts without hiding real user turns", () => {
+  it("suppresses synthetic Location, Calendar, and Plaid continuation prompts without hiding real user turns", () => {
     expect(isSilentConnectorContinuationPrompt(SILENT_LOCATION_CONTINUATION_PROMPT)).toBe(true);
+    expect(isSilentConnectorContinuationPrompt(SILENT_CALENDAR_CONTINUATION_PROMPT)).toBe(true);
     expect(
       isSilentConnectorContinuationPrompt(
         "I just connected Charles Schwab with Plaid. Summarize my connected accounts, balances, and updated financial scopes.",

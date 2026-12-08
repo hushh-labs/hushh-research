@@ -241,10 +241,14 @@ export type AgentConnectorContinuationHandler = {
 export const SILENT_LOCATION_CONTINUATION_PROMPT =
   "Location access is now allowed. Answer my previous question using my current location.";
 
+export const SILENT_CALENDAR_CONTINUATION_PROMPT =
+  "Continue my pending Calendar request in this conversation. Check the connected account and the permissions required for that request. If access is missing, show the inline authorization action. If the request changes Calendar, show its proposal for my review; do not execute it yet.";
+
 export function isSilentConnectorContinuationPrompt(text: string | null | undefined): boolean {
   const normalized = (text ?? "").trim();
   if (!normalized) return false;
   if (normalized === SILENT_LOCATION_CONTINUATION_PROMPT) return true;
+  if (normalized === SILENT_CALENDAR_CONTINUATION_PROMPT) return true;
   if (
     /^I just connected .+ with Plaid\. Summarize my connected accounts, balances, and updated financial scopes\.$/i.test(
       normalized,
@@ -532,6 +536,7 @@ function GoogleConnectorSetupCard({
           type="button"
           variant="muted"
           size="compact"
+          data-connector-action={connected ? "continue" : "connect"}
           disabled={live === "checking"}
           onClick={(event) => onOpenConnections(experience.provider, event.currentTarget)}
         >

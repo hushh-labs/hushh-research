@@ -67,6 +67,8 @@ HOSTED_WEB_OAUTH_ORIGINS: frozenset[str] = frozenset(
         "https://one.hushh.ai",
         "https://stage.one.hussh.si",
         "https://stage.one.hussh.ai",
+        "https://stage.one.hushh.si",
+        "https://stage.one.hushh.ai",
         "https://uat.one.hussh.si",
         "https://uat.one.hushh.si",
         "https://uat.one.hussh.ai",

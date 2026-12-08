@@ -90,14 +90,16 @@ describe("getCalendarDirectiveFromToolEvent", () => {
     const block = source.slice(start, source.indexOf("const [recoveryCheckedForUid", start));
     expect(block).not.toContain("router.push(ROUTES.CALENDAR)");
     expect(block).toContain("calendarChatRecoveryRef.current()");
+    expect(block).toContain("calendarConnectInPlaceRef.current()");
+    expect(block).toContain('trigger?.dataset.connectorAction === "continue"');
   });
 
-  it("resumes Calendar through the full tool/directive handler path in an existing conversation", () => {
+  it("resumes Calendar silently through the full tool/directive handler path in an existing conversation", () => {
     const source = readFileSync(join(process.cwd(), "components/agent/agent-chat-workspace.tsx"), "utf8");
     const start = source.indexOf("calendarChatRecoveryRef.current = () => {");
     const recovery = source.slice(start, source.indexOf("const submitComposerText", start));
     expect(recovery).toContain("!conversationIdRef.current");
-    expect(recovery).toContain("runAgentTurn(");
+    expect(recovery).toContain("runAgentTurn(SILENT_CALENDAR_CONTINUATION_PROMPT)");
     expect(recovery).not.toContain("sendFollowUpTurn(");
     const handlerStart = source.indexOf("const runAgentTurn = async");
     const fullTurn = source.slice(handlerStart, source.indexOf("const sendFollowUpTurn = async", handlerStart));
