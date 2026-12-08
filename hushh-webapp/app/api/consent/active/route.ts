@@ -15,7 +15,6 @@ import {
   withRequestIdJson,
 } from "@/app/api/_utils/request-id";
 
-const BACKEND_URL = getPythonApiUrl();
 const hotGet = createHotGetJsonCache({
   freshTtlMs: 30 * 1000,
   staleTtlMs: 5 * 60 * 1000,
@@ -55,7 +54,7 @@ export async function GET(request: NextRequest) {
 
     const load = (async () => {
       const response = await fetch(
-      `${BACKEND_URL}/api/consent/active?userId=${userId}`,
+      `${getPythonApiUrl(request)}/api/consent/active?userId=${userId}`,
       {
         method: "GET",
         headers: createUpstreamHeaders(requestId, {

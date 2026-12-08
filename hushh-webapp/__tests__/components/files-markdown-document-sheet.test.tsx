@@ -59,10 +59,10 @@ describe("FilesMarkdownDocumentSheet", () => {
 
     expect(screen.getByText("Prefers espresso")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Source/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Source/i }));
     expect(screen.getByLabelText("Filter source lines")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Edit/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Edit/i }));
     const editor = screen.getByLabelText("memory.md content");
     fireEvent.change(editor, { target: { value: "# Memory\n- Prefers matcha\n" } });
 
@@ -78,7 +78,7 @@ describe("FilesMarkdownDocumentSheet", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Preview/i })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("tab", { name: /Preview/i })).toHaveAttribute("aria-selected", "true");
     });
   });
 

@@ -196,8 +196,13 @@ export function SecretItemsPanel({
           {title}
         </p>
       </header>
-      <p className="text-xs leading-4 text-foreground/70">{description}</p>
+      <p className="text-xs leading-4 text-muted-foreground">{description}</p>
 
+      {items.length === 0 ? (
+        <p className="rounded-xl bg-[color:var(--app-neutral-fill)]/55 px-4 py-4 text-xs leading-5 text-muted-foreground">
+          No saved keys or ID numbers yet. When you share a sensitive key or document ID in chat, One offers to lock it here.
+        </p>
+      ) : (
       <ul className={cn(INSET, "m-0 list-none p-0")} data-testid="secret-rows">
         {items.map((item, index) => {
           const value = revealed[item.id];
@@ -208,10 +213,10 @@ export function SecretItemsPanel({
               ) : null}
               <div className="flex min-h-14 items-center gap-3 px-4 py-2">
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm font-medium leading-5" data-testid="secret-label">
+                  <span className="break-words text-sm font-semibold leading-5 [overflow-wrap:anywhere]" data-testid="secret-label">
                     {item.label}
                   </span>
-                  <span className="truncate text-xs leading-4 text-foreground/70">{item.filedLabel ?? item.kindLabel}</span>
+                  <span className="break-words text-xs leading-4 text-muted-foreground">{item.filedLabel ?? item.kindLabel}</span>
                 </span>
                 {locked ? (
                   <Button type="button" variant="secondary" size="compact" onClick={onUnlock} data-testid="secret-unlock">
@@ -243,6 +248,7 @@ export function SecretItemsPanel({
           );
         })}
       </ul>
+      )}
 
       {offers.length ? (
         <div className="flex flex-col gap-2" data-testid="secret-offers">
@@ -273,5 +279,6 @@ export const SECRET_KIND_LABELS: Readonly<Record<string, string>> = {
   card_number: "Card number",
   card_security_code: "Card code",
   government_id: "ID number",
+  identity_number: "ID number",
   bank_account: "Bank account",
 };

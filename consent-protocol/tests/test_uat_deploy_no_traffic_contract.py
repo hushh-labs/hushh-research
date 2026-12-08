@@ -1789,7 +1789,7 @@ def test_command_deploys_do_not_restore_live_or_model_pack_dependencies() -> Non
     assert "resolve_fleet_model_name" in sources[3]
 
 
-def test_calendar_voice_details_are_enabled_only_for_uat_rollout() -> None:
+def test_calendar_voice_details_are_enabled_for_uat_and_production_rollout() -> None:
     backend_build = managed_vertex_probe_surface()
     uat_workflow = _read(".github/workflows/deploy-uat-implementation.yml")
     production_workflow = _read(".github/workflows/deploy-production.yml")
@@ -1797,7 +1797,7 @@ def test_calendar_voice_details_are_enabled_only_for_uat_rollout() -> None:
     assert '_ONE_VOICE_CALENDAR_NARRATION_ENABLED: "false"' in backend_build
     assert "${_ONE_VOICE_CALENDAR_NARRATION_ENABLED}" in backend_build
     assert "_ONE_VOICE_CALENDAR_NARRATION_ENABLED=true" in uat_workflow
-    assert "_ONE_VOICE_CALENDAR_NARRATION_ENABLED=true" not in production_workflow
+    assert "_ONE_VOICE_CALENDAR_NARRATION_ENABLED=true" in production_workflow
 
 
 def test_one_voice_live_env_contract_is_explicit_and_enabled_in_production() -> None:
@@ -1921,22 +1921,22 @@ def test_hosted_backend_bounds_database_connection_fanout(tmp_path: Path) -> Non
 
     assert "_DB_POOL_MIN_SIZE=1" in production_workflow
     assert "_DB_POOL_MAX_SIZE=4" in production_workflow
-    assert "_DB_SQLALCHEMY_POOL_SIZE=4" in production_workflow
+    assert "_DB_SQLALCHEMY_POOL_SIZE=3" in production_workflow
     assert "_DB_SQLALCHEMY_MAX_OVERFLOW=0" in production_workflow
     assert "_CONSENT_WEB_FALLBACK_ENABLED=false" in production_workflow
     assert "_CONSENT_SSE_ENABLED=false" in production_workflow
-    assert "_CLOUD_RUN_MIN_INSTANCES=1" in production_workflow
-    assert "_CLOUD_RUN_MAX_INSTANCES=5" in production_workflow
-    # Production: 8 per worker, 1 async worker per container (WEB_CONCURRENCY=1
-    # via configure_backend_process_bounds), 40 total across 5 instances
+    assert "_CLOUD_RUN_MIN_INSTANCES=2" in production_workflow
+    assert "_CLOUD_RUN_MAX_INSTANCES=10" in production_workflow
+    # Production: 7 per worker, 1 async worker per container (WEB_CONCURRENCY=1
+    # via configure_backend_process_bounds), 70 total across 10 instances
     # (overflow pinned to 0 so the ceiling is deterministic, not a burstable
     # QueuePool overflow that can exhaust Cloud SQL slots).
     prod_workers = 1
-    prod_per_worker = 4 + 4 + 0
-    assert prod_per_worker == 8
-    assert prod_per_worker * prod_workers == 8
-    prod_total = prod_per_worker * prod_workers * 5
-    assert prod_total == 40
+    prod_per_worker = 4 + 3 + 0
+    assert prod_per_worker == 7
+    assert prod_per_worker * prod_workers == 7
+    prod_total = prod_per_worker * prod_workers * 10
+    assert prod_total == 70
     prod_candidate = budget["environments"]["production"]["services"]["consent-protocol"][
         "candidate"
     ]

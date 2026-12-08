@@ -6,6 +6,7 @@ import { sharingModel } from "./finance-sharing-boundaries";
 import { AdvisorWorkspace } from "@/components/kai/advisor/advisor-workspace";
 import { AdvisorRequestFlow } from "@/components/kai/advisor/advisor-request-flow";
 import { reviewFixtureContext, reviewId } from "./advisor-review-boundaries";
+import { authorizeSelectedPortfolioReview } from "./finance-sharing-boundaries";
 
 const advisorContext = reviewFixtureContext(true); const ownerContext = reviewFixtureContext(false);
 export function AdvisorReviewFixture() {
@@ -23,6 +24,7 @@ export function PortfolioAnalysisFixture() {
   return (
     <section className={financeStyles.workspace}>
       <button onClick={() => setOpen((previous) => !previous)}>Toggle sample analysis</button>
+      <button onClick={() => void authorizeSelectedPortfolioReview()}>Select sample portfolio</button>
       <button onClick={() => {
         document.body.dataset.portfolioReviewChanged = "true";
         dispatchLocalPkmDomainChanged({

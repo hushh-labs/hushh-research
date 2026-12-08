@@ -76,7 +76,7 @@ export async function proxyConsentStream(
   headers[STREAM_PROXY_HEADER] = STREAM_PROXY_VALUE;
   try {
     const upstream = await fetch(
-      `${getPythonApiUrl()}/api/consent/${stream}/${encodeURIComponent(userId)}${query}`,
+      `${getPythonApiUrl(request)}/api/consent/${stream}/${encodeURIComponent(userId)}${query}`,
       {
         method: "GET",
         headers,

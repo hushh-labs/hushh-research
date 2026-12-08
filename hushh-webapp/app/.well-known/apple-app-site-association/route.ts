@@ -24,6 +24,32 @@ const OAUTH_LINK_PATHS = [
   "/profile/gmail/oauth/return",
 ] as const;
 
+export const SUBAGENT_DEEP_LINK_PATHS = [
+  "/one",
+  "/one/location",
+  "/one/location/check-in",
+  "/one/location/map",
+  "/one/email",
+  "/one/calendar",
+  "/one/kai",
+  "/one/kai/*",
+  "/one/files",
+  "/one/consent",
+  "/one/connect",
+  "/one/wallet",
+  "/one/wallet-card",
+  "/one/pkm",
+  "/one/career",
+  "/one/tasks",
+  "/one/todos",
+  "/one/goals",
+  "/one/kyc",
+  "/one/connected-systems",
+  "/one/marketplace",
+  "/one/setup/*",
+  "/ria/onboarding",
+] as const;
+
 export const INVITATION_LINK_PATHS = [
   "/",
   "/circle/join",
@@ -31,7 +57,11 @@ export const INVITATION_LINK_PATHS = [
   "/one/location/invite/*",
 ] as const;
 
-export const UNIVERSAL_LINK_PATHS = [...OAUTH_LINK_PATHS, ...INVITATION_LINK_PATHS] as const;
+export const UNIVERSAL_LINK_PATHS = [
+  ...OAUTH_LINK_PATHS,
+  ...SUBAGENT_DEEP_LINK_PATHS,
+  ...INVITATION_LINK_PATHS,
+] as const;
 
 function resolveAssociatedAppId(): string | null {
   const teamId =
@@ -57,7 +87,7 @@ export async function GET() {
   // Until then, shared links keep opening the web introduction, not a broken app.
   const paths = process.env.NATIVE_INVITATION_LINKS_ENABLED === "true"
     ? UNIVERSAL_LINK_PATHS
-    : OAUTH_LINK_PATHS;
+    : [...OAUTH_LINK_PATHS, ...SUBAGENT_DEEP_LINK_PATHS];
   const appId = resolveAssociatedAppId();
   if (!appId) {
     return NextResponse.json(
@@ -89,7 +119,11 @@ export async function GET() {
             components: [...paths.map((path) => ({
               "/": path,
               comment: `Open the matching One screen (${path})`,
-            })), ...["/one/profile/account", "/one/profile/payouts"].map(path => ({
+            })), {
+              "/": "/one/profile/account",
+              "#": "email-updates",
+              comment: "Open email update and lifecycle reminder preferences inside One.",
+            }, ...["/one/profile/account", "/one/profile/payouts"].map(path => ({
               "/": path,
               "?": { commerceReturn: "1", commerceAttemptId: "????????????????*" },
               comment: "Return from Stripe to Payments and earnings; server status remains authoritative.",

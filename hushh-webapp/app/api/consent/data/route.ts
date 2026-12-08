@@ -9,7 +9,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function GET(request: NextRequest) {
   const requestId = resolveRequestId(request);
@@ -23,7 +22,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const response = await fetch(`${BACKEND_URL}/api/consent/data`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/api/consent/data`, {
       method: "GET",
       headers: createUpstreamHeaders(requestId, {
         Authorization: authorization,

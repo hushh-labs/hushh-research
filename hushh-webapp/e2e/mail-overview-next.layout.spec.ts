@@ -101,6 +101,13 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       }
       // What the mailbox says shows as quiet lines, never as a request.
       await expect(page.getByTestId("attention-signal")).toHaveCount(3);
+      // Only what the product justified is marked, and the reason sits with an update.
+      await expect(page.getByTestId("attention-priority")).toHaveCount(1);
+      await expect(page.getByTestId("attention-priority")).toHaveText("Important");
+      await expect(page.getByTestId("update-priority")).toHaveText("Important · Rent is now due sooner.");
+      // The tile on a reminder is the day the owner is reminded, apart from the date of the event on the line above.
+      await expect(page.getByTestId("reminder-row").first().getByTestId("reminder-kicker")).toContainText("Delivery");
+      await expect(page.getByTestId("reminder-row").first().getByTestId("reminder-suggested-time")).toContainText("Suggested reminder");
       await expect(page.getByTestId("attention-signal").nth(2)).toContainText("Sam reacted 👍");
 
       // Reminders: a compact timeline, nearest date first, with a date tile, View email and a time or "Remind me".
@@ -207,7 +214,7 @@ for (const width of [360, 430, 1024]) {
       await expect(form.getByText("How far back should One look?")).toBeVisible();
       await expect(page.getByRole("radio")).toHaveCount(4);
       await expect(page.getByLabel("Last 7 days")).toBeChecked();
-      await expect(form.getByText("Recommended")).toBeVisible();
+      await expect(form.getByText("Recommended")).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Needs your attention" })).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       for (const row of await boxes(page, "scan-window")) expect(row.right).toBeLessThanOrEqual(width);
@@ -240,3 +247,51 @@ test("One card on its own is one column, never stretched across two", async ({ p
   expect(cards[0]!.width).toBeLessThan(frame!.width * 0.62);
   expect(errors).toEqual([]);
 });
+
+// All Mail: every readable mailbox together, each item marked with the mailbox it belongs to, no list of mailboxes, and a mailbox
+// that could not be read named without hiding the others.
+for (const width of [360, 393, 768, 1440]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`All Mail ${theme} at ${width}px: every mailbox together, each item marked, a failed mailbox named`, async ({ page }, testInfo) => {
+      const errors = await open(page, width, theme, "allmail");
+      await expect(page.getByTestId("mail-brief")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+      // No list of mailboxes on top; only the one that failed is named, as a real touch target with a way to retry.
+      const rows = await boxes(page, "mailbox-status-row");
+      expect(rows).toHaveLength(1);
+      for (const row of rows) {
+        expect(row.height).toBeGreaterThanOrEqual(44);
+        expect(row.right).toBeLessThanOrEqual(width);
+      }
+      await expect(page.getByTestId("mailbox-status-row").nth(0)).toContainText("Could not check");
+      await expect(page.getByTestId("mailbox-status-retry")).toHaveCount(1);
+
+      // Every card, update and reminder carries its mailbox; the first two cards tie on importance and come from both.
+      const cards = page.getByTestId("attention-card");
+      const count = await cards.count();
+      expect(count).toBeGreaterThanOrEqual(2);
+      for (let index = 0; index < count; index += 1) await expect(cards.nth(index).getByTestId("mail-origin")).toHaveCount(1);
+      const firstTwo = await Promise.all([0, 1].map((index) => cards.nth(index).getByTestId("mail-origin").innerText()));
+      expect(new Set(firstTwo.map((text) => text.replace("Mailbox:", "").trim()))).toEqual(new Set(["neha@hushh.ai", "neha.personal@example.com"]));
+      for (const row of await page.getByTestId("update-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);
+      for (const row of await page.getByTestId("reminder-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);
+
+      // A mailbox tag never pushes an action off its card or out of the screen.
+      const card = await boxes(page, "attention-card");
+      const draft = await boxes(page, "attention-action");
+      for (const [index, box] of card.entries()) {
+        expect(box.right).toBeLessThanOrEqual(width);
+        expect(draft[index]!.right).toBeLessThanOrEqual(box.right);
+        expect(draft[index]!.height).toBeGreaterThanOrEqual(44);
+      }
+      await testInfo.attach(`all-mail-${theme}-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+
+      // Choosing a mailbox shows that mailbox alone: no status rows and no mailbox tags.
+      await page.getByTestId("mailbox-status-row").nth(0).click();
+      await expect(page.getByTestId("mailbox-status")).toHaveCount(0);
+      await expect(page.getByTestId("mail-origin")).toHaveCount(0);
+      expect(errors).toEqual([]);
+    });
+  }
+}

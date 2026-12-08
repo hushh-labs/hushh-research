@@ -13,14 +13,12 @@
  * - confirmed answers go to encrypted memory, client-side.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { PREFERRED_NAME_MAX, sanitizeStyleText } from "@/lib/agent/owner-style-settings";
-import { parseRecord, unwrapToolResult } from "@/lib/agent/tool-result-envelope";
-import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
+import { normalizeOneName } from "@/lib/agent/one-name-preference";
+import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 import {
   activeControlTurnId,
-  isAwaitingTypedName,
   reduceChatOnboarding,
   type ChatOnboardingEvent,
   type ChatOnboardingTurn,
@@ -33,10 +31,7 @@ import {
   progressToWire,
 } from "@/lib/agent/chat-onboarding/chat-onboarding-progress";
 import { saveChatOnboardingPreferences } from "@/lib/agent/chat-onboarding/chat-onboarding-preferences";
-import {
-  signInFirstName,
-  type ChatOnboardingChipId,
-} from "@/lib/agent/chat-onboarding/chat-onboarding-script";
+import type { ChatOnboardingChipId } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
 import {
   PreVaultUserStateService,
   type OneChatOnboardingState,
@@ -48,81 +43,8 @@ export { useChatOnboardingSession };
 export type ChatOnboardingHost = {
   anchor: () => string | null;
   vault: () => { vaultKey: string | null; vaultOwnerToken: string | null };
-  focusComposer: () => void;
-  isCurrent?: () => boolean;
+  isCurrent: () => boolean;
 };
-
-export type OnboardingNameTurn = {
-  screenState: { onboarding_name_request: string };
-  stage: (result: unknown, callId: string) => void;
-  finish: (succeeded: boolean) => void;
-};
-
-/** Correlate One's assessment; this nonce carries no identity or authority. */
-export function beginChatOnboardingNameTurn(host: ChatOnboardingHost): OnboardingNameTurn | null {
-  const initial = useChatOnboardingSession.getState();
-  const machine = initial.machine;
-  const vault = host.vault();
-  if (!initial.userId || machine?.step !== "name_typing" || !vault.vaultKey || !vault.vaultOwnerToken) return null;
-  const epoch = snapshotVaultSessionEpoch();
-  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
-    String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15))).join("");
-  initial.patch({ nameRequestId: requestId });
-  const isCurrent = () => {
-    const current = useChatOnboardingSession.getState();
-    const keys = host.vault();
-    return current.userId === initial.userId && current.machine === machine &&
-      current.nameRequestId === requestId && isVaultSessionEpochCurrent(epoch) &&
-      keys.vaultKey === vault.vaultKey && keys.vaultOwnerToken === vault.vaultOwnerToken &&
-      (host.isCurrent?.() ?? true);
-  };
-  let assessment: { decision: "name" | "skip" | "clarify" | "other"; name?: string } | null = null;
-  let firstCallId: string | null = null;
-  let firstResult: string | null = null;
-  let invalid = false;
-  let finished = false;
-  return {
-    screenState: { onboarding_name_request: requestId },
-    stage: (raw, callId) => {
-      if (typeof raw === "string") {
-        try { raw = JSON.parse(raw); } catch { invalid = true; return; }
-      }
-      if (finished || !isCurrent()) return;
-      const record = parseRecord(raw);
-      const result = record?.status ? record : unwrapToolResult(record);
-      if (!result) return;
-      if (result.status !== "onboarding_name_assessed") return;
-      const fingerprint = JSON.stringify(result);
-      if (firstCallId === callId && firstResult === fingerprint) return; // Transport redelivery.
-      if (firstCallId !== null) { invalid = true; return; }
-      firstCallId = callId;
-      firstResult = fingerprint;
-      if (result.request_id !== requestId || !["name", "skip", "clarify", "other"].includes(String(result.decision))) {
-        invalid = true; return;
-      }
-      const decision = result.decision as NonNullable<typeof assessment>["decision"];
-      if (decision !== "name") {
-        if (result.preferred_name !== undefined) { invalid = true; return; }
-        assessment = { decision }; return;
-      }
-      const name = result.preferred_name;
-      if (typeof name !== "string" || !name || name.length > PREFERRED_NAME_MAX ||
-        sanitizeStyleText(name) !== name || containsSecretSpan(name)) {
-        invalid = true; return;
-      }
-      assessment = { decision, name };
-    },
-    finish: (succeeded) => {
-      if (finished) return;
-      finished = true;
-      const current = isCurrent();
-      if (useChatOnboardingSession.getState().nameRequestId === requestId)
-        useChatOnboardingSession.getState().patch({ nameRequestId: null });
-      if (!succeeded || !current || invalid || !assessment) return;
-      runChatOnboardingEvent({ type: "name_assessment", ...assessment, anchor: host.anchor(), today: localCalendarDate() }, host);
-    },
-  };
-}
 
 function persistDurable(durable: OneChatOnboardingState): void {
   const owner = useChatOnboardingSession.getState().userId;
@@ -134,13 +56,12 @@ function persistDurable(durable: OneChatOnboardingState): void {
 }
 
 /**
- * Apply one event to the session machine and run its effects. Returns the
- * reducer's `consumed` flag (typed answers only).
+ * Apply one event to the session machine and run its effects.
  */
 export function runChatOnboardingEvent(
   event: ChatOnboardingEvent,
   host: ChatOnboardingHost,
-): boolean | undefined {
+): void {
   const store = useChatOnboardingSession.getState();
   const result = reduceChatOnboarding(store.machine, event);
   store.patch({ machine: result.state });
@@ -152,9 +73,7 @@ export function runChatOnboardingEvent(
         // The tip dismissal is owned by the tip, not by the machine.
         tipDismissedOn: current?.tipDismissedOn ?? effect.progress.tipDismissedOn,
       });
-    } else if (effect.type === "focus_composer") {
-      host.focusComposer();
-    } else if (effect.type === "save_preferences") {
+    } else {
       const owner = store.userId;
       const { vaultKey, vaultOwnerToken } = host.vault();
       const epoch = snapshotVaultSessionEpoch();
@@ -163,21 +82,24 @@ export function runChatOnboardingEvent(
         const keys = host.vault();
         return current.userId === owner && current.machine === result.state &&
           isVaultSessionEpochCurrent(epoch) && keys.vaultKey === vaultKey &&
-          keys.vaultOwnerToken === vaultOwnerToken && (host.isCurrent?.() ?? true);
+          keys.vaultOwnerToken === vaultOwnerToken && host.isCurrent();
       };
-      const save = owner
-        ? saveChatOnboardingPreferences({
-            userId: owner,
-            vaultKey,
-            vaultOwnerToken,
-            name: effect.name,
-            tone: effect.tone,
-            beforeEffect: async () => {
-              if (!currentSave()) throw new DOMException("Session changed", "AbortError");
-            },
-          }).catch(() => false)
-        : Promise.resolve(false);
-      void save.then((ok) => {
+      const save = !owner
+        ? Promise.resolve(false)
+        : effect.type === "save_agent_name"
+          ? saveOneName({ userId: owner, vaultKey, vaultOwnerToken, name: effect.name,
+              surface: "chat", isCurrent: currentSave })
+          : saveChatOnboardingPreferences({
+              userId: owner,
+              vaultKey,
+              vaultOwnerToken,
+              tone: effect.tone,
+              beforeEffect: async () => {
+                if (!currentSave()) throw new DOMException("Session changed", "AbortError");
+              },
+              mayPublish: currentSave,
+            });
+      void save.catch(() => false).then((ok) => {
         // Ignore a result that lands after the signed-in person changed.
         if (useChatOnboardingSession.getState().userId !== owner || useChatOnboardingSession.getState().machine !== result.state) return;
         runChatOnboardingEvent(
@@ -187,7 +109,6 @@ export function runChatOnboardingEvent(
       });
     }
   }
-  return result.consumed;
 }
 
 export type ChatOnboardingController = {
@@ -204,12 +125,7 @@ export type ChatOnboardingController = {
   /** True while a save to memory is in flight: chips are inert. */
   busy: boolean;
   onChip: (turn: ChatOnboardingTurn, chipId: ChatOnboardingChipId) => void;
-  /**
-   * Compatibility entrypoint: text is always assessed by One, never classified here.
-   */
-  captureComposerText: (text: string) => boolean;
-  beginNameTurn?: (isCurrent: () => boolean) => OnboardingNameTurn | null;
-  composerPlaceholder: string | null;
+  onCustomName: (turn: ChatOnboardingTurn, name: string) => void;
   /** Tip-of-the-day starter for the first few days after onboarding. */
   dailyTip: string | null;
   dismissDailyTip: () => void;
@@ -225,13 +141,11 @@ export function useChatOnboarding(input: {
   startSignal: boolean;
   messages: readonly { id: string }[];
   conversationId: string | null;
-  onFocusComposer: () => void;
   /** Starters already on screen, so the tip teaches something new. */
   visiblePrompts: readonly string[];
 }): ChatOnboardingController {
   const session = useChatOnboardingSession();
   const userId = input.userId ?? null;
-  const firstName = signInFirstName(input.displayName);
 
   const latest = useRef(input);
   // Declared before every other effect, so each one reads this render's input.
@@ -257,7 +171,8 @@ export function useChatOnboarding(input: {
         vaultKey: latest.current.vaultKey,
         vaultOwnerToken: latest.current.vaultOwnerToken,
       }),
-      focusComposer: () => latest.current.onFocusComposer(),
+      isCurrent: () => latest.current.isVaultUnlocked &&
+        latest.current.userId === useChatOnboardingSession.getState().userId,
     }),
     [anchor],
   );
@@ -315,7 +230,6 @@ export function useChatOnboarding(input: {
       dispatch({
         type: "start",
         displayName: input.displayName,
-        firstName,
         anchor: anchor(),
       });
       return;
@@ -324,11 +238,10 @@ export function useChatOnboarding(input: {
     dispatch({
       type: "resume",
       progress: progressFromWire(session.durable),
-      firstName,
       anchor: anchor(),
       today: localCalendarDate(),
     });
-  }, [ready, session.machine, session.durable, input.startSignal, input.displayName, firstName, anchor, dispatch]);
+  }, [ready, session.machine, session.durable, input.startSignal, input.displayName, anchor, dispatch]);
 
   // Remember which conversation the onboarding lives in, once it has an id.
   const hasTurns = Boolean(session.machine?.turns.length);
@@ -347,18 +260,16 @@ export function useChatOnboarding(input: {
   const onChip = useCallback(
     (turn: ChatOnboardingTurn, chipId: ChatOnboardingChipId) => {
       if (!isActiveTurn(turn) || !turn.chips?.some(chip => chip.id === chipId)) return;
-      dispatch({ type: "chip", chipId, anchor: anchor(), today: localCalendarDate(), firstName });
+      dispatch({ type: "chip", chipId, anchor: anchor(), today: localCalendarDate() });
     },
-    [anchor, dispatch, firstName, isActiveTurn],
+    [anchor, dispatch, isActiveTurn],
   );
 
-  const captureComposerText = useCallback(() => false, []);
-  const beginNameTurn = useCallback((isCurrent: () => boolean) =>
-    beginChatOnboardingNameTurn({ ...host, isCurrent: () =>
-      latest.current.userId === useChatOnboardingSession.getState().userId &&
-      latest.current.isVaultUnlocked &&
-      (!useChatOnboardingSession.getState().homeConversationId ||
-        latest.current.conversationId === useChatOnboardingSession.getState().homeConversationId) && isCurrent() }), [host]);
+  const onCustomName = useCallback((turn: ChatOnboardingTurn, name: string) => {
+    const normalized = normalizeOneName(name);
+    if (!normalized || !turn.customName || !isActiveTurn(turn)) return;
+    dispatch({ type: "custom_name", name: normalized, anchor: anchor() });
+  }, [anchor, dispatch, isActiveTurn]);
 
   const today = localCalendarDate();
   const dailyTip = useMemo(
@@ -389,9 +300,7 @@ export function useChatOnboarding(input: {
     markShown: session.markShown,
     busy: visible?.step === "saving" || visible?.step === "saving_name",
     onChip,
-    captureComposerText,
-    beginNameTurn,
-    composerPlaceholder: isAwaitingTypedName(visible) ? "Type what I should call you" : null,
+    onCustomName,
     dailyTip,
     dismissDailyTip,
   };

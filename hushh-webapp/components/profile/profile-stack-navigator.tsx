@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 
 import { SettingsPresentationProvider } from "@/components/app-ui/settings-ui";
 import { PageHeader } from "@/components/app-ui/page-sections";
+import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
 import { cn } from "@/lib/utils";
 
 // Synced with `--motion-stack-duration` in app/globals.css (unified physics).
@@ -59,6 +60,8 @@ export function ProfileStackNavigator({
   resetScroll?: boolean;
   onActiveEntryChange?: (entry: Pick<ProfileStackEntry, "key" | "title"> | null) => void;
 }) {
+  const surfaceActive = useVoiceSurfaceActive();
+  const wasSurfaceActiveRef = useRef(surfaceActive);
   const [activeIndex, setActiveIndex] = useState(entries.length);
   const [renderedEntries, setRenderedEntries] = useState(entries);
   const pruneTimerRef = useRef<number | null>(null);
@@ -80,6 +83,8 @@ export function ProfileStackNavigator({
   }, []);
 
   useEffect(() => {
+    const wasActive = wasSurfaceActiveRef.current;
+    wasSurfaceActiveRef.current = surfaceActive;
     // Our own retained-screen update is not a new navigation request.
     if (screensMatch(requestedEntriesRef.current, entries)) return;
     requestedEntriesRef.current = entries;
@@ -88,6 +93,18 @@ export function ProfileStackNavigator({
       cancelAnimationFrame(entryFrameRef.current);
       entryFrameRef.current = null;
     }
+    if (pruneTimerRef.current !== null) {
+      window.clearTimeout(pruneTimerRef.current);
+      pruneTimerRef.current = null;
+    }
+    // Snap immediately when the hosting Profile pane is hidden (post-exit root
+    // reset) or transitioning from hidden -> visible on reopen so an inner
+    // 220ms horizontal slide never fights the outer drawer entrance.
+    if (!surfaceActive || !wasActive) {
+      setRenderedEntries(entries);
+      setActiveIndex(entries.length);
+      return;
+    }
     const enter = (index: number) => {
       entryFrameRef.current = requestAnimationFrame(() => {
         if (generationRef.current !== generation) return;
@@ -95,10 +112,6 @@ export function ProfileStackNavigator({
         setActiveIndex(index);
       });
     };
-    if (pruneTimerRef.current !== null) {
-      window.clearTimeout(pruneTimerRef.current);
-      pruneTimerRef.current = null;
-    }
 
     if (screensMatch(renderedEntries, entries)) {
       setActiveIndex(entries.length);
@@ -139,7 +152,7 @@ export function ProfileStackNavigator({
 
     setRenderedEntries(entries);
     setActiveIndex(nextLength);
-  }, [entries, renderedEntries]);
+  }, [entries, renderedEntries, surfaceActive]);
 
   const activeKey = activeIndex === 0
     ? "root"

@@ -18,7 +18,7 @@ export async function POST(
   try {
     const { token } = await params;
     const authHeader = request.headers.get("authorization") || "";
-    const targetUrl = `${getPythonApiUrl()}/api/invites/${encodeURIComponent(token)}/accept`;
+    const targetUrl = `${getPythonApiUrl(request)}/api/invites/${encodeURIComponent(token)}/accept`;
     const response = await fetch(targetUrl, {
       method: "POST",
       headers: createUpstreamHeaders(requestId, {

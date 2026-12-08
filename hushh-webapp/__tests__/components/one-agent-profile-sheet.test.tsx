@@ -1,10 +1,7 @@
-import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
 import { useOneDisplayName } from "@/lib/agent/use-one-display-name";
-import { reduceChatOnboarding, type ChatOnboardingState } from "@/lib/agent/chat-onboarding/chat-onboarding-machine";
-import type { ChatOnboardingChipId } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
-import { useChatOnboardingSession } from "@/lib/agent/chat-onboarding/chat-onboarding-session";
 import { LIVE_MEMORY_BOUNDARY_COPY, type LiveMirrorClaim, type LiveMirrorView } from "@/lib/pkm/live-mirror-contract";
 import {
   applyLiveMirrorReadTime,
@@ -29,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   vaultKey: "fixture-key",
   vaultToken: "fixture-token",
   identityOwner: "viewer",
-  preferredName: "Love",
+  agentName: "Love",
   native: false,
   identityReady: true,
   rereading: false,
@@ -68,7 +65,7 @@ vi.mock("@/lib/pkm/pkm-domain-resource", () => ({
     refresh: mocks.refresh,
     invalidated: mocks.rereading,
     error: mocks.identityError,
-    data: mocks.identityReady ? { key: { userId: mocks.identityOwner }, data: { communication_preferences: { preferred_name: mocks.preferredName } } } : null,
+    data: mocks.identityReady ? { key: { userId: mocks.identityOwner }, data: { _private_agent_preferences: { display_name: mocks.agentName }, communication_preferences: { preferred_name: "Alex" } } } : null,
   }),
 }));
 vi.mock("@/lib/pkm/use-pkm-domain-change-revision", () => ({ usePkmDomainChangeRevision: () => mocks.revision }));
@@ -164,19 +161,6 @@ function mirrorView(ownerId: string, options: {
 }
 const rowTitle = (row: HTMLElement) => row.querySelector('[data-slot="settings-row-title"]')?.textContent;
 const factRow = (title: string) => screen.getAllByTestId("live-mirror-fact").find(row => rowTitle(row) === title)!;
-/** The real onboarding reducer, so these states follow the machine's own contract. */
-function onboardingAfter(...chips: ChatOnboardingChipId[]): ChatOnboardingState {
-  let state = reduceChatOnboarding(null, { type: "start", displayName: "Kay", firstName: "Kay", anchor: null }).state;
-  for (const chipId of chips) {
-    state = reduceChatOnboarding(state, { type: "chip", chipId, anchor: null, today: "2026-10-16", firstName: "Kay" }).state;
-  }
-  return state;
-}
-const PICKED = ["name_signin", "focus_email", "continue_after_focus", "tone_casual"] as const;
-const saveResult = (ok: boolean) =>
-  reduceChatOnboarding(onboardingAfter(...PICKED, "save"), { type: "save_result", ok, anchor: null, today: "2026-10-16" }).state;
-const session = () => useChatOnboardingSession.getState();
-
 /** A row's supporting lines, one per claim. */
 const lines = (row: HTMLElement) =>
   [...row.querySelectorAll('[data-slot="settings-row-description"] > span')].map(line => line.textContent);
@@ -196,12 +180,11 @@ describe("One agent profile feed preview", () => {
     mocks.vaultKey = "fixture-key";
     mocks.vaultToken = "fixture-token";
     mocks.identityOwner = "viewer";
-    mocks.preferredName = "Love";
+    mocks.agentName = "Love";
     mocks.native = false;
     mocks.identityReady = true;
     mocks.rereading = false;
     mocks.identityError = null;
-    useChatOnboardingSession.getState().reset(null);
     window.localStorage.clear();
     CacheService.getInstance().clear();
     mocks.loadTasks.mockResolvedValue({ tasks: [
@@ -222,7 +205,7 @@ describe("One agent profile feed preview", () => {
   it("updates the header name and clears it on lock or owner mismatch", () => {
     const { result, rerender } = renderHook(() => useOneDisplayName());
     expect(result.current).toBe("Love");
-    mocks.preferredName = "Roopmann";
+    mocks.agentName = "Roopmann";
     mocks.revision = 1;
     rerender();
     expect(result.current).toBe("Roopmann");
@@ -237,41 +220,9 @@ describe("One agent profile feed preview", () => {
     expect(result.current).toBe("One");
     expect(mocks.refresh).not.toHaveBeenCalled();
     mocks.unlocked = true;
-    mocks.preferredName = "";
+    mocks.agentName = "";
     rerender();
     expect(result.current).toBe("One");
-  });
-
-  it("shows a name picked in onboarding at once and holds it while memory re-reads", () => {
-    mocks.preferredName = "";
-    const { result, rerender } = renderHook(() => useOneDisplayName());
-    expect(result.current).toBe("One");
-
-    // "Call me Kay" is only a session draft: memory holds nothing yet.
-    act(() => {
-      session().reset("viewer");
-      session().patch({ machine: onboardingAfter("name_signin") });
-    });
-    expect(result.current).toBe("Kay");
-
-    // Saved: the draft clears while memory is invalidated and read again.
-    act(() => {
-      mocks.identityReady = false;
-      mocks.rereading = true;
-      session().patch({ machine: saveResult(true) });
-    });
-    expect(result.current).toBe("Kay");
-
-    mocks.identityReady = true;
-    mocks.rereading = false;
-    mocks.preferredName = "Kay";
-    rerender();
-    expect(result.current).toBe("Kay");
-
-    // A later edit in Settings wins over anything onboarding left behind.
-    mocks.preferredName = "Roopmann";
-    rerender();
-    expect(result.current).toBe("Roopmann");
   });
 
   it("keeps only a confirmed saved name through a failed refresh until memory confirms a change", () => {
@@ -288,10 +239,10 @@ describe("One agent profile feed preview", () => {
 
     mocks.identityReady = true;
     mocks.identityError = null;
-    mocks.preferredName = "Roopmann";
+    mocks.agentName = "Roopmann";
     rerender();
     expect(result.current).toBe("Roopmann");
-    mocks.preferredName = "";
+    mocks.agentName = "";
     rerender();
     expect(result.current).toBe("One");
     mocks.identityReady = false;
@@ -330,21 +281,6 @@ describe("One agent profile feed preview", () => {
     expect(result.current).toBe("One");
   });
 
-  it("does not retain a declined onboarding draft after a failed memory refresh", () => {
-    mocks.preferredName = "";
-    const { result, rerender } = renderHook(() => useOneDisplayName());
-    act(() => {
-      session().reset("viewer");
-      session().patch({ machine: onboardingAfter(...PICKED) });
-    });
-    expect(result.current).toBe("Kay");
-    act(() => session().patch({ machine: onboardingAfter(...PICKED, "dont_save") }));
-    mocks.identityReady = false;
-    mocks.identityError = "Temporary memory read failure";
-    rerender();
-    expect(result.current).toBe("One");
-  });
-
   it("retains through token renewal but clears on a different key or settled missing identity", () => {
     const { result, rerender } = renderHook(() => useOneDisplayName());
     mocks.identityReady = false;
@@ -368,35 +304,13 @@ describe("One agent profile feed preview", () => {
     expect(result.current).toBe("One");
   });
 
-  it("never keeps a declined or unsaved pick, and shows one only to its unlocked owner", () => {
-    mocks.preferredName = "";
-    const { result, rerender } = renderHook(() => useOneDisplayName());
-    const pick = (owner: string, machine: ChatOnboardingState) =>
-      act(() => {
-        session().reset(owner);
-        session().patch({ machine });
-      });
-
-    pick("another-owner", onboardingAfter(...PICKED));
-    expect(result.current).toBe("One");
-
-    pick("viewer", onboardingAfter(...PICKED));
-    expect(result.current).toBe("Kay");
-    mocks.unlocked = false;
-    rerender();
-    expect(result.current).toBe("One");
-    mocks.unlocked = true;
-    rerender();
-    expect(result.current).toBe("Kay");
-
-    // Nothing was stored, so the label follows memory straight back.
-    act(() => session().patch({ machine: saveResult(false) }));
-    expect(result.current).toBe("One");
-    act(() => session().patch({ machine: onboardingAfter(...PICKED, "dont_save") }));
+  it("keeps One as the default when only the person's preferred name exists", () => {
+    mocks.agentName = "";
+    const { result } = renderHook(() => useOneDisplayName());
     expect(result.current).toBe("One");
   });
 
-  it("shows only the unlocked current owner's preferred name", async () => {
+  it("shows only the unlocked current owner's agent name", async () => {
     const view = render(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
     expect(screen.getByRole("heading", { name: "Love" })).toBeInTheDocument();
     mocks.identityOwner = "another-owner";

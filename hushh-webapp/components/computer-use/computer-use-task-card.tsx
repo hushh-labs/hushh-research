@@ -37,10 +37,9 @@ const PHASE_COPY: Record<ComputerUsePhase, string> = {
   cancelled: "Browser task closed.",
 };
 
-// Explicit responsive override so ShellActionSurface's `sm:px-4 sm:text-base`
-// pill rule never inflates inline browser controls above 12px / 28px height.
+// Quiet Precision unified pill action sizing inside inline browser cards.
 const COMPACT_BROWSER_ACTION_CLASS =
-  "h-7 min-h-7 rounded-md px-2.5 text-[12px] font-medium leading-none tracking-[-0.005em] sm:gap-1.5 sm:px-2.5 sm:text-[12px]";
+  "h-8 min-h-8 [@media(pointer:coarse)]:min-h-9 rounded-full px-3.5 text-[12.5px] font-semibold leading-none tracking-[-0.005em] sm:gap-1.5 sm:px-3.5 sm:text-[12.5px]";
 
 function InlineBrowserThumbnail({
   controller,
@@ -87,7 +86,7 @@ function InlineBrowserThumbnail({
       data-testid="browser-inline-thumbnail"
       onClick={onOpen}
       aria-label="Open browser preview"
-      className="group relative flex w-full min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-[color:var(--app-separator)]/75 bg-background/70 px-2 py-1.5 text-left transition-colors duration-[120ms] hover:bg-foreground/[0.04]"
+      className="group relative flex w-full min-w-0 items-center gap-3 overflow-hidden rounded-[12px] bg-foreground/[0.035] p-2.5 text-left transition-colors duration-[120ms] [@media(hover:hover)]:hover:bg-foreground/[0.06] dark:bg-white/[0.045]"
     >
       <div className="relative flex aspect-video w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-[color:var(--app-separator)]/80 bg-muted">
         <canvas
@@ -156,6 +155,16 @@ export function ComputerUseTaskCard({
     [ownerId, podId, incarnation, taskId, environment, transport]);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const mobile = useIsMobile();
+  const [narrowSplit, setNarrowSplit] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(max-width: 1023px)");
+    const update = () => setNarrowSplit(mql.matches);
+    update();
+    mql.addEventListener?.("change", update);
+    return () => mql.removeEventListener?.("change", update);
+  }, []);
+  const overlayBrowser = mobile || narrowSplit;
   const splitPaneHost = useWorkspaceSplitPaneHost();
   const [open, setOpen] = useState(false);
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -361,7 +370,7 @@ export function ComputerUseTaskCard({
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
     : snapshot?.phase === "needs_owner" && stopReasonCopy ? stopReasonCopy
     : interactiveReady ? "Browser ready. Browse directly here or tell One what to do in chat."
-    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Agent stopped on this page. Resume, take over, or close."
+    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Paused on this page. Sign in privately, reply in chat to guide One, or resume."
     : snapshot?.controlOwner === "owner" ? "You’re in control. Agent paused."
     : snapshot?.phase === "unavailable" && snapshot.capability === "ready"
       ? (snapshot.summary || stopReasonCopy || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")
@@ -378,6 +387,11 @@ export function ComputerUseTaskCard({
     void controller.saveDownload(downloadId).then(
       (saved) => {
         morphyToast.info("Saved to Files.");
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("hussh:pod-files-updated", { detail: { source: "browser_download" } }),
+          );
+        }
         onDownloadSaved?.(saved);
       },
       () => morphyToast.error("Couldn’t verify the save. Check Files before trying again."),
@@ -537,7 +551,7 @@ export function ComputerUseTaskCard({
 
   useEffect(() => {
     if (!splitPaneHost) return;
-    if (open && !mobile) {
+    if (open && !overlayBrowser) {
       splitPaneHost.setPane({
         id: taskId,
         render: () => renderSplitPaneContent(false),
@@ -548,7 +562,7 @@ export function ComputerUseTaskCard({
     return () => {
       splitPaneHost.clearPane(taskId);
     };
-  }, [mobile, open, renderSplitPaneContent, splitPaneHost, taskId]);
+  }, [overlayBrowser, open, renderSplitPaneContent, splitPaneHost, taskId]);
 
   if (state.verified && snapshot?.phase === "cancelled") {
     const receiptText = snapshot.activityReceipt
@@ -568,7 +582,7 @@ export function ComputerUseTaskCard({
     );
   }
 
-  if (open && !mobile && Boolean(splitPaneHost) && !isTerminal) {
+  if (open && !overlayBrowser && Boolean(splitPaneHost) && !isTerminal) {
     const activeDot =
       snapshot?.phase === "running"
         ? "bg-[color:var(--app-accent)] motion-safe:animate-pulse"
@@ -647,21 +661,21 @@ export function ComputerUseTaskCard({
     <section
       ref={cardRef}
       data-testid="browser-background-chip"
-      className="w-full min-w-0 space-y-2 rounded-xl border border-[color:var(--app-separator)]/80 bg-foreground/[0.018] px-3 py-2.5"
+      className="w-full min-w-0 space-y-3 rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(20,20,22,0.035),0_10px_28px_-16px_rgba(20,20,22,0.10)] dark:shadow-none dark:ring-1 dark:ring-white/[0.08]"
       aria-label="Browser task"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+        <div className="min-w-[170px] flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${backgroundStatusDot}`} />
             <span
               data-testid="browser-chip-title"
-              className="text-[13px] font-semibold leading-[1.35] tracking-[-0.01em] text-foreground"
+              className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-[1.35] tracking-[-0.01em] text-foreground"
             >
               {headerTitle}
             </span>
             {verifiedDomain ? (
-              <span className="truncate font-mono text-[11px] leading-tight text-muted-foreground">
+              <span className="min-w-0 truncate font-mono text-[11px] leading-tight text-muted-foreground">
                 {verifiedDomain}
               </span>
             ) : null}
@@ -812,12 +826,12 @@ export function ComputerUseTaskCard({
             open={reviewId === snapshot.review.id} onClose={() => setReviewId(null)} onConfirm={confirmReview} />
         </div>
       ) : null}
-      {open && !mobile && !splitPaneHost ? (
+      {open && !overlayBrowser && !splitPaneHost ? (
         <aside className="flex min-h-0 flex-col gap-3" aria-label="Browser preview">
           {renderSplitPaneContent(false)}
         </aside>
       ) : null}
-      {mobile ? (
+      {overlayBrowser ? (
         <Sheet open={open} onOpenChange={setOpen} modal>
           <SheetContent
             side="bottom"
@@ -837,7 +851,7 @@ export function ComputerUseTaskCard({
               <SheetDescription>{message}</SheetDescription>
             </SheetHeader>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)]">
-              {renderSplitPaneContent(false)}
+              {renderSplitPaneContent(true)}
             </div>
           </SheetContent>
         </Sheet>

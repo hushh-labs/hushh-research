@@ -419,13 +419,38 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   // Frame-1 synchronous open/close override so tapping Profile starts the slide
   // immediately instead of waiting on Next.js's concurrent useSearchParams update.
   const [profilePaneOptimisticOpen, setProfilePaneOptimisticOpen] = useState<boolean | null>(null);
+  const [profilePaneOptimisticLocation, setProfilePaneOptimisticLocation] =
+    useState<ProfilePaneLocation | null>(null);
+  const profilePaneUrlOpenRef = useRef(profilePaneUrlState.open);
+  profilePaneUrlOpenRef.current = profilePaneUrlState.open;
+  const profilePaneClosingRef = useRef(false);
   useEffect(() => {
     if (profilePaneOptimisticOpen !== null && profilePaneOptimisticOpen === profilePaneUrlState.open) {
       setProfilePaneOptimisticOpen(null);
     }
+    if (profilePaneUrlState.open) {
+      profilePaneClosingRef.current = false;
+      setProfilePaneOptimisticLocation(null);
+    } else {
+      profilePaneClosingRef.current = false;
+    }
   }, [profilePaneOptimisticOpen, profilePaneUrlState.open]);
   useEffect(() => {
-    const onPopState = () => setProfilePaneOptimisticOpen(null);
+    // Sync from window.location.search rather than blindly clearing to null:
+    // emitHistoryUpdate() dispatches popstate synchronously BEFORE Next.js
+    // commits concurrent useSearchParams(), which previously bounced open state
+    // (false -> true -> false -> true on open, true -> false -> true -> false on close).
+    const onPopState = () => {
+      const urlOpen = resolveProfilePaneUrlState(window.location.search).open;
+      profilePaneOptimisticOpenRef.current = urlOpen;
+      if (!urlOpen) {
+        profilePaneClosingRef.current = false;
+        setProfilePaneOptimisticLocation(null);
+      }
+      setProfilePaneOptimisticOpen(
+        urlOpen === profilePaneUrlOpenRef.current ? null : urlOpen,
+      );
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
@@ -765,11 +790,13 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       requestOtherSidePanesClose("right");
       const target = (event as CustomEvent<ProfilePaneOpenDetail>).detail?.returnFocus;
       profileReturnFocus.current = target?.isConnected ? { owner: userId, target } : null;
-      profilePaneOptimisticOpenRef.current = true;
-      setProfilePaneOptimisticOpen(true);
       const nextPathname = window.location.pathname || pathname || ROUTES.ONE_HOME;
       const nextLocation = detail?.destination?.location ?? profilePaneResumeLocation;
       const nextReturnsToOrigin = detail?.destination?.returnsToOrigin;
+      profilePaneClosingRef.current = false;
+      profilePaneOptimisticOpenRef.current = true;
+      setProfilePaneOptimisticLocation(nextLocation);
+      setProfilePaneOptimisticOpen(true);
       // Defer URL history + root searchParams cascade one frame behind the
       // optimistic GPU transform flip so the slide never stalls mid-flight.
       cancelPendingProfilePaneOpen();
@@ -815,7 +842,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       const entrySearch = new URLSearchParams(window.location.search);
       if (nextOpen) {
         requestOtherSidePanesClose("right");
+        profilePaneClosingRef.current = false;
         profilePaneOptimisticOpenRef.current = true;
+        setProfilePaneOptimisticLocation(profilePaneResumeLocation);
         setProfilePaneOptimisticOpen(true);
         if (!resolveProfilePaneUrlState(entrySearch).open) {
           openProfilePane(
@@ -826,9 +855,18 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
         }
         return;
       }
+      if (profilePaneClosingRef.current && !profilePaneOptimisticOpenRef.current) {
+        return;
+      }
       cancelPendingProfilePaneOpen();
+      const hadOpenUrl = resolveProfilePaneUrlState(entrySearch).open;
       profilePaneOptimisticOpenRef.current = false;
+      setProfilePaneOptimisticLocation(null);
       setProfilePaneOptimisticOpen(false);
+      if (!hadOpenUrl) {
+        return;
+      }
+      profilePaneClosingRef.current = true;
       startTransition(() => {
         closeProfilePane(entryPathname, entrySearch);
       });
@@ -1019,6 +1057,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
           <ProfilePane
             owner={userId}
             open={profilePaneOpen}
+            pendingLocation={profilePaneOptimisticLocation}
             onOpenChange={handleProfilePaneOpenChange}
             returnFocusRef={profileReturnFocus}
           />

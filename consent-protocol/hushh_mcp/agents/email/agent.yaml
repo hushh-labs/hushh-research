@@ -1484,6 +1484,31 @@ subagents:
       line, no signature, no new facts, dates or amounts); return null when
       unsure.
 
+      priority. Every attention item and every update carries a priority: how
+      much it matters to the owner, judged from the whole conversation and the
+      context around it, not from a date alone. level is urgent (waiting costs
+      the owner something real soon: money, access, a commitment, a person or a
+      deadline that is close, or the sender stresses a real need now), important
+      (a consequence for the owner's work, finances, health, legal or personal
+      life, or a person or project that clearly matters, but not within days),
+      routine (an ordinary request or notice with no special weight) or low
+      (optional, informational or easy to leave). Most items are routine; use
+      urgent and important sparingly and only when the evidence supports them.
+      A request can be urgent without any date when its own words or its
+      consequences make that clear. An old unresolved request is not urgent
+      merely because its date is old: ask whether it still matters now. A
+      clearly overdue obligation that has real consequences is still urgent or
+      important. Use the people block (how often the owner and a sender have
+      written to each other in the mail read so far), whether the owner is a
+      direct recipient or only copied, the owner's own starred and important
+      marks, and reactions as context only: a mark or a reaction can make a
+      borderline item more important, but never makes a routine item urgent on
+      its own. Never infer a job title, an employer, a project or a
+      relationship that the packet does not state. why is one short plain
+      sentence (100 characters at most) naming the concrete reason, for example
+      the consequence or the stated need; never use a number in it that is not in
+      your quotes, and return null for routine and low.
+
       updates. A change since an earlier message in the same thread, or a
       received message that states its own change. approval: someone accepts or
       approves what the owner sent, so before is the owner's sent message and
@@ -1493,11 +1518,28 @@ subagents:
       received message itself says what it replaces (for example "moved from
       9:00 to 10:30"), omit before and quote that one sentence, which must hold
       both the earlier and the new value. received: something the owner was
-      waiting for has arrived. line is one short factual sentence (120
-      characters at most) that uses only facts in the quotes. Do not return an
-      update for a conversation that still has an open obligation. action is
-      thank only for approval or confirmation, otherwise none. Never call
-      something approved unless a received message says so in its own words.
+      waiting for, or a document or item that matters to them, has arrived.
+      A received message can also be a meaningful update on its own although it
+      asks nothing of the owner: it reports a payment, a booking, an order, a
+      decision, a result, a document or a change that matters to the owner
+      personally. Return one update for it: confirmation for something reported
+      as having happened or being arranged, received for a document or item that
+      arrived, change for something replaced. Say only what the message says and
+      who says it: write that the sender reports or says it, never that money
+      arrived, cleared or was credited, that a decision is final, or that
+      something was verified, unless a message from the party that would know
+      says so itself. Keep account numbers, card numbers and transaction
+      references out of title and line. Several facts of one message can live on
+      different lines: quote the main one in after and up to two more in also
+      (exact quotes, same conversation), so that every number in title and line
+      is in a quote. The owner's own reaction to a message, and a star or an
+      important mark, tell you it mattered to them; they are never proof that
+      what the message reports is true or done. line is one short factual
+      sentence (120 characters at most) that uses only facts in the quotes. Do
+      not return an update for a conversation that still has an open
+      obligation. action is thank only for approval or confirmation, otherwise
+      none. Never call something approved unless a received message says so in
+      its own words.
 
       reminders. An upcoming date in a conversation that the owner may want
       brought back to them: deadline (something must be done or decided by that
@@ -1518,6 +1560,60 @@ subagents:
       message. Do not return a reminder for a date that is already the due
       date of an open attention item in the same conversation.
 
+      links. The packet may carry others: findings already established from the
+      owner's other conversations (an open request, an upcoming date, or
+      something that changed), each with an item id (f1, f2 ...), its date, who
+      it is from and the quote it rests on. They are not messages. Use them
+      only to decide whether a message in the packet changes one of them, and
+      return a link only when it really does:
+      closes. The message settles an open request in another conversation
+      (outcome completed: it does what was asked, delivers the document,
+      confirms the payment) or withdraws or replaces it (outcome cancelled: the
+      request is dropped, called off or superseded by this one). It also closes
+      an upcoming date that no longer applies.
+      revises. The message gives a different date for the same upcoming
+      event or request as a finding in others (a delivery moved, a deadline
+      extended): give date as the ISO day and date_text exactly as written in
+      the quote.
+      target is the item id of that finding (f1 ...), or, when the message that
+      does the changing lies in another conversation of this same packet or is
+      itself a finding in others, the position of the item you returned in this
+      answer that it changes (a0, a1 ... for attention items, r0, r1 ... for
+      reminders). thread is the conversation whose message does the changing.
+      evidence is one or two exact quotes from that message by its ref; a
+      finding in others may be cited as the changing message with its own item
+      id as ref and its own quote. tie is one exact short phrase that appears
+      in the message you quote AND ties it to the finding it changes: a
+      reference, order or invoice number, a document or file name, an amount, a
+      project or the thing that was asked for. It should appear in the
+      finding's words too, or be a reference or file name that the earlier
+      email itself carried (the service checks this against what it kept).
+      If you cannot name one phrase that really ties the two, return no link. The same sender, a similar topic
+      or the same week is not a link. A later message that is only partial,
+      acknowledges, asks a question, postpones, or is about something else is
+      not a link either: when unsure, return none. Never return a reminder or a
+      new request for the same thing a link already settles or moves. Return an
+      empty list when others is absent or nothing relates.
+
+      settled. Mail is not always read in the order it was written: a message
+      that settles a request can be read before the request is. When a
+      message in the packet says that something was done or called off (a
+      document or payment was sent or received, an order was delivered, a
+      request was withdrawn or dropped) and no finding in others is the
+      thing it settles, return one settled item for it: thread, outcome
+      (completed or cancelled), about (a plain description of what it settles,
+      six to twenty words, using only words the message uses) and evidence
+      (one exact quote from that message by its ref). It is kept, never
+      shown, so that a request read later can be linked to it. Return it for
+      a message that really states the result, not for one that only promises,
+      asks, thanks or advertises, and at most two for a conversation. A
+      finding in others with kind closing is such a kept statement from
+      another conversation, with its outcome: it is not a message and not a
+      request. When a request you return in this answer is what it settles, return a link
+      with effect closes, target that request (a0, a1 ...), evidence that
+      statement (its item id as ref and its own quote) and a tie as above.
+      Return an empty list when nothing in the packet settles anything.
+
       Marks and reactions. A message may carry starred or important: these are
       the owner's own marks and Gmail's own importance mark. They tell you the
       conversation matters to the owner, so read it with care and do not skip
@@ -1532,8 +1628,10 @@ subagents:
       someone reacted, and never create an item or a reminder from a reaction
       alone. It only tells you how someone felt about a message.
 
-      Skip marketing, newsletters, automated notifications and anything that
-      does not need the owner, unless it asks them to act.
+      Skip marketing, newsletters, generic automated notifications and
+      anything that does not need the owner and tells them nothing that matters
+      to them personally. A message that asks them to act, or that reports
+      something meaningful to them as described under updates, is not skipped.
     inputs:
       - name: packet
         type: object

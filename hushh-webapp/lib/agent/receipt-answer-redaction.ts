@@ -5,7 +5,13 @@ export const RECEIPT_ANSWER_REDACTED_TEXT = "Receipt analysis was shown for that
 export const RECEIPT_ANSWER_UNFINISHED_TEXT = "Receipt analysis ended before it was shown. Ask again.";
 const PORTFOLIO_ANSWER_REDACTED_TEXT = "A private portfolio answer was shown for that turn. Ask again to read the portfolio.";
 const PORTFOLIO_ANSWER_UNFINISHED_TEXT = "The portfolio read ended before it finished. Ask again.";
-const STOPPED_TEXTS = new Set(["Stopped.", "Agent turn canceled."]);
+export const TURN_STOPPED_TEXT = "Stopped.";
+export const TURN_DETACHED_STOPPED_TEXT = "Stopped before replying. Try again.";
+const STOPPED_TEXTS = new Set([
+  TURN_STOPPED_TEXT,
+  TURN_DETACHED_STOPPED_TEXT,
+  "Agent turn canceled.",
+]);
 const RECEIPT_SETUP_ID = ":receipt-setup";
 
 type Entry = { id: string; experience: unknown };

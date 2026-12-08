@@ -6,6 +6,7 @@ import { nativeFeedbackToast } from "@/lib/capacitor/native-feedback";
 import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
+import { localDay } from "@/lib/mail/mail-reminder-model";
 import { ApiService } from "@/lib/services/api-service";
 import { MailFollowupsService as mail } from "@/lib/services/mail-followups-service";
 import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts } from "@/lib/services/private-google-connections";
@@ -124,6 +125,16 @@ export async function checkMailFollowup(
   ensureCurrent();
   const found = await client.check(box, item, signal);
   ensureCurrent();
+  if (!found.source && found.due) {
+    // A later email moved the date. The task keeps its place and takes the new day; nothing is made twice.
+    if (item.watching || item.draftPlan) {
+      await ensureGrant();
+      const moved = await tasks.updateMail(session, task, { due: found.due }, current, ensureGrant);
+      ensureCurrent();
+      if (!moved.success) throw new Error("The task changed. Reopen Follow-ups.");
+    }
+    return false;
+  }
   if (!found.source) {
     // A file arrived that could not be read here: the promise is not settled. It is noted on the
     // task, still open, for the owner to review. Only a task that is being watched is written to.
@@ -141,7 +152,12 @@ export async function checkMailFollowup(
   await cancelScheduledSend(session, task, scheduler, signal, ensureCurrent, ensureGrant);
 
   const result = await tasks.updateMail(session, task, {
-    received: { source: found.source, filename: found.filename, ...(found.review ? { review: true } : {}) },
+    received: {
+      source: found.source,
+      filename: found.filename,
+      ...(found.review ? { review: true } : {}),
+      ...(found.outcome ? { outcome: found.outcome } : {}),
+    },
   }, current, ensureGrant);
   ensureCurrent();
   if (!result.success) throw new Error("The task changed. Reopen Follow-ups.");
@@ -172,6 +188,13 @@ export async function confirmArrivedMailFollowup(
 }
 
 type ReminderNotice = (task: TodoItem, sessionSignal: AbortSignal) => void;
+
+/** Reminders delivered within this long of each other are one notice. */
+const REMINDER_BURST_MS = 20_000;
+/** With nothing to watch, look again this often (another device may have set a reminder). */
+const IDLE_RECHECK_MS = 5 * 60_000;
+/** Never wait longer than this for a due reminder before looking again. */
+const MAX_DUE_WAIT_MS = 6 * 3_600_000;
 
 async function deliverDueReminder(
   session: TodoWriteParams, task: TodoItem, box: FollowupMailbox,
@@ -228,7 +251,9 @@ async function deliverDueMailItems(
   if (!current()) return;
   const delivered = saved.tasks.find((row) => row.id === task.id && row.status === "pending" &&
     row.personalReminder?.id === reminder.id && row.personalReminder.state === "delivered");
-  if (delivered) notify(delivered, sessionSignal);
+  // A reminder that came due while the vault was locked is still delivered on unlock, but only while the
+  // day it is about has not passed: a reminder for a day already over is settled quietly, not announced.
+  if (delivered && !(delivered.date && delivered.date < localDay(now))) notify(delivered, sessionSignal);
 }
 
 async function prepareDueDraft(
@@ -246,6 +271,7 @@ async function prepareDueDraft(
 
 async function checkWatchedTasks(
   session: TodoWriteParams, signal: AbortSignal, sessionSignal: AbortSignal, notify: ReminderNotice,
+  onNextDue: (at: number) => void = () => {},
 ) {
   signal.throwIfAborted();
   const { tasks: saved } = await tasks.load(session);
@@ -257,6 +283,11 @@ async function checkWatchedTasks(
     task.sourceAgent === "gmail" && task.status === "pending" && task.mailReminder && task.personalReminder?.state === "pending",
   );
   if (!watched.length && !overviewItems.length) return false;
+  // The next reminder still ahead, so the watch can wake for it on time instead of at its next tick.
+  const ahead = [...watched, ...overviewItems]
+    .map((row) => Date.parse(row.personalReminder?.state === "pending" ? row.personalReminder.dueAt : ""))
+    .filter((at) => Number.isFinite(at) && at > Date.now());
+  if (ahead.length) onNextDue(Math.min(...ahead));
   if (overviewItems.length) await deliverDueMailItems(session, overviewItems, signal, sessionSignal, notify);
   if (!watched.length) return true;
 
@@ -310,40 +341,63 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
     let changeVersion = 0;
     let flight: AbortController | undefined;
     let sessionScope = new AbortController();
-    const notices = new Map<string | number, { taskId: string; reminderId: string }>();
+    type Announced = { taskId: string; reminderId: string; title: string };
+    const notices = new Map<string | number, Announced[]>();
+    // Reminders that come due one after another (several that came due while the vault was locked) are
+    // one notice that grows, never a stack of notices.
+    let burst: { toast: string | number; items: Announced[]; at: number } | undefined;
     const notify: ReminderNotice = (task, scope) => {
       const reminder = task.personalReminder;
       if (!reminder || disposed || scope.aborted || !isVaultSessionEpochCurrent(epoch)) return;
-      const toastId = nativeFeedbackToast.info("Task reminder", {
-        description: task.title,
+      const now = Date.now();
+      const items: Announced[] = burst && now - burst.at < REMINDER_BURST_MS ? [...burst.items] : [];
+      if (burst && items.length) {
+        nativeFeedbackToast.dismiss(burst.toast);
+        notices.delete(burst.toast);
+      }
+      if (!items.some((item) => item.taskId === task.id && item.reminderId === reminder.id))
+        items.push({ taskId: task.id, reminderId: reminder.id, title: task.title });
+      const many = items.length > 1;
+      const toastId = nativeFeedbackToast.info(many ? "Task reminders" : "Task reminder", {
+        description: many ? `${items.length} reminders: ${items.map((item) => item.title).join(", ")}` : task.title,
         action: { label: "Open Tasks", onClick: () => {
           if (!disposed && !scope.aborted && isVaultSessionEpochCurrent(epoch))
             requestInternalAppNavigation({ href: ROUTES.ONE_TASKS, source: "tap" });
         } },
-        onDismiss: (notice) => notices.delete(notice.id),
-        onAutoClose: (notice) => notices.delete(notice.id),
+        onDismiss: (notice) => { notices.delete(notice.id); if (burst?.toast === notice.id) burst = undefined; },
+        onAutoClose: (notice) => { notices.delete(notice.id); if (burst?.toast === notice.id) burst = undefined; },
       });
-      notices.set(toastId, { taskId: task.id, reminderId: reminder.id });
+      notices.set(toastId, items);
+      burst = { toast: toastId, items, at: now };
     };
     async function dismissObsoleteNotices(scope: AbortSignal) {
       const visibleNotices = [...notices.entries()];
       if (!visibleNotices.length) return;
       const saved = await tasks.load({ userId, vaultKey, vaultOwnerToken }).catch(() => null);
       if (disposed || scope.aborted || !isVaultSessionEpochCurrent(epoch)) return;
-      for (const [toastId, notice] of visibleNotices) {
-        if (notices.get(toastId) !== notice) continue;
-        if (saved?.tasks.some((item) => item.id === notice.taskId && item.status === "pending" &&
-          item.personalReminder?.id === notice.reminderId && item.personalReminder.state === "delivered")) continue;
+      for (const [toastId, announced] of visibleNotices) {
+        if (notices.get(toastId) !== announced) continue;
+        if (announced.some((notice) => saved?.tasks.some((item) => item.id === notice.taskId && item.status === "pending" &&
+          item.personalReminder?.id === notice.reminderId && item.personalReminder.state === "delivered"))) continue;
         nativeFeedbackToast.dismiss(toastId);
         notices.delete(toastId);
+        if (burst?.toast === toastId) burst = undefined;
       }
     }
-    function refresh() {
-      if (disposed || flight || noWatches || document.visibilityState === "hidden" || !isVaultSessionEpochCurrent(epoch)) return;
+    let dueTimer: number | undefined;
+    let lastPass = 0;
+    // Wake for the next reminder when it is due, so it arrives on time and not up to a minute late.
+    const wakeAt = (at: number) => {
+      window.clearTimeout(dueTimer);
+      dueTimer = window.setTimeout(wake, Math.min(Math.max(at - Date.now() + 250, 250), MAX_DUE_WAIT_MS));
+    };
+    function refresh(idleCheck = false) {
+      if (disposed || flight || (noWatches && !idleCheck) || document.visibilityState === "hidden" || !isVaultSessionEpochCurrent(epoch)) return;
       const controller = new AbortController();
       flight = controller;
       const started = changeVersion;
-      void checkWatchedTasks({ userId, vaultKey, vaultOwnerToken }, controller.signal, sessionScope.signal, notify)
+      lastPass = Date.now();
+      void checkWatchedTasks({ userId, vaultKey, vaultOwnerToken }, controller.signal, sessionScope.signal, notify, wakeAt)
         .then((hasWatches) => {
           if (!controller.signal.aborted && started === changeVersion) noWatches = !hasWatches;
         })
@@ -378,7 +432,9 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       }
     });
     const unsubscribe = subscribeVaultSessionEpoch(retireSessionScope);
-    const timer = window.setInterval(refresh, 60_000);
+    // Every minute while there is something to watch. With nothing to watch the watch rests, but still looks
+    // every few minutes, so a reminder set on another device reaches this one too.
+    const timer = window.setInterval(() => refresh(noWatches && Date.now() - lastPass >= IDLE_RECHECK_MS), 60_000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, retireSessionScope);
     window.addEventListener("pageshow", wake);
@@ -390,6 +446,7 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       unsubscribe();
       stopTaskChanges();
       window.clearInterval(timer);
+      window.clearTimeout(dueTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED, retireSessionScope);
       window.removeEventListener("pageshow", wake);

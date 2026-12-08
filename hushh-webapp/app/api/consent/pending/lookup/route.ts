@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const targetUrl = `${getPythonApiUrl()}/api/consent/pending/lookup${request.nextUrl.search}`;
+    const targetUrl = `${getPythonApiUrl(request)}/api/consent/pending/lookup${request.nextUrl.search}`;
     const response = await fetch(targetUrl, {
       method: "GET",
       headers: createUpstreamHeaders(requestId, {

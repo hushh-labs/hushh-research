@@ -14,8 +14,6 @@ import { AgentSectionIcon } from "@/components/app-ui/agent-section-icon";
 import { SearchClearButton } from "@/components/app-ui/search-clear-button";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { PageTitle } from "@/components/app-ui/typography";
-import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
-import { areGoalsAvailable } from "@/lib/goals/availability";
 import {
   getOneSetupCapability,
   isOneCapabilityEnabled,
@@ -488,7 +486,7 @@ function AgentMetric({
         data-profile-role="description"
         className={cn(
           "shrink-0 tabular-nums font-semibold tracking-normal",
-          isGrid ? "text-[10.5px] leading-[13px] sm:text-[11px] sm:leading-4" : "text-[15px] leading-5",
+          isGrid ? "text-[11px] leading-4" : "text-[15px] leading-5",
           metricValueClassName(valueTone),
         )}
       >
@@ -499,7 +497,7 @@ function AgentMetric({
         data-profile-role="description"
         className={cn(
           "min-w-0 font-normal tracking-normal",
-          isGrid ? "truncate text-[10.5px] leading-[13px] sm:text-[11px] sm:leading-4" : "text-[15px] leading-5",
+          isGrid ? "truncate text-[11px] leading-4" : "text-[15px] leading-5",
           !isGrid &&
             (compact
               ? "whitespace-normal text-center [overflow-wrap:anywhere]"
@@ -550,7 +548,7 @@ function AgentGridItem({
       />
       <span className="relative z-10 flex w-full min-w-0 flex-col items-center gap-[1px] text-center sm:gap-[2px]">
         <span
-          className="block w-full truncate text-center text-[12.5px] font-normal leading-[15px] tracking-normal text-[#1D1D1F] dark:text-[#F5F5F7] sm:text-[14px] sm:leading-[18px]"
+          className="block w-full truncate text-center text-[13px] font-normal leading-[18px] tracking-normal text-foreground"
           data-ui-role="body-strong"
           data-profile-role="label"
         >
@@ -745,11 +743,10 @@ export function OneAgentRoster(props: OneAgentRosterProps) {
   return <OneAgentRosterBody model={useOneAgentRosterModel(props)} />;
 }
 
-export function OneAgentRosterBody({ model, scheduledContent }: {
+export function OneAgentRosterBody({ model }: {
   model: ReturnType<typeof useOneAgentRosterModel>;
-  scheduledContent?: import("react").ReactNode;
 }) {
-  const { modes, visibleModes, view, selectView, animateViewChange, query, setQuery, userId } = model;
+  const { modes, visibleModes, view, selectView, animateViewChange, query, setQuery } = model;
 
   return (
     <section
@@ -775,9 +772,6 @@ export function OneAgentRosterBody({ model, scheduledContent }: {
           Agents ({modes.length})
         </PageTitle>
         <div className="flex shrink-0 items-center gap-2">
-          {!areGoalsAvailable() && (scheduledContent === undefined
-            ? userId && <ScheduledTasksPanel key={userId} ownerId={userId} />
-            : scheduledContent)}
           <AgentRosterViewToggle value={view} onChange={selectView} />
         </div>
       </div>

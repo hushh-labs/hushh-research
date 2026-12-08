@@ -3441,13 +3441,19 @@ async def propose_information_request(
     duration_hours: int = _INFORMATION_REQUEST_DEFAULT_HOURS,
     selection_handle: str = "",
     question: str = "",
+    offered_amount_usd: float = 0.0,
 ) -> dict[str, Any]:
     """Prepare a request to one named person for what was asked about, ready to confirm.
 
     Call it directly when someone asks about another person's information
     ("What is Kushal's favorite restaurant?") or asks you to request it. Pass
-    the person, the things in the person's own words as ``fields``, their
-    question as they said it as ``question``, and ``purpose``: their reason if
+    the person, the requested item in the person's own words as ``fields``, a
+    clean, concise recipient-facing request or question as ``question`` naming
+    only what is being asked for (omit meta-commands like "Ask <Name> to..."
+    and omit any payment or offer phrase because the recipient and offer amount
+    appear in dedicated card fields), optional whole-dollar
+    ``offered_amount_usd`` (0 to 500) when they mention a payment or offer, and
+    ``purpose``: their reason if
     they gave one, otherwise a short reason you infer from the question ("To
     pick a restaurant for dinner"); they can edit it on the card. The server picks the
     closest thing that person makes requestable, from labels only, and parks a
@@ -3503,6 +3509,13 @@ async def propose_information_request(
 
             ask_question = (question or fields or "").strip() or f"Request {fields}"
             ask_purpose = (purpose or "").strip()
+            safe_offer_cents = (
+                max(0, min(50_000, round(float(offered_amount_usd)) * 100))
+                if isinstance(offered_amount_usd, (int, float))
+                and not isinstance(offered_amount_usd, bool)
+                and offered_amount_usd > 0
+                else 0
+            )
             return {
                 "status": "nothing_requestable",
                 "person": {
@@ -3516,11 +3529,12 @@ async def propose_information_request(
                     "question": ask_question,
                     "purpose": ask_purpose,
                     "formatPreference": "either",
-                    "offeredAmountCents": 0,
+                    "offeredAmountCents": safe_offer_cents,
                     "surface": build_open_ended_ask_surface(
                         recipient_name=display_name,
                         question=ask_question,
                         purpose=ask_purpose,
+                        offered_amount_cents=safe_offer_cents,
                     ),
                 },
                 "message": (
@@ -3543,6 +3557,13 @@ async def propose_information_request(
                 )
             ask_question = (question or fields or "").strip() or f"Request {fields}"
             ask_purpose = (purpose or "").strip()
+            safe_offer_cents = (
+                max(0, min(50_000, round(float(offered_amount_usd)) * 100))
+                if isinstance(offered_amount_usd, (int, float))
+                and not isinstance(offered_amount_usd, bool)
+                and offered_amount_usd > 0
+                else 0
+            )
             return {
                 "status": "needs_clarification",
                 "person": {
@@ -3565,11 +3586,12 @@ async def propose_information_request(
                     "question": ask_question,
                     "purpose": ask_purpose,
                     "formatPreference": "either",
-                    "offeredAmountCents": 0,
+                    "offeredAmountCents": safe_offer_cents,
                     "surface": build_open_ended_ask_surface(
                         recipient_name=display_name,
                         question=ask_question,
                         purpose=ask_purpose,
+                        offered_amount_cents=safe_offer_cents,
                     ),
                 },
                 "message": (
@@ -3789,6 +3811,187 @@ async def propose_information_request(
         return {
             "status": "failed",
             "message": "That information catalog is temporarily unavailable. Please try again.",
+        }
+
+
+def _match_owner_open_ended_requests(
+    items: list[dict[str, Any]],
+    *,
+    person: str = "",
+    request_id: str = "",
+) -> list[dict[str, Any]]:
+    clean_id = (request_id or "").strip()
+    if clean_id:
+        exact = [item for item in items if item.get("requestId") == clean_id]
+        if exact:
+            return exact
+    needle = (person or "").strip().lower()
+    if not needle:
+        return items
+    return [
+        item
+        for item in items
+        if needle in str(item.get("requesterLabel") or "").lower()
+        or needle in str(item.get("question") or "").lower()
+        or needle in str(item.get("fileName") or "").lower()
+    ]
+
+
+async def propose_request_counter_offer(
+    amount_usd: float,
+    tool_context: ToolContext,
+    person: str = "",
+    note: str = "",
+    request_id: str = "",
+) -> dict[str, Any]:
+    """Prepare a confirmation card for counter-pricing an incoming open-ended request.
+
+    Never sends or mutates state itself: the owner confirms the exact hussh Coin
+    amount on the rendered inline card. Whole dollars from $0 (free) to $500.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        return {"status": "failed", "message": "Sign in first."}
+    if isinstance(amount_usd, bool) or not isinstance(amount_usd, (int, float)):
+        return {"status": "failed", "message": "Provide a whole-dollar amount from $0 to $500."}
+    whole_usd = round(float(amount_usd))
+    if whole_usd < 0 or whole_usd > 500:
+        return {"status": "failed", "message": "Provide a whole-dollar amount from $0 to $500."}
+    amount_cents = whole_usd * 100
+    try:
+        from hushh_mcp.one_adk.morphy_a2ui import build_counter_offer_confirmation_surface
+        from hushh_mcp.services.pkm_answer_request_service import PkmAnswerRequestService
+
+        rows = await PkmAnswerRequestService().list_owner_requests_for_chat(
+            owner_user_id=user_id,
+            statuses=("awaiting_owner_engagement", "pending_resolution", "awaiting_owner"),
+            limit=20,
+        )
+        matched = _match_owner_open_ended_requests(rows, person=person, request_id=request_id)
+        if not matched:
+            return {
+                "status": "not_found",
+                "message": "No pending incoming request matched that description. Nothing was changed.",
+            }
+        if len(matched) > 1 and not request_id.strip():
+            # Select only when unambiguous; otherwise let the owner pick.
+            return {
+                "status": "needs_clarification",
+                "candidates": [
+                    {
+                        "requester": item["requesterLabel"],
+                        "question": item["question"],
+                        "status": item["status"],
+                        "offeredAmountCents": item.get("offeredAmountCents"),
+                    }
+                    for item in matched[:5]
+                ],
+                "message": "More than one pending request matches. Ask which request they want to counter-price.",
+            }
+        target = matched[0]
+        clean_note = (note or "").strip()[:280]
+        return {
+            "status": "proposal_ready",
+            "openEndedAction": {
+                "action": "counter_offer",
+                "requestId": target["requestId"],
+                "counterpartName": target["requesterLabel"],
+                "question": target["question"],
+                "amountCents": amount_cents,
+                "note": clean_note,
+                "surface": build_counter_offer_confirmation_surface(
+                    request_id=target["requestId"],
+                    counterpart_name=target["requesterLabel"],
+                    question=target["question"],
+                    proposed_amount_cents=amount_cents,
+                    current_amount_cents=target.get("offeredAmountCents"),
+                    note=clean_note,
+                ),
+            },
+            "message": "Review and tap to send your counter-offer. Nothing has been sent yet.",
+        }
+    except Exception:  # noqa: BLE001 - consumer-safe boundary
+        logger.exception("propose_request_counter_offer failed")
+        return {
+            "status": "failed",
+            "message": "Could not load that incoming request right now. Please try again.",
+        }
+
+
+async def propose_request_revocation(
+    tool_context: ToolContext,
+    person: str = "",
+    reason: str = "",
+    request_id: str = "",
+) -> dict[str, Any]:
+    """Prepare a confirmation card to revoke a delivered open-ended share and dispose its server ciphertext.
+
+    Never revokes automatically: the owner taps Revoke & dispose on the inline card.
+    Leaves the owner's own Private Files copy untouched.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        return {"status": "failed", "message": "Sign in first."}
+    try:
+        from hushh_mcp.one_adk.morphy_a2ui import build_revoke_answer_confirmation_surface
+        from hushh_mcp.services.pkm_answer_request_service import PkmAnswerRequestService
+
+        rows = await PkmAnswerRequestService().list_owner_requests_for_chat(
+            owner_user_id=user_id,
+            statuses=("answered", "approved", "answering"),
+            limit=20,
+        )
+        matched = _match_owner_open_ended_requests(rows, person=person, request_id=request_id)
+        if not matched:
+            return {
+                "status": "not_found",
+                "message": "No active or delivered share matched that description. Nothing was revoked.",
+            }
+        if len(matched) > 1 and not request_id.strip():
+            # When the user asks about their most recent share or multiple exist, clarify cleanly.
+            return {
+                "status": "needs_clarification",
+                "candidates": [
+                    {
+                        "requester": item["requesterLabel"],
+                        "question": item["question"],
+                        "fileName": item.get("fileName"),
+                        "status": item["status"],
+                    }
+                    for item in matched[:5]
+                ],
+                "message": "Multiple delivered shares match. Ask which one they want to revoke and dispose.",
+            }
+        target = matched[0]
+        clean_reason = (reason or "").strip()[:280]
+        return {
+            "status": "proposal_ready",
+            "openEndedAction": {
+                "action": "revoke_and_dispose",
+                "requestId": target["requestId"],
+                "counterpartName": target["requesterLabel"],
+                "question": target["question"],
+                "fileName": target.get("fileName"),
+                "reason": clean_reason,
+                "surface": build_revoke_answer_confirmation_surface(
+                    request_id=target["requestId"],
+                    counterpart_name=target["requesterLabel"],
+                    question=target["question"],
+                    file_name=target.get("fileName"),
+                    reason=clean_reason,
+                ),
+            },
+            "message": "Review and confirm below to revoke access and delete the delivered encrypted copy.",
+        }
+    except Exception:  # noqa: BLE001 - consumer-safe boundary
+        logger.exception("propose_request_revocation failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your shared replies right now. Please try again.",
         }
 
 

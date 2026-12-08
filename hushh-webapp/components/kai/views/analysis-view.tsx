@@ -15,6 +15,7 @@
 
 import { useState } from "react";
 import { ArrowLeft, TrendingUp, TrendingDown, Minus, Search, AlertTriangle } from "@/components/icons";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import { APP_MEASURE_STYLES } from "@/components/app-ui/app-page-shell";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
@@ -200,24 +201,17 @@ export function AnalysisView({
         </SurfaceCardHeader>
         <SurfaceCardContent className="p-4">
           {/* Tab Buttons */}
-          <div className="flex gap-2 mb-4">
-            {[
-              { key: "fundamental", label: "Fundamental" },
-              { key: "sentiment", label: "Sentiment" },
-              { key: "valuation", label: "Valuation" },
-            ].map((tab) => (
-              <MorphyButton
-                key={tab.key}
-                variant={activeTab === tab.key ? "gradient" : "muted"}
-                size="sm"
-                aria-pressed={activeTab === tab.key}
-                onClick={() => setActiveTab(tab.key as typeof activeTab)}
-                className="flex-1"
-              >
-                {tab.label}
-              </MorphyButton>
-            ))}
-          </div>
+          <SegmentedTabs
+            className="mb-4"
+            value={activeTab}
+            onValueChange={(next) => setActiveTab(next as typeof activeTab)}
+            ariaLabel="Agent insights"
+            options={[
+              { value: "fundamental", label: "Fundamental" },
+              { value: "sentiment", label: "Sentiment" },
+              { value: "valuation", label: "Valuation" },
+            ]}
+          />
 
 
           {/* Tab Content */}

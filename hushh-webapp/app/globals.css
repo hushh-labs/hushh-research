@@ -2600,8 +2600,8 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 /* Native iOS / non-resizing mobile WebView: shrink the history drawer cleanly
    above the software keyboard so bottom search controls lift in sync with the
    keyboard (matching the main chat composer) and results stay scrollable. */
-html.native-keyboard-inset [data-agent-history-drawer],
-html.kb-open:not(.kb-resizes) [data-agent-history-drawer] {
+html.native-keyboard-inset [data-agent-history-drawer][data-state="open"],
+html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="open"] {
   --app-side-pane-kb-bottom: max(
     var(--app-side-pane-bottom-inset),
     var(--kb-height, 0px)
@@ -2623,6 +2623,26 @@ html.kb-open:not(.kb-resizes) [data-agent-history-drawer] {
     var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
     var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
     linear !important;
+  transition-delay: 0s, 0s, 0s, 0s, 0s !important;
+}
+
+html.native-keyboard-inset [data-agent-history-drawer][data-state="closed"],
+html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="closed"] {
+  visibility: hidden;
+  transition-property: transform, translate, bottom, height, visibility !important;
+  transition-duration:
+    var(--motion-side-pane-exit-duration),
+    var(--motion-side-pane-exit-duration),
+    var(--kb-motion-duration, 250ms),
+    var(--kb-motion-duration, 250ms),
+    0s !important;
+  transition-timing-function:
+    var(--motion-side-pane-exit-ease),
+    var(--motion-side-pane-exit-ease),
+    var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
+    var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
+    linear !important;
+  transition-delay: 0s, 0s, 0s, 0s, var(--motion-side-pane-exit-duration) !important;
 }
 
 html.kb-open [data-agent-history-drawer] [data-agent-history-search-controls] {
@@ -5672,10 +5692,10 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
   /* The raised pill has to read as raised against a dark track, and a shadow
      alone cannot do that in dark mode -- so here the lift comes from the
      surface being lighter than the track, not from the shadow. */
-  --app-segmented-active-surface: var(--app-card-surface-default-solid);
+  --app-segmented-active-surface: rgba(255, 255, 255, 0.13);
   --app-segmented-active-foreground: var(--app-accent);
   --app-segmented-active-border: transparent;
-  --app-segmented-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --app-segmented-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
   --app-shell-surface-bg: var(--app-glass-surface);
   --app-shell-surface-bg-hover: rgba(48, 48, 52, 0.96);
   --app-shell-surface-border: rgba(255, 255, 255, 0.08);
@@ -7552,11 +7572,9 @@ html.kb-open [data-messages-dock]:not([data-command-active="true"]):not(:has([da
   visibility: hidden;
   pointer-events: none;
 }
-/* Messages keeps the shared stack inside the conversation's grid column. */
-@media (min-width: 768px) and (min-height: 500px), (min-width: 1024px) {
-  [data-messages-dock] {
-    padding-inline-start: calc(var(--app-messages-sidebar-width) + var(--app-bottom-shell-inline-inset));
-  }
+/* Keep the retained composer and navigation on the light conversation canvas (global rule so CSS modules stay pure for native webpack builds). */
+body:has([data-direct-message-page][data-theme="light"]) [data-messages-dock] {
+  background: #fff;
 }
 html.kb-open :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-motion-stack] {
   transform: none !important;
@@ -9065,9 +9083,9 @@ html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has
   [data-slot="sheet-content"][data-sheet-side="left"],
   [data-slot="sheet-content"][data-sheet-side="right"]
 ) {
-  top: var(--native-overlay-top, 0px);
-  bottom: var(--native-overlay-bottom, 0px);
-  height: auto;
+  top: var(--native-overlay-top, 0px) !important;
+  bottom: var(--native-overlay-bottom, 0px) !important;
+  height: auto !important;
 }
 html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not([data-session-check-active]) :is(
   [data-slot="dialog-content"]:not(.native-feature-page), [data-slot="alert-dialog-content"]
@@ -9174,6 +9192,7 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
   }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner,
   html.native-full-window-overlays :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner {
+    padding-top: calc(var(--agent-chat-header-control-top, 8px) + var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px))) !important;
     padding-right: max(16px, env(safe-area-inset-right, 0px)) !important;
   }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-close,
@@ -9185,16 +9204,26 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
 @media (max-width: 639px), (pointer: coarse) and (max-height: 639px) and (max-width: 959px) {
   html:not(.native-reserved-chrome) [data-agent-history-sidebar="drawer"],
   html.native-full-window-overlays [data-agent-history-sidebar="drawer"] {
-    padding-top: var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px));
-    padding-bottom: var(--app-safe-area-bottom-effective, env(safe-area-inset-bottom, 0px));
+    /* Header owns the single safe-area top offset (matching .profile-pane-header) so
+       iOS never double-counts safe-area-inset-top + --agent-chat-header-safe-top. */
+    padding-top: 0;
+    padding-bottom: max(
+      var(--app-safe-area-bottom-effective, 0px),
+      env(safe-area-inset-bottom, 0px)
+    );
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
   }
+  html.kb-open:not(.kb-resizes) [data-agent-history-sidebar="drawer"] {
+    padding-bottom: 0;
+  }
+  html.kb-open:not(.kb-resizes).native-reserved-chrome.native-full-window-overlays:not([data-session-check-active]) [data-agent-history-drawer][data-state="open"],
+  html.kb-open:not(.kb-resizes):not(.native-reserved-chrome) [data-agent-history-drawer][data-state="open"] {
+    bottom: var(--kb-height, 0px) !important;
+    height: calc(100dvh - var(--kb-height, 0px)) !important;
+  }
   html:not(.native-reserved-chrome) [data-agent-history-sidebar="drawer"] [data-agent-history-header],
   html.native-full-window-overlays [data-agent-history-sidebar="drawer"] [data-agent-history-header] {
-    /* The drawer owns the safe area; its header has one action row and stays
-       transparent so the status bar never reads as a darker band above a wash. */
-    height: 60px;
     background: transparent;
   }
 }
@@ -9682,6 +9711,19 @@ html.native-android [data-app-pane-material="profile"] {
   }
 }
 
+.one-card-swap-enter {
+  transition:
+    opacity var(--motion-duration-lg, 140ms) var(--motion-curve-enter, cubic-bezier(0.19, 1, 0.22, 1)),
+    transform var(--motion-duration-lg, 140ms) var(--motion-curve-enter, cubic-bezier(0.19, 1, 0.22, 1));
+}
+
+@starting-style {
+  .one-card-swap-enter {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+}
+
 .hosting-check-enter {
   transition:
     opacity var(--motion-duration-md) var(--ease-out),
@@ -9703,6 +9745,7 @@ html.native-android [data-app-pane-material="profile"] {
   .agent-suggestion-item,
   .one-presence-enter,
   .one-presence-label-enter,
+  .one-card-swap-enter,
   [data-agent-composer-action] svg,
   .hosting-check-enter {
     transition: none !important;
@@ -10325,7 +10368,7 @@ body[data-persona-surface="ria"] {
 }
 
 [role="tab"][aria-selected="false"] :is(.ui-text-agent-tab-label) {
-  color: var(--app-label) !important;
+  color: var(--app-secondary-label) !important;
 }
 
 :is(.ui-text-caption) {
@@ -11663,10 +11706,17 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   will-change: opacity;
 }
 
-/* Long-lived persistent stream performance: skip off-screen layout/paint for settled history rows. */
+/* Long-lived persistent stream performance: skip off-screen layout/paint for settled history rows.
+   Disabled on native iOS WKWebView because WebKit lacks CSS overflow-anchor: scrolling UP into
+   unmeasured 88px intrinsic rows above the viewport caused synchronous height mutations and jank. */
 [data-agent-settled-row="true"] {
   content-visibility: auto;
   contain-intrinsic-size: auto 88px;
+}
+
+html.native-ios [data-agent-settled-row="true"] {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
 }
 
 /* Apple iOS 26 floating top chrome: true transparent progressive liquid-glass
@@ -11723,6 +11773,37 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   );
 }
 
+/* Native iOS WKWebView: replace dual full-width masked 26-28px Gaussian
+   backdrop-filter layers with GPU-cheap alpha gradients for locked 120Hz scroll. */
+html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: linear-gradient(
+    to bottom,
+    var(--one-chat-canvas) 0,
+    var(--one-chat-canvas) calc(var(--agent-chat-header-safe-top) + 58px),
+    color-mix(in srgb, var(--one-chat-canvas) 92%, transparent) calc(var(--agent-chat-header-safe-top) + 78px),
+    color-mix(in srgb, var(--one-chat-canvas) 48%, transparent) calc(var(--agent-chat-header-safe-top) + 98px),
+    transparent 100%
+  );
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: linear-gradient(
+    to top,
+    var(--ambient-chrome-material-bg) 0%,
+    color-mix(in srgb, var(--ambient-chrome-material-bg) 92%, transparent) 46%,
+    color-mix(in srgb, var(--ambient-chrome-material-bg) 48%, transparent) 78%,
+    transparent 100%
+  );
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
   content: "";
   position: absolute;
@@ -11764,9 +11845,15 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] {
   z-index: 1;
 }
-[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-one-profile-trigger],
+[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-one-profile-trigger] {
+  pointer-events: auto;
+}
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-identity-pill] {
   pointer-events: auto;
+  background: rgba(255, 255, 255, 0.94);
+}
+.dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-identity-pill] {
+  background: rgba(14, 14, 18, 0.94);
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
@@ -11801,10 +11888,51 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 
 @media (max-width: 767px) {
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-    height: calc(116px + var(--agent-chat-header-safe-top));
+    height: calc(156px + var(--agent-chat-header-safe-top, 0px));
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(118px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.84) calc(130px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.44) calc(142px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.14) calc(150px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(118px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.84) calc(130px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.44) calc(142px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.14) calc(150px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
+    );
   }
-  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
-    height: calc(68px + var(--agent-chat-header-safe-top));
+  html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
+    height: calc(156px + var(--agent-chat-header-safe-top, 0px));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: linear-gradient(
+      to bottom,
+      var(--one-chat-canvas) 0,
+      var(--one-chat-canvas) calc(124px + var(--agent-chat-header-safe-top, 0px)),
+      color-mix(in srgb, var(--one-chat-canvas) 82%, transparent) calc(136px + var(--agent-chat-header-safe-top, 0px)),
+      color-mix(in srgb, var(--one-chat-canvas) 36%, transparent) calc(148px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
+    );
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after,
+  .dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
+    height: calc(152px + var(--agent-chat-header-safe-top, 0px));
+    background: linear-gradient(
+      to bottom,
+      var(--one-chat-canvas) 0,
+      var(--one-chat-canvas) calc(124px + var(--agent-chat-header-safe-top, 0px)),
+      color-mix(in srgb, var(--one-chat-canvas) 72%, transparent) calc(138px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(152px + var(--agent-chat-header-safe-top, 0px))
+    );
   }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
     transform: translate3d(0, calc(-2px * var(--one-header-compact, 0)), 0)
@@ -11815,7 +11943,7 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
       scale(calc(1 - 0.05 * var(--one-header-compact, 0)));
   }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] > [role="region"] {
-    padding-top: calc(136px + var(--agent-chat-header-safe-top));
+    padding-top: calc(148px + var(--agent-chat-header-safe-top, 0px));
   }
 }
 

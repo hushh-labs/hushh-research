@@ -121,6 +121,9 @@ GET /api/connectors/google_drive/sharing/requests/{request_id}/delivery/package
 GET /api/connectors/google_drive/sharing/requests/{request_id}/delivery/artifacts/{artifact_id}
 PUT /api/connectors/google_drive/sharing/requests/{request_id}/delivery/uploads/{upload_id}
 POST /api/connectors/google_drive/sharing/requests/{request_id}/delivery/uploads/{upload_id}/finalize
+GET /api/one/answer-requests/{request_id}/shared-object
+POST /api/one/answer-requests/shared-objects
+POST /api/one/file-grants/{grant_id}/revisions
 [CONNECTOR_ADMIN]
 GET /api/connectors/google_drive/sharing/delivery-readiness
 GET /api/connectors/features
@@ -154,6 +157,8 @@ GET /api/one/answer-requests/payout-account
 GET /api/one/answer-requests/{request_id}/escrow/quote
 GET /api/one/answer-requests/{request_id}/payment
 GET /api/one/answer-requests/{request_id}/state
+GET /api/one/file-grants
+GET /api/one/file-grants/by-request/{request_id}
 GET /api/one/payouts/hashcoins
 GET /api/one/wallet/card-access/cards/{card_id}
 GET /api/one/wallet/card-access/connections
@@ -175,6 +180,7 @@ POST /api/one/answer-requests/{request_id}/link-browser-task
 POST /api/one/answer-requests/{request_id}/not-found
 POST /api/one/answer-requests/{request_id}/payment/checkout
 POST /api/one/answer-requests/{request_id}/resolve
+POST /api/one/answer-requests/{request_id}/revoke
 POST /api/one/payouts/connect/sandbox-webhook
 POST /api/one/payouts/hashcoins/redeem
 POST /api/one/wallet/card-access/cards/{card_id}/grants

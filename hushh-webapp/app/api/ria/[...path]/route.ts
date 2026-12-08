@@ -115,7 +115,7 @@ async function proxyRequest(
   const path = params.path.join("/");
   const timeoutMs = resolveProxyTimeoutMs(path, method);
   const query = request.nextUrl.search;
-  const targetUrl = `${getPythonApiUrl()}/api/ria/${path}${query}`;
+  const targetUrl = `${getPythonApiUrl(request)}/api/ria/${path}${query}`;
 
   const authHeader = request.headers.get("authorization") || "";
   const hotCacheKey =

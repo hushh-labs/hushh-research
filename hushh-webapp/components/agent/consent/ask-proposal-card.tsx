@@ -153,7 +153,7 @@ function ProposalRows({ nodes, extras, selected, disabled, onToggle }: {
   });
   return (
     <div role="group" aria-label="What to ask for" data-testid="ask-proposal-rows"
-      className="divide-y divide-border/50 overflow-hidden rounded-[var(--app-card-radius-compact)] bg-background/80">
+      className="divide-y divide-border/50 overflow-hidden rounded-[14px] bg-background/80">
       {nodes.map((node) => {
         const state = proposalCheckState(node, selected);
         const expanded = open.has(node.scope.scopeRef);
@@ -245,7 +245,7 @@ function CatalogPicker({ personName, selected, onToggle, searchCatalog }: {
           placeholder="Search" className="pl-10" maxLength={120} data-consent-input="true" />
       </label>
       <ul aria-label="Information you can ask for" aria-busy={state === "loading"}
-        className="max-h-72 divide-y divide-border/50 overflow-y-auto rounded-[var(--app-card-radius-compact)] bg-background/80">
+        className="max-h-72 divide-y divide-border/50 overflow-y-auto rounded-[14px] bg-background/80">
         {results.map((scope) => {
           const on = selectedRefs.has(scope.scopeRef);
           return (
@@ -381,7 +381,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
     <section
       aria-label={`Ask ${firstName(personName)}`}
       data-testid="ask-proposal-card"
-      className="consent-presentation-surface space-y-3.5 rounded-[22px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_6px_24px_-12px_rgba(15,23,42,0.10),0_1px_3px_rgba(15,23,42,0.04)] dark:border-white/[0.11] dark:shadow-[0_10px_30px_-14px_rgba(0,0,0,0.45)] sm:p-5"
+      className="consent-presentation-surface one-card-swap-enter space-y-3.5 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))] p-4 sm:p-5"
     >
       <div className="flex items-start gap-3">
         {/* The /one Consent glyph, bare on a transparent well: never a filled tile. */}
@@ -449,7 +449,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
       </div>
 
       {changing ? (
-        <div className="space-y-3 rounded-[16px] border border-black/[0.06] bg-foreground/[0.025] p-3 dark:border-white/[0.08] dark:bg-white/[0.03]">
+        <div className="space-y-3 rounded-[14px] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.025] p-3 dark:bg-white/[0.03]">
           <CatalogPicker personName={personName} selected={universe.filter((scope) => selected.has(scope.scopeRef))}
             onToggle={toggle} searchCatalog={searchCatalog} />
         </div>
@@ -460,12 +460,24 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
       {!changing && reason.trim().length < MIN_REASON ? (
         <p data-consent-role="helper" className="text-xs text-muted-foreground">Add a reason so {firstName(personName)} can decide.</p>
       ) : null}
-      <div ref={actionsRef} data-testid="ask-proposal-actions" className="flex flex-wrap items-center gap-2.5 border-t border-black/[0.06] pt-3.5 dark:border-white/[0.08]">
+      <div ref={actionsRef} data-testid="ask-proposal-actions" className="grid w-full grid-cols-2 items-center gap-2.5 border-t border-[color:var(--app-card-border-standard)] pt-3.5">
         <MorphyButton
           data-consent-role="compact-action"
           type="button"
           size="default"
-          className="px-5"
+          variant="none"
+          className="w-full justify-center"
+          data-consent-quiet-action="true"
+          disabled={sending}
+          onClick={() => setChanging((current) => !current)}
+        >
+          {changing ? "Done" : "Change"}
+        </MorphyButton>
+        <MorphyButton
+          data-consent-role="compact-action"
+          type="button"
+          size="default"
+          className="w-full justify-center px-4"
           disabled={!canSend}
           onClick={() => onSend({ scopes, purpose: reason.trim(), durationHours, priceBinding: price?.binding })}
         >
@@ -476,17 +488,6 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
               : price && price.totalCoins > 0
                 ? `Reserve & Send · ${formatCommerceMoney(price.totalCoins)}`
                 : "Send"}
-        </MorphyButton>
-        <MorphyButton
-          data-consent-role="compact-action"
-          type="button"
-          size="default"
-          variant="none"
-          data-consent-quiet-action="true"
-          disabled={sending}
-          onClick={() => setChanging((current) => !current)}
-        >
-          {changing ? "Done" : "Change"}
         </MorphyButton>
       </div>
     </section>

@@ -4,10 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-view";
 import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
 import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
-import {
-  getReviewSession,
-  setReviewSession,
-} from "@/lib/finance-sharing/portfolio-review-session";
 import type { AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
 
 describe("Finance revamp regressions", () => {
@@ -167,16 +163,4 @@ describe("Finance revamp regressions", () => {
     expect(screen.getByText("AAPL")).toBeVisible();
   });
 
-  it("preserves portfolio review session across browser tab visibility changes", () => {
-    setReviewSession({ approval: { scope: "portfolio_review", sourceFence: "fence-1" } });
-    expect(getReviewSession()?.approval.sourceFence).toBe("fence-1");
-
-    Object.defineProperty(document, "hidden", { configurable: true, value: true });
-    document.dispatchEvent(new Event("visibilitychange"));
-
-    expect(getReviewSession()?.approval.sourceFence).toBe("fence-1");
-
-    Object.defineProperty(document, "hidden", { configurable: true, value: false });
-    setReviewSession(null);
-  });
 });

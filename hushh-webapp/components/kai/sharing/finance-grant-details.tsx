@@ -3,12 +3,13 @@ import type { FinanceGrant } from "@/lib/finance-sharing/contract";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { financePublicationState } from "@/lib/finance-sharing/publication-state";
 import styles from "./finance-sharing.module.css";
-const shortDate = (value: string) =>
+const shortDate = (value: string, includeYear = false) =>
   new Date(value).toLocaleString(undefined, {
     day: "numeric",
     month: "short",
     hour: "numeric",
     minute: "2-digit",
+    ...(includeYear ? { year: "numeric" } : {}),
   });
 const statusWord = (status: FinanceGrant["status"]) =>
   status === "stopped" ? "Stopped" : status === "expired" ? "Expired" : null;
@@ -35,7 +36,7 @@ export function FinanceGrantDetails({
   showStatus?: boolean;
 }) {
   const ends = item.expiresAt
-    ? `Ends ${shortDate(item.expiresAt)}`
+    ? `Ends ${shortDate(item.expiresAt, new Date(item.expiresAt).getFullYear() !== new Date(item.serverNow).getFullYear())}`
     : direction === "outgoing"
       ? "Ends when you stop"
       : "Ends when they stop";

@@ -22,6 +22,10 @@ import type { PkmNaturalModel } from "./use-pkm-natural-model";
 export type NativeMemoryRetainedOwners = {
   commerce: MemoryCommerceSummaryModel;
   sharing: PkmSharingExpansion;
+  secrets?: {
+    open: boolean;
+    setOpen: (value: boolean) => void;
+  };
 };
 type WebChild = "soul-editor" | "sharing" | "detail" | "payments" | "navigation" | "secrets";
 
@@ -116,7 +120,14 @@ export function NativeMemoryWorkspace({ model, renderFallback }: {
     return () => { if (bridge.memoryAdmission === snapshot) delete bridge.memoryAdmission; };
   }, [diagnostic, phase, presentation.status.phase, presentation.status.reason]);
   const setAnchor = useCallback((node: HTMLDivElement | null) => { contentFrame.current = node?.closest<HTMLElement>(".app-page-shell") ?? null; }, []);
-  const owners = { commerce, sharing };
+  const owners = useMemo(
+    () => ({
+      commerce,
+      sharing,
+      secrets: { open: secretsOpen, setOpen: setSecretsOpen },
+    }),
+    [commerce, sharing, secretsOpen],
+  );
   return <>
     <div ref={setAnchor} hidden aria-hidden="true" />
     {typeof window !== "undefined" && window.__HUSHH_NATIVE_TEST__?.enabled === true &&

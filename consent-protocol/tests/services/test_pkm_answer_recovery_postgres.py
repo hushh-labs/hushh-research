@@ -688,6 +688,9 @@ async def test_answer_center_role_status_isolation_and_single_row_per_request(an
                 "answer_staged",
                 "preparation_overdue",
                 "answer_has_content",
+                "revoked_at",
+                "disposed_at",
+                "disposed",
             }
             # The Feed names the price and the question before the tap, so it
             # does not fetch one request per row. Both participants already

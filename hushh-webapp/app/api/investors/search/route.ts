@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
-const BACKEND_URL = getPythonApiUrl();
 
 /**
  * Proxy for /api/investors/search
@@ -21,7 +20,7 @@ export async function GET(request: NextRequest) {
     }
 
     const response = await fetch(
-      `${BACKEND_URL}/api/investors/search?name=${encodeURIComponent(
+      `${getPythonApiUrl(request)}/api/investors/search?name=${encodeURIComponent(
         name
       )}&limit=${limit}`,
       {

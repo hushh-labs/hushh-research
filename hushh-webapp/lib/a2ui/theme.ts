@@ -103,42 +103,20 @@ export function resolveMorphySurfaceTone(
 export function resolveSurfaceToneClass(tone: A2uiSurfaceTone | undefined): string {
   switch (tone) {
     case "glass":
-      return "border-[color:var(--app-accent)]/20 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--app-accent)_6%,var(--app-card-surface-hero)),var(--app-card-surface-hero))] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))]";
+      return "bg-[color:var(--app-card-surface-hero)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))]";
     case "inset":
-      return "bg-[color:var(--app-card-surface-compact)] shadow-none";
+      return "bg-foreground/[0.035] shadow-none dark:bg-white/[0.045]";
     default:
       return "";
   }
 }
 
 export function resolveCapabilityStripeClass(
-  accent: A2uiCapabilityAccent | undefined,
+  _accent: A2uiCapabilityAccent | undefined,
 ): string {
-  switch (accent) {
-    case "finance":
-      return "border-t-2 border-t-emerald-500/60 bg-[linear-gradient(180deg,rgb(16_185_129/0.045),transparent_36%)]";
-    case "ria":
-      return "border-t-2 border-t-violet-500/60 bg-[linear-gradient(180deg,rgb(139_92_246/0.045),transparent_36%)]";
-    case "consent":
-      return "border-t-2 border-t-orange-500/60 bg-[linear-gradient(180deg,rgb(249_115_22/0.045),transparent_36%)]";
-    case "mail":
-      return "border-t-2 border-t-rose-500/60 bg-[linear-gradient(180deg,rgb(244_63_94/0.045),transparent_36%)]";
-    case "calendar":
-      return "border-t-2 border-t-sky-500/60 bg-[linear-gradient(180deg,rgb(14_165_233/0.045),transparent_36%)]";
-    case "wallet":
-      return "border-t-2 border-t-amber-500/60 bg-[linear-gradient(180deg,rgb(245_158_11/0.045),transparent_36%)]";
-    case "location":
-      return "border-t-2 border-t-[color:var(--app-accent)]/70 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--app-accent)_6%,transparent),transparent_36%)]";
-    case "pkm":
-      return "border-t-2 border-t-indigo-500/60 bg-[linear-gradient(180deg,rgb(99_102_241/0.045),transparent_36%)]";
-    case "marketplace":
-      return "border-t-2 border-t-emerald-600/60 bg-[linear-gradient(180deg,rgb(5_150_105/0.045),transparent_36%)]";
-    case "browser":
-      return "border-t-2 border-t-cyan-500/60 bg-[linear-gradient(180deg,rgb(6_182_212/0.045),transparent_36%)]";
-    case "neutral":
-    default:
-      return "";
-  }
+  // Quiet Precision standard: state beats category. Ban one-sided accent border
+  // stripes and rainbow category gradient washes on generic cards.
+  return "";
 }
 
 export function resolveCapabilityLabel(accent: A2uiCapabilityAccent | undefined): string | null {

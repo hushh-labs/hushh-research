@@ -25,6 +25,8 @@ export type MailHeaderProps = {
   /** Present when the owner can hold several mailboxes: the menu then lists them. Without it the address is only shown. */
   accounts?: readonly MailHeaderAccount[];
   selectedId?: string | null;
+  /** With several readable mailboxes, the menu leads with All Mail (`selectedId` "all"): every mailbox read together. */
+  allMail?: { count?: number };
   onChoose?: (id: string) => void;
   /** Add account sits at the bottom of the menu, and only while another mailbox still fits. */
   onAddAccount?: () => void;
@@ -62,6 +64,7 @@ function MailboxControls({
   busy = false,
   accounts,
   selectedId = null,
+  allMail,
   onChoose,
   onAddAccount,
   onReconnectAccount,
@@ -116,6 +119,22 @@ function MailboxControls({
         className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}
       >
         <DropdownMenuRadioGroup aria-label="Mailboxes" value={selectedId ?? ""} onValueChange={(id) => onChoose?.(id)}>
+          {allMail ? (
+            <DropdownMenuRadioItem
+              value="all"
+              disabled={busy}
+              className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 pl-3.5 text-[16px] [&>span:first-child]:hidden`}
+              data-testid="mail-account-all"
+            >
+              <span className={styles.accountEmail}>All Mail</span>
+              <span className={styles.accountMeta}>
+                {selectedId === "all" ? (
+                  <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />
+                ) : null}
+                {countBadge(allMail.count)}
+              </span>
+            </DropdownMenuRadioItem>
+          ) : null}
           {usable.map((account) => (
             <DropdownMenuRadioItem
               key={account.id}

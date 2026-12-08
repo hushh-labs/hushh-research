@@ -479,13 +479,14 @@ class ExplicitOperationTeamTest(unittest.TestCase):
                 team._request_authority(
                     env, request, read=unavailable_read, monotonic=lambda: clock[0], sleep=advance
                 )
-            self.assertEqual(clock[0], 245)
+            self.assertEqual(team.AUTHORITY_WAIT_SECONDS, 420)
+            self.assertEqual(clock[0], 5 + team.AUTHORITY_WAIT_SECONDS)
             self.assertEqual(dispatch.call_count, 1)
             clock, observations = [0.0], [0]
             def expires_before_retry(path):
                 observations[0] += 1
                 if observations[0] == 1:
-                    clock[0] = 239
+                    clock[0] = team.AUTHORITY_WAIT_SECONDS - 1
                     raise team.UnavailableRead(404)
                 return read(path)
             with self.assertRaisesRegex(team.Refused, "within its deadline"):
@@ -764,6 +765,91 @@ class MainTeamPublisherTest(unittest.TestCase):
             pr["head"]["ref"] = "different-source"
             with self.assertRaisesRegex(team.Refused, "repository or destination"):
                 team.authorize_pr(read, run, policy)
+
+    def test_authorize_pr_resolves_unique_fork_run_and_rejects_same_repo_empty_pulls(self):
+        import github_team_authority as team
+        import queue_combined_result as queue
+        guard = queue._module("verify-protected-pipeline-edits.py", "team_fork_test_guard")
+        fork_repo = "external-dev/hushh-research"
+        run = {
+            "event": "pull_request",
+            "head_sha": HEAD,
+            "head_branch": "fix/phone",
+            "head_repository": {"full_name": fork_repo, "owner": {"login": "external-dev"}},
+            "created_at": "2026-12-03T16:49:35Z",
+            "pull_requests": [],
+        }
+        pr = {
+            "state": "open",
+            "number": 10412,
+            "created_at": "2026-12-03T14:42:49Z",
+            "closed_at": None,
+            "head": {"sha": HEAD, "ref": "fix/phone", "repo": {"full_name": fork_repo}},
+            "base": {"sha": "b" * 40, "ref": "dev", "repo": {"full_name": team.REPOSITORY}},
+            "user": {"login": "external-dev"},
+        }
+        policy = {"main": {"protected_pipeline_paths": ["scripts/ci/"], "protected_pipeline_edit_users": ["principal"]}}
+
+        def read(path):
+            if "/pulls?" in path:
+                return [pr]
+            self.assertEqual(path, f"repos/{team.REPOSITORY}/pulls/10412")
+            return pr
+
+        with patch.object(team, "fetch_objects"), patch.object(queue, "_module", return_value=guard), \
+             patch.object(queue, "git", return_value="app.py"), \
+             patch.object(guard, "authored_change_base", return_value="b" * 40), \
+             patch.object(guard, "semantic_pipeline_changes", return_value=[]):
+            self.assertEqual(team.authorize_pr(read, run, policy)["number"], 10412)
+            same_repo_run = {**run, "head_repository": {"full_name": team.REPOSITORY, "owner": {"login": "hushh-labs"}}}
+            with self.assertRaisesRegex(team.Refused, "lacks its PR association"):
+                team.authorize_pr(read, same_repo_run, policy)
+
+    def test_queue_broker_unmasks_structured_refusals_without_leaking_unexpected_errors(self):
+        import contextlib
+        import io
+        import os
+        import sys
+        import deployment_security as gate
+        import github_team_authority as team
+        import queue_combined_result as queue
+
+        owner = queue._module("verify-queue-entry-reuses-pr-validation.py", "broker_refusal_owner")
+        run = {"head_branch": "gh-readonly-queue/dev/pr-10411-" + HEAD, "head_sha": HEAD}
+        responses = {
+            f"repos/{team.REPOSITORY}/git/ref/heads/{run['head_branch']}": {"object": {"sha": HEAD}},
+            f"repos/{team.REPOSITORY}/git/ref/heads/dev": {"object": {"sha": "b" * 40}},
+        }
+        for failure, expected_reason in (
+            (queue.Refused("Queued PR needs current review or its owner's explicit self-approval"),
+             "Queued PR needs current review or its owner's explicit self-approval"),
+            (owner.QueueEntryRejected("PR Validation run 99 concluded failure"),
+             "PR Validation run 99 concluded failure"),
+            (ValueError("sensitive-internal-detail"), "configuration unavailable"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                with patch.object(queue, "queue_entries", side_effect=failure):
+                    if isinstance(failure, ValueError) and not isinstance(failure, queue.Refused):
+                        with self.assertRaises(ValueError):
+                            team.authorize_queue(responses.__getitem__, run, {})
+                    else:
+                        with self.assertRaisesRegex(team.Refused, expected_reason):
+                            team.authorize_queue(responses.__getitem__, run, {})
+                stdout = io.StringIO()
+                env = {
+                    "GH_TOKEN": "synthetic-token",
+                    "DEPLOY_SECURITY_REQUEST": json.dumps({
+                        "kind": "queue", "phase": "admission", "id": 1, "run_attempt": 1, "head_sha": HEAD
+                    }),
+                }
+                raised = team.Refused(expected_reason) if expected_reason != "configuration unavailable" else failure
+                with patch.dict(os.environ, env, clear=True), \
+                     patch.object(sys, "argv", ["deployment_security.py"]), \
+                     patch.object(team, "produce_queue_request", side_effect=raised), \
+                     contextlib.redirect_stdout(stdout):
+                    self.assertEqual(gate.main(), 1)
+                self.assertEqual(stdout.getvalue().strip(), f"Deployment security refused: {expected_reason}")
+                self.assertNotIn("sensitive-internal-detail", stdout.getvalue())
 
 
 class TeamCheckLifecycleTest(unittest.TestCase):

@@ -121,8 +121,12 @@ export function isHostedAzureMigrationAvailable(): boolean {
 
 /** Whether switching onto Pooled Personal Sandbox is available on this build. */
 export function isPooledSandboxSwitchAvailable(): boolean {
+  const explicit = String(process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED ?? "")
+    .trim()
+    .toLowerCase();
+  if (explicit === "0" || explicit === "false") return false;
   const env = String(process.env.NEXT_PUBLIC_APP_ENV ?? "").trim().toLowerCase();
-  return env === "dev" || env === "uat";
+  return env === "dev" || env === "uat" || env === "production";
 }
 
 /**
@@ -156,7 +160,11 @@ export function isPrivatePodBinding(binding: Record<string, unknown>): boolean {
     return !("hosting_mode" in binding);
   }
   if (binding.deployment_target === "ace" && !("hosting_mode" in binding)) {
-    return binding.environment === "dev" || binding.environment === "uat";
+    return (
+      binding.environment === "dev" ||
+      binding.environment === "uat" ||
+      binding.environment === "production"
+    );
   }
   return (
     (binding.deployment_target === "gcp" || binding.deployment_target === "azure")

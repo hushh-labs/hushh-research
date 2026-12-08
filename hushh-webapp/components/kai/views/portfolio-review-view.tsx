@@ -15,6 +15,8 @@
  */
 
 "use client";
+import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
+import { authorizeSelectedPortfolioReview, PORTFOLIO_REVIEW_DISCLOSURE } from "@/lib/finance-sharing/portfolio-review-authorization";
 
 import { PortfolioReviewSummary } from "@/components/kai/cards/portfolio-review-summary";
 
@@ -681,6 +683,7 @@ export function PortfolioReviewView({
   useMarketCurrency();
   const { setPortfolioData: setCachePortfolioData } = useCache();
   const { user } = useAuth();
+  const { capture: captureReviewOwner } = useFinanceShareContext();
   const {
     vaultKey: ctxVaultKey,
     vaultOwnerToken: ctxVaultOwnerToken,
@@ -1669,6 +1672,10 @@ export function PortfolioReviewView({
         userId,
         cachePortfolioData
       );
+      const reviewOwner = captureReviewOwner();
+      if (reviewOwner?.userId === userId) {
+        void authorizeSelectedPortfolioReview(reviewOwner, { kind: "statement", snapshotId }).catch(() => undefined);
+      }
 
       if (saveTaskId) {
         AppBackgroundTaskService.completeTask(
@@ -2013,8 +2020,9 @@ export function PortfolioReviewView({
       </PortfolioReviewHoldingsPanel>
       <footer
         data-portfolio-review-save
-        className="flex justify-end pt-2"
+        className="flex flex-col items-end gap-2 pt-2"
       >
+        <p className="ui-text-helper-text">{PORTFOLIO_REVIEW_DISCLOSURE}</p>
         <Button
           size="standard"
           className="w-full scroll-mb-[calc(var(--bottom-chrome-stack-height,0px)+1rem)] ui-text-compact-button-label sm:w-auto"

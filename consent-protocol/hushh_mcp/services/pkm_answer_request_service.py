@@ -54,6 +54,14 @@ from hushh_mcp.services.hussh_coin_escrow_service import (
     refund_escrow,
     release_escrow,
 )
+from hushh_mcp.services.live_file_grant_service import (
+    LiveFileGrantError,
+    live_file_grants_enabled,
+    normalize_share_mode,
+    read_grant_summary_map,
+    revoke_grant_in_tx,
+    upsert_grant_in_tx,
+)
 from hushh_mcp.services.pkm_answer_config import answer_stripe_mode
 from hushh_mcp.services.pkm_answer_payment_service import (
     MAX_ANSWER_PRICE_CENTS,
@@ -69,6 +77,14 @@ from hushh_mcp.services.pkm_answer_receiving_queries import (
     STAGE_RECIPIENT_DELIVERY,
 )
 from hushh_mcp.services.pkm_answer_work_worker import file_refund
+from hushh_mcp.services.shared_cipher_relay_service import (
+    LEGACY_INLINE_MAX_PLAINTEXT_BYTES,
+    MAX_UNIFIED_PLAINTEXT_BYTES,
+    SharedCipherError,
+    SharedCipherRelayService,
+    bind_envelope_in_tx,
+    release_envelope_in_tx,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +97,9 @@ MAX_NEGOTIATION_ROUNDS = 20
 NEGOTIABLE_STATUSES = frozenset(
     {"awaiting_owner_engagement", "pending_resolution", "awaiting_owner"}
 )
-TERMINAL_STATUSES = frozenset({"answered", "declined", "cancelled", "expired", "not_found"})
+TERMINAL_STATUSES = frozenset(
+    {"answered", "declined", "cancelled", "expired", "not_found", "revoked"}
+)
 
 _KNOWN_INSTITUTIONS: tuple[tuple[str, str], ...] = (
     ("charles schwab", "Charles Schwab"),
@@ -223,6 +241,13 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         # is recorded as a skip rather than silently keyword-matched.
         self._resolver = resolver
         self._catalog_reader = catalog_reader
+        self._shared_cipher_store: Any = None
+
+    def _shared_relay(self) -> SharedCipherRelayService:
+        return SharedCipherRelayService(
+            db=self.db,
+            store=self._shared_cipher_store,
+        )
 
     async def _catalog(self, requester_user_id: str, owner_user_id: str) -> list[dict[str, Any]]:
         if self._catalog_reader is not None:
@@ -312,6 +337,34 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
     # ------------------------------------------------------------------ feed
 
     @staticmethod
+    def _notify_answer_request_changed(
+        connection,
+        *,
+        user_ids: tuple[str, ...],
+        request_id: str,
+        tag: str,
+    ) -> None:
+        """Emit zero-PII realtime wake on one_user_state_changed when status stays unchanged."""
+        seen: set[str] = set()
+        for uid in user_ids:
+            if not uid or uid in seen:
+                continue
+            seen.add(uid)
+            payload = json.dumps(
+                {
+                    "type": "answer_request_changed",
+                    "user_id": uid,
+                    "request_id": request_id,
+                    "event_id": f"pkm_answer_requests:{request_id}:{tag}",
+                },
+                separators=(",", ":"),
+            )
+            connection.execute(
+                text("SELECT pg_notify('one_user_state_changed', :payload)"),
+                {"payload": payload},
+            )
+
+    @staticmethod
     def _feed(
         connection,
         *,
@@ -319,6 +372,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         event_type: str,
         request_id: str,
         status: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> None:
         """Project one answer-lane milestone into the person's Feed.
 
@@ -329,6 +383,14 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         not.
         """
         started = time.monotonic()
+        meta: dict[str, Any] = {"lane": "answer_request", "request_id": request_id}
+        if status:
+            meta["status"] = status
+        if extra_metadata:
+            for key in ("round", "negotiation_state", "audience"):
+                val = extra_metadata.get(key)
+                if val is not None:
+                    meta[key] = val
         connection.execute(
             text(
                 """INSERT INTO feed_events
@@ -343,12 +405,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 "user": user_id,
                 "event": event_type,
                 # The opaque request UUID travels so the Feed row can link to
-                # the right card. Still no question, scopes or answer.
-                "meta": json.dumps(
-                    {"lane": "answer_request", "request_id": request_id, "status": status}
-                    if status
-                    else {"lane": "answer_request", "request_id": request_id}
-                ),
+                # the right card. Still no question, scopes, amounts or answer.
+                "meta": json.dumps(meta),
                 "row": f"answer_request:{request_id}",
             },
         )
@@ -657,16 +715,44 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         envelope: dict[str, Any] | None = None,
         source_kind: str = "vault_blob",
         linked_browser_task_id: str | None = None,
+        shared_object_id: str | None = None,
+        share_mode: str = "snapshot",
+        source_file_id: str | None = None,
     ) -> dict[str, Any]:
         """Bind an owner-encrypted artifact or unified reply for $0 or paid release.
 
         Enforces Single-Allow Zero-Knowledge Escrow: both free ($0) and priced (>$0)
         releases require a real ECDH-P256-AES256-GCM envelope sealed against an active
         marketplace recipient key owned by the requester, so $0 unlocks immediately and
-        >$0 unlocks atomically on hussh Coin escrow or Stripe settlement.
+        >$0 unlocks atomically on hussh Coin escrow or Stripe settlement. When
+        `shared_object_id` is supplied, the raw binary ciphertext resides in the
+        soft-delete-disabled Shared Ciphertext Object Store (`<= 25 MB`) and only the
+        tiny (`< 1 KB`) wrapped-DEK envelope is persisted in PostgreSQL.
         """
         blob = _validate_vault_blob_ref(vault_blob_ref)
+        clean_shared_obj: str | None = None
+        if shared_object_id is not None and str(shared_object_id).strip():
+            try:
+                clean_shared_obj = str(UUID(str(shared_object_id).strip()))
+            except ValueError:
+                raise AnswerRequestError("invalid_shared_object") from None
+            if blob["bytes"] > MAX_UNIFIED_PLAINTEXT_BYTES:
+                raise AnswerRequestError("payload_too_large")
+        elif blob["bytes"] > LEGACY_INLINE_MAX_PLAINTEXT_BYTES:
+            # Keep oversized files off inline PostgreSQL JSON columns.
+            raise AnswerRequestError("payload_too_large")
         clean_kind = _validate_source_kind(source_kind)
+        try:
+            clean_share_mode = normalize_share_mode(share_mode)
+        except LiveFileGrantError as err:
+            raise AnswerRequestError(str(err)) from None
+        if clean_share_mode == "live" and not live_file_grants_enabled():
+            raise AnswerRequestError("live_file_grants_not_enabled")
+        clean_source_file_id = (
+            str(source_file_id).strip()[:160]
+            if isinstance(source_file_id, str) and source_file_id.strip()
+            else blob["fileId"]
+        )
         clean_browser_id = (
             str(linked_browser_task_id).strip()[:128]
             if isinstance(linked_browser_task_id, str) and linked_browser_task_id.strip()
@@ -771,16 +857,41 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 "vault_blob_sha256": blob["sha256"],
                 VAULT_BLOB_TERMS_KEY: terms_digest,
             }
+            retired_shared_obj: dict[str, Any] | None = None
+            shared_binding: dict[str, Any] | None = None
+            if clean_shared_obj is not None:
+                try:
+                    shared_binding = bind_envelope_in_tx(
+                        connection,
+                        request_id=request_id,
+                        object_id=clean_shared_obj,
+                        owner_user_id=owner_user_id,
+                        requester_user_id=row["requester_user_id"],
+                        recipient_key_id=str(envelope["recipientKeyId"]),
+                        wrapped_envelope={
+                            "recipientKeyId": str(envelope["recipientKeyId"]),
+                            "ciphertext": str(envelope["ciphertext"]),
+                            "iv": str(envelope["iv"]),
+                            "senderEphemeralPublicKeyJwk": envelope["senderEphemeralPublicKeyJwk"],
+                            "algorithm": "ECDH-P256-AES256-GCM",
+                        },
+                        expected_sha256=blob["sha256"],
+                        expected_plaintext_bytes=blob["bytes"],
+                    )
+                except SharedCipherError as err:
+                    raise AnswerRequestError(str(err)) from None
+                retired_shared_obj = shared_binding.get("retiredObject")
+                revisions["shared_object_id"] = clean_shared_obj
             connection.execute(
                 text(
                     """INSERT INTO pkm_answer_deliveries
                        (request_id, recipient_key_id, ciphertext, iv,
                         sender_ephemeral_public_key_jwk, algorithm, source_revisions,
-                        has_content, source_kind, vault_blob_ref)
+                        has_content, source_kind, vault_blob_ref, shared_object_id)
                        VALUES (:request, :key_id, :ciphertext, :iv,
                                CAST(:pub AS JSONB), 'ECDH-P256-AES256-GCM',
                                CAST(:revisions AS JSONB), TRUE, :source_kind,
-                               CAST(:blob AS JSONB))
+                               CAST(:blob AS JSONB), :shared_obj)
                        ON CONFLICT (request_id) DO UPDATE SET
                          recipient_key_id = EXCLUDED.recipient_key_id,
                          ciphertext = EXCLUDED.ciphertext,
@@ -789,7 +900,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                          source_revisions = EXCLUDED.source_revisions,
                          has_content = TRUE,
                          source_kind = EXCLUDED.source_kind,
-                         vault_blob_ref = EXCLUDED.vault_blob_ref"""
+                         vault_blob_ref = EXCLUDED.vault_blob_ref,
+                         shared_object_id = EXCLUDED.shared_object_id"""
                 ),
                 {
                     "request": request_id,
@@ -800,7 +912,25 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     "revisions": json.dumps(revisions),
                     "source_kind": clean_kind,
                     "blob": json.dumps(blob),
+                    "shared_obj": clean_shared_obj,
                 },
+            )
+            file_grant_row = upsert_grant_in_tx(
+                connection,
+                request_id=request_id,
+                owner_user_id=owner_user_id,
+                recipient_user_id=row["requester_user_id"],
+                mode=clean_share_mode,
+                source_file_id=clean_source_file_id,
+                object_id=clean_shared_obj,
+                sha256=blob["sha256"],
+                file_name=blob["fileName"],
+                raw_bytes=blob["bytes"],
+                expires_at=(
+                    datetime.fromisoformat(shared_binding["expiresAt"])
+                    if shared_binding and shared_binding.get("expiresAt")
+                    else None
+                ),
             )
             event_name = (
                 "answer_delivered" if next_status == "answered" else "answer_request_payment_ready"
@@ -815,6 +945,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             return (
                 row["requester_user_id"],
                 event_name,
+                retired_shared_obj,
                 {
                     "requestId": request_id,
                     "status": next_status,
@@ -823,6 +954,11 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     "sourceKind": clean_kind,
                     "termsDigest": terms_digest,
                     "vaultBlobRef": blob,
+                    "sharedObjectId": clean_shared_obj,
+                    "sharedObjectRefCount": (
+                        shared_binding["activeRefCount"] if shared_binding else None
+                    ),
+                    "fileGrant": file_grant_row,
                     "linkedBrowserTaskId": clean_browser_id,
                     "remindMonthly": bool(remind_monthly),
                     "monthlyReminderPrompt": (
@@ -833,7 +969,9 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 },
             )
 
-        requester_uid, event_name, payload = await self._transaction(write)
+        requester_uid, event_name, retired_obj, payload = await self._transaction(write)
+        if retired_obj is not None:
+            await self._shared_relay().finalize_object_deletion(retired_obj)
         await self._emit_zero_pii_event(
             recipient_user_id=requester_uid,
             event_type=event_name,
@@ -925,6 +1063,17 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 event_type="answer_request_counter_offer",
                 request_id=request_id,
                 status=row["status"],
+                extra_metadata={
+                    "round": next_round,
+                    "negotiation_state": next_state,
+                    "audience": "requester" if is_owner else "owner",
+                },
+            )
+            self._notify_answer_request_changed(
+                connection,
+                user_ids=(str(row["owner_user_id"]), str(row["requester_user_id"])),
+                request_id=request_id,
+                tag=f"{next_state}:r{next_round}",
             )
             return (
                 counterpart,
@@ -1031,6 +1180,17 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 event_type="answer_request_offer_accepted",
                 request_id=request_id,
                 status=row["status"],
+                extra_metadata={
+                    "round": round_num,
+                    "negotiation_state": "accepted",
+                    "audience": "requester" if is_owner else "owner",
+                },
+            )
+            self._notify_answer_request_changed(
+                connection,
+                user_ids=(str(row["owner_user_id"]), str(row["requester_user_id"])),
+                request_id=request_id,
+                tag=f"accepted:r{round_num}",
             )
             return (
                 counterpart,
@@ -1486,17 +1646,25 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             "droppedCount": len(resolution.dropped),
         }
 
-    async def pending_for_owner(self, *, owner_user_id: str) -> list[dict[str, Any]]:
+    async def pending_for_owner(
+        self,
+        *,
+        owner_user_id: str,
+        include_settled: bool = False,
+        settled_limit: int = 25,
+    ) -> list[dict[str, Any]]:
         """Questions awaiting this owner's review, with the resolved scopes.
 
         Carries `resolutionMode` so unresolved questions offer retry or decline.
         Also includes `awaiting_owner_engagement` zero-token arrivals with an
-        inline Morphy-One A2UI arrival surface.
+        inline Morphy-One A2UI arrival surface. When `include_settled=True`,
+        appends recent settled/revoked/declined owner-deferred records so the
+        rolling Main Chat timeline persists chronological receipts across reloads.
         """
         from hushh_mcp.one_adk.morphy_a2ui import build_owner_arrival_surface
 
         def read(connection):
-            rows = (
+            rows = list(
                 connection.execute(
                     text(
                         """SELECT request_id, requester_user_id, question, period_start,
@@ -1506,7 +1674,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                               escrow_id, owner_steering_prompt, linked_browser_task_id,
                               not_found_reason, remind_monthly, vault_blob_ref,
                               resolution_mode, resolution_skipped_reason,
-                              created_at
+                              created_at, answered_at, revoked_at, disposed_at
                        FROM pkm_answer_requests
                        WHERE owner_user_id = :owner
                          AND status IN ('awaiting_owner_engagement', 'awaiting_owner', 'pending_resolution')
@@ -1516,6 +1684,42 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 )
                 .mappings()
                 .all()
+            )
+            if include_settled:
+                settled_rows = (
+                    connection.execute(
+                        text(
+                            """SELECT request_id, requester_user_id, question, period_start,
+                                  period_end, status, engagement_mode, format_preference,
+                                  offered_amount_cents, agreed_amount_cents,
+                                  negotiation_state, negotiation_round, negotiation_history,
+                                  escrow_id, owner_steering_prompt, linked_browser_task_id,
+                                  not_found_reason, remind_monthly, vault_blob_ref,
+                                  resolution_mode, resolution_skipped_reason,
+                                  created_at, answered_at, revoked_at, disposed_at
+                           FROM pkm_answer_requests
+                           WHERE owner_user_id = :owner
+                             AND engagement_mode = 'owner_deferred'
+                             AND (
+                               status IN ('answered', 'revoked', 'declined', 'not_found')
+                               OR (status = 'approved' AND vault_blob_ref IS NOT NULL)
+                             )
+                             AND created_at >= clock_timestamp() - interval '30 days'
+                           ORDER BY created_at DESC
+                           LIMIT :lim"""
+                        ),
+                        {"owner": owner_user_id, "lim": max(1, min(int(settled_limit), 50))},
+                    )
+                    .mappings()
+                    .all()
+                )
+                seen_ids = {str(r["request_id"]) for r in rows}
+                for sr in reversed(settled_rows):
+                    if str(sr["request_id"]) not in seen_ids:
+                        rows.append(sr)
+                rows.sort(key=lambda r: r.get("created_at") or 0)
+            grant_map = read_grant_summary_map(
+                connection, request_ids=[str(r["request_id"]) for r in rows]
             )
             out = []
             for row in rows:
@@ -1568,6 +1772,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     "currencyLabel": HUSSH_COIN_DISPLAY_NAME,
                     "remindMonthly": bool(row.get("remind_monthly")),
                     "vaultBlobRef": row.get("vault_blob_ref"),
+                    "fileGrant": grant_map.get(str(row["request_id"])),
                     "institutionName": infer_institution_from_question(row["question"]),
                     "recipientKey": (
                         {
@@ -1580,6 +1785,14 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     ),
                     "periodStart": row["period_start"].isoformat() if row["period_start"] else None,
                     "periodEnd": row["period_end"].isoformat() if row["period_end"] else None,
+                    "createdAt": row["created_at"].isoformat() if row.get("created_at") else None,
+                    "answeredAt": row["answered_at"].isoformat()
+                    if row.get("answered_at")
+                    else None,
+                    "revokedAt": row["revoked_at"].isoformat() if row.get("revoked_at") else None,
+                    "disposedAt": row["disposed_at"].isoformat()
+                    if row.get("disposed_at")
+                    else None,
                     "resolutionMode": row["resolution_mode"],
                     "resolutionSkippedReason": row["resolution_skipped_reason"],
                     "proposedScopes": [
@@ -1593,12 +1806,18 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     fmt_val = (
                         format_pref if format_pref in ("pdf", "structured", "either") else "either"
                     )
+                    effective_amount_cents = (
+                        row.get("agreed_amount_cents")
+                        if row.get("agreed_amount_cents") is not None
+                        else offered_cents
+                    )
                     entry["arrivalSurface"] = build_owner_arrival_surface(
                         request_id=str(row["request_id"]),
                         requester_name=requester_name,
                         question=row["question"],
                         format_preference=fmt_val,
-                        offered_amount_cents=int(offered_cents or 0),
+                        offered_amount_cents=int(effective_amount_cents or 0),
+                        negotiation_state=row.get("negotiation_state"),
                     )
                 out.append(entry)
             return out
@@ -1757,6 +1976,12 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     row.get("linked_browser_task_id") if row["owner_user_id"] == user_id else None
                 ),
                 "notFoundReason": row.get("not_found_reason"),
+                "revokedAt": row["revoked_at"].isoformat() if row.get("revoked_at") else None,
+                "disposedAt": row["disposed_at"].isoformat() if row.get("disposed_at") else None,
+                "disposed": bool(
+                    row.get("status") == "revoked" and row.get("disposed_at") is not None
+                ),
+                "revocationReason": row.get("revocation_reason"),
                 "currencyLabel": HUSSH_COIN_DISPLAY_NAME,
                 "requesterKeyReady": bool(row["requester_key_ready"]),
                 "deliveryRecipientKeyId": row["delivery_recipient_key_id"],
@@ -1801,6 +2026,9 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                             if not entry["approved"]
                         ],
                     }
+            grant_lookup = read_grant_summary_map(connection, request_ids=[request_id])
+            if request_id in grant_lookup:
+                result["fileGrant"] = grant_lookup[request_id]
             return result
 
         return await self._transaction(read)
@@ -1848,6 +2076,218 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
 
         await self._transaction(write)
         return {"declined": True}
+
+    async def revoke_and_dispose(
+        self,
+        *,
+        owner_user_id: str,
+        request_id: str,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Revoke an approved or delivered answer and purge its server-side ciphertext row.
+
+        Owner-scoped and atomic: deletes the delivered envelope row in
+        ``pkm_answer_deliveries`` (ciphertext, iv, ephemeral key, vault_blob_ref)
+        and clears ``pkm_answer_requests.vault_blob_ref`` while leaving the owner's
+        own Private Files untouched. Any unsettled escrow or pre-delivery payment
+        is refunded in the same transaction. Already-revoked rows return idempotently.
+        """
+        clean_reason = _validate_negotiation_note(reason)
+
+        def write(connection):
+            row = self._row(
+                connection,
+                """SELECT request_id, owner_user_id, requester_user_id, status,
+                          escrow_id, revoked_at, disposed_at, revocation_reason
+                   FROM pkm_answer_requests
+                   WHERE request_id = :request AND owner_user_id = :owner
+                   FOR UPDATE""",
+                {"request": request_id, "owner": owner_user_id},
+            )
+            if row is None:
+                raise AnswerRequestError("request_unavailable")
+            if row["status"] == "revoked":
+                # Ensure no residual staged/delivered envelope remains even on replay.
+                replay_delete_target = release_envelope_in_tx(connection, request_id=request_id)
+                connection.execute(
+                    text("DELETE FROM pkm_answer_deliveries WHERE request_id = :request"),
+                    {"request": request_id},
+                )
+                return (
+                    None,
+                    replay_delete_target,
+                    {
+                        "revoked": True,
+                        "disposed": True,
+                        "alreadyRevoked": True,
+                        "requestId": request_id,
+                        "status": "revoked",
+                        "revokedAt": row["revoked_at"].isoformat()
+                        if row.get("revoked_at")
+                        else None,
+                        "disposedAt": row["disposed_at"].isoformat()
+                        if row.get("disposed_at")
+                        else None,
+                        "revocationReason": row.get("revocation_reason"),
+                        "deletedDeliveryRows": 0,
+                        "ownerFilePreserved": True,
+                    },
+                )
+            if row["status"] not in {"approved", "answering", "answered"}:
+                raise AnswerRequestError("request_not_revocable")
+
+            # Delete wrapped-DEK envelope FIRST (0ms access cut), flag sibling live grants
+            # for forward-secrecy DEK rotation, and decrement object refcount.
+            grant_revoke = revoke_grant_in_tx(connection, request_id=request_id)
+            shared_delete_target = release_envelope_in_tx(connection, request_id=request_id)
+            deleted = connection.execute(
+                text("DELETE FROM pkm_answer_deliveries WHERE request_id = :request"),
+                {"request": request_id},
+            ).rowcount
+
+            updated = self._row(
+                connection,
+                """UPDATE pkm_answer_requests
+                   SET status = 'revoked',
+                       vault_blob_ref = NULL,
+                       revoked_at = clock_timestamp(),
+                       disposed_at = clock_timestamp(),
+                       revocation_reason = :reason,
+                       updated_at = clock_timestamp()
+                   WHERE request_id = :request
+                   RETURNING revoked_at, disposed_at""",
+                {"request": request_id, "reason": clean_reason},
+            )
+            escrow_refund = None
+            if row["status"] != "answered":
+                if row.get("escrow_id") is not None:
+                    escrow_refund = refund_escrow(connection, request_id=request_id)
+                file_refund(connection, request_id, "owner_revoked")
+
+            self._feed(
+                connection,
+                user_id=row["requester_user_id"],
+                event_type="answer_request_revoked",
+                request_id=request_id,
+                status="revoked",
+            )
+            return (
+                row["requester_user_id"],
+                shared_delete_target,
+                {
+                    "revoked": True,
+                    "disposed": True,
+                    "alreadyRevoked": False,
+                    "requestId": request_id,
+                    "status": "revoked",
+                    "revokedAt": updated["revoked_at"].isoformat()
+                    if updated and updated.get("revoked_at")
+                    else None,
+                    "disposedAt": updated["disposed_at"].isoformat()
+                    if updated and updated.get("disposed_at")
+                    else None,
+                    "revocationReason": clean_reason,
+                    "deletedDeliveryRows": int(deleted or 0),
+                    "ownerFilePreserved": True,
+                    "escrowRefund": escrow_refund,
+                    **(
+                        {
+                            "siblingsFlaggedForRotation": grant_revoke[
+                                "siblingsFlaggedForRotation"
+                            ],
+                        }
+                        if grant_revoke is not None
+                        else {}
+                    ),
+                },
+            )
+
+        requester_uid, shared_delete_target, payload = await self._transaction(write)
+        if shared_delete_target is not None:
+            disposal = await self._shared_relay().finalize_object_deletion(shared_delete_target)
+            payload["sharedObjectState"] = disposal["state"]
+            payload["sharedObjectDisposed"] = bool(disposal["disposed"])
+        if requester_uid:
+            await self._emit_zero_pii_event(
+                recipient_user_id=requester_uid,
+                event_type="answer_request_revoked",
+                resource_id=request_id,
+            )
+        return payload
+
+    async def list_owner_requests_for_chat(
+        self,
+        *,
+        owner_user_id: str,
+        statuses: tuple[str, ...] | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Read owner-scoped open-ended requests (active or delivered) with zero ciphertext."""
+        safe_limit = max(1, min(int(limit), 50))
+        allowed = statuses or (
+            "awaiting_owner_engagement",
+            "pending_resolution",
+            "awaiting_owner",
+            "approved",
+            "answering",
+            "answered",
+        )
+
+        def read(connection):
+            rows = (
+                connection.execute(
+                    text(
+                        """SELECT r.request_id, r.requester_user_id, r.question, r.status,
+                                  r.offered_amount_cents, r.agreed_amount_cents, r.amount_cents,
+                                  r.negotiation_state, r.negotiation_round, r.negotiation_history,
+                                  r.vault_blob_ref,
+                                  r.created_at, r.answered_at, r.revoked_at,
+                                  COALESCE(i.display_name, 'Connected person') AS requester_label
+                           FROM pkm_answer_requests r
+                           LEFT JOIN actor_identity_cache i ON i.user_id = r.requester_user_id
+                           WHERE r.owner_user_id = :owner
+                             AND r.status = ANY(:statuses)
+                           ORDER BY COALESCE(r.answered_at, r.updated_at, r.created_at) DESC
+                           LIMIT :limit"""
+                    ),
+                    {"owner": owner_user_id, "statuses": list(allowed), "limit": safe_limit},
+                )
+                .mappings()
+                .all()
+            )
+            items: list[dict[str, Any]] = []
+            for row in rows:
+                blob = (
+                    row.get("vault_blob_ref")
+                    if isinstance(row.get("vault_blob_ref"), dict)
+                    else None
+                )
+                items.append(
+                    {
+                        "requestId": str(row["request_id"]),
+                        "requesterUserId": str(row["requester_user_id"]),
+                        "requesterLabel": str(row["requester_label"] or "Connected person"),
+                        "question": str(row["question"] or ""),
+                        "status": str(row["status"] or ""),
+                        "offeredAmountCents": row.get("offered_amount_cents"),
+                        "agreedAmountCents": row.get("agreed_amount_cents"),
+                        "amountCents": row.get("amount_cents"),
+                        "negotiationState": str(row.get("negotiation_state") or "none"),
+                        "negotiationRound": int(row.get("negotiation_round") or 0),
+                        "negotiationHistory": (
+                            list(row["negotiation_history"])
+                            if isinstance(row.get("negotiation_history"), list)
+                            else []
+                        ),
+                        "fileName": str(blob.get("fileName") or "").strip() if blob else None,
+                        "answeredAt": row["answered_at"].isoformat()
+                        if row.get("answered_at")
+                        else None,
+                    }
+                )
+            return items
+
+        return await self._transaction(read)
 
     # --------------------------------------------------------------- answer
 
@@ -2194,6 +2634,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 """SELECT d.recipient_key_id, d.ciphertext, d.iv,
                           d.sender_ephemeral_public_key_jwk, d.algorithm,
                           d.source_revisions, d.has_content, d.source_kind, d.vault_blob_ref,
+                          d.shared_object_id,
                           r.request_id, r.status, r.terms_digest, r.amount_cents, r.escrow_id
                    FROM pkm_answer_deliveries d
                    JOIN pkm_answer_requests r ON r.request_id = d.request_id
@@ -2215,9 +2656,33 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             )
             if not is_free_vault_blob:
                 PkmAnswerPaymentService.require_paid_answer(connection, row)
+            if row.get("shared_object_id") is not None:
+                active_env = (
+                    connection.execute(
+                        text(
+                            """SELECT o.state, o.expires_at
+                           FROM shared_cipher_envelopes e
+                           JOIN shared_cipher_objects o ON o.object_id = e.object_id
+                           WHERE e.request_id = :request
+                             AND e.recipient_user_id = :requester"""
+                        ),
+                        {"request": request_id, "requester": requester_user_id},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if active_env is None or active_env["state"] != "active":
+                    raise AnswerRequestError("answer_unavailable")
+                if active_env["expires_at"] is not None and active_env[
+                    "expires_at"
+                ] <= datetime.now(UTC):
+                    raise AnswerRequestError("shared_object_expired")
             return row
 
         row = await self._transaction(read)
+        shared_obj_id = (
+            str(row["shared_object_id"]) if row.get("shared_object_id") is not None else None
+        )
         return {
             "recipientKeyId": row["recipient_key_id"],
             "ciphertext": row["ciphertext"],
@@ -2232,6 +2697,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             "hasContent": row["has_content"],
             "sourceKind": row.get("source_kind") or "pkm_answer",
             "vaultBlobRef": row.get("vault_blob_ref"),
+            "sharedObjectId": shared_obj_id,
         }
 
     # --------------------------------------------------------------- cancel

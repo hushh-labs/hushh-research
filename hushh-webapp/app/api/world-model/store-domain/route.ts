@@ -7,6 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Forward to backend
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8001";
+    const backendUrl = getPythonApiUrl(request);
     const backendResponse = await fetch(
       `${backendUrl}/api/world-model/store-domain`,
       {

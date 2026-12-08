@@ -25,7 +25,10 @@ const session = vi.hoisted(() => ({
   recentScope: "scope",
   rememberRecent: () => undefined,
   mailItems: [] as unknown[],
-  chooseScanWindow: () => undefined,
+  chooseScanWindow: vi.fn(),
+  choose: vi.fn(),
+  viewAll: false,
+  lanes: [] as unknown[],
 }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
 const vault = vi.hoisted(() => ({ unlocked: true }));
@@ -159,6 +162,7 @@ describe("asking for a reply on a card", () => {
     mount(onDraft);
     panel.props!.onDraft({ key: "att_1", sourceId: source("lead"), draft: null });
     expect(onDraft).toHaveBeenCalledWith({
+      account: "acct",
       sourceId: source("lead"),
       title: "Confirm the quote",
       expectation: "Reply covering these open requests: Confirm the quote; Share the photos",
@@ -405,6 +409,138 @@ describe("the owner's decisions about the Overview", () => {
     mount();
     view().scanWindow.onChoose(30);
     expect(choose).toHaveBeenCalledWith(30);
+    Object.assign(session, { chooseScanWindow: () => undefined });
+  });
+});
+
+describe("All Mail", () => {
+  const second = { accountId: "acct2", credentialId: "cred2", email: "work@example.com" } as unknown as PrivateMailAccount;
+  const quote = (id: string) => ({ sourceId: source(id), from: "Maya", on: "2026-12-01", direction: "received", quote: "Please send it." });
+  const card = (id: string, level: "urgent" | "routine", person = "Maya") => ({
+    id, kind: "reply", title: `Card ${id}`, reason: "r", context: null, person, due: null, term: null, priority: { level, why: "w" },
+    action: { kind: "draft_reply", sourceId: source(id), draft: null }, evidence: [quote(id)], obligations: [],
+  });
+  const lane = (who: PrivateMailAccount, brief: unknown, extra: Record<string, unknown> = {}) => ({ mailbox: who, brief, updating: false, error: false, ...extra });
+  const brief = (attention: unknown[], extra: Record<string, unknown> = {}) => ({
+    account: "x", generatedAt: "2026-12-06T08:00:00.000Z", coverage: { messages: 3, windowDays: 7, mayBePartial: false },
+    attention, updates: [], reminders: [], ...extra,
+  });
+  afterEach(() => Object.assign(session, { viewAll: false, lanes: [], brief: undefined }));
+
+  it("shows every mailbox's cards in one order, each marked with its mailbox", async () => {
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [
+        lane(mailbox, brief([card("a_routine", "routine"), card("a_urgent", "urgent")])),
+        lane(second, brief([card("b_urgent", "urgent")])),
+      ],
+    });
+    mount();
+    await screen.findByTestId("brief-stub");
+    const props = panel.props as unknown as { attention: { id: string; origin: { account: string; address: string } }[]; brief: { data: { coverage: { messages: number }; account: string } } };
+    expect(props.attention.map((item) => item.id)).toEqual(["a_urgent", "b_urgent", "a_routine"]);
+    expect(props.attention.map((item) => item.origin.account)).toEqual(["acct", "acct2", "acct"]);
+    expect(props.brief.data.coverage.messages).toBe(6);
+    expect(props.brief.data.account).toBe("all");
+  });
+
+  it("takes a decision in the mailbox the card belongs to, never the one that is open", async () => {
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [lane(mailbox, brief([])), lane(second, brief([card("b_card", "urgent")]))],
+    });
+    mount();
+    await screen.findByTestId("brief-stub");
+    const props = panel.props as unknown as { cardActions: { dismiss: (item: unknown) => Promise<void> }; attention: unknown[] };
+    await act(async () => { await props.cardActions.dismiss(props.attention[0]); });
+    expect(decide).toHaveBeenCalledTimes(1);
+    const input = decide.mock.calls[0]![1] as { meta: { account: string; connection: string } };
+    expect(input.meta).toMatchObject({ account: "acct2", connection: "cred2" });
+  });
+
+  it("hides what the owner dismissed in one mailbox from that mailbox only", async () => {
+    const same = card("same", "urgent");
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [lane(mailbox, brief([same])), lane(second, brief([same]))],
+      mailItems: [{
+        id: "mail_item:acct:cred:attention:same", title: "Task same", type: "automatic", date: null, time: null, status: "deleted",
+        sourceAgent: "gmail", sourceId: null, link: null, notes: null, createdAt: "", updatedAt: "", completedAt: null, deletedAt: null,
+        mailReminder: { account: "acct", connection: "cred", subject: "attention", item: "same", state: "dismissed", stamp: source("same"), source: null },
+      }],
+    });
+    mount();
+    await screen.findByTestId("brief-stub");
+    const props = panel.props as unknown as { attention: { origin: { account: string } }[] };
+    expect(props.attention.map((item) => item.origin.account)).toEqual(["acct2"]);
+  });
+
+  it("opens an email from the mailbox that holds it", async () => {
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [lane(mailbox, brief([card("a_card", "routine")])), lane(second, brief([card("b_card", "urgent")]))],
+    });
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(() => panel.props!.onWhy({ title: "Card b_card", evidence: [quote("b_card")], openFirst: true }));
+    await screen.findByTestId("brief-message-body");
+    expect(service.open).toHaveBeenCalledTimes(1);
+    expect(service.open.mock.calls[0]![0]).toMatchObject({ account: "acct2", connection: "cred2" });
+  });
+
+  it("names the mailbox a draft belongs to", async () => {
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [lane(mailbox, brief([card("a_card", "routine")])), lane(second, brief([card("b_card", "urgent")]))],
+    });
+    const onDraft = vi.fn();
+    mount(onDraft);
+    await screen.findByTestId("brief-stub");
+    panel.props!.onDraft({ key: "b_card", sourceId: source("b_card"), draft: null });
+    expect(onDraft.mock.calls[0]![0]).toMatchObject({ account: "acct2", title: "Card b_card" });
+  });
+
+  it("lists no mailboxes at the top of All Mail when every mailbox was read", async () => {
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [lane(mailbox, brief([card("a_card", "routine")])), lane(second, brief([card("b_card", "urgent")]))],
+    });
+    mount();
+    await screen.findByTestId("brief-stub");
+    expect(screen.queryByTestId("mailbox-status")).toBeNull();
+    expect(screen.queryByText("Nothing waiting")).toBeNull();
+  });
+
+  it("shows a mailbox that failed without hiding the others, and asks one mailbox's window on its own", async () => {
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [
+        lane(mailbox, brief([card("a_card", "routine")])),
+        lane(second, undefined, { error: true }),
+      ],
+    });
+    mount();
+    await screen.findByTestId("brief-stub");
+    // Only the mailbox that failed is named; the healthy one is never listed.
+    expect(screen.getAllByTestId("mailbox-status-row")).toHaveLength(1);
+    expect(screen.getByText("Could not check")).toBeVisible();
+    const props = panel.props as unknown as { brief: { status: string; data: { attention: unknown[] } } };
+    expect(props.brief.status).toBe("ready");
+    expect(props.brief.data.attention).toHaveLength(1);
+
+    Object.assign(session, {
+      lanes: [
+        lane(mailbox, brief([card("a_card", "routine")])),
+        lane(second, brief([], { window: { days: null, needed: true } })),
+      ],
+    });
+    cleanup();
+    mount();
+    await screen.findByTestId("brief-stub");
+    const choose = vi.fn();
+    Object.assign(session, { chooseScanWindow: choose });
+    fireEvent.click(screen.getByTestId("scan-window-continue"));
+    expect(choose).toHaveBeenCalledWith(7, { accountId: "acct2", credentialId: "cred2" });
     Object.assign(session, { chooseScanWindow: () => undefined });
   });
 });

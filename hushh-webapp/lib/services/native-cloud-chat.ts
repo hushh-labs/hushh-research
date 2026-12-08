@@ -68,6 +68,7 @@ export async function streamNativeCloudChat(input: {
   let lastMessageId: string | undefined;
   const browserReceipts = new Set<string>();
   let lastLocationProposalId: string | undefined;
+  let goalPlanDelivered = false;
   let sentPortfolioResult = false;
   liveness.start();
   try {
@@ -175,7 +176,7 @@ export async function streamNativeCloudChat(input: {
         handlers.onStart?.({ conversationId });
       }
       if (!started && output.status !== "error") throw new Error("POD_CHAT_REQUEST_INVALID");
-      const { portfolioContext, ...visible } = output;
+      const { portfolioContext, goalPlanProposal, ...visible } = output;
       if (portfolioContext && input.portfolio && !sentPortfolioResult) {
         sentPortfolioResult = true;
         handlers.onReceiptPrivate?.("portfolio");
@@ -208,6 +209,10 @@ export async function streamNativeCloudChat(input: {
       if (output.locationChatProposal && output.locationChatProposal.id !== lastLocationProposalId) {
         lastLocationProposalId = output.locationChatProposal.id;
         handlers.onLocationProposal?.(output.locationChatProposal);
+      }
+      if (goalPlanProposal && !goalPlanDelivered) {
+        goalPlanDelivered = true;
+        handlers.onGoalPlanProposal?.(goalPlanProposal);
       }
       handlers.onNativeOutput?.(visible);
     }, (receipt, sessionId) => {

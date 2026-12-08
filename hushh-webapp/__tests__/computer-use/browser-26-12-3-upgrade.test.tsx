@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 import { describe, expect, it, vi } from "vitest";
+import { render } from "@testing-library/react";
+import { useRef } from "react";
+import {
+  snapAutoFitViewport,
+  useAutoFitBrowserViewport,
+} from "@/components/computer-use/computer-use-viewport";
+import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
 import { parseComputerUseSnapshot } from "@/lib/computer-use/direct-transport";
 import {
   PAUSE_REASON_COPY,
@@ -131,5 +138,72 @@ describe("26.12.3 Sandbox Browser frontend WS stream, pause reasons & snapshot p
     expect(normalizeStreamTabs(onMeta.mock.calls[0]?.[0]?.tabs)).toEqual([
       { tabId: "tab_1", url: "https://example.com/", title: "Ex", active: true },
     ]);
+  });
+
+  it("snaps auto-fit viewports to 16px multiples and resizes live owner sessions without interrupting input", async () => {
+    expect(snapAutoFitViewport(846, 812)).toEqual({ width: 848, height: 816 });
+    expect(snapAutoFitViewport(120, 100)).toEqual({ width: 320, height: 240 });
+    expect(snapAutoFitViewport(2400, 1600)).toEqual({ width: 1920, height: 1080 });
+
+    vi.useFakeTimers();
+    try {
+      const inputMock = vi.fn().mockResolvedValue(undefined);
+      const fakeController = {
+        getSnapshot: () => ({
+          verified: true,
+          pending: false,
+          controlling: false,
+          snapshot: {
+            controlOwner: "owner",
+            viewport: { width: 1280, height: 720 },
+            review: null,
+            credentialEntryActive: false,
+          },
+        }),
+        input: inputMock,
+      } as unknown as ComputerUseTaskController;
+
+      const interacting = { current: true };
+      function Harness() {
+        const ref = useRef<HTMLDivElement | null>(null);
+        useAutoFitBrowserViewport({
+          controller: fakeController,
+          surface: ref,
+          enabled: true,
+          mode: "auto",
+          interactingRef: interacting,
+        });
+        return <div ref={ref} data-testid="pane" />;
+      }
+
+      const rectSpy = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockReturnValue({
+          width: 846,
+          height: 812,
+          top: 0,
+          left: 0,
+          right: 846,
+          bottom: 812,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        });
+      render(<Harness />);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(inputMock).not.toHaveBeenCalled();
+
+      interacting.current = false;
+      await vi.advanceTimersByTimeAsync(400);
+      expect(inputMock).toHaveBeenCalledTimes(1);
+      expect(inputMock).toHaveBeenCalledWith({
+        operation: "resize",
+        width: 848,
+        height: 816,
+      });
+      rectSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

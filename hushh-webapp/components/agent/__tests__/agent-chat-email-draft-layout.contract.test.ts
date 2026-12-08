@@ -84,6 +84,9 @@ function historyCallbacks() {
     setConversations: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn(), promise: vi.fn() },
     historyInteractionDisabled: false, conversationId: "selected-chat", conversationIdRef: { current: "selected-chat" },
+    pinnedOneConversationIdRef: { current: null as string | null },
+    pendingMainChatIdRef: { current: null as string | null },
+    setPendingMainChatId: vi.fn(),
     currentDraftRef: { current: { input: "Unsent synthetic draft", attachment: { text: "Synthetic attachment" } } },
     chatMemory: { withdrawConversation: vi.fn(async () => undefined) },
     handleHistoryDrawerOpenChange: vi.fn(), handleCreateNewChat: vi.fn(),
@@ -140,7 +143,10 @@ describe("History caller authority", () => {
     deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
     await callbacks.handleDeleteConversation("selected-chat");
     expect(deps.chatMemory.withdrawConversation).toHaveBeenCalledWith("selected-chat");
-    expect(deps.handleCreateNewChat).toHaveBeenCalledWith({ triggerMemory: false });
+    expect(deps.handleCreateNewChat).toHaveBeenCalledWith({
+      triggerMemory: false,
+      oneStreamDraft: false,
+    });
     expect(deps.setConversations).toHaveBeenCalledTimes(1);
     expect(deps.clearAgentChatHistoryCache).toHaveBeenCalledWith("history-owner", { includeDevice: true });
     expect(deps.clearAgentChatHistoryCache.mock.invocationCallOrder[0]).toBeLessThan(deps.warmAgentChatHistoryCache.mock.invocationCallOrder[0]);
@@ -238,6 +244,11 @@ describe("Initial history warm return", () => {
         setPendingMainChatId: vi.fn(),
         isOneStreamDraftRef: { current: true },
         setIsOneStreamDraft: vi.fn(),
+        initialBottomPinPendingRef: { current: false },
+        lastInitialPinnedConversationIdRef: { current: null },
+        transcriptUserScrollRef: { current: false },
+        transcriptStuckToEndRef: { current: false },
+        recoveryScrollTopRef: { current: null },
       };
       const restore = new Function(...Object.keys(deps), compiled)(...Object.values(deps)) as () => Promise<void>;
       const pending = restore();

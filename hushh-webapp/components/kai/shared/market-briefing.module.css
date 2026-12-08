@@ -89,8 +89,8 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
-  font-size: var(--type-row-label-size);
-  line-height: var(--type-row-label-line);
+  font-size: 13px;
+  line-height: 19px;
   font-weight: 600;
 }
 .newsMetadata { display: block; margin-top: 6px; font-size: 12px; line-height: 18px; font-weight: 400; color: var(--muted-foreground); }

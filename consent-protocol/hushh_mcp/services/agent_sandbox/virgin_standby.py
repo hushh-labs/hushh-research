@@ -352,15 +352,20 @@ class VirginStandbyRuntime:
                         os.environ.setdefault("POD_HOST_KIND", "gcp_ace")
 
                     deploy_env = str(payload.get("deploy_env") or "").strip().lower()
-                    if deploy_env in {"dev", "development", "uat"}:
+                    if deploy_env in {"dev", "development", "uat", "production"}:
                         os.environ["HUSHH_DEPLOY_ENV"] = deploy_env
                         if not (os.environ.get("ENVIRONMENT") or "").strip():
                             os.environ["ENVIRONMENT"] = (
-                                "uat" if deploy_env == "uat" else "development"
+                                "production"
+                                if deploy_env == "production"
+                                else ("uat" if deploy_env == "uat" else "development")
                             )
-                        if (os.environ.get("POD_HOST_KIND") or "").strip() == "gcp_ace" or (
-                            os.environ.get("ACE_SANDBOX_ID") or ""
-                        ).strip():
+                        if deploy_env == "production":
+                            os.environ.setdefault("ONE_MAIN_CHAT_LOCATION_ENABLED", "true")
+                        if deploy_env in {"dev", "development", "uat"} and (
+                            (os.environ.get("POD_HOST_KIND") or "").strip() == "gcp_ace"
+                            or (os.environ.get("ACE_SANDBOX_ID") or "").strip()
+                        ):
                             os.environ.setdefault("POD_COMPUTER_USE_ENABLED", "true")
                             raw_rev = str(
                                 payload.get("sandbox_revision")

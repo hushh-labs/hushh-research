@@ -23,7 +23,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => ({}));
-    const backendUrl = getPythonApiUrl();
+    const backendUrl = getPythonApiUrl(request);
 
     const response = await fetch(`${backendUrl}/api/notifications/unregister`, {
       method: "DELETE",

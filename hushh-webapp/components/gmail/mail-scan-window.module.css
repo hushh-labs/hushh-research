@@ -31,16 +31,6 @@
 .option:focus-within { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .radio { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--app-accent); }
 .label { flex: 1; font-size: 16px; line-height: 22px; font-weight: 550; }
-.badge {
-  flex: none;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--app-accent);
-  color: var(--app-accent-fg);
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 650;
-}
 .continue {
   display: inline-flex;
   min-height: 48px;

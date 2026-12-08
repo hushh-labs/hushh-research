@@ -34,6 +34,8 @@ import styles from "./one-setup-hub.module.css";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { isPersonalAgentReadyFromCachedFeed } from "@/lib/feed/personal-agent-readiness";
 import { useVault } from "@/lib/vault/vault-context";
+import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
+import { authorizeSelectedPortfolioReview } from "@/lib/finance-sharing/portfolio-review-authorization";
 import {
   isOneSetupSurfaceRoute,
   normalizeInternalRouteHref,
@@ -105,6 +107,7 @@ export function OneSetupHub() {
   const initialContacts = useInitialContacts();
   const queueEntryWelcome = useOneConversationSession((state) => state.queueEntryWelcome);
   const { vaultKey, vaultOwnerToken, isVaultUnlocked, getVaultOwnerToken } = useVault();
+  const { capture: capturePortfolioReviewOwner } = useFinanceShareContext();
   const { byId, isLoading, isEnriching } = useCapabilitySetupStates({
     enrichVault: true,
     enrichOauth: true,
@@ -514,6 +517,12 @@ export function OneSetupHub() {
         userId: ownerId,
         vaultKey,
         vaultOwnerToken,
+        onStatementCommitted: (snapshotId) => {
+          const owner = capturePortfolioReviewOwner();
+          if (owner?.userId === ownerId) {
+            void authorizeSelectedPortfolioReview(owner, { kind: "statement", snapshotId }).catch(() => undefined);
+          }
+        },
       });
       notifyGeminiRuntimeConfigurationChanged(ownerId);
 
@@ -597,6 +606,7 @@ export function OneSetupHub() {
     vaultKey,
     vaultOwnerToken,
     getVaultOwnerToken,
+    capturePortfolioReviewOwner,
   ]);
 
   useEffect(() => {

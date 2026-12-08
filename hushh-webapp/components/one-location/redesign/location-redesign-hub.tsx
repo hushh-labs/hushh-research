@@ -93,6 +93,7 @@ import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import {
   Dialog,
@@ -130,7 +131,7 @@ import type {
   OneLocationShareDurationMode,
   PlainLocationPoint,
 } from "@/lib/one-location/types";
-import { NativeLocationRoute, NativeLocationLayer, nativeLocationDurationRows, useNativeLocationEnabled, useNativeLocationPaneActive } from "./native-location-workspace";
+import { NativeLocationRoute, NativeLocationLayer, NativeLocationReactOnly, nativeLocationDurationRows, useNativeLocationEnabled, useNativeLocationPaneActive } from "./native-location-workspace";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
 import { LocationHeaderActions, LocationPrimaryShareCard, LocationRequestDurationHeader } from "./location-hub-summary";
 import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
@@ -1874,12 +1875,18 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
         onOpenSettings={vm.onOpenLocationSettings}
       />
 
-      <TopShellTabs
-        tabSet={{
-          ...LOCATION_TAB_DEFINITION,
-          activeValue: tab,
-        }}
-      />
+      <NativeLocationReactOnly>
+        <TopBarRouteExtension width="agent">
+          <div data-top-chrome-collapse-consumer="">
+            <TopShellTabs
+              tabSet={{
+                ...LOCATION_TAB_DEFINITION,
+                activeValue: tab,
+              }}
+            />
+          </div>
+        </TopBarRouteExtension>
+      </NativeLocationReactOnly>
 
       <div className="-mx-[var(--page-inline-gutter-standard)]">
         <SwipeViews

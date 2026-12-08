@@ -1553,12 +1553,18 @@ export function storedMessageToAgentMessage(
           messageId: message.id,
         })
       : undefined;
+  const normalizedDisplayText =
+    message.role === "assistant" && /^agent turn cancell?ed\.?$/i.test(displayText.trim())
+      ? connectorRead
+        ? ""
+        : "Stopped before replying. Try again."
+      : displayText;
   return {
     id: message.id,
     ...(compactActivityReceipts(message.metadata?.compactActivityReceipts).length ? { compactActivityReceipts: compactActivityReceipts(message.metadata?.compactActivityReceipts) } : {}),
     serverMessageId: message.role === "assistant" ? message.id : undefined,
     role: message.role,
-    text: displayText,
+    text: normalizedDisplayText,
     ...(message.metadata?.locationChatProposal ? { locationChatProposal: message.metadata.locationChatProposal } : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
@@ -1752,4 +1758,46 @@ export function agentMessagesToStoredMessages(
     });
   }
   return result;
+}
+
+/**
+ * Normalizes orphaned in-memory `status: "streaming"` assistant turns (for
+ * example after an iOS background detach whose restore failed or expired, or
+ * before appending a newer turn) so historical bubbles like Mail briefs never
+ * stay stuck displaying a thinking indicator. Drops empty `reattach-*` placeholders.
+ */
+export function settleStaleStreamingMessages(
+  messages: AgentMessage[],
+): AgentMessage[] {
+  let changed = false;
+  const settled: AgentMessage[] = [];
+  for (const message of messages) {
+    const isEmptyReattach =
+      message.id.startsWith("reattach-") &&
+      !message.text.trim() &&
+      !message.structuredExperiences?.length &&
+      !message.structuredExperience &&
+      !message.locationChatProposal &&
+      !message.sources?.length;
+    if (isEmptyReattach) {
+      changed = true;
+      continue;
+    }
+    if (message.role === "assistant" && message.status === "streaming") {
+      changed = true;
+      settled.push({
+        ...message,
+        status: "done",
+        isThinkingStreaming: false,
+        streamEvents: message.streamEvents?.length
+          ? message.streamEvents.map((event) =>
+              event.status === "running" ? { ...event, status: "done" as const } : event,
+            )
+          : message.streamEvents,
+      });
+      continue;
+    }
+    settled.push(message);
+  }
+  return changed ? settled : messages;
 }

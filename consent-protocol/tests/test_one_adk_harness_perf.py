@@ -812,7 +812,7 @@ def test_native_mail_brief_only_displays_cited_findings_in_dev(monkeypatch):
     surface = json.loads(frame[6:])["content"]["parts"][0]["functionResponse"]["response"]
     card = surface["validated_a2ui_json"][0]["createSurface"]
     assert card["catalogId"] == "hussh.ai:morphy-one/v1"
-    assert card["components"][1]["rows"] == [["Review contract", "active", "mail:1"]]
+    assert card["components"][1]["rows"] == [["Review contract", "active"]]
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
     assert encode_native_chat_output(event) == b""
 
@@ -849,6 +849,30 @@ def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn
         ),
     )
     assert encode_native_chat_output(malformed, location_chat_review=True) == b""
+
+
+def test_native_goal_plan_projects_only_valid_review_fields():
+    from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, propose_goal_plan
+
+    proposal = propose_goal_plan("Plan launch", "Agenda approved", ["Draft agenda"])
+
+    def event(result):
+        return Event(
+            author="one",
+            content=genai_types.Content(
+                parts=[
+                    genai_types.Part.from_function_response(name=GOAL_PLAN_TOOL, response=result)
+                ]
+            ),
+        )
+
+    source = event({"result": {**proposal, "taskIds": ["untrusted-id"]}})
+    projected = json.loads(encode_native_chat_output(source)[6:])
+    assert projected["content"]["parts"] == [
+        {"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}}
+    ]
+    assert encode_native_chat_output(event({**proposal, "steps": [""]})) == b""
+    assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
 
 
 @pytest.mark.parametrize("location_chat_review", [False, True])

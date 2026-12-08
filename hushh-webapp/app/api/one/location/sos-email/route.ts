@@ -262,7 +262,7 @@ export async function POST(request: NextRequest) {
   };
   try {
     const upstream = await fetch(
-      `${getPythonApiUrl()}/api/one/location/sos-email-recipients`,
+      `${getPythonApiUrl(request)}/api/one/location/sos-email-recipients`,
       {
         method: "POST",
         headers: {

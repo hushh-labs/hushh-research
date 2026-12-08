@@ -1,47 +1,41 @@
-# Hussh One Visual Taste Benchmark & Anti-Slop Contract
+# hussh One Visual Taste Benchmark & Quiet Precision Index
 
-## Canonical Aesthetic Lineage
+`hussh One` follows **one** cohesive visual language across web, hybrid iOS/Android, and `hussh.ai:morphy-one/v1` generative A2UI surfaces: **Quiet Precision**. Do not mix competing style metrics across external skills.
 
-Hussh One follows one unified visual craft standard across every web and native surface:
+## The Five Canonical Pillars
 
-- **Apple Private Cloud + Apple HIG:** calm matte luminance, optical alignment, progressive top-bar blur dissolution, respectful restraint, zero visual noise.
-- **Linear + Vercel Geist:** crisp `1px` hairline borders (`border-black/[0.08]` / `dark:border-white/[0.09]`), tight density, calibrated control heights, right-aligned `tabular-nums` financial typography, and clean micro-contrast between surface layers.
-- **Code-Owned Open-Source Primitives:** Base UI / Radix accessibility semantics, shadcn/ui code-owned variants, Origin UI / Kibo UI structured card & metric patterns, and Emil Kowalski / Impeccable anti-slop craft constraints.
+1. **Foundation & Tokens:** [quiet-precision-foundation.md](./quiet-precision-foundation.md) (`Google Sans Flex` variable font, `400 / 500 / 600` ladder, `11.5px` floor, `tabular-nums`, `{Light #f7f6f3 / #ffffff, Obsidian Dark #0e0e10 / #161619} x {Molten Gold, iOS Blue}`, single flat elevated surface layer, unified `rounded-full` pill buttons).
+2. **A2UI Representation Archetypes:** [a2ui-representation-archetypes.md](./a2ui-representation-archetypes.md) (Ticket Pass, Live Cinema Stage, Editorial Mail Digest, Visual Calendar Time-Block, Editorial Wallet Ledger, Document Specimen, Compact Activity Receipt, reactive `@path` bindings, programmatic `validate_surface_message` enforcement against `morphy-one.v1.catalog.json`).
+3. **Density, Optics & Mobile Native Craft:** [density-optics-mobile-craft.md](./density-optics-mobile-craft.md) (`8px` intra-group / `18 to 20px` inter-group `2x+` rhythm, concentric radii, `16px` non-zooming mobile inputs, `overscroll-behavior: contain`, `scroll-pt-*`, tap-accessible disclosures, user-owned chat scroll, `<= 150ms` `@starting-style` and `grid-template-rows` transitions).
+4. **Adversarial QA, Copy Craft & Filming:** [adversarial-qa-and-copy.md](./adversarial-qa-and-copy.md) (`break-ui` worst-case data checks, directional seller-vs-buyer copy, `learn-taste` check-over-sentence ratchets, native `1.0x` device-frame filming).
+5. **Motion & GPU Performance:** [render-performance-kernel.md](./render-performance-kernel.md) (`transform`/`opacity` only, WAAPI compositor springs, flat press + GPU `MaterialRipple`, `0ms` Frame-1 feedback, `--z-*` ladder).
 
-## Live Visual Reference (Founder Sign-Off Surface)
+## Resolved Legacy Contradictions
 
-Inspect and compare every UI change against the live Reference-Design Storybook at **`/design-system`** (`hushh-webapp/components/design-system/reference-storybook.tsx`):
+- **Buttons are unified `rounded-full` pills** (`hushh-webapp/lib/ui/button-variants.ts`): `xs`/`row` `28px`, `compact`/`sm` `32px` (`36px` coarse), `default`/`standard` `36px` (`40px` coarse), `prominent`/`lg` `40px` (`44px` coarse). Earlier references to `rounded-[8..11px]` rectangular buttons are retired.
+- **Press feedback is flat opacity + GPU ripple** (guarded by `press-ripple.contract.test.tsx`); do not add press-scale bounce (`scale(0.97)`) on core `<Button>`.
+- **Top bar mask** combines an opaque solid chrome cushion spanning past the compact `One · Ready` pill with a progressive dissolve tail (`--top-fade-active`), plus `scroll-pt-*` on transcript scrollers so interactive cards never hide under the header.
+- **Casing is natural sentence case** everywhere, including table headers and metric labels.
 
-1. **Button Density & Shape Scale (`hushh-webapp/lib/ui/button-variants.ts`):**
-   - `xs`: `28px` (`h-7`, `rounded-[8px]`, `12px` medium) for dense filter toggles and micro-controls.
-   - `compact` / `sm`: `32px` (`h-8`, `rounded-[9px]`, `12.5px` medium) for toolbars (`Files`: `Upload`, `Optimize memory`, `Import archive`), footer utilities (`Check for updates`), and inline card actions (`Open`).
-   - `default` / `standard`: `36px` (`h-9`, `rounded-[10px]`, `13.5px` medium) for ordinary form, dialog, and sheet actions.
-   - `prominent`: `40px` (`h-10`, `rounded-[11px]`, `14px` semibold) exclusively for primary flow commit CTAs.
-   - `row`: `28px` (`h-7`, `rounded-full`) reserved strictly for compact inline row badges/chips; circular `icon` controls keep `rounded-full`.
-   - Coarse touch devices expand tap safety through `@media (pointer: coarse)` without bloating visual button chrome on desktop or tablet.
+## Six Non-Negotiable Quiet Precision Laws
 
-2. **Universal Top App Bar Progressive Mask Fade (`hushh-webapp/app/globals.css`):**
-   - `.ambient-chrome-mask--top` applies Agent Chat's raised-cosine progressive blur and mask dissolve (`blur(20px) saturate(180%)` fading cleanly across `--top-fade-active`) as the universal default on every signed-in and reading screen.
-   - Never reintroduce a hard opaque horizontal cutoff line or a second route-local gradient overlay.
+1. **Core symmetry:** Uniform `density` (`"default"`), matched button heights and pill radii, 50/50 `grid-cols-2` paired footers (`secondary` / `outline` left, `primary` right), uniform `ActionRow.align = "end"`, max 1 `primary` action.
+2. **Top-to-bottom reading order:** `Header -> Evidence/Body -> Optional Inputs/Steering -> Single Commitment Footer (ActionRow)`. Premature `ActionRow` above inputs is banned.
+3. **Hybrid host-wrapper slot contract:** One shared flat card shell (`18px` standard / `20px` feature), zero nested cards (`SurfaceCard` nesting depth `<= 1`), zero `!important` strip hacks where composable slots apply, footer actions hoisted below device-local inputs.
+4. **Slim single-line closed receipts:** Inline `~42px` quiet rows for closed states (`Declined`, `Not found`, `Access removed`), honest category eyebrows (never `"Shared · Declined"`), expandable chevron for details.
+5. **User-owned chat scroll:** Existing chats open at latest once (no double-pin); fresh chats start at top; sending glides prompt once below header then releases control; zero scroll hijacking during streaming or card swaps; smooth `Jump to latest` pill; GPU-only `@starting-style` / `grid-template-rows` transitions (`<= 150ms`).
+6. **Agent-native modular A2UI selection:** Plain 1 to 2 sentence prose when no structured decision or comparison helps; lazy `OneSkillToolset` skill disclosure (`a2ui-surface-composition`); programmatic fail-closed catalog enforcement in `validate_surface_message` (no false external JSON Schema draft claims).
 
-3. **Tactile Notification, Consent, and Shared-Access Cards:**
-   - Lead with a framed identity anchor (person avatar with status badge or framed semantic icon tile), crisp two-line typography (`13.5px` title + inline semantic pill + `12.5px` scope/term detail), and a horizontally balanced inline `size="compact"` action.
-   - Never render giant blank vertical voids with a tiny unframed icon in one corner and an orphaned button pushed into the bottom right.
-   - Never default to generic robotic placeholder copy (`"Ready to open from your connections."`) when sender identity, scope label, or encryption posture is available.
+## Explicit Anti-Slop Rejection List
 
-4. **Financial Surfaces & Hosting Telemetry:**
-   - Present financial summaries in aligned `tabular-nums` metric strips (`Net worth`, `Liquid cash`, `Investable`) and right-aligned numeric markdown tables with uppercase muted headers and subtle row dividers.
-   - Present active hosting tiers as living hero cards with a breathing presence indicator, zero text truncation (`360px` mobile and `370px` desktop drawer), an integrated footer check action, and zero duplicate option under `Switch hosting`.
+Inspect changes on `/design-system` across `{Light, Obsidian Dark} x {Molten Gold, iOS Blue} x {390px, 1440px}` and reject any diff containing:
 
-## Explicit Anti-Slop Rejection List (Distilled from Impeccable & Emil Kowalski)
-
-Reject any UI diff that introduces:
-
-1. **Bloated 44px-56px visual pills** on toolbars, utility buttons, or card actions where `32px` (`compact`) or `36px` (`standard`) belongs.
-2. **Dead-void cards** where more than half the card area is empty whitespace separating a top-left label from a bottom-right button.
-3. **Mismatched toolbar geometry** (mixing `48px` pills, `32px` inputs, and thick grey borders in the same horizontal toolbar row).
-4. **Hardcoded local button overrides** (`min-h-10 rounded-full text-sm font-semibold`) fighting the core `<Button>` primitive.
-5. **Truncated product or hosting tier titles** (`...` ellipsis on `Hussh Confidential Sandbox` or `Bring your own cloud`).
-6. **Synthetic chat continuation bubbles** echoing internal harness/connector state strings as fake user messages.
-7. **Inline chat flooding with raw shared records:** Decrypted shared-with-you data received in Chat must always render as a compact summary card with a `View details` trigger opening a bounded scrollable Detailed View Modal (`Dialog`), never dumping dozens of flat key-value rows directly into the transcript.
-8. **Unverified layout claims:** verify every new or restyled surface at `360px` mobile and desktop in both Light and Dark themes on `/design-system` or the live route before calling it done.
+1. Nested framed cards (`Card` inside `Card`, bordered `SettingsGroup` inside `SurfaceCard`, or double-stacked cards for one request).
+2. Uppercase eyebrow dot-pills (`• CONSENT`) above headings or one-sided colored border stripes (`border-t-[1.5px]`).
+3. Multi-color rainbow category gradient washes on generic cards (state beats category via `SEMANTIC_ROLE_CLASSES`).
+4. Silent `...` ellipsis truncation on currency amounts, coin counts, filenames, dates, or action labels at `390px`.
+5. Inverted directional verbs (`Send $12` on seller counter-offers) or developer jargon (`($0)`, `PKM`, `source_ref`, `Agent turn canceled`).
+6. Hardcoded dark wells (`#0A0A0C`), banned milky grays (`#1c1c1e`, `#2c2c2e`), or raw `rgb()`/`rgba()` accent leaks breaking Molten Gold.
+7. Rectangular `rounded-md` `28px` buttons or raw unstyled `<button>`/`<input>` elements inside chat cards.
+8. Inline chat flooding with raw shared tables instead of a compact summary archetype plus progressive disclosure (`Sheet`/`Dialog`), or surrounding prose repeating fields already inside a card.
+9. Premature `ActionRow` placed above inputs, asymmetric button densities, `!important` inner-card strip hacks where composable slots apply, contradictory closed receipt labels (`"Shared · Declined"`), or scroll hijacking during streaming and card swaps.

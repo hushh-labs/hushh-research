@@ -10,7 +10,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function POST(request: NextRequest) {
   try {
@@ -37,7 +36,7 @@ export async function POST(request: NextRequest) {
   console.log(`[API] Denying consent request: ${requestId}`);
 }
     const response = await fetch(
-      `${BACKEND_URL}/api/consent/pending/deny?userId=${userId}&requestId=${requestId}`,
+      `${getPythonApiUrl(request)}/api/consent/pending/deny?userId=${userId}&requestId=${requestId}`,
       {
         method: "POST",
         headers: {

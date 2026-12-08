@@ -7,7 +7,6 @@ import { AgentSuggestionList } from "@/components/agent/agent-follow-up-suggesti
 import {
   useChatOnboarding,
   useChatOnboardingSession,
-  beginChatOnboardingNameTurn,
   runChatOnboardingEvent,
 } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
@@ -48,7 +47,6 @@ function Harness({ messages = [] as { id: string }[], startSignal = true, userId
     startSignal,
     messages,
     conversationId: null,
-    onFocusComposer: () => undefined,
     visiblePrompts: [],
   });
   return (
@@ -73,11 +71,7 @@ function Harness({ messages = [] as { id: string }[], startSignal = true, userId
         onConnect={onConnect}
         gmailConnected={Boolean(gmail.status?.connected && !gmail.status.revoked && !gmail.status.needs_reauth)}
       />
-      <output data-testid="capture">{String(controller.composerPlaceholder)}</output>
       <output data-testid="onboarding-resolved">{String(controller.resolved)}</output>
-      <button type="button" onClick={() => controller.captureComposerText("What's on my calendar?")}>
-        type-unrelated
-      </button>
     </>
   );
 }
@@ -152,7 +146,7 @@ describe("first onboarding message", () => {
     expect(welcomeStatuses[0]).toBe("streaming");
     expect(welcomeStatuses.at(-1)).toBe("done");
     // Chips appear once the text has typed out.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Call me Kushal" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Jack" })).toBeTruthy());
   });
 
   it("shows the whole text at once under reduced motion", async () => {
@@ -167,8 +161,8 @@ describe("first onboarding message", () => {
     expect(bubbleCalls.filter((call) => call.id === "onboarding-1").map((c) => c.status)).not.toContain(
       "streaming",
     );
-    expect(bubble.textContent).toContain("First, what should I call you?");
-    expect(screen.getByRole("button", { name: "Call me Kushal" })).toBeTruthy();
+    expect(bubble.textContent).toContain("What would you like to call me?");
+    expect(screen.getByRole("button", { name: "Jack" })).toBeTruthy();
   });
 });
 
@@ -190,7 +184,7 @@ describe("onboarding conversation", () => {
     const resolved = () => screen.getByTestId("onboarding-resolved").textContent;
     expect(resolved()).toBe("false");
     expect(screen.queryByRole("group", { name: "Start a conversation" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Call me Kushal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Skip this question" }));
     expect(resolved()).toBe("false");
     fireEvent.click(await screen.findByRole("button", { name: "Mail" }));
     expect(resolved()).toBe("false");
@@ -239,7 +233,7 @@ describe("onboarding conversation", () => {
     setReducedMotion(true);
     render(<Harness />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Call me Kushal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Skip this question" }));
     fireEvent.click(await screen.findByRole("button", { name: "Mail" }));
 
     const connect = await screen.findByTestId("chat-onboarding-connect");
@@ -288,133 +282,46 @@ describe("onboarding conversation", () => {
     }
     expect(vi.mocked(PreVaultUserStateService.syncOneChatOnboarding).mock.calls.at(-1)?.[1]).toMatchObject({
       status: "completed",
-      answered: ["name", "focus", "tone"],
+      answered: ["focus", "tone"],
     });
   });
 
-  it("Something else opens an explicit name question and leaves interpretation to One", async () => {
+  it("uses a dedicated field for a custom name and advances after a save", async () => {
     setReducedMotion(true);
     render(<Harness />);
-    await screen.findByRole("button", { name: "Call me Kushal" });
-    expect(screen.getByTestId("capture").textContent).toBe("null");
-
-    fireEvent.click(screen.getByRole("button", { name: "Something else" }));
-    await waitFor(() =>
-      expect(screen.getByTestId("capture").textContent).toBe("Type what I should call you"),
-    );
-    expect(await screen.findByText("Okay. What should I call you?")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "type-unrelated" }));
-    await waitFor(() => expect(screen.getByTestId("capture").textContent).toBe("Type what I should call you"));
-    expect(screen.queryByRole("button", { name: "Call me Kushal" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Skip this question" })).toBeInTheDocument();
-    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Choose another name" }));
+    const field = await screen.findByRole("textbox", { name: "Name for your private agent" });
+    fireEvent.change(field, { target: { value: "Atlas" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    await screen.findByText("You can call me Atlas. What should I help with first?");
+    expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledWith(expect.objectContaining({
+      confirmation: { confirmedByUser: true, surface: "chat", source: "one_agent_display_name" },
+    }));
   });
 
   it("moves between chips with the arrow keys", async () => {
     setReducedMotion(true);
     render(<Harness />);
-    const first = await screen.findByRole("button", { name: "Call me Kushal" });
+    const first = await screen.findByRole("button", { name: "Jack" });
     first.focus();
     fireEvent.keyDown(first, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Something else" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Max" }));
     fireEvent.keyDown(document.activeElement!, { key: "End" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Skip this question" }));
   });
 });
 
-describe("semantic name assessment and encrypted write boundary", () => {
+it("invalidates a queued name write after the vault session changes", async () => {
+  useChatOnboardingSession.getState().reset("u1");
   const host = {
-    anchor: () => "answer",
-    vault: () => ({ vaultKey: "vault-key", vaultOwnerToken: "owner-token" }),
-    focusComposer: () => undefined,
+    anchor: () => null,
+    vault: () => ({ vaultKey: "key", vaultOwnerToken: "token" }),
+    isCurrent: () => true,
   };
-  function pending() {
-    useChatOnboardingSession.getState().reset("u1");
-    runChatOnboardingEvent({ type: "start", displayName: "Owner", firstName: "Owner", anchor: null }, host);
-    runChatOnboardingEvent({ type: "chip", chipId: "name_other", firstName: "Owner", anchor: null, today: "2026-10-16" }, host);
-    return beginChatOnboardingNameTurn(host)!;
-  }
-  function answer(turn: ReturnType<typeof pending>, extra: Record<string, unknown> = {}) {
-    return { status: "onboarding_name_assessed", request_id: turn.screenState.onboarding_name_request,
-      decision: "name", preferred_name: "Roopmann", ...extra };
-  }
-
-  it.each(["Roopmann", "Love", "Zoë 🦋", "نور", "李 小龍", "A".repeat(64)])("saves %s only after a successful turn, then advances", async name => {
-    const turn = pending();
-    turn.stage(JSON.stringify({ data: answer(turn, { preferred_name: name }) }), "call");
-    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
-    turn.finish(true);
-    turn.finish(true);
-    await waitFor(() => expect(useChatOnboardingSession.getState().machine?.step).toBe("focus"));
-    expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledOnce();
-    const write = vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.calls[0][0];
-    expect(write).toMatchObject({ userId: "u1", domain: "identity", confirmation: { source: "one_chat_onboarding" } });
-    const built = await write.build({ currentDomainData: { communication_preferences: { tone: "warm" }, untouched: true } } as never);
-    expect(built.domainData).toMatchObject({ untouched: true, communication_preferences: { preferred_name: name, tone: "warm" } });
-    expect(JSON.stringify(built.summary)).not.toContain(name);
-    expect(JSON.stringify(vi.mocked(PreVaultUserStateService.syncOneChatOnboarding).mock.calls)).not.toContain(name);
-  });
-
-  it.each([
-    null, { status: "invalid" }, { preferred_name: "" }, { preferred_name: "A".repeat(65) },
-    { preferred_name: " Kay " }, { preferred_name: "K\u0000ay" },
-    { request_id: "stale" }, { decision: "guessed" }, { decision: "skip" },
-  ])("never saves malformed or mismatched model output: %j", async invalid => {
-    const turn = pending();
-    turn.stage(invalid === null ? null : answer(turn, invalid), "call");
-    turn.finish(true);
-    await Promise.resolve();
-    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
-    expect(useChatOnboardingSession.getState().machine?.step).toBe("name_typing");
-  });
-
-  it.each(["error", "missing", "skip", "owner", "epoch", "new answer", "conflict", "question changed"])("rejects an obsolete answer after %s", async reason => {
-    const turn = pending();
-    if (reason !== "missing") turn.stage(answer(turn), "call");
-    if (reason === "owner") useChatOnboardingSession.getState().reset("u2");
-    if (reason === "epoch") advanceVaultSessionEpoch();
-    if (reason === "new answer") beginChatOnboardingNameTurn(host);
-    if (reason === "conflict") turn.stage(answer(turn, { preferred_name: "Other" }), "second-call");
-    if (reason === "skip" || reason === "question changed")
-      runChatOnboardingEvent({ type: "chip", chipId: "skip", firstName: "Owner", anchor: null, today: "2026-10-16" }, host);
-    turn.finish(reason !== "error");
-    await Promise.resolve();
-    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
-  });
-
-  it("deduplicates a repeated result and rejects a write if the vault changes before dispatch", async () => {
-    const turn = pending();
-    turn.stage(answer(turn), "call");
-    turn.stage(answer(turn), "call");
-    vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockImplementationOnce(async params => {
-      advanceVaultSessionEpoch();
-      await params.beforeEffect?.();
-      throw new Error("must not reach storage");
-    });
-    turn.finish(true);
-    await waitFor(() => expect(useChatOnboardingSession.getState().machine?.step).toBe("name_save_failed"));
-    runChatOnboardingEvent({ type: "chip", chipId: "retry_save", firstName: "Owner", anchor: null, today: "2026-10-16" }, host);
-    await waitFor(() => expect(useChatOnboardingSession.getState().machine?.step).toBe("focus"));
-    expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not claim nothing was stored when navigation changes after dispatch", async () => {
-    pending();
-    let current = true;
-    let finishWrite!: (value: never) => void;
-    vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockImplementationOnce(async params => {
-      await params.beforeEffect?.();
-      return new Promise(resolve => { finishWrite = resolve; });
-    });
-    const turn = beginChatOnboardingNameTurn({ ...host, isCurrent: () => current })!;
-    turn.stage(answer(turn), "call");
-    turn.finish(true);
-    await waitFor(() => expect(finishWrite).toBeTypeOf("function"));
-    current = false;
-    finishWrite({ success: true, saveState: "saved", fullBlob: {} } as never);
-    await waitFor(() => expect(useChatOnboardingSession.getState().machine?.step).toBe("name_save_failed"));
-    const text = useChatOnboardingSession.getState().machine!.turns.at(-1)!.text;
-    expect(text).toContain("couldn't confirm");
-    expect(text).not.toContain("nothing was stored");
-  });
+  runChatOnboardingEvent({ type: "start", displayName: "Owner", anchor: null }, host);
+  runChatOnboardingEvent({ type: "chip", chipId: "name_jack", anchor: null, today: "2026-10-16" }, host);
+  const [write] = vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.calls[0]!;
+  advanceVaultSessionEpoch();
+  expect(write.mayPublish?.()).toBe(false);
+  await expect(write.beforeEffect?.()).rejects.toMatchObject({ name: "AbortError" });
 });

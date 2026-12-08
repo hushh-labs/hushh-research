@@ -63,6 +63,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// `UIApplication.shared.applicationState` has changed (the scene delegate's
 /// callbacks run before it does). URL and Universal Link opens come from
 /// whichever delegate UIKit routes them to.
+@MainActor
 enum AppLifecycleHandlers {
     private static var observers: [NSObjectProtocol] = []
 
@@ -72,18 +73,19 @@ enum AppLifecycleHandlers {
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-                willResignActive()
+                MainActor.assumeIsolated { willResignActive() }
             },
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-                didEnterBackground()
+                MainActor.assumeIsolated { didEnterBackground() }
             },
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-                didBecomeActive()
+                MainActor.assumeIsolated { didBecomeActive() }
             },
         ]
     }
 
     static func willResignActive() {
+        NativeWebMediaLifecycle.shared.suspend()
         // Cover the WebView before iOS captures an app-switcher snapshot. The
         // cover remains after resume until JavaScript acknowledges this exact
         // lifecycle generation after the resumed document is ready to be shown.
@@ -91,10 +93,12 @@ enum AppLifecycleHandlers {
     }
 
     static func didEnterBackground() {
+        NativeWebMediaLifecycle.shared.suspend()
         HushhSessionPrivacyShield.shared.markAppBackgrounded()
     }
 
     static func didBecomeActive() {
+        NativeWebMediaLifecycle.shared.resumePlayback()
         HushhSessionPrivacyShield.shared.markAppActive()
         (UIApplication.shared.delegate as? AppDelegate)?.logNotificationSettingsOnActivation()
         OneVoiceInvocationCoordinator.shared.publishAvailability(state: "foregrounded")
@@ -117,6 +121,7 @@ enum AppLifecycleHandlers {
         // The notification path owns availability publication. This fallback
         // only repairs the shield's active state when that notification was
         // delayed or absent for the resumed scene.
+        NativeWebMediaLifecycle.shared.resumePlayback()
         HushhSessionPrivacyShield.shared.markAppActive()
     }
 

@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import {
-  ArrowUpRight,
+  ArrowRightLeft,
+  Check,
   CheckCircle2,
   ChevronRight,
   FileText,
   Loader2,
-  Mail,
   MoreHorizontal,
   PenLine,
   Star,
@@ -19,6 +19,7 @@ import type { ReactNode } from "react";
 import type {
   AttentionItem,
   BriefEvidence,
+  BriefPriority,
   BriefSignals,
   MailBrief,
   Obligation,
@@ -35,6 +36,7 @@ import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import styles from "./mail-brief.module.css";
 import { MailCardMenu, type CardActions } from "./mail-card-menu";
 import { MailReminders, type ReminderActions } from "./mail-reminders";
+import { MailOriginTag } from "./mail-origin-tag";
 import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 
@@ -43,6 +45,9 @@ export type DraftRequest = { key: string; sourceId: string; draft: string | null
 
 /** How many attention cards the Overview shows before "Show all N": two full rows of two. */
 export const OVERVIEW_ATTENTION_LIMIT = 4;
+
+/** How many Recent updates are drawn at once. Each "Show more" adds one more page, so a long week stays light to scroll. */
+export const UPDATES_PAGE_SIZE = 10;
 
 function initials(name: string): string {
   const parts = name.replace(/[<>"]/g, "").trim().split(/\s+/).filter(Boolean);
@@ -65,6 +70,14 @@ function signalLines(signals: BriefSignals | undefined): { key: string; star: bo
   else if (signals.important) lines.push({ key: "important", star: false, text: "Marked important" });
   if (signals.reaction) lines.push({ key: "reaction", star: false, text: `${firstName(signals.reaction.by)} reacted ${signals.reaction.emoji}` });
   return lines;
+}
+
+/** Only what the product justified is marked: urgent and important, each with the reason it gave. */
+function markedPriority(priority: BriefPriority | undefined): { level: "urgent" | "important"; label: string; why: string } | null {
+  if (!priority || !priority.why) return null;
+  if (priority.level === "urgent") return { level: "urgent", label: "Urgent", why: priority.why };
+  if (priority.level === "important") return { level: "important", label: "Important", why: priority.why };
+  return null;
 }
 
 const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Draft follow-up" } as const;
@@ -106,7 +119,7 @@ export function AttentionCard({
   const label = item.context
     ? `${item.context} · ${item.kind === "follow_up" ? "Follow-up" : "Reply"}`
     : item.person;
-  const titleId = `brief-card-${scope}-${item.id}`;
+  const titleId = `brief-card-${scope}-${item.origin?.account ?? "one"}-${item.id}`;
   // A conversation can hold several independent requests. They share one card; each keeps its own
   // proof, due date and state, and settling one never removes the others.
   const several = item.obligations.length > 1;
@@ -115,16 +128,23 @@ export function AttentionCard({
     const source = item.evidence.find(row => row.sourceId === item.action.sourceId);
     onWhy(source ? { title: item.title, evidence: [source], openFirst: true } : { title: item.title, evidence: item.evidence });
   };
+  const mark = markedPriority(item.priority);
   const why = () =>
     onWhy({
       title: item.title,
-      reason: several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
+      reason: [
+        several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
+        mark ? `${mark.label}: ${mark.why}` : null,
+      ]
+        .filter(Boolean)
+        .join(" "),
       evidence: several ? obligationEvidence(open) : item.evidence,
     });
   return (
     <li className={styles.cardItem}>
       <article className={styles.card} aria-labelledby={titleId} data-testid="attention-card">
         <p className={styles.cardLabel}>{label}</p>
+        <MailOriginTag origin={item.origin} />
         <h3 id={titleId} className={styles.cardTitle}>
           {item.title}
           <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} />
@@ -152,11 +172,13 @@ export function AttentionCard({
                       evidence: obligationEvidence([obligation]),
                     })
                   }
-                  aria-label={`${obligation.status === "resolved" ? "Done" : "Open"}: ${obligation.title}. Why this?`}
+                  aria-label={`${obligation.status === "resolved" ? (obligation.closedBy?.outcome === "cancelled" ? "Withdrawn" : "Done") : "Open"}: ${obligation.title}. Why this?`}
                 >
                   <span className={styles.obligationTitle}>{obligation.title}</span>
                   <span className={styles.obligationNote}>
-                    {obligation.status === "resolved" ? "Done" : obligation.due?.label ?? obligation.term ?? "Open"}
+                    {obligation.status === "resolved"
+                      ? obligation.closedBy?.outcome === "cancelled" ? "Withdrawn" : "Done"
+                      : obligation.due?.label ?? obligation.term ?? "Open"}
                   </span>
                 </button>
               </li>
@@ -175,6 +197,12 @@ export function AttentionCard({
               <span className={styles.fact} data-testid="attention-term">
                 {!item.due ? <FileText aria-hidden="true" className="size-4 shrink-0" /> : null}
                 <span>{item.term}</span>
+              </span>
+            ) : null}
+            {mark ? (
+              <span className={styles.fact} data-testid="attention-priority" data-level={mark.level}>
+                <span className={styles.priorityDot} aria-hidden="true" />
+                <span>{mark.label}</span>
               </span>
             ) : null}
             {signalLines(item.signals).map(line => (
@@ -267,11 +295,12 @@ function SectionState({
   );
 }
 
+/** What the update is, drawn so it can be told apart at a glance: a tick, a change, a document. */
 const UPDATE_ICON = {
-  approval: CheckCircle2,
-  confirmation: CheckCircle2,
-  change: ArrowUpRight,
-  received: Mail,
+  approval: Check,
+  confirmation: Check,
+  change: ArrowRightLeft,
+  received: FileText,
 } as const;
 
 function UpdateRow({
@@ -288,17 +317,27 @@ function UpdateRow({
   onDraft: (request: DraftRequest) => void;
 }) {
   const Icon = UPDATE_ICON[item.kind];
+  const mark = markedPriority(item.priority);
   const thank = item.action.kind === "thank" ? item.action : null;
   // The message the update is about, shown as the owner's own mail. The line above already says why.
   const source = item.evidence[0];
   return (
     <li className={styles.row} data-testid="update-row">
-      <span className={styles.rowIcon} aria-hidden="true">
+      <span className={styles.rowIcon} data-kind={item.kind} aria-hidden="true">
         <Icon className="size-5" />
       </span>
       <div className={styles.rowText}>
         <h3 className={styles.rowTitle}>{item.title}</h3>
         <p className={styles.rowLine}>{item.line}</p>
+        <MailOriginTag origin={item.origin} />
+        {mark ? (
+          <p className={styles.priorityNote} data-testid="update-priority" data-level={mark.level}>
+            <span className={styles.priorityDot} aria-hidden="true" />
+            <span>
+              {mark.label} · {mark.why}
+            </span>
+          </p>
+        ) : null}
         {source ? (
           <button
             type="button"
@@ -419,9 +458,12 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const attention = props.attention ?? brief.data?.attention ?? [];
   const updates = brief.data?.updates ?? [];
   const [expanded, setExpanded] = useState(false);
+  const [updatesShown, setUpdatesShown] = useState(UPDATES_PAGE_SIZE);
   const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
   const [chosen, setChosen] = useState(false);
   const shown = props.inlineSuggestions && expanded ? attention : attention.slice(0, OVERVIEW_ATTENTION_LIMIT);
+  const updatesTotal = updates.length + receiptUpdates.length;
+  const updatesVisible = Math.min(updatesShown, updatesTotal);
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
   const briefLoading = brief.status === "loading" && !brief.data;
 
@@ -480,7 +522,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           <ul className={styles.cards} data-testid="attention-list">
             {shown.map((item, index) => (
               <AttentionCard
-                key={item.id}
+                key={`${item.origin?.account ?? ""}/${item.id}`}
                 scope="overview"
                 item={item}
                 ownerInitial={props.ownerInitial}
@@ -494,7 +536,8 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             ))}
           </ul>
         ) : null}
-        {brief.data?.incomplete?.includes("attention") ? <SectionState {...state}>Some actions could not be verified.</SectionState> : null}
+        {/* A conversation One could not settle is looked at again on its own. The owner is never shown a
+            failure for it: only what was verified is drawn, and an empty section never claims "nothing". */}
         {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !attention.length ? (
           <SectionState {...state}>
             {brief.data.coverage.messages === 0 ? "No recent mail to check yet." : "No action found."}
@@ -529,9 +572,9 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           ) : null}
           {(brief.data || receiptUpdates.length) && (updates.length || receiptUpdates.length) ? (
             <ul className={styles.panel} data-testid="updates-list">
-              {updates.map((item) => (
+              {updates.slice(0, updatesVisible).map((item) => (
                 <UpdateRow
-                  key={item.id}
+                  key={`${item.origin?.account ?? ""}/${item.id}`}
                   item={item}
                   busy={props.draftBusy === item.id}
                   failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
@@ -539,12 +582,35 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                   onDraft={props.onDraft}
                 />
               ))}
-              {receiptUpdates.map((update) => (
+              {receiptUpdates.slice(0, Math.max(0, updatesVisible - updates.length)).map((update) => (
                 <ReceiptUpdateRow key={update.findingId} update={update} onOpen={props.onOpenReceipt} />
               ))}
+              {updatesTotal > UPDATES_PAGE_SIZE ? (
+                <li className={styles.pager} data-testid="updates-pager">
+                  <span className={styles.pagerCount} role="status" aria-live="polite">
+                    Showing {updatesVisible} of {updatesTotal}
+                  </span>
+                  <span className={styles.pagerActions}>
+                    {updatesVisible > UPDATES_PAGE_SIZE ? (
+                      <button type="button" className={styles.link} onClick={() => setUpdatesShown(UPDATES_PAGE_SIZE)} data-testid="updates-fewer">
+                        Show fewer
+                      </button>
+                    ) : null}
+                    {updatesVisible < updatesTotal ? (
+                      <button
+                        type="button"
+                        className={styles.link}
+                        onClick={() => setUpdatesShown(updatesVisible + UPDATES_PAGE_SIZE)}
+                        data-testid="updates-more"
+                      >
+                        Show {Math.min(UPDATES_PAGE_SIZE, updatesTotal - updatesVisible)} more
+                      </button>
+                    ) : null}
+                  </span>
+                </li>
+              ) : null}
             </ul>
           ) : null}
-          {brief.data?.incomplete?.includes("updates") ? <SectionState {...state}>Some updates could not be verified.</SectionState> : null}
           {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates") && !updates.length && !receiptUpdates.length ? (
             <SectionState {...state}>No changes to report.</SectionState>
           ) : null}

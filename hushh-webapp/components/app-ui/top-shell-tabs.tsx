@@ -41,21 +41,38 @@ function topShellTabDomId(
  * pages. Route ownership stays with each caller; this component owns only
  * the visual, keyboard, and selected-tab contract.
  */
-export function TopShellTabs({
-  tabSet,
-  navigationMode = "replace",
-  onValueChange,
-  disabled = false,
-  selectionRef,
-}: {
+type TopShellTabsProps = {
   tabSet: TopShellTabSet;
   navigationMode?: "push" | "replace";
   /** Local workspaces keep their state in the mounted pager. */
   onValueChange?: (value: string) => void;
   disabled?: boolean;
   selectionRef?: Ref<(value: string) => void>;
-}) {
+  /** Optional explicit accessible name for the tablist (defaults to `${tabSet.label} navigation`). */
+  ariaLabel?: string;
+};
+
+export function TopShellTabs(props: TopShellTabsProps) {
+  if (props.onValueChange) {
+    return <TopShellTabsBody {...props} router={null} />;
+  }
+  return <RoutedTopShellTabs {...props} />;
+}
+
+function RoutedTopShellTabs(props: TopShellTabsProps) {
   const router = useRouter();
+  return <TopShellTabsBody {...props} router={router} />;
+}
+
+function TopShellTabsBody({
+  tabSet,
+  navigationMode = "replace",
+  onValueChange,
+  disabled = false,
+  selectionRef,
+  ariaLabel,
+  router,
+}: TopShellTabsProps & { router: ReturnType<typeof useRouter> | null }) {
   const interactionIntents = useInteractionIntents();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   // Query tabs swap content inside one route. RIA retains durable pathname
@@ -108,7 +125,9 @@ export function TopShellTabs({
     tabSet.id === "connect-views" ||
     tabSet.id === "consent" ||
     tabSet.id === "finance" ||
-    tabSet.id === "ria";
+    tabSet.id === "ria" ||
+    tabSet.id === "files" ||
+    tabSet.id === "gmail-workspace";
   const usesCompactLabels = usesModuleSegmentedTabs && tabSet.tabs.length > 3 && tabSet.id !== "consent";
   const shouldResetScrollOnSelection = tabSet.id === "finance";
 
@@ -186,6 +205,7 @@ export function TopShellTabs({
             scrollAppToTop();
             resetKaiBottomChromeVisibility();
           }
+          if (!router) return;
           if (navigationMode === "push") {
             router.push(
               tab.href,
@@ -234,7 +254,8 @@ export function TopShellTabs({
       }
     >
       <div
-        aria-label={`${tabSet.label} navigation`}
+        aria-label={ariaLabel ?? `${tabSet.label} navigation`}
+        data-top-shell-tab-set={ariaLabel ? tabSet.id : undefined}
         className={cn(
           "relative flex",
           usesModuleSegmentedTabs
@@ -262,7 +283,9 @@ export function TopShellTabs({
               // (no authenticated route reachable locally without reviewer
               // credentials) at desktop and mobile widths against Location
               // side by side.
-              "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              tabSet.id === "wallet"
+                ? "h-9 w-full max-w-[1080px] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+                : "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
@@ -392,7 +415,7 @@ export function TopShellTabs({
               className={cn(
                 "transition-transform duration-150 motion-reduce:transition-none",
                 usesModuleSegmentedTabs
-                  ? "h-full w-[calc(100%-4px)] rounded-[8px] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(0,0,0,0.10)]"
+                  ? "h-full w-[calc(100%-4px)] rounded-[8px] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-white/[0.13] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.12)]"
                   : "h-[3px] w-full origin-center rounded-full bg-[var(--app-accent)]",
               )}
               style={

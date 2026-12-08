@@ -60,7 +60,25 @@
       "operation": "answer_request",
       "scope": "consent"
     },
+    "answer_request_counter_offer": {
+      "agent": "agent_nav",
+      "kind": "outcome",
+      "operation": "answer_request",
+      "scope": "consent"
+    },
     "answer_request_declined": {
+      "agent": "agent_nav",
+      "kind": "outcome",
+      "operation": "answer_request",
+      "scope": "consent"
+    },
+    "answer_request_not_found": {
+      "agent": "agent_nav",
+      "kind": "outcome",
+      "operation": "answer_request",
+      "scope": "consent"
+    },
+    "answer_request_offer_accepted": {
       "agent": "agent_nav",
       "kind": "outcome",
       "operation": "answer_request",
@@ -73,6 +91,12 @@
       "scope": "consent"
     },
     "answer_request_received": {
+      "agent": "agent_nav",
+      "kind": "outcome",
+      "operation": "answer_request",
+      "scope": "consent"
+    },
+    "answer_request_revoked": {
       "agent": "agent_nav",
       "kind": "outcome",
       "operation": "answer_request",

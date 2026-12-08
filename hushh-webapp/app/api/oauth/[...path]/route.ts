@@ -15,7 +15,7 @@ async function proxyOAuthRequest(
   method: "POST" | "GET"
 ) {
   const requestId = resolveRequestId(request);
-  const targetUrl = `${getDeveloperApiUrl()}/oauth/${params.path.join("/")}${request.nextUrl.search}`;
+  const targetUrl = `${getDeveloperApiUrl(request)}/oauth/${params.path.join("/")}${request.nextUrl.search}`;
   const authorization = request.headers.get("authorization") || "";
   const body = method === "POST" ? await request.text() : "";
 

@@ -34,7 +34,7 @@ export const VaultContext = createContext(null);
 export function usePersonaState() {
   return { activePersona: "investor", primaryNavPersona: "investor", personaTransitionTarget: null, riaSetupAvailable: false, riaSwitchAvailable: false, riaOnboardingStatus: null, switchPersona: async () => {} };
 }
-const onboarding = { turns: [], shownTurns: new Map(), shownTurnTimes: new Map(), captureComposerText: () => false, dailyTip: null };
+const onboarding = { turns: [], shownTurns: new Map(), shownTurnTimes: new Map(), onCustomName: () => undefined, dailyTip: null };
 export const useChatOnboarding = () => onboarding;
 export const useGmailConnectorStatus = () => ({ status: null, loadingStatus: false, presentation: {} });
 export const useRootChatDeferredReady = () => true;

@@ -59,7 +59,7 @@ export function SpecialistDirectiveCard({
 }: SpecialistCardProps) {
   return (
     <div
-      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]`}
+      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] p-3.5`}
       data-testid="specialist-directive-card"
       data-review-pulse={reviewPulse ? "true" : undefined}
       data-connect-type-scale={brand === "calendar" ? "page" : undefined}
@@ -168,34 +168,36 @@ export function SpecialistFreeTextPromptCard({
   return (
     <div
       data-testid="specialist-free-text-prompt-card"
-      className="rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+      className="rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] p-4"
     >
       <p className="text-sm font-medium">{question}</p>
       <textarea
-        className="mt-3 min-h-20 w-full resize-none rounded-xl border border-[color:var(--app-card-border-standard)] bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
+        className="mt-3 min-h-20 w-full resize-none rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
         placeholder={placeholder || undefined}
         value={value}
         disabled={busy}
         onChange={(event) => setValue(event.target.value)}
       />
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3 grid w-full grid-cols-2 items-center gap-2">
+        <Button
+          data-testid="specialist-free-text-cancel"
+          size="sm"
+          variant="subdued"
+          className="h-9 min-h-9 w-full justify-center px-3.5"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          {cancelLabel ?? "Cancel"}
+        </Button>
         <Button
           data-testid="specialist-free-text-submit"
           size="sm"
+          className="h-9 min-h-9 w-full justify-center px-3.5"
           isLoading={busy}
           disabled={busy || !trimmed}
           onClick={() => onSubmit(trimmed)}
         >
           {confirmLabel ?? "Continue"}
-        </Button>
-        <Button
-          data-testid="specialist-free-text-cancel"
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          {cancelLabel ?? "Cancel"}
         </Button>
       </div>
     </div>
@@ -256,7 +258,7 @@ export function SpecialistConsentRequiredCard({
   return (
     <div
       data-testid="specialist-consent-required-card"
-      className="consent-presentation-surface rounded-2xl border border-[#6b8f71]/35 bg-[#6b8f71]/5 p-4"
+      className="consent-presentation-surface rounded-[var(--app-card-radius-standard)] border border-emerald-500/25 bg-emerald-500/[0.04] p-4"
     >
       <div className="flex items-start gap-3">
         {/* The /one Consent glyph, bare on a transparent well: never a tile. */}
@@ -271,24 +273,28 @@ export function SpecialistConsentRequiredCard({
           {reason ? <p data-consent-role="helper" className="mt-2 text-xs text-foreground/55">{reason}</p> : null}
         </div>
       </div>
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="mt-4 grid w-full grid-cols-2 items-center gap-2">
         <Button
-          data-testid="specialist-consent-open" data-consent-quiet-action="true"
+          data-testid="specialist-consent-cancel"
+          data-consent-quiet-action="true"
           size="sm"
+          variant="subdued"
+          className="h-9 min-h-9 w-full justify-center px-3.5"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+        <Button
+          data-testid="specialist-consent-open"
+          data-consent-quiet-action="true"
+          size="sm"
+          className="h-9 min-h-9 w-full justify-center px-3.5"
           disabled={busy}
           onClick={onOpenConsent}
         >
           <ShieldCheck className="h-4 w-4" aria-hidden="true" />
           Review access
-        </Button>
-        <Button
-          data-testid="specialist-consent-cancel" data-consent-quiet-action="true"
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          Cancel
         </Button>
       </div>
     </div>
@@ -355,7 +361,7 @@ export function SpecialistConsentActionsCard({
   return (
     <div
       data-testid="specialist-consent-actions-card"
-      className="consent-presentation-surface rounded-2xl border border-[#6b8f71]/35 bg-[#6b8f71]/5 p-4"
+      className="consent-presentation-surface rounded-[var(--app-card-radius-standard)] border border-emerald-500/25 bg-emerald-500/[0.04] p-4"
     >
       <div className="flex items-start gap-3">
         {/* The /one Consent glyph, bare on a transparent well: never a tile. */}
@@ -376,19 +382,20 @@ export function SpecialistConsentActionsCard({
           const busy = busyItemId === item.id;
           const revoked = item.status === "revoked";
           const expiry = formatConsentExpiry(item.expiresAt);
+          const hasActionPair = actions.has("details") && (actions.has("revoke") || revoked);
           return (
             <div
               key={item.id}
               className={
                 revoked
-                  ? "rounded-xl border border-black/10 bg-black/[0.025] p-3 opacity-80 dark:border-white/10 dark:bg-white/[0.03]"
-                  : "rounded-xl border border-black/10 bg-white/70 p-3 dark:border-white/10 dark:bg-white/[0.04]"
+                  ? "rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-black/[0.025] p-3 opacity-80 dark:bg-white/[0.03]"
+                  : "rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] p-3"
               }
             >
               <div className="flex flex-wrap items-center gap-2">
                 <p data-consent-role="row-title" className="text-sm font-medium text-foreground">{item.label}</p>
                 {revoked ? (
-                  <span data-consent-role="status" className="rounded-full border border-black/10 bg-black/[0.04] px-2 py-0.5 text-[11px] font-medium text-foreground/60 dark:border-white/10 dark:bg-white/[0.06]">
+                  <span data-consent-role="status" className="rounded-full border border-[color:var(--app-card-border-standard)] bg-black/[0.04] px-2 py-0.5 text-[11px] font-medium text-foreground/60 dark:bg-white/[0.06]">
                     Revoked
                   </span>
                 ) : null}
@@ -401,13 +408,26 @@ export function SpecialistConsentActionsCard({
                   Until {expiry}
                 </p>
               ) : null}
-              <div className="mt-3.5 flex min-h-11 flex-wrap items-center gap-2">
+              <div className={hasActionPair ? "mt-3.5 grid w-full grid-cols-2 items-center gap-2" : "mt-3.5 flex min-h-9 flex-wrap items-center gap-2"}>
+                {actions.has("details") ? (
+                  <Button
+                    data-testid="specialist-consent-details"
+                    size="sm"
+                    variant="outline"
+                    className={hasActionPair ? "h-9 min-h-9 w-full justify-center px-3.5 font-medium" : "h-9 min-h-9 px-4 font-medium"}
+                    disabled={busy}
+                    onClick={() => onDetails(item)}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    Details
+                  </Button>
+                ) : null}
                 {actions.has("revoke") ? (
                   <Button
                     data-testid="specialist-consent-revoke"
                     size="sm"
                     variant="destructive"
-                    className="px-4"
+                    className={hasActionPair ? "h-9 min-h-9 w-full justify-center px-3.5" : "h-9 min-h-9 px-4"}
                     disabled={busy}
                     isLoading={busy}
                     onClick={() => onRevoke(item)}
@@ -421,24 +441,11 @@ export function SpecialistConsentActionsCard({
                     data-testid="specialist-consent-revoked"
                     size="sm"
                     variant="subdued"
-                    className="px-4"
+                    className={hasActionPair ? "h-9 min-h-9 w-full justify-center px-3.5" : "h-9 min-h-9 px-4"}
                     disabled
                   >
                     <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                     Revoked
-                  </Button>
-                ) : null}
-                {actions.has("details") ? (
-                  <Button
-                    data-testid="specialist-consent-details"
-                    size="sm"
-                    variant="outline"
-                    className="px-4 font-medium"
-                    disabled={busy}
-                    onClick={() => onDetails(item)}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                    Details
                   </Button>
                 ) : null}
               </div>
@@ -701,7 +708,7 @@ export function SpecialistPendingConsentRequestCard({
   return (
     <div
       data-testid="specialist-pending-consent-request-card"
-      className="consent-presentation-surface rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4"
+      className="consent-presentation-surface rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] p-4"
     >
       <div className="flex items-start gap-3">
         <ConnectionPersonAvatar
@@ -735,7 +742,7 @@ export function SpecialistPendingConsentRequestCard({
           {isCommercial || displayCoins > 0 ? (
             <div
               data-testid="specialist-pending-consent-commerce"
-              className="mt-2 space-y-1.5 rounded-[var(--app-card-radius-compact)] bg-muted/45 px-3 py-2 text-xs"
+              className="mt-2 space-y-1.5 rounded-[12px] bg-muted/45 px-3 py-2 text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-foreground tabular-nums">
@@ -1008,9 +1015,10 @@ export function OneStreamEventCard({
     <div
       data-testid="one-stream-event-card"
       data-event-kind={item.eventKind}
-      className="consent-presentation-surface flex flex-col gap-3 rounded-[14px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors dark:border-white/[0.09] dark:shadow-none sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+      className="consent-presentation-surface @container min-w-0 overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--app-card-surface-default-solid))] px-3.5 py-3 transition-colors"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 flex-col gap-3 @[460px]:flex-row @[460px]:items-center @[460px]:justify-between @[460px]:gap-4">
+      <div className="flex min-w-0 flex-1 items-start gap-3 @[460px]:items-center">
         {isConnection || hasNamedActor ? (
           <div className="relative shrink-0">
             <ConnectionPersonAvatar
@@ -1029,11 +1037,11 @@ export function OneStreamEventCard({
             ) : null}
           </div>
         ) : isSettlement ? (
-          <span className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)]">
+          <span className="grid size-9 shrink-0 place-items-center rounded-[12px] border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)]">
             <WalletAgentIcon className="size-4" aria-hidden="true" />
           </span>
         ) : (
-          <span className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-emerald-500/20 bg-emerald-500/[0.08] text-emerald-600 dark:border-emerald-400/25 dark:bg-emerald-400/[0.11] dark:text-emerald-400">
+          <span className="grid size-9 shrink-0 place-items-center rounded-[12px] border border-emerald-500/20 bg-emerald-500/[0.08] text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/[0.11] dark:text-emerald-400">
             <ShieldCheck className="size-4" aria-hidden="true" />
           </span>
         )}
@@ -1063,7 +1071,7 @@ export function OneStreamEventCard({
           ) : null}
         </div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:self-center">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-1.5 @[460px]:w-auto @[460px]:shrink-0 @[460px]:self-center">
         {item.href && onOpen ? (
           <Button
             data-testid="one-stream-event-open"
@@ -1107,6 +1115,7 @@ export function OneStreamEventCard({
             ) : null}
           </>
         ) : null}
+      </div>
       </div>
     </div>
   );

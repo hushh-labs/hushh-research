@@ -240,6 +240,7 @@ def _dispatch_pending(conn, row, pending, candidate, config, client) -> str:
         "keyId": str(pending["key_id"]),
         "expiresAt": int(row["expires_at"].timestamp()),
     }
+    invalid_token = False
     try:
         with suppress_instrumentation():
             response = client.post(
@@ -248,10 +249,19 @@ def _dispatch_pending(conn, row, pending, candidate, config, client) -> str:
                 json=payload,
             )
         status = response.status_code
+        if status == 400:
+            try:
+                body = response.json()
+                invalid_token = isinstance(body, dict) and body.get("reason") in (
+                    "BadDeviceToken",
+                    "DeviceTokenNotForTopic",
+                )
+            except ValueError:
+                pass  # A malformed/provider response must not erase a registration.
     except httpx.HTTPError:
         status = 503
     params = {"call": candidate["call_id"], "device": candidate["device_id"]}
-    if status == 410:
+    if status == 410 or invalid_token:
         conn.execute(
             text(
                 "DELETE FROM direct_call_voip_tokens WHERE device_id=:device AND generation=:generation"

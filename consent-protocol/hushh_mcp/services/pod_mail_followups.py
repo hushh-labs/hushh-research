@@ -7,6 +7,8 @@ import base64
 import hashlib
 import json
 import logging
+import re
+import time
 from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import getaddresses
@@ -71,11 +73,24 @@ class OpenMessage(Source):
     summarize: bool = False
 
 
+class SentFile(BaseModel):
+    """A file the reply carried, as Gmail lists it on the sent email: a name and a size."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: str = Field(min_length=1, max_length=255)
+    size: int = Field(ge=1, le=64 * 1024 * 1024)
+
+
 class Reconcile(Source):
     """Did this reply go out? Asked after a send whose answer was lost, and never sends anything."""
 
     body: str = Field(min_length=1, max_length=12000)
     since: int = Field(gt=0)
+    # What the reply carried. A sent email counts only when it carries exactly these files, so a
+    # reply with other (or no) files is never mistaken for it and the owner is never blocked from
+    # sending a changed one.
+    files: list[SentFile] = Field(default_factory=list, max_length=10)
 
 
 class Document(Source):
@@ -321,8 +336,86 @@ def _remember_judged(connection: str, key: str, digest: str, arrived: dict | Non
         _CHECKED.popitem(last=False)
 
 
+# A promised document may arrive in a different conversation than the one that promised it: a new
+# email from the same person, with a different subject. Looking for it costs Gmail reads, so it is
+# done only for a promise that names a document, only when nothing in the conversation settled it,
+# for at most a few messages, and at most once in a while for each promise. Memory only: a restart
+# looks once more.
+_ELSEWHERE_EVERY = 600.0
+_ELSEWHERE_READ = 3
+_ELSEWHERE_MAX = 512
+_SEARCHED: OrderedDict[tuple[str, str], float] = OrderedDict()
+_ADDRESS = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}")
+
+
+def _search_due(connection: str, key: str, now: float | None = None) -> bool:
+    """Whether this promise may look for its document in other conversations now, and remember that it did."""
+    now = time.monotonic() if now is None else now
+    held = _SEARCHED.get((connection, key))
+    if held is not None and now - held < _ELSEWHERE_EVERY:
+        return False
+    _SEARCHED[(connection, key)] = now
+    _SEARCHED.move_to_end((connection, key))
+    while len(_SEARCHED) > _ELSEWHERE_MAX:
+        _SEARCHED.popitem(last=False)
+    return True
+
+
+async def arrivals_elsewhere(reader, selection, origin, origin_thread):
+    """The messages the debtor sent after the promise, in other conversations, that carry a file.
+
+    Found by the same hybrid search the owner's mail search uses (the debtor's address, an attachment,
+    a date, and the document's name as the meaning to rank by), then read for a few bodies at most.
+    Only a message from exactly the debtor's address qualifies, so a look-alike sender, an automatic
+    reply, a draft or a message from a different conversation's stranger never does.
+    """
+    debtor = selection.debtor.strip()
+    if not _ADDRESS.fullmatch(debtor):
+        return {}
+    since = datetime.fromisoformat(origin["received_at"])
+    from hushh_mcp.agents.email.chat_tools import _loaded_embedding_client
+
+    page = await reader.search_hybrid(
+        intent=(selection.document or selection.fulfilment)[:160],
+        queries=[f"from:{debtor} has:attachment after:{int(since.timestamp())}"],
+        limit=8,
+        read_top_bodies=_ELSEWHERE_READ,
+        embedding_client=_loaded_embedding_client(),
+    )
+    rows = page.get("untrusted_external_content") or []
+    ids, threads = reader.offered_message_ids(), reader.offered_thread_ids()
+    if not (len(rows) == len(ids) == len(threads)):
+        return {}
+    found = {}
+    for row, identity, thread in zip(rows, ids, threads, strict=True):
+        senders = getaddresses([row.get("sender") or ""])
+        if (
+            thread == origin_thread
+            or not row.get("received_at")
+            or datetime.fromisoformat(row["received_at"]) <= since
+            or "body" not in row
+            or row.get("body_truncated")
+            or len(senders) != 1
+            or senders[0][1].casefold() != debtor.casefold()
+            or not any(
+                (file.get("size_bytes") or 0) > 0 for file in row.get("attachment_details") or []
+            )
+        ):
+            continue
+        ref = f"other:{len(found) + 1}"
+        found[ref] = (identity, {**row, "source_ref": ref})
+    return found
+
+
 def obligation_key(connection, source, quote):
     return hashlib.sha256(json.dumps([connection, source, quote]).encode()).hexdigest()
+
+
+# The mailbox's saved findings, read once for a burst of follow-up checks. Never longer than a minute,
+# so a request a later email just settled is found by the next check.
+_SAVED_FINDINGS: dict[tuple[str, str], tuple[float, object]] = {}
+_SAVED_FINDINGS_SECONDS = 45.0
+_SAVED_FINDINGS_LIMIT = 8
 
 
 async def run_mail(
@@ -364,6 +457,33 @@ async def run_mail(
             expose_message_links=True,
         )
 
+    async def settlement(key):
+        """What the mailbox's saved findings say became of this request. A failure to read them is no answer."""
+        from hushh_mcp.services.pod_mail_sync_state import (
+            fingerprint,
+            model_identity,
+            resolve_store,
+        )
+
+        now = time.time()
+        slot = (owner, held.credential_id)
+        cached = _SAVED_FINDINGS.get(slot)
+        if cached is None or now - cached[0] > _SAVED_FINDINGS_SECONDS:
+            try:
+                saved = await resolve_store(owner).load(
+                    held.credential_id,
+                    held.account_subject,
+                    fingerprint(model_identity()),
+                    now,
+                )
+            except Exception:
+                return None
+            # Several follow-ups of one mailbox are checked together: one read of the findings serves them.
+            _SAVED_FINDINGS[slot] = cached = (now, saved)
+            while len(_SAVED_FINDINGS) > _SAVED_FINDINGS_LIMIT:
+                _SAVED_FINDINGS.pop(next(iter(_SAVED_FINDINGS)))
+        return cached[1].settlement_of(key)
+
     if progressive and operation == "brief":
         from hushh_mcp.services.pod_mail_sync_state import resolve_store
         from hushh_mcp.services.private_mail_brief_batches import brief_batches
@@ -393,6 +513,7 @@ async def run_mail(
         consent_token=consent_token,
         model_factory=model_factory,
         delivery_context=(connection, held),
+        settlement=settlement,
     )
 
 
@@ -606,6 +727,7 @@ async def assess_mail(
     consent_token,
     model_factory,
     delivery_context=None,
+    settlement=None,
 ):
     reader = new_reader()
     if operation == "account":
@@ -781,15 +903,27 @@ async def assess_mail(
         origin = rows[ids.index(source.message_id)]
         if selection.quote not in origin["body"]:
             raise _refuse(409, "MAIL_SOURCE_CHANGED")
+        origin_thread = reader.offered_thread_ids()[ids.index(source.message_id)]
         eligible = eligible_replies(
             rows, ids, reader.offered_thread_ids(), source.message_id, selection.debtor
         )
         found = None
+        match = None
         arrived = None
         judged = obligation_key(credential_id, selection.source, selection.quote)
-        digest = _replies_digest(selection, eligible) if eligible else ""
-        already, arrived = _judged(credential_id, judged, digest) if eligible else (False, None)
-        if eligible and not already:
+
+        async def judge(scope, candidates):
+            """One model question over some candidate replies, remembered by what they are.
+
+            Returns (found message id or None, the match, the key and digest it was judged under).
+            The same replies are never sent twice, and a claim the code cannot verify is refused.
+            """
+            nonlocal arrived
+            digest = _replies_digest(selection, candidates)
+            already, held_arrival = _judged(credential_id, scope, digest)
+            if already:
+                arrived = arrived or held_arrival
+                return None, None, (scope, digest)
             answer = await run_email_gene(
                 gene_id="agent_email_followup_extractor",
                 prompt=json.dumps(
@@ -804,7 +938,7 @@ async def assess_mail(
                                 "body": row["body"],
                                 "files": row.get("attachment_details", []),
                             }
-                            for ref, (_, row) in eligible.items()
+                            for ref, (_, row) in candidates.items()
                         ],
                     }
                 ),
@@ -815,28 +949,55 @@ async def assess_mail(
                 timeout_seconds=25,
                 retry_on_failure=False,
             )
-            match = Completion.model_validate(answer).match
-            found = verified_match(match, eligible, selection.document)
-            if not found:
+            answered = Completion.model_validate(answer).match
+            verified = verified_match(answered, candidates, selection.document)
+            if not verified:
                 # These replies were read and do not settle the promise. They are not read again
                 # until another reply arrives.
-                _remember_judged(credential_id, judged, digest)
-            if match and not found:
+                _remember_judged(credential_id, scope, digest)
+            if answered and not verified:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
+            return verified, answered, (scope, digest)
+
+        scope = (judged, "")
+        if eligible:
+            found, match, scope = await judge(judged, eligible)
+        if not found and not arrived and selection.document:
+            # Nothing in the promise's own conversation settled it. The document may have arrived in
+            # another one from the same person: look, within a few messages and not often, and ask
+            # the same single question about whatever came.
+            elsewhere_key = judged + ":elsewhere"
+            if _search_due(credential_id, elsewhere_key):
+                try:
+                    other = await arrivals_elsewhere(new_reader(), selection, origin, origin_thread)
+                except GmailMetadataError as error:
+                    # Looking further is an extra: a search that Gmail refuses never fails the check.
+                    _logger.warning("mail_followup_search_elsewhere_failed code=%s", error.code)
+                    other = {}
+                if other:
+                    found, match, scope = await judge(elsewhere_key, other)
         if found and selection.document:
             verdict = await verify_document(
                 new_reader(), found, match.filename, selection, owner, consent_token, model_factory
             )
             if verdict == "mismatch":
                 found = None
-                _remember_judged(credential_id, judged, digest)
+                _remember_judged(credential_id, *scope)
             elif verdict == "unreadable":
                 # A file this agent cannot read is not the promised document until the owner says
                 # it is. The promise is not settled: it is reported as arrived, to be reviewed.
                 arrived = {"source": source_ref(found), "filename": match.filename}
                 found = None
-                _remember_judged(credential_id, judged, digest, arrived)
+                _remember_judged(credential_id, *scope, arrived)
         await reader.require_current()
+        if not found and not arrived and settlement is not None:
+            # No reply settled it. A later email in another conversation may have: the request was
+            # withdrawn or done elsewhere, or its date moved. That was proved when the mailbox was read.
+            later = await settlement(selection.source)
+            if later and "outcome" in later:
+                return {"source": later["source"], "filename": None, "outcome": later["outcome"]}
+            if later and "due" in later:
+                return {"source": None, "filename": None, "due": later}
         return {
             "source": source_ref(found) if found else None,
             "filename": match.filename if found else None,
@@ -845,14 +1006,21 @@ async def assess_mail(
     if operation == "reconcile":
         # Read-only: the owner's own sent mail in this conversation, after the send was attempted.
         wanted = " ".join(selection.body.split())
+        wanted_files = sorted((item.name, item.size) for item in selection.files)
         for row, identity in zip(rows, ids, strict=True):
             headers = row.get("headers_metadata") or {}
             received = row.get("received_at")
+            carried = sorted(
+                (str(item.get("filename") or ""), item.get("size_bytes"))
+                for item in row.get("attachment_details") or []
+                if isinstance(item, dict)
+            )
             if (
                 "SENT" in (headers.get("labels") or [])
                 and received
                 and datetime.fromisoformat(received).timestamp() >= selection.since - 120
                 and " ".join(str(row.get("body") or "").split()) == wanted
+                and carried == wanted_files
             ):
                 await reader.require_current()
                 return {"state": "sent", "source": source_ref(identity)}

@@ -194,12 +194,21 @@ an Xcode/simulator pass cannot establish those outcomes.
 
 This integration preserves the application's existing prohibition on the iOS
 `audio` background mode. The native calling sources do not qualify locked or
-background audio in this build. Before admitting that capability, add a scoped
-CallKit audio owner, native WebView capture/playback suspension independent of
-JavaScript lifecycle delivery, and unconditional SMS-player pause before its
-background eligibility checks. Both native privacy validators and negative
-controls must preserve foreground-only One Voice and system-owned SMS alarm
-handoff. The current validators are unchanged; native release remains disabled.
+background audio in this build. The typed native audio owner now distinguishes
+foreground One Voice from CallKit. Only the current CallKit owner may forward
+audio activation; peer verification remains independently required. Native
+inactive/background transitions stop current WebView camera/microphone capture
+and suspend playback without waiting for JavaScript. Foreground resumes playback
+only after UIKit is active; it never restores capture. Late WebKit completions
+reconcile against the current lifecycle and cannot change a replacement host.
+SMS-player pause precedes identity/grant eligibility checks during handoff.
+
+This is groundwork, not permission to enable background audio. Stopping current
+WebView capture does not qualify a delayed new media-permission request while
+inactive. Native permission admission, real-device lifecycle tests and narrow
+CallKit-only negative controls are still needed before changing either privacy
+validator or the absent `audio` background mode. Foreground-only One Voice and
+system-owned SMS alarm handoff remain required; native release remains disabled.
 
 Preparation/ringing expires after 45 seconds. Calls and opaque relay credentials
 have an absolute one-hour maximum from creation. Credentials remain memory-only;

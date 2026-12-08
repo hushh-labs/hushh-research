@@ -1485,10 +1485,22 @@ function MailPageContent({
       setShowVaultUnlock(true);
       return;
     }
+    // In All Mail a draft belongs to the mailbox its message is in. The screen moves to that mailbox
+    // first, and the screen for that mailbox, and no other, opens the draft.
+    if (request.account && request.account !== privateMailbox.accountId && mailSession) {
+      mailSession.handoff.put(request.account, request);
+      mailSession.focusMailbox(request.account);
+      return;
+    }
     setDraftRequest({ ...request, id: crypto.randomUUID(), scope: JSON.stringify([userId, privateMailbox.credentialId, snapshotVaultSessionEpoch()]) });
-  }, [privateMailbox, userId, vaultKey, vaultOwnerToken]);
+  }, [mailSession, privateMailbox, userId, vaultKey, vaultOwnerToken]);
   // A different mailbox never inherits the previous one's draft.
   useEffect(() => { setDraftRequest(undefined); }, [privateMailbox?.credentialId, userId]);
+  // The draft that was asked for while All Mail was working in another mailbox opens here, in its own.
+  useEffect(() => {
+    const held = privateMailbox ? mailSession?.handoff.take(privateMailbox.accountId) : null;
+    if (held) requestPrivateDraft(held as PrivateDraftRequest);
+  }, [privateMailbox, mailSession, requestPrivateDraft]);
 
   // Compose and Reply enter One's existing reviewed draft card with the intent
   // and the mailbox this screen is showing. Neither can send.
@@ -2554,12 +2566,17 @@ function MailPageContent({
           {privateMail && mailSession ? (
             <MailHeader
               placement="top-bar"
-              email={privateMailbox?.email ?? null}
-              attentionCount={(privateMailbox ? mailSession.attentionCounts[privateMailbox.accountId] : undefined) ?? mailSession.brief?.attention.length ?? 0}
+              email={mailSession.viewAll ? "All Mail" : privateMailbox?.email ?? null}
+              attentionCount={mailSession.viewAll
+                ? Object.values(mailSession.attentionCounts).reduce((sum, count) => sum + count, 0)
+                : (privateMailbox ? mailSession.attentionCounts[privateMailbox.accountId] : undefined) ?? mailSession.brief?.attention.length ?? 0}
               busy={gmailActionBusy !== null}
               // Every mailbox counts toward the cap, readable or not; choosing one that cannot be read signs it in again.
               accounts={mailSession.accounts.map(row => ({ id: row.accountId, email: row.email || "Connected mailbox", needsReconnect: !row.capabilities.read }))}
-              selectedId={privateMailbox?.accountId ?? null}
+              selectedId={mailSession.viewAll ? "all" : privateMailbox?.accountId ?? null}
+              allMail={mailSession.accounts.filter(row => row.status === "connected" && row.capabilities.read).length > 1
+                ? { count: Object.values(mailSession.attentionCounts).reduce((sum, count) => sum + count, 0) }
+                : undefined}
               onChoose={mailSession.choose}
               onAddAccount={addPrivateMailbox}
               onReconnectAccount={(id) => reconnectPrivateMailbox(mailSession.accounts.find(row => row.accountId === id))}
@@ -2577,10 +2594,12 @@ function MailPageContent({
           ) : null}
 
           {journeyVariant === "workspace" && !standaloneKyc ? (
-            <GmailWorkspaceNavigation
-              value={workspace}
-              onValueChange={setWorkspace}
-            />
+            <NativeMailReactOnly>
+              <GmailWorkspaceNavigation
+                value={workspace}
+                onValueChange={setWorkspace}
+              />
+            </NativeMailReactOnly>
           ) : null}
 
           {journeyVariant === "onboarding" ? mailStatusPanel : null}

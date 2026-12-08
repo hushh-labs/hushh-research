@@ -52,10 +52,12 @@ function cards(): AttentionItem[] {
   };
   return [
     card("sen", { kind: "follow_up", title: "Get the signed document", context: "IIT KGP", person: "Prof. Sen", due: due(-1, "promised"), signals: { starred: true },
+      priority: { level: "important", why: "A signed document is overdue." },
       action: { kind: "draft_followup", sourceId: id("sen"), draft: null } }),
+    // The order the product sends them: what is due soonest first, then what has no date.
+    card("sam", { title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday", person: "Sam Iyer", due: due(2, "needed_by") }),
     card("offer", { title: "Reply to the offer letter", person: "People Operations", due: due(4, "due"), signals: { important: true } }),
     card("morgan", { title: "Choose the payment term", person: "Morgan Lee", term: "30 to 45 days", signals: { reaction: { emoji: "👍", by: "Sam Iyer" } } }),
-    card("sam", { title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday", person: "Sam Iyer", due: due(2, "needed_by") }),
     card("e5", { title: "Reply to request 5", person: "Asha Nair" }),
     card("e6", { title: "Reply to request 6", person: "Ravi Menon" }),
   ];
@@ -97,6 +99,7 @@ function briefFor(name: string, windowDays: number | null): MailBrief {
       { id: "upd_priya", kind: "approval", title: "Proposal approved", line: "Scope and the budget are confirmed.", person: "Priya Nair", on: day(-1),
         action: { kind: "thank", sourceId: id("priya"), draft: "Thank you, Priya." }, evidence: [evidence("priya", "Priya Nair", "Approved. Scope and budget confirmed.")] },
       { id: "upd_rent", kind: "change", title: "Rent due date changed", line: "The landlord moved the due date to the 3rd.", person: "Maple Homes", on: day(-2),
+        priority: { level: "important", why: "Rent is now due sooner." },
         action: { kind: "none", sourceId: null, draft: null }, evidence: [evidence("rent", "Maple Homes", "The due date is now the 3rd.")] },
     ],
     reminders: empty || few ? [] : dense ? [...reminders(), ...reminders().slice(0, 2).map((item) => ({ ...item, id: `${item.id}_b`, title: `${item.title} (second)` }))] : reminders(),
@@ -104,7 +107,25 @@ function briefFor(name: string, windowDays: number | null): MailBrief {
   };
 }
 
+/** The mailboxes All Mail reads together: two that read fine, one that could not be read. */
+const MAILBOXES = [
+  { accountId: "synthetic-account", credentialId: "synthetic-grant", email: "neha@hushh.ai" },
+  { accountId: "personal-account", credentialId: "personal-grant", email: "neha.personal@example.com" },
+  { accountId: "old-account", credentialId: "old-grant", email: "neha@old-company.example" },
+];
+const prefixed = (brief: MailBrief, prefix: string): MailBrief => ({
+  ...brief,
+  account: prefix,
+  attention: brief.attention.map((item) => ({ ...item, id: `${prefix}_${item.id}`, action: { ...item.action, sourceId: item.action.sourceId ? `${item.action.sourceId.slice(0, 9)}${prefix.slice(0, 3)}${item.action.sourceId.slice(12)}` : item.action.sourceId } as AttentionItem["action"] })),
+  updates: brief.updates.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
+  reminders: brief.reminders.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
+});
+
+export type FixtureLane = { mailbox: (typeof MAILBOXES)[number]; brief?: MailBrief; updating: boolean; error: boolean };
 export type FixtureSession = {
+  viewAll: boolean;
+  lanes: FixtureLane[];
+  choose: (id: string) => void;
   brief: MailBrief;
   briefUpdating: boolean;
   briefError: boolean;
@@ -113,6 +134,8 @@ export type FixtureSession = {
   chooseScanWindow: (days: number) => void;
   /** Set by the spec: the last window the owner chose. */
   chosen: number | null;
+  /** Set by the spec: the mailbox the owner opened alone from the status row. */
+  chosenMailbox: string | null;
 };
 
 let state: FixtureSession | null = null;
@@ -121,7 +144,21 @@ const emit = () => listeners.forEach((listener) => listener());
 
 function create(): FixtureSession {
   const name = scenario();
+  const everyMailbox = name === "allmail";
   return {
+    viewAll: everyMailbox,
+    lanes: everyMailbox
+      ? [
+          { mailbox: MAILBOXES[0]!, brief: briefFor("full", 7), updating: false, error: false },
+          { mailbox: MAILBOXES[1]!, brief: prefixed(briefFor("few", 7), "personal"), updating: false, error: false },
+          { mailbox: MAILBOXES[2]!, brief: undefined, updating: false, error: true },
+        ]
+      : [],
+    choose: (accountId) => {
+      state = { ...state!, viewAll: false, chosenMailbox: accountId };
+      emit();
+    },
+    chosenMailbox: null,
     brief: briefFor(name === "window" ? "full" : name, name === "window" ? null : 7),
     briefUpdating: false,
     briefError: false,

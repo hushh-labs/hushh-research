@@ -21,6 +21,7 @@ import {
   focusLabel,
   focusQuestionText,
   nameChips,
+  suggestedOneName,
   resumeQuestionText,
   toneChips,
   toneQuestionText,
@@ -77,45 +78,38 @@ export type ChatOnboardingTurn = {
   question?: ChatOnboardingQuestionId;
   /** At most one inline connect action (the "help with first" reply). */
   action?: ChatOnboardingConnectAction;
+  customName?: true;
 };
 
 export type ChatOnboardingState = {
   progress: ChatOnboardingProgress;
   step: ChatOnboardingStep;
   /** Session-only drafts. Never persisted, never sent to the server in plaintext. */
-  draft: { name: string | null; tone: ChatOnboardingTone | null };
+  draft: { agentName: string | null; tone: ChatOnboardingTone | null };
   turns: ChatOnboardingTurn[];
   seq: number;
 };
 
 export type ChatOnboardingEffect =
   | { type: "persist_progress"; progress: ChatOnboardingProgress }
-  | { type: "save_preferences"; name: string | null; tone: ChatOnboardingTone | null }
-  | { type: "focus_composer" };
+  | { type: "save_agent_name"; name: string }
+  | { type: "save_tone"; tone: ChatOnboardingTone };
 
 export type ChatOnboardingEvent =
-  | { type: "start"; displayName: string; firstName: string | null; anchor: string | null }
+  | { type: "start"; displayName: string; anchor: string | null }
   | {
       type: "resume";
       progress: ChatOnboardingProgress;
-      firstName: string | null;
       anchor: string | null;
       today: string;
     }
-  | { type: "chip"; chipId: ChatOnboardingChipId; anchor: string | null; today: string; firstName: string | null }
-  | { type: "typed_answer"; text: string; anchor: string | null; today: string }
-  | { type: "name_assessment"; decision: "name" | "skip" | "clarify" | "other"; name?: string; anchor: string | null; today: string }
-  | { type: "save_result"; ok: boolean; anchor: string | null; today: string }
-  | { type: "preferred_name_chosen"; name: string };
+  | { type: "chip"; chipId: ChatOnboardingChipId; anchor: string | null; today: string }
+  | { type: "custom_name"; name: string; anchor: string | null }
+  | { type: "save_result"; ok: boolean; anchor: string | null; today: string };
 
 export type ChatOnboardingResult = {
   state: ChatOnboardingState;
   effects: ChatOnboardingEffect[];
-  /**
-   * For `typed_answer` only: whether the composer text was taken as the
-   * onboarding answer. `false` means it goes to One as an ordinary turn.
-   */
-  consumed?: boolean;
 };
 
 export function newChatOnboardingProgress(): ChatOnboardingProgress {
@@ -134,27 +128,8 @@ export function firstPendingQuestion(
   return CHAT_ONBOARDING_QUESTIONS.find((id) => progress.questions[id] === "pending") ?? null;
 }
 
-/** The step a person is waiting on. `name_typing` counts as the name question. */
-export function isAwaitingTypedName(state: ChatOnboardingState | null): boolean {
-  return state?.step === "name_typing";
-}
-
-/** Steps where a picked name is the person's live choice, not yet in memory. */
-const PICKED_NAME_STEPS: ReadonlySet<ChatOnboardingStep> = new Set(["focus", "focus_action", "tone", "confirm", "saving"]);
-
-/**
- * The name the person picked that memory does not hold yet, so One's label can
- * use it at once instead of saying "One" until the last question is confirmed.
- * Display only: the value stays a session draft. A name being saved, or one
- * that failed to save, is not returned, because the label follows what memory
- * actually holds.
- */
-export function pickedPreferredName(state: ChatOnboardingState | null): string | null {
-  return state && PICKED_NAME_STEPS.has(state.step) ? state.draft.name : null;
-}
-
 function emptyState(progress: ChatOnboardingProgress): ChatOnboardingState {
-  return { progress, step: "done", draft: { name: null, tone: null }, turns: [], seq: 0 };
+  return { progress, step: "done", draft: { agentName: null, tone: null }, turns: [], seq: 0 };
 }
 
 function pushTurn(
@@ -182,10 +157,9 @@ function askQuestion(
   question: ChatOnboardingQuestionId,
   text: string,
   anchor: string | null,
-  firstName: string | null,
 ): ChatOnboardingState {
   const chips =
-    question === "name" ? nameChips(firstName) : question === "focus" ? focusChips() : toneChips();
+    question === "name" ? nameChips() : question === "focus" ? focusChips() : toneChips();
   return pushTurn({ ...state, step: question }, { role: "assistant", text, anchor, chips, question });
 }
 
@@ -195,14 +169,14 @@ function finishQuestions(
   anchor: string | null,
   today: string,
 ): ChatOnboardingResult {
-  const { name, tone } = state.draft;
-  if (name || tone) {
+  const { tone } = state.draft;
+  if (tone) {
     // Progress is persisted only when the flow ends (save, decline or failure
     // acknowledged), so a reload before confirming re-asks nothing but also
     // saves nothing.
     const next = pushTurn(
       { ...state, step: "confirm" },
-      { role: "assistant", text: confirmText({ name, tone }), anchor, chips: confirmChips() },
+      { role: "assistant", text: confirmText(tone), anchor, chips: confirmChips() },
     );
     return { state: next, effects: [{ type: "persist_progress", progress: next.progress }] };
   }
@@ -218,7 +192,6 @@ function answerQuestion(
   userText: string,
   anchor: string | null,
   today: string,
-  firstName: string | null,
 ): ChatOnboardingResult {
   const progress = mark(state.progress, question, status);
   let next = pushTurn({ ...state, progress }, { role: "user", text: userText, anchor });
@@ -226,17 +199,31 @@ function answerQuestion(
     next = askQuestion(
       next,
       "focus",
-      focusQuestionText(next.draft.name, status === "skipped"),
+      focusQuestionText(next.draft.agentName, status === "skipped"),
       anchor,
-      firstName,
     );
     return { state: next, effects: [{ type: "persist_progress", progress }] };
   }
   if (question === "focus") {
-    next = askQuestion(next, "tone", toneQuestionText(), anchor, firstName);
+    next = askQuestion(next, "tone", toneQuestionText(), anchor);
     return { state: next, effects: [{ type: "persist_progress", progress }] };
   }
   return finishQuestions(next, anchor, today);
+}
+
+function saveAgentName(
+  state: ChatOnboardingState,
+  name: string,
+  anchor: string | null,
+): ChatOnboardingResult {
+  const selected = pushTurn(
+    { ...state, step: "saving_name", draft: { ...state.draft, agentName: name } },
+    { role: "user", text: name, anchor },
+  );
+  return {
+    state: pushTurn(selected, { role: "assistant", text: "Saving my name…", anchor }),
+    effects: [{ type: "save_agent_name", name }],
+  };
 }
 
 export function reduceChatOnboarding(
@@ -252,7 +239,7 @@ export function reduceChatOnboarding(
         text: welcomeText(event.displayName),
         question: "name",
         anchor: event.anchor,
-        chips: nameChips(event.firstName),
+        chips: nameChips(),
       },
     );
     return { state: next, effects: [{ type: "persist_progress", progress }] };
@@ -275,44 +262,16 @@ export function reduceChatOnboarding(
       question,
       resumeQuestionText(question),
       event.anchor,
-      event.firstName,
     );
     return { state: next, effects: [] };
   }
 
   if (!state) return { state: emptyState(newChatOnboardingProgress()), effects: [] };
 
-  if (event.type === "preferred_name_chosen") {
-    // A newer explicit chat choice supersedes the pending setup draft. This
-    // remains a display draft until either writer confirms persistence.
-    if (!state.draft.name || state.step === "done" || state.step === "saving" || state.step === "saving_name")
-      return { state, effects: [] };
-    const draft = { ...state.draft, name: event.name };
-    const lastTurnIndex = state.turns.length - 1;
-    return { state: { ...state, draft, turns: state.step === "confirm"
-      ? state.turns.map((turn, index) => index === lastTurnIndex
-        ? { ...turn, text: confirmText(draft) } : turn)
-      : state.turns }, effects: [] };
-  }
-
-  if (event.type === "typed_answer") {
-    // The text goes to One. The host may only apply its bound assessment.
-    return { state, effects: [], consumed: false };
-  }
-
-  if (event.type === "name_assessment") {
-    if (state.step !== "name_typing") return { state, effects: [] };
-    if (event.decision === "skip") {
-      return answerQuestion(state, "name", "skipped", CHAT_ONBOARDING_SKIP_LABEL, event.anchor, event.today, null);
-    }
-    if (event.decision !== "name" || !event.name) return { state, effects: [] };
-    return {
-      state: pushTurn(
-        { ...state, step: "saving_name", draft: { name: event.name, tone: null } },
-        { role: "assistant", text: "Saving your name…", anchor: event.anchor },
-      ),
-      effects: [{ type: "save_preferences", name: event.name, tone: null }],
-    };
+  if (event.type === "custom_name") {
+    return state.step === "name_typing"
+      ? saveAgentName(state, event.name, event.anchor)
+      : { state, effects: [] };
   }
 
   if (event.type === "save_result") {
@@ -326,7 +285,7 @@ export function reduceChatOnboarding(
         {
           role: "assistant",
           text: state.step === "saving_name"
-            ? "I couldn't confirm your name was saved. Try again, or tell me later."
+            ? "I couldn't save my name. Try again, or continue without changing it."
             : SAVE_FAILED_TEXT,
           anchor: event.anchor,
           chips: [
@@ -340,21 +299,21 @@ export function reduceChatOnboarding(
     if (state.step === "saving_name") {
       const progress = mark(state.progress, "name", "answered");
       const next = askQuestion(
-        { ...state, progress, draft: { name: null, tone: null } },
-        "focus", focusQuestionText(state.draft.name, false), event.anchor, null,
+        { ...state, progress, draft: { agentName: null, tone: null } },
+        "focus", focusQuestionText(state.draft.agentName, false), event.anchor,
       );
       return { state: next, effects: [{ type: "persist_progress", progress }] };
     }
     const progress = complete(state.progress, event.today);
     const next = pushTurn(
-      { ...state, progress, step: "done", draft: { name: null, tone: null } },
+      { ...state, progress, step: "done", draft: { agentName: null, tone: null } },
       { role: "assistant", text: SAVED_TEXT, anchor: event.anchor },
     );
     return { state: next, effects: [{ type: "persist_progress", progress }] };
   }
 
   // Chip events.
-  const { chipId, anchor, today, firstName } = event;
+  const { chipId, anchor, today } = event;
   const current = state.step;
 
   if (chipId === "skip") {
@@ -367,30 +326,19 @@ export function reduceChatOnboarding(
             ? "tone"
             : null;
     if (!question) return { state, effects: [] };
-    return answerQuestion(state, question, "skipped", CHAT_ONBOARDING_SKIP_LABEL, anchor, today, firstName);
+    return answerQuestion(state, question, "skipped", CHAT_ONBOARDING_SKIP_LABEL, anchor, today);
   }
 
   if (current === "name" || current === "name_typing") {
-    if (chipId === "name_signin" && firstName) {
-      return answerQuestion(
-        { ...state, draft: { ...state.draft, name: firstName } },
-        "name",
-        "answered",
-        `Call me ${firstName}`,
-        anchor,
-        today,
-        firstName,
-      );
-    }
-    if (chipId === "name_other") {
+    const suggestion = suggestedOneName(chipId);
+    if (suggestion && current === "name") return saveAgentName(state, suggestion, anchor);
+    if (chipId === "name_other" && current === "name") {
       const next = pushTurn(
-        pushTurn(
-          { ...state, step: "name_typing", draft: { name: null, tone: null } },
-          { role: "user", text: "Something else", anchor },
-        ),
-        { role: "assistant", text: "Okay. What should I call you?", anchor, question: "name", chips: [{ id: "skip", label: CHAT_ONBOARDING_SKIP_LABEL }] },
+        { ...state, step: "name_typing" },
+        { role: "assistant", text: "Enter a name for me.", anchor, question: "name",
+          customName: true, chips: [{ id: "skip", label: CHAT_ONBOARDING_SKIP_LABEL }] },
       );
-      return { state: next, effects: [{ type: "focus_composer" }] };
+      return { state: next, effects: [] };
     }
     return { state, effects: [] };
   }
@@ -414,13 +362,13 @@ export function reduceChatOnboarding(
     const explained = pushTurn({ ...selected, progress }, {
       role: "assistant", text: plan.explanation, anchor,
     });
-    const next = askQuestion(explained, "tone", toneQuestionText(), anchor, firstName);
+    const next = askQuestion(explained, "tone", toneQuestionText(), anchor);
     return { state: next, effects: [{ type: "persist_progress", progress }] };
   }
 
   if (current === "focus_action" && chipId === "continue_after_focus") {
     const progress = mark(state.progress, "focus", "answered");
-    const next = askQuestion({ ...state, progress }, "tone", toneQuestionText(), anchor, firstName);
+    const next = askQuestion({ ...state, progress }, "tone", toneQuestionText(), anchor);
     return { state: next, effects: [{ type: "persist_progress", progress }] };
   }
 
@@ -434,30 +382,28 @@ export function reduceChatOnboarding(
       CHAT_ONBOARDING_TONE_LABEL[tone],
       anchor,
       today,
-      firstName,
     );
   }
 
   if (current === "name_save_failed" && chipId === "dont_save") {
-    return answerQuestion({ ...state, draft: { name: null, tone: null } }, "name", "skipped", "Not now", anchor, today, firstName);
+    return answerQuestion({ ...state, draft: { agentName: null, tone: null } }, "name", "skipped", "Not now", anchor, today);
   }
   if ((current === "confirm" && chipId === "save") || ((current === "save_failed" || current === "name_save_failed") && chipId === "retry_save")) {
     let next = pushTurn(
       { ...state, step: current === "name_save_failed" ? "saving_name" : "saving" },
       { role: "user", text: chipId === "save" ? "Save to memory" : "Try again", anchor },
     );
-    if (current === "name_save_failed")
-      next = pushTurn(next, { role: "assistant", text: "Saving your name…", anchor });
-    return {
-      state: next,
-      effects: [{ type: "save_preferences", name: state.draft.name, tone: state.draft.tone }],
-    };
+    if (current === "name_save_failed" && state.draft.agentName) {
+      next = pushTurn(next, { role: "assistant", text: "Saving my name…", anchor });
+      return { state: next, effects: [{ type: "save_agent_name", name: state.draft.agentName }] };
+    }
+    return { state: next, effects: state.draft.tone ? [{ type: "save_tone", tone: state.draft.tone }] : [] };
   }
 
   if ((current === "confirm" || current === "save_failed") && chipId === "dont_save") {
     const progress = complete(state.progress, today);
     let next = pushTurn(
-      { ...state, progress, step: "done", draft: { name: null, tone: null } },
+      { ...state, progress, step: "done", draft: { agentName: null, tone: null } },
       { role: "user", text: current === "confirm" ? "Don't save" : "Not now", anchor },
     );
     next = pushTurn(next, { role: "assistant", text: NOT_SAVED_TEXT, anchor });

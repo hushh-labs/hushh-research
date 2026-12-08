@@ -60,6 +60,7 @@ export type AnswerRequestStatus =
   | "answering"
   | "answered"
   | "not_found"
+  | "revoked"
   | "expired"
   | "cancelled";
 
@@ -215,11 +216,18 @@ export interface AnswerRequestState {
   steeringPrompt?: string | null;
   linkedBrowserTaskId?: string | null;
   notFoundReason?: string | null;
+  revokedAt?: string | null;
+  disposedAt?: string | null;
+  disposed?: boolean;
+  revocationReason?: string | null;
+  createdAt?: string | null;
+  answeredAt?: string | null;
   currencyLabel?: string;
   /** Participant-scoped receiving readiness; never contains a key or PKM value. */
   requesterKeyReady?: boolean;
   deliveryRecipientKeyId?: string | null;
   deliveryRecipientKeyActive?: boolean;
+  fileGrant?: FileGrantSummary | null;
 }
 
 const CHECKOUT_HOSTS = new Set(["checkout.stripe.com", "checkout.stripe.dev"]);
@@ -291,9 +299,16 @@ export interface PendingAnswerRequest {
   steeringPrompt?: string | null;
   linkedBrowserTaskId?: string | null;
   notFoundReason?: string | null;
+  revokedAt?: string | null;
+  disposedAt?: string | null;
+  disposed?: boolean;
+  revocationReason?: string | null;
+  createdAt?: string | null;
+  answeredAt?: string | null;
   currencyLabel?: string;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
+  fileGrant?: FileGrantSummary | null;
   institutionName?: string;
   recipientKey?: RecipientPublicKeyInfo | null;
   arrivalSurface?: unknown;
@@ -314,12 +329,63 @@ export interface EngageAnswerRequestResult {
   fulfillmentSurface?: unknown;
 }
 
+export type FileGrantMode = "snapshot" | "live";
+
+export interface FileGrantSummary {
+  grantId: string;
+  requestId: string;
+  ownerUserId: string;
+  recipientUserId: string;
+  sourceFileId?: string | null;
+  mode: FileGrantMode;
+  currentRevision: number;
+  currentObjectId?: string | null;
+  currentSha256?: string | null;
+  currentFileName?: string | null;
+  currentBytes?: number | null;
+  dekEpoch: number;
+  needsDekRotation: boolean;
+  status: "active" | "revoked" | "expired";
+  expiresAt?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  revokedAt?: string | null;
+}
+
+export interface OwnerLiveFileGrant extends FileGrantSummary {
+  recipientKey?: RecipientPublicKeyInfo | null;
+}
+
+export interface SharedCipherCapabilities {
+  sharedCipherEnabled: boolean;
+  liveFileGrantsEnabled: boolean;
+  maxFileBytes: number;
+  ownerQuotaBytes: number;
+  maxRecipientsPerObject: number;
+}
+
+export interface UploadedSharedCipherObject {
+  objectId: string;
+  sha256: string;
+  plaintextBytes: number;
+  ciphertextBytes: number;
+  mimeType: string;
+  state: string;
+  stagingExpiresAt: string;
+  expiresAt: string;
+  quotaUsedBytes: number;
+  quotaLimitBytes: number;
+}
+
 export interface VaultBlobReleaseResult {
   requestId: string;
   status: AnswerRequestStatus;
   amountCents: number;
   termsDigest: string;
   vaultBlobRef: OpenEndedVaultBlobRef;
+  sharedObjectId?: string | null;
+  sharedObjectRefCount?: number | null;
+  fileGrant?: FileGrantSummary | null;
   remindMonthly: boolean;
   monthlyReminderPrompt: string | null;
 }
@@ -392,11 +458,22 @@ export class AnswerRequestService {
   static payoutLink = AnswerPayoutService.link;
   static payoutOnboarding = AnswerPayoutService.onboarding;
 
-  /** Questions this owner has been asked and has not yet answered or refused. */
-  static async inbox(firebaseIdToken: string): Promise<PendingAnswerRequest[]> {
+  /** Questions awaiting owner review (plus recent settled owner-deferred items when `includeSettled` is true). */
+  static async inbox(
+    firebaseIdToken: string,
+    options?: { includeSettled?: boolean; settledLimit?: number },
+  ): Promise<PendingAnswerRequest[]> {
     if (!firebaseIdToken) return [];
+    const params = new URLSearchParams();
+    if (options?.includeSettled) {
+      params.set("include_settled", "true");
+      if (typeof options.settledLimit === "number" && options.settledLimit > 0) {
+        params.set("settled_limit", String(Math.min(50, Math.round(options.settledLimit))));
+      }
+    }
+    const qs = params.toString();
     const response = await ApiService.apiFetch(
-      "/api/one/answer-requests/inbox",
+      qs ? `/api/one/answer-requests/inbox?${qs}` : "/api/one/answer-requests/inbox",
       {
         method: "GET",
         cache: "no-store",
@@ -745,6 +822,140 @@ export class AnswerRequestService {
     };
   }
 
+  /** Read unified Shared Ciphertext Object Store availability & size limits (fails closed). */
+  static async sharedCipherCapabilities(
+    firebaseIdToken: string,
+  ): Promise<SharedCipherCapabilities> {
+    const fallback: SharedCipherCapabilities = {
+      sharedCipherEnabled: false,
+      liveFileGrantsEnabled: false,
+      maxFileBytes: 12 * 1024 * 1024,
+      ownerQuotaBytes: 250 * 1024 * 1024,
+      maxRecipientsPerObject: 50,
+    };
+    if (!firebaseIdToken) return fallback;
+    try {
+      const response = await ApiService.apiFetch("/api/one/answer-requests/availability", {
+        method: "GET",
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      });
+      if (!response.ok) return fallback;
+      const value = await readJson(response);
+      const enabled = value.sharedCipherEnabled === true;
+      const liveGrants = value.liveFileGrantsEnabled === true;
+      const maxFileBytes =
+        typeof value.maxFileBytes === "number" && value.maxFileBytes > 0
+          ? value.maxFileBytes
+          : enabled
+            ? 25 * 1024 * 1024
+            : fallback.maxFileBytes;
+      return {
+        sharedCipherEnabled: enabled,
+        liveFileGrantsEnabled: liveGrants,
+        maxFileBytes,
+        ownerQuotaBytes:
+          typeof value.ownerQuotaBytes === "number" && value.ownerQuotaBytes > 0
+            ? value.ownerQuotaBytes
+            : fallback.ownerQuotaBytes,
+        maxRecipientsPerObject:
+          typeof value.maxRecipientsPerObject === "number" && value.maxRecipientsPerObject > 0
+            ? value.maxRecipientsPerObject
+            : fallback.maxRecipientsPerObject,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  /** Upload raw client-encrypted binary ciphertext (`AES-256-GCM`) into the staging object store. */
+  static async uploadSharedCipherObject(
+    firebaseIdToken: string,
+    params: {
+      ciphertext: Uint8Array;
+      sha256: string;
+      plaintextBytes: number;
+      mimeType?: string | null;
+      ttlSeconds?: number;
+    },
+  ): Promise<UploadedSharedCipherObject> {
+    if (!firebaseIdToken) throw new Error("Sign in to upload an encrypted file.");
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${firebaseIdToken}`,
+      "Content-Type": "application/octet-stream",
+      "X-Cipher-Sha256": params.sha256,
+      "X-Cipher-Plaintext-Bytes": String(params.plaintextBytes),
+    };
+    if (params.mimeType) headers["X-Cipher-Mime-Type"] = params.mimeType;
+    if (typeof params.ttlSeconds === "number" && params.ttlSeconds > 0) {
+      headers["X-Cipher-Ttl-Seconds"] = String(Math.round(params.ttlSeconds));
+    }
+    const rawBody = params.ciphertext.buffer.slice(
+      params.ciphertext.byteOffset,
+      params.ciphertext.byteOffset + params.ciphertext.byteLength,
+    ) as ArrayBuffer;
+    const response = await ApiService.apiFetch("/api/one/answer-requests/shared-objects", {
+      method: "POST",
+      cache: "no-store",
+      headers,
+      body: rawBody,
+    });
+    if (!response.ok) {
+      if (response.status === 413) {
+        throw new Error("File exceeds the 25 MB maximum encrypted share size.");
+      }
+      if (response.status === 429) {
+        throw new Error(
+          "Active encrypted share quota reached. Revoke an older share and try again.",
+        );
+      }
+      throw new Error("Could not upload encrypted file. Please try again.");
+    }
+    const value = await readJson(response);
+    return {
+      objectId: String(value.objectId || ""),
+      sha256: String(value.sha256 || params.sha256),
+      plaintextBytes: Number(value.plaintextBytes ?? params.plaintextBytes),
+      ciphertextBytes: Number(value.ciphertextBytes ?? params.ciphertext.byteLength),
+      mimeType: String(value.mimeType || params.mimeType || "application/octet-stream"),
+      state: String(value.state || "staging"),
+      stagingExpiresAt: String(value.stagingExpiresAt || ""),
+      expiresAt: String(value.expiresAt || ""),
+      quotaUsedBytes: Number(value.quotaUsedBytes ?? 0),
+      quotaLimitBytes: Number(value.quotaLimitBytes ?? 250 * 1024 * 1024),
+    };
+  }
+
+  /** Download opaque raw binary ciphertext for an already-delivered shared-object request. */
+  static async downloadSharedCipherObject(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<Uint8Array<ArrayBuffer>> {
+    if (!firebaseIdToken) throw new Error("Sign in to read your shared file.");
+    const response = await ApiService.apiFetch(
+      `${requestPath(requestId)}/shared-object`,
+      {
+        method: "GET",
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      },
+    );
+    if (!response.ok) {
+      if (response.status === 410) {
+        throw new Error("This shared file has expired.");
+      }
+      if (response.status === 404) {
+        throw new Error("This shared file is no longer available or has been revoked.");
+      }
+      throw new Error("Could not download the encrypted file. Please try again.");
+    }
+    const buf = await response.arrayBuffer();
+    const copy = new ArrayBuffer(buf.byteLength);
+    const out = new Uint8Array(copy);
+    out.set(new Uint8Array(buf));
+    return out;
+  }
+
   /** Stage or release an encrypted artifact or unified reply ($0 free or priced). */
   static async releaseVaultBlob(
     firebaseIdToken: string,
@@ -755,6 +966,9 @@ export class AnswerRequestService {
       remindMonthly?: boolean;
       sourceKind?: "vault_blob" | "unified_reply";
       linkedBrowserTaskId?: string | null;
+      sharedObjectId?: string | null;
+      shareMode?: FileGrantMode;
+      sourceFileId?: string | null;
       envelope?: Record<string, unknown>;
     },
   ): Promise<VaultBlobReleaseResult> {
@@ -772,6 +986,12 @@ export class AnswerRequestService {
       },
     );
     if (!response.ok) {
+      if (response.status === 413) {
+        throw new Error("File exceeds the maximum encrypted share size.");
+      }
+      if (response.status === 429) {
+        throw new Error("Maximum recipient limit reached for this shared object.");
+      }
       throw new Error("Could not release this reply. Check the terms and try again.");
     }
     const value = await readJson(response);
@@ -782,10 +1002,87 @@ export class AnswerRequestService {
       amountCents: Number(value.amountCents ?? body.releasePriceCents),
       termsDigest: String(value.termsDigest || ""),
       vaultBlobRef: (value.vaultBlobRef as OpenEndedVaultBlobRef) ?? body.vaultBlobRef,
+      sharedObjectId:
+        typeof value.sharedObjectId === "string" ? value.sharedObjectId : body.sharedObjectId ?? null,
+      sharedObjectRefCount:
+        typeof value.sharedObjectRefCount === "number" ? value.sharedObjectRefCount : null,
+      fileGrant:
+        value.fileGrant && typeof value.fileGrant === "object"
+          ? (value.fileGrant as FileGrantSummary)
+          : null,
       remindMonthly: Boolean(value.remindMonthly),
       monthlyReminderPrompt:
         typeof value.monthlyReminderPrompt === "string" ? value.monthlyReminderPrompt : null,
     };
+  }
+
+  /** List active `live` file grants owned by this user (optionally for one Private File ID). */
+  static async listLiveFileGrants(
+    firebaseIdToken: string,
+    sourceFileId?: string | null,
+  ): Promise<OwnerLiveFileGrant[]> {
+    if (!firebaseIdToken) return [];
+    const qs = sourceFileId?.trim()
+      ? `?source_file_id=${encodeURIComponent(sourceFileId.trim())}`
+      : "";
+    const response = await ApiService.apiFetch(`/api/one/file-grants${qs}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) return [];
+    const value = await readJson(response);
+    return Array.isArray(value.grants) ? (value.grants as OwnerLiveFileGrant[]) : [];
+  }
+
+  /** Publish a monotonic CAS revision (`Rev N -> Rev N+1`) for an active `live` file grant. */
+  static async publishFileGrantRevision(
+    firebaseIdToken: string,
+    grantId: string,
+    body: {
+      expectedRevision: number;
+      dekEpoch: number;
+      vaultBlobRef: OpenEndedVaultBlobRef;
+      sharedObjectId?: string | null;
+      envelope: Record<string, unknown>;
+    },
+  ): Promise<FileGrantSummary> {
+    if (!firebaseIdToken) throw new Error("Sign in to publish an updated revision.");
+    if (!REQUEST_UUID.test(grantId)) throw new Error("Invalid file grant identifier.");
+    const response = await ApiService.apiFetch(
+      `/api/one/file-grants/${encodeURIComponent(grantId)}/revisions`,
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${firebaseIdToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!response.ok) {
+      if (response.status === 409) {
+        const errBody = await response.json().catch(() => ({}));
+        const msg =
+          typeof errBody?.detail === "string" && errBody.detail
+            ? errBody.detail
+            : "Revision conflict. Refresh before publishing.";
+        const conflictErr = new Error(msg) as Error & { status?: number };
+        conflictErr.status = 409;
+        throw conflictErr;
+      }
+      if (response.status === 413) {
+        throw new Error("Updated file exceeds the 25 MB maximum encrypted share size.");
+      }
+      throw new Error("Could not publish the updated file revision.");
+    }
+    const value = await readJson(response);
+    const summary = value as unknown as FileGrantSummary;
+    if (summary.requestId) {
+      dispatchConsentStateChanged({ requestId: `answer_request:${summary.requestId}` });
+    }
+    return summary;
   }
 
   /** Propose a counter-offer (0 or $1..$500 whole USD / hussh Coins). */
@@ -922,6 +1219,52 @@ export class AnswerRequestService {
     };
   }
 
+  /** Revoke an approved or delivered answer and purge server-side ciphertext (owner copy stays intact). */
+  static async revoke(
+    firebaseIdToken: string,
+    requestId: string,
+    reason?: string,
+  ): Promise<{
+    revoked: boolean;
+    disposed: boolean;
+    alreadyRevoked?: boolean;
+    requestId: string;
+    status: "revoked";
+    revokedAt: string | null;
+    disposedAt: string | null;
+    ownerFilePreserved: boolean;
+  }> {
+    if (!firebaseIdToken) throw new Error("Sign in to revoke this share");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/revoke`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(reason?.trim() ? { reason: reason.trim().slice(0, 280) } : {}),
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 404
+          ? "This shared item is unavailable."
+          : "Could not revoke access right now.",
+      );
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ action: "revoke", requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      revoked: boolean;
+      disposed: boolean;
+      alreadyRevoked?: boolean;
+      requestId: string;
+      status: "revoked";
+      revokedAt: string | null;
+      disposedAt: string | null;
+      ownerFilePreserved: boolean;
+    };
+  }
+
   /** Link an owner's Sandbox Browser task to a pending open-ended request. */
   static async linkBrowserTask(
     firebaseIdToken: string,
@@ -981,6 +1324,7 @@ export class AnswerRequestService {
       "answering",
       "answered",
       "not_found",
+      "revoked",
       "expired",
       "cancelled",
     ]);

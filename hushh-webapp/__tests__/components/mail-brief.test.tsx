@@ -255,6 +255,16 @@ describe("one card for a conversation with several requests", () => {
     expect(rows[2]).toHaveTextContent("Done");
   });
 
+  it("says a request was withdrawn, not done, when a later email in another conversation cancelled it", () => {
+    const item = severalRequests();
+    item.obligations[2] = { ...item.obligations[2]!, closedBy: { outcome: "cancelled" } };
+    render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
+    const rows = screen.getAllByTestId("attention-obligation");
+    expect(rows[2]).toHaveTextContent("Withdrawn");
+    expect(rows[2]).not.toHaveTextContent("Done");
+    expect(screen.getByRole("button", { name: "Withdrawn: Send the signed NDA. Why this?" })).toBeVisible();
+  });
+
   it("opens the proof of one request, including what settled it, without opening the others", () => {
     const onWhy = vi.fn();
     render(<MailBriefSections {...props({ brief: part(briefOf([severalRequests()])), onWhy })} />);
@@ -465,6 +475,91 @@ describe("Recent updates", () => {
     expect(screen.getByRole("heading", { name: "Netflix renewal increases by ₹600" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /Open in Receipts/ }));
     expect(onOpenReceipt).toHaveBeenCalledWith("f_price_1");
+  });
+});
+
+describe("what matters most", () => {
+  it("marks only what the product justified, and says why in Why this?", () => {
+    const onWhy = vi.fn();
+    const urgent = attention("u", { priority: { level: "urgent", why: "A payment is due tomorrow." } });
+    const routine = attention("r", { priority: { level: "routine", why: null } });
+    const plain = attention("p");
+    render(<MailBriefSections {...props({ brief: part(briefOf([urgent, routine, plain])), onWhy })} />);
+
+    const marks = screen.getAllByTestId("attention-priority");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveTextContent("Urgent");
+    expect(marks[0]).toHaveAttribute("data-level", "urgent");
+    fireEvent.click(within(screen.getAllByTestId("attention-card")[0]!).getByRole("button", { name: "Why this?" }));
+    expect(onWhy.mock.calls[0]![0].reason).toContain("Urgent: A payment is due tomorrow.");
+  });
+
+  it("marks an important update with its reason and none that is routine", () => {
+    const important = update({ id: "upd_i", priority: { level: "important", why: "The meeting time changed." } });
+    const routine = update({ id: "upd_r", title: "Order shipped" });
+    render(<MailBriefSections {...props({ brief: part(briefOf([], [important, routine])) })} />);
+    const notes = screen.getAllByTestId("update-priority");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toHaveTextContent("Important · The meeting time changed.");
+  });
+
+  it("draws each kind of update differently: a tick, a change, a document", () => {
+    const kinds = ["approval", "confirmation", "change", "received"] as const;
+    render(
+      <MailBriefSections
+        {...props({ brief: part(briefOf([], kinds.map(kind => update({ id: `upd_${kind}`, kind, title: `Update ${kind}`, action: { kind: "none", sourceId: null, draft: null } })))) })}
+      />,
+    );
+    const icons = screen.getAllByTestId("update-row").map(row => row.querySelector("[data-kind]")?.getAttribute("data-kind"));
+    expect(icons).toEqual([...kinds]);
+  });
+
+  it("never tells the owner that updates or actions could not be verified, and never claims nothing happened", () => {
+    const base = briefOf([attention("a")], [update()]);
+    for (const recovering of [true, false]) {
+      const { unmount } = render(
+        <MailBriefSections
+          {...props({ brief: part({ ...base, incomplete: ["updates", "attention"], verification: { threads: 1, recovering } }) })}
+        />,
+      );
+      expect(screen.queryByText(/could not be verified/i)).toBeNull();
+      expect(screen.queryByText(/Checking some (updates|actions) again/i)).toBeNull();
+      // What did verify is still drawn.
+      expect(screen.getAllByTestId("update-row")).toHaveLength(1);
+      unmount();
+    }
+    // With nothing verified and something unsettled, the section is quiet: no failure line, no "No changes to report".
+    render(
+      <MailBriefSections
+        {...props({ brief: part({ ...briefOf([], []), incomplete: ["updates"], verification: { threads: 1, recovering: false } }) })}
+      />,
+    );
+    expect(screen.queryByText(/could not be verified/i)).toBeNull();
+    expect(screen.queryByText("No changes to report.")).toBeNull();
+  });
+
+  it("pages Recent updates ten at a time and says where the owner is", () => {
+    const many = Array.from({ length: 23 }, (_, index) => update({ id: `upd_${String(index).padStart(2, "0")}`, title: `Update number ${index}` }));
+    render(<MailBriefSections {...props({ brief: part(briefOf([], many)) })} />);
+    expect(screen.getAllByTestId("update-row")).toHaveLength(10);
+    expect(screen.getByTestId("updates-pager")).toHaveTextContent("Showing 10 of 23");
+    expect(screen.queryByTestId("updates-fewer")).toBeNull();
+    fireEvent.click(screen.getByTestId("updates-more"));
+    expect(screen.getAllByTestId("update-row")).toHaveLength(20);
+    expect(screen.getByTestId("updates-pager")).toHaveTextContent("Showing 20 of 23");
+    expect(screen.getByTestId("updates-more")).toHaveTextContent("Show 3 more");
+    fireEvent.click(screen.getByTestId("updates-more"));
+    expect(screen.getAllByTestId("update-row")).toHaveLength(23);
+    expect(screen.queryByTestId("updates-more")).toBeNull();
+    fireEvent.click(screen.getByTestId("updates-fewer"));
+    expect(screen.getAllByTestId("update-row")).toHaveLength(10);
+  });
+
+  it("shows no pager when ten or fewer updates are current", () => {
+    const ten = Array.from({ length: 10 }, (_, index) => update({ id: `upd_${index}`, title: `Update ${index}` }));
+    render(<MailBriefSections {...props({ brief: part(briefOf([], ten)) })} />);
+    expect(screen.getAllByTestId("update-row")).toHaveLength(10);
+    expect(screen.queryByTestId("updates-pager")).toBeNull();
   });
 });
 

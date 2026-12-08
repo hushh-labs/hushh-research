@@ -13,7 +13,37 @@ export function resolveServerFirebaseAdminCredentialsJson(): string {
   return normalizeText(process.env[FIREBASE_ADMIN_CREDENTIALS_JSON_ENV]);
 }
 
+const BROWSER_DARK_STAGE_HOSTS = new Set([
+  "stage.one.hussh.ai",
+  "stage.one.hussh.si",
+  "stage.one.hushh.ai",
+  "stage.one.hushh.si",
+]);
+const BROWSER_DARK_STAGE_CLOUD_RUN_HOST_RE =
+  /^stage---hushh-webapp-[a-z0-9-]+\.a\.run\.app$/;
+const BROWSER_DARK_STAGE_API_ORIGIN = "https://stage.api.hussh.ai";
+
+function resolveBrowserDarkStageBackendOrigin(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const hostname = String(window.location?.hostname || "")
+    .trim()
+    .toLowerCase();
+  if (
+    BROWSER_DARK_STAGE_HOSTS.has(hostname) ||
+    BROWSER_DARK_STAGE_CLOUD_RUN_HOST_RE.test(hostname)
+  ) {
+    return BROWSER_DARK_STAGE_API_ORIGIN;
+  }
+  return null;
+}
+
 export function resolveRuntimeBackendUrl(): string {
+  const stageOrigin = resolveBrowserDarkStageBackendOrigin();
+  if (stageOrigin) {
+    return stageOrigin;
+  }
   return (
     normalizeUrl(process.env.BACKEND_URL) ||
     normalizeUrl(process.env.NEXT_PUBLIC_BACKEND_URL)

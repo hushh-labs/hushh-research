@@ -565,6 +565,17 @@ async def drain_account_deletion_cleanup(
             await asyncio.wait_for(drain_due_subagent_emails(limit=10), timeout=18)
         except Exception:  # noqa: BLE001
             logger.debug("subagent_email.opportunistic_cleanup_drain_skipped", exc_info=True)
+        try:
+            from hushh_mcp.services.one_lifecycle_reminder_service import (
+                drain_lifecycle_reminders,
+            )
+
+            await asyncio.wait_for(
+                drain_lifecycle_reminders(limit=10, app=get_firebase_auth_app()),
+                timeout=12,
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("lifecycle_reminder.opportunistic_cleanup_drain_skipped", exc_info=True)
     logger.info(
         "account_deletion.cleanup_scheduler_completed settled=%s limit=%s paused_reason=%s",
         report.settled,

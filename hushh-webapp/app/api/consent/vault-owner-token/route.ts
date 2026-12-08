@@ -11,7 +11,6 @@ import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
 export const dynamic = "force-dynamic";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,7 +34,7 @@ export async function POST(request: NextRequest) {
 
     // Proxy to Python backend
     const response = await fetch(
-      `${BACKEND_URL}/api/consent/vault-owner-token`,
+      `${getPythonApiUrl(request)}/api/consent/vault-owner-token`,
       {
         method: "POST",
         headers: {

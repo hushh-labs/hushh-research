@@ -176,7 +176,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     ).toBeInTheDocument();
 
     // Switch to Edit mode and save note
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Edit" }));
     fireEvent.change(await screen.findByRole("textbox", { name: "Summary" }), {
       target: { value: "Updated travel summary" },
     });
@@ -265,7 +265,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     expect(screen.getByTestId("wiki-core-doc-identity.md")).toBeInTheDocument();
     expect(screen.getByTestId("wiki-core-doc-soul.md")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Edit" }));
     expect(await screen.findByLabelText("memory.md content")).toBeInTheDocument();
     await waitFor(() => expect(onConsumed).toHaveBeenCalled());
   });

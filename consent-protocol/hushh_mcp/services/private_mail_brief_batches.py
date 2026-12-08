@@ -28,6 +28,7 @@ kept as not yet verified, never as empty.
 """
 
 import asyncio
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -36,6 +37,7 @@ from functools import partial
 from typing import Any, AsyncIterator
 
 from hushh_mcp.services import mail_overview_brief as brief
+from hushh_mcp.services import mail_related
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.mail_overview import (
     BRIEF_SCAN_QUERY,
@@ -58,6 +60,33 @@ from hushh_mcp.services.pod_mail_sync_state import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+def _contributions(rows: list[dict]) -> dict[str, dict[str, list[Any]]]:
+    """What one read of each conversation says about who the owner writes to and hears from.
+
+    address -> [messages the owner sent to them, messages they sent the owner, last day]. A reaction is
+    not something anyone wrote to anyone, and an address is only ever counted, never kept with a name.
+    """
+    out: dict[str, dict[str, list[Any]]] = {}
+    for row in rows:
+        thread = row.get("thread_id")
+        if not isinstance(thread, str) or row.get("reaction") is not None:
+            continue
+        day = str(row.get("received_at") or "")[:10] or None
+        people = out.setdefault(thread, {})
+        if row.get("direction") == "sent":
+            addresses = [(a, 0) for a in row.get("to_addresses") or []]
+        else:
+            address = row.get("from_address")
+            addresses = [(address, 1)] if address else []
+        for address, slot in addresses:
+            held = people.setdefault(str(address), [0, 0, None])
+            held[slot] += 1
+            if day and (held[2] is None or day > held[2]):
+                held[2] = day
+    return out
+
 
 # One request does this much work, saves it, and says where it stopped. The app asks again at
 # once, so a long first scan is a series of short requests that any replica of the pod can resume.
@@ -199,6 +228,15 @@ class _Run:
         self.mode = "first"
         # What the run did, for one line in the log and for tests. Counts only.
         self.gmail_calls = self.model_calls = self.assessed = self.reused = self.dropped = 0
+        # What the last read of each conversation found out about why a finding could not be
+        # verified, and who it was between. Both are handed to the ledger when the conversation is
+        # saved and are never shown.
+        self._why: dict[str, tuple[str, ...]] = {}
+        self._contacts: dict[str, dict[str, list[Any]]] = {}
+        # What each conversation names (salted hashes) and the links its last read established.
+        self._anchors: dict[str, list[str]] = {}
+        # What one run found out about how its model calls related to other conversations.
+        self.related_offered = self.related_linked = 0
 
     # -- plumbing ------------------------------------------------------------------------------
 
@@ -274,7 +312,13 @@ class _Run:
             "attention": attention,
             "updates": updates,
             "reminders": self.ledger.reminders_view(now),
+            # Reminders a later message closed (a delivery that arrived, a request withdrawn), so a
+            # reminder the owner set for one is lifted instead of ringing for something that is over.
+            "closed": self.ledger.closed_reminders(now),
             "incomplete": sorted(unverified),
+            # Whether what could not be verified is still being looked at again, so the screen can say
+            # "checking again" while there are attempts left and only then "could not be verified".
+            "verification": self.ledger.verification(now),
         }
 
     # -- deciding what needs the model ---------------------------------------------------------
@@ -340,13 +384,15 @@ class _Run:
         sizes: dict[str, int],
         rest_of: dict[str, list[tuple[str, int]]],
         pending: list[str],
-    ) -> tuple[dict[str, tuple[list, list, list]], dict[str, tuple[str, ...]]]:
+    ) -> tuple[dict[str, tuple[list, list, list, list, list]], dict[str, tuple[str, ...]]]:
         """What the model decided about each conversation, asking again about any it did not.
 
         A conversation comes back decided (with or without findings), or marked as not verified.
         None is ever returned as empty because the model did not get to it.
         """
-        found: dict[str, tuple[list, list, list]] = {thread: ([], [], []) for thread in pending}
+        found: dict[str, tuple[list, list, list, list, list]] = {
+            thread: ([], [], [], [], []) for thread in pending
+        }
         unverified: dict[str, tuple[str, ...]] = {}
         everything = ("attention", "updates")
         pool = list(rows)
@@ -360,11 +406,25 @@ class _Run:
         # again about half as many conversations, and then the rest. That is continuation, not a
         # failed scan; it is tried a few times at most.
         halves, only = 0, None
+        contacts = self.ledger.contacts()
+        # A conversation whose finding failed verification is asked about once more, alone with the
+        # same messages: a model that missed a quote usually gets it right the second time. What
+        # verified the first time is kept unless the second read verified more.
+        retried: set[str] = set()
+        # What code rejected the first time, by conversation, so the one repeat can say what to fix.
+        feedback: dict[str, tuple[str, ...]] = {}
+        stash: dict[str, tuple[list, list, list, list, list]] = {}
+        # The owner's other open findings that these conversations may change or be changed by. Chosen
+        # once for the whole call from what the ledger already holds: no Gmail read, no model call.
+        others = self._others(pool, pending)
+        self.related_offered += len(others)
         while todo and rounds < allowed:
             rounds += 1
             asking = todo if only is None else todo & only
             subset = [row for row in pool if row["thread_id"] in asking]
-            packet = brief.build_packet(subset, now=self.started, limit=None, sizes=sizes)
+            packet = brief.build_packet(
+                subset, now=self.started, limit=None, sizes=sizes, contacts=contacts
+            )
             thread_of = {message.thread: message.thread_id for message in packet.messages}
             for thread in asking - set(thread_of.values()):
                 # Nothing readable came back for it: it cannot be said to hold nothing.
@@ -379,8 +439,16 @@ class _Run:
                         "PRIVATE_MAIL_MODEL_UNAVAILABLE", "Mail analysis unavailable.", 503
                     )
             try:
+                corrections = {
+                    alias: list(feedback[thread_id])
+                    for alias, thread_id in thread_of.items()
+                    if thread_id in feedback
+                }
                 raw = await _assess_once(
-                    brief.model_prompt(packet), self.owner, self.consent, self.model
+                    brief.model_prompt(packet, others, corrections),
+                    self.owner,
+                    self.consent,
+                    self.model,
                 )
             except MailOverviewError as exc:
                 asked = sorted(set(thread_of.values()))
@@ -398,9 +466,16 @@ class _Run:
                 owner_user_id=self.owner,
                 account=self.credential,
                 seal=self.seal,
+                others=others,
             )
             await self.check()
             self._require_selection()
+            if verified["rejected"]:
+                # Counts by reason code only: no quote, subject, name or address is ever logged.
+                _logger.info(
+                    "private_mail_sync rejected=%s",
+                    json.dumps(verified["rejected"], sort_keys=True),
+                )
             reviewed = {thread_of[alias] for alias in verified["reviewed"] if alias in thread_of}
             earlier = {thread_of[alias] for alias in verified["earlier"] if alias in thread_of}
             since: dict[str, float] = {}
@@ -415,20 +490,67 @@ class _Run:
                     earlier.add(thread)
                     since[thread] = card["_since"]
             reviewed -= earlier
+            round_items: dict[str, tuple[list, list, list, list, list]] = {
+                thread: ([], [], [], [], []) for thread in reviewed
+            }
             for slot, section in ((0, "attention"), (1, "updates"), (2, "reminders")):
                 for item in verified[section]:
                     owner_thread = thread_of.get(item.get("_thread"))
                     if owner_thread is not None and owner_thread in reviewed:
-                        found[owner_thread][slot].append(item)
+                        round_items[owner_thread][slot].append(item)
+            for link in verified.get("links", []):
+                # A link is kept with the conversation this call is assessing (see `_store`), and
+                # only once that conversation was decided about.
+                holder = link.get("_store")
+                if holder in reviewed:
+                    round_items[holder][3].append(link)
+                    self.related_linked += 1
+            for closing in verified.get("closings", []):
+                # What a message says was done is kept with the conversation that holds the message.
+                if closing.get("_thread") in reviewed:
+                    round_items[closing["_thread"]][4].append(closing)
             # A rejection that names no conversation cannot be told apart: every conversation in
             # this call is looked at again later, and what did verify is still shown.
             everyone = None in verified["flagged"]
             flagged = {thread_of.get(alias) for alias in verified["flagged"] if alias is not None}
             sections = tuple(verified["incomplete"]) or ("attention",)
+            reasons = verified.get("reasons") or {}
+            redo: set[str] = set()
             for thread in reviewed:
-                if everyone or thread in flagged:
+                failed = everyone or thread in flagged
+                if failed and thread not in retried:
+                    redo.add(thread)
+                    stash[thread] = round_items[thread]
+                    feedback[thread] = tuple(
+                        sorted(
+                            {
+                                code
+                                for alias, listed in reasons.items()
+                                if alias is None or thread_of.get(alias) == thread
+                                for code in listed
+                            }
+                        )
+                    )
+                    continue
+                items = round_items[thread]
+                kept = stash.pop(thread, None)
+                if failed and kept is not None and sum(map(len, kept)) > sum(map(len, items)):
+                    items = kept
+                for slot in range(5):
+                    found[thread][slot].extend(items[slot])
+                if failed:
                     unverified[thread] = sections
-            todo -= reviewed
+                    codes = {
+                        code
+                        for alias, listed in reasons.items()
+                        if alias is None or thread_of.get(alias) == thread
+                        for code in listed
+                    }
+                    self._why[thread] = tuple(sorted(codes))
+            if redo:
+                retried |= redo
+                allowed += 1
+            todo -= reviewed - redo
             for thread in earlier:
                 # The messages not shown, newest last. Those after the open request come first.
                 rest = [
@@ -440,6 +562,7 @@ class _Run:
                 if thread in widened or not rest or room <= 0:
                     # It was shown everything there is to show and still cannot tell.
                     unverified[thread] = everything
+                    self._why[thread] = ("need_earlier",)
                     todo.discard(thread)
                     continue
                 if not widened:
@@ -448,13 +571,79 @@ class _Run:
                 fresh = rest[-room:]
                 owner_of.update({message: thread for message in fresh})
                 pool.extend(await self._fetch(fresh, owner_of, set()))
+        for thread, items in stash.items():
+            # Read twice and never decided the second time: what verified the first time is kept.
+            for slot in range(5):
+                found[thread][slot].extend(items[slot])
+            unverified.setdefault(thread, everything)
         for thread in todo:
             unverified[thread] = everything
+        self._contacts.update(_contributions(pool))
+        self._remember_relations(pool, found)
         return found, unverified
+
+    def _others(self, rows: list[dict], pending: list[str]) -> dict[str, dict[str, Any]]:
+        """The owner's other open findings that these conversations might change or be changed by.
+
+        Read from what the ledger already holds, so it costs no Gmail read and no model call, and it is
+        empty (and the prompt unchanged) when the owner has nothing else open.
+        """
+        findings = self.ledger.findings(set(pending), self.wall())
+        if not findings:
+            return {}
+        by_thread: dict[str, list[dict]] = {}
+        for row in rows:
+            by_thread.setdefault(row["thread_id"], []).append(row)
+        anchors = {
+            thread: mail_related.anchors_of(by_thread.get(thread, []), self.credential)
+            for thread in pending
+        }
+        profiles = mail_related.profiles_of(list(pending), _contributions(rows), anchors)
+        return mail_related.select_others(findings, profiles)
+
+    def _remember_relations(
+        self, rows: list[dict], found: dict[str, tuple[list, list, list, list, list]]
+    ) -> None:
+        """Keep what each conversation names, and the links an earlier read of it made that still stand.
+
+        A conversation read again does not lose a link just because this read did not repeat it: the
+        link stays while the message it rests on still says what it quoted. A string check, no model.
+        """
+        by_thread: dict[str, list[dict]] = {}
+        for row in rows:
+            by_thread.setdefault(row["thread_id"], []).append(row)
+        for thread, thread_rows in by_thread.items():
+            self._anchors[thread] = mail_related.anchors_of(thread_rows, self.credential)
+        for thread, parts in found.items():
+            earlier = self.ledger.links_of(thread)
+            statements = self.ledger.closings_of(thread)
+            if not earlier and not statements:
+                continue
+            texts = {
+                self.seal(
+                    owner_user_id=self.owner, account=self.credential, message_id=row["message_id"]
+                ): str(row.get("text") or "")
+                for row in by_thread.get(thread, [])
+            }
+            kept = mail_related.revalidate(earlier, texts, self.ledger.holds)
+            new = parts[3]
+            ids = {link["id"] for link in new}
+            slots = {
+                (link["target"]["thread"], link["target"]["key"], link["effect"]) for link in new
+            }
+            for link in kept:
+                slot = (link["target"]["thread"], link["target"]["key"], link["effect"])
+                if link["id"] not in ids and slot not in slots:
+                    new.append(link)
+            # A statement that something was done stands while its message still says it.
+            said = {closing["id"] for closing in parts[4]}
+            for closing in mail_related.revalidate(statements, texts, self.ledger.holds):
+                if closing["id"] not in said and len(parts[4]) < mail_related.MAX_CLOSINGS:
+                    parts[4].append(closing)
 
     async def _decide_batch(
         self, batch: list[tuple]
-    ) -> tuple[dict[str, tuple[list, list, list]], dict[str, tuple[str, ...]]]:
+    ) -> tuple[dict[str, tuple[list, list, list, list, list]], dict[str, tuple[str, ...]]]:
         """Read one batch's mail and have the model decide about its conversations. Writes nothing."""
         owner_of = {message: thread for thread, context, _, _, _ in batch for message in context}
         newest = {context[-1] for _, context, _, _, _ in batch if context}
@@ -484,7 +673,7 @@ class _Run:
         now = self.wall()
         for batch, (found, unverified) in zip(group, decided, strict=True):
             for thread, _, signature, _, _ in batch:
-                cards, updates, reminders = found[thread]
+                cards, updates, reminders, links, closings = found[thread]
                 self.ledger.put(
                     thread,
                     signature,
@@ -493,6 +682,11 @@ class _Run:
                     updates,
                     unverified=unverified.get(thread, ()),
                     reminders=reminders,
+                    why=self._why.pop(thread, ()),
+                    contacts=self._contacts.pop(thread, None),
+                    anchors=self._anchors.pop(thread, None),
+                    links=links,
+                    closings=closings,
                 )
                 self.assessed += 1
         yield
@@ -740,7 +934,8 @@ class _Run:
                 await self._save(force=True)
                 _logger.info(
                     "private_mail_sync mode=%s threads=%d assessed=%d reused=%d dropped=%d "
-                    "model_calls=%d gmail_calls=%d complete=%s paused=%s",
+                    "model_calls=%d gmail_calls=%d related_offered=%d related_linked=%d "
+                    "complete=%s paused=%s",
                     self.mode,
                     len(self.ledger.threads),
                     self.assessed,
@@ -748,6 +943,8 @@ class _Run:
                     self.dropped,
                     self.model_calls,
                     self.gmail_calls,
+                    self.related_offered,
+                    self.related_linked,
                     complete,
                     self.paused,
                 )

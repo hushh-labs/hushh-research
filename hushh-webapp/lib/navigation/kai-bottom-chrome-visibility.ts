@@ -609,8 +609,10 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
       for (const element of consumers) {
         if (!element.isConnected) continue;
         if (settling) {
-          element.setAttribute("data-bottom-chrome-settling", "true");
-        } else {
+          if (element.getAttribute("data-bottom-chrome-settling") !== "true") {
+            element.setAttribute("data-bottom-chrome-settling", "true");
+          }
+        } else if (element.hasAttribute("data-bottom-chrome-settling")) {
           element.removeAttribute("data-bottom-chrome-settling");
         }
       }
@@ -634,8 +636,10 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
       for (const element of consumers) {
         element.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, next);
         if (isHidden) {
-          element.setAttribute("data-bottom-chrome-hidden", "true");
-        } else {
+          if (element.getAttribute("data-bottom-chrome-hidden") !== "true") {
+            element.setAttribute("data-bottom-chrome-hidden", "true");
+          }
+        } else if (element.hasAttribute("data-bottom-chrome-hidden")) {
           element.removeAttribute("data-bottom-chrome-hidden");
         }
       }

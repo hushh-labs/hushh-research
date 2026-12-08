@@ -9,7 +9,7 @@ import { ConnectionPersonAvatar } from "@/components/connections/connection-pers
 import { PeopleOrbit } from "@/components/connect/people-orbit";
 import { CircleAvatar } from "./circle-photo-editor";
 import { Button } from "@/components/ui/button";
-import { SheetCount, SheetPersonRow, SheetSearch, sheetPartStyles } from "@/components/app-ui/sheet-parts";
+import { SheetCount, SheetPersonRow, SheetSearch } from "@/components/app-ui/sheet-parts";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { TaskSurfaceToolbar, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
 import { buildPersonProfileRoute, ROUTES } from "@/lib/navigation/routes";
@@ -131,7 +131,7 @@ export function LivingCirclePanel({
     <section data-testid="connect-circle-add-picker" className="contents" aria-label={`Add people to ${circleName}`}>
       <TaskSurfaceToolbar>
         <SheetSearch value={searchQuery} onValueChange={onSearchChange} label="Search connections to add" placeholder="Name, email or phone" />
-        <SegmentedTabs className={sheetPartStyles.tabs} value={peopleView} onValueChange={setPeopleView} ariaLabel="People views" variant="subordinate"
+        <SegmentedTabs value={peopleView} onValueChange={setPeopleView} ariaLabel="People views"
           tabSetId={peopleViewId} options={[{ value: "all", label: "All connections" }, { value: "selected", label: `Selected (${selectedUserIds.size})` }]} />
       </TaskSurfaceToolbar>
       <TaskSurfaceBody role="tabpanel" id={`top-shell-${peopleViewId}-panel-${peopleView}`} aria-labelledby={`top-shell-${peopleViewId}-tab-${peopleView}`}>

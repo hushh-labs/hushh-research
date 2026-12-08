@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
   const body = JSON.stringify(await request.json().catch(() => ({})));
 
   try {
-    const response = await fetch(`${getPythonApiUrl()}/api/consent/requests`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/api/consent/requests`, {
       method: "POST",
       headers: createUpstreamHeaders(requestId, {
         "Content-Type": "application/json",

@@ -21,10 +21,12 @@ from urllib.parse import parse_qsl
 from fastapi import APIRouter, Body, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.routes.one.pod_identity_auth import verify_pod_request
+from api.routes.one.pod_identity_auth import (
+    expected_pod_hub_audience_for_request,
+    verify_pod_request,
+)
 from hushh_mcp.runtime_settings import (
     personal_agent_enabled,
-    pod_hub_expected_audience,
     pod_hub_identity_auth_enabled,
 )
 from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
@@ -190,7 +192,7 @@ async def _verify_precutover_pooled_sandbox(
         return None, registry
 
     hushh_id = str(request.headers.get(POD_IDENTITY_HEADER) or "").strip()
-    aud = pod_hub_expected_audience()
+    aud = expected_pod_hub_audience_for_request(request)
     seed = _identity_master_seed()
     if not hushh_id or not aud or len(seed) < 32:
         return None, registry
@@ -471,6 +473,7 @@ async def handle_storage_token(
                 aws_sts_client=aws_sts_client,
                 azure_delegation_key=azure_delegation_key,
                 secret=secret,
+                request_host=request.headers.get("host"),
             ),
         )
     except (

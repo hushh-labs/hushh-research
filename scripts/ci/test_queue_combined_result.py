@@ -996,3 +996,108 @@ def test_api_truncated_release_train_reuses_only_complete_green_matrix():
         assert queue._api_truncated_full_matrix_reusable(
             truncated, state, validation, read=fake_read(jobs_with_auth_step)
         )
+
+
+def test_fork_validation_run_matches_only_unique_exact_server_verified_pr():
+    repo = "hushh-labs/hushh-research"
+    fork_repo = "BryanZaneee/hushh-research"
+    branch_name = "feat/eslint-boundary"
+    expected_query = (
+        f"repos/{repo}/pulls?state=all&head=BryanZaneee:feat%2Feslint-boundary&per_page=100"
+    )
+    base_state = {
+        "repository": repo,
+        "branch": "dev",
+        "members": [{"number": 10411, "head": HEAD1}],
+    }
+    base_run = {
+        "id": 47155,
+        "path": ".github/workflows/ci.yml",
+        "name": "PR Validation",
+        "event": "pull_request",
+        "head_sha": HEAD1,
+        "head_branch": branch_name,
+        "head_repository": {"full_name": fork_repo, "owner": {"login": "BryanZaneee"}, "fork": True},
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T16:49:35Z",
+        "run_started_at": "2026-12-03T16:49:35Z",
+        "updated_at": "2026-12-03T16:55:00Z",
+        "run_attempt": 1,
+        "pull_requests": [],
+    }
+    base_pr = {
+        "number": 10411,
+        "state": "open",
+        "created_at": "2026-12-03T14:42:03Z",
+        "closed_at": None,
+        "head": {"sha": HEAD1, "ref": branch_name, "repo": {"full_name": fork_repo}},
+        "base": {"ref": "dev", "repo": {"full_name": repo}},
+    }
+    owner = queue._module("verify-queue-entry-reuses-pr-validation.py", "fork_validation_owner")
+
+    def invoke(state, run, pulls_rows, *, expect_pulls_query=True):
+        seen_pulls = []
+
+        def read(path):
+            if "/runs?" in path:
+                return {"total_count": 1, "workflow_runs": [run]}
+            if "/jobs?" in path:
+                return {"total_count": 1, "jobs": [{"name": "CI Status Gate", "conclusion": "success"}]}
+            if "/pulls?" in path:
+                seen_pulls.append(path)
+                return pulls_rows
+            return run
+
+        with patch.object(queue, "_module", return_value=owner):
+            result = queue.current_validations(state, read=read)
+        if expect_pulls_query:
+            assert seen_pulls == [expected_query]
+        return result
+
+    assert invoke(base_state, base_run, [base_pr]) == [
+        {"number": 10411, "head": HEAD1, "run": 47155, "attempt": 1}
+    ]
+
+    # A prior closed PR on the same fork branch (for example fork:main) strictly
+    # before run creation with a different commit SHA stays allowed.
+    prior_merged = {
+        "number": 9001,
+        "state": "closed",
+        "created_at": "2026-11-01T10:00:00Z",
+        "closed_at": "2026-11-02T10:00:00Z",
+        "head": {"sha": HEAD2, "ref": branch_name, "repo": {"full_name": fork_repo}},
+        "base": {"ref": "dev", "repo": {"full_name": repo}},
+    }
+    assert invoke(base_state, base_run, [base_pr, prior_merged])[0]["number"] == 10411
+
+    adversarial_cases = [
+        ("same_repo_empty_pulls", base_state, {**base_run, "head_repository": {"full_name": repo, "owner": {"login": "hushh-labs"}}}, [base_pr]),
+        ("deleted_fork", base_state, {**base_run, "head_repository": None}, [base_pr]),
+        ("owner_prefix_mismatch", base_state, {**base_run, "head_repository": {"full_name": fork_repo, "owner": {"login": "other"}}}, [base_pr]),
+        ("wrong_base_branch", base_state, base_run, [{**base_pr, "base": {"ref": "main", "repo": {"full_name": repo}}}]),
+        ("missing_state_branch", {"repository": repo, "members": [{"number": 10411, "head": HEAD1}]}, base_run, [base_pr]),
+        ("competing_open_pr", base_state, base_run, [base_pr, {**base_pr, "number": 10499, "base": {"ref": "main", "repo": {"full_name": repo}}}]),
+        ("closed_after_run_created", base_state, base_run, [base_pr, {**prior_merged, "closed_at": "2026-12-03T16:49:35Z"}]),
+        ("closed_same_head_sha", base_state, base_run, [base_pr, {**prior_merged, "head": {**prior_merged["head"], "sha": HEAD1}}]),
+        ("pr_opened_after_run", base_state, base_run, [{**base_pr, "created_at": "2026-12-03T16:49:36Z"}]),
+        ("truncated_pulls_page", base_state, base_run, [base_pr] + [prior_merged] * 99),
+        ("branch_traversal", base_state, {**base_run, "head_branch": "feat/../bad"}, [base_pr]),
+        ("branch_query_injection", base_state, {**base_run, "head_branch": "feat?state=open"}, [base_pr]),
+    ]
+    for label, state, run, rows in adversarial_cases:
+        with pytest.raises(queue.Refused, match="Validation run does not identify this queued PR"), \
+             patch.object(queue, "_module", return_value=owner):
+            def fail_read(path, _run=run, _rows=rows, _label=label):
+                if "/runs?" in path:
+                    return {"total_count": 1, "workflow_runs": [_run]}
+                if "/jobs?" in path:
+                    return {"total_count": 1, "jobs": [{"name": "CI Status Gate", "conclusion": "success"}]}
+                if "/pulls?" in path:
+                    if _label in {"same_repo_empty_pulls", "deleted_fork", "owner_prefix_mismatch",
+                                  "missing_state_branch", "branch_traversal", "branch_query_injection"}:
+                        pytest.fail(f"{_label} should fail before calling pulls API")
+                    return _rows
+                return _run
+
+            queue.current_validations(state, read=fail_read)

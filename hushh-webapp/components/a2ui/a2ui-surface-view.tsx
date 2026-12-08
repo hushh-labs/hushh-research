@@ -1,6 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Component,
+  type ErrorInfo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import dynamic from "next/dynamic";
 
 import {
@@ -94,7 +104,6 @@ import {
   registerActiveA2uiBridge,
 } from "@/lib/a2ui/active-bridge-registry";
 import {
-  resolveCapabilityLabel,
   resolveCapabilityStripeClass,
   resolveMorphySurfaceAccent,
   resolveMorphySurfaceTone,
@@ -192,43 +201,42 @@ function SurfaceNode({
     case "SurfaceCard": {
       const title = readA2uiString(surface, node.title);
       const subtitle = readA2uiString(surface, node.subtitle);
-      const capabilityLabel = resolveCapabilityLabel(node.capabilityAccent);
       return (
         <SurfaceCard
           tone={resolveMorphySurfaceTone(node.surfaceTone, node.semanticRole)}
           accent={resolveMorphySurfaceAccent(node.capabilityAccent)}
           data-a2ui-capability={node.capabilityAccent ?? "neutral"}
           className={cn(
-            "relative overflow-hidden border-t-[1.5px] border-t-[color:var(--app-accent)]/45 shadow-[0_4px_18px_-10px_rgba(15,23,42,0.12)] dark:border-t-[color:var(--app-accent)]/50 dark:bg-[#0A0A0C] dark:shadow-none",
+            "relative min-w-0",
             resolveSurfaceToneClass(node.surfaceTone),
             resolveCapabilityStripeClass(node.capabilityAccent),
           )}
         >
-          {title || subtitle || capabilityLabel || node.institutionBadge ? (
-            <SurfaceCardHeader className="space-y-1.5">
-              {capabilityLabel || node.institutionBadge ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  {capabilityLabel ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[color:var(--app-accent-border)]/55 bg-[color:var(--app-accent-tint)] px-2.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-full bg-[color:var(--app-accent)]"
-                      />
-                      {capabilityLabel}
-                    </span>
-                  ) : (
-                    <span />
-                  )}
-                  {node.institutionBadge ? <A2uiInstitutionChip badge={node.institutionBadge} /> : null}
+          {title || subtitle || node.institutionBadge ? (
+            <SurfaceCardHeader className="space-y-1.5 px-5 pt-5 pb-2">
+              {node.institutionBadge ? (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <A2uiInstitutionChip badge={node.institutionBadge} />
                 </div>
               ) : null}
               {title ? (
-                <SurfaceCardTitle className="tracking-[-0.018em]">{title}</SurfaceCardTitle>
+                <SurfaceCardTitle className="text-[16.5px] font-semibold leading-[1.3] tracking-[-0.02em] text-foreground">
+                  {title}
+                </SurfaceCardTitle>
               ) : null}
-              {subtitle ? <SurfaceCardDescription>{subtitle}</SurfaceCardDescription> : null}
+              {subtitle ? (
+                <SurfaceCardDescription className="text-[13px] leading-[1.45] text-muted-foreground">
+                  {subtitle}
+                </SurfaceCardDescription>
+              ) : null}
             </SurfaceCardHeader>
           ) : null}
-          <SurfaceCardContent className="min-w-0 space-y-3">
+          <SurfaceCardContent
+            className={cn(
+              "min-w-0 space-y-4 px-5 pb-5",
+              title || subtitle || node.institutionBadge ? "pt-2" : "pt-5",
+            )}
+          >
             {node.children.map(renderChild)}
           </SurfaceCardContent>
         </SurfaceCard>
@@ -546,6 +554,35 @@ function SurfaceNode({
   }
 }
 
+class A2uiSurfaceErrorBoundary extends Component<
+  { surfaceId: string; children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Isolated per-surface crash containment; avoid escalating to GlobalError.
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          data-a2ui-surface-fallback={this.props.surfaceId}
+          className="rounded-[var(--app-card-radius-standard)] bg-foreground/[0.035] px-4 py-3 text-[13px] text-muted-foreground dark:bg-white/[0.045]"
+        >
+          Unable to display this card.
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function A2uiSurfaceView({
   surfaceId = "surface",
   surface,
@@ -573,7 +610,17 @@ export function A2uiSurfaceView({
   const [fieldValues, setFieldValues] = useState<A2uiSurfaceFieldValues>(() =>
     defaultFieldValuesForSurface(surface),
   );
+  const [pendingIntent, setPendingIntent] = useState<string | null>(null);
+  const pendingIntentRef = useRef<string | null>(null);
   const fieldValuesRef = useRef<A2uiSurfaceFieldValues>(fieldValues);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Client-only in-memory secretRef map: never serialized into A2uiSurface.dataModel or snapshot().
   const secretRefsRef = useRef<Map<string, string>>(new Map());
@@ -588,6 +635,20 @@ export function A2uiSurfaceView({
 
   useEffect(() => {
     surfaceRef.current = surface;
+    const defaults = defaultFieldValuesForSurface(surface);
+    const current = fieldValuesRef.current;
+    let changed = false;
+    const merged: A2uiSurfaceFieldValues = { ...current };
+    for (const [key, val] of Object.entries(defaults)) {
+      if (!(key in merged)) {
+        merged[key] = val;
+        changed = true;
+      }
+    }
+    if (changed) {
+      fieldValuesRef.current = merged;
+      setFieldValues(merged);
+    }
     notifyActiveA2uiBridgeChanged();
   }, [surface]);
 
@@ -614,13 +675,26 @@ export function A2uiSurfaceView({
 
   const triggerAction = useCallback(
     (intent: string) => {
+      if (pendingIntentRef.current) return;
       const secretRefsPresent = Array.from(secretRefsRef.current.entries())
         .filter(([, value]) => value.length > 0)
         .map(([key]) => key);
-      void onSurfaceActionRef.current?.(surfaceId, intent, {
+      const handler = onSurfaceActionRef.current;
+      if (!handler) return;
+      const result = handler(surfaceId, intent, {
         fieldValues: fieldValuesRef.current,
         secretRefsPresent,
       });
+      if (result && typeof (result as Promise<unknown>).then === "function") {
+        pendingIntentRef.current = intent;
+        setPendingIntent(intent);
+        void Promise.resolve(result).finally(() => {
+          pendingIntentRef.current = null;
+          if (mountedRef.current) {
+            setPendingIntent(null);
+          }
+        });
+      }
     },
     [surfaceId],
   );
@@ -645,6 +719,7 @@ export function A2uiSurfaceView({
       surfaceId,
       surface,
       fieldValues,
+      pendingIntent,
       setFieldValue,
       setSecretRefValue,
       hasSecretRefValue,
@@ -655,6 +730,7 @@ export function A2uiSurfaceView({
       fieldValues,
       hasSecretRefValue,
       onFollowUpPrompt,
+      pendingIntent,
       setFieldValue,
       setSecretRefValue,
       surface,
@@ -675,16 +751,18 @@ export function A2uiSurfaceView({
       data-capability-accent={rootCapability}
       className="min-w-0 space-y-2"
     >
-      <SurfaceNode
-        surfaceId={surfaceId}
-        surface={surface}
-        id="root"
-        inputCtx={inputCtx}
-        allowFinanceShare={allowFinanceShare}
-        portfolioConversationId={portfolioConversationId}
-        financeActionOfferId={financeActionOfferId}
-        onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
-      />
+      <A2uiSurfaceErrorBoundary surfaceId={surfaceId}>
+        <SurfaceNode
+          surfaceId={surfaceId}
+          surface={surface}
+          id="root"
+          inputCtx={inputCtx}
+          allowFinanceShare={allowFinanceShare}
+          portfolioConversationId={portfolioConversationId}
+          financeActionOfferId={financeActionOfferId}
+          onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
+        />
+      </A2uiSurfaceErrorBoundary>
     </div>
   );
 }

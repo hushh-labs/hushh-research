@@ -29,6 +29,7 @@ export function ComputerUsePreview({
   const surface = useRef<HTMLDivElement>(null);
   const keyboard = useRef<HTMLTextAreaElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
+  const interactingRef = useRef(false);
   const focusPoint = useRef<{ x: number; y: number } | null>(null);
   const autoReconciledEpochRef = useRef<number>(-1);
   const [unavailable, setUnavailable] = useState(false);
@@ -62,6 +63,7 @@ export function ComputerUsePreview({
     surface,
     enabled: owner && !state.snapshot?.review,
     mode: devicePreset,
+    interactingRef,
   });
 
   // Never leave the canvas frozen in `verified: false` after a transient input error:
@@ -124,7 +126,14 @@ export function ComputerUsePreview({
     if (state.controlling) {
       return;
     }
+    const MAX_AUTO_RECONNECT_ATTEMPTS = 3;
+    let autoReconnectAttempts = 0;
+    let reconnectTimer: number | null = null;
+    let activeAttempt: AbortController | null = null;
+    let disposed = false;
+
     const renderer = createComputerUseCanvas(surface, (frame) => controller.acceptsFrame(frame), (frame) => {
+      autoReconnectAttempts = 0;
       const previous = displayed.current;
       if (previous?.epoch === frame.controlEpoch && previous.width === frame.width && previous.height === frame.height) return;
       const ready = { epoch: frame.controlEpoch, width: frame.width, height: frame.height };
@@ -133,30 +142,46 @@ export function ComputerUsePreview({
       setHasPaintedOnce(true);
       setPainted(ready); // Readiness transition only, never one React update per frame.
     });
-    const session = new AbortController();
-    const fail = () => {
-      if (!session.signal.aborted) {
-        renderer.clear();
-        displayed.current = null;
-        pointer.current = null;
-        pointerClient.current = null;
-        focusPoint.current = null;
-        if (entry) entry.value = "";
-        setUnavailable(true);
-        session.abort();
+    const fail = (attempt: AbortController) => {
+      if (disposed || attempt.signal.aborted) return;
+      attempt.abort();
+      if (autoReconnectAttempts < MAX_AUTO_RECONNECT_ATTEMPTS && !document.hidden) {
+        autoReconnectAttempts += 1;
+        const backoffMs = Math.min(4_000, 1_000 * 2 ** (autoReconnectAttempts - 1));
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          if (!disposed && !document.hidden) start();
+        }, backoffMs);
+        return;
       }
+      renderer.clear();
+      displayed.current = null;
+      pointer.current = null;
+      pointerClient.current = null;
+      focusPoint.current = null;
+      if (entry) entry.value = "";
+      setUnavailable(true);
     };
     const start = () => {
+      if (disposed || document.hidden) return;
+      activeAttempt?.abort();
+      const attempt = new AbortController();
+      activeAttempt = attempt;
       setUnavailable(false);
-      void controller.transport.watchFrames(controller.binding, session.signal, (frame) => {
-        void renderer.paint(frame).catch(fail);
-      }).catch(fail);
+      void controller.transport.watchFrames(controller.binding, attempt.signal, (frame) => {
+        void renderer.paint(frame).catch(() => fail(attempt));
+      }).catch(() => fail(attempt));
     };
     // A hidden preview must not hold remote compute awake. Returning uses fresh
     // admission/status rather than resuming an old stream implicitly.
     if (!document.hidden) start();
     return () => {
-      session.abort();
+      disposed = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      activeAttempt?.abort();
       // Preserve last painted pixels across seamless control handoffs; a branch
       // exit above (unverified / hidden / terminal) clears pixels explicitly.
       renderer.stop();
@@ -271,6 +296,7 @@ export function ComputerUsePreview({
     const text = buf.text;
     const point = buf.point;
     buf.text = "";
+    interactingRef.current = pointer.current !== null;
     send({
       operation: "type",
       ...point,
@@ -282,6 +308,7 @@ export function ComputerUsePreview({
 
   function enqueueTypedChar(ch: string, point: { x: number; y: number }): void {
     const buf = typingBuffer.current;
+    interactingRef.current = true;
     buf.point = point;
     buf.text += ch;
     if (buf.timer !== null) {
@@ -314,7 +341,7 @@ export function ComputerUsePreview({
       ) : null}
       <div
         ref={surface}
-        className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 ${
+        className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-background ${
           agentDriving ? "ring-2 ring-inset ring-[color:var(--app-accent)]/60" : ""
         }`}
       >
@@ -336,6 +363,7 @@ export function ComputerUsePreview({
             event.currentTarget.focus({ preventScroll: true });
             const pt = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
             pointer.current = pt;
+            interactingRef.current = true;
             pointerClient.current = { x: event.clientX, y: event.clientY };
             event.currentTarget.setPointerCapture?.(event.pointerId);
             const surfaceBounds = surface.current?.getBoundingClientRect();
@@ -357,6 +385,7 @@ export function ComputerUsePreview({
             const fromClient = pointerClient.current;
             const to = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
             pointer.current = null;
+            interactingRef.current = typingBuffer.current.text.length > 0;
             pointerClient.current = null;
             event.currentTarget.releasePointerCapture?.(event.pointerId);
             if (!from || !to) return;
@@ -380,6 +409,7 @@ export function ComputerUsePreview({
           }}
           onPointerCancel={() => {
             pointer.current = null;
+            interactingRef.current = typingBuffer.current.text.length > 0;
             pointerClient.current = null;
           }}
           onBlur={() => flushTypedChars()}
@@ -453,16 +483,19 @@ export function ComputerUsePreview({
         {agentDriving && onTakeControl ? (
           <div
             data-testid="browser-agent-driving-bar"
-            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-background/92 px-3 py-1.5 text-xs shadow-md [backdrop-filter:blur(var(--app-surface-blur-budget,10px))]"
+            className="absolute bottom-3 left-1/2 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-background/92 px-3 py-1.5 text-xs shadow-md [backdrop-filter:blur(var(--app-surface-blur-budget,10px))]"
           >
-            <span className="size-2 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" aria-hidden />
-            <span className="font-medium text-foreground">One is browsing · Click anywhere to take over</span>
+            <span className="size-2 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" aria-hidden />
+            <span className="min-w-0 truncate font-medium text-foreground">
+              One is browsing
+              <span className="hidden sm:inline"> · Click anywhere to take over</span>
+            </span>
             <button
               type="button"
               data-testid="browser-canvas-take-over"
               disabled={takeControlDisabled}
               onClick={onTakeControl}
-              className="rounded-full bg-foreground px-2.5 py-0.5 text-[11px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="shrink-0 whitespace-nowrap rounded-full bg-foreground px-2.5 py-0.5 text-[11px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               Take over
             </button>

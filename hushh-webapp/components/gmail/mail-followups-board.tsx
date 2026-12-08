@@ -33,6 +33,8 @@ function nextAction(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
   if (task.status === "done")
     return item.received?.filename || (item.arrived && !item.reviewed)
       ? { label: "Review docs", kind: "plan" as const }
+      : item.received?.outcome
+        ? { label: "View email", kind: "plan" as const }
       : item.received
         ? { label: "View reply", kind: "plan" as const }
         : { label: "View email", kind: "evidence" as const };
@@ -63,6 +65,8 @@ type Card = ReturnType<typeof mailboxTasks>[number];
  * card sits.
  */
 function reasonOf(task: TodoItem, item: MailFollowup) {
+  if (item.received?.outcome === "cancelled") return "A later email withdrew the request.";
+  if (item.received?.outcome === "completed" && !item.received.filename) return "A later email settled it.";
   if (item.received?.filename && item.received.review) return "You confirmed the file is the right one.";
   if (item.received?.filename) return "The requested document arrived.";
   if (item.received) return "The expected reply arrived.";

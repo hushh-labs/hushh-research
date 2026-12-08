@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const backendUrl = getPythonApiUrl();
+    const backendUrl = getPythonApiUrl(request);
 
     const response = await fetch(`${backendUrl}/api/notifications/register`, {
       method: "POST",

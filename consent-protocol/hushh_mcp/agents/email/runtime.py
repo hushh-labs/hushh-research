@@ -503,6 +503,17 @@ _BRIEF_QUOTE: dict[str, Any] = {
     "required": ["ref", "quote"],
 }
 
+# How much a conversation matters to the owner, as the model reads it from the whole conversation and
+# the context around it. The reason is plain words the service checks; code orders the list from it.
+_BRIEF_PRIORITY: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "level": {"type": "STRING", "enum": ["urgent", "important", "routine", "low"]},
+        "why": _NS,
+    },
+    "required": ["level", "why"],
+}
+
 EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
     "properties": {
@@ -532,6 +543,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     },
                     "term": _NS,
                     "draft": _NS,
+                    "priority": _BRIEF_PRIORITY,
                     "status": {"type": "STRING", "enum": ["open", "resolved"]},
                     "resolution": {
                         "type": "OBJECT",
@@ -550,6 +562,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "due",
                     "term",
                     "draft",
+                    "priority",
                     "status",
                     "resolution",
                 ],
@@ -588,8 +601,10 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                         "required": ["ref", "quote"],
                     },
                     "after": _BRIEF_QUOTE,
+                    "also": {"type": "ARRAY", "items": _BRIEF_QUOTE},
                     "action": {"type": "STRING", "enum": ["thank", "none"]},
                     "draft": _NS,
+                    "priority": _BRIEF_PRIORITY,
                 },
                 "required": [
                     "kind",
@@ -598,8 +613,10 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "line",
                     "before",
                     "after",
+                    "also",
                     "action",
                     "draft",
+                    "priority",
                 ],
             },
         },
@@ -622,9 +639,54 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                 "required": ["kind", "thread", "title", "reason", "date", "date_text", "evidence"],
             },
         },
+        "links": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    # The conversation of the packet whose message does the changing.
+                    "thread": _S,
+                    # What it changes: an item of `others` (f1...), or an item returned in this same
+                    # answer (a0... for attention, r0... for reminders).
+                    "target": _S,
+                    "effect": {"type": "STRING", "enum": ["closes", "revises"]},
+                    # completed or cancelled for closes, null for revises; the service checks it.
+                    "outcome": _NS,
+                    "evidence": {"type": "ARRAY", "items": _BRIEF_QUOTE},
+                    "tie": _S,
+                    "date": _NS,
+                    "date_text": _NS,
+                },
+                "required": [
+                    "thread",
+                    "target",
+                    "effect",
+                    "outcome",
+                    "evidence",
+                    "tie",
+                    "date",
+                    "date_text",
+                ],
+            },
+        },
+        # Optional: what a message says was done or called off, kept so a request read later can be
+        # linked to it. Not required, so an answer without it is exactly the answer it always was.
+        "settled": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "thread": _S,
+                    "outcome": {"type": "STRING", "enum": ["completed", "cancelled"]},
+                    "about": _S,
+                    "evidence": {"type": "ARRAY", "items": _BRIEF_QUOTE},
+                },
+                "required": ["thread", "outcome", "about", "evidence"],
+            },
+        },
         "none_reason": _S,
     },
-    "required": ["attention", "updates", "reminders", "threads", "none_reason"],
+    "required": ["attention", "updates", "reminders", "threads", "links", "none_reason"],
 }
 
 
