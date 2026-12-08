@@ -1,5 +1,7 @@
 "use client";
 
+import { DirectCallTrigger } from "./direct-calling-provider";
+
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { formatMessageTime, formatMessageFeedMarker, formatConversationTime } from "@/lib/direct-messages/message-timestamps";
@@ -77,7 +79,6 @@ import {
   Mic,
   ChevronDown,
   Pencil,
-  PhoneCall,
   Play,
   RefreshCw,
   Search,
@@ -2053,7 +2054,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           ) : null}
           {hasRouteSelection ? (
             <>
-              <header className={styles.threadHeader} data-search-open={messageSearchOpen || undefined}>
+              <header className={styles.threadHeader} data-search-open={messageSearchOpen || undefined} data-message-call-focus-anchor tabIndex={-1}>
                 <div className={styles.threadHeaderContent}>
                   <ShellActionSurface
                     className={cn(styles.backButton, "!size-11")}
@@ -2113,15 +2114,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         </button>
                       </label>
                     ) : null}
-                    <button
-                      type="button"
-                      className={styles.headerAction}
-                      aria-label="Start voice call"
-                      title="Calls are not available yet"
-                      disabled
-                    >
-                      <PhoneCall className="h-4 w-4" aria-hidden="true" />
-                    </button>
+                    <DirectCallTrigger conversationId={thread.conversation?.id ?? null}
+                      personRef={thread.peerPersonRef} peerName={selectedLabel}
+                      canCall={lane === "people" && canCompose && !recordingVoice && !blockingLayer}
+                      className={styles.headerAction ?? ""} />
                     <button
                       type="button"
                       className={styles.headerAction}

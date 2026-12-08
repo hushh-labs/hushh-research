@@ -24,7 +24,7 @@ export type TopShellBreadcrumbConfig = {
   backHref: string;
   backLabel?: string;
   items: TopShellBreadcrumbItem[];
-  width?: "content" | "profile" | "mutuals";
+  width?: "content" | "profile" | "agent" | "mutuals";
   align?: "start" | "center";
   /**
    * Keep an agent-owned page heading out of the compact top bar even after a

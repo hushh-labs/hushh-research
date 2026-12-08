@@ -49,7 +49,7 @@ import {
   CHART_TOOLTIP_TRIGGER,
 } from "@/components/ui/chart";
 import { Icon } from "@/lib/morphy-ux/ui";
-import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
+import { toStockAnalysisDecisionLabel } from "@/lib/copy/investor-language";
 
 // ============================================================================
 // Types
@@ -743,8 +743,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
   const rawCard = result.raw_card;
   const degraded = Boolean(result.analysis_degraded || rawCard?.analysis_degraded);
   const degradedAgents = result.degraded_agents ?? rawCard?.degraded_agents ?? [];
-  const insufficientEvidence = ["fundamental", "sentiment", "valuation"].every(agent => degradedAgents.includes(agent));
-  const decisionPresentation = toInvestorDecisionLabel(insufficientEvidence ? "review" : result.decision, ownsPosition);
+  const decisionPresentation = toStockAnalysisDecisionLabel(result.decision, ownsPosition, degradedAgents);
   const availableVotes = Object.entries(result.agent_votes ?? {}).filter(([agent]) => !degradedAgents.includes(agent));
   const isBuy = decisionPresentation.tone === "positive";
   const isReduce = decisionPresentation.tone === "negative";
@@ -798,7 +797,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
   const safeDecision = decisionPresentation.label || "REVIEW";
   const confidence = Number.isFinite(result.confidence) ? result.confidence : 0;
   const confidencePercent = Math.round(Math.max(0, Math.min(1, confidence > 1 ? confidence / 100 : confidence)) * 100);
-  const llmSynthesis = rawCard?.llm_synthesis;
+  const llmSynthesis = decisionPresentation.recommendationUnavailable ? undefined : rawCard?.llm_synthesis;
   const synthesisDrivers = (llmSynthesis?.key_drivers || []).filter(Boolean).slice(0, 6);
   const synthesisRisks = (llmSynthesis?.key_risks || []).filter(Boolean).slice(0, 6);
   const synthesisActionPlan = (llmSynthesis?.action_plan || []).filter(Boolean).slice(0, 5);
@@ -826,7 +825,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
       
       <MorphyCardContent>
         {degraded ? <p role="status" className="mb-3 text-sm text-muted-foreground">
-          Some source information or analysts were unavailable{degradedAgents.length ? `: ${degradedAgents.join(", ")}` : "."}
+          Some assessments were limited{degradedAgents.length ? `: ${degradedAgents.join(", ")}` : "."}
         </p> : null}
         <div className="space-y-4">
         
@@ -854,9 +853,11 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                 {safeDecision}
             </div>
 
-            <span className="ml-auto text-sm text-muted-foreground">
-              <strong className="text-foreground">{confidencePercent}%</strong> confidence
-            </span>
+            {!decisionPresentation.recommendationUnavailable ? (
+              <span className="ml-auto text-sm text-muted-foreground">
+                <strong className="text-foreground">{confidencePercent}%</strong> confidence
+              </span>
+            ) : null}
         </div>
         <p className="text-sm text-muted-foreground">{decisionPresentation.guidance}</p>
 
@@ -1005,14 +1006,15 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
           </div>
         )}
 
-        {/* FINAL STATEMENT */}
-        <div className={DETAIL_PANEL_EMPHASIS_CLASSNAME}>
+        {!decisionPresentation.recommendationUnavailable ? (
+          <div className={DETAIL_PANEL_EMPHASIS_CLASSNAME}>
             <div className="flex items-center gap-2 mb-2 opacity-50">
-                <Icon icon={FileText} size="xs" />
-                <span className={DETAIL_LABEL_CLASSNAME}>Verdict Rationale</span>
+              <Icon icon={FileText} size="xs" />
+              <span className={DETAIL_LABEL_CLASSNAME}>Verdict Rationale</span>
             </div>
             <p className="text-sm font-medium leading-relaxed">{rawCard?.debate_digest || result.final_statement}</p>
-        </div>
+          </div>
+        ) : null}
 
             </AccordionContent>
           </AccordionItem>
@@ -1178,7 +1180,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
         )}
 
         {/* DISSENT */}
-        {!insufficientEvidence && result.dissenting_opinions && result.dissenting_opinions.length > 0 && (
+        {!decisionPresentation.recommendationUnavailable && result.dissenting_opinions && result.dissenting_opinions.length > 0 && (
           <div className={DETAIL_PANEL_CLASSNAME}>
             <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-foreground/74 dark:text-foreground/76">
               <Icon icon={Scale} size="xs" className="text-amber-600 dark:text-amber-400" />

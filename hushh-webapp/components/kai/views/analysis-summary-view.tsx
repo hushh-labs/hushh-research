@@ -20,7 +20,7 @@ import { Icon } from "@/lib/morphy-ux/ui";
 import type { AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
 import { cn } from "@/lib/utils";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
-import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
+import { toStockAnalysisDecisionLabel } from "@/lib/copy/investor-language";
 import {
   fetchLatestMarketSnapshot,
   getLatestMarketSnapshotFromCache,
@@ -191,7 +191,7 @@ function resolvePriceTargets(rawCard: Record<string, unknown>): {
     basis: metadata.base_case_basis === "median" ? "Median" : metadata.base_case_basis === "mean" ? "Mean" : undefined,
     source: typeof metadata.source === "string" ? metadata.source : undefined,
     retrievedAt: typeof metadata.retrieved_at === "string" ? metadata.retrieved_at : undefined,
-    currency: typeof metadata.currency === "string" ? metadata.currency.toUpperCase() : undefined,
+    currency: typeof metadata.currency === "string" ? metadata.currency.trim().toUpperCase() : undefined,
   };
 }
 
@@ -351,20 +351,22 @@ export function AnalysisSummaryView({
 
   const companyStrength = readNumber(rawCard.company_strength_score);
   const marketTrendScore = readNumber(rawCard.market_trend_score);
-  const fairValueScore = readNumber(rawCard.fair_value_score);
-  const fairValueGapPct = readNumber(rawCard.fair_value_gap_pct);
   const marketTrendLabel = String(rawCard.market_trend_label || "Trend unavailable");
-  const fairValueLabel = String(rawCard.fair_value_label || "Fair value unavailable");
   const savedPrice = rawCardSnapshot?.last_price ?? null;
   const currentPrice = marketSnapshot?.last_price ?? savedPrice;
   const sessionChangePct = marketSnapshot?.change_pct ?? null;
   const observedQuoteTime = marketSnapshot?.observed_at && Number.isFinite(Date.parse(marketSnapshot.observed_at))
     ? formatTimestamp(marketSnapshot.observed_at) : null;
-  const quoteCurrency = rawCardSnapshot?.currency ?? "USD";
+  const savedQuoteCurrency = rawCardSnapshot?.currency?.trim();
+  const quoteCurrency = savedQuoteCurrency || "USD";
   const priceLabel = formatCurrency(currentPrice, marketSnapshot?.currency ?? quoteCurrency);
 
   const priceTargets = useMemo(() => resolvePriceTargets(rawCard), [rawCard]);
-  const targetCurrency = priceTargets.currency ?? quoteCurrency;
+  const targetCurrency = priceTargets.currency || quoteCurrency;
+  const hasCurrencyMismatch = Boolean(savedQuoteCurrency && priceTargets.currency && quoteCurrency !== targetCurrency);
+  const fairValueScore = hasCurrencyMismatch ? null : readNumber(rawCard.fair_value_score);
+  const fairValueLabel = hasCurrencyMismatch ? "Unavailable" : String(rawCard.fair_value_label || "Fair value unavailable");
+  const fairValueGapPct = hasCurrencyMismatch ? null : readNumber(rawCard.fair_value_gap_pct);
   const analysisPrice = savedPrice !== null && savedPrice > 0 && quoteCurrency === targetCurrency ? savedPrice : null;
   const analysisPriceLabel = formatCurrency(analysisPrice, quoteCurrency);
   const targetUpsidePct =
@@ -381,7 +383,12 @@ export function AnalysisSummaryView({
   const fundamentalInsight = isRecord(rawCard.fundamental_insight) ? rawCard.fundamental_insight : {};
   const sentimentInsight = isRecord(rawCard.sentiment_insight) ? rawCard.sentiment_insight : {};
   const valuationInsight = isRecord(rawCard.valuation_insight) ? rawCard.valuation_insight : {};
-  const llmSynthesis = isRecord(rawCard.llm_synthesis) ? rawCard.llm_synthesis : {};
+  const ownsPosition = resolveOwnsPosition(entry, userId);
+  const degradedAgents = readStringArray(rawCard.degraded_agents, 8);
+  const decisionPresentation = toStockAnalysisDecisionLabel(entry.decision, ownsPosition, rawCard.degraded_agents);
+  const llmSynthesis = !decisionPresentation.recommendationUnavailable && isRecord(rawCard.llm_synthesis)
+    ? rawCard.llm_synthesis
+    : {};
 
   const companyStrengthDetail = pickCleanDetail(
     [
@@ -418,14 +425,16 @@ export function AnalysisSummaryView({
         : fairValueLabel.toLowerCase().includes("unavailable")
           ? "Wall Street analyst price targets are not available for this stock right now."
           : `Valuation assessment: ${fairValueLabel}.`;
-  const fairValueDetail = pickCleanDetail(
-    [
-      valuationInsight.summary,
-      entryRecord.valuation_summary,
-      rawCard.valuation_summary,
-    ],
-    fairValueFallback
-  );
+  const fairValueDetail = hasCurrencyMismatch
+    ? "The saved quote and analyst target use different currencies."
+    : pickCleanDetail(
+        [
+          valuationInsight.summary,
+          entryRecord.valuation_summary,
+          rawCard.valuation_summary,
+        ],
+        fairValueFallback
+      );
 
   const marketTrendLower = marketTrendLabel.toLowerCase();
   const marketTrendTone: "neutral" | "positive" | "warning" | "negative" =
@@ -447,13 +456,12 @@ export function AnalysisSummaryView({
         ? "negative"
         : "warning";
 
-  const shortRecommendation = String(
-    rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable."
-  );
-  const thesisText = pickCleanDetail(
-    [llmSynthesis.thesis, rawCard.short_recommendation, entry.final_statement],
-    ""
-  );
+  const shortRecommendation = decisionPresentation.recommendationUnavailable
+    ? ""
+    : String(rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable.");
+  const thesisText = decisionPresentation.recommendationUnavailable
+    ? ""
+    : pickCleanDetail([llmSynthesis.thesis, rawCard.short_recommendation, entry.final_statement], "");
   const synthesisDrivers = readStringArray(llmSynthesis.key_drivers, 4);
   const bullCaseText =
     typeof fundamentalInsight.bull_case === "string" ? fundamentalInsight.bull_case.trim() : "";
@@ -484,10 +492,6 @@ export function AnalysisSummaryView({
   const keyMetrics = resolveKeyMetrics(rawCard);
 
   const updatedAt = formatTimestamp(String(rawCard.analysis_updated_at || entry.timestamp || ""));
-  const ownsPosition = resolveOwnsPosition(entry, userId);
-  const degradedAgents = readStringArray(rawCard.degraded_agents, 8);
-  const insufficientEvidence = ["fundamental", "sentiment", "valuation"].every(agent => degradedAgents.includes(agent));
-  const decisionPresentation = toInvestorDecisionLabel(insufficientEvidence ? "review" : entry.decision, ownsPosition);
 
   const confidenceRaw = readNumber(entry.confidence);
   const confidencePct =
@@ -624,7 +628,7 @@ export function AnalysisSummaryView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             {compact ? null : <span className="text-sm font-semibold text-foreground">Analysis</span>}
             <div className="flex flex-wrap items-center gap-2">
-              {confidencePct !== null && !compact ? (
+              {!decisionPresentation.recommendationUnavailable && confidencePct !== null && !compact ? (
                 <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
                   {confidencePct}% conviction
                 </span>
@@ -635,7 +639,7 @@ export function AnalysisSummaryView({
 
           {rawCard.analysis_degraded ? (
             <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
-              Limited live coverage
+              Limited analysis
               {Array.isArray(rawCard.degraded_agents) && rawCard.degraded_agents.length
                 ? ` · ${rawCard.degraded_agents.join(", ")}`
                 : ""}
@@ -866,17 +870,19 @@ export function AnalysisSummaryView({
       ) : null}
 
       {/* Action Plan, Triggers & Rationale */}
-      {compact ? null : (
+      {!compact && (shortRecommendation || (!embedded && onOpenDebate)) ? (
         <SurfaceCard>
           <SurfaceCardContent className="space-y-4 p-4">
-            <div className="space-y-1.5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                What to consider
-              </p>
-              <p className="text-sm font-medium leading-relaxed text-foreground">
-                {shortRecommendation}
-              </p>
-            </div>
+            {shortRecommendation ? (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  What to consider
+                </p>
+                <p className="text-sm font-medium leading-relaxed text-foreground">
+                  {shortRecommendation}
+                </p>
+              </div>
+            ) : null}
 
             {actionPlan.length > 0 ? (
               <div className="space-y-2 border-t border-border pt-3">
@@ -929,7 +935,7 @@ export function AnalysisSummaryView({
             ) : null}
           </SurfaceCardContent>
         </SurfaceCard>
-      )}
+      ) : null}
     </div>
   );
 }

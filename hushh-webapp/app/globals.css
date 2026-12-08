@@ -6814,10 +6814,14 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   );
 }
 
-/* Tabbed shells use the same resolved mask geometry as a plain top bar. The
- * class stays as the semantic hook for the shell mode; it must not fork the
- * fade curve or reintroduce a second visual engine. */
-.ambient-chrome-mask--top-with-tabs {
+/* Tabs and route extensions share the top mask engine, clipped to the
+ * resolved bottom edge of their chrome. */
+.ambient-chrome-mask--top-with-tabs,
+html[data-top-shell-has-extension="true"] .ambient-chrome-mask--top {
+  /* Tabs and route extensions end at the content boundary. Keep their blur
+     inside that frame instead of washing over the first row below it. */
+  --top-fade-active: 0px;
+  height: var(--top-shell-mask-solid-height);
 }
 
 /* Unified all-route Apple iOS 26 progressive frosted-glass top mask matching

@@ -17,11 +17,14 @@ from api.routes.kai._public_market_cache import PublicModuleCache
 from hushh_mcp.agents.kai.debate_engine import DebateEngine
 from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
 from hushh_mcp.agents.kai.sentiment_agent import SentimentInsight
-from hushh_mcp.agents.kai.valuation_agent import ValuationInsight
+from hushh_mcp.agents.kai.valuation_agent import ValuationAgent, ValuationInsight
 from hushh_mcp.operons.kai import fetchers
 from hushh_mcp.services import market_insights_cache as cache_module
 from hushh_mcp.services.market_insights_cache import MarketInsightsCache
-from hushh_mcp.services.market_refresh_policy import us_market_session_opened_at
+from hushh_mcp.services.market_refresh_policy import (
+    MarketPriceRefreshPaused,
+    us_market_session_opened_at,
+)
 from hushh_mcp.services.renaissance_service import RenaissanceService
 
 
@@ -281,7 +284,10 @@ async def test_debate_engine_discounts_degraded_specialist_fallback_weight():
     assert result.confidence == 0
     assert not result.consensus_reached
     assert result.dissenting_opinions == []
-    assert "too limited" in result.final_statement
+    assert (
+        result.final_statement
+        == "Kai could not complete a reliable stock recommendation for this run."
+    )
 
 
 @pytest.mark.asyncio
@@ -334,3 +340,41 @@ def test_losers_replacement_pool_bounds_prompt_universe_size():
     )
     assert len(selected) <= 24
     assert all(row["ticker"] not in {"SYM0", "SYM1"} for row in selected)
+
+
+@pytest.mark.asyncio
+async def test_valuation_retains_analyst_targets_without_a_closed_session_quote(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def fetch_market_data(*args):
+        raise MarketPriceRefreshPaused("market_closed_no_cached_price")
+
+    async def fetch_target_consensus(*args):
+        return {
+            "status": "available",
+            "conservative": 175.0,
+            "base_case": 205.5,
+            "optimistic": 235.0,
+            "source": "Yahoo Finance",
+            "analyst_count": 21,
+            "base_case_basis": "mean",
+            "currency": "USD",
+        }
+
+    async def fetch_peers(*args):
+        pytest.fail("Peer comparisons need a quote with valuation metrics")
+
+    monkeypatch.setattr(fetchers, "fetch_market_data", fetch_market_data)
+    monkeypatch.setattr(fetchers, "fetch_price_target_consensus", fetch_target_consensus)
+    monkeypatch.setattr(fetchers, "fetch_peer_data", fetch_peers)
+    insight = await ValuationAgent.__new__(ValuationAgent).analyze("HSY", "owner", "consent")
+
+    assert insight.analysis_degraded
+    assert insight.market_snapshot is None
+    assert insight.price_targets == {"conservative": 175.0, "base_case": 205.5, "optimistic": 235.0}
+    assert insight.price_target_consensus == {
+        "source": "Yahoo Finance",
+        "analyst_count": 21,
+        "base_case_basis": "mean",
+        "currency": "USD",
+    }
