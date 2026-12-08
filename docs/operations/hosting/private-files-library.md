@@ -280,6 +280,11 @@ run uses the owner's timezone and the existing Files analysis permission.
 The existing `agent_files` task specialist remains the semantic decision-maker.
 General goals and scheduled browser tasks are not registered execution templates.
 
+For recurring Files and private-agent runs, Tasks can change the next run time
+with owner confirmation. The new time must keep the original recurrence and
+authorization window. The existing delivery revision fences the earlier queued
+occurrence, and the encrypted journal keeps its existing record format.
+
 Each authored adapter now declares its required scopes. Creation freezes them
 before preparing private information; resume checks both the original grant and
 the calling app's current capability scopes. Old schedules retain their Files-only

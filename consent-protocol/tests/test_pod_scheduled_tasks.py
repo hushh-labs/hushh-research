@@ -514,6 +514,62 @@ async def test_skip_next_fences_previous_delivery_and_preserves_the_series(sched
     world.capability.run.assert_awaited_once()
 
 
+@pytest.mark.parametrize("has_successor", [False, True])
+async def test_rescheduled_occurrence_fences_old_delivery_and_preserves_series(
+    scheduled_tasks, has_successor
+):
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    world = scheduled_tasks
+    grant = {"subject_id": "browser", "version": 1}
+    task = await world.runtime.create(
+        schedule_request(
+            repeat="daily", authorization_expires_at=200000 if has_successor else 10000
+        ),
+        grant=grant,
+    )
+    original = world.delivery.offer.await_args.args
+    moved_at = original[-1] + 600
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_APPROVAL_REQUIRED"):
+        await world.runtime.control(
+            task["id"], task["revision"], "reschedule_next", run_at=moved_at
+        )
+    if has_successor:
+        with pytest.raises(ScheduleRefused, match="SCHEDULE_RESCHEDULE_OUTSIDE_OCCURRENCE"):
+            await world.runtime.control(
+                task["id"],
+                task["revision"],
+                "reschedule_next",
+                confirmed=True,
+                run_at=original[-1] + 86400,
+            )
+    result = await world.runtime.control(
+        task["id"],
+        task["revision"],
+        "reschedule_next",
+        confirmed=True,
+        run_at=moved_at,
+        caller_grant=grant,
+    )
+    moved = world.delivery.offer.await_args.args
+    assert result["next_run_at"] == moved_at
+    assert moved != original and moved[-1] == moved_at
+
+    world.clock[0] = original[-1]
+    await world.build().run(*original[:3])
+    world.capability.run.assert_not_awaited()
+    world.clock[0] = moved_at
+    await world.build().run(*moved[:3])
+    await world.build().run(*moved[:3])
+    world.capability.run.assert_awaited_once()
+    [recovered] = await world.build().list()
+    if has_successor:
+        assert recovered["state"] == "scheduled"
+        assert recovered["next_run_at"] == original[-1] + 86400
+    else:
+        assert recovered["state"] == "completed"
+
+
 async def test_run_now_claims_a_distinct_occurrence_and_keeps_regular_due_time(scheduled_tasks):
     world = scheduled_tasks
     task = await world.runtime.create(
