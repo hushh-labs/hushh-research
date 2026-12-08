@@ -4,7 +4,7 @@ import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatReviewMoney } from "@/lib/kai/import/review-currency";
 import { HoldingEntryList } from "./holding-entry-list";
 import type { HoldingMobileCardViewModel } from "./holding-mobile-card";
 
@@ -45,10 +45,10 @@ export function ReviewEntriesSheet({
         <ShellActionSurface variant="pill" className="min-h-11" onClick={() => onOpenChange(false)}>Done</ShellActionSurface>
       </div>}>
       <div className="px-5 pb-2">
-        <p className={financeStyles.value}>{position ? formatCurrency(position.marketValue, position.currency) : "—"}</p>
+        <p className={financeStyles.value}>{position ? formatReviewMoney(position.marketValue, position.currency) : "—"}</p>
         <p className="ui-text-row-description mt-1 text-muted-foreground">{summary}</p>
       </div>
-      <HoldingEntryList entries={entries} editable onEdit={onEditEntry} onToggleDelete={onToggleDeleteEntry} onAdd={onAddEntry} />
+      <HoldingEntryList entries={entries} editable formatAmount={formatReviewMoney} onEdit={onEditEntry} onToggleDelete={onToggleDeleteEntry} onAdd={onAddEntry} />
     </AdaptiveDetailSurface>
   );
 }

@@ -79,7 +79,7 @@ import { ImportProgressStatus } from "./import-progress-view";
 
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 
-import { formatCurrency as formatDisplayCurrency } from "@/lib/kai/market-value-format";
+import { formatReviewMoney, statementCurrencyCode } from "@/lib/kai/import/review-currency";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 // =============================================================================
 // TYPES
@@ -88,6 +88,7 @@ import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 export type Holding = PortfolioHolding & { pending_delete?: boolean };
 
 export interface AccountInfo {
+  currency?: string;
   holder_name?: string;
   account_number?: string;
   account_type?: string;
@@ -227,9 +228,6 @@ type ReviewHoldingRow = Holding & {
 // =============================================================================
 // HELPER FUNCTIONS
 // =============================================================================
-
-const formatCurrency = (value: number | undefined | null, currency = "USD") =>
-  formatDisplayCurrency(value ?? 0, currency);
 
 function _formatPercent(value: number | undefined | null): string {
   if (value === undefined || value === null) return "0.00%";
@@ -859,6 +857,13 @@ export function PortfolioReviewView({
     [holdings]
   );
   const pendingDeleteCount = holdings.length - activeHoldings.length;
+  const declaredCurrency = statementCurrencyCode(accountInfo.currency);
+  const holdingCurrencies = new Set(activeHoldings.map(holding =>
+    statementCurrencyCode(holding.currency || holding.iso_currency_code || declaredCurrency)));
+  const multipleUnits = holdingCurrencies.size > 1;
+  const holdingCurrency = multipleUnits ? undefined : holdingCurrencies.values().next().value ?? declaredCurrency;
+  const reportCurrency = declaredCurrency ?? holdingCurrency;
+  const canDeriveStatementAmounts = !multipleUnits && (!declaredCurrency || declaredCurrency === holdingCurrency);
 
   const reportedCashBalance = useMemo(
     () =>
@@ -900,15 +905,21 @@ export function PortfolioReviewView({
     if (!hasUnsavedChanges && reportedTotalValue !== undefined) {
       return reportedTotalValue;
     }
+    if (!canDeriveStatementAmounts) return undefined;
     if (hasLiveHoldingsMarketValue) return derivedTotal;
     return reportedTotalValue ?? derivedTotal;
   }, [
     activeHoldings,
+    canDeriveStatementAmounts,
     hasUnsavedChanges,
     reportedTotalValue,
     liveCashBalance,
     pendingReceivables,
   ]);
+
+  const holdingWeightTotal = canDeriveStatementAmounts ? totalValue ?? 0 : 0;
+  const reportedCash = reportedCashBalance !== undefined && (!hasUnsavedChanges || deriveCashFromHoldings(activeHoldings) === undefined);
+  const statementCash = reportedCash || canDeriveStatementAmounts ? liveCashBalance : undefined;
 
   const totalUnrealizedGainLoss = useMemo(() => {
     return activeHoldings.reduce(
@@ -920,10 +931,11 @@ export function PortfolioReviewView({
   const riskBucket = useMemo(() => deriveRiskBucket(activeHoldings), [activeHoldings]);
 
   const displayAssetAllocation = useMemo(() => {
+    if (multipleUnits) return assetAllocation;
     const liveAllocation = deriveAssetAllocationFromHoldings(activeHoldings);
     if (hasAllocationValues(liveAllocation)) return liveAllocation;
     return assetAllocation;
-  }, [activeHoldings, assetAllocation]);
+  }, [activeHoldings, assetAllocation, multipleUnits]);
 
   // Handlers
   const handleDeleteHolding = useCallback((index: number) => {
@@ -1010,11 +1022,12 @@ export function PortfolioReviewView({
   const tableHoldingRows = useMemo(
     () => groupHoldingPositions(holdings.map((holding, index): ReviewHoldingRow => ({
       ...normalizeHoldingForStorage(holding),
+      currency: holding.currency || holding.iso_currency_code || declaredCurrency,
       pending_delete: holding.pending_delete,
       client_id: "holding-" + index,
       source_index: index,
-    }))).sort(compareHoldingsByNameAsc),
-    [holdings]
+    })), declaredCurrency ?? "").sort(compareHoldingsByNameAsc),
+    [declaredCurrency, holdings]
   );
 
   const holdingTables = useMemo(
@@ -1034,8 +1047,8 @@ export function PortfolioReviewView({
     [tableHoldingRows, managedPositionId]
   );
   const managedEntries = useMemo(
-    () => (managedPosition?.entries ?? []).map((entry) => toHoldingViewModel(entry, totalValue)),
-    [managedPosition, totalValue]
+    () => (managedPosition?.entries ?? []).map((entry) => toHoldingViewModel(entry, holdingWeightTotal)),
+    [managedPosition, holdingWeightTotal]
   );
 
   const handleAddEntry = useCallback(() => {
@@ -1112,9 +1125,9 @@ export function PortfolioReviewView({
       const stagedPayload: PortfolioData = {
         ...initialData,
         account_info: accountInfo,
-        account_summary: hasUnsavedChanges ? { ...accountSummary, ending_value: totalValue, cash_balance: liveCashBalance } : accountSummary,
+        account_summary: hasUnsavedChanges ? { ...accountSummary, ending_value: totalValue, cash_balance: statementCash } : accountSummary,
         total_value: totalValue,
-        cash_balance: liveCashBalance,
+        cash_balance: statementCash,
         asset_allocation: assetAllocation,
         holdings: holdingsForStorage(activeHoldings),
         income_summary: incomeSummary,
@@ -1235,7 +1248,7 @@ export function PortfolioReviewView({
       ] as const;
 
       const savedHoldings = holdingsForStorage(activeHoldings);
-      const savedPositions = groupHoldingPositions(savedHoldings);
+      const savedPositions = groupHoldingPositions(savedHoldings, declaredCurrency ?? "");
       const savePayload: PortfolioData = {
         account_info: accountInfo,
         account_summary: accountSummary,
@@ -1291,12 +1304,7 @@ export function PortfolioReviewView({
       const parsedAssetAllocation = sanitizeAssetAllocation(assetAllocation);
       const parsedCashBalance =
         toFiniteNumber(initialData.cash_balance) ?? parsedAccountSummary.cash_balance;
-      const holdingsTotal = savedHoldings.reduce(
-        (sum, holding) => sum + (toFiniteNumber(holding.market_value) ?? 0),
-        0
-      );
-      const derivedCashBalance = deriveCashFromHoldings(savedHoldings);
-      const holdingsIncludeCash = derivedCashBalance !== undefined;
+      const derivedCashBalance = canDeriveStatementAmounts ? deriveCashFromHoldings(savedHoldings) : undefined;
 
       // 3. Append structured statement snapshot (no raw PDF bytes).
       const existingDocsValue = existingFinancial.documents;
@@ -1309,30 +1317,17 @@ export function PortfolioReviewView({
       const existingDocs = { ...existingDocsSource };
       const existingStatements = existingDocs.statements;
 
-      const statementTotalValue =
-        toFiniteNumber(initialData.total_value) ??
-        parsedAccountSummary.ending_value ??
-        (holdingsTotal > 0
-          ? holdingsTotal +
-            (holdingsIncludeCash ? 0 : parsedCashBalance ?? derivedCashBalance ?? 0) + pendingReceivables
-          : undefined);
-      const resolvedCashBalance = hasUnsavedChanges ? liveCashBalance : parsedCashBalance ?? derivedCashBalance;
-      const resolvedTotalValue =
-        (hasUnsavedChanges ? totalValue : statementTotalValue) ??
-        (holdingsTotal > 0
-          ? holdingsTotal + (holdingsIncludeCash ? 0 : resolvedCashBalance ?? 0) + pendingReceivables
-          : undefined) ??
-        0;
-      const derivedAssetAllocation = deriveAssetAllocationFromHoldings(savedHoldings);
+      const statementTotalValue = reportedTotalValue ?? totalValue;
+      const resolvedCashBalance = hasUnsavedChanges ? statementCash : parsedCashBalance ?? derivedCashBalance;
 
       const resolvedAccountSummary = compactRecord({
         ...parsedAccountSummary,
-        ending_value: resolvedTotalValue > 0 ? resolvedTotalValue : undefined,
+        ending_value: totalValue !== undefined && totalValue > 0 ? totalValue : undefined,
         cash_balance: resolvedCashBalance,
       } satisfies AccountSummary) as AccountSummary;
       const resolvedAssetAllocation = hasAllocationValues(parsedAssetAllocation)
         ? parsedAssetAllocation
-        : derivedAssetAllocation;
+        : canDeriveStatementAmounts ? deriveAssetAllocationFromHoldings(savedHoldings) : {};
 
       const sparseSections: string[] = [];
       if (!hasSummaryValues(parsedAccountSummary)) sparseSections.push("account_summary");
@@ -1344,6 +1339,7 @@ export function PortfolioReviewView({
       const parseFallback = initialData.parse_fallback === true;
 
       const normalizedAccountInfo = compactRecord({
+        currency: declaredCurrency,
         holder_name: accountInfo.holder_name,
         account_number: accountInfo.account_number,
         account_type: accountInfo.account_type,
@@ -1383,7 +1379,7 @@ export function PortfolioReviewView({
           ? normalizedRealizedGainLoss
           : undefined,
         cash_balance: resolvedCashBalance,
-        total_value: resolvedTotalValue,
+        total_value: totalValue,
         parse_fallback: parseFallback,
         domain_intent: {
           primary: "financial",
@@ -1564,9 +1560,9 @@ export function PortfolioReviewView({
         allocation_coverage_pct: hasAllocationValues(resolvedAssetAllocation) ? 1 : 0,
         parser_quality_score:
           typeof lastQualityScore === "number" ? lastQualityScore : null,
-        last_statement_total_value: resolvedTotalValue,
-        portfolio_risk_bucket: riskBucket,
-        risk_bucket: riskBucket,
+        last_statement_total_value: totalValue,
+        portfolio_risk_bucket: multipleUnits ? "unknown" : riskBucket,
+        risk_bucket: multipleUnits ? "unknown" : riskBucket,
         has_income_data: !!incomeSummary.total_income,
         has_realized_gains: !!realizedGainLoss.net_realized,
         parse_fallback_last_import: parseFallback,
@@ -1793,6 +1789,11 @@ export function PortfolioReviewView({
     effectiveTotalIncomePeriod !== undefined ||
     effectiveTotalIncomeYtd !== undefined;
 
+  const reportedTotal = !hasUnsavedChanges && reportedTotalValue !== undefined;
+  const displayAmount = (value: number | undefined, reported: boolean) =>
+    multipleUnits && !(reported && declaredCurrency) ? "—" : formatReviewMoney(value, reported ? reportCurrency : holdingCurrency);
+  const allocationCurrency = displayAssetAllocation === assetAllocation ? reportCurrency : holdingCurrency;
+
   return (
     <PortfolioReviewFrame className={className}
       status={<ImportProgressStatus stage="complete" fileName={importFileName} />}
@@ -1806,15 +1807,17 @@ export function PortfolioReviewView({
         </p>
       ) : null}
       <PortfolioReviewSummary
-        totalValue={totalValue}
-        unrealizedGainLoss={totalUnrealizedGainLoss}
+        totalValue={displayAmount(totalValue, reportedTotal)}
+        unrealizedGainLoss={multipleUnits ? "—" : `${totalUnrealizedGainLoss > 0 ? "+" : ""}${formatReviewMoney(totalUnrealizedGainLoss, holdingCurrency)}`}
         gainLossAvailable={gainLossCoveredHoldings.length > 0}
         gainLossCoveredCount={gainLossCoveredHoldings.length}
         gainLossEligibleCount={nonCashActiveHoldings.length}
         holdingCount={tableHoldingRows.filter((position) => !position.pending_delete).length}
-        riskBucket={riskBucket}
-        cashBalance={liveCashBalance}
+        riskBucket={multipleUnits ? "Unavailable" : riskBucket}
+        cashBalance={displayAmount(liveCashBalance, reportedCash)}
       />
+      {!canDeriveStatementAmounts ? <p className="ui-text-helper-text">A common currency is unavailable for some holding totals.</p>
+        : !reportCurrency ? <p className="ui-text-helper-text">Currency not supplied in this statement.</p> : null}
       <Accordion type="multiple" className="w-full min-w-0 space-y-3">
 
         <PortfolioReviewSection value="account" title="Account Information" icon={<Icon icon={Building2} size="sm" aria-hidden="true" />}>
@@ -1899,7 +1902,7 @@ export function PortfolioReviewView({
                         {displayAssetAllocation.cash_pct?.toFixed(1)}%
                       </span>
                       <span className="text-muted-foreground text-sm ml-2">
-                        {formatCurrency(displayAssetAllocation.cash_value)}
+                        {formatReviewMoney(displayAssetAllocation.cash_value, allocationCurrency)}
                       </span>
                     </div>
                   </div>
@@ -1912,7 +1915,7 @@ export function PortfolioReviewView({
                         {displayAssetAllocation.equities_pct?.toFixed(1)}%
                       </span>
                       <span className="text-muted-foreground text-sm ml-2">
-                        {formatCurrency(displayAssetAllocation.equities_value)}
+                        {formatReviewMoney(displayAssetAllocation.equities_value, allocationCurrency)}
                       </span>
                     </div>
                   </div>
@@ -1926,7 +1929,7 @@ export function PortfolioReviewView({
                           {displayAssetAllocation.bonds_pct?.toFixed(1)}%
                         </span>
                         <span className="text-muted-foreground text-sm ml-2">
-                          {formatCurrency(displayAssetAllocation.bonds_value)}
+                          {formatReviewMoney(displayAssetAllocation.bonds_value, allocationCurrency)}
                         </span>
                       </div>
                     </div>
@@ -1940,7 +1943,7 @@ export function PortfolioReviewView({
                           {displayAssetAllocation.real_assets_pct?.toFixed(1)}%
                         </span>
                         <span className="text-muted-foreground text-sm ml-2">
-                          {formatCurrency(displayAssetAllocation.real_assets_value)}
+                          {formatReviewMoney(displayAssetAllocation.real_assets_value, allocationCurrency)}
                         </span>
                       </div>
                     </div>
@@ -1954,7 +1957,7 @@ export function PortfolioReviewView({
                           {displayAssetAllocation.other_pct?.toFixed(1)}%
                         </span>
                         <span className="text-muted-foreground text-sm ml-2">
-                          {formatCurrency(displayAssetAllocation.other_value)}
+                          {formatReviewMoney(displayAssetAllocation.other_value, allocationCurrency)}
                         </span>
                       </div>
                     </div>
@@ -1973,7 +1976,7 @@ export function PortfolioReviewView({
                   <div className="flex justify-between">
                     <span className="text-sm">Dividends</span>
                     <span className="font-medium tabular-nums">
-                      {formatCurrency(incomeSummary.dividends_taxable)}
+                      {formatReviewMoney(incomeSummary.dividends_taxable, reportCurrency)}
                     </span>
                   </div>
                 )}
@@ -1981,7 +1984,7 @@ export function PortfolioReviewView({
                   <div className="flex justify-between">
                     <span className="text-sm">Interest</span>
                     <span className="font-medium tabular-nums">
-                      {formatCurrency(incomeSummary.interest_income)}
+                      {formatReviewMoney(incomeSummary.interest_income, reportCurrency)}
                     </span>
                   </div>
                 )}
@@ -1989,7 +1992,7 @@ export function PortfolioReviewView({
                   <div className="flex justify-between border-t pt-2">
                     <span className="text-sm font-medium">Total Income (Period)</span>
                     <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                      {formatCurrency(effectiveTotalIncomePeriod)}
+                      {formatReviewMoney(effectiveTotalIncomePeriod, reportCurrency)}
                     </span>
                   </div>
                 ) : null}
@@ -1997,7 +2000,7 @@ export function PortfolioReviewView({
                   <div className="flex justify-between border-t pt-2">
                     <span className="text-sm font-medium">Total Income (YTD)</span>
                     <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                      {formatCurrency(effectiveTotalIncomeYtd)}
+                      {formatReviewMoney(effectiveTotalIncomeYtd, reportCurrency)}
                     </span>
                   </div>
                 ) : null}
@@ -2013,7 +2016,7 @@ export function PortfolioReviewView({
             <PortfolioReviewHoldingsTable
               positions={holdingsTab === "all" ? holdingTables.all : holdingsTab === "analyze"
                 ? holdingTables.analyzeEligible : holdingsTab === "cash" ? holdingTables.cashSweep : holdingTables.nonAnalyzable}
-              totalValue={totalValue}
+              totalValue={holdingWeightTotal}
               onManageEntries={setManagedPositionId}
             />
           </div>
@@ -2049,7 +2052,7 @@ export function PortfolioReviewView({
 
       <ReviewEntriesSheet
         open={Boolean(managedPosition) && !editingHolding}
-        position={managedPosition ? toHoldingViewModel(managedPosition, totalValue) : null}
+        position={managedPosition ? toHoldingViewModel(managedPosition, holdingWeightTotal) : null}
         entries={managedEntries}
         onOpenChange={(open) => {
           if (!open) setManagedPositionId(null);

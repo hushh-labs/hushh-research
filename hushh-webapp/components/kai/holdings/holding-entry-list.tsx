@@ -20,13 +20,14 @@ function sortEntriesFifo(entries: HoldingMobileCardViewModel[]): HoldingMobileCa
   });
 }
 
-export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, onAdd, compact = false }: {
+export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, onAdd, compact = false, formatAmount = formatCurrency }: {
   entries: HoldingMobileCardViewModel[];
   editable: boolean;
   onEdit?: (id: string) => void;
   onToggleDelete?: (id: string) => void;
   onAdd?: () => void;
   compact?: boolean;
+  formatAmount?: typeof formatCurrency;
 }) {
   useMarketCurrency();
   const orderedEntries = sortEntriesFifo(entries);
@@ -43,16 +44,16 @@ export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, on
           <div className="space-y-2">
             <div className="min-w-0 space-y-1 text-sm">
               <p className="font-medium">Entry {index + 1}{entry.pendingDelete ? " · Pending removal" : ""}</p>
-              <p className="text-muted-foreground">{entry.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })} shares · {formatCurrency(entry.marketValue, entry.currency)} value</p>
+              <p className="text-muted-foreground">{entry.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })} shares · {formatAmount(entry.marketValue, entry.currency)} value</p>
               {!compact ? <>
                 <p className="text-muted-foreground">
-                  {entry.costBasis == null ? "Cost basis missing" : `Cost basis ${formatCurrency(entry.costBasis, entry.currency)}`}
+                  {entry.costBasis == null ? "Cost basis missing" : `Cost basis ${formatAmount(entry.costBasis, entry.currency)}`}
                   {entry.acquisitionDate && ISO_DATE_RE.test(entry.acquisitionDate)
                     ? <> <span aria-hidden="true">·</span> <span>Acquired {entry.acquisitionDate}</span></> : null}
                 </p>
                 {!entry.isCash && (entry.gainLossValue !== null || entry.gainLossPct !== null) ? (
                   <p className="text-muted-foreground tabular-nums">
-                    Gain / loss · <HoldingGainLoss holding={entry} showPercentage className="font-medium" />
+                    Gain / loss · <HoldingGainLoss holding={entry} formatAmount={formatAmount} showPercentage className="font-medium" />
                   </p>
                 ) : null}
               </> : null}
