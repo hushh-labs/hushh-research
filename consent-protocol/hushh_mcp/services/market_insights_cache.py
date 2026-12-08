@@ -78,28 +78,49 @@ class CacheResult:
 
 
 class MarketInsightsCache:
-    def __init__(self) -> None:
+    def __init__(self, *, max_entries: int = 4096, max_locks: int = 8192) -> None:
         self._entries: dict[str, CacheEntry] = {}
         self._series: dict[str, list[tuple[float, float]]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._refresh_tasks: dict[str, asyncio.Task[Any]] = {}
         self._provider_cooldowns: dict[str, float] = {}
         self._registry_lock = threading.RLock()
+        self._max_entries = max(64, int(max_entries))
+        self._max_locks = max(128, int(max_locks))
 
     def _get_lock(self, key: str) -> asyncio.Lock:
         with self._registry_lock:
             lock = self._locks.get(key)
             if lock is None:
+                if len(self._locks) >= self._max_locks:
+                    unlocked = [
+                        k
+                        for k, existing_lock in self._locks.items()
+                        if not existing_lock.locked() and k not in self._entries
+                    ]
+                    for stale_key in unlocked[: max(64, len(unlocked) // 2)]:
+                        self._locks.pop(stale_key, None)
                 lock = asyncio.Lock()
                 self._locks[key] = lock
             return lock
 
     def _get_entry(self, key: str) -> CacheEntry | None:
         with self._registry_lock:
-            return self._entries.get(key)
+            entry = self._entries.get(key)
+            if entry is not None:
+                # Refresh LRU recency in O(1) via dict insertion order.
+                self._entries[key] = self._entries.pop(key)
+            return entry
 
     def _set_entry(self, key: str, value: Any, fetched_at: float) -> None:
         with self._registry_lock:
+            if key in self._entries:
+                self._entries.pop(key, None)
+            elif len(self._entries) >= self._max_entries:
+                # Evict least-recently-used entries to keep process memory bounded.
+                overflow = len(self._entries) - self._max_entries + 1
+                for oldest_key in list(self._entries.keys())[:overflow]:
+                    self._entries.pop(oldest_key, None)
             self._entries[key] = CacheEntry(value=value, fetched_at=fetched_at)
 
     def _start_background_refresh(
@@ -114,9 +135,13 @@ class MarketInsightsCache:
                 return
 
         async def _runner() -> None:
+            lock = self._get_lock(key)
+            if lock.locked():
+                return
             try:
-                value = await fetcher()
-                self._set_entry(key, value, time.time())
+                async with lock:
+                    value = await fetcher()
+                    self._set_entry(key, value, time.time())
             except Exception as exc:
                 logger.debug("[Kai Market Cache] Background refresh failed for %s: %s", key, exc)
 
@@ -139,6 +164,15 @@ class MarketInsightsCache:
     def seed_entry(self, key: str, value: Any, fetched_at: float) -> None:
         """Seed an entry from external cache tier (e.g., Postgres L2)."""
         self._set_entry(key, value, fetched_at)
+
+    def items_with_prefix(self, prefixes: tuple[str, ...]) -> list[tuple[str, CacheEntry]]:
+        """Snapshot L1 entries whose cache key starts with any of ``prefixes``."""
+        with self._registry_lock:
+            return [
+                (cache_key, entry)
+                for cache_key, entry in self._entries.items()
+                if cache_key.startswith(prefixes)
+            ]
 
     def append_series_point(
         self,
@@ -192,8 +226,13 @@ class MarketInsightsCache:
                 return False
             return True
 
-    def provider_cooldown_snapshot(self) -> dict[str, int]:
-        """Return active provider cooldowns in remaining seconds."""
+    def provider_cooldown_snapshot(self, *, include_internal: bool = False) -> dict[str, int]:
+        """Return active provider cooldowns in remaining seconds.
+
+        Internal shared-refresh coordination markers (``refresh:*``) are
+        excluded by default so healthy freshly-refreshed market snapshots are
+        not misclassified as degraded or stale.
+        """
         now = time.time()
         out: dict[str, int] = {}
         with self._registry_lock:
@@ -201,6 +240,8 @@ class MarketInsightsCache:
             for key, until in self._provider_cooldowns.items():
                 if until <= now:
                     expired.append(key)
+                    continue
+                if not include_internal and key.startswith("refresh:"):
                     continue
                 out[key] = max(1, int(until - now))
             for key in expired:

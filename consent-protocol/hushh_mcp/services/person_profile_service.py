@@ -167,7 +167,24 @@ class PersonProfileService:
                      FROM ria_profiles ria
                      WHERE ria.user_id = profile.user_id
                        AND ria.verification_status IN ('active', 'verified', 'finra_verified')
-                   ) AS is_verified_ria
+                       AND COALESCE(to_jsonb(ria)->>'advisory_status', ria.verification_status, 'draft') <> 'bypassed'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'dev_uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'dev-uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'uat-qa%'
+                       AND COALESCE(ria.display_name, '') NOT ILIKE '%dev/uat%'
+                   ) AS is_verified_ria,
+                   (
+                     SELECT NULLIF(TRIM(ria.display_name), '')
+                     FROM ria_profiles ria
+                     WHERE ria.user_id = profile.user_id
+                       AND ria.verification_status IN ('active', 'verified', 'finra_verified')
+                       AND COALESCE(to_jsonb(ria)->>'advisory_status', ria.verification_status, 'draft') <> 'bypassed'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'dev_uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'dev-uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'uat-qa%'
+                       AND COALESCE(ria.display_name, '') NOT ILIKE '%dev/uat%'
+                     LIMIT 1
+                   ) AS verified_ria_display_name
             FROM actor_profiles profile
             LEFT JOIN actor_identity_cache identity ON identity.user_id = profile.user_id
             WHERE profile.public_person_ref = CAST(:public_person_ref AS UUID)
@@ -200,15 +217,16 @@ class PersonProfileService:
 
     @staticmethod
     def _public_projection(row: dict[str, Any]) -> dict[str, Any]:
+        is_verified = bool(row.get("is_verified_ria"))
+        advisor_display = (
+            str(row.get("verified_ria_display_name") or "").strip() if is_verified else ""
+        )
         return {
             "personRef": str(row.get("public_person_ref") or ""),
-            "displayName": label_from_identity_row(
-                row, allow_email_handle=False, fallback="Hussh member"
-            ),
+            "displayName": advisor_display
+            or label_from_identity_row(row, allow_email_handle=False, fallback="Hussh member"),
             "photoUrl": str(row.get("photo_url") or "").strip() or None,
-            "verifiedRole": "Registered investment adviser"
-            if bool(row.get("is_verified_ria"))
-            else None,
+            "verifiedRole": "Registered investment adviser" if is_verified else None,
         }
 
     def get_public_profile(self, public_person_ref: str) -> dict[str, Any]:

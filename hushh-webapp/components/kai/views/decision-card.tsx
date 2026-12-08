@@ -383,9 +383,7 @@ const voteChartConfig = {
   },
 } satisfies ChartConfig;
 
-function AgentVoteBar({ result }: { result: DecisionResult }) {
-  const votes = result.agent_votes || {};
-  const entries = Object.entries(votes);
+function AgentVoteBar({ entries }: { entries: [string, string][] }) {
   if (entries.length === 0) return null;
 
   const toScore = (vote: string): number => {
@@ -473,11 +471,11 @@ const consensusChartConfig = {
   },
 } satisfies ChartConfig;
 
-function ConsensusDonut({ result }: { result: DecisionResult }) {
-  const votes = result.agent_votes ? Object.values(result.agent_votes) : [];
-  if (votes.length === 0) return null;
+function ConsensusDonut({ decision, entries }: { decision: string; entries: [string, string][] }) {
+  const votes = entries.map(([, vote]) => vote);
+  if (votes.length < 2) return null;
 
-  const majority = result.decision.toLowerCase();
+  const majority = decision.toLowerCase();
   const agreeCount = votes.filter((v) => String(v).toLowerCase() === majority).length;
   const dissentCount = votes.length - agreeCount;
 
@@ -489,16 +487,16 @@ function ConsensusDonut({ result }: { result: DecisionResult }) {
   const agreePct = Math.round((agreeCount / totalVotes) * 100);
 
   return (
-    <ChartPanel title="Consensus" icon={Target} accentClassName="text-amber-700 dark:text-amber-300">
+    <ChartPanel title="Available votes" icon={Target} accentClassName="text-amber-700 dark:text-amber-300">
       <div className="space-y-3" data-consensus-summary>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-28 flex-1">
             <p className="ui-text-row-label-emphasized tabular-nums">{agreePct}%</p>
-            <p className="text-xs text-muted-foreground">Agents align with the final call</p>
+            <p className="text-xs text-muted-foreground">Available votes align with the final call</p>
           </div>
           <div className="rounded-xl border border-amber-500/15 bg-amber-500/[0.08] px-3 py-2 text-right">
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-700 dark:text-amber-300">
-              Split
+              Vote breakdown
             </p>
             <p className="whitespace-nowrap text-sm font-semibold tabular-nums text-foreground">
               {agreeCount} agree / {dissentCount} dissent
@@ -636,13 +634,12 @@ function QuantMetricsBarChart({ data }: { data: QuantMetricChartEntry[] }) {
 
 function PriceTargetsChart({ targets }: { targets: Record<string, number> }) {
   const { resolvedTheme } = useTheme();
-  const data = Object.entries(targets)
-    .filter(([, value]) => typeof value === "number" && Number.isFinite(value))
-    .slice(0, 4)
-    .map(([key, value]) => ({
-      scenario: key.replace(/_/g, " ").replace(/\b\w/g, (letter: string) => letter.toUpperCase()),
-      value: value as number,
-    }));
+  const bands = [
+    { scenario: "Low", value: targets.conservative ?? targets.low ?? targets.target_low },
+    { scenario: "Consensus", value: targets.base_case ?? targets.mean ?? targets.median ?? targets.target_mean },
+    { scenario: "High", value: targets.optimistic ?? targets.high ?? targets.target_high },
+  ];
+  const data = bands.filter(({ value }) => typeof value === "number" && Number.isFinite(value) && value > 0);
 
   if (data.length < 2) return null;
 
@@ -743,16 +740,14 @@ function RenaissanceBadge({ tier, score }: { tier: "ACE" | "KING" | "QUEEN" | "J
 
 export function DecisionCard({ result }: { result: DecisionResult }) {
   const ownsPosition = useMemo(() => inferOwnedPosition(result), [result]);
-  const decisionPresentation = useMemo(
-    () => toInvestorDecisionLabel(result.decision, ownsPosition),
-    [ownsPosition, result.decision]
-  );
-  const isBuy = decisionPresentation.tone === "positive";
-  const isReduce = decisionPresentation.tone === "negative";
-
   const rawCard = result.raw_card;
   const degraded = Boolean(result.analysis_degraded || rawCard?.analysis_degraded);
-  const degradedAgents = result.degraded_agents || rawCard?.degraded_agents || [];
+  const degradedAgents = result.degraded_agents ?? rawCard?.degraded_agents ?? [];
+  const insufficientEvidence = ["fundamental", "sentiment", "valuation"].every(agent => degradedAgents.includes(agent));
+  const decisionPresentation = toInvestorDecisionLabel(insufficientEvidence ? "review" : result.decision, ownsPosition);
+  const availableVotes = Object.entries(result.agent_votes ?? {}).filter(([agent]) => !degradedAgents.includes(agent));
+  const isBuy = decisionPresentation.tone === "positive";
+  const isReduce = decisionPresentation.tone === "negative";
 
   const pickSourceDisplayLabel = resolvePickSourceLabel(rawCard);
   const sources = useMemo(() => {
@@ -809,7 +804,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
   const synthesisActionPlan = (llmSynthesis?.action_plan || []).filter(Boolean).slice(0, 5);
   const synthesisTriggers = (llmSynthesis?.watchlist_triggers || []).filter(Boolean).slice(0, 6);
   const debateHighlights = (rawCard?.debate_highlights || [])
-    .filter((entry) => Boolean(entry?.content))
+    .filter((entry) => typeof entry?.content === "string" && Boolean(entry.content.trim()))
     .slice(0, 12);
 
   return (
@@ -878,13 +873,13 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
 
         {/* DATA VISUALIZATION GRID */}
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 md:gap-6">
-          <AgentVoteBar result={result} />
+          <AgentVoteBar entries={availableVotes} />
           {rawCard?.price_targets && Object.keys(rawCard.price_targets).length > 1 ? (
                <PriceTargetsChart targets={rawCard.price_targets} />
           ) : hasRenderableQuantMetrics ? (
                <QuantMetricsBarChart data={quantMetricChartData} />
           ) : (
-               <ConsensusDonut result={result} />
+               <ConsensusDonut decision={result.decision} entries={availableVotes} />
           )}
         </div>
 
@@ -1175,15 +1170,15 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
         {/* Deep Analysis section intentionally removed: debate rounds already surface the agent detail. */}
         
         {/* Consensus Donut - Only show here if QuantMetrics took the main spot */}
-        {hasRenderableQuantMetrics && (
+        {hasRenderableQuantMetrics && availableVotes.length >= 2 && (
              <div className="pt-2">
                 <Separator className="bg-primary/5 mb-4" />
-                <ConsensusDonut result={result} />
+                <ConsensusDonut decision={result.decision} entries={availableVotes} />
              </div>
         )}
 
         {/* DISSENT */}
-        {result.dissenting_opinions && result.dissenting_opinions.length > 0 && (
+        {!insufficientEvidence && result.dissenting_opinions && result.dissenting_opinions.length > 0 && (
           <div className={DETAIL_PANEL_CLASSNAME}>
             <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-foreground/74 dark:text-foreground/76">
               <Icon icon={Scale} size="xs" className="text-amber-600 dark:text-amber-400" />

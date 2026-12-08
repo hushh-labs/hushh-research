@@ -247,6 +247,7 @@
   min-height: 3.5rem;
 }
 .detailedQuestion .choice { min-height: 3.375rem; }
+.detailedQuestion .box { border-radius: 999px; }
 .assessmentActions { margin-top: 1rem; }
 .assessmentAction { width: 8rem; min-height: 44px; }
 .detailedQuestion label {

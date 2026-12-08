@@ -59,6 +59,8 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
         include_recommendations=service is None,
     )
     eligible_ids = {person["userId"] for person in visible["items"]}
+    seen_person_refs: set[str] = set()
+    by_crd: dict[str, int] = {}
     with database.engine.begin() as conn:
         for uid in dict.fromkeys(ids):
             if uid == viewer or uid not in eligible_ids:
@@ -83,18 +85,34 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 {"uid": uid, "viewer": viewer},
             )
             if row and row["public_person_ref"]:
-                result.append(
-                    {
-                        "userId": uid,
-                        "personRef": str(row["public_person_ref"]),
-                        "name": row["display_name"],
-                        "bio": (row["bio"] or "")[:250],
-                        "crd": row["crd"],
-                        "verified": True,
-                        "servicesOffered": list(row["services_offered"] or []),
-                        "keyId": row["key_id"],
-                        "publicKeyJwk": row["public_key_jwk"],
-                        "ready": bool(row["key_id"]),
-                    }
-                )
+                person_ref = str(row["public_person_ref"])
+                if person_ref in seen_person_refs:
+                    continue
+                crd_raw = str(row["crd"] or "").strip()
+                crd_key = crd_raw.lower()
+                name_lower = str(row["display_name"] or "").strip().lower()
+                if crd_key.startswith(("dev_uat", "dev-uat", "uat-qa")) or "dev/uat" in name_lower:
+                    continue
+                candidate = {
+                    "userId": uid,
+                    "personRef": person_ref,
+                    "name": row["display_name"],
+                    "bio": (row["bio"] or "")[:250],
+                    "crd": row["crd"],
+                    "verified": True,
+                    "servicesOffered": list(row["services_offered"] or []),
+                    "keyId": row["key_id"],
+                    "publicKeyJwk": row["public_key_jwk"],
+                    "ready": bool(row["key_id"]),
+                }
+                if crd_key and crd_key in by_crd:
+                    existing_idx = by_crd[crd_key]
+                    if candidate["ready"] and not result[existing_idx]["ready"]:
+                        result[existing_idx] = candidate
+                        seen_person_refs.add(person_ref)
+                    continue
+                seen_person_refs.add(person_ref)
+                if crd_key:
+                    by_crd[crd_key] = len(result)
+                result.append(candidate)
     return {"items": result, "hasMore": has_more}

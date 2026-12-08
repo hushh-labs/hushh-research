@@ -119,13 +119,18 @@ def test_advisor_authority_fails_closed_on_missing_schema_or_unverified_status(m
     from hushh_mcp.services import finance_sharing_service as sharing
     from hushh_mcp.services.ria_iam_service import _IAM_REQUIRED_TABLES
 
-    state = {"ready": len(_IAM_REQUIRED_TABLES), "status": "verified"}
+    state = {
+        "ready": len(_IAM_REQUIRED_TABLES),
+        "status": "verified",
+        "crd": "123456",
+        "display_name": "Advisor",
+    }
 
     def query(_conn, sql, _params=None):
         return (
             {"count": state["ready"]}
             if "pg_catalog.pg_tables" in sql
-            else {"status": state["status"]}
+            else {key: state[key] for key in ("status", "crd", "display_name")}
         )
 
     monkeypatch.setattr(sharing, "one", query)
@@ -133,7 +138,10 @@ def test_advisor_authority_fails_closed_on_missing_schema_or_unverified_status(m
     state["status"] = "draft"
     with pytest.raises(sharing.FinanceSharingError, match="ADVISOR_NOT_VERIFIED"):
         sharing.require_advisor(None, "advisor")
-    state.update(ready=0, status="verified")
+    state.update(status="verified", crd="dev_uat_example")
+    with pytest.raises(sharing.FinanceSharingError, match="ADVISOR_NOT_VERIFIED"):
+        sharing.require_advisor(None, "advisor")
+    state.update(ready=0, crd="123456")
     with pytest.raises(sharing.FinanceSharingError, match="SHARE_NOT_READY"):
         sharing.require_advisor(None, "advisor")
 

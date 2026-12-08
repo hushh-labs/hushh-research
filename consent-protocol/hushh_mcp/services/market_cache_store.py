@@ -156,6 +156,47 @@ class MarketCacheStoreService:
             ),
         )
 
+    async def find_latest_by_prefix(
+        self,
+        prefix: str,
+        *,
+        limit: int = 8,
+    ) -> list[MarketCacheStoreEntry]:
+        """Return newest L2 cache entries whose key starts with ``prefix``."""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT
+                    cache_key,
+                    payload_json,
+                    fresh_until,
+                    stale_until,
+                    updated_at,
+                    provider_status_json
+                FROM kai_market_cache_entries
+                WHERE cache_key LIKE $1
+                ORDER BY updated_at DESC
+                LIMIT $2
+                """,
+                f"{prefix}%",
+                max(1, int(limit)),
+            )
+        entries: list[MarketCacheStoreEntry] = []
+        for row in rows:
+            provider_status = self._to_json_obj(row["provider_status_json"])
+            entries.append(
+                MarketCacheStoreEntry(
+                    cache_key=str(row["cache_key"]),
+                    payload=self._to_json_obj(row["payload_json"]),
+                    fresh_until_ts=self._to_ts(row["fresh_until"]),
+                    stale_until_ts=self._to_ts(row["stale_until"]),
+                    updated_at_ts=self._to_ts(row["updated_at"]),
+                    provider_status=provider_status if isinstance(provider_status, dict) else {},
+                )
+            )
+        return entries
+
     async def set_entry(
         self,
         *,

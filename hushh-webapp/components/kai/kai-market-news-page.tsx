@@ -140,6 +140,8 @@ function UsMarketNewsPage() {
   const [paging, setPaging] = useState<{ feedKey: string; pages: KaiMarketNewsPage[] }>({ feedKey: "", pages: [] });
   const [loadingMore, setLoadingMore] = useState(false);
   const [resyncMessage, setResyncMessage] = useState<string | null>(null);
+  const [selectedSymbol, setSelectedSymbol] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
 
   const firstPageResource = useStaleResource({
     cacheKey,
@@ -178,6 +180,32 @@ function UsMarketNewsPage() {
     [feedKey, paging, firstPageResource.data],
   );
   const rows = useMemo(() => dedupePages(allPages), [allPages]);
+  const filterSymbols = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of rows) {
+      for (const sym of extractNewsSymbols(item)) {
+        counts.set(sym, (counts.get(sym) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 8)
+      .map(([sym]) => sym);
+  }, [rows]);
+  const filteredRows = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    return rows.filter((item) => {
+      if (selectedSymbol !== "ALL") {
+        const syms = extractNewsSymbols(item);
+        if (!syms.includes(selectedSymbol)) return false;
+      }
+      if (needle) {
+        const hay = `${item.title || ""} ${item.summary || ""} ${item.source_name || ""} ${item.symbol || ""}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [rows, searchQuery, selectedSymbol]);
   const lastPage = allPages.at(-1) ?? null;
   const page = nativeWindow.key === feedKey ? Math.min(nativeWindow.page, Math.max(0, Math.ceil(rows.length / 40) - 1)) : 0;
   const nativeStories = rows.slice(page * 40, (page + 1) * 40).map(item => ({ item, key: `article:${item.url}:${item.title}`, symbols: extractNewsSymbols(item) }));
@@ -275,6 +303,46 @@ function UsMarketNewsPage() {
       />
 
       <AppPageContentRegion>
+        {rows.length > 0 ? (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter news by symbol">
+              <button
+                type="button"
+                onClick={() => setSelectedSymbol("ALL")}
+                className={
+                  selectedSymbol === "ALL"
+                    ? "rounded-full bg-foreground px-3 py-1 text-xs font-semibold text-background"
+                    : "rounded-full bg-muted/70 px-3 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                }
+              >
+                All
+              </button>
+              {filterSymbols.map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => setSelectedSymbol((current) => (current === sym ? "ALL" : sym))}
+                  className={
+                    selectedSymbol === sym
+                      ? "rounded-full bg-foreground px-3 py-1 text-xs font-semibold text-background"
+                      : "rounded-full bg-muted/70 px-3 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  }
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Filter headlines..."
+              aria-label="Filter headlines"
+              className="h-8 w-full rounded-full border border-border/70 bg-card px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary sm:w-48"
+            />
+          </div>
+        ) : null}
+
         <section
           aria-label="Market headlines"
           className="overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-card shadow-[var(--app-card-shadow-soft)]"
@@ -285,8 +353,19 @@ function UsMarketNewsPage() {
                 <div key={row} className="h-16 animate-pulse rounded-xl bg-muted/60" />
               ))}
             </div>
+          ) : filteredRows.length ? (
+            <div>{filteredRows.map((item) => <OneMarketNewsRow key={`${item.url}:${item.title}`} row={item} showSummary />)}</div>
           ) : rows.length ? (
-            <div>{rows.map((item) => <OneMarketNewsRow key={`${item.url}:${item.title}`} row={item} />)}</div>
+            <div className="px-4 py-6 text-center sm:px-5">
+              <p className="text-sm font-medium text-foreground">No headlines match your filter.</p>
+              <button
+                type="button"
+                onClick={() => { setSelectedSymbol("ALL"); setSearchQuery(""); }}
+                className="mt-2 text-xs font-semibold text-primary hover:underline"
+              >
+                Clear filters
+              </button>
+            </div>
           ) : (
             <div className="px-4 py-6 text-center sm:px-5">
               <p className="text-sm font-medium text-foreground">No market headlines are available yet.</p>
@@ -316,7 +395,7 @@ function UsMarketNewsPage() {
           ) : null}
         </section>
 
-        {(firstPageResource.error || firstPageResource.data?.stale) && rows.length ? (
+        {!firstPageResource.refreshing && (firstPageResource.error || firstPageResource.data?.stale) && rows.length ? (
           <p className="mt-3 text-sm text-muted-foreground">Showing saved headlines. Refresh for the latest coverage.</p>
         ) : null}
       </AppPageContentRegion>
@@ -382,7 +461,7 @@ function KaiIndiaMarketNewsPage() {
               {[0, 1, 2, 3].map((slot) => <div key={slot} className="h-16 animate-pulse rounded-xl bg-muted/60" />)}
             </div>
           ) : rows.length ? (
-            <div>{rows.map((item) => <OneMarketNewsRow key={`${item.url}:${item.title}`} row={item} />)}</div>
+            <div>{rows.map((item) => <OneMarketNewsRow key={`${item.url}:${item.title}`} row={item} showSummary />)}</div>
           ) : (
             <div className="px-4 py-6 text-center sm:px-5">
               <p className="text-sm font-medium text-foreground">No India headlines are available yet.</p>

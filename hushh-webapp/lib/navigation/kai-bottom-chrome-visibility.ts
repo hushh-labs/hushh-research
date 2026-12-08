@@ -83,9 +83,32 @@ const handleGlobalTouchEnd = (event: Event) => {
   }
 };
 
+const SCROLL_NAVIGATION_KEYS = new Set([
+  "PageDown",
+  "PageUp",
+  "ArrowDown",
+  "ArrowUp",
+  "Home",
+  "End",
+  " ",
+]);
+
+function isEditableKeyTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest('textarea, input, select, [contenteditable="true"], [contenteditable=""]'),
+  );
+}
+
 const markUserScrollInput = (event: Event) => {
   // A pointer counts only while dragging (a desktop scrollbar, a trackpad).
   if (event.type === "pointermove" && (event as PointerEvent).buttons === 0) return;
+  // Typing or pressing Enter inside the Chat composer is not a page scroll gesture;
+  // counting it caused programmatic scroll-to-latest to hide the bottom nav bar.
+  if (event.type === "keydown") {
+    const keyEvent = event as KeyboardEvent;
+    if (isEditableKeyTarget(event.target) || !SCROLL_NAVIGATION_KEYS.has(keyEvent.key)) return;
+  }
   lastUserScrollInputAt = performance.now();
 };
 

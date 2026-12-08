@@ -21,6 +21,7 @@ import { toHoldingViewModel } from "@/components/kai/holdings/holding-view-model
 import { HoldingAcquisitionDateField } from "@/components/kai/holdings/holding-acquisition-date-field";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { cn } from "@/lib/utils";
+import { formatCurrency } from "@/lib/kai/market-value-format";
 import { Button } from "@/components/ui/button";
 import {
   getTickerUniverseSnapshot,
@@ -277,16 +278,22 @@ export function EditHoldingModal({
       if (field === "cost_basis") return withHoldingValues(next, next.market_value);
       return next;
     });
-    // Clear error for this field
+    // Live-validate negative entries immediately while clearing resolved errors.
     setErrors(prev => {
       const newErrors = { ...prev };
       delete newErrors[field];
       if (field === "quantity" || field === "price") {
         delete newErrors.market_value;
+        if (field === "quantity" && typeof value === "number" && value < 0 && Number(holding?.quantity) >= 0) {
+          newErrors.quantity = "Quantity must be greater than 0";
+        }
+        if (field === "price" && typeof value === "number" && value < 0) {
+          newErrors.price = "Enter a price above $0.";
+        }
       }
       return newErrors;
     });
-  }, []);
+  }, [holding?.quantity]);
 
   const activeQuery =
     activeSuggestionField === "symbol"
@@ -307,11 +314,14 @@ export function EditHoldingModal({
   const applySuggestion = useCallback((row: TickerUniverseRow) => {
     const symbol = String(row.ticker || "").toUpperCase();
     const name = String(row.title || "").trim();
+    const sector = String(row.sector_primary || row.sector || "").trim();
 
     setFormData((prev) => ({
       ...prev,
       symbol: symbol || prev.symbol,
       name: name || prev.name,
+      sector: sector || prev.sector,
+      asset_type: prev.asset_type || "equity",
     }));
     setErrors((prev) => {
       const next = { ...prev };
@@ -562,6 +572,28 @@ export function EditHoldingModal({
             </div>
           </div> : null}
 
+          {/* Asset Class */}
+          <div>
+            <label htmlFor="holding-asset-type" className="ui-text-form-label mb-1 block">
+              Asset Class
+            </label>
+            <select
+              id="holding-asset-type"
+              value={
+                formData.asset_type ||
+                (cashLike ? "cash_equivalent" : "equity")
+              }
+              onChange={(e) => handleChange("asset_type", e.target.value)}
+              className="w-full h-12 px-4 rounded-xl border border-border bg-background outline-none focus:border-primary transition-colors text-sm"
+            >
+              <option value="equity">Equities</option>
+              <option value="fixed_income">Fixed Income</option>
+              <option value="cash_equivalent">Cash &amp; Equivalents</option>
+              <option value="real_asset">Real Assets</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+
           {/* Cash retains its reported balance; stock value follows shares and price. */}
           <div>
             <label htmlFor="holding-market-value" className="block text-sm text-muted-foreground font-medium mb-1">
@@ -572,12 +604,12 @@ export function EditHoldingModal({
               aria-invalid={Boolean(errors.market_value)}
               aria-describedby={errors.market_value ? "holding-market-value-error" : undefined}
               type={cashLike ? "number" : "text"}
-              value={cashLike ? (Number.isFinite(formData.market_value) ? formData.market_value : "") : `$${formData.market_value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              value={cashLike ? (Number.isFinite(formData.market_value) ? formData.market_value : "") : formatCurrency(formData.market_value)}
               onChange={cashLike ? event => handleChange("market_value", Number(event.target.value)) : undefined}
               step={cashLike ? "0.01" : undefined}
               readOnly={!cashLike}
               className={cn(
-                "w-full px-4 py-3 h-12 rounded-xl border bg-muted/50 text-muted-foreground font-medium",
+                "w-full px-4 py-3 h-12 rounded-xl border bg-muted/50 text-muted-foreground font-medium tabular-nums",
                 errors.market_value ? "border-red-500" : "border-border"
               )}
             />

@@ -122,12 +122,12 @@ async def portfolio_analysis(
     async def check_current() -> None:
         await require_hub_content_current(viewer, "one_portfolio_review", check_owner)
 
-    await check_current()
-    result = await run_portfolio_review(
-        body, user_id=viewer, consent_token=token, check_current=check_current
-    )
-    await check_current()
-    return result
+    try:
+        return await run_portfolio_review(
+            body, user_id=viewer, consent_token=token, check_current=check_current
+        )
+    except TimeoutError as exc:
+        raise HTTPException(504, {"code": "FINANCE_REVIEW_TIMED_OUT"}) from exc
 
 
 @router.get("")
