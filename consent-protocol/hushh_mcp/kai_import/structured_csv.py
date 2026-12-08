@@ -75,15 +75,16 @@ def _set_detail(details: dict[str, str], key: str, value: str) -> None:
 def _details(records: list[tuple[str, ...]], mapping: tuple[str, ...]) -> dict[str, str]:
     details: dict[str, str] = {}
     for row in records:
-        if len(row) == 2 and (key := _META_LABELS.get(label(row[0]))):
-            _set_detail(details, key, row[1])
+        non_empty = tuple(cell.strip() for cell in row if cell.strip())
+        if len(non_empty) == 2 and (key := _META_LABELS.get(label(non_empty[0]))):
+            _set_detail(details, key, non_empty[1])
             continue
-        if len(row) == 1 and label(row[0]) in _CAPTIONS:
+        if len(non_empty) == 1 and label(non_empty[0]) in _CAPTIONS:
             continue
-        if len(row) == 1 and (as_of := _AS_OF.fullmatch(row[0].strip())):
+        if len(non_empty) == 1 and (as_of := _AS_OF.fullmatch(non_empty[0])):
             _set_detail(details, "statement_period_end", as_of[1])
             continue
-        match = _PREAMBLE.fullmatch(row[0]) if len(row) == 1 else None
+        match = _PREAMBLE.fullmatch(non_empty[0]) if len(non_empty) == 1 else None
         if match and set(mapping) == _SCHWAB_COLUMNS and len(records) == 1:
             return {
                 "currency": "USD",

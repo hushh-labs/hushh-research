@@ -387,6 +387,9 @@ function resolveKaiUpstreamTimeoutMs(path: string): number | null {
   if (isGmailPath(path)) {
     return GMAIL_PROXY_TIMEOUT_MS;
   }
+  if (path.startsWith("market/")) {
+    return 20_000;
+  }
   return null;
 }
 
@@ -515,7 +518,7 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
       method: request.method,
       headers: headers,
       body: body,
-      cache: isLiveReceiptPath(path) ? "no-store" : undefined,
+      cache: isLiveReceiptPath(path) || path.startsWith("market/") ? "no-store" : undefined,
       // The callback page can close as soon as the provider hands control
       // back. Its single-use code exchange must still finish within the
       // bounded server timeout so the Gmail opener can recover from persisted

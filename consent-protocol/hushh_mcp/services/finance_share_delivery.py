@@ -53,7 +53,22 @@ def create_finance_share(service, owner, body):
         # refresh and revoke. Delivery and retirement commit together;
         # a rejected replacement leaves the previous approval intact.
         _retire_previous_access(conn, owner, request_id, recipients)
-        return request_grants(conn, service._SELECT, owner, request_id)
+        delivered = request_grants(conn, service._SELECT, owner, request_id)
+    from hushh_mcp.services.direct_messages_service import _default_event_notifier
+
+    for uid, item in recipients:
+        try:
+            _default_event_notifier(
+                uid,
+                {
+                    "type": "feed_changed",
+                    "reason": "finance_share_created",
+                    "grant_id": str(item.grantId),
+                },
+            )
+        except Exception:  # noqa: BLE001 - committed grant must remain delivered
+            pass
+    return delivered
 
 
 def _validate_recipients(service, conn, owner, body):

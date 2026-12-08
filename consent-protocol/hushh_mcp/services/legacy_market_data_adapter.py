@@ -45,7 +45,7 @@ class LegacyMarketDataAdapter:
         if request.operation == "peers":
             return await fetchers._legacy_fetch_peer_symbols(symbol)
         if request.operation == "price_targets":
-            return {"status": "unavailable", "reason": "legacy_consensus_not_supported"}
+            return await fetchers._legacy_fetch_price_target_consensus(symbol)
         raise MarketDataUnavailable(f"legacy_capability_unavailable:{request.operation}")
 
 

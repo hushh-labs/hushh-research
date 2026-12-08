@@ -329,43 +329,6 @@ function useKaiMarketHomeController() {
   ]);
 
   useEffect(() => {
-    if (!userId || !vaultOwnerToken || !personalizedPayload) {
-      return;
-    }
-
-    const refreshKey = [
-      userId,
-      activePickSource,
-      toSymbolsKey(trackedSymbols),
-    ].join(":");
-
-    if (backgroundRefreshKeyRef.current === refreshKey) {
-      return;
-    }
-    backgroundRefreshKeyRef.current = refreshKey;
-
-    const timeoutId = globalThis.setTimeout(() => {
-      void KaiMarketHomeResourceService.refreshPersonalized({
-        userId,
-        vaultOwnerToken,
-        pickSource: activePickSource,
-        symbols: trackedSymbols,
-        daysBack: 7,
-      }).catch(() => undefined);
-    }, 1800);
-
-    return () => {
-      globalThis.clearTimeout(timeoutId);
-    };
-  }, [
-    activePickSource,
-    personalizedPayload,
-    trackedSymbols,
-    userId,
-    vaultOwnerToken,
-  ]);
-
-  useEffect(() => {
     const nextSource = String(
       personalizedPayload?.active_pick_source || "",
     ).trim();
@@ -411,10 +374,12 @@ function useKaiMarketHomeController() {
       }
       if (forceTokenRefresh && vaultKey) await resolveToken(true);
       const shouldForce = Boolean(forceTokenRefresh || manual);
-      await baselineResource.refresh({ force: shouldForce });
-      if (marketResourceReady && (vaultOwnerToken || vaultKey)) {
-        await personalizedResource.refresh({ force: shouldForce });
-      }
+      await Promise.all([
+        baselineResource.refresh({ force: shouldForce }),
+        marketResourceReady && (vaultOwnerToken || vaultKey)
+          ? personalizedResource.refresh({ force: shouldForce })
+          : Promise.resolve(),
+      ]);
     },
     [
       baselineResource,

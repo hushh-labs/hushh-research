@@ -41,6 +41,11 @@ export function PerformanceStrip({ value, sinceBought, invested, cash, formatVal
             : signedMoney(sinceBought.gain)}
           {sinceBought.pct !== null ? ` · ${signedPercent(sinceBought.pct)}` : ""}
         </span>
+        {sinceBought.eligible > 0 && sinceBought.covered < sinceBought.eligible ? (
+          <span className={`${styles.label} mt-0.5 block font-normal`}>
+            Covers {sinceBought.covered} of {sinceBought.eligible} investments
+          </span>
+        ) : null}
       </Stat>
     ) : null,
     invested !== null ? <Stat key="invested" label="Invested">{(formatValue ?? money)(invested)}</Stat> : null,

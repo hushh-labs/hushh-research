@@ -18,10 +18,10 @@
   .stat:nth-child(even) { padding-inline-end: 0; }
 }
 
-.grid { display: grid; gap: 12px; align-items: stretch; grid-template-columns: minmax(0, 1fr); }
+.grid { display: grid; gap: 12px; align-items: start; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 768px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .column { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.grow { flex: 1; }
+.grow { flex: none; }
 .chip { margin-inline-start: 8px; border-radius: 999px; background: var(--muted); padding: 1px 9px; font-size: 12px; line-height: 18px; font-weight: 550; color: var(--muted-foreground); }
 
 /* Rows share the card's height, so the two columns end on the same line. */
@@ -47,8 +47,8 @@
 
 .moversCard { display: flex; flex: 1; flex-direction: column; width: 100%; text-align: start; }
 .moversHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.movers { display: flex; flex: 1; flex-direction: column; }
-.mover { display: grid; flex: 1; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding-block: 8px; border-top: 1px solid var(--border); min-height: 48px; text-align: start; width: 100%; }
+.movers { display: flex; flex-direction: column; }
+.mover { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding-block: 8px; border-top: 1px solid var(--border); min-height: 48px; text-align: start; width: 100%; }
 .mover:first-child { border-top: 0; }
 .sheetSection { margin-top: 12px; font-size: 14px; line-height: 21px; font-weight: 600; }
 .sheetRow { min-height: 56px; border-radius: 10px; }

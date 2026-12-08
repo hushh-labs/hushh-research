@@ -1,5 +1,6 @@
 import type { Holding as PortfolioHolding } from "@/components/kai/types/portfolio";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
+import { resolveEquitySector } from "@/lib/kai/sector-classification";
 
 export type HoldingsListItem = PortfolioHolding & {
   client_id: string;
@@ -32,9 +33,14 @@ export function toHoldingViewModel(
     (gainLossValue !== null && costBasis !== null && costBasis !== 0
       ? (gainLossValue / costBasis) * 100
       : null);
-  const sector = String(
-    holding.sector || holding.asset_type || holding.asset_class || "",
-  ).trim();
+  const resolvedSector = holding.is_cash_equivalent
+    ? "Cash & Cash Equivalents"
+    : resolveEquitySector({
+        symbol: holding.symbol,
+        name: holding.name,
+        holdingSector: holding.sector,
+        assetType: holding.asset_type || holding.asset_class,
+      }) || String(holding.sector || holding.asset_type || holding.asset_class || "").trim();
 
   return {
     id: holding.client_id,
@@ -59,7 +65,7 @@ export function toHoldingViewModel(
     identifierType: holding.identifier_type,
     portfolioWeightPct:
       totalMarketValue > 0 ? (marketValue / totalMarketValue) * 100 : 0,
-    sector: sector || null,
+    sector: resolvedSector || null,
     isCash: holding.is_cash_equivalent === true,
     pendingDelete: Boolean(holding.pending_delete),
   };

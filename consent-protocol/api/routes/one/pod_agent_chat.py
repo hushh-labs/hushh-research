@@ -49,6 +49,7 @@ from hushh_mcp.one_adk.finance_a2ui import (
     STATE_DEV_FINANCE_VISUALS,
     dev_finance_presentation_enabled,
 )
+from hushh_mcp.one_adk.finance_chat_cards import STATE_PORTFOLIO_SWITCH_ENABLED
 from hushh_mcp.one_adk.history_descriptors import (
     _event_text,
     _safe_agent_history_metadata,
@@ -320,6 +321,10 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
             )
         )
     portfolio_version = portfolio_context_version(forwarded)
+    portfolio_switch_contract = forwarded.pop("portfolioSwitchContract", None)
+    portfolio_switch_enabled = (
+        type(portfolio_switch_contract) is int and portfolio_switch_contract == 1
+    )
     if portfolio_version:
         input.tools.append(
             Tool(
@@ -334,6 +339,7 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
         owner,
         account_enabled=account_enabled,
         portfolio_version=portfolio_version,
+        portfolio_switch_enabled=portfolio_switch_enabled,
     )
 
 
@@ -344,6 +350,7 @@ def _trusted_turn_state(
     *,
     account_enabled: bool = False,
     portfolio_version: int = 0,
+    portfolio_switch_enabled: bool = False,
 ) -> tuple[dict, PodTurnRequest]:
     options = PodTurnRequest.model_validate(
         {
@@ -390,6 +397,7 @@ def _trusted_turn_state(
     state = {
         STATE_ACCOUNT_CONTEXT_ENABLED: account_enabled,
         STATE_PORTFOLIO_CONTEXT_ENABLED: portfolio_version,
+        STATE_PORTFOLIO_SWITCH_ENABLED: portfolio_switch_enabled,
         owner_style.STATE_OWNER_STYLE: owner_style.admit_owner_style(
             forwarded, owner_admitted=True
         ),
