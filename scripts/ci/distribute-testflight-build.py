@@ -32,6 +32,7 @@ from wait_for_testflight_build import (
 
 
 RESOURCE_ID = re.compile(r"^[A-Za-z0-9-]{2,128}$")
+ASC_ERROR_CODE = re.compile(r"^[A-Z0-9_.-]{2,96}$")
 EXTERNAL_ACTIVE_STATES = {"APPROVED", "ACCEPTED"}
 EXTERNAL_PENDING_STATES = {
     "WAITING_FOR_REVIEW",
@@ -47,14 +48,55 @@ class DistributionError(RuntimeError):
     """A fail-closed TestFlight beta distribution error."""
 
 
+def _extract_error_codes(raw: bytes) -> tuple[str, ...]:
+    """Extract only bounded uppercase App Store Connect error enum codes.
+
+    Freeform detail, title, source, and reviewer-facing strings are ignored so
+    CI logs stay value-free while remaining actionable.
+    """
+    if not raw:
+        return ()
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return ()
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if not isinstance(errors, list):
+        return ()
+    codes: list[str] = []
+    for entry in errors:
+        if not isinstance(entry, dict):
+            continue
+        code = entry.get("code")
+        if (
+            isinstance(code, str)
+            and ASC_ERROR_CODE.fullmatch(code)
+            and code not in codes
+        ):
+            codes.append(code)
+            if len(codes) >= 6:
+                break
+    return tuple(codes)
+
+
 class AppStoreConnectHTTPError(DistributionError):
     """An App Store Connect HTTP response with a status useful to callers."""
 
-    def __init__(self, method: str, path: str, status_code: int) -> None:
-        super().__init__(f"App Store Connect {method} {path} failed with HTTP {status_code}")
+    def __init__(
+        self,
+        method: str,
+        path: str,
+        status_code: int,
+        error_codes: tuple[str, ...] = (),
+    ) -> None:
+        suffix = f" (codes: {', '.join(error_codes)})" if error_codes else ""
+        super().__init__(
+            f"App Store Connect {method} {path} failed with HTTP {status_code}{suffix}"
+        )
         self.method = method
         self.path = path
         self.status_code = status_code
+        self.error_codes = error_codes
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -117,10 +159,14 @@ class DistributionConfiguration:
             return cls(internal, "", None, "", internal_only=True)
         external = validate_resource_id("external TestFlight group", external_group_id)
         if internal == external:
-            raise DistributionError("internal and external TestFlight groups must differ")
+            raise DistributionError(
+                "internal and external TestFlight groups must differ"
+            )
         notes = review_notes.strip()
         if not notes:
-            raise DistributionError("beta review notes are required for external TestFlight")
+            raise DistributionError(
+                "beta review notes are required for external TestFlight"
+            )
         return cls(
             internal_group_id=internal,
             external_group_id=external,
@@ -142,7 +188,8 @@ class AppStoreConnectClient:
     def __init__(
         self,
         token: str,
-        request: Callable[[str, str, dict[str, Any] | None], dict[str, Any]] | None = None,
+        request: Callable[[str, str, dict[str, Any] | None], dict[str, Any]]
+        | None = None,
     ) -> None:
         self.token = token
         self._request = request or self._urllib_request
@@ -160,8 +207,13 @@ class AppStoreConnectClient:
     def absolute_url(path_or_url: str) -> str:
         url = urllib.parse.urljoin(ASC_API_ROOT, path_or_url)
         parsed = urllib.parse.urlsplit(url)
-        if f"{parsed.scheme}://{parsed.netloc}" != ASC_API_ROOT or not parsed.path.startswith("/v1/"):
-            raise DistributionError("App Store Connect URL left the expected API origin")
+        if (
+            f"{parsed.scheme}://{parsed.netloc}" != ASC_API_ROOT
+            or not parsed.path.startswith("/v1/")
+        ):
+            raise DistributionError(
+                "App Store Connect URL left the expected API origin"
+            )
         return url
 
     def _urllib_request(
@@ -179,27 +231,43 @@ class AppStoreConnectClient:
             },
         )
         try:
-            with urllib.request.build_opener(_NoRedirect()).open(request, timeout=60) as response:
+            with urllib.request.build_opener(_NoRedirect()).open(
+                request, timeout=60
+            ) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
-            # Apple responses can contain reviewer-facing information. Status is
-            # enough for CI and avoids echoing request data or error payloads.
+            # Apple responses can contain reviewer-facing information. Keep only
+            # status and bounded uppercase error enum codes; never echo detail,
+            # title, source, or request payloads.
             path = urllib.parse.urlsplit(url).path
-            raise AppStoreConnectHTTPError(method, path, exc.code) from exc
+            try:
+                error_body = exc.read(16384)
+            except OSError:
+                error_body = b""
+            error_codes = _extract_error_codes(error_body)
+            raise AppStoreConnectHTTPError(method, path, exc.code, error_codes) from exc
         except urllib.error.URLError as exc:
-            raise DistributionError(f"App Store Connect {method} request failed") from exc
+            raise DistributionError(
+                f"App Store Connect {method} request failed"
+            ) from exc
         if not raw:
             return {}
         try:
             result = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise DistributionError(f"App Store Connect {method} returned invalid JSON") from exc
+            raise DistributionError(
+                f"App Store Connect {method} returned invalid JSON"
+            ) from exc
         if not isinstance(result, dict):
-            raise DistributionError(f"App Store Connect {method} returned an invalid payload")
+            raise DistributionError(
+                f"App Store Connect {method} returned an invalid payload"
+            )
         return result
 
 
-def require_resource(payload: dict[str, Any], resource_type: str, label: str) -> dict[str, Any]:
+def require_resource(
+    payload: dict[str, Any], resource_type: str, label: str
+) -> dict[str, Any]:
     resource = payload.get("data")
     if not isinstance(resource, dict) or resource.get("type") != resource_type:
         raise DistributionError(f"App Store Connect did not return {label}")
@@ -231,8 +299,7 @@ def resolve_valid_build_id(
     matches = [
         upload
         for upload in uploads
-        if isinstance(upload, dict)
-        and upload.get("type") == "buildUploads"
+        if isinstance(upload, dict) and upload.get("type") == "buildUploads"
     ]
     if len(matches) > 1:
         version_matches = [
@@ -255,8 +322,7 @@ def resolve_valid_build_id(
         if isinstance(resource, dict)
         and resource.get("type") == "builds"
         and (
-            not isinstance(build_ref, dict)
-            or resource.get("id") == build_ref.get("id")
+            not isinstance(build_ref, dict) or resource.get("id") == build_ref.get("id")
         )
     ]
     if len(included_builds) != 1:
@@ -279,25 +345,29 @@ def require_group_type(
     actual = (group.get("attributes") or {}).get("isInternalGroup")
     if actual is not is_internal:
         expected = "internal" if is_internal else "external"
-        raise DistributionError(f"configured {expected} TestFlight group has the wrong group type")
+        raise DistributionError(
+            f"configured {expected} TestFlight group has the wrong group type"
+        )
 
 
 def relationship_contains_build(
     client: AppStoreConnectClient, group_id: str, build_id: str
 ) -> bool:
-    next_url: str | None = (
-        f"/v1/betaGroups/{group_id}/relationships/builds?limit=200"
-    )
+    next_url: str | None = f"/v1/betaGroups/{group_id}/relationships/builds?limit=200"
     visited: set[str] = set()
     while next_url:
         absolute = client.absolute_url(next_url)
         if absolute in visited:
-            raise DistributionError("App Store Connect returned a cyclic TestFlight group page")
+            raise DistributionError(
+                "App Store Connect returned a cyclic TestFlight group page"
+            )
         visited.add(absolute)
         payload = client.get(next_url)
         rows = payload.get("data")
         if not isinstance(rows, list):
-            raise DistributionError("App Store Connect returned invalid group-build relationships")
+            raise DistributionError(
+                "App Store Connect returned invalid group-build relationships"
+            )
         if any(
             isinstance(row, dict)
             and row.get("type") == "builds"
@@ -305,12 +375,14 @@ def relationship_contains_build(
             for row in rows
         ):
             return True
-        candidate = ((payload.get("links") or {}).get("next"))
+        candidate = (payload.get("links") or {}).get("next")
         next_url = candidate if isinstance(candidate, str) and candidate else None
     return False
 
 
-def attach_build_once(client: AppStoreConnectClient, group_id: str, build_id: str) -> str:
+def attach_build_once(
+    client: AppStoreConnectClient, group_id: str, build_id: str
+) -> str:
     if relationship_contains_build(client, group_id, build_id):
         return "already_assigned"
     client.post(
@@ -320,7 +392,9 @@ def attach_build_once(client: AppStoreConnectClient, group_id: str, build_id: st
     # A successful relationship POST can have an empty body. The follow-up is
     # the idempotency proof and catches an API success that did not assign it.
     if not relationship_contains_build(client, group_id, build_id):
-        raise DistributionError("TestFlight group assignment was not observable after success")
+        raise DistributionError(
+            "TestFlight group assignment was not observable after success"
+        )
     return "assigned"
 
 
@@ -344,10 +418,18 @@ def upsert_beta_review_detail(
     resource = payload.get("data")
     attributes = beta_review_attributes(contact, notes)
     if isinstance(resource, dict) and resource.get("type") == "betaAppReviewDetails":
-        detail_id = validate_resource_id("beta review detail", str(resource.get("id") or ""))
+        detail_id = validate_resource_id(
+            "beta review detail", str(resource.get("id") or "")
+        )
         client.patch(
             f"/v1/betaAppReviewDetails/{detail_id}",
-            {"data": {"type": "betaAppReviewDetails", "id": detail_id, "attributes": attributes}},
+            {
+                "data": {
+                    "type": "betaAppReviewDetails",
+                    "id": detail_id,
+                    "attributes": attributes,
+                }
+            },
         )
         return
     if resource not in (None, {}):
@@ -377,12 +459,16 @@ def upsert_beta_build_localization(
     while next_url:
         absolute = client.absolute_url(next_url)
         if absolute in visited:
-            raise DistributionError("App Store Connect returned cyclic localization pages")
+            raise DistributionError(
+                "App Store Connect returned cyclic localization pages"
+            )
         visited.add(absolute)
         payload = client.get(next_url)
         page = payload.get("data")
         if not isinstance(page, list):
-            raise DistributionError("App Store Connect returned invalid beta build localizations")
+            raise DistributionError(
+                "App Store Connect returned invalid beta build localizations"
+            )
         records.extend(page)
         next_url = (payload.get("links") or {}).get("next")
     matches = [
@@ -393,7 +479,9 @@ def upsert_beta_build_localization(
         and (record.get("attributes") or {}).get("locale") == "en-US"
     ]
     if len(matches) > 1:
-        raise DistributionError("App Store Connect returned duplicate en-US beta localizations")
+        raise DistributionError(
+            "App Store Connect returned duplicate en-US beta localizations"
+        )
     attributes = {"locale": "en-US", "whatsNew": notes}
     if matches:
         localization_id = validate_resource_id(
@@ -416,13 +504,17 @@ def upsert_beta_build_localization(
             "data": {
                 "type": "betaBuildLocalizations",
                 "attributes": attributes,
-                "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
+                "relationships": {
+                    "build": {"data": {"type": "builds", "id": build_id}}
+                },
             }
         },
     )
 
 
-def external_beta_status(client: AppStoreConnectClient, build_id: str) -> tuple[str, str]:
+def external_beta_status(
+    client: AppStoreConnectClient, build_id: str
+) -> tuple[str, str]:
     try:
         payload = client.get(f"/v1/builds/{build_id}/betaAppReviewSubmission")
     except AppStoreConnectHTTPError as exc:
@@ -435,14 +527,21 @@ def external_beta_status(client: AppStoreConnectClient, build_id: str) -> tuple[
     resource = payload.get("data")
     if resource is None:
         return "pending_apple_beta_review", "NOT_SUBMITTED"
-    if not isinstance(resource, dict) or resource.get("type") != "betaAppReviewSubmissions":
-        raise DistributionError("App Store Connect returned invalid beta review submission")
+    if (
+        not isinstance(resource, dict)
+        or resource.get("type") != "betaAppReviewSubmissions"
+    ):
+        raise DistributionError(
+            "App Store Connect returned invalid beta review submission"
+        )
 
     state = str((resource.get("attributes") or {}).get("betaReviewState") or "").upper()
     if state in EXTERNAL_ACTIVE_STATES:
         return "active", state
     if state in EXTERNAL_REJECTED_STATES:
-        raise DistributionError(f"Apple rejected external TestFlight beta review ({state})")
+        raise DistributionError(
+            f"Apple rejected external TestFlight beta review ({state})"
+        )
     # Unknown states remain deliberately conservative. Apple can add a state;
     # it must never be reported as external availability without confirmation.
     if not state or state not in EXTERNAL_PENDING_STATES:
@@ -464,10 +563,15 @@ def distribute_valid_build(
     )
     require_group_type(client, configuration.internal_group_id, is_internal=True)
     if configuration.internal_only:
-        assignment = attach_build_once(client, configuration.internal_group_id, build_id)
+        assignment = attach_build_once(
+            client, configuration.internal_group_id, build_id
+        )
         return {
-            "build_id": build_id, "internal": "active", "internal_assignment": assignment,
-            "external": "not_requested", "external_assignment": "not_requested",
+            "build_id": build_id,
+            "internal": "active",
+            "internal_assignment": assignment,
+            "external": "not_requested",
+            "external_assignment": "not_requested",
             "external_beta_review_state": "NOT_REQUESTED",
         }
     require_group_type(client, configuration.external_group_id, is_internal=False)
@@ -480,8 +584,12 @@ def distribute_valid_build(
         client, app_id, configuration.review_contact, configuration.review_notes
     )
     upsert_beta_build_localization(client, build_id, configuration.review_notes)
-    internal_assignment = attach_build_once(client, configuration.internal_group_id, build_id)
-    external_assignment = attach_build_once(client, configuration.external_group_id, build_id)
+    internal_assignment = attach_build_once(
+        client, configuration.internal_group_id, build_id
+    )
+    external_assignment = attach_build_once(
+        client, configuration.external_group_id, build_id
+    )
     external, review_state = external_beta_status(client, build_id)
     return {
         "build_id": build_id,
@@ -505,12 +613,17 @@ def configured_tester_access(
     if not re.fullmatch(r"[^\s@]+@[^\s@]+", email):
         return "lookup_unavailable"
     query = urllib.parse.urlencode(
-        {"filter[email]": email, "filter[apps]": app_id,
-         "fields[betaTesters]": "email,state", "limit": 20}
+        {
+            "filter[email]": email,
+            "filter[apps]": app_id,
+            "fields[betaTesters]": "email,state",
+            "limit": 20,
+        }
     )
     testers = client.get(f"/v1/betaTesters?{query}")
     matches = [
-        row for row in testers["data"]
+        row
+        for row in testers["data"]
         if row.get("type") == "betaTesters"
         and (row.get("attributes") or {}).get("email", "").casefold() == email
     ]
@@ -523,21 +636,39 @@ def configured_tester_access(
     if state not in {"ACCEPTED", "INSTALLED"}:
         return "invitation_pending" if state == "INVITED" else "tester_inactive"
     tester_id = validate_resource_id("TestFlight tester", tester["id"])
-    membership = client.get(f"/v1/betaTesters/{tester_id}/relationships/betaGroups?limit=200")
-    group_ids = {row["id"] for row in membership["data"] if row.get("type") == "betaGroups"}
-    build = require_resource(client.get(f"/v1/builds/{build_id}"), "builds", "TestFlight build")
+    membership = client.get(
+        f"/v1/betaTesters/{tester_id}/relationships/betaGroups?limit=200"
+    )
+    group_ids = {
+        row["id"] for row in membership["data"] if row.get("type") == "betaGroups"
+    }
+    build = require_resource(
+        client.get(f"/v1/builds/{build_id}"), "builds", "TestFlight build"
+    )
     attrs = build.get("attributes") or {}
-    if (build["id"] != build_id or attrs.get("expired") is not False
-            or attrs.get("processingState") != "VALID"):
+    if (
+        build["id"] != build_id
+        or attrs.get("expired") is not False
+        or attrs.get("processingState") != "VALID"
+    ):
         return "build_unavailable"
-    detail = require_resource(
-        client.get(f"/v1/builds/{build_id}/buildBetaDetail"),
-        "buildBetaDetails", "TestFlight beta status",
-    ).get("attributes") or {}
-    for group, lane in ((configuration.internal_group_id, "internal"),
-                        (configuration.external_group_id, "external")):
-        if (group in group_ids and detail.get(f"{lane}BuildState") == "IN_BETA_TESTING"
-                and relationship_contains_build(client, group, build_id)):
+    detail = (
+        require_resource(
+            client.get(f"/v1/builds/{build_id}/buildBetaDetail"),
+            "buildBetaDetails",
+            "TestFlight beta status",
+        ).get("attributes")
+        or {}
+    )
+    for group, lane in (
+        (configuration.internal_group_id, "internal"),
+        (configuration.external_group_id, "external"),
+    ):
+        if (
+            group in group_ids
+            and detail.get(f"{lane}BuildState") == "IN_BETA_TESTING"
+            and relationship_contains_build(client, group, build_id)
+        ):
             return f"eligible_{lane}"
     return "configured_group_access_unconfirmed"
 
@@ -549,24 +680,36 @@ def die(message: str) -> NoReturn:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--internal-only", action="store_true", help="Attach only to the internal group; do not prepare external review")
-    parser.add_argument("--p8-path", default=os.environ.get("APPSTORE_CONNECT_API_KEY_PATH"))
+    parser.add_argument(
+        "--internal-only",
+        action="store_true",
+        help="Attach only to the internal group; do not prepare external review",
+    )
+    parser.add_argument(
+        "--p8-path", default=os.environ.get("APPSTORE_CONNECT_API_KEY_PATH")
+    )
     parser.add_argument("--key-id", default=os.environ.get("ASC_KEY_ID"))
     parser.add_argument("--issuer-id", default=os.environ.get("ASC_ISSUER_ID"))
-    parser.add_argument("--bundle-id", default=os.environ.get("IOS_BUNDLE_ID", "com.hushh.app"))
+    parser.add_argument(
+        "--bundle-id", default=os.environ.get("IOS_BUNDLE_ID", "com.hushh.app")
+    )
     parser.add_argument("--marketing-version", required=True)
     parser.add_argument("--build-number", required=True)
     parser.add_argument(
-        "--internal-group-id", default=os.environ.get("APPSTORE_CONNECT_INTERNAL_TESTFLIGHT_GROUP_ID")
+        "--internal-group-id",
+        default=os.environ.get("APPSTORE_CONNECT_INTERNAL_TESTFLIGHT_GROUP_ID"),
     )
     parser.add_argument(
-        "--external-group-id", default=os.environ.get("APPSTORE_CONNECT_EXTERNAL_TESTFLIGHT_GROUP_ID")
+        "--external-group-id",
+        default=os.environ.get("APPSTORE_CONNECT_EXTERNAL_TESTFLIGHT_GROUP_ID"),
     )
     parser.add_argument(
-        "--beta-review-contact-json", default=os.environ.get("APPSTORE_CONNECT_BETA_REVIEW_CONTACT_JSON")
+        "--beta-review-contact-json",
+        default=os.environ.get("APPSTORE_CONNECT_BETA_REVIEW_CONTACT_JSON"),
     )
     parser.add_argument(
-        "--beta-review-notes", default=os.environ.get("APPSTORE_CONNECT_BETA_REVIEW_NOTES")
+        "--beta-review-notes",
+        default=os.environ.get("APPSTORE_CONNECT_BETA_REVIEW_NOTES"),
     )
     parser.add_argument(
         "--beta-review-contact-file",
@@ -604,7 +747,9 @@ def read_build_id_file(path: str, *, build_number: str) -> str:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DistributionError("validated TestFlight build file is invalid") from exc
     if not isinstance(payload, dict) or payload.get("type") != "builds":
-        raise DistributionError("validated TestFlight build file has the wrong resource type")
+        raise DistributionError(
+            "validated TestFlight build file has the wrong resource type"
+        )
     build_id = payload.get("id")
     if not isinstance(build_id, str):
         raise DistributionError("validated TestFlight build file has no build id")
@@ -613,19 +758,29 @@ def read_build_id_file(path: str, *, build_number: str) -> str:
         raise DistributionError("validated TestFlight build file is not VALID")
     version = attrs.get("version")
     if version is not None and str(version) != str(build_number):
-        raise DistributionError("validated TestFlight build does not match the requested build number")
+        raise DistributionError(
+            "validated TestFlight build does not match the requested build number"
+        )
     return validate_resource_id("TestFlight build", build_id)
 
 
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
     try:
-        review_contact_json = None if args.internal_only else read_optional_file(
-            args.beta_review_contact_file, "beta review contact"
-        ) or args.beta_review_contact_json
-        review_notes = None if args.internal_only else read_optional_file(
-            args.beta_review_notes_file, "beta review notes"
-        ) or args.beta_review_notes
+        review_contact_json = (
+            None
+            if args.internal_only
+            else read_optional_file(
+                args.beta_review_contact_file, "beta review contact"
+            )
+            or args.beta_review_contact_json
+        )
+        review_notes = (
+            None
+            if args.internal_only
+            else read_optional_file(args.beta_review_notes_file, "beta review notes")
+            or args.beta_review_notes
+        )
         if args.build_id and args.build_id_file:
             raise DistributionError("use only one of --build-id and --build-id-file")
         build_id = args.build_id
@@ -646,9 +801,16 @@ def main(argv: list[str]) -> int:
             ("--beta-review-contact-json", review_contact_json),
             ("--beta-review-notes", review_notes),
         )
-        if not value and not (args.internal_only and name in {
-            "--external-group-id", "--beta-review-contact-json", "--beta-review-notes",
-        })
+        if not value
+        and not (
+            args.internal_only
+            and name
+            in {
+                "--external-group-id",
+                "--beta-review-contact-json",
+                "--beta-review-notes",
+            }
+        )
     ]
     if missing:
         die(f"missing required argument(s): {', '.join(missing)}")
@@ -674,9 +836,20 @@ def main(argv: list[str]) -> int:
         if tester_email := os.environ.get("TESTFLIGHT_TESTER_EMAIL"):
             try:
                 result["tester_access"] = configured_tester_access(
-                    client, app_id, result["build_id"], configuration, tester_email,
+                    client,
+                    app_id,
+                    result["build_id"],
+                    configuration,
+                    tester_email,
                 )
-            except (DistributionError, AttributeError, KeyError, OSError, TypeError, ValueError):
+            except (
+                DistributionError,
+                AttributeError,
+                KeyError,
+                OSError,
+                TypeError,
+                ValueError,
+            ):
                 # Tester lookup is read-only. Keep the verified distribution
                 # receipt when Apple cannot establish individual access.
                 result["tester_access"] = "lookup_unavailable"
