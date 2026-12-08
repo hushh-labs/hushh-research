@@ -754,7 +754,10 @@ jobs:
           # to 7.1.2 carries a dSYM. The shipped UUID (01485993-...) equals Plaid's
           # prebuilt binary, so nothing of ours is being dropped. Adding a binary SDK
           # means deciding its entry here; this list is the record of that decision.
-          ALLOWED_WITHOUT_DSYM="FirebaseAnalytics GoogleAppMeasurement GoogleAppMeasurementIdentitySupport GoogleAdsOnDeviceConversion LinkKit"
+          #
+          # WebRTC (stasel/WebRTC 149.0.0, SPM binaryTarget added for encrypted
+          # People calling) ships as a prebuilt upstream xcframework without a dSYM.
+          ALLOWED_WITHOUT_DSYM="FirebaseAnalytics GoogleAppMeasurement GoogleAppMeasurementIdentitySupport GoogleAdsOnDeviceConversion LinkKit WebRTC"
 
           test -f "$APP_BIN" || { echo "::error::No app binary at $APP_BIN"; exit 1; }
           if [ ! -d "$APP_DSYM" ]; then

@@ -698,5 +698,7 @@ def test_ios_dark_stage_target_uses_prod_authority_and_never_attaches_public_app
     assert "env.BACKEND_TARGET == 'stage_dark'" in provenance["if"]
     assert 'select(.tag == "stage")' in provenance["run"]
     assert "https://stage.api.hussh.ai" in provenance["run"]
+    symbols = _named(steps, "Assert the archive ships our own debug symbols")
+    assert "WebRTC" in symbols["run"]
     prepare_prod = (ROOT / "hushh-webapp/scripts/native/prepare-ios-prod-archive.mjs").read_text()
     assert "NEXT_PUBLIC_GOOGLE_IOS_CONNECTOR_CLIENT_ID" in prepare_prod
