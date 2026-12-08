@@ -217,6 +217,24 @@ export function toInvestorDecisionLabel(
   };
 }
 
+export function toStockAnalysisDecisionLabel(
+  decision: string | null | undefined,
+  ownsPosition: boolean | null,
+  degradedAgents: unknown,
+): InvestorDecisionDisplay & { recommendationUnavailable: boolean } {
+  const recommendationUnavailable = Array.isArray(degradedAgents) &&
+    ["fundamental", "sentiment", "valuation"].every(agent => degradedAgents.includes(agent));
+  if (recommendationUnavailable) {
+    return {
+      label: "REVIEW",
+      tone: "neutral",
+      guidance: "The analysis could not produce a reliable recommendation for this run.",
+      recommendationUnavailable,
+    };
+  }
+  return { ...toInvestorDecisionLabel(decision, ownsPosition), recommendationUnavailable };
+}
+
 const STREAM_TECHNICAL_SUBSTITUTIONS: Array<{ pattern: RegExp; replacement: string }> = [
   { pattern: /\bva(?:ult)?_?owner token\b/gi, replacement: "secure access" },
   { pattern: /\bconsent token\b/gi, replacement: "secure access" },

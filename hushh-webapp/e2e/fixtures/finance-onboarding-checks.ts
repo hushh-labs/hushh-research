@@ -162,7 +162,7 @@ export function registerFinanceOnboardingChecks(
             .click();
           await answerPersona(page);
           await expect(
-            page.getByRole("button", { name: /Connect an account/ }),
+            page.getByTestId("finance-source-plaid"),
           ).toBeVisible();
           await page.waitForTimeout(800);
           await page.screenshot({
@@ -204,11 +204,17 @@ export function registerFinanceOnboardingChecks(
         const title = page.getByRole("heading", { name: "Follow the market." });
         await expect(title).toBeVisible();
         const typography = await title.evaluate((el) => {
-          const s = getComputedStyle(el);
-          return [s.fontFamily, s.fontSize, s.lineHeight, s.fontWeight];
+          const style = getComputedStyle(el);
+          const primaryFamily = (family: string) => family.split(",")[0].trim().replace(/["']/g, "");
+          return {
+            family: primaryFamily(style.fontFamily),
+            bodyFamily: primaryFamily(getComputedStyle(document.body).getPropertyValue("--font-app-body")),
+            metrics: [style.fontSize, style.lineHeight, style.fontWeight],
+          };
         });
-        expect(typography[0]).toContain("Plus Jakarta Sans");
-        expect(typography.slice(1)).toEqual(["28px", "36px", "600"]);
+        expect(typography.bodyFamily).not.toBe("");
+        expect(typography.family).toBe(typography.bodyFamily);
+        expect(typography.metrics).toEqual(["28px", "36px", "600"]);
         const phone = page.locator("[data-demo-slide]");
         const text = await title.boundingBox();
         const art = await phone.boundingBox();
@@ -251,7 +257,7 @@ export function registerFinanceOnboardingChecks(
           .getByRole("button", { name: "Continue", exact: true })
           .click();
         await answerPersona(page);
-        const bank = page.getByRole("button", { name: /Connect an account/ });
+        const bank = page.getByTestId("finance-source-plaid");
         const statement = page.getByRole("button", {
           name: /Upload a statement/,
         });
@@ -259,11 +265,23 @@ export function registerFinanceOnboardingChecks(
         const a = (await bank.boundingBox())!;
         const b = (await statement.boundingBox())!;
         const c = (await sample.boundingBox())!;
-        expect(a.y + a.height).toBeLessThan(b.y);
-        expect(b.y + b.height).toBeLessThan(c.y);
-        expect(Math.abs(a.width - b.width)).toBeLessThanOrEqual(1);
-        expect(Math.abs(b.width - c.width)).toBeLessThanOrEqual(1);
-        await expect(page.getByText("Recommended")).toHaveCount(0);
+        expect(b.width).toBeCloseTo(c.width, 0);
+        if (width >= 768) {
+          expect(a.x + a.width).toBeLessThan(b.x);
+          expect(a.y).toBeCloseTo(b.y, 0);
+          expect(b.x).toBeCloseTo(c.x, 0);
+          expect(b.y + b.height).toBeLessThan(c.y);
+          expect(a.y + a.height).toBeCloseTo(c.y + c.height, 0);
+        } else {
+          expect(a.y + a.height).toBeLessThan(b.y);
+          expect(b.y).toBeCloseTo(c.y, 0);
+          expect(a.x).toBeCloseTo(b.x, 0);
+          expect(b.x + b.width).toBeLessThan(c.x);
+          expect(a.x + a.width).toBeCloseTo(c.x + c.width, 0);
+        }
+        await expect(bank).toHaveAccessibleName(/Connect your Plaid account/);
+        await expect(bank.getByText("Recommended", { exact: true })).toBeVisible();
+        await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
         await expect(page.getByRole("button", { name: "Connect account", exact: true })).toHaveCount(0);
         expect(
           await page.evaluate(
@@ -336,7 +354,7 @@ export function registerFinanceOnboardingChecks(
   });
 
   for (const width of [390, 960]) {
-    test(`Finance persona questions and reveal at ${width}px`, async ({
+    test(`Finance onboarding persona accepts keyboard choices at ${width}px`, async ({
       page,
     }, testInfo) => {
       await page.emulateMedia({
@@ -351,7 +369,7 @@ export function registerFinanceOnboardingChecks(
       ).toBeVisible();
       const groups = page
         .getByRole("group")
-        .filter({ has: page.getByRole("radio") });
+        .filter({ has: page.locator("button[aria-pressed]") });
       await expect(groups).toHaveCount(3);
       await expect
         .poll(() =>
@@ -374,21 +392,20 @@ export function registerFinanceOnboardingChecks(
         path: testInfo.outputPath("persona-questions.png"),
         fullPage: true,
       });
-      await page.getByRole("radio", { name: "Less than 3 years" }).check();
-      await page
-        .getByRole("radio", {
-          name: "Consider investing more if my plan still fits",
-        })
-        .check();
-      await page.getByRole("radio", { name: "Lose 30% or gain 35%" }).check();
-      await page
-        .getByRole("radio", {
-          name: "I’d probably need to sell to cover bills",
-        })
-        .check();
-      await page.getByRole("button", { name: "Save persona" }).click();
+      for (const [index, name] of [
+        "Less than 3 years",
+        "Invest more at lower prices",
+        "Larger swings for higher potential returns",
+      ].entries()) {
+        const option = groups.nth(index).getByRole("button", { name, exact: true });
+        await expect(option).toHaveAttribute("aria-pressed", "false");
+        await option.press("Space");
+        await expect(option).toBeFocused();
+        await expect(option).toHaveAttribute("aria-pressed", "true");
+      }
+      await answerPersona(page);
       await expect(
-        page.getByRole("button", { name: /Connect an account/ }),
+        page.getByTestId("finance-source-plaid"),
       ).toBeVisible();
     });
   }
@@ -410,7 +427,7 @@ export function registerFinanceOnboardingChecks(
       page.getByRole("button", { name: "Back to Finance introduction" }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: /Connect an account/ }),
+      page.getByTestId("finance-source-plaid"),
     ).toBeDisabled();
     await expect(
       page.getByRole("heading", { name: "You're all set" }),
