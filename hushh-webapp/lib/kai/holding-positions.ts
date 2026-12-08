@@ -16,14 +16,14 @@ function number(value: unknown): number | undefined {
 const text = (value: unknown) => String(value ?? "").trim().toUpperCase();
 
 /** Identity fences belong to the position; acquisition dates belong to entries. */
-function identity(row: Holding, index: number): string {
+function identity(row: Holding, index: number, defaultCurrency: string): string {
   const symbol = text(row.symbol);
   const security = row.symbol_cusip || row.security_id ||
     (symbol && row.identifier_type !== "derived" ? symbol : `unknown:${row.entry_id ?? index}`);
   const kind = text(row.instrument_kind || row.asset_type || row.asset_class);
   const instrument = ["", "STOCK", "STOCKS", "EQUITY", "EQUITIES", "COMMON STOCK"].includes(kind) ? "EQUITY" : kind;
   return JSON.stringify([security, text(row.source_type) || "STATEMENT", row.source_id ?? "", row.account_id ?? row.persistent_account_id ?? "",
-    text(row.currency || row.iso_currency_code) || "USD", instrument,
+    text(row.currency || row.iso_currency_code) || defaultCurrency, instrument,
     row.position_side || (row.is_short || row.is_short_position ? "short" : row.is_liability_position ? "liability" : "long"),
     Boolean(row.is_cash_equivalent)]);
 }
@@ -52,10 +52,10 @@ export function prepareHoldingEntryEdit(updated: Holding, seed: Holding | null |
 }
 
 /** Derived only: persisted holdings remain the original, independently editable entries. */
-export function groupHoldingPositions<T extends Holding>(rows: readonly T[]): HoldingPosition<T>[] {
+export function groupHoldingPositions<T extends Holding>(rows: readonly T[], defaultCurrency = "USD"): HoldingPosition<T>[] {
   const groups = new Map<string, T[]>();
   rows.forEach((row, index) => {
-    const key = identity(row, index);
+    const key = identity(row, index, defaultCurrency);
     const entries = groups.get(key) ?? [];
     entries.push(row);
     groups.set(key, entries);
