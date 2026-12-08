@@ -11,7 +11,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
-const BACKEND_URL = getPythonApiUrl();
 
 /**
  * Security and privacy headers stamped on every response from this route.
@@ -81,7 +80,7 @@ export async function POST(request: NextRequest) {
     console.log(`[API] Export data present: ${!!encryptedData}`);
 
     // Forward to FastAPI with encrypted export
-    const response = await fetch(`${BACKEND_URL}/api/consent/pending/approve`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/api/consent/pending/approve`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

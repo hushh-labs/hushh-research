@@ -27,7 +27,7 @@ final class CallingMedia: NSObject, RTCPeerConnectionDelegate {
     var failed: (() -> Void)?
 
     func reserve() throws {
-        guard NativeAudioOwnership.claim(self) else { throw CallingError.microphoneBusy }
+        guard NativeAudioOwnership.claim(self, kind: .callKit) else { throw CallingError.microphoneBusy }
         ownsAudio = true
         RTCAudioSession.sharedInstance().useManualAudio = true
         RTCAudioSession.sharedInstance().isAudioEnabled = false
@@ -112,18 +112,22 @@ final class CallingMedia: NSObject, RTCPeerConnectionDelegate {
         guard peer === connection else { throw CallingError.cancelled }
     }
     func audioActivated(_ session: AVAudioSession) {
+        guard ownsAudio, NativeAudioOwnership.setCallKitActivated(true, for: self) else { return }
         RTCAudioSession.sharedInstance().audioSessionDidActivate(session)
         audioGate.activated = true; updateAudio()
     }
     func audioDeactivated(_ session: AVAudioSession) {
+        guard ownsAudio, NativeAudioOwnership.setCallKitActivated(false, for: self) else { return }
         audioGate.activated = false; updateAudio()
         RTCAudioSession.sharedInstance().audioSessionDidDeactivate(session)
     }
     func allowVerifiedAudio() { audioGate.verified = true; updateAudio() }
     func mute(_ value: Bool) { audioGate.muted = value; updateAudio() }
     private func updateAudio() {
-        RTCAudioSession.sharedInstance().isAudioEnabled = audioGate.enabled && connection != nil
-        track?.isEnabled = audioGate.microphoneEnabled
+        guard ownsAudio else { return }
+        let admitted = NativeAudioOwnership.allowsCallKitAudio(for: self)
+        RTCAudioSession.sharedInstance().isAudioEnabled = admitted && audioGate.enabled && connection != nil
+        track?.isEnabled = admitted && audioGate.microphoneEnabled
     }
     func stop() {
         audioGate = CallingAudioGate()

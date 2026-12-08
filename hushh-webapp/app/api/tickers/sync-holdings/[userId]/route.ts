@@ -27,7 +27,7 @@ export async function POST(
   try {
     const { userId } = await params;
     const body = await request.json().catch(() => ({}));
-    const backendUrl = getPythonApiUrl();
+    const backendUrl = getPythonApiUrl(request);
     const response = await fetch(`${backendUrl}/api/tickers/sync-holdings/${encodeURIComponent(userId)}`, {
       method: "POST",
       headers: {

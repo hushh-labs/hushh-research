@@ -19,7 +19,7 @@ export async function GET(
     const { path } = await params;
     const pathStr = path.join("/");
     const query = request.nextUrl.search;
-    const targetUrl = `${getPythonApiUrl()}/api/marketplace/${pathStr}${query}`;
+    const targetUrl = `${getPythonApiUrl(request)}/api/marketplace/${pathStr}${query}`;
     const authHeader = request.headers.get("Authorization");
 
     const response = await fetch(targetUrl, {
@@ -53,7 +53,7 @@ export async function POST(
   try {
     const { path } = await params;
     const pathStr = path.join("/");
-    const targetUrl = `${getPythonApiUrl()}/api/marketplace/${pathStr}`;
+    const targetUrl = `${getPythonApiUrl(request)}/api/marketplace/${pathStr}`;
     const authHeader = request.headers.get("Authorization");
     const body = await request.text();
 

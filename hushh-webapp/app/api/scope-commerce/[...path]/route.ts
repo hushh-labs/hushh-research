@@ -13,7 +13,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     return withRequestIdJson(requestId, { error: "Invalid commerce request." }, { status: 400 });
   }
   try {
-    const upstream = await fetch(`${getPythonApiUrl()}/api/scope-commerce/${path.join("/")}${request.nextUrl.search}`, {
+    const upstream = await fetch(`${getPythonApiUrl(request)}/api/scope-commerce/${path.join("/")}${request.nextUrl.search}`, {
       method: request.method,
       headers: createUpstreamHeaders(requestId, { Authorization: authorization, "Content-Type": "application/json" }),
       body: request.method === "GET" ? undefined : await request.text(),

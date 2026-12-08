@@ -384,14 +384,14 @@ class _Run:
         sizes: dict[str, int],
         rest_of: dict[str, list[tuple[str, int]]],
         pending: list[str],
-    ) -> tuple[dict[str, tuple[list, list, list, list]], dict[str, tuple[str, ...]]]:
+    ) -> tuple[dict[str, tuple[list, list, list, list, list]], dict[str, tuple[str, ...]]]:
         """What the model decided about each conversation, asking again about any it did not.
 
         A conversation comes back decided (with or without findings), or marked as not verified.
         None is ever returned as empty because the model did not get to it.
         """
-        found: dict[str, tuple[list, list, list, list]] = {
-            thread: ([], [], [], []) for thread in pending
+        found: dict[str, tuple[list, list, list, list, list]] = {
+            thread: ([], [], [], [], []) for thread in pending
         }
         unverified: dict[str, tuple[str, ...]] = {}
         everything = ("attention", "updates")
@@ -413,7 +413,7 @@ class _Run:
         retried: set[str] = set()
         # What code rejected the first time, by conversation, so the one repeat can say what to fix.
         feedback: dict[str, tuple[str, ...]] = {}
-        stash: dict[str, tuple[list, list, list, list]] = {}
+        stash: dict[str, tuple[list, list, list, list, list]] = {}
         # The owner's other open findings that these conversations may change or be changed by. Chosen
         # once for the whole call from what the ledger already holds: no Gmail read, no model call.
         others = self._others(pool, pending)
@@ -490,8 +490,8 @@ class _Run:
                     earlier.add(thread)
                     since[thread] = card["_since"]
             reviewed -= earlier
-            round_items: dict[str, tuple[list, list, list, list]] = {
-                thread: ([], [], [], []) for thread in reviewed
+            round_items: dict[str, tuple[list, list, list, list, list]] = {
+                thread: ([], [], [], [], []) for thread in reviewed
             }
             for slot, section in ((0, "attention"), (1, "updates"), (2, "reminders")):
                 for item in verified[section]:
@@ -505,6 +505,10 @@ class _Run:
                 if holder in reviewed:
                     round_items[holder][3].append(link)
                     self.related_linked += 1
+            for closing in verified.get("closings", []):
+                # What a message says was done is kept with the conversation that holds the message.
+                if closing.get("_thread") in reviewed:
+                    round_items[closing["_thread"]][4].append(closing)
             # A rejection that names no conversation cannot be told apart: every conversation in
             # this call is looked at again later, and what did verify is still shown.
             everyone = None in verified["flagged"]
@@ -532,7 +536,7 @@ class _Run:
                 kept = stash.pop(thread, None)
                 if failed and kept is not None and sum(map(len, kept)) > sum(map(len, items)):
                     items = kept
-                for slot in range(4):
+                for slot in range(5):
                     found[thread][slot].extend(items[slot])
                 if failed:
                     unverified[thread] = sections
@@ -569,7 +573,7 @@ class _Run:
                 pool.extend(await self._fetch(fresh, owner_of, set()))
         for thread, items in stash.items():
             # Read twice and never decided the second time: what verified the first time is kept.
-            for slot in range(4):
+            for slot in range(5):
                 found[thread][slot].extend(items[slot])
             unverified.setdefault(thread, everything)
         for thread in todo:
@@ -598,7 +602,7 @@ class _Run:
         return mail_related.select_others(findings, profiles)
 
     def _remember_relations(
-        self, rows: list[dict], found: dict[str, tuple[list, list, list, list]]
+        self, rows: list[dict], found: dict[str, tuple[list, list, list, list, list]]
     ) -> None:
         """Keep what each conversation names, and the links an earlier read of it made that still stand.
 
@@ -612,7 +616,8 @@ class _Run:
             self._anchors[thread] = mail_related.anchors_of(thread_rows, self.credential)
         for thread, parts in found.items():
             earlier = self.ledger.links_of(thread)
-            if not earlier:
+            statements = self.ledger.closings_of(thread)
+            if not earlier and not statements:
                 continue
             texts = {
                 self.seal(
@@ -630,10 +635,15 @@ class _Run:
                 slot = (link["target"]["thread"], link["target"]["key"], link["effect"])
                 if link["id"] not in ids and slot not in slots:
                     new.append(link)
+            # A statement that something was done stands while its message still says it.
+            said = {closing["id"] for closing in parts[4]}
+            for closing in mail_related.revalidate(statements, texts, self.ledger.holds):
+                if closing["id"] not in said and len(parts[4]) < mail_related.MAX_CLOSINGS:
+                    parts[4].append(closing)
 
     async def _decide_batch(
         self, batch: list[tuple]
-    ) -> tuple[dict[str, tuple[list, list, list]], dict[str, tuple[str, ...]]]:
+    ) -> tuple[dict[str, tuple[list, list, list, list, list]], dict[str, tuple[str, ...]]]:
         """Read one batch's mail and have the model decide about its conversations. Writes nothing."""
         owner_of = {message: thread for thread, context, _, _, _ in batch for message in context}
         newest = {context[-1] for _, context, _, _, _ in batch if context}
@@ -663,7 +673,7 @@ class _Run:
         now = self.wall()
         for batch, (found, unverified) in zip(group, decided, strict=True):
             for thread, _, signature, _, _ in batch:
-                cards, updates, reminders, links = found[thread]
+                cards, updates, reminders, links, closings = found[thread]
                 self.ledger.put(
                     thread,
                     signature,
@@ -676,6 +686,7 @@ class _Run:
                     contacts=self._contacts.pop(thread, None),
                     anchors=self._anchors.pop(thread, None),
                     links=links,
+                    closings=closings,
                 )
                 self.assessed += 1
         yield

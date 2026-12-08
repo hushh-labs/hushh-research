@@ -4,8 +4,8 @@ import { getPythonApiUrl } from "@/app/api/_utils/backend";
 const REQUEST_TIMEOUT_MS = 30000;
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
-export async function GET(_request: NextRequest) {
-  const url = `${getPythonApiUrl()}/api/app-config/review-mode`;
+export async function GET(request: NextRequest) {
+  const url = `${getPythonApiUrl(request)}/api/app-config/review-mode`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 

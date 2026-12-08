@@ -27,7 +27,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const PYTHON_API_URL = getPythonApiUrl();
 const ROUTE_CACHE_TTL_MS = 60 * 1000;
 const UPSTREAM_TIMEOUT_MS = resolveSlowRequestTimeoutMs(20_000);
 // Extended budget for the single retry, sized to absorb a cold backend /
@@ -125,7 +124,7 @@ export async function GET(request: NextRequest) {
       // a single timeout while the DB pool warms up. Only timeouts (AbortError)
       // and 5xx responses are retried; 404 and 4xx return immediately.
       const attempt = async (timeoutMs: number) =>
-        fetch(`${PYTHON_API_URL}/db/vault/check`, {
+        fetch(`${getPythonApiUrl(request)}/db/vault/check`, {
           method: "POST",
           headers: createUpstreamHeaders(requestId, {
             "Content-Type": "application/json",

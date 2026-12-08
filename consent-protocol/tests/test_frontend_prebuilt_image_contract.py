@@ -180,6 +180,27 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             )
             assert deploy_step["args"][1].count(vpc_block) == 1
             deploy_step["args"][1] = deploy_step["args"][1].replace(vpc_block, vpc_block_with_clear)
+            cmd_anchor = 'cmd=(\n  gcloud run deploy "${_FRONTEND_SERVICE}"'
+            stage_env_prefix = (
+                'stage_backend_env=""\n'
+                'if [[ "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then\n'
+                '  backend_run_url="$(gcloud run services describe "consent-protocol" \\\n'
+                '    --project="$PROJECT_ID" --region="${_REGION}" \\\n'
+                "    --format='value(status.url)' 2>/dev/null || true)\"\n"
+                '  if [[ "${backend_run_url}" == https://*.a.run.app ]]; then\n'
+                '    stage_backend_env=",STAGE_BACKEND_URL=https://stage---${backend_run_url#https://}"\n'
+                "  fi\n"
+                "fi\n\n"
+            )
+            assert deploy_step["args"][1].count(cmd_anchor) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(
+                cmd_anchor, stage_env_prefix + cmd_anchor
+            )
+            mail_env_tail = 'MAIL_API_ENDPOINT=${_MAIL_API_ENDPOINT}"'
+            assert deploy_step["args"][1].count(mail_env_tail) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(
+                mail_env_tail, 'MAIL_API_ENDPOINT=${_MAIL_API_ENDPOINT}${stage_backend_env}"'
+            )
         assert historical == reviewed
     assert changed == 3
 

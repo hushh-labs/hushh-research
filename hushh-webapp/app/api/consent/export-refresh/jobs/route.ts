@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function GET(request: NextRequest) {
   try {
@@ -20,7 +19,7 @@ export async function GET(request: NextRequest) {
     }
 
     const response = await fetch(
-      `${BACKEND_URL}/api/consent/export-refresh/jobs?userId=${encodeURIComponent(userId)}`,
+      `${getPythonApiUrl(request)}/api/consent/export-refresh/jobs?userId=${encodeURIComponent(userId)}`,
       {
         headers: {
           Authorization: authHeader,

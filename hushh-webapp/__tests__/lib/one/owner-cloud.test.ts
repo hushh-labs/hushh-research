@@ -30,12 +30,14 @@ describe("the owner-cloud question", () => {
     expect(isPrivatePodBinding({ deployment_target: "azure", environment: "dev", hosting_mode: "hussh_hosted" })).toBe(true);
     expect(isPrivatePodBinding({ deployment_target: "ace", environment: "dev" })).toBe(true);
     expect(isPrivatePodBinding({ deployment_target: "ace", environment: "uat" })).toBe(true);
+    expect(isPrivatePodBinding({ deployment_target: "ace", environment: "production" })).toBe(true);
     for (const binding of [
       { deployment_target: "gcp", environment: "dev" },
       { deployment_target: "azure", environment: "dev" },
-      { deployment_target: "ace", environment: "production" },
+      { deployment_target: "ace", environment: "staging" },
       { deployment_target: "ace", environment: "dev", hosting_mode: "hussh_hosted" },
       { deployment_target: "ace", environment: "uat", hosting_mode: "hussh_hosted" },
+      { deployment_target: "ace", environment: "production", hosting_mode: "hussh_hosted" },
       { deployment_target: "gcp", environment: "uat", hosting_mode: "hussh_hosted" },
       { deployment_target: "azure", environment: "uat", hosting_mode: "hussh_hosted" },
       { deployment_target: "user_gcp", environment: "dev", hosting_mode: "hussh_hosted" },
@@ -100,13 +102,19 @@ describe("the owner-cloud question", () => {
     expect(isHostedPodTierUnderMaintenance()).toBe(false);
   });
 
-  it("enables Personal Sandbox switching on hosted dev and uat builds", () => {
-    for (const env of ["dev", "uat"]) {
+  it("enables Personal Sandbox switching on hosted dev, uat, and production builds with explicit opt-out", () => {
+    for (const env of ["dev", "uat", "production"]) {
       vi.stubEnv("NEXT_PUBLIC_APP_ENV", env);
+      vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "");
       expect(isPooledSandboxSwitchAvailable()).toBe(true);
     }
 
-    for (const env of ["production", "development", "staging", "", "dev-uat"]) {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "0");
+    expect(isPooledSandboxSwitchAvailable()).toBe(false);
+    vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "");
+
+    for (const env of ["development", "staging", "", "dev-uat"]) {
       vi.stubEnv("NEXT_PUBLIC_APP_ENV", env);
       expect(isPooledSandboxSwitchAvailable()).toBe(false);
     }

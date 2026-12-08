@@ -21,7 +21,7 @@ async function proxyDeveloperRequest(
   const upstreamPath = isVersionedDeveloperApi
     ? `/api/${path}`
     : `/api/developer/${path}`;
-  const targetUrl = `${getDeveloperApiUrl()}${upstreamPath}${query}`;
+  const targetUrl = `${getDeveloperApiUrl(request)}${upstreamPath}${query}`;
 
   const authHeader = request.headers.get("authorization") || "";
   const headers = createUpstreamHeaders(requestId, {

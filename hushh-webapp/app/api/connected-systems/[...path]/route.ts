@@ -41,7 +41,7 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
   }
   const path = params.path.join("/");
   const queryString = request.nextUrl.search;
-  const url = `${getPythonApiUrl()}/api/connected-systems/${path}${queryString}`;
+  const url = `${getPythonApiUrl(request)}/api/connected-systems/${path}${queryString}`;
   const authHeader = request.headers.get("authorization");
   const consentHeader =
     request.headers.get("x-hushh-consent") || request.headers.get("X-Hushh-Consent");

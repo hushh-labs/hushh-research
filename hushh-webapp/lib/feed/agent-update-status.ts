@@ -133,6 +133,8 @@ export function updateCheckMessage(
     return isPooledSandboxSwitchAvailable()
       ? "Confidential Sandbox updates automatically."
       : "Hussh Shared updates automatically.";
+  if (status.hostingMode === "hussh_pods" && status.deploymentTarget === "ace")
+    return "Confidential Sandbox updates automatically.";
   if (status.hostingMode === "pending")
     return "Updates become available after setup finishes.";
   if ((status.hostingMode as string) === "unplaced")

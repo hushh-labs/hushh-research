@@ -411,6 +411,13 @@ def obligation_key(connection, source, quote):
     return hashlib.sha256(json.dumps([connection, source, quote]).encode()).hexdigest()
 
 
+# The mailbox's saved findings, read once for a burst of follow-up checks. Never longer than a minute,
+# so a request a later email just settled is found by the next check.
+_SAVED_FINDINGS: dict[tuple[str, str], tuple[float, object]] = {}
+_SAVED_FINDINGS_SECONDS = 45.0
+_SAVED_FINDINGS_LIMIT = 8
+
+
 async def run_mail(
     operation, selection, *, owner, check, consent_token, model_factory, progressive=False
 ):
@@ -450,6 +457,33 @@ async def run_mail(
             expose_message_links=True,
         )
 
+    async def settlement(key):
+        """What the mailbox's saved findings say became of this request. A failure to read them is no answer."""
+        from hushh_mcp.services.pod_mail_sync_state import (
+            fingerprint,
+            model_identity,
+            resolve_store,
+        )
+
+        now = time.time()
+        slot = (owner, held.credential_id)
+        cached = _SAVED_FINDINGS.get(slot)
+        if cached is None or now - cached[0] > _SAVED_FINDINGS_SECONDS:
+            try:
+                saved = await resolve_store(owner).load(
+                    held.credential_id,
+                    held.account_subject,
+                    fingerprint(model_identity()),
+                    now,
+                )
+            except Exception:
+                return None
+            # Several follow-ups of one mailbox are checked together: one read of the findings serves them.
+            _SAVED_FINDINGS[slot] = cached = (now, saved)
+            while len(_SAVED_FINDINGS) > _SAVED_FINDINGS_LIMIT:
+                _SAVED_FINDINGS.pop(next(iter(_SAVED_FINDINGS)))
+        return cached[1].settlement_of(key)
+
     if progressive and operation == "brief":
         from hushh_mcp.services.pod_mail_sync_state import resolve_store
         from hushh_mcp.services.private_mail_brief_batches import brief_batches
@@ -479,6 +513,7 @@ async def run_mail(
         consent_token=consent_token,
         model_factory=model_factory,
         delivery_context=(connection, held),
+        settlement=settlement,
     )
 
 
@@ -692,6 +727,7 @@ async def assess_mail(
     consent_token,
     model_factory,
     delivery_context=None,
+    settlement=None,
 ):
     reader = new_reader()
     if operation == "account":
@@ -954,6 +990,14 @@ async def assess_mail(
                 found = None
                 _remember_judged(credential_id, *scope, arrived)
         await reader.require_current()
+        if not found and not arrived and settlement is not None:
+            # No reply settled it. A later email in another conversation may have: the request was
+            # withdrawn or done elsewhere, or its date moved. That was proved when the mailbox was read.
+            later = await settlement(selection.source)
+            if later and "outcome" in later:
+                return {"source": later["source"], "filename": None, "outcome": later["outcome"]}
+            if later and "due" in later:
+                return {"source": None, "filename": None, "due": later}
         return {
             "source": source_ref(found) if found else None,
             "filename": match.filename if found else None,

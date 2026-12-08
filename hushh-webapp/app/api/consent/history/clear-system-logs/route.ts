@@ -10,7 +10,7 @@ export async function POST(request: NextRequest) {
     if (!authHeader) {
       return NextResponse.json({ detail: "Authorization required" }, { status: 401 });
     }
-    const backendUrl = `${getPythonApiUrl()}/api/consent/history/clear-system-logs`;
+    const backendUrl = `${getPythonApiUrl(request)}/api/consent/history/clear-system-logs`;
     const response = await fetch(backendUrl, {
       method: "POST",
       headers: {

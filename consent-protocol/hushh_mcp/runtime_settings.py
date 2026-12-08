@@ -1041,6 +1041,33 @@ def pod_hub_expected_audience() -> str:
     return _clean_env("HUSSH_HUB_BASE_URL").rstrip("/")
 
 
+def pod_hub_stage_base_url() -> str:
+    """Explicit dark-stage Hub origin used alongside ``HUSSH_HUB_BASE_URL`` in production."""
+    return _clean_env("HUSSH_STAGE_HUB_BASE_URL").rstrip("/")
+
+
+def pod_hub_stage_audience_for_host(raw_host: str | None) -> str | None:
+    """Return the configured dark-stage Hub audience when HTTP Host matches it exactly.
+
+    Reads only Cloud Run's preserved ``Host`` header (never ``X-Forwarded-Host``) so an
+    immutable production revision can authenticate dark-stage sandbox pods on
+    ``stage---consent-protocol-*.run.app`` and promote cleanly to 100% live traffic
+    without rebuilding or relaxing Ed25519 audience checks.
+    """
+    stage_url = pod_hub_stage_base_url()
+    if not stage_url or not raw_host:
+        return None
+    from urllib.parse import urlsplit  # noqa: PLC0415
+
+    stage_host = (urlsplit(stage_url).hostname or "").strip().lower()
+    if not stage_host:
+        return None
+    req_text = str(raw_host).strip().lower()
+    candidate = req_text if "://" in req_text else f"https://{req_text}"
+    req_host = (urlsplit(candidate).hostname or "").strip().lower()
+    return stage_url if req_host and req_host == stage_host else None
+
+
 def pod_mode() -> bool:
     """Whether this process is a per-user personal-agent **pod** (not the fleet hub).
 

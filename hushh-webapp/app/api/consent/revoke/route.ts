@@ -13,7 +13,6 @@ import {
   readJsonObject,
 } from "@/app/api/_utils/json-body";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function POST(request: NextRequest) {
   try {
@@ -48,7 +47,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid requestId" }, { status: 400 });
     }
 
-    const backendUrl = `${BACKEND_URL}/api/consent/revoke`;
+    const backendUrl = `${getPythonApiUrl(request)}/api/consent/revoke`;
 
     const response = await fetch(backendUrl, {
       method: "POST",

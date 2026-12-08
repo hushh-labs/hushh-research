@@ -115,6 +115,9 @@ describe("SwipeKeepRemoveRow", () => {
     pointer(row, "pointermove", 7, 100, 63);
     pointer(row, "pointerup", 7, 100, 63);
     await waitFor(() => expect(onRemove).toHaveBeenCalledOnce());
-    expect(screen.getByRole("button", { name: "Send the pricing sheet" })).toBeEnabled();
+    // The row is released after the rejected removal settles, a tick later on a loaded runner.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Send the pricing sheet" })).toBeEnabled(),
+    );
   });
 });

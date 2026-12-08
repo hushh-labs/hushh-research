@@ -3,19 +3,25 @@
 // carry a stable code), and keeps responses out of shared caches.
 
 import { NextResponse } from "next/server";
-import { getPythonApiUrl } from "@/app/api/_utils/backend";
+import { getPythonApiUrl, type BackendRequestContext } from "@/app/api/_utils/backend";
 
 const REQUEST_TIMEOUT_MS = 30000;
 const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
 
 export async function proxyEnterpriseSso(
   path: string,
-  init: { method: "GET" | "POST"; search?: string; body?: string; forwardedFor?: string | null },
+  init: {
+    method: "GET" | "POST";
+    search?: string;
+    body?: string;
+    forwardedFor?: string | null;
+    request?: BackendRequestContext;
+  },
 ) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(`${getPythonApiUrl()}${path}${init.search ?? ""}`, {
+    const response = await fetch(`${getPythonApiUrl(init.request)}${path}${init.search ?? ""}`, {
       method: init.method,
       // The backend rate-limits per visitor, and only this proxy sees who the visitor is.
       headers: {
