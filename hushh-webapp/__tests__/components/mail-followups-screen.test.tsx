@@ -326,6 +326,24 @@ it("opens a completed text reply directly and drafts against the received messag
   expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
 });
 
+it("shows a long link in the opened email as one short blue link that opens the whole address", async () => {
+  const address =
+    "https://pehchaan-dr.hdfc.bank.in:443/kycengine/ekyc?jid=uQNa8EWuOIX0iKC1MHzJGA7/01jcXLbmjHTV1hThBy9A9f7mU3JZS03RMR5K/POweI9u7ezDF9Le1r4SMfgYYIjCxmjnvzKHFfyTJ69fG26bK7vv3AS7Ru8JSrRlyhUUq6TBOkPc8+RPHiloI5sJC6RlhBTVG2exFn6xGQ2l78h8QYQASeCnI1pi5xE2ZqrhHW97aRKevgxd33pTk4PXChiCuQ5c0EM9VTitq74C2PrHQ18bdj6/Aa8R5Us7FKG+Tf3BhOO7ez9TWSz5y4B3/F8DnW2OSYIp6rNTICOrQbLvpaXt3gRuCsnEFzNMyza9CDaP6kABoW+pVbaPvtxPZGhfU5GakqcKVE9U6doQnhCCBAieJjbuvDk6hswidaYMH6tKOw3REZstVR58AmUE52N1XS8yj7Fk3vXLTXvT4SI=";
+  const { mail, rerenderWith } = mount(services(), null);
+  mail.open.mockResolvedValueOnce({ subject: "KYC pending", sender: "HDFC Bank", body: `Click on the link below to proceed:\n\n${address}\n\nWarm regards,`, files: [], body_truncated: false });
+  const received = { source: sid("received-kit"), filename: null };
+  const task = { id: KEY, title: finding.title, status: "done", sourceAgent: "gmail", revision: 2, mailFollowup: { ...finding, received } };
+  rerenderWith(Promise.resolve({ tasks: [task] }));
+  fireEvent.click(await screen.findByRole("button", { name: "View reply" }));
+  const link = await screen.findByRole("link");
+  expect(link).toHaveTextContent("pehchaan-dr.hdfc.bank.in/kycengine/ekyc");
+  expect(link).toHaveAttribute("href", new URL(address).href);
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(link.textContent!.length).toBeLessThanOrEqual(40);
+  expect(screen.queryByText(/uQNa8EWuOIX0iKC1/)).toBeNull();
+});
+
 describe("a draft for an email that is already tracked, or about to be", () => {
   const open = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", revision: 3, mailFollowup: finding };
   function mountWith(tasks: unknown[], mail = services()) {
