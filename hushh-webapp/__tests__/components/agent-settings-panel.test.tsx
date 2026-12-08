@@ -687,6 +687,7 @@ describe("owner hosting and software settings", () => {
 
   it("renders the graphical Azure migration card when explicitly enabled outside Dev and submits only after confirmation", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "0");
     vi.stubEnv("NEXT_PUBLIC_HOSTED_POD_TIER_MAINTENANCE", "0");
     vi.stubEnv("NEXT_PUBLIC_HOSTED_AZURE_MIGRATION_ENABLED", "1");
     mocks.hostedMigrationStatus.mockResolvedValue({

@@ -53,7 +53,7 @@ from hushh_mcp.services.pod_upgrade_handoff import (
 logger = logging.getLogger(__name__)
 
 _TRUTHY = frozenset({"1", "true", "yes"})
-_ALLOWED_LANES = frozenset({"dev", "uat"})
+_ALLOWED_LANES = frozenset({"dev", "uat", "production"})
 _POOLED_HUSHH_ID_CONTEXT = b"hushh.personal-agent.pooled-hushh-id.v1"
 _SOURCE_POD_GRACE_DAYS = 3
 _SOURCE_HANDOFF_BUDGET_SECONDS = 18.0

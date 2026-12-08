@@ -123,7 +123,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const targetUrl = `${getDeveloperApiUrl()}/api/v1/products/hushh-tech/launch/authorize`;
+    const targetUrl = `${getDeveloperApiUrl(request)}/api/v1/products/hushh-tech/launch/authorize`;
     const proxyIdentityHeaders = await createLaunchProxyIdentityHeaders(
       targetUrl,
       clientIp,

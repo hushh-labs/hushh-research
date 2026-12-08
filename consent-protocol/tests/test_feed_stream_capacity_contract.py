@@ -149,18 +149,25 @@ def test_backend_capacity_keeps_shared_limits_and_reviewed_environment_memory() 
     command = backend_deploy.split("cmd=(", 1)[1].split("\n)", 1)[0]
     # Background warmups need CPU outside requests on every shared lane.
     assert '"--no-cpu-throttling"' in command
+    assert '"--cpu-boost"' in command
 
-    for setting in (
-        "_CLOUD_RUN_CPU=2",
-        "_CLOUD_RUN_CONCURRENCY=20",
-    ):
-        assert setting in uat_workflow
-        assert setting in production_workflow
-
-    # The measured UAT working set exceeded the 80% memory gate on 4Gi.
-    # Its isolated 6Gi trial must not change production before its own acceptance.
+    assert "_CLOUD_RUN_CPU=2" in uat_workflow
+    assert "_CLOUD_RUN_CONCURRENCY=20" in uat_workflow
     assert "_CLOUD_RUN_MEMORY=6Gi" in uat_workflow
-    assert "_CLOUD_RUN_MEMORY=4Gi" in production_workflow
+
+    # Production Wave 3 right-sizing keeps backend DB pools within the 400-connection ceiling.
+    for setting in (
+        "_CLOUD_RUN_CPU=4",
+        "_CLOUD_RUN_MEMORY=6Gi",
+        "_CLOUD_RUN_CONCURRENCY=20",
+        "_CLOUD_RUN_SCALING_CONCURRENCY_TARGET=0.20",
+        "_CLOUD_RUN_MIN_INSTANCES=2",
+        "_CLOUD_RUN_MAX_INSTANCES=10",
+        "_CLOUD_RUN_MEMORY=1Gi",
+        "_CLOUD_RUN_CONCURRENCY=25",
+        "_CLOUD_RUN_MAX_INSTANCES=20",
+    ):
+        assert setting in production_workflow
 
 
 def test_capacity_knobs_travel_packed_and_unpack_to_the_same_names() -> None:

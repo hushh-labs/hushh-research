@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
   const authHeader = request.headers.get("authorization") || "";
 
   try {
-    const response = await fetch(`${getPythonApiUrl()}/api/consent/requests/outgoing`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/api/consent/requests/outgoing`, {
       method: "GET",
       headers: createUpstreamHeaders(requestId, {
         ...(authHeader ? { Authorization: authHeader } : {}),

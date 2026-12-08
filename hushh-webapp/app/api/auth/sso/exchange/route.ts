@@ -6,5 +6,6 @@ export async function POST(request: NextRequest) {
     method: "POST",
     body: await request.text(),
     forwardedFor: request.headers.get("x-forwarded-for"),
+    request,
   });
 }

@@ -49,7 +49,7 @@ async function proxyRequest(
   const requestId = resolveRequestId(request);
   const query = request.nextUrl.search;
   const path = params.path.join("/");
-  const targetUrl = `${getPythonApiUrl()}/api/iam/${path}${query}`;
+  const targetUrl = `${getPythonApiUrl(request)}/api/iam/${path}${query}`;
   const authHeader = request.headers.get("authorization") || "";
   // A caller that asks to bypass caching must not be answered from this cache.
   // The key omitted the query string, so `GET /api/iam/persona?force=1` — sent

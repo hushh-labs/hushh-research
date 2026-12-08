@@ -30,7 +30,7 @@ export async function proxyEmailAuth(request: NextRequest, action: string) {
     if (body && body.length > 2048) {
       return NextResponse.json({ error: "request_too_large" }, { status: 413, headers: HEADERS });
     }
-    const upstream = await fetch(`${getPythonApiUrl()}/api/auth/email/${action}`, {
+    const upstream = await fetch(`${getPythonApiUrl(request)}/api/auth/email/${action}`, {
       method: request.method, cache: "no-store", redirect: "error",
       signal: AbortSignal.timeout(15_000),
       headers: { "Content-Type": "application/json" },

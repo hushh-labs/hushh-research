@@ -413,7 +413,7 @@ class SandboxEdgeGatewayManager:
             payload["scheduler_caller_emails"] = self.scheduler_caller_emails
         if self.deploy_env in {"dev", "development"} and self.schedule_worker_email:
             payload["schedule_worker_email"] = self.schedule_worker_email
-        if self.deploy_env in {"dev", "development", "uat"}:
+        if self.deploy_env in {"dev", "development", "uat", "production"}:
             payload["deploy_env"] = self.deploy_env
         if self.consent_ed25519_public_keys:
             payload["consent_ed25519_public_keys"] = self.consent_ed25519_public_keys

@@ -461,7 +461,7 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
   const path = params.path.join("/");
   // Forward query string to backend
   const queryString = request.nextUrl.search;
-  const url = `${getPythonApiUrl()}/api/kai/${path}${queryString}`;
+  const url = `${getPythonApiUrl(request)}/api/kai/${path}${queryString}`;
 
   // Debug: Check if Authorization header is present
   const authHeader = request.headers.get("authorization");

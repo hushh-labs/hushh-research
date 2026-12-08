@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
   if (!isLocalCrmProductAvailable({ hostname: request.nextUrl.hostname })) {
     return withRequestIdJson(requestId, { detail: "Not found" }, { status: 404 });
   }
-  const url = `${getPythonApiUrl()}/api/connected-systems${request.nextUrl.search}`;
+  const url = `${getPythonApiUrl(request)}/api/connected-systems${request.nextUrl.search}`;
   const authHeader = request.headers.get("authorization");
   const consentHeader =
     request.headers.get("x-hushh-consent") || request.headers.get("X-Hushh-Consent");

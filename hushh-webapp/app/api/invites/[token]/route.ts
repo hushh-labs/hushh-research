@@ -17,7 +17,7 @@ export async function GET(
 
   try {
     const { token } = await params;
-    const targetUrl = `${getPythonApiUrl()}/api/invites/${encodeURIComponent(token)}`;
+    const targetUrl = `${getPythonApiUrl(request)}/api/invites/${encodeURIComponent(token)}`;
     const response = await fetch(targetUrl, {
       method: "GET",
       headers: createUpstreamHeaders(requestId),

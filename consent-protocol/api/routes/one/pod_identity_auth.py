@@ -46,6 +46,7 @@ from hushh_mcp.runtime_settings import (
     pod_hub_allowed_service_account,
     pod_hub_expected_audience,
     pod_hub_identity_auth_enabled,
+    pod_hub_stage_audience_for_host,
 )
 from hushh_mcp.services.pod_hub_client import POD_IDENTITY_HEADER, VerifiedOwnerPod
 from hushh_mcp.services.pod_placement_fence import row_epoch
@@ -106,6 +107,14 @@ async def verify_pod_request(
     return pod
 
 
+def expected_pod_hub_audience_for_request(request: Request) -> str:
+    """Resolve expected Ed25519/ID-token audience from Cloud Run's preserved Host header."""
+    stage_aud = pod_hub_stage_audience_for_host(request.headers.get("host"))
+    if stage_aud:
+        return stage_aud
+    return pod_hub_expected_audience()
+
+
 async def _verify_signature(
     request: Request,
     *,
@@ -131,7 +140,7 @@ async def _verify_signature(
         return SignedVerification(SignedOutcome.INVALID)
     return await verify_signed_request(
         signed_request,
-        aud=pod_hub_expected_audience(),
+        aud=expected_pod_hub_audience_for_request(request),
         registry=registry or _registry(),
         store=store or _identity_store(),
         refresh=refresh or _refresh_pod_key,

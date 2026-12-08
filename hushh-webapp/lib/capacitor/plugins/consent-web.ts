@@ -8,6 +8,7 @@
  */
 
 import { WebPlugin } from "@capacitor/core";
+import { resolveRuntimeBackendUrl } from "@/lib/runtime/settings";
 import type {
   IssueTokenOptions,
   IssueTokenResult,
@@ -20,13 +21,13 @@ import type {
   VerifyTrustLinkResult,
 } from "../types";
 
-const BACKEND_URL = (process.env.NEXT_PUBLIC_BACKEND_URL || "")
-  .trim()
-  .replace(/\/$/, "");
+function getConsentBackendUrl(): string {
+  return resolveRuntimeBackendUrl();
+}
 
 export class HushhConsentWeb extends WebPlugin {
   async issueToken(options: IssueTokenOptions): Promise<IssueTokenResult> {
-    const response = await fetch(`${BACKEND_URL}/api/consent/issue-token`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/consent/issue-token`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -53,7 +54,7 @@ export class HushhConsentWeb extends WebPlugin {
   async validateToken(
     options: ValidateTokenOptions
   ): Promise<ValidateTokenResult> {
-    const response = await fetch(`${BACKEND_URL}/api/consent/validate-token`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/consent/validate-token`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -80,7 +81,7 @@ export class HushhConsentWeb extends WebPlugin {
   }
 
   async revokeToken(options: RevokeTokenOptions): Promise<void> {
-    const response = await fetch(`${BACKEND_URL}/api/consent/revoke-token`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/consent/revoke-token`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: options.token }),
@@ -94,7 +95,7 @@ export class HushhConsentWeb extends WebPlugin {
   async isTokenRevoked(options: {
     token: string;
   }): Promise<{ revoked: boolean }> {
-    const response = await fetch(`${BACKEND_URL}/api/consent/is-revoked`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/consent/is-revoked`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: options.token }),
@@ -124,7 +125,7 @@ export class HushhConsentWeb extends WebPlugin {
       headers["Authorization"] = `Bearer ${options.vaultOwnerToken}`;
     }
 
-    const response = await fetch(`${BACKEND_URL}/api/consent/revoke`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/consent/revoke`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -172,7 +173,7 @@ export class HushhConsentWeb extends WebPlugin {
       headers["Authorization"] = `Bearer ${options.vaultOwnerToken}`;
     }
 
-    const response = await fetch(`${BACKEND_URL}/api/consent/pending/approve`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/consent/pending/approve`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -216,7 +217,7 @@ export class HushhConsentWeb extends WebPlugin {
     }
 
     const response = await fetch(
-      `${BACKEND_URL}/api/consent/pending/deny?userId=${options.userId}&requestId=${options.requestId}`,
+      `${getConsentBackendUrl()}/api/consent/pending/deny?userId=${options.userId}&requestId=${options.requestId}`,
       {
         method: "POST",
         headers,
@@ -242,7 +243,7 @@ export class HushhConsentWeb extends WebPlugin {
       headers["Authorization"] = `Bearer ${options.vaultOwnerToken}`;
     }
 
-    const response = await fetch(`${BACKEND_URL}/api/consent/cancel`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/consent/cancel`, {
       method: "POST",
       headers,
       body: JSON.stringify({ requestId: options.requestId }),
@@ -268,7 +269,7 @@ export class HushhConsentWeb extends WebPlugin {
     }
 
     const response = await fetch(
-      `${BACKEND_URL}/api/consent/pending?userId=${options.userId}`,
+      `${getConsentBackendUrl()}/api/consent/pending?userId=${options.userId}`,
       { headers }
     );
 
@@ -293,7 +294,7 @@ export class HushhConsentWeb extends WebPlugin {
     }
 
     const response = await fetch(
-      `${BACKEND_URL}/api/consent/active?userId=${options.userId}`,
+      `${getConsentBackendUrl()}/api/consent/active?userId=${options.userId}`,
       { headers }
     );
 
@@ -324,7 +325,7 @@ export class HushhConsentWeb extends WebPlugin {
     if (options.limit) params.append("limit", options.limit.toString());
 
     const response = await fetch(
-      `${BACKEND_URL}/api/consent/history?${params}`,
+      `${getConsentBackendUrl()}/api/consent/history?${params}`,
       { headers }
     );
 
@@ -343,7 +344,7 @@ export class HushhConsentWeb extends WebPlugin {
     if (options.vaultOwnerToken) {
       headers["Authorization"] = `Bearer ${options.vaultOwnerToken}`;
     }
-    const response = await fetch(`${BACKEND_URL}/api/trust/create-link`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/trust/create-link`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -377,7 +378,7 @@ export class HushhConsentWeb extends WebPlugin {
   async verifyTrustLink(
     options: VerifyTrustLinkOptions
   ): Promise<VerifyTrustLinkResult> {
-    const response = await fetch(`${BACKEND_URL}/api/trust/verify-link`, {
+    const response = await fetch(`${getConsentBackendUrl()}/api/trust/verify-link`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

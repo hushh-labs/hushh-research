@@ -6,7 +6,6 @@ import { devAuthBypassAllowed } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
-const PYTHON_API_URL = getPythonApiUrl();
 
 type PreVaultStatePayload = {
   userId?: string;
@@ -48,7 +47,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const response = await fetch(`${PYTHON_API_URL}/db/vault/pre-vault-state`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/db/vault/pre-vault-state`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

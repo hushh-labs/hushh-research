@@ -14,7 +14,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const PYTHON_API_URL = getPythonApiUrl();
 const UPSTREAM_TIMEOUT_MS = resolveSlowRequestTimeoutMs(20_000);
 const BOOTSTRAP_RETRY_TIMEOUT_MS = resolveSlowRequestTimeoutMs(45_000);
 
@@ -42,7 +41,7 @@ export async function POST(request: NextRequest) {
     // this endpoint with a stale grant or stale incomplete journey. The client
     // owns single-flight/session caching and explicitly refreshes on settlement.
     const attempt = (timeoutMs: number) =>
-      fetch(`${PYTHON_API_URL}/db/vault/bootstrap-state`, {
+      fetch(`${getPythonApiUrl(request)}/db/vault/bootstrap-state`, {
         method: "POST",
         headers: createUpstreamHeaders(requestId, {
           "Content-Type": "application/json",

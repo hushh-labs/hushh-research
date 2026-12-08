@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,7 +13,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const backendUrl = `${BACKEND_URL}/api/account/reset`;
+    const backendUrl = `${getPythonApiUrl(request)}/api/account/reset`;
     console.log(`[API] Proxying account reset to: ${backendUrl}`);
 
     const response = await fetch(backendUrl, {

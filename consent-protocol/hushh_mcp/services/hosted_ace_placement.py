@@ -12,7 +12,7 @@ from typing import Any
 
 from hushh_mcp.services.dev_simulation_guard import deploy_lane
 
-_ALLOWED_LANES = frozenset({"dev", "uat"})
+_ALLOWED_LANES = frozenset({"dev", "uat", "production"})
 _OWNER_CLOUD_COLUMNS = (
     "user_cloud_project",
     "user_cloud_region",
