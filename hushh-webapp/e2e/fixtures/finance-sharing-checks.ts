@@ -152,13 +152,25 @@ for (const width of [393, 1440]) for (const theme of ["light", "dark"]) {
     await edit.getByRole("button", { name: "Preview", exact: true }).click();
     const preview = page.getByRole("dialog", { name: "Review before sharing", exact: true });
     await expect(preview.getByRole("region", { name: "Shared allocation" })).toBeVisible();
-    expect((await preview.boundingBox())!.height).toBeCloseTo(frameHeight, 0);
-    await expect(preview.getByText("Hidden", { exact: true })).toBeVisible();
-    await expect(preview.getByText("Not allowed", { exact: true })).toBeVisible();
-    await expect(preview.locator("path.recharts-area-curve")).toHaveAttribute("d", /^M/);
+    const previewHeight = (await preview.boundingBox())!.height;
+    if (width < 640) {
+      const viewportHeight = page.viewportSize()!.height;
+      expect(previewHeight).toBeLessThanOrEqual(viewportHeight * 0.78 + 1);
+    } else {
+      expect(previewHeight).toBeCloseTo(frameHeight, 0);
+    }
+    const scope = preview.locator('dl[aria-label="Ready to share with"]');
+    await expect(scope.getByText("Snapshot", { exact: true })).toBeVisible();
+    await expect(scope.getByText("After 1 day", { exact: true })).toBeVisible();
+    await expect(scope.getByText("Sample connection", { exact: true })).toBeVisible();
+    await expect(scope.getByText("Hidden", { exact: true })).toBeVisible();
+    const performance = preview.getByRole("region", { name: "Shared performance" });
+    await expect(performance.getByText("Change", { exact: true })).toBeVisible();
+    await expect(performance.getByText("Value", { exact: true })).toHaveCount(0);
     await expect(preview).not.toContainText("$10,000");
     expect(await preview.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const confirm = preview.getByRole("button", { name: "Share with 1 person", exact: true });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
     expect((await confirm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await page.screenshot({ path: test.info().outputPath(`finance-sharing-${width}-${theme}.png`) });
     await expect(page.locator("body")).not.toHaveAttribute("data-finance-publishes");

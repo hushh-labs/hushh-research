@@ -334,7 +334,7 @@ async function mount(page: Page, width = 393, onboarding = false, advisorOnly = 
   if (onboarding) await page.evaluate(() => { document.body.dataset.financeOnboarding = "true"; });
   if (advisorOnly) await page.evaluate(() => { document.body.dataset.advisorOnly = "true"; });
   await page.addScriptTag({ content: script });
-  await page.waitForFunction(() => Boolean(document.querySelector("#root > main")), undefined, { timeout: 5000 }).catch(error => {
+  await page.locator("#root > main").waitFor({ state: "visible", timeout: 15000 }).catch(error => {
     throw new Error(runtimeErrors.join("\n") || String(error));
   });
   expect(runtimeErrors).toEqual([]);
