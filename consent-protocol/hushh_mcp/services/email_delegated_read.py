@@ -119,15 +119,15 @@ class MailReadPlan(BaseModel):
             "summary, or comparison requests"
         ),
     )
-    # Omitted means the operation's default: ten listed, one message read.
-    limit: int | None = Field(default=None, ge=1, le=25)
+    # Omitted means the operation's default: ten listed, one message read, 40 analyzed.
+    limit: int | None = Field(default=None, ge=1, le=50)
     mailbox: Literal["inbox", "sent", "anywhere"] = "inbox"
     clarification: str = Field(default="", max_length=500)
     categories: list[AnalysisCategory] = Field(default_factory=list, max_length=5)
     # The model must explicitly distinguish "newest" from a reference to the
     # last shown list. An absent anchor never silently becomes the newest mail.
     target_origin: Literal["newest", "offered"] | None = None
-    ordinal: int | None = Field(default=None, ge=1, le=25)
+    ordinal: int | None = Field(default=None, ge=1, le=50)
 
 
 class MailReadOffer(BaseModel):
@@ -138,11 +138,11 @@ class MailReadOffer(BaseModel):
     conversation_id: str = Field(min_length=1, max_length=256)
     account: str = Field(min_length=1, max_length=256)
     mailbox: Literal["inbox", "sent", "anywhere"]
-    message_ids: list[str] = Field(min_length=1, max_length=25)
-    thread_ids: list[str] = Field(default_factory=list, max_length=25)
-    ordinal_accounts: list[str] = Field(default_factory=list, max_length=25)
+    message_ids: list[str] = Field(min_length=1, max_length=50)
+    thread_ids: list[str] = Field(default_factory=list, max_length=50)
+    ordinal_accounts: list[str] = Field(default_factory=list, max_length=50)
     created_at_ms: int = Field(ge=1)
-    selected_ordinal: int | None = Field(default=None, ge=1, le=25)
+    selected_ordinal: int | None = Field(default=None, ge=1, le=50)
     pod_credential_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
 
     @field_validator("ordinal_accounts")
@@ -260,18 +260,18 @@ class MailItemGist(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    source_ref: str = Field(pattern=r"^mail:(?:[1-9]|1[0-9]|2[0-5])$")
+    source_ref: str = Field(pattern=r"^mail:(?:[1-9]|[1-4][0-9]|50)$")
     gist: str = Field(min_length=1, max_length=280)
 
 
 class MailReadAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     answer: str = Field(min_length=1, max_length=4000)
-    source_refs: list[str] = Field(default_factory=list, max_length=25)
+    source_refs: list[str] = Field(default_factory=list, max_length=50)
     # One line per message the person can see, so a row says what it is about
     # instead of only who sent it. Only rows whose text was actually supplied
     # may carry one; see the validation in ``run_delegated_mail_read``.
-    item_summaries: list[MailItemGist] = Field(default_factory=list, max_length=25)
+    item_summaries: list[MailItemGist] = Field(default_factory=list, max_length=50)
 
 
 _ERRORS = {
@@ -762,7 +762,9 @@ async def run_delegated_mail_read(
                 # limit is normalized to that bound, never widened.
                 arguments["limit"] = min(plan.limit or 1, MAX_BODY_MESSAGES)
             elif operation == "analyze_mail":
-                arguments["limit"] = min(plan.limit or 10, MAX_ANALYSIS_MESSAGES)
+                arguments["limit"] = min(plan.limit or 40, MAX_ANALYSIS_MESSAGES)
+                if not plan.query:
+                    arguments["query"] = "newer_than:7d (category:primary OR is:important)"
             elif operation != "read_thread":
                 arguments["limit"] = plan.limit or 10
             if (

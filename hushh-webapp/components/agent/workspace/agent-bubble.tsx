@@ -857,7 +857,10 @@ export const AgentBubble = memo(function AgentBubble({
                       "relative w-full min-w-0 max-w-full break-words",
                     )}
                   >
-                    <AgentMarkdown text={assistantText} />
+                    <AgentMarkdown
+                      text={assistantText}
+                      onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                    />
                     {hoverResponseActionsNode}
                   </div>
                 ) : null
@@ -873,7 +876,10 @@ export const AgentBubble = memo(function AgentBubble({
                   !isUser && isStreaming ? "true" : undefined
                 }
               >
-                <AgentMarkdown text={assistantText} />
+                <AgentMarkdown
+                  text={assistantText}
+                  onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                />
               </div>
               {showAssistantBubble && !isError ? hoverResponseActionsNode : null}
             </>

@@ -6641,7 +6641,7 @@ def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
     assert "ask_email_agent" in enabled
     assert "Gmail receipts and invoices also use" in enabled
     assert "unless the person explicitly asks for saved receipts" in enabled
-    assert "source-backed answer and coverage limits" in enabled
+    assert "#one-mail-read-N" in enabled
     assert "never ask_email_agent, an inbox search or memory arithmetic" not in enabled
     # With Mail chat reads off (voice, signed out), nothing about receipts is promised.
     disabled = _one_runtime_instruction(

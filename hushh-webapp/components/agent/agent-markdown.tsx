@@ -4,7 +4,7 @@ import { createContext, memo, useContext, useId, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { ChatMarkdownLink, useCopyConfirmation } from "@/components/agent/chat-markdown-link";
+import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@/components/agent/chat-markdown-link";
 import { Check, Copy } from "@/components/icons";
 import { chatUrlTransform, remarkChatPhoneLinks } from "@/lib/agent/chat-links";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
@@ -398,9 +398,11 @@ const components: Components = {
 export const AgentMarkdown = memo(function AgentMarkdown({
   text,
   className,
+  onChatAction,
 }: {
   text: string;
   className?: string;
+  onChatAction?: (prompt: string) => void;
 }) {
   // Footnote ids are prefixed per answer, so answer two's [1] can never jump
   // to answer one's source list.
@@ -408,22 +410,24 @@ export const AgentMarkdown = memo(function AgentMarkdown({
 
 
   return (
-    <div
-      data-slot="markdown"
-      className={cn("agent-markdown min-w-0 break-words", className)}
-    >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkChatPhoneLinks]}
-        remarkRehypeOptions={{
-          clobberPrefix,
-          footnoteLabel: "Sources",
-          footnoteLabelProperties: {},
-        }}
-        urlTransform={chatUrlTransform}
-        components={components}
+    <AgentChatActionContext.Provider value={onChatAction}>
+      <div
+        data-slot="markdown"
+        className={cn("agent-markdown min-w-0 break-words", className)}
       >
-        {text}
-      </ReactMarkdown>
-    </div>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkChatPhoneLinks]}
+          remarkRehypeOptions={{
+            clobberPrefix,
+            footnoteLabel: "Sources",
+            footnoteLabelProperties: {},
+          }}
+          urlTransform={chatUrlTransform}
+          components={components}
+        >
+          {text}
+        </ReactMarkdown>
+      </div>
+    </AgentChatActionContext.Provider>
   );
 });

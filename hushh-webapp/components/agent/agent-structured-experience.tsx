@@ -207,7 +207,7 @@ function AgentStructuredExperienceBody({
       return <WorkspaceConnectorSetupCard experience={experience} onOpenConnections={onOpenConnections} allowAction={allowConnectorAction} />;
     case "one.turn_location_permission.v1":
       return <TurnLocationPermissionCard experience={experience} />;
-    case "one.mail_brief.v1": case "one.receipt_setup.v1": return <MailChatCard experience={experience} />;
+    case "one.mail_brief.v1": case "one.receipt_setup.v1": return <MailChatCard experience={experience} onMailQuickAction={onMailQuickAction} />;
     case "one.sensitive_code_reveal.v1":
       return <SensitiveCodeRevealCard experience={experience} />;
     case "one.custom_connector_probe.v1":

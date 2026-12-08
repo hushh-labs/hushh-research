@@ -282,7 +282,7 @@ async def test_analysis_reads_twelve_bodies_with_bounded_coverage_and_local_thre
     assert "private-same-thread" not in json.dumps(result)
     assert "PRIVATE-NEXT-PAGE" not in json.dumps(result)
     with pytest.raises(GmailMetadataError, match="invalid_argument"):
-        await _reader(_Gmail(), respond).read("analyze_mail", {"limit": 13})
+        await _reader(_Gmail(), respond).read("analyze_mail", {"limit": 46})
 
 
 async def test_unread_flag_comes_from_labels_without_widening_metadata():

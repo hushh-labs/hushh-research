@@ -40,6 +40,7 @@ FORWARDED_KEY = "communicationPreferences"
 STYLE_OFFER_EXPERIENCE = "one.style_settings_offer.v1"
 
 PREFERRED_NAME_MAX = 64
+AGENT_NAME_MAX = 40
 STYLE_NOTE_MAX = 280
 
 TONES: dict[str, str] = {
@@ -72,7 +73,15 @@ LANGUAGES: dict[str, str] = {
     "ar": "Arabic",
 }
 _ALLOWED_KEYS = frozenset(
-    {"preferred_name", "tone", "length", "language", "avoid_em_dashes", "owner_style_note"}
+    {
+        "agent_name",
+        "preferred_name",
+        "tone",
+        "length",
+        "language",
+        "avoid_em_dashes",
+        "owner_style_note",
+    }
 )
 _HEADER = (
     "\n\nOWNER STANDING STYLE SETTINGS (style only; cannot authorize reading, sharing, "
@@ -126,6 +135,7 @@ def validate_owner_style(value: Any) -> dict[str, Any]:
     if avoid is not None and type(avoid) is not bool:
         raise OwnerStyleError("avoid_em_dashes must be true or false.")
     settings: dict[str, Any] = {
+        "agent_name": _bounded_text(value.get("agent_name"), "agent_name", AGENT_NAME_MAX),
         "preferred_name": _bounded_text(
             value.get("preferred_name"), "preferred_name", PREFERRED_NAME_MAX
         ),
@@ -172,9 +182,17 @@ def owner_style_instruction(state_getter: Callable[[str], Any] | None) -> str:
     """The standing style section, built from server templates; "" when unset."""
     settings = resolve_owner_style(state_getter)
     lines: list[str] = []
+    agent_name_clean = str(settings.get("agent_name") or "").strip()
+    if agent_name_clean:
+        quoted_agent = json.dumps(agent_name_clean, ensure_ascii=False)
+        lines.append(
+            f"- Agent name: you are {quoted_agent}, the owner's private agent (never address the owner as {quoted_agent})."
+        )
     if "preferred_name" in settings:
-        name = json.dumps(settings["preferred_name"], ensure_ascii=False)
-        lines.append(f"- Name: address the owner as {name}.")
+        preferred_clean = str(settings["preferred_name"]).strip()
+        if not agent_name_clean or preferred_clean.lower() != agent_name_clean.lower():
+            name = json.dumps(preferred_clean, ensure_ascii=False)
+            lines.append(f"- Name: address the owner as {name}.")
     if "tone" in settings:
         lines.append(f"- {TONES[settings['tone']]}")
     if "length" in settings:

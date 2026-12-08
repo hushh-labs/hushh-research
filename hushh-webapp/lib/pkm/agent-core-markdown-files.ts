@@ -1,6 +1,12 @@
 "use client";
 
 import {
+  DEFAULT_ONE_NAME,
+  normalizeOneName,
+  oneNameFromIdentity,
+} from "@/lib/agent/one-name-preference";
+import { saveOneName } from "@/lib/agent/one-name-preference-writer";
+import {
   OWNER_STYLE_BRANCH,
   OWNER_STYLE_DOMAIN,
   OWNER_STYLE_LANGUAGE_LABEL,
@@ -9,6 +15,7 @@ import {
   PREFERRED_NAME_MAX,
   STYLE_NOTE_MAX,
   ownerStyleFromBranch,
+  ownerStyleFromIdentityDomain,
   sanitizeStyleText,
   type OwnerStyleLanguage,
   type OwnerStyleLength,
@@ -140,14 +147,20 @@ export function defaultCoreAgentMarkdown(
   options?: {
     memoryMarkdown?: string;
     styleSettings?: OwnerStyleSettings;
+    agentName?: string | null;
     timezone?: string;
   },
 ): string {
+  const resolvedAgentName =
+    normalizeOneName(options?.agentName ?? "") ||
+    normalizeOneName(options?.styleSettings?.agent_name ?? "") ||
+    DEFAULT_ONE_NAME;
+
   if (id === "memory.md") {
     return `# Memory
 
 ## Facts
-- Keep durable facts and background context you want One to remember across sessions.
+- Keep durable facts and background context you want ${resolvedAgentName} to remember across sessions.
 
 ## Preferences
 - Note lasting personal or workflow preferences.
@@ -162,8 +175,13 @@ export function defaultCoreAgentMarkdown(
     const factEntries = Array.from(facts.values());
     const findFact = (label: string) =>
       factEntries.find((entry) => entry.label.toLowerCase() === label.toLowerCase())?.value ?? "";
+    const rawPreferred =
+      options?.styleSettings?.preferred_name?.trim() || findFact("Preferred name") || "";
     const preferredName =
-      options?.styleSettings?.preferred_name?.trim() || findFact("Preferred name") || "Not set";
+      rawPreferred &&
+      rawPreferred.toLowerCase() !== resolvedAgentName.toLowerCase()
+        ? rawPreferred
+        : "Not set";
     const legalName = findFact("Legal name") || "Not set";
     const timezone =
       options?.timezone?.trim() ||
@@ -194,7 +212,7 @@ export function defaultCoreAgentMarkdown(
   if (id === "style.md") {
     const standingLine = style?.owner_style_note?.trim()
       ? style.owner_style_note.trim()
-      : "Lead with clear answers, avoid internal IDs or jargon, and keep formatting scannable.";
+      : "Lead with clear conclusions and prioritized action items, use scannable structure with labeled in-app links, and avoid repeating card details or robotic disclaimers.";
     return `# Style
 
 ## Voice & Pacing
@@ -216,7 +234,13 @@ export function defaultCoreAgentMarkdown(
   return `# Soul
 
 ## Persona
-You are One, a discreet, loyal personal agent working exclusively for the person whose life you touch.
+You are ${resolvedAgentName}, a discreet, loyal personal agent working exclusively for the person whose life you touch.
+- Agent name: ${resolvedAgentName}
+
+## Craft & Helpfulness
+- Be genuinely helpful, not performatively helpful. Skip filler openings and robotic disclaimers; lead immediately with what matters and what needs action.
+- Be resourceful before asking: inspect the available context cleanly, surface concrete priorities, deadlines, and next steps, and keep every follow-up inside the app.
+- Organize multi-item briefings with crisp scannable hierarchy (bold lead-ins, grouped action items, and labeled in-app links) without repeating items already shown on a companion card.
 
 ## Voice & Style
 - Tone: ${tone}
@@ -283,15 +307,35 @@ async function syncClosedStyleChannelFromMarkdown(params: {
   const base = existingSnapshot
     ? ownerStyleFromBranch(existingSnapshot.data?.[OWNER_STYLE_BRANCH])
     : {};
+  const existingAgentName = existingSnapshot ? oneNameFromIdentity(existingSnapshot.data) : null;
   const next: OwnerStyleSettings = { ...base };
   let changed = false;
 
-  const rawName = fields["preferred name"];
-  if (rawName && rawName.toLowerCase() !== "not set") {
-    const cleanName = sanitizeStyleText(rawName).slice(0, PREFERRED_NAME_MAX);
-    if (cleanName && !containsSecretSpan(cleanName) && cleanName !== base.preferred_name) {
-      next.preferred_name = cleanName;
-      changed = true;
+  if (params.docId === "identity.md") {
+    const rawName = fields["preferred name"];
+    if (rawName && rawName.toLowerCase() !== "not set") {
+      const cleanName = sanitizeStyleText(rawName).slice(0, PREFERRED_NAME_MAX);
+      if (cleanName && !containsSecretSpan(cleanName) && cleanName !== base.preferred_name) {
+        next.preferred_name = cleanName;
+        changed = true;
+      }
+    }
+  }
+
+  if (params.docId === "soul.md") {
+    const rawAgentName = fields["agent name"];
+    if (rawAgentName) {
+      const normalizedAgent = normalizeOneName(rawAgentName);
+      if (normalizedAgent && normalizedAgent !== (existingAgentName ?? DEFAULT_ONE_NAME)) {
+        await saveOneName({
+          userId: params.userId,
+          vaultKey: params.vaultKey,
+          vaultOwnerToken: params.vaultOwnerToken,
+          name: normalizedAgent,
+          surface: "web",
+          isCurrent: () => true,
+        }).catch(() => false);
+      }
     }
   }
 
@@ -409,14 +453,16 @@ export async function loadCoreAgentMarkdownFile(params: {
           : (memory?.soulMarkdown ?? "");
 
   const styleSettings = styleSnapshot
-    ? ownerStyleFromBranch(styleSnapshot.data?.[OWNER_STYLE_BRANCH])
+    ? ownerStyleFromIdentityDomain(styleSnapshot.data)
     : undefined;
+  const agentName = styleSnapshot ? oneNameFromIdentity(styleSnapshot.data) : null;
 
   const isDefaultTemplate = !stored.trim();
   const markdown = isDefaultTemplate
     ? defaultCoreAgentMarkdown(params.docId, {
         memoryMarkdown: memory?.markdown ?? "",
         styleSettings,
+        agentName,
       })
     : stored;
 

@@ -234,8 +234,15 @@ async def test_analysis_preserves_combined_categories_date_scope_and_exact_sourc
     }
     assert result["offer"]["message_ids"] == ["mail-id-1", "mail-id-2", "mail-id-3"]
     assert "Please upload your address proof" not in json.dumps(result["structured"])
-    # A meeting found in Mail is not a Calendar check; the answer must say so.
-    assert "These are findings from Mail, not a check of your Calendar." in result["response"]
+    # A meeting found in Mail is labeled explicitly under Meetings in Mail without robotic Calendar filler.
+    assert "**Meetings in Mail (1)**" in result["response"]
+    assert "#one-mail-read-1" in result["response"]
+    assert "#one-mail-read-3" in result["response"]
+    assert "#one-mail-reply-3" in result["response"]
+    assert "#one-mail-todo-3" in result["response"]
+    assert "#one-mail-older" in result["response"]
+    assert "(email 1;" not in result["response"]
+    assert "mail.google.com" not in result["response"]
 
 
 async def test_analysis_keeps_successful_category_when_another_category_fails():
@@ -265,7 +272,7 @@ async def test_analysis_keeps_successful_category_when_another_category_fails():
     assert result["analysis_failed"] == ["action_items"]
     assert "findings_action_items" not in result["coverage"]
     assert result["coverage"]["findings_meetings"] == 1
-    assert "couldn't complete the action item analysis" in result["response"]
+    assert "Couldn't finish checking action item." in result["response"]
     assert result["items"][1]["analysis"][0]["category"] == "meetings"
 
 
@@ -1560,8 +1567,14 @@ async def test_brief_counts_findings_per_category_and_carries_no_body_or_address
         {"name": "Google", "messages": 1, "unread": 0},
     ]
     assert brief["coverage"]["unreadable"] == 1 and brief["checked_at"] == _NOW.isoformat()
-    assert "Mail in this page came from Priya Sharma (2), Google and others." in result["response"]
-    assert "1 payment due found:" in result["response"]
+    assert "**Action items (1)**" in result["response"]
+    assert "**Payments due (1)**" in result["response"]
+    assert "**Security notices (1)**" in result["response"]
+    assert "[Q3 plan](#one-mail-read-1)" in result["response"]
+    assert "[Draft reply](#one-mail-reply-1)" in result["response"]
+    assert "[Add to tasks](#one-mail-todo-1)" in result["response"]
+    assert "(email 1" not in result["response"]
+    assert "mail.google.com" not in result["response"]
     assert result["coverage"]["findings_security_alerts"] == 1
     # Negative control: the raw rows hold the addresses and bodies; the brief must not.
     assert "billing@acme.example" in json.dumps(result["items"])
