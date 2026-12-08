@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const refresh = searchParams.get("refresh");
-    const backendUrl = getPythonApiUrl();
+    const backendUrl = getPythonApiUrl(request);
     const upstream = refresh === "1" || refresh === "true"
       ? `${backendUrl}/api/tickers/all?refresh=1`
       : `${backendUrl}/api/tickers/all`;

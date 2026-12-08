@@ -15,7 +15,6 @@ import { resolveSlowRequestTimeoutMs } from "@/lib/utils/request-timeouts";
 
 export const dynamic = "force-dynamic";
 
-const PYTHON_API_URL = getPythonApiUrl();
 const UPSTREAM_TIMEOUT_MS = resolveSlowRequestTimeoutMs(20_000);
 const hotGet = createHotGetJsonCache({
   freshTtlMs: 30 * 1000,
@@ -36,16 +35,17 @@ async function readJsonBody(request: NextRequest): Promise<Record<string, unknow
   }
 }
 
-function buildCacheKey(userId: string, firebaseAuthHeader: string): string {
-  return `${userId}:${firebaseAuthHeader}`;
+function buildCacheKey(backendUrl: string, userId: string, firebaseAuthHeader: string): string {
+  return `${backendUrl}:${userId}:${firebaseAuthHeader}`;
 }
 
 async function proxyVaultStatus(params: {
+  backendUrl: string;
   userId: string;
   consentToken: string;
   firebaseAuthHeader: string;
 }) {
-  const response = await fetch(`${PYTHON_API_URL}/db/vault/status`, {
+  const response = await fetch(`${params.backendUrl}/db/vault/status`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -74,6 +74,7 @@ async function proxyVaultStatus(params: {
 }
 
 async function handleStatusRequest(params: {
+  request: NextRequest;
   userId: string | null;
   consentToken: string | null;
   firebaseAuthHeader: string | null;
@@ -92,7 +93,8 @@ async function handleStatusRequest(params: {
     );
   }
 
-  const hotCacheKey = buildCacheKey(params.userId, params.firebaseAuthHeader);
+  const backendUrl = getPythonApiUrl(params.request);
+  const hotCacheKey = buildCacheKey(backendUrl, params.userId, params.firebaseAuthHeader);
   const cached = hotGet.read(hotCacheKey);
   if (cached) {
     return NextResponse.json(cached.payload, { status: cached.status });
@@ -106,6 +108,7 @@ async function handleStatusRequest(params: {
 
   try {
     const load = proxyVaultStatus({
+      backendUrl,
       userId: params.userId,
       consentToken: params.consentToken,
       firebaseAuthHeader: params.firebaseAuthHeader,
@@ -141,6 +144,7 @@ async function handleStatusRequest(params: {
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   return handleStatusRequest({
+    request,
     userId: searchParams.get("userId"),
     consentToken: searchParams.get("consentToken"),
     firebaseAuthHeader: request.headers.get("authorization"),
@@ -150,6 +154,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const body = await readJsonBody(request);
   return handleStatusRequest({
+    request,
     userId: typeof body.userId === "string" ? body.userId : null,
     consentToken: typeof body.consentToken === "string" ? body.consentToken : null,
     firebaseAuthHeader: request.headers.get("authorization"),

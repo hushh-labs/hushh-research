@@ -1,6 +1,6 @@
 export type TransientCredentialUse = import("@/lib/pkm/website-credential-lease").WebsiteCredentialLease;
 export type BrowserLoginSelection = import("@/lib/pkm/website-credential-lease").BrowserLoginSelection;
-export type ComputerUseEnvironment = "development" | "uat";
+export type ComputerUseEnvironment = "development" | "uat" | "production";
 
 /** Private, in-memory view of an admitted browser task. No hub transcript payloads. */
 export type ComputerUseBinding = Readonly<{

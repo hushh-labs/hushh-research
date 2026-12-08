@@ -217,7 +217,7 @@ append_optional_secret "${_NEWSAPI_KEY_SECRET}" "NEWSAPI_KEY"
 # Changing canonical :latest before rollout could enable an older one-shot
 # writer. Production stays off until UAT acceptance. The secrets are optional:
 # an environment without them deploys exactly as before.
-if [[ "${_DEPLOY_ENV}" == "dev" || "${_DEPLOY_ENV}" == "uat" ]]; then
+if [[ "${_DEPLOY_ENV}" == "dev" || "${_DEPLOY_ENV}" == "uat" || "${_DEPLOY_ENV}" == "production" ]]; then
   append_optional_secret "HUSSH_SHARED_FILES_ENABLED" "HUSSH_SHARED_FILES_ENABLED"
   append_optional_secret "HUSSH_SHARED_FILES_BUCKET" "HUSSH_SHARED_FILES_BUCKET"
   append_optional_secret "HUSSH_SHARED_CIPHER_BUCKET" "HUSSH_SHARED_CIPHER_BUCKET"
@@ -705,6 +705,8 @@ pod_files_enabled=""
 # stay byte-identical by construction.
 agent_sandbox_cutover_enabled=""
 hub_storage_prefix_base_url=""
+stage_hub_url=""
+stage_hub_storage_prefix_base_url=""
 hub_storage_token_provider=""
 pod_storage_gateway_gcs_bucket=""
 sandbox_edge_public_url=""
@@ -1098,12 +1100,18 @@ sys.exit(0 if required.issubset(names) else 1)
       echo "Production ACE capability closure failed: sandbox-edge-gateway is missing CONSENT_ED25519_PUBLIC_KEYS or OWNER_FEED_ED25519_PUBLIC_KEYS." >&2
       exit 1
     fi
-    hub_url="$(gcloud run services describe "${_BACKEND_SERVICE}" \
+    live_hub_url="$(gcloud run services describe "${_BACKEND_SERVICE}" \
       --region="${_REGION}" --format='value(status.url)' 2>/dev/null || true)"
+    hub_url="${live_hub_url}"
+    if [[ -n "${live_hub_url}" ]]; then
+      stage_hub_url="https://stage---${live_hub_url#https://}"
+      stage_hub_storage_prefix_base_url="${stage_hub_url}/api/one/pod/storage-gateway"
+    fi
     if [[ "${_CLOUD_RUN_NO_TRAFFIC:-false}" == "true" && "${_CLOUD_RUN_TAG:-}" == "stage" && -n "${hub_url}" ]]; then
       hub_url="https://stage---${hub_url#https://}"
     fi
     append_optional_env "HUSSH_HUB_BASE_URL" "${hub_url}"
+    append_optional_env "HUSSH_STAGE_HUB_BASE_URL" "${stage_hub_url}"
     append_optional_env "POD_HUB_IDENTITY_AUTH_ENABLED" "true"
     personal_agent_enabled="true"
     personal_agent_backend="gcp"
@@ -1197,6 +1205,7 @@ append_optional_env "HUSSH_POD_FILES_ENABLED" "${pod_files_enabled}"
 # Dev Confidential Sandbox (ACE) runtime bindings (dev-only; empty elsewhere).
 append_optional_env "HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED" "${agent_sandbox_cutover_enabled}"
 append_optional_env "HUSSH_HUB_STORAGE_PREFIX_BASE_URL" "${hub_storage_prefix_base_url}"
+append_optional_env "HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL" "${stage_hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_HUB_STORAGE_TOKEN_PROVIDER" "${hub_storage_token_provider}"
 append_optional_env "HUSSH_POD_STORAGE_GATEWAY_GCS_BUCKET" "${pod_storage_gateway_gcs_bucket}"
 append_optional_env "HUSSH_SANDBOX_EDGE_PUBLIC_URL" "${sandbox_edge_public_url}"
@@ -1348,8 +1357,9 @@ cmd=(
   "--port=8080"
   "--memory=${_CLOUD_RUN_MEMORY}"
   "--cpu=${_CLOUD_RUN_CPU}"
-  # Preserve main's shared-runtime warmup/background CPU contract.
+  # Preserve main's shared-runtime warmup/background CPU contract plus startup boost.
   "--no-cpu-throttling"
+  "--cpu-boost"
   "--concurrency=${_CLOUD_RUN_CONCURRENCY}"
   "--timeout=3600"
   "--session-affinity"

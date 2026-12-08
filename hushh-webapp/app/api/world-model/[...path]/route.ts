@@ -20,7 +20,7 @@ async function proxyWorldModelRequest(
     const { path } = await paramsPromise;
     const pathStr = path.join("/");
     const query = request.nextUrl.search;
-    const backendUrl = `${getPythonApiUrl()}/api/world-model/${pathStr}${query}`;
+    const backendUrl = `${getPythonApiUrl(request)}/api/world-model/${pathStr}${query}`;
 
     const authHeader = request.headers.get("Authorization") || "";
     const headers = createUpstreamHeaders(requestId, {

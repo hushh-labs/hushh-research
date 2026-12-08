@@ -453,6 +453,7 @@ export async function POST(
           body: "List-Unsubscribe=One-Click",
           signal: AbortSignal.timeout(10_000),
         },
+        request,
       );
       if ([400, 404, 410].includes(upstream.status)) {
         void upstream.body?.cancel().catch(() => undefined);
@@ -504,6 +505,7 @@ export async function POST(
           body: "List-Unsubscribe=One-Click",
           signal: AbortSignal.timeout(10_000),
         },
+        request,
       );
       if ([400, 404, 410].includes(upstream.status)) {
         void upstream.body?.cancel().catch(() => undefined);

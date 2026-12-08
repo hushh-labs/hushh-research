@@ -8,7 +8,6 @@ import { VAULT_WRITE_PROTOCOL_VERSION } from "@/lib/vault/write-protocol-version
 
 export const dynamic = "force-dynamic";
 
-const PYTHON_API_URL = getPythonApiUrl();
 
 export async function POST(request: NextRequest) {
   try {
@@ -70,7 +69,7 @@ export async function POST(request: NextRequest) {
       request.headers.get("x-client-version") ||
       VAULT_WRITE_PROTOCOL_VERSION;
 
-    const response = await fetch(`${PYTHON_API_URL}/db/vault/wrapper/upsert`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/db/vault/wrapper/upsert`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

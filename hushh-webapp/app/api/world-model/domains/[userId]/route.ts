@@ -7,8 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
 export async function GET(
   request: NextRequest,
@@ -19,7 +18,7 @@ export async function GET(
     const authHeader = request.headers.get("Authorization") || "";
 
     const response = await fetch(
-      `${BACKEND_URL}/api/world-model/domains/${userId}`,
+      `${getPythonApiUrl(request)}/api/world-model/domains/${userId}`,
       {
         headers: {
           "Content-Type": "application/json",

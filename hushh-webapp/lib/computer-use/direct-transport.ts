@@ -133,7 +133,11 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
       throw new Error("BROWSER_RESPONSE_REFUSED");
     }
   }
-  if (source.environment !== "development" && source.environment !== "uat") {
+  if (
+    source.environment !== "development" &&
+    source.environment !== "uat" &&
+    source.environment !== "production"
+  ) {
     throw new Error("BROWSER_RESPONSE_REFUSED");
   }
   const binding: ComputerUseBinding = {

@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
     const response = await fetchPythonApi(`/api/market/quotes?${new URLSearchParams({ symbols })}`, {
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
       cache: "no-store",
-    });
+    }, request);
     return NextResponse.json(await response.json(), {
       status: response.status,
       headers: { "Cache-Control": "no-store" },

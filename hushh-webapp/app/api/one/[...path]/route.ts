@@ -277,7 +277,7 @@ function resolveUpstreamSignal(
 async function proxyRequest(request: NextRequest, params: { path: string[] }) {
   const requestId = resolveRequestId(request);
   const path = params.path.join("/");
-  const url = `${getPythonApiUrl()}/api/one/${path}${request.nextUrl.search}`;
+  const url = `${getPythonApiUrl(request)}/api/one/${path}${request.nextUrl.search}`;
   const authHeader = request.headers.get("authorization");
   const hushhConsentHeader = request.headers.get("x-hushh-consent");
   // The owner's chat key (derived in the browser from the vault key). Chat

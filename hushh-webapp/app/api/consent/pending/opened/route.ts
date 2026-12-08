@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const response = await fetch(
-      `${getPythonApiUrl()}/api/consent/pending/opened`,
+      `${getPythonApiUrl(request)}/api/consent/pending/opened`,
       {
         method: "POST",
         headers: createUpstreamHeaders(requestId, {

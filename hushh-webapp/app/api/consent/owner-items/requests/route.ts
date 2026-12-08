@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
   try { body = await request.json(); }
   catch { return withRequestIdJson(requestId, { error: "Invalid owner item request" }, { status: 400, headers }); }
   try {
-    const response = await fetch(`${getPythonApiUrl()}/api/consent/owner-items/requests`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/api/consent/owner-items/requests`, {
       method: "POST", cache: "no-store",
       headers: createUpstreamHeaders(requestId, { "Content-Type": "application/json", Authorization: request.headers.get("authorization") ?? "" }),
       body: JSON.stringify(body),

@@ -139,7 +139,8 @@ def test_uat_enables_temporary_card_sharing_with_its_encryption_key() -> None:
     manifest = _read(REPO_ROOT / "consent-protocol/db/release_migration_manifest.json")
     assert '"302_wallet_temporary_card_access.sql"' in manifest
     production = _read(REPO_ROOT / ".github/workflows/deploy-production.yml")
-    assert "_WALLET_CARD_ACCESS_ENABLED=true" not in production
+    assert "_WALLET_CARD_ACCESS_ENABLED=true" in production
+    assert "_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET=DIRECT_MESSAGE_ENCRYPTION_KEY_V1" in production
 
 
 @pytest.mark.parametrize(

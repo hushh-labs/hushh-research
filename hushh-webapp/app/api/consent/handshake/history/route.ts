@@ -15,7 +15,7 @@ const UPSTREAM_TIMEOUT_MS = resolveSlowRequestTimeoutMs(15_000);
 export async function GET(request: NextRequest) {
   const requestId = resolveRequestId(request);
   const authHeader = request.headers.get("authorization") || "";
-  const targetUrl = `${getPythonApiUrl()}/api/consent/handshake/history${request.nextUrl.search}`;
+  const targetUrl = `${getPythonApiUrl(request)}/api/consent/handshake/history${request.nextUrl.search}`;
 
   try {
     const response = await fetch(targetUrl, {

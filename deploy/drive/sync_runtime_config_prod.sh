@@ -40,6 +40,7 @@ if [[ -n "${NEARBY_CHECK_IN_COHORT:-}" ]]; then nearby_mode=production; fi
   --drive-document-indexing "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
   --drive-four-group-index "false" \
   --drive-document-sharing "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
+  --gmail-chat-reads "true" \
   --google-drive-chat-reads "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
   --connector-production-all-users "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
   --curated-mcp-connectors "$PROD_CURATED_MCP_CONNECTORS" \
@@ -48,10 +49,12 @@ if [[ -n "${NEARBY_CHECK_IN_COHORT:-}" ]]; then nearby_mode=production; fi
   --consent-center-summary-v2-enabled "${CONSENT_CENTER_SUMMARY_V2_ENABLED:-true}" \
   --hushh-trusted-device-enabled "${HUSSH_TRUSTED_DEVICE_ENABLED:-false}" \
   --hushh-tech-client-enabled "false" \
-  --one-voice-mail-reply-enabled "false" \
-  --one-voice-mail-schedule-send-enabled "false" \
-  --one-voice-mail-drafts-enabled "false" \
+  --one-voice-mail-reply-enabled "true" \
+  --one-voice-mail-schedule-send-enabled "true" \
+  --one-voice-mail-drafts-enabled "true" \
   --mail-scheduled-drain-enabled "false" \
+  --one-business-directory-enabled "true" \
+  --one-profile-research-enabled "true" \
   --hushh-tech-allowed-consent-scopes "" \
   --one-location-nearby-presence-mode "${nearby_mode}" \
   --one-location-nearby-presence-cohort "${NEARBY_CHECK_IN_COHORT:-}" \
