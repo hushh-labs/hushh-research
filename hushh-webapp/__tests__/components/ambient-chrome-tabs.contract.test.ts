@@ -78,7 +78,7 @@ describe("tabbed ambient chrome contract", () => {
     const tabbed = resolveTopShellGeometryStyle({ hasTabs: true });
 
     expect(plain["--top-fade-active"]).toBe("22px");
-    expect(tabbed["--top-fade-active"]).toBe("20px");
+    expect(tabbed["--top-fade-active"]).toBe("0px");
     expect(plain["--top-tabs-total"]).toBe("0px");
     expect(tabbed["--top-tabs-total"]).toBe(
       "calc(var(--top-tabs-h) + var(--top-tabs-gap))",

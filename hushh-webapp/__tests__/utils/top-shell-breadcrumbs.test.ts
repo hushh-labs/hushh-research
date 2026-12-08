@@ -709,7 +709,7 @@ describe("top shell breadcrumbs", () => {
       // No origin → Agents dashboard.
       expect(resolveTopShellBreadcrumb(path)).toEqual({
         backHref: "/one",
-        width: "profile",
+        width: path === "/one/location" ? "agent" : "profile",
         align: "center",
         items: expectedItems,
       });
@@ -720,7 +720,7 @@ describe("top shell breadcrumbs", () => {
         const fromOne = new URLSearchParams({ from: origin });
         expect(resolveTopShellBreadcrumb(path, fromOne)).toEqual({
           backHref: origin,
-          width: "profile",
+          width: path === "/one/location" ? "agent" : "profile",
           align: "center",
           items: expectedItems,
         });
@@ -784,7 +784,7 @@ describe("top shell breadcrumbs", () => {
       params.set("action", action);
       expect(resolveTopShellBreadcrumb("/one/location", params)).toEqual({
         backHref: "/one/location?view=now",
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
           { label: "One", href: "/one" },
@@ -805,7 +805,7 @@ describe("top shell breadcrumbs", () => {
       resolveTopShellBreadcrumb("/one/location", fromNearbyCheckIn),
     ).toEqual({
       backHref: "/one/location/check-in",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [
         { label: "One", href: "/one" },
@@ -830,7 +830,7 @@ describe("top shell breadcrumbs", () => {
     fromProfile.set("action", "check-in");
     expect(resolveTopShellBreadcrumb("/one/location", fromProfile)).toEqual({
       backHref: "/one/location?view=now",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [
         { label: "Profile", href: "/one/profile" },
