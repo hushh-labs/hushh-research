@@ -48,7 +48,7 @@ def _progress(qualified_count: int, earned_keys: list[str]):
 
     def execute(query, params=None):
         sql = str(query)
-        if "FROM one_referral_relationships" in sql:
+        if "FROM one_referral_visible_relationships" in sql:
             return _Result([SimpleNamespace(total=qualified_count)])
         if "FROM one_referral_milestone_entitlements" in sql:
             return _Result(

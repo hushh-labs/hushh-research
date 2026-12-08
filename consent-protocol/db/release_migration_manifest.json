@@ -411,7 +411,10 @@
     "476_open_ended_answer_revocation_and_disposal.sql",
     "477_unified_shared_ciphertext_envelopes.sql",
     "478_live_file_grants.sql",
-    "479_one_lifecycle_reminder_emails.sql"
+    "479_one_lifecycle_reminder_emails.sql",
+    "480_one_referral_activity_period.sql",
+    "481_one_referral_presence.sql",
+    "482_one_referral_domain_completions.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -419,7 +422,8 @@
       "360_uat_drive_collection_retirement.sql",
       "438_uat_legacy_generation_settlement.sql",
       "455_uat_account_cleanup_prior_drive_revocation.sql",
-      "459_feed_request_realtime.sql"
+      "459_feed_request_realtime.sql",
+      "483_one_matrix_referral_period_reader.sql"
     ]
   },
   "groups": {
@@ -880,6 +884,10 @@
     "475_open_ended_negotiation_escrow_and_push.sql": "rollback/475_open_ended_negotiation_escrow_and_push.rollback.sql",
     "476_open_ended_answer_revocation_and_disposal.sql": "rollback/476_open_ended_answer_revocation_and_disposal.rollback.sql",
     "477_unified_shared_ciphertext_envelopes.sql": "rollback/477_unified_shared_ciphertext_envelopes.rollback.sql",
-    "478_live_file_grants.sql": "rollback/478_live_file_grants.rollback.sql"
+    "478_live_file_grants.sql": "rollback/478_live_file_grants.rollback.sql",
+    "480_one_referral_activity_period.sql": "rollback/480_one_referral_activity_period.rollback.sql",
+    "481_one_referral_presence.sql": "rollback/481_one_referral_presence.rollback.sql",
+    "482_one_referral_domain_completions.sql": "rollback/482_one_referral_domain_completions.rollback.sql",
+    "483_one_matrix_referral_period_reader.sql": "rollback/483_one_matrix_referral_period_reader.rollback.sql"
   }
 }

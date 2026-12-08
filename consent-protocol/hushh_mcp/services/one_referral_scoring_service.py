@@ -249,6 +249,25 @@ def process_one_job(job: dict) -> dict:
                 return {"status": "skipped", "reason": "account_deleted"}
 
             settings: ProgramSettings = get_program_settings_at(relationship.qualified_at)
+            from hushh_mcp.services.one_referral_period_service import active_period
+
+            period = active_period(connection)
+            if (
+                period
+                and not connection.execute(
+                    text(
+                        "SELECT 1 FROM one_referral_visible_relationships WHERE id=CAST(:rid AS UUID)"
+                    ),
+                    {"rid": relationship_id},
+                ).fetchone()
+            ):
+                connection.execute(
+                    text("""UPDATE one_referral_scoring_jobs SET status='completed',
+                      error_code='outside_scoring_period',updated_at=NOW()
+                      WHERE job_id=CAST(:jid AS UUID)"""),
+                    {"jid": job_id},
+                )
+                return {"status": "skipped", "reason": "outside_scoring_period"}
             award = points_for_qualification(
                 relationship.qualified_at, settings.points, settings.flash_windows
             )
@@ -257,8 +276,9 @@ def process_one_job(job: dict) -> dict:
                     """
                     INSERT INTO one_referral_score_events
                       (user_id, relationship_id, event_type, points, coins, settings_version, idempotency_key,created_at)
-                    VALUES
-                      (:uid, CAST(:rid AS UUID), :event_type, :points, :points, :version, :idempotency_key,:occurred_at)
+                    SELECT :uid, CAST(:rid AS UUID), :event_type, :points, :points,
+                      :version, :idempotency_key,:occurred_at
+                    WHERE NOT EXISTS(SELECT 1 FROM one_referral_active_period)
                     ON CONFLICT (idempotency_key) DO NOTHING
                     """
                 ),
@@ -315,7 +335,7 @@ def process_one_job(job: dict) -> dict:
 
     return {
         "status": "completed",
-        "event_type": award.event_type,
+        "event_type": "verified_activity_period" if period else award.event_type,
         "streak_awards": len(new_awards),
         "contributed_circle_id": contributing_circle_id,
         "milestones_issued": [m["milestone_key"] for m in milestones_issued],
@@ -424,7 +444,7 @@ def get_cumulative_score(user_id: str) -> int:
     with get_db_connection() as connection:
         row = connection.execute(
             text(
-                "SELECT COALESCE(SUM(points), 0) AS total FROM one_referral_score_events WHERE user_id = :uid"
+                "SELECT COALESCE(SUM(points), 0) AS total FROM one_referral_visible_scores WHERE user_id = :uid"
             ),
             {"uid": user_id},
         ).fetchone()
@@ -443,9 +463,9 @@ _LEADERBOARD_COHORT_SQL = f"""
             FROM actor_profiles p
             LEFT JOIN (
               SELECT user_id,SUM(points) AS total,MIN(created_at) FILTER(WHERE points>0) AS earliest
-              FROM one_referral_score_events WHERE id<=:watermark GROUP BY user_id
+              FROM one_referral_visible_scores WHERE id<=:watermark GROUP BY user_id
             ) s ON s.user_id=p.user_id
-            WHERE (s.total>0 OR EXISTS(SELECT 1 FROM one_referral_relationships r
+            WHERE (s.total>0 OR EXISTS(SELECT 1 FROM one_referral_visible_relationships r
               WHERE r.referrer_user_id=p.user_id AND {JOINED_REFERRAL_PREDICATE}))
               AND NOT EXISTS(SELECT 1 FROM account_deletion_tombstones t
                 WHERE t.user_id_hash='sha256:'||encode(sha256(convert_to(p.user_id,'UTF8')),'hex'))
@@ -472,6 +492,12 @@ def publish_leaderboard_snapshot(limit: int | None = None) -> LeaderboardPublish
             and latest.source_event_id == watermark
             and (_now() - latest.generated_at).total_seconds() < 60
             and latest.settings_version == settings.version
+            and connection.execute(
+                text("""SELECT period_id IS NOT DISTINCT FROM
+                    (SELECT period_id FROM one_referral_active_period)
+                    FROM one_referral_leaderboard_snapshots WHERE snapshot_id=:sid"""),
+                {"sid": latest.snapshot_id},
+            ).scalar()
             and not connection.execute(
                 text(f"""WITH cohort AS ({_LEADERBOARD_COHORT_SQL}), ranked AS (
                   SELECT user_id,total,ROW_NUMBER() OVER(ORDER BY total DESC,earliest,user_id) AS rank FROM cohort
@@ -487,8 +513,9 @@ def publish_leaderboard_snapshot(limit: int | None = None) -> LeaderboardPublish
             )
         snapshot = connection.execute(
             text("""
-          INSERT INTO one_referral_leaderboard_snapshots(settings_version,entry_count,source_event_id)
-          VALUES(:version,0,:watermark) RETURNING snapshot_id,generated_at
+          INSERT INTO one_referral_leaderboard_snapshots(settings_version,entry_count,source_event_id,period_id)
+          VALUES(:version,0,:watermark,(SELECT period_id FROM one_referral_active_period))
+          RETURNING snapshot_id,generated_at
         """),
             {"version": settings.version, "watermark": watermark},
         ).fetchone()

@@ -32,6 +32,7 @@ vi.mock("@/lib/services/account-identity-service", () => ({
 
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
+import { subscribeReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -42,6 +43,46 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+describe("persisted setup completion presence signal", () => {
+  it("does not wake on optimistic local setup, then wakes after server-confirmed completion", async () => {
+    apiJsonMock.mockReset();
+    const response = deferred<{ userId: string; setupCompleted: boolean }>();
+    apiJsonMock.mockReturnValue(response.promise);
+    const changed = vi.fn();
+    const unsubscribe = subscribeReferralPresenceEligibilityChanged(changed);
+    try {
+      PreVaultUserStateService.primeSetupResolved({ userId: "presence-setup-owner", skipped: false });
+      const saving = PreVaultUserStateService.updatePreVaultState(
+        "presence-setup-owner", { setupCompleted: true }, { idToken: "synthetic-token" },
+      );
+      expect(changed).not.toHaveBeenCalled();
+      response.resolve({ userId: "presence-setup-owner", setupCompleted: true });
+      await saving;
+      expect(changed).toHaveBeenCalledExactlyOnceWith("presence-setup-owner");
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("does not wake presence after a failed or unconfirmed setup write", async () => {
+    const changed = vi.fn();
+    const unsubscribe = subscribeReferralPresenceEligibilityChanged(changed);
+    try {
+      apiJsonMock.mockReset().mockRejectedValueOnce(new Error("unavailable"));
+      await expect(PreVaultUserStateService.updatePreVaultState(
+        "presence-unconfirmed-owner", { setupCompleted: true }, { idToken: "synthetic-token" },
+      )).rejects.toThrow("unavailable");
+      apiJsonMock.mockResolvedValueOnce({ userId: "presence-unconfirmed-owner", setupCompleted: false });
+      await PreVaultUserStateService.updatePreVaultState(
+        "presence-unconfirmed-owner", { setupCompleted: true }, { idToken: "synthetic-token" },
+      );
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+});
 
 describe("PreVaultUserStateService.bootstrapState", () => {
   beforeEach(() => {

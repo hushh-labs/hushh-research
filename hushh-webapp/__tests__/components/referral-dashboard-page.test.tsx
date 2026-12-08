@@ -315,6 +315,63 @@ describe("ReferralDashboardPage", () => {
     for (const icon of earnings) expect(icon.querySelector('[opacity="0.2"]')).toBeNull();
   });
 
+  it.each(["verified_sources", "all_features"] as const)("explains active-period qualification and scope %s without legacy bonuses", async scope => {
+    mocks.getPolicy.mockResolvedValue({ version: 5,
+      scoring_period: { period_id: "fresh", starts_at: "2026-12-08T00:00:00Z", points_per_completion: 10,
+        required_active_seconds: 900, qualification_rule: "completed_activity_or_active_time", coverage_scope: scope },
+      points: { qualified_referral_points: 100, flash_window_total_points: 200, agent_usage_points: 10 },
+      streak_rules: { run_length_days: 3, bonus_points: 15 }, challenge_duration_days: 7, weekly_prizes_enabled: false });
+    render(<ReferralDashboardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "How it works" }));
+    expect(await screen.findByText("After setup, a referral qualifies after 15 active minutes or one verified completed action.")).toBeInTheDocument();
+    expect(screen.getByText("They sign up: In progress")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Verified completed actions" })).toBeInTheDocument();
+    expect(screen.getByText("+10")).toBeInTheDocument();
+    expect(screen.getByText("No referral or streak bonuses apply in this period.")).toBeInTheDocument();
+    expect(screen.getByText("Past earned rewards are retained.")).toBeInTheDocument();
+    expect(screen.queryByText("100 coins")).toBeNull();
+    expect(screen.queryByText("Keep your streak")).toBeNull();
+    expect(screen.queryByText("Flash boost")).toBeNull();
+    const notice = screen.queryByText("UAT counts only actions with a verified database completion. Other activity is not included yet.");
+    if (scope === "verified_sources") expect(notice).toBeInTheDocument();
+    else expect(notice).toBeNull();
+  });
+
+  it.each(["verified_sources", "all_features"] as const)("uses the same active-period rules and scope %s in the native workspace", async scope => {
+    const bootstrap = Object.getOwnPropertyDescriptor(window, "__HUSHH_NATIVE_DRAWER_BOOTSTRAP__");
+    Object.defineProperty(window, "__HUSHH_NATIVE_DRAWER_BOOTSTRAP__", { configurable: true,
+      value: { contractVersion: 1, enabled: true, coherentShell: true } });
+    mocks.getPolicy.mockResolvedValue({ version: 5,
+      scoring_period: { period_id: "fresh", starts_at: "2026-12-08T00:00:00Z", points_per_completion: 10,
+        required_active_seconds: 900, qualification_rule: "completed_activity_or_active_time", coverage_scope: scope },
+      points: { qualified_referral_points: 100, flash_window_total_points: 200, agent_usage_points: 10 },
+      streak_rules: { run_length_days: 3, bonus_points: 15 }, challenge_duration_days: 7, weekly_prizes_enabled: false });
+    publishValidatedAuthSessionOwner("user-a");
+    try {
+      render(<VaultContext.Provider value={{ vaultOwnerToken: "synthetic-owner-token" } as never}>
+        <ReferralDashboardPage />
+      </VaultContext.Provider>);
+      const rules = mocks.workspaceOptions!.content.sections.flatMap(section => section.rows)
+        .find(row => row.label === "How it works")!;
+      await act(async () => { await mocks.workspaceOptions!.actions.get(rules.id)!({} as never); });
+      const rows = mocks.workspaceOptions!.content.sections.flatMap(section => section.rows);
+      expect(rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ label: "They sign up: In progress" }),
+        expect.objectContaining({ detail: "After setup, a referral qualifies after 15 active minutes or one verified completed action." }),
+        expect.objectContaining({ label: "Verified completed actions", detail: "+10 points per completed action. Counted once when an action completes successfully." }),
+        expect.objectContaining({ detail: "No referral or streak bonuses apply in this period." }),
+        expect.objectContaining({ detail: "Past earned rewards are retained." }),
+      ]));
+      expect(rows.some(row => row.label === "Keep your streak" || row.label === "Flash boost" || row.label === "Earn 100 coins")).toBe(false);
+      expect(rows.some(row => row.label === "UAT activity coverage" && row.detail ===
+        "UAT counts only actions with a verified database completion. Other activity is not included yet.")).toBe(scope === "verified_sources");
+    } finally {
+      publishValidatedAuthSessionOwner(null);
+      if (bootstrap) Object.defineProperty(window, "__HUSHH_NATIVE_DRAWER_BOOTSTRAP__", bootstrap);
+      else Reflect.deleteProperty(window, "__HUSHH_NATIVE_DRAWER_BOOTSTRAP__");
+    }
+  });
+
   it("renders a configured catalogue without imposing frontend thresholds", async () => {
     mocks.getMilestones.mockResolvedValue({
       joined_referral_count: 0, earned: [],
