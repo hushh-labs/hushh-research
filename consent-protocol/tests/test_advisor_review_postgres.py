@@ -117,8 +117,7 @@ def directory_advisor_db(finance_db, monkeypatch):  # noqa: F811
             ALTER TABLE marketplace_public_profiles ADD COLUMN user_id text,
               ADD COLUMN display_name text, ADD COLUMN is_discoverable boolean,
               ADD COLUMN metadata jsonb DEFAULT '{}'::jsonb;
-            ALTER TABLE ria_profiles ADD COLUMN display_name text, ADD COLUMN bio text,
-              ADD COLUMN finra_crd text, ADD COLUMN services_offered text[];
+            ALTER TABLE ria_profiles ADD COLUMN bio text, ADD COLUMN services_offered text[];
             ALTER TABLE one_location_recipient_keys ADD COLUMN algorithm text;
             ALTER TABLE vault_keys ADD COLUMN vault_status text DEFAULT 'active',
               ADD COLUMN environment_enrolled_at timestamptz;
