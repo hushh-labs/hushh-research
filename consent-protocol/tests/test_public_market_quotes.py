@@ -207,6 +207,42 @@ async def test_batch_uses_the_chart_endpoint_and_not_the_401_quote_endpoint(monk
 
 
 @pytest.mark.asyncio
+async def test_brk_class_quotes_reach_the_public_route_under_each_requested_symbol(
+    monkeypatch, isolated_cache, regular_session_clock
+):
+    requested = ["BRK.B", "BRK-B", "BRK.A", "2222.SR", "RELIANCE.NS", "VOD.L", "BAD"]
+    seen = []
+
+    def handler(request):
+        symbol = request.url.path.rsplit("/", 1)[-1]
+        seen.append(symbol)
+        if symbol in ("BRK.B", "BRK.A"):
+            return httpx.Response(404)
+        # A successful response for a different instrument must never supply BAD's price.
+        meta_symbol = "OTHER" if symbol == "BAD" else symbol
+        return httpx.Response(200, json=_chart(meta_symbol, 10.0, 8.0))
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_client(handler))
+    monkeypatch.setattr(fetchers, "_get_cached_market_data", lambda key: None)
+    cached_symbols = []
+    monkeypatch.setattr(
+        fetchers,
+        "_set_cached_market_data",
+        lambda key, quote, ttl, timestamp: cached_symbols.append(quote["ticker"]),
+    )
+    monkeypatch.setattr(
+        market_quotes, "fetch_market_data_batch", fetchers._legacy_fetch_market_data_batch
+    )
+    result = await market_quotes.public_market_quotes(symbols=",".join(requested))
+
+    assert [row["symbol"] for row in result["quotes"]] == requested[:-1]
+    assert sorted(seen) == sorted(["BRK-B", "BRK-A", "2222.SR", "RELIANCE.NS", "VOD.L", "BAD"])
+    assert cached_symbols == requested[:-1]
+    assert [row["price"] for row in result["quotes"]] == [10.0] * 6
+    assert (await fetchers._fetch_yahoo_quote_fast("BRK.B"))["ticker"] == "BRK.B"
+
+
+@pytest.mark.asyncio
 async def test_one_bad_symbol_does_not_blank_the_batch(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         if "BAD" in str(request.url):
