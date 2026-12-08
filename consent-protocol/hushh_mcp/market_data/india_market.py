@@ -12,7 +12,7 @@ import math
 import re
 import urllib.parse
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from email.utils import parsedate_to_datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -245,6 +245,7 @@ def parse_nse_chart(chart: dict[str, Any], name: str) -> dict[str, Any] | None:
     """One NSE stock: price now, and the change against the previous session's close."""
     meta = chart.get("meta") or {}
     closes = (((chart.get("indicators") or {}).get("quote") or [{}])[0]).get("close") or []
+    zone: tzinfo
     try:
         zone = ZoneInfo(meta.get("exchangeTimezoneName") or "Asia/Kolkata")
     except Exception:
