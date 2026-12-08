@@ -2,6 +2,7 @@
 
 from calendar import monthrange
 from datetime import date, datetime, timedelta
+from typing import TypedDict, TypeGuard
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.tools.tool_context import ToolContext
@@ -9,6 +10,12 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.agents.calendar.read_projection import turn_instant
 
 GOAL_PLAN_TOOL = "propose_goal_plan"
+
+
+class GoalPlanApproach(TypedDict):
+    label: str
+    tradeoff: str
+    steps: list[str]
 
 
 def propose_goal_plan(
@@ -20,6 +27,7 @@ def propose_goal_plan(
     target_after_count: int = 0,
     target_after_unit: str = "",
     tool_context: ToolContext | None = None,
+    approaches: list[GoalPlanApproach] | None = None,
 ) -> dict:
     """Draft a goal when the person wants to plan or create one in Chat.
 
@@ -31,6 +39,12 @@ def propose_goal_plan(
     owner-actionable. Never recommend specific lenders, interest rates,
     securities, tax positions, or medical or legal actions. Prefer collecting
     facts, defining requirements, and preparing questions for professionals.
+
+    Offer one checklist by default. When two approaches are both workable
+    with the information the person shared and differ in a meaningful trade-off,
+    pass exactly two approaches for the same goal and target date, with an
+    empty steps list. Give each a short label, one sentence explaining its
+    trade-off, and one to eight concrete tasks. Let the person choose in review.
 
     Pass target_date as YYYY-MM-DD, or use target_after_count and
     target_after_unit (days, weeks, months, or years) for an exact offset from
@@ -60,7 +74,7 @@ def propose_goal_plan(
             resolved_date = None
     except (OverflowError, ValueError):
         return {"status": "invalid_proposal"}
-    return _build_goal_plan(title, outcome, steps, category, resolved_date)
+    return _build_goal_plan(title, outcome, steps, category, resolved_date, approaches)
 
 
 def _owner_local_today(context: ToolContext | None) -> date | None:
@@ -99,8 +113,55 @@ def _parse_target_date(value: object) -> date | None:
     return parsed if parsed.isoformat() == value else None
 
 
+def _valid_steps(steps: object) -> TypeGuard[list[str]]:
+    return (
+        isinstance(steps, list)
+        and len(steps) <= 8
+        and all(isinstance(step, str) and step.strip() and len(step) <= 240 for step in steps)
+    )
+
+
+def _reviewed_approaches(value: object) -> list[GoalPlanApproach] | None:
+    if not isinstance(value, list) or len(value) != 2:
+        return None
+    result: list[GoalPlanApproach] = []
+    for item in value:
+        if not isinstance(item, dict):
+            return None
+        label, tradeoff, steps = item.get("label"), item.get("tradeoff"), item.get("steps")
+        if (
+            not isinstance(label, str)
+            or not label.strip()
+            or len(label) > 120
+            or not isinstance(tradeoff, str)
+            or not tradeoff.strip()
+            or len(tradeoff) > 200
+            or not _valid_steps(steps)
+            or not steps
+        ):
+            return None
+        result.append(
+            {
+                "label": label.strip(),
+                "tradeoff": tradeoff.strip(),
+                "steps": [step.strip() for step in steps],
+            }
+        )
+    first, second = result
+    if first["label"].casefold() == second["label"].casefold() or {
+        step.casefold() for step in first["steps"]
+    } == {step.casefold() for step in second["steps"]}:
+        return None
+    return result
+
+
 def _build_goal_plan(
-    title: object, outcome: object, steps: object, category: object, target_date: object = None
+    title: object,
+    outcome: object,
+    steps: object,
+    category: object,
+    target_date: object = None,
+    approaches: object = None,
 ) -> dict:
     if (
         not isinstance(title, str)
@@ -112,19 +173,26 @@ def _build_goal_plan(
         or not isinstance(category, str)
         or len(category) > 80
         or (target_date is not None and _parse_target_date(target_date) is None)
-        or not isinstance(steps, list)
-        or len(steps) > 8
-        or any(not isinstance(step, str) or not step.strip() or len(step) > 240 for step in steps)
+        or not _valid_steps(steps)
     ):
         return {"status": "invalid_proposal"}
+    normalized_steps = [step.strip() for step in steps]
+    paths = None
+    if approaches is not None:
+        paths = _reviewed_approaches(approaches)
+        if paths is None or (normalized_steps and normalized_steps != paths[0]["steps"]):
+            return {"status": "invalid_proposal"}
+        # Current clients show both paths. Older clients still receive one complete checklist.
+        normalized_steps = paths[0]["steps"]
     return {
         "status": "proposal_ready",
         "type": "goals.plan",
         "title": title.strip(),
         "outcome": outcome.strip(),
         "category": category.strip() or None,
-        "steps": [step.strip() for step in steps],
+        "steps": normalized_steps,
         **({"target_date": target_date} if target_date is not None else {}),
+        **({"approaches": paths} if paths is not None else {}),
     }
 
 
@@ -143,5 +211,6 @@ def goal_plan_proposal_from_result(result: object) -> dict | None:
         payload.get("steps"),
         category if category is not None else "",
         payload.get("target_date"),
+        payload.get("approaches"),
     )
     return proposal if proposal["status"] == "proposal_ready" else None

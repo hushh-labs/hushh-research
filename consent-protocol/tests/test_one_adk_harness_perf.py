@@ -917,13 +917,65 @@ def test_goal_target_rejects_past_invalid_and_conflicting_dates():
     ) == {"status": "invalid_proposal"}
 
 
+def test_goal_plan_tool_offers_two_approaches_with_a_legacy_checklist():
+    from google.adk.tools.function_tool import FunctionTool
+
+    from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+
+    schema = FunctionTool(propose_goal_plan)._get_declaration().parameters_json_schema
+    assert schema["required"] == ["title", "outcome", "steps"]
+    assert "approaches" in schema["properties"]
+    assert "tool_context" not in schema["properties"]
+
+    primary = {
+        "label": "Save and buy",
+        "tradeoff": "Requires more savings before purchase.",
+        "steps": ["Set a savings goal", "Compare ownership costs"],
+    }
+    alternative = {
+        "label": "Compare financing",
+        "tradeoff": "Compare the total cost across loan terms.",
+        "steps": ["Request comparable quotes"],
+    }
+    args = ("Buy a car", "Choose and purchase a car", [])
+    context = SimpleNamespace(
+        state={
+            "temp:hussh:turn_started_at": datetime.fromisoformat(
+                "2026-12-08T20:00:00+00:00"
+            ).timestamp(),
+            "hussh:timezone": "Asia/Kolkata",
+        }
+    )
+    proposal = propose_goal_plan(
+        *args, target_date="2028-12-09", approaches=[primary, alternative], tool_context=context
+    )
+    assert proposal["status"] == "proposal_ready"
+    assert proposal["steps"] == primary["steps"]
+    assert proposal["approaches"] == [primary, alternative]
+    assert proposal["target_date"] == "2028-12-09"
+
+    # Reordering the same tasks does not create a second approach.
+    duplicate = {**alternative, "steps": list(reversed(primary["steps"]))}
+    assert propose_goal_plan(*args, approaches=[primary, duplicate]) == {
+        "status": "invalid_proposal"
+    }
+    assert propose_goal_plan(*args, approaches=[primary]) == {"status": "invalid_proposal"}
+    assert propose_goal_plan(*args, approaches=[primary, alternative, duplicate]) == {
+        "status": "invalid_proposal"
+    }
+    too_many = {**alternative, "steps": [f"Task {index}" for index in range(9)]}
+    assert propose_goal_plan(*args, approaches=[primary, too_many]) == {
+        "status": "invalid_proposal"
+    }
+
+
 def test_native_goal_plan_projects_only_valid_review_fields():
     from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, propose_goal_plan
 
     proposal = propose_goal_plan(
         "Plan launch",
         "Agenda approved",
-        ["Draft agenda"],
+        [],
         target_date="2028-02-29",
         tool_context=SimpleNamespace(
             state={
@@ -931,8 +983,20 @@ def test_native_goal_plan_projects_only_valid_review_fields():
                     "2026-12-08T20:00:00+00:00"
                 ).timestamp(),
                 "hussh:timezone": "Asia/Kolkata",
-            }
+            },
         ),
+        approaches=[
+            {
+                "label": "Write first",
+                "tradeoff": "Review a complete agenda.",
+                "steps": ["Draft agenda"],
+            },
+            {
+                "label": "Meet first",
+                "tradeoff": "Collect priorities early.",
+                "steps": ["Interview the team"],
+            },
+        ],
     )
 
     def event(result):
@@ -945,13 +1009,22 @@ def test_native_goal_plan_projects_only_valid_review_fields():
             ),
         )
 
-    source = event({"result": {**proposal, "taskIds": ["untrusted-id"]}})
+    tampered = {
+        **proposal,
+        "taskIds": ["untrusted-id"],
+        "approaches": [
+            proposal["approaches"][0],
+            {**proposal["approaches"][1], "target_date": "2029-01-01", "taskIds": ["untrusted-id"]},
+        ],
+    }
+    source = event({"result": tampered})
     projected = json.loads(encode_native_chat_output(source)[6:])
     assert projected["content"]["parts"] == [
         {"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}}
     ]
     assert encode_native_chat_output(event({**proposal, "steps": [""]})) == b""
     assert encode_native_chat_output(event({**proposal, "target_date": "2027-02-29"})) == b""
+    assert encode_native_chat_output(event({**proposal, "approaches": []})) == b""
     assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
 
 

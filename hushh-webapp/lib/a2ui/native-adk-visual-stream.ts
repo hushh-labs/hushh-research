@@ -2,8 +2,7 @@ import { parseSSEBlocks } from "../streaming/sse-parser";
 import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
 import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
-import { readGoalPlanProposal } from "../goals/goal-plan-proposal";
-import type { GoalPlanInput } from "../services/goals-pkm-service";
+import { readGoalPlanProposal, type GoalPlanProposal } from "../goals/goal-plan-proposal";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
 const ONE_ROOT = "one";
@@ -33,7 +32,7 @@ export type NativeAdkTurnOutput = {
   serverMessageId?: string;
   activity?: string[];
   locationChatProposal?: MainLocationProposal;
-  goalPlanProposal?: GoalPlanInput;
+  goalPlanProposal?: GoalPlanProposal;
   fileScheduleProposal?: FileScheduleProposal;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
 };
