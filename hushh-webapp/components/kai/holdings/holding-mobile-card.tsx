@@ -39,6 +39,7 @@ export interface HoldingMobileCardViewModel {
   statementAsOf?: string | null;
   valuationKind?: "statement" | "linked";
   identifierType?: "ticker" | "cusip" | "derived";
+  showCompanyLogo?: boolean;
   portfolioWeightPct: number;
   sector: string | null;
   isCash: boolean;

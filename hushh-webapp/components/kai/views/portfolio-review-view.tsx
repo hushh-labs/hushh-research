@@ -34,7 +34,7 @@ import { Label } from "@/components/ui/label";
 import { PortfolioReviewHoldingsTable } from "@/components/kai/holdings/portfolio-review-holdings-table";
 import { PortfolioReviewHoldingsFilter, type ReviewHoldingsFilter } from "@/components/kai/holdings/portfolio-review-holdings-filter";
 import { ReviewEntriesSheet } from "@/components/kai/holdings/review-entries-sheet";
-import { toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
+import { holdingHasCompanyLogo, toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
 
 import {
   Accordion,
@@ -223,6 +223,7 @@ export interface PortfolioReviewViewProps {
 type ReviewHoldingRow = Holding & {
   client_id: string;
   source_index: number;
+  showCompanyLogo: boolean;
 };
 
 // =============================================================================
@@ -1022,6 +1023,7 @@ export function PortfolioReviewView({
   const tableHoldingRows = useMemo(
     () => groupHoldingPositions(holdings.map((holding, index): ReviewHoldingRow => ({
       ...normalizeHoldingForStorage(holding),
+      showCompanyLogo: holdingHasCompanyLogo(holding, declaredCurrency),
       currency: holding.currency || holding.iso_currency_code || declaredCurrency,
       pending_delete: holding.pending_delete,
       client_id: "holding-" + index,

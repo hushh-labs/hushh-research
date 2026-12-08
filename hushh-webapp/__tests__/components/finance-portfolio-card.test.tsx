@@ -168,9 +168,9 @@ describe("Finance portfolio card", () => {
     const list = await screen.findByRole("list", { name: "Portfolio holdings" });
     const images = list.querySelectorAll("img");
     expect(images).toHaveLength(1);
-    expect(images[0]).toHaveAttribute("src", expect.stringMatching(/\/AAPL\.png$/));
+    expect(images[0]).toHaveAttribute("src", "/brand/email-domains/apple.png");
     fireEvent.error(images[0]!);
-    expect(list.querySelector("img")).toBeNull();
+    await waitFor(() => expect(list.querySelector("img")).toBeNull());
     expect(within(list).getByText("Apple")).toBeVisible();
   });
 

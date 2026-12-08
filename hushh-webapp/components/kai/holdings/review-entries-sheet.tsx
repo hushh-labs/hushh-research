@@ -38,7 +38,8 @@ export function ReviewEntriesSheet({
   return (
     <AdaptiveDetailSurface open={open} onOpenChange={onOpenChange}
       title="Manage entries" description={position ? `${position.name} · ${position.symbol}` : "Holding"}
-      leading={position ? <SymbolAvatar symbol={position.symbol} name={position.name} isCash={position.isCash} size="lg" /> : undefined}
+      leading={position ? <SymbolAvatar symbol={position.symbol} name={position.name} isCash={position.isCash}
+        logo={position.showCompanyLogo} loading="eager" size="lg" /> : undefined}
       surfaceClassName={financeStyles.detail} mobilePresentation="sheet" showMobileCloseButton
       desktopMaxWidthClassName="sm:!max-w-[32.5rem]"
       footer={<div className="flex w-full justify-end">

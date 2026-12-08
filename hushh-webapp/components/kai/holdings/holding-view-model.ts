@@ -1,12 +1,27 @@
 import type { Holding as PortfolioHolding } from "@/components/kai/types/portfolio";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
 import { resolveEquitySector } from "@/lib/kai/sector-classification";
+import { isCashEquivalentHolding } from "@/lib/kai/holding-validation";
+import { matchesLocalCompanyMark } from "@/lib/kai/company-mark";
 
 export type HoldingsListItem = PortfolioHolding & {
   client_id: string;
   pending_delete?: boolean;
+  showCompanyLogo?: boolean;
   entries?: HoldingsListItem[];
 };
+
+/** The existing unqualified logo service uses US tickers. Never submit a private description or account identifier. */
+export function holdingHasCompanyLogo(holding: PortfolioHolding, statementCurrency?: string): boolean {
+  if (isCashEquivalentHolding(holding) || (holding.identifier_type && holding.identifier_type !== "ticker")) return false;
+  const ticker = String(holding.symbol || "").trim().toUpperCase();
+  if (!/^[A-Z]{1,5}(?:[.-][AB])?$/.test(ticker) || ["NONE", "NULL", "NA", "UNK"].includes(ticker)) return false;
+  if (holding.is_investable === false || holding.security_listing_status === "fixed_income") return false;
+  if (matchesLocalCompanyMark(ticker, holding.name)) return true;
+  if (holding.is_sec_common_equity_ticker || holding.security_listing_status === "sec_common_equity") return true;
+  const currency = (holding.currency || holding.iso_currency_code || statementCurrency || "").trim().toUpperCase();
+  return currency === "USD" || (!currency && holding.identifier_type === "ticker");
+}
 
 export function finiteNumber(value: unknown): number | null {
   if ((typeof value !== "number" && typeof value !== "string") || (typeof value === "string" && !value.trim())) return null;
@@ -63,6 +78,7 @@ export function toHoldingViewModel(
     statementAsOf: context?.statementAsOf || null,
     valuationKind: context?.valuationKind,
     identifierType: holding.identifier_type,
+    showCompanyLogo: holding.showCompanyLogo ?? holdingHasCompanyLogo(holding),
     portfolioWeightPct:
       totalMarketValue > 0 ? (marketValue / totalMarketValue) * 100 : 0,
     sector: resolvedSector || null,
