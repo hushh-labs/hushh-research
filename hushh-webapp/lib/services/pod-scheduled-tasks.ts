@@ -51,7 +51,7 @@ export type ScheduledApprovalReview = {
   preview: McpCallPreview;
 };
 type RecentScheduledRun = ScheduledRun & { id: string };
-export type ScheduleControl = "pause" | "resume" | "cancel" | "skip_next" | "run_now";
+export type ScheduleControl = "pause" | "resume" | "cancel" | "skip_next" | "run_now" | "reschedule_next";
 
 export type ScheduledTask = {
   id: string;
@@ -83,6 +83,7 @@ export type ScheduledTasksStatus = {
   templates: string[];
   repeat_modes?: ScheduleRepeat[];
   run_now_available?: boolean;
+  reschedule_next_available?: boolean;
   files_via_schedule?: boolean;
   tasks: ScheduledTask[];
   authorization_limit_at: number | null;
@@ -306,6 +307,7 @@ export class PodScheduledTasksClient {
       !Array.isArray(body.templates) ||
       body.templates.some((value) => !isScheduledCapability(value)) ||
       (body.run_now_available !== undefined && typeof body.run_now_available !== "boolean") ||
+      (body.reschedule_next_available !== undefined && typeof body.reschedule_next_available !== "boolean") ||
       (body.files_via_schedule !== undefined && typeof body.files_via_schedule !== "boolean") ||
       (body.repeat_modes !== undefined && (!Array.isArray(body.repeat_modes) ||
         body.repeat_modes.length > SCHEDULE_REPEATS.length ||
@@ -320,6 +322,7 @@ export class PodScheduledTasksClient {
       templates: body.templates,
       ...(body.repeat_modes !== undefined ? { repeat_modes: body.repeat_modes } : {}),
       ...(body.run_now_available !== undefined ? { run_now_available: body.run_now_available } : {}),
+      ...(body.reschedule_next_available !== undefined ? { reschedule_next_available: body.reschedule_next_available } : {}),
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
       tasks,
       authorization_limit_at: body.authorization_limit_at,
@@ -330,6 +333,7 @@ export class PodScheduledTasksClient {
     task: ScheduledTask,
     operation: ScheduleControl,
     signal?: AbortSignal,
+    runAt?: number,
   ): Promise<ScheduledTask> {
     const updated = parseTask(
       await this.request(
@@ -341,7 +345,8 @@ export class PodScheduledTasksClient {
             schedule_id: task.id,
             revision: task.revision,
             operation,
-            confirmed: operation === "resume" || operation === "skip_next" || operation === "run_now",
+            confirmed: operation === "resume" || operation === "skip_next" || operation === "run_now" || operation === "reschedule_next",
+            ...(operation === "reschedule_next" ? { run_at: runAt } : {}),
           }),
         },
         signal,

@@ -124,6 +124,7 @@ async def list_tasks(
             "templates": sorted(runtime.capabilities) if code is None else [],
             "repeat_modes": ["once", "daily", "weekly", "monthly"] if code is None else [],
             "run_now_available": code is None,
+            "reschedule_next_available": code is None,
             "files_via_schedule": code is None
             and isinstance(runtime.delivery, (SandboxScheduledDelivery, ResidentScheduledDelivery)),
             "authorization_limit_at": authorization_limit_at,
@@ -180,8 +181,9 @@ async def create_task(
 class Control(StrictContract):
     schedule_id: str = Field(pattern=r"^schedule_[a-f0-9]{32}$")
     revision: int = Field(ge=1)
-    operation: Literal["pause", "resume", "cancel", "skip_next", "run_now"]
+    operation: Literal["pause", "resume", "cancel", "skip_next", "run_now", "reschedule_next"]
     confirmed: bool = False
+    run_at: int | None = Field(default=None, gt=0, le=253402300799)
 
 
 @router.post("/control")
@@ -192,7 +194,7 @@ async def control_task(
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
         result = await runtime.control(
-            **body.model_dump(),
+            **body.model_dump(exclude_none=True),
             caller_check=caller_check,
             caller_grant={"subject_id": claims["subject_id"], "version": claims["version"]},
         )

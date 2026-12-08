@@ -353,6 +353,48 @@ describe("TodoListPage row actions", () => {
     }
   });
 
+  it("changes a recurring run time only after confirmation", async () => {
+    const id = `schedule_${"a".repeat(32)}`;
+    const due = Math.floor(new Date(2030, 0, 15, 12).getTime() / 1000);
+    const moved = Math.floor(new Date(2030, 0, 15, 13).getTime() / 1000);
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+    try {
+      vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+      vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
+      vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
+        hostingMode: "hussh_pods",
+      } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>);
+      vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue({
+        available: true, code: null, authorization_limit_at: 2_000_000_000,
+        templates: [FILE_ORGANIZATION_TEMPLATE], reschedule_next_available: true,
+        tasks: [{ id, title: "Organize sample notes", capability: FILE_ORGANIZATION_TEMPLATE,
+          revision: 3, state: "scheduled", repeat: "monthly", timezone: "UTC",
+          next_run_at: due, authorization_expires_at: 2_000_000_000, last_run: null }],
+      });
+      const control = vi.spyOn(PodScheduledTasksClient.prototype, "control")
+        .mockImplementation(async task => ({ ...task, revision: 4, next_run_at: moved }));
+      render(<TodoListPage />);
+      fireEvent.click(await screen.findByRole("button", { name: /Organize sample notes Scheduled run/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Change next run time" }));
+      await screen.findByRole("dialog", { name: "Change next run time" });
+      await act(async () => { expect(unwindBackLayer("/one/tasks")).toBe(true); });
+      expect(screen.queryByRole("dialog", { name: "Change next run time" })).not.toBeInTheDocument();
+      expect(control).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Change next run time" }));
+      const dialog = await screen.findByRole("dialog", { name: "Change next run time" });
+      fireEvent.change(within(dialog).getByLabelText(/^Run at/), { target: { value: "2030-01-15T13:00" } });
+      expect(control).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Confirm new time" }));
+      await waitFor(() => expect(control).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id, revision: 3 }), "reschedule_next", expect.any(AbortSignal), moved,
+      ));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change next run time" })).not.toBeInTheDocument());
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps Task sources behind the native owner until retirement, then restores Tasks on close", async () => {
     mocks.native = true;
     vi.spyOn(privacy, "nativePrivacyObservation").mockReturnValue({
