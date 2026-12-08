@@ -37,6 +37,7 @@ def _analysis_measurements(
         valuation_metrics=valuation_insight.valuation_metrics,
         valuation_recommendation=valuation_insight.recommendation,
         provider_snapshot=valuation_insight.market_snapshot,
+        price_target_consensus=valuation_insight.price_target_consensus,
     )
     company_strength_score = _derive_company_strength_score(
         fundamental_confidence=_safe_float(fundamental_insight.confidence),
