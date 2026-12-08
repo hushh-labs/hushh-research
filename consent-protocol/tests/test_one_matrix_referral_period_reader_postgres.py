@@ -21,8 +21,7 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations"
 NAME = "483_one_matrix_referral_period_reader.sql"
 SQL = (MIGRATIONS / NAME).read_text(encoding="utf-8")
 PAYLOAD = (
-    (MIGRATIONS / NAME)
-    .read_bytes()
+    SQL.encode("utf-8")
     .split(
         b"-- BEGIN EXACT MATRIX SOURCE (UTF-8 LF; hash covers only the bytes between markers)\n", 1
     )[1]

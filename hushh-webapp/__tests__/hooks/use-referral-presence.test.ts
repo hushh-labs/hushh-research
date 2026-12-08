@@ -61,7 +61,7 @@ function setVisible(value: DocumentVisibilityState) {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   vi.clearAllMocks();
-  publishValidatedAuthSessionOwner(null);
+  publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-a", ownerId: "owner-a", accountGeneration: 0 });
   visibility = "visible";
   nativeStateChange = undefined;
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
@@ -89,6 +89,27 @@ describe("useReferralPresence", () => {
     renderHook(() => useReferralPresence(null));
     await advance(300_000);
     expect(mocks.recordPresence).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "owner-only", "foreign"])("waits for canonical principal admission after a %s identity", async identity => {
+    publishValidatedAuthSessionOwner(identity === "owner-only" ? "owner-a" : null);
+    if (identity === "foreign") {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-b", ownerId: "owner-b", accountGeneration: 0 });
+    }
+    const owner = user();
+    renderHook(() => useReferralPresence(owner));
+    await advance(300_000);
+    expect(owner.getIdToken).not.toHaveBeenCalled();
+    expect(mocks.recordPresence).not.toHaveBeenCalled();
+
+    act(() => {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-a", ownerId: "owner-a", accountGeneration: 0 });
+    });
+    await flush();
+    expect(mocks.recordPresence).toHaveBeenCalledTimes(1);
+    expect(mocks.recordPresence.mock.calls[0][0]).toMatchObject({ idToken: "owner-a-token", sequence: 0 });
+    await advance(30_000);
+    expect(mocks.recordPresence).toHaveBeenCalledTimes(2);
   });
 
   it("leaves the app usable when the browser cannot create a presence session", async () => {
@@ -175,6 +196,9 @@ describe("useReferralPresence", () => {
     const ownerB = user("owner-b");
     const hook = renderHook(({ owner }) => useReferralPresence(owner), { initialProps: { owner: ownerA } });
     await flush();
+    act(() => {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-b", ownerId: "owner-b", accountGeneration: 0 });
+    });
     hook.rerender({ owner: ownerB });
     await flush();
     await act(async () => { oldResponse.resolve({ ...RECORDED, qualified_by_presence: true }); });
@@ -182,6 +206,47 @@ describe("useReferralPresence", () => {
     expect(mocks.recordPresence.mock.calls.map(([request]) => request.idToken)).toEqual([
       "owner-a-token", "owner-b-token", "owner-b-token",
     ]);
+  });
+
+  it("discards a token obtained before principal withdrawal and recovers on readmission", async () => {
+    const token = deferred<string>();
+    const owner = user();
+    vi.mocked(owner.getIdToken).mockReturnValueOnce(token.promise);
+    renderHook(() => useReferralPresence(owner));
+    await flush();
+    act(() => { publishValidatedAuthSessionOwner(null); });
+    await act(async () => { token.resolve("withdrawn-token"); });
+    await advance(60_000);
+    expect(mocks.recordPresence).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
+    act(() => {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-a", ownerId: `acct_${"a".repeat(32)}`, accountGeneration: 1 });
+    });
+    await flush();
+    expect(mocks.recordPresence).toHaveBeenCalledTimes(1);
+    expect(mocks.recordPresence.mock.calls[0][0]).toMatchObject({ idToken: "owner-a-token", sequence: 0 });
+  });
+
+  it("ignores old qualification and starts a fresh session when the application owner is replaced", async () => {
+    const oldResponse = deferred<typeof RECORDED>();
+    mocks.recordPresence.mockReturnValueOnce(oldResponse.promise);
+    const owner = user();
+    renderHook(() => useReferralPresence(owner));
+    await flush();
+    const first = mocks.recordPresence.mock.calls[0][0];
+    act(() => {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-a", ownerId: `acct_${"a".repeat(32)}`, accountGeneration: 1 });
+    });
+    expect(mocks.recordPresence).toHaveBeenCalledTimes(1);
+    await act(async () => { oldResponse.resolve({ ...RECORDED, qualified_by_presence: true }); });
+    await flush();
+    expect(mocks.recordPresence).toHaveBeenCalledTimes(2);
+    const replacement = mocks.recordPresence.mock.calls[1][0];
+    expect(replacement.client_session_id).not.toBe(first.client_session_id);
+    expect(replacement.sequence).toBe(0);
+    await advance(30_000);
+    expect(mocks.recordPresence).toHaveBeenCalledTimes(3);
   });
 
   it.each(["not_referred", "not_eligible", "outside_window", "session_limit"])(
@@ -330,7 +395,10 @@ describe("useReferralPresence", () => {
     await flush();
     expect(mocks.recordPresence).toHaveBeenCalledTimes(1);
     hook.unmount();
-    act(() => { notifyReferralPresenceEligibilityChanged("owner-a"); });
+    act(() => {
+      notifyReferralPresenceEligibilityChanged("owner-a");
+      publishValidatedAuthSessionPrincipal({ firebaseUid: "owner-a", ownerId: `acct_${"a".repeat(32)}`, accountGeneration: 1 });
+    });
     await flush();
     expect(mocks.recordPresence).toHaveBeenCalledTimes(1);
   });

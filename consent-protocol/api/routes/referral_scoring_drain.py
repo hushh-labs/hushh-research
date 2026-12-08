@@ -28,6 +28,7 @@ from hushh_mcp.services.one_referral_maintenance_service import (
 from hushh_mcp.services.one_referral_scoring_service import (
     claim_due_scoring_jobs,
     process_one_job,
+    publish_leaderboard_snapshot,
 )
 
 router = APIRouter(prefix="/api/internal/referral-scoring", tags=["internal-referral-scoring"])
@@ -187,6 +188,11 @@ async def drain_referral_scoring(
     deadline = time.monotonic() + _DRAIN_DEADLINE_SECONDS
     outcomes: dict[str, int] = {"completed": 0, "skipped": 0, "failed": 0}
     try:
+        # Source completions award atomically without a scoring job. Publish
+        # their shared standings first, using the publisher's SQL timeout,
+        # transaction lock and unchanged-snapshot reuse. Optional recovery or
+        # reward work must never consume the budget before this publication.
+        await run_in_threadpool(publish_leaderboard_snapshot)
         await run_in_threadpool(reconcile_pending_activity, _MAX_JOBS_PER_DRAIN, deadline)
         jobs = await run_in_threadpool(claim_due_scoring_jobs, _MAX_JOBS_PER_DRAIN)
         for job in jobs:

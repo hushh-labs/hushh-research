@@ -9,6 +9,11 @@ principal and provide its access token through process-only
 CLOUDSDK_AUTH_ACCESS_TOKEN. The connector uses the same token as gcloud evidence
 reads. This script never selects, renews or switches an identity. Legacy callers
 without that variable retain the existing gcloud token fallback.
+
+The scoring-period phase requires the existing enabled UAT drain and matching
+runtime bindings. Apply changes only that job's schedule to one minute before
+activation; it never creates a job or changes IAM. Failed activation can leave
+the faster UAT schedule in place. Matrix Refresh reads the published snapshot.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ ACCOUNT_ID = "referral-scoring-sched"
 ACCOUNT = f"{ACCOUNT_ID}@{PROJECT}.iam.gserviceaccount.com"
 JOB = "referral-scoring-drain-uat"
 SECRET = "BACKEND_RUNTIME_CONFIG_JSON"
+SCORING_PERIOD_SCHEDULE = "* * * * *"
 
 
 def _cloud(*args: str, check: bool = True, payload: str | None = None):
@@ -193,8 +199,78 @@ def serving_revision(service_name="consent-protocol"):
     )
 
 
+def _require_scoring_runtime(config, value):
+    expected = {
+        "referral_scoring_drain_enabled": True,
+        "referral_scoring_drain_scheduler_audience": ORIGIN,
+        "referral_scoring_drain_scheduler_project_id": PROJECT,
+        "referral_scoring_drain_scheduler_service_account_email": ACCOUNT,
+    }
+    for key, required in expected.items():
+        if (required is True and config.get(key) is not True) or (
+            required is not True and config.get(key) != required
+        ):
+            raise RuntimeError(
+                "Serving UAT referral drain configuration is unavailable"
+            )
+        explicit = value(key.upper())
+        expected_env = "true" if required is True else required
+        if explicit is not None and str(explicit).strip() != expected_env:
+            raise RuntimeError(
+                "Serving UAT referral drain binding does not match its job"
+            )
+
+
+def _scoring_scheduler_job():
+    job = json.loads(
+        _cloud(
+            "scheduler",
+            "jobs",
+            "describe",
+            JOB,
+            f"--location={REGION}",
+            "--format=json",
+        ).stdout
+    )
+    target = job.get("httpTarget", {})
+    if (
+        job.get("name") != f"projects/{PROJECT}/locations/{REGION}/jobs/{JOB}"
+        or job.get("state") != "ENABLED"
+        or job.get("timeZone") != "Etc/UTC"
+        or target.get("uri") != f"{ORIGIN}/api/internal/referral-scoring/drain"
+        or target.get("httpMethod") != "POST"
+        or target.get("oidcToken")
+        != {"serviceAccountEmail": ACCOUNT, "audience": ORIGIN}
+        or "oauthToken" in target
+        or len(str(job.get("schedule") or "").split()) != 5
+    ):
+        raise RuntimeError(
+            "Existing UAT scoring scheduler does not match its fixed contract"
+        )
+    return job
+
+
+def _one_minute_schedule(schedule):
+    return schedule in {SCORING_PERIOD_SCHEDULE, "*/1 * * * *"}
+
+
+def _scheduler_contract(job):
+    return {
+        key: job.get(key)
+        for key in (
+            "name",
+            "state",
+            "timeZone",
+            "httpTarget",
+            "retryConfig",
+            "attemptDeadline",
+            "description",
+        )
+    }
+
+
 @contextmanager
-def uat_database(revision=None):
+def uat_database(revision=None, *, scoring_period=False):
     """Use the verified serving revision's database and process-only credentials."""
     from google.cloud.sql.connector import Connector
     from google.oauth2.credentials import Credentials
@@ -224,6 +300,8 @@ def uat_database(revision=None):
         or instance != f"{PROJECT}:{REGION}:hushh-uat-pg"
     ):
         raise RuntimeError("UAT database pin does not match")
+    if scoring_period:
+        _require_scoring_runtime(config, value)
     token = os.environ.get("CLOUDSDK_AUTH_ACCESS_TOKEN")
     if token is None:
         token = _cloud("auth", "print-access-token").stdout.strip()
@@ -379,8 +457,13 @@ def configure_scoring_period(*, apply: bool, source_sha: str, period_id: str) ->
         def close(self):
             pass
 
+    cadence_update_attempted = False
+    activation_attempted = False
+    activation_committed = False
     try:
-        with uat_database(revisions[0]) as raw:
+        job = _scoring_scheduler_job()
+        prior_schedule = job["schedule"]
+        with uat_database(revisions[0], scoring_period=True) as raw:
             engine = create_engine(
                 "postgresql+pg8000://",
                 creator=lambda: BorrowedConnection(raw),
@@ -418,6 +501,33 @@ def configure_scoring_period(*, apply: bool, source_sha: str, period_id: str) ->
                             raise RuntimeError(
                                 "Serving revisions changed; repeat the verification"
                             )
+                        if not _one_minute_schedule(prior_schedule):
+                            cadence_update_attempted = True
+                            _cloud(
+                                "scheduler",
+                                "jobs",
+                                "update",
+                                "http",
+                                JOB,
+                                f"--location={REGION}",
+                                f"--schedule={SCORING_PERIOD_SCHEDULE}",
+                                "--quiet",
+                            )
+                        confirmed = _scoring_scheduler_job()
+                        if not _one_minute_schedule(
+                            confirmed["schedule"]
+                        ) or _scheduler_contract(confirmed) != _scheduler_contract(job):
+                            raise RuntimeError(
+                                "UAT scheduler cadence or fixed contract changed"
+                            )
+                        live = _scoring_revisions(source_sha)
+                        if [r["metadata"]["name"] for r in live] != [
+                            r["metadata"]["name"] for r in revisions
+                        ]:
+                            raise RuntimeError(
+                                "Serving revisions changed after scheduler verification"
+                            )
+                        activation_attempted = True
                         period = periods.activate_period(
                             connection,
                             period_id=period_id,
@@ -434,11 +544,29 @@ def configure_scoring_period(*, apply: bool, source_sha: str, period_id: str) ->
                         "requested_period_id": period_id,
                         "active_period_id": period.period_id if period else None,
                         "applied": apply,
+                        "previous_schedule": prior_schedule,
+                        "desired_schedule": SCORING_PERIOD_SCHEDULE,
+                        "scheduler_cadence_updated": cadence_update_attempted,
                     }
+                activation_committed = apply
             finally:
                 engine.dispose()
         print(json.dumps(evidence, sort_keys=True))
     except Exception as exc:  # noqa: BLE001 -- driver errors may contain credentials
+        if cadence_update_attempted:
+            print(
+                json.dumps(
+                    {
+                        "environment": "uat",
+                        "period_activation_confirmed": activation_committed,
+                        "period_activation_attempted": activation_attempted,
+                        "scheduler_update_attempted": True,
+                        "faster_uat_cadence_may_remain": True,
+                    },
+                    sort_keys=True,
+                ),
+                file=sys.stderr,
+            )
         raise RuntimeError(
             f"UAT scoring-period operation failed: {type(exc).__name__}"
         ) from None

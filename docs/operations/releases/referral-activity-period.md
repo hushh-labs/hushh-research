@@ -56,6 +56,11 @@ constraint restrict `verified_sources` activation to UAT; production is unchange
    After reviewing its dry-run output, use the same command with `--apply` under
    the existing authorized operator identity. The user has authorized this UAT
    reset; the remaining requirements are serving proof and database authority.
+   The existing UAT drain must be enabled and its target, audience and service
+   account must match the serving backend. Dry-run reports its cadence. Apply
+   updates only that existing job to run each minute before activating the period;
+   it creates no account, grant or scheduler. A later database failure can leave
+   the existing UAT job running faster without starting a new period.
    The helper uses the verified serving revision's fixed UAT connection and
    process-only bindings. It does not configure prizes/schedulers or accept an
    alternate production target. Do not print or persist credentials.
@@ -68,14 +73,21 @@ constraint restrict `verified_sources` activation to UAT; production is unchange
    open referral dashboards; policy refresh wakes presence for the new period.
 7. Inspect One and the current Matrix dashboard with `environment=uat`. Their
    totals use the same receipt-bound scores, period-bound snapshots and referral
-   attribution cohort. No Matrix runtime deployment is needed for the SQL-only
-   reader change. Keep production pending after UAT verification.
+   attribution cohort. Completed actions update the score ledger immediately.
+   The authenticated server drain publishes before optional reconciliation/jobs,
+   so a busy backlog cannot skip publication. Its healthy one-minute cadence
+   works without an open One referral page. Use the existing Matrix Refresh
+   control to load the new publication; automatic Matrix polling is not claimed.
+   No Matrix runtime deployment is needed for the SQL-only reader change. Keep
+   production pending after UAT verification.
 
 ## Acceptance and preservation
 
 - Initial visible points/referral totals are zero; old pinned snapshots cannot
   restore historical standings. Existing earned claims remain accessible.
-- One verified supported action adds exactly 10 in One and Matrix. Retries add
+- With the One referral page closed, one verified supported action adds exactly
+  10 in the ledger; the next authenticated drain publishes it for Matrix Refresh.
+  A busy optional-job backlog must not suppress that publication. Retries add
   zero, including separate audit/settlement commits crossing the period boundary.
 - New signup is In progress. After setup, 899 active seconds do not qualify;
   900 do. A verified completed action qualifies without waiting for the timer.

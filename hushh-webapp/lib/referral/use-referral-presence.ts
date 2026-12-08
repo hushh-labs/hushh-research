@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import type { User } from "firebase/auth";
 import { Capacitor } from "@capacitor/core";
 import { ReferralService } from "@/lib/services/referral-service";
-import { snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { snapshotValidatedAuthSessionPrincipal, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { subscribeReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 /** One content-free reporter per authenticated app, across all product pages.
@@ -17,7 +17,7 @@ export function useReferralPresence(user: User | null | undefined): void {
     if (!user || typeof globalThis.crypto?.randomUUID !== "function") return;
     let cancelled = false;
     let pending = false;
-    let eligibilityRefreshPending = false;
+    let refreshPending = false;
     let timer: number | undefined;
     const native = Capacitor.isNativePlatform();
     let nativeActive = !native;
@@ -33,10 +33,7 @@ export function useReferralPresence(user: User | null | undefined): void {
     const visible = () => nativeActive && document.visibilityState === "visible";
     const currentOwnerId = () => {
       const principal = snapshotValidatedAuthSessionPrincipal();
-      const sessionOwner = snapshotValidatedAuthSessionOwner();
-      if (principal) return principal.firebaseUid === user.uid ? principal.ownerId : null;
-      if (sessionOwner) return sessionOwner.userId === user.uid ? sessionOwner.userId : null;
-      return user.uid;
+      return principal?.firebaseUid === user.uid ? principal.ownerId : null;
     };
     const rotateSession = () => {
       if (timer !== undefined) window.clearTimeout(timer);
@@ -49,7 +46,7 @@ export function useReferralPresence(user: User | null | undefined): void {
     const scheduleNext = (): void => {
       if (timer !== undefined) window.clearTimeout(timer);
       timer = undefined;
-      if (cancelled || pending || finished || !visible()) return;
+      if (cancelled || pending || finished || !visible() || !currentOwnerId()) return;
       timer = window.setTimeout(() => {
         timer = undefined;
         void beat();
@@ -84,8 +81,8 @@ export function useReferralPresence(user: User | null | undefined): void {
         if (!cancelled) nextCheck = performance.now() + 60_000;
       } finally {
         pending = false;
-        if (!cancelled && eligibilityRefreshPending) {
-          eligibilityRefreshPending = false;
+        if (!cancelled && refreshPending) {
+          refreshPending = false;
           finished = false;
           nextCheck = 0;
           void beat();
@@ -100,12 +97,22 @@ export function useReferralPresence(user: User | null | undefined): void {
       else { nextCheck = 0; void beat(); }
     };
     const onOnline = () => { nextCheck = 0; void beat(); };
+    const unsubscribeAuth = subscribeAuthSessionGeneration(() => {
+      if (cancelled) return;
+      // Account replacement can retain the same Firebase User object. Retire
+      // every old request and wait for its validated application principal.
+      rotateSession();
+      finished = false;
+      const admitted = currentOwnerId() !== null;
+      if (pending) refreshPending = admitted;
+      else if (admitted) void beat();
+    });
     const unsubscribeEligibility = subscribeReferralPresenceEligibilityChanged(ownerId => {
       if (cancelled) return;
       if (ownerId !== currentOwnerId()) return;
       rotateSession();
       finished = false;
-      if (pending) eligibilityRefreshPending = true;
+      if (pending) refreshPending = true;
       else void beat();
     });
     for (const event of ["pointerdown", "keydown", "touchstart", "wheel"]) {
@@ -158,6 +165,7 @@ export function useReferralPresence(user: User | null | undefined): void {
       for (const event of ["pointerdown", "keydown", "touchstart", "wheel"]) window.removeEventListener(event, onInteraction);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
+      unsubscribeAuth();
       unsubscribeEligibility();
       if (nativeListener) void nativeListener.then((handle) => handle?.remove()).catch(() => {});
     };

@@ -444,6 +444,7 @@ tests/services/test_one_referral_program_settings_service.py
 tests/test_one_referral_scoring_points.py
 tests/services/test_one_referral_scoring_service.py
 tests/test_referral_scoring_drain_routes.py
+tests/test_referral_scoring_drain_postgres.py
 tests/test_one_referral_scoring_milestones.py
 tests/services/test_one_referral_circle_service.py
 tests/services/test_one_referral_rewards_service.py

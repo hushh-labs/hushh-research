@@ -23,6 +23,33 @@ OPS = ROOT / "scripts/ops"
 SHA = "a" * 40
 
 
+def _runtime(operator):
+    return {
+        "environment": "uat",
+        "cloudsql_instance_connection_name": f"{operator.PROJECT}:{operator.REGION}:hushh-uat-pg",
+        "referral_scoring_drain_enabled": True,
+        "referral_scoring_drain_scheduler_audience": operator.ORIGIN,
+        "referral_scoring_drain_scheduler_project_id": operator.PROJECT,
+        "referral_scoring_drain_scheduler_service_account_email": operator.ACCOUNT,
+    }
+
+
+def _job(operator):
+    return {
+        "name": f"projects/{operator.PROJECT}/locations/{operator.REGION}/jobs/{operator.JOB}",
+        "state": "ENABLED",
+        "timeZone": "Etc/UTC",
+        "schedule": "*/15 * * * *",
+        "attemptDeadline": "120s",
+        "retryConfig": {"retryCount": 3},
+        "httpTarget": {
+            "uri": f"{operator.ORIGIN}/api/internal/referral-scoring/drain",
+            "httpMethod": "POST",
+            "oidcToken": {"serviceAccountEmail": operator.ACCOUNT, "audience": operator.ORIGIN},
+        },
+    }
+
+
 @pytest.fixture
 def operator(monkeypatch):
     monkeypatch.syspath_prepend(str(OPS))
@@ -32,16 +59,47 @@ def operator(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
-    def cloud_forbidden(*args, **kwargs):
-        raise AssertionError("Tests must never call cloud or retrieve credentials")
+    cloud_calls = []
+    job = _job(module)
 
-    monkeypatch.setattr(module, "_cloud", cloud_forbidden)
+    def cloud(*args, **kwargs):
+        cloud_calls.append(args)
+        if args == (
+            "scheduler",
+            "jobs",
+            "describe",
+            module.JOB,
+            f"--location={module.REGION}",
+            "--format=json",
+        ):
+            return SimpleNamespace(stdout=json.dumps(job))
+        assert args == (
+            "scheduler",
+            "jobs",
+            "update",
+            "http",
+            module.JOB,
+            f"--location={module.REGION}",
+            f"--schedule={module.SCORING_PERIOD_SCHEDULE}",
+            "--quiet",
+        ), "No other cloud mutation, IAM, credentials or job creation is allowed"
+        job["schedule"] = module.SCORING_PERIOD_SCHEDULE
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(module, "_cloud", cloud)
+    module.test_cloud_calls = cloud_calls
+    module.test_job = job
     monkeypatch.setattr(
         module,
         "serving_revision",
         lambda service="consent-protocol": {
             "metadata": {"name": service + "-ready", "labels": {"deploy-sha": SHA}},
             "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+            "spec": {
+                "containers": [
+                    {"env": [{"name": module.SECRET, "value": json.dumps(_runtime(module))}]}
+                ]
+            },
         },
     )
 
@@ -169,6 +227,75 @@ def test_uncommitted_operator_code_cannot_activate(operator, monkeypatch):
         operator.configure_scoring_period(apply=True, source_sha=SHA, period_id="pilot")
 
 
+@pytest.mark.parametrize(
+    "damage", ["target", "oidc", "state", "name", "timezone", "missing_permission"]
+)
+def test_scoring_refuses_invalid_existing_job_without_database_or_cloud_writes(
+    operator, monkeypatch, damage
+):
+    if damage == "target":
+        operator.test_job["httpTarget"]["uri"] = "https://example.invalid/drain"
+    elif damage == "oidc":
+        operator.test_job["httpTarget"]["oidcToken"]["serviceAccountEmail"] = (
+            "other@example.invalid"
+        )
+    elif damage == "state":
+        operator.test_job["state"] = "PAUSED"
+    elif damage == "name":
+        operator.test_job["name"] = "projects/other/locations/us-central1/jobs/other"
+    elif damage == "timezone":
+        operator.test_job["timeZone"] = "America/Los_Angeles"
+    else:
+        monkeypatch.setattr(operator, "_cloud", Mock(side_effect=RuntimeError("permission denied")))
+    database = Mock(side_effect=AssertionError("Invalid job must not open the database"))
+    monkeypatch.setattr(operator, "uat_database", database)
+    with pytest.raises(RuntimeError, match="operation failed:"):
+        operator.configure_scoring_period(apply=True, source_sha=SHA, period_id="pilot")
+    database.assert_not_called()
+    assert all(call[:3] == ("scheduler", "jobs", "describe") for call in operator.test_cloud_calls)
+
+
+@pytest.mark.parametrize(
+    "setting,bad",
+    [
+        ("referral_scoring_drain_enabled", False),
+        ("referral_scoring_drain_enabled", 1),
+        ("referral_scoring_drain_scheduler_audience", "https://example.invalid"),
+        ("referral_scoring_drain_scheduler_project_id", "hushh-pda-dev"),
+        ("referral_scoring_drain_scheduler_service_account_email", "other@example.invalid"),
+        ("REFERRAL_SCORING_DRAIN_ENABLED", "false"),
+    ],
+)
+def test_serving_runtime_drift_blocks_schedule_update_and_database_activation(
+    operator, monkeypatch, setting, bad
+):
+    revision = operator.serving_revision
+
+    def drifted(service="consent-protocol"):
+        result = revision(service)
+        config = _runtime(operator)
+        if setting.isupper():
+            result["spec"]["containers"][0]["env"].append({"name": setting, "value": bad})
+        else:
+            config[setting] = bad
+        result["spec"]["containers"][0]["env"][0]["value"] = json.dumps(config)
+        return result
+
+    connector = Mock(side_effect=AssertionError("Disabled drain must not connect to DB"))
+    monkeypatch.setattr(operator, "serving_revision", drifted)
+    monkeypatch.setitem(
+        sys.modules, "google.cloud.sql.connector", SimpleNamespace(Connector=connector)
+    )
+    monkeypatch.setitem(
+        sys.modules, "google.oauth2.credentials", SimpleNamespace(Credentials=Mock())
+    )
+    with pytest.raises(RuntimeError, match="operation failed:"):
+        operator.configure_scoring_period(apply=True, source_sha=SHA, period_id="pilot")
+    connector.assert_not_called()
+    assert operator.test_job["schedule"] == "*/15 * * * *"
+    assert all(call[:3] == ("scheduler", "jobs", "describe") for call in operator.test_cloud_calls)
+
+
 @pytest.mark.db
 @pytest.mark.parametrize(
     "apply,fail",
@@ -179,6 +306,11 @@ def test_uncommitted_operator_code_cannot_activate(operator, monkeypatch):
         (True, "reader"),
         (True, "revision"),
         (True, "projection"),
+        (True, "schedule_permission"),
+        (True, "schedule_readback"),
+        (True, "schedule_contract"),
+        (True, "post_schedule_revision"),
+        (True, "already_minute"),
     ],
 )
 def test_existing_connection_explicit_transaction_dry_run_commit_and_rollback(
@@ -201,8 +333,10 @@ def test_existing_connection_explicit_transaction_dry_run_commit_and_rollback(
     connections = []
 
     @contextmanager
-    def database(revision):
+    def database(revision, *, scoring_period=False):
         assert revision["metadata"]["name"] == "consent-protocol-ready"
+        assert scoring_period is True
+        operator._require_scoring_runtime(_runtime(operator), lambda name: None)
         url = matrix_db.url
         raw = pg8000.connect(
             user=url.username,
@@ -221,6 +355,8 @@ def test_existing_connection_explicit_transaction_dry_run_commit_and_rollback(
     calls = []
 
     def activate(connection, **identity):
+        assert operator._one_minute_schedule(operator.test_job["schedule"])
+        assert operator.test_cloud_calls[-1][0:3] == ("scheduler", "jobs", "describe")
         assert connection.in_transaction()
         assert not connection.connection.driver_connection.autocommit
         assert identity == {
@@ -238,32 +374,82 @@ def test_existing_connection_explicit_transaction_dry_run_commit_and_rollback(
     monkeypatch.setattr(operator, "uat_database", database)
     monkeypatch.setattr(periods, "activate_period", activate)
     monkeypatch.setattr(periods, "active_period", lambda connection: None)
-    if fail == "revision":
+    if fail in {"revision", "post_schedule_revision"}:
         verify = operator._scoring_revisions
         checks = []
 
         def changed(sha):
             revisions = verify(sha)
-            if checks:
+            if len(checks) >= (1 if fail == "revision" else 2):
                 revisions[0]["metadata"]["name"] = "changed-serving-revision"
             checks.append(True)
             return revisions
 
         monkeypatch.setattr(operator, "_scoring_revisions", changed)
-    if fail:
+    if fail == "already_minute":
+        operator.test_job["schedule"] = "*/1 * * * *"
+    if fail in {"schedule_permission", "schedule_readback", "schedule_contract"}:
+        cloud = operator._cloud
+
+        def failing_cloud(*args, **kwargs):
+            if args[0:4] == ("scheduler", "jobs", "update", "http"):
+                if fail == "schedule_permission":
+                    raise RuntimeError("permission denied; no identity or IAM fallback")
+                result = cloud(*args, **kwargs)
+                if fail == "schedule_readback":
+                    operator.test_job["schedule"] = "*/15 * * * *"
+                if fail == "schedule_contract":
+                    operator.test_job["retryConfig"] = {"retryCount": 10}
+                return result
+            return cloud(*args, **kwargs)
+
+        monkeypatch.setattr(operator, "_cloud", failing_cloud)
+    failed = fail not in {None, "already_minute"}
+    if failed:
         with pytest.raises(RuntimeError, match="operation failed:") as exc:
             operator.configure_scoring_period(apply=apply, source_sha=SHA, period_id="pilot")
         assert "sensitive" not in str(exc.value)
+        if fail in {
+            "activation",
+            "schedule_permission",
+            "schedule_readback",
+            "schedule_contract",
+            "post_schedule_revision",
+        }:
+            partial = json.loads(capsys.readouterr().err)
+            assert partial["faster_uat_cadence_may_remain"] is True
+            assert partial["period_activation_confirmed"] is False
     else:
         operator.configure_scoring_period(apply=apply, source_sha=SHA, period_id="pilot")
         evidence = json.loads(capsys.readouterr().out)
         assert evidence["applied"] == apply
         assert evidence["environment"] == "uat"
+        assert evidence["desired_schedule"] == "* * * * *"
+        assert evidence["previous_schedule"] == (
+            "*/1 * * * *" if fail == "already_minute" else "*/15 * * * *"
+        )
+        if not apply or fail == "already_minute":
+            assert not any(
+                call[0:4] == ("scheduler", "jobs", "update", "http")
+                for call in operator.test_cloud_calls
+            )
     with matrix_db.connect() as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM operator_probe")).scalar() == int(
-            apply and not fail
+            apply and not failed
         )
-    assert len(calls) == int(apply and fail not in {"reader", "revision", "projection"})
+    assert len(calls) == int(
+        apply
+        and fail
+        not in {
+            "reader",
+            "revision",
+            "projection",
+            "schedule_permission",
+            "schedule_readback",
+            "schedule_contract",
+            "post_schedule_revision",
+        }
+    )
     assert len(connections) == 1
 
 
