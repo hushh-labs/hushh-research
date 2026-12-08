@@ -104,6 +104,11 @@ mounts; the deployment helper resolves only existing secrets in the target
 project and respects the configured secret prefix. Credentials are rejected
 from the policy bundle and never copied into configuration artifacts.
 
+Production preserves the shared calling validator with the current Main release
+tools before checking out an older application. The restored configuration
+writer reads that pinned copy directly; it does not replace historical
+application modules with newer runtime code.
+
 This wiring does not establish release qualification. Before deploying it,
 review any existing affirmative policy because previously ignored fields can
 now take effect. Enablement still requires verified People message encryption,

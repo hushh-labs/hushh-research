@@ -72,7 +72,11 @@ def calling_public_value_valid(key: str, value: Any) -> bool:
 def calling_env_value(key: str, value: Any) -> str:
     if key in CALLING_FLAGS:
         return calling_flag(value)
-    if key in CALLING_PUBLIC_FIELDS and (value == "" or calling_public_value_valid(key, value)):
+    if (
+        key in CALLING_PUBLIC_FIELDS
+        and isinstance(value, str)
+        and (value == "" or calling_public_value_valid(key, value))
+    ):
         return value
     raise ValueError("Calling configuration contains an invalid public setting")
 

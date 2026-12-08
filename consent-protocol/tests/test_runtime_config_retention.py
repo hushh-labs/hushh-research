@@ -30,6 +30,47 @@ def _calling_policy():
     }
 
 
+def test_restored_calling_policy_keeps_main_authority_without_changing_old_app(
+    tmp_path, monkeypatch
+):
+    from runpy import run_path
+
+    root = Path(__file__).resolve().parents[2]
+    checkout = tmp_path / "older-application"
+    retention = checkout / "scripts/ops/runtime_config_retention.py"
+    retention.parent.mkdir(parents=True)
+    retention.write_bytes((root / "scripts/ops/runtime_config_retention.py").read_bytes())
+    runner = tmp_path / "runner"
+    preserved = runner / "release-tools/calling_runtime_settings.py"
+    preserved.parent.mkdir(parents=True)
+    preserved.write_bytes(
+        (root / "consent-protocol/hushh_mcp/calling_runtime_settings.py").read_bytes()
+    )
+    monkeypatch.setenv("RUNNER_TEMP", str(runner))
+    application_policy = checkout / "consent-protocol/hushh_mcp/calling_runtime_settings.py"
+    policy = {
+        "environment": "uat",
+        "google_cloud_project": "hushh-pda-uat",
+        **_calling_policy(),
+    }
+    retained = run_path(str(retention))["retained_settings"]
+    assert retained(policy, project="hushh-pda-uat", environment="uat")["direct_calls_enabled"]
+    assert not application_policy.exists()
+    with pytest.raises(ValueError, match="different environment"):
+        retained(policy, project="hushh-pda", environment="production")
+
+    # Even an older app containing its own policy cannot replace Main's writer policy.
+    application_policy.parent.mkdir(parents=True)
+    old_policy = b"raise RuntimeError('Application policy must not execute in release writer')\n"
+    application_policy.write_bytes(old_policy)
+    retained = run_path(str(retention))["retained_settings"]
+    assert retained(policy, project="hushh-pda-uat", environment="uat")["direct_calls_enabled"]
+    assert application_policy.read_bytes() == old_policy
+    preserved.write_text("raise RuntimeError('Pinned calling policy is invalid')\n")
+    with pytest.raises(RuntimeError, match="Pinned calling policy is invalid"):
+        run_path(str(retention))
+
+
 @pytest.mark.parametrize(
     "environment,candidate",
     [("dev", False), ("uat", False), ("production", False), ("production", True)],
