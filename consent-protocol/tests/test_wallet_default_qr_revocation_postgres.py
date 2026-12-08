@@ -51,7 +51,41 @@ def test_profile_and_nws_old_qr_is_rejected_and_new_scans_start_at_zero(cards_db
 @pytest.fixture
 def referral_db(cards_db, monkeypatch):  # noqa: F811
     db, _ = cards_db
-    db.apply_migrations(["165_one_referral_program.sql", "273_one_referral_display_handles.sql"])
+    db.apply_migrations(
+        [
+            "165_one_referral_program.sql",
+            "270_one_referral_gamification_settings.sql",
+            "271_one_referral_cumulative_scoring.sql",
+            "273_one_referral_display_handles.sql",
+        ]
+    )
+    # The current binary requires the installed, inert period read models.
+    # Supply unrelated product-writer relations, then install the actual
+    # canonical migrations rather than replacing their views or read logic.
+    with db.engine.begin() as conn:
+        conn.execute(
+            text("""
+            CREATE TABLE gmail_owner_send_actions(
+              action_id TEXT PRIMARY KEY,user_id TEXT,state TEXT,
+              sent_at TIMESTAMPTZ,gmail_message_id TEXT);
+            CREATE TABLE google_calendar_action_proposals(
+              proposal_id TEXT PRIMARY KEY,user_id TEXT,status TEXT,executed_at TIMESTAMPTZ);
+            CREATE TABLE pkm_events(
+              id BIGSERIAL PRIMARY KEY,user_id TEXT NOT NULL,domain TEXT NOT NULL,
+              operation_type TEXT NOT NULL,metadata JSONB NOT NULL DEFAULT '{}',
+              created_at TIMESTAMPTZ DEFAULT clock_timestamp());
+            ALTER TABLE pkm_domain_commits
+              ADD COLUMN result_content_revision INTEGER,
+              ADD COLUMN created_at TIMESTAMPTZ DEFAULT clock_timestamp();
+            ALTER TABLE vault_keys
+              ADD COLUMN setup_completed BOOLEAN DEFAULT FALSE,
+              ADD COLUMN setup_completed_at BIGINT;
+            ALTER TABLE actor_identity_cache ADD COLUMN phone_verified BOOLEAN DEFAULT FALSE;
+        """)
+        )
+    db.apply_migrations(["480_one_referral_activity_period.sql", "481_one_referral_presence.sql"])
+    with db.engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM one_referral_active_period")).scalar() == 0
 
     @contextmanager
     def connection():

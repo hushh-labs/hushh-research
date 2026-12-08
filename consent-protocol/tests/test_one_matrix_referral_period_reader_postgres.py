@@ -227,7 +227,7 @@ def test_existing_owner_still_needs_schema_create(matrix_db):
 
 
 @pytest.mark.db
-@pytest.mark.parametrize("role,allowed", [("pg_monitor", True), ("postgres", False)])
+@pytest.mark.parametrize("role,allowed", [("pg_monitor", True), ("session_user", False)])
 def test_only_established_immediately_inherited_owner_can_replace(matrix_db, role, allowed):
     # Built-in pg_monitor inherits pg_read_all_settings. No test or migration
     # creates a role, changes membership or borrows an alternate live identity.
@@ -251,7 +251,9 @@ def test_only_established_immediately_inherited_owner_can_replace(matrix_db, rol
     else:
         with pytest.raises(Exception, match="immediately inherited ownership"):
             with matrix_db.begin() as connection:
-                connection.exec_driver_sql(f"SET LOCAL ROLE {role}")
+                # The cluster's administrator need not be named postgres.
+                # Its broad power still does not establish inherited ownership.
+                connection.exec_driver_sql("SET LOCAL ROLE NONE")
                 connection.connection.cursor().execute(SQL)
     with matrix_db.connect() as connection:
         assert _metadata(connection) == before
