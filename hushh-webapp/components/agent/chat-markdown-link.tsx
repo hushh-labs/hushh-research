@@ -1,12 +1,18 @@
 "use client";
 
-import { Children, isValidElement, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Children, createContext, isValidElement, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy } from "@/components/icons";
-import { classifyChatHref, formatBareUrlLabel, isBareChatLink } from "@/lib/agent/chat-links";
+import { classifyChatHref, formatBareUrlLabel, isBareChatLink, parseInAppMailActionHref } from "@/lib/agent/chat-links";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";
+
+/**
+ * Safe in-app chat follow-up dispatcher for closed action anchors (such as
+ * `#one-mail-read-2`, `#one-mail-reply-2`, `#one-mail-todo-2`, `#one-mail-older`).
+ */
+export const AgentChatActionContext = createContext<((prompt: string) => void) | undefined>(undefined);
 
 export async function copyTextToClipboard(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
@@ -102,7 +108,9 @@ export function ChatMarkdownLink({
   id?: string;
 }) {
   const router = useRouter();
+  const onChatAction = useContext(AgentChatActionContext);
   const url = href?.trim() ?? "";
+  const inAppPrompt = parseInAppMailActionHref(url);
   const kind = classifyChatHref(url);
   const bare = isBareChatLink(textOf(children), url);
   const { copied, copy } = useCopyConfirmation(url);
@@ -112,6 +120,11 @@ export function ChatMarkdownLink({
   const external = kind === "external";
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainPrimaryClick(event)) return;
+    if (inAppPrompt) {
+      event.preventDefault();
+      onChatAction?.(inAppPrompt);
+      return;
+    }
     if (kind === "anchor") {
       if (revealAnchor(url)) event.preventDefault();
       return;

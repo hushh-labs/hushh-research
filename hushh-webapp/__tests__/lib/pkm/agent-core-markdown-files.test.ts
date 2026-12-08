@@ -193,4 +193,29 @@ describe("agent-core-markdown-files", () => {
     expect(conflict.success).toBe(false);
     expect(conflict.conflict).toBe(true);
   });
+
+  it("keeps custom agent name in soul.md distinct from owner preferred_name and self-heals legacy collisions", async () => {
+    const { ownerStyleFromIdentityDomain } = await import("@/lib/agent/owner-style-settings");
+    const healed = ownerStyleFromIdentityDomain({
+      _private_agent_preferences: { display_name: "Jhumma" },
+      communication_preferences: { preferred_name: "Jhumma", tone: "direct" },
+    });
+    expect(healed.agent_name).toBe("Jhumma");
+    expect(healed.preferred_name).toBeUndefined();
+    expect(healed.tone).toBe("direct");
+
+    const soul = defaultCoreAgentMarkdown("soul.md", {
+      agentName: "Jhumma",
+      styleSettings: healed,
+    });
+    expect(soul).toContain("You are Jhumma,");
+    expect(soul).toContain("- Agent name: Jhumma");
+    expect(soul).toContain("## Craft & Helpfulness");
+
+    const identity = defaultCoreAgentMarkdown("identity.md", {
+      agentName: "Jhumma",
+      styleSettings: { preferred_name: "Jhumma" },
+    });
+    expect(identity).toContain("- Preferred name: Not set");
+  });
 });

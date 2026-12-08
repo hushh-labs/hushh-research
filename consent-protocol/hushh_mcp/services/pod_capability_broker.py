@@ -795,17 +795,14 @@ def _resolve_prefix_gateway_base_url(request_host: Optional[str] = None) -> str:
     """Resolve storage-gateway callback base URL, preserving dark-stage Host pairing."""
     stage_prefix = (os.getenv(HUB_STAGE_PREFIX_GATEWAY_URL_ENV) or "").strip().rstrip("/")
     if stage_prefix and request_host:
-        from urllib.parse import urlsplit  # noqa: PLC0415
+        from hushh_mcp.runtime_settings import is_dark_stage_hub_host  # noqa: PLC0415
 
-        stage_host = (urlsplit(stage_prefix).hostname or "").strip().lower()
-        req_text = str(request_host).strip().lower()
-        candidate = req_text if "://" in req_text else f"https://{req_text}"
-        req_host = (urlsplit(candidate).hostname or "").strip().lower()
-        if stage_host and req_host == stage_host:
+        if is_dark_stage_hub_host(request_host, configured_stage_url=stage_prefix):
             return stage_prefix
         stage_hub_url = (os.getenv("HUSSH_STAGE_HUB_BASE_URL") or "").strip().rstrip("/")
-        stage_hub_host = (urlsplit(stage_hub_url).hostname or "").strip().lower()
-        if stage_hub_host and req_host == stage_hub_host:
+        if stage_hub_url and is_dark_stage_hub_host(
+            request_host, configured_stage_url=stage_hub_url
+        ):
             return stage_prefix
     return (
         (os.getenv(HUB_PREFIX_GATEWAY_URL_ENV) or "https://storage-gateway.hussh.ai")

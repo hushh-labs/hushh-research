@@ -17,9 +17,10 @@ export type NativeProfileStyleProjection = NativeProfileStyleIdentity & NativeCo
   draft: OwnerStyleSettings; choices: typeof STYLE_CHOICE_OPTIONS;
   canSave: boolean; busy: boolean; unavailable: boolean; suggested: boolean; error: string | null;
 };
+export type NativeProfileStyleEditField = Exclude<keyof OwnerStyleSettings, "agent_name">;
 export type NativeProfileStyleEdit = NativeProfileStyleIdentity & {
   updateSequence: number; privacyGeneration: number; editRevision: number; composing: boolean;
-} & { [K in keyof Required<OwnerStyleSettings>]: { field: K; value: Required<OwnerStyleSettings>[K] | null } }[keyof OwnerStyleSettings];
+} & { [K in NativeProfileStyleEditField]: { field: K; value: Required<OwnerStyleSettings>[K] | null } }[NativeProfileStyleEditField];
 export type NativeProfileStyleAction = NativeProfileStyleIdentity & {
   updateSequence: number; privacyGeneration: number; editRevision: number; sequence: number; action: "save" | "cancel";
 };

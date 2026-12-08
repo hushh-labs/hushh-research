@@ -112,12 +112,16 @@ def _shared_http_client() -> httpx.AsyncClient:
 
 _BODY_OPERATIONS = frozenset({"read_message", "read_thread", "read_message_by_id", "analyze_mail"})
 MAX_BODY_MESSAGES = 5
-# Analysis examines actual text, not just a heading, over one bounded page.
-MAX_ANALYSIS_MESSAGES = 12
+# Analysis examines actual text across a smart 7-day Primary & Important sweep.
+MAX_ANALYSIS_MESSAGES = 45
 # A thread answer reads its newest messages; older ones are reported as omitted.
 _MAX_THREAD_MESSAGES = 10
 # Readable text shared by every message in one answer, inside the 24-KB result.
 _BODY_TEXT_BUDGET = 16000
+# Dedicated budget for analyze_mail so 40-45 recent messages are never silently
+# popped down to 11 messages or starved to unreadable fragments.
+_ANALYSIS_BODY_TEXT_BUDGET = 60000
+_ANALYSIS_RESULT_JSON_BUDGET = 96000
 _FULL_FIELDS = "id,threadId,internalDate,labelIds,payload"
 MailOperation = Literal[
     "list_needs_reply",
@@ -1510,6 +1514,23 @@ class GmailMetadataReader:
                 raise GmailMetadataError("invalid_response")
             if identity not in ids:
                 ids.append(identity)
+        if operation == "analyze_mail" and len(ids) < maximum and listing.get("nextPageToken"):
+            next_params = {
+                **params,
+                "maxResults": maximum - len(ids),
+                "pageToken": str(listing["nextPageToken"]),
+            }
+            next_listing = await self._get(client, token, "/messages", next_params)
+            next_entries = next_listing.get("messages", [])
+            if not isinstance(next_entries, list) or len(next_entries) > (maximum - len(ids)):
+                raise GmailMetadataError("invalid_response")
+            for entry in next_entries:
+                identity = entry.get(id_key) if isinstance(entry, dict) else None
+                if not isinstance(identity, str) or not _ID.fullmatch(identity):
+                    raise GmailMetadataError("invalid_response")
+                if identity not in ids:
+                    ids.append(identity)
+            listing = {**listing, "nextPageToken": next_listing.get("nextPageToken")}
         return ids, listing
 
     async def _read(
@@ -1621,8 +1642,16 @@ class GmailMetadataReader:
                         item["thread_ref"] = thread_refs.setdefault(
                             thread_id, f"thread:{len(thread_refs) + 1}"
                         )
-            # Every message shares one readable-text allowance.
-            allowance = max(800, min(12000, _BODY_TEXT_BUDGET // max(1, len(raw_items))))
+            # Every message shares one readable-text allowance. Analysis sweeps
+            # carry a dedicated budget so top priority messages keep full context.
+            text_budget = (
+                _ANALYSIS_BODY_TEXT_BUDGET if operation == "analyze_mail" else _BODY_TEXT_BUDGET
+            )
+            min_allowance = 1200 if operation == "analyze_mail" else 800
+            max_allowance = 6000 if operation == "analyze_mail" else 12000
+            allowance = max(
+                min_allowance, min(max_allowance, text_budget // max(1, len(raw_items)))
+            )
             for item in raw_items:
                 item["body"], cut_body = cap_utf8(item["body"], allowance)
                 item["body_truncated"] = cut_body
@@ -1685,7 +1714,8 @@ class GmailMetadataReader:
         # This pops from the END, so the surviving items keep their original
         # `mail:1..N` refs as a contiguous prefix. An ordinal the person was
         # offered therefore still means the message it meant when offered.
-        while len(json.dumps(result).encode("utf-8")) > 24000 and items:
+        result_json_budget = _ANALYSIS_RESULT_JSON_BUDGET if operation == "analyze_mail" else 24000
+        while len(json.dumps(result).encode("utf-8")) > result_json_budget and items:
             items.pop()
             items_omitted = True
             result["truncated"] = True

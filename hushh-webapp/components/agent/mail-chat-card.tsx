@@ -89,13 +89,17 @@ export function summarizeMailBrief({ requested, failed, items }: MailBriefExperi
   return parts.length ? found : `${found}.`;
 }
 
-/** What the check couldn't see, so a quiet brief never reads as complete. */
+/** Quiet coverage note only when deeper history or unreadable messages materially apply. */
 function coverageNotes(experience: MailBriefExperience): string[] {
   return [
-    experience.moreMailOutsidePage && "Only recent mail was checked.",
+    experience.moreMailOutsidePage && "Showing recent mail; older messages exist.",
     experience.someUnreadable && "Some messages couldn't be read.",
-    experience.textShortened && "Some messages were only partly read.",
   ].filter((note) => note !== false);
+}
+
+function mailOrdinal(sourceRef: string): string | null {
+  const match = /^mail:([1-9]|[1-4][0-9]|50)$/.exec(sourceRef.trim());
+  return match ? match[1]! : null;
 }
 
 /** An unreadable date is left out rather than shown as "Due null", and a settled item is no longer due. */
@@ -107,12 +111,24 @@ function when(item: MailBriefItem): string {
   return item.receivedAt ? formatRelativeTime(Date.parse(item.receivedAt)) : "";
 }
 
-function BriefItem({ item, top }: { item: MailBriefItem; top: boolean }) {
+function BriefItem({
+  item,
+  top,
+  onMailQuickAction,
+}: {
+  item: MailBriefItem;
+  top: boolean;
+  onMailQuickAction?: (prompt: string) => void;
+}) {
   const Icon = ICONS[item.category];
-  const role = SEMANTIC_ROLE_CLASSES[settled(item) ? "neutral" : "warning"];
+  const isSettled = settled(item);
+  const role = SEMANTIC_ROLE_CLASSES[isSettled ? "neutral" : "warning"];
   // A settled row says how it ended, not what it asked, so it never reads as open under the headline.
   const label = SETTLED_LABELS[item.state] ?? LABELS[item.category].label;
   const meta = [label, item.senderName, when(item)].filter(Boolean).join(" · ");
+  const ordinal = mailOrdinal(item.sourceRef);
+  const canAct = Boolean(onMailQuickAction && ordinal);
+  const showTaskAction = !isSettled && (item.category === "action_items" || item.category === "payments_due");
   return (
     <div data-testid="mail-brief-item" className={cn(styles.surface, top && styles.card, "flex min-w-0 items-start gap-3 p-3")}>
       <span aria-hidden="true" className={cn(styles.tile, role.tile, role.glyph)}>
@@ -126,12 +142,50 @@ function BriefItem({ item, top }: { item: MailBriefItem; top: boolean }) {
         {item.subject && item.detail ? (
           <span data-profile-role="description" className="mt-0.5 block break-words">{item.detail}</span>
         ) : null}
+        {canAct && ordinal ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              variant="secondary"
+              size="compact"
+              onClick={() => onMailQuickAction?.(`Read email #${ordinal} in full.`)}
+            >
+              Open thread
+            </Button>
+            {!isSettled ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                onClick={() => onMailQuickAction?.(`Draft a reply to email #${ordinal}.`)}
+              >
+                Draft reply
+              </Button>
+            ) : null}
+            {showTaskAction ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                onClick={() => onMailQuickAction?.(`Add email #${ordinal} as a to-do item.`)}
+              >
+                Add to tasks
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
 }
 
-function MailBriefCard({ experience }: { experience: MailBriefExperience }) {
+function MailBriefCard({
+  experience,
+  onMailQuickAction,
+}: {
+  experience: MailBriefExperience;
+  onMailQuickAction?: (prompt: string) => void;
+}) {
   const pathname = usePathname() || "/";
   const [expanded, setExpanded] = useState(false);
   const regionId = useId();
@@ -153,11 +207,15 @@ function MailBriefCard({ experience }: { experience: MailBriefExperience }) {
       <div id={regionId} className="mt-3">
         {isExpanded ? (
           <ul aria-label="Mail brief items" className={cn(styles.list, "motion-step-enter")}>
-            {items.map((item) => <li key={item.sourceRef + item.category}><BriefItem item={item} top={false} /></li>)}
+            {items.map((item) => (
+              <li key={item.sourceRef + item.category}>
+                <BriefItem item={item} top={false} onMailQuickAction={onMailQuickAction} />
+              </li>
+            ))}
           </ul>
         ) : top ? (
           <div className={styles.stack} style={{ "--peek-count": peeks } as CSSProperties}>
-            <BriefItem item={top} top />
+            <BriefItem item={top} top onMailQuickAction={onMailQuickAction} />
             {Array.from({ length: peeks }, (_, index) => (
               <div key={index} aria-hidden="true" className={cn(styles.surface, styles.peek)}
                 style={{ "--peek-index": index + 1 } as CSSProperties} />
@@ -175,8 +233,18 @@ function MailBriefCard({ experience }: { experience: MailBriefExperience }) {
         </div>
       ) : null}
       {notes.length ? (
-        <div className="mt-2">
-          {notes.map((note) => <p key={note} data-profile-role="description">{note}</p>)}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p data-profile-role="description" className="min-w-0 flex-1">{notes.join(" ")}</p>
+          {experience.moreMailOutsidePage && onMailQuickAction ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              onClick={() => onMailQuickAction("Check older mail beyond the last 7 days.")}
+            >
+              Check older mail
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -211,8 +279,14 @@ function ReceiptSyncNotice({ state }: { state: ReceiptSetupExperience["state"] }
 }
 
 /** A mail brief from One's Email specialist, or the receipt sync hint. */
-export function MailChatCard({ experience }: { experience: MailBriefExperience | ReceiptSetupExperience }) {
+export function MailChatCard({
+  experience,
+  onMailQuickAction,
+}: {
+  experience: MailBriefExperience | ReceiptSetupExperience;
+  onMailQuickAction?: (prompt: string) => void;
+}) {
   return experience.type === RECEIPT_SETUP_EXPERIENCE_TYPE
     ? <ReceiptSyncNotice state={experience.state} />
-    : <MailBriefCard experience={experience} />;
+    : <MailBriefCard experience={experience} onMailQuickAction={onMailQuickAction} />;
 }

@@ -17,7 +17,7 @@ import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vau
 import {
   OWNER_STYLE_BRANCH,
   OWNER_STYLE_DOMAIN,
-  ownerStyleFromBranch,
+  ownerStyleFromIdentityDomain,
   ownerStyleRequestField,
   type OwnerStyleSettings,
 } from "@/lib/agent/owner-style-settings";
@@ -926,9 +926,7 @@ export class AgentPkmContextStore {
         inventory: buildPkmInventory(blob),
         businesses: businessInventory(blob),
         businessInventoryComplete: !failedDomains?.length && domains.every(domain => Boolean(snapshots[domain])),
-        ownerStyle: ownerStyleFromBranch(
-          identity && typeof identity === "object" ? (identity as Record<string, unknown>)[OWNER_STYLE_BRANCH] : null,
-        ),
+        ownerStyle: ownerStyleFromIdentityDomain(identity),
         receiptIndex: null,
         loadedAt: Date.now(),
         metadataUpdatedAt,
