@@ -835,9 +835,9 @@ jobs:
               --region="$GCP_REGION" \
               --format=json > "$revision_json"
             jq -e 'any(.status.conditions[]?; .type == "Ready" and ((.status | ascii_downcase) == "true"))' "$revision_json" >/dev/null
-            actual_env="$(jq -er '.spec.template.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_ENV") | .value' "$revision_json")"
-            actual_source="$(jq -er '.spec.template.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_SOURCE") | .value' "$revision_json")"
-            actual_sha="$(jq -er '.spec.template.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_SHA") | .value' "$revision_json")"
+            actual_env="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_ENV") | .value' "$revision_json")"
+            actual_source="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_SOURCE") | .value' "$revision_json")"
+            actual_sha="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_SHA") | .value' "$revision_json")"
             test "$actual_env" = "production"
             test "$actual_source" = "deploy-production"
             if [ "$actual_sha" != "$EXPECTED_SHA" ]; then

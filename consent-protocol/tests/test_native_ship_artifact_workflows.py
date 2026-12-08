@@ -697,6 +697,8 @@ def test_ios_dark_stage_target_uses_prod_authority_and_never_attaches_public_app
     provenance = _named(steps, "Verify matching production backend revision")
     assert "env.BACKEND_TARGET == 'stage_dark'" in provenance["if"]
     assert 'select(.tag == "stage")' in provenance["run"]
+    assert ".spec.containers[0].env[]" in provenance["run"]
+    assert ".spec.template.spec.containers[0]" not in provenance["run"]
     assert "https://stage.api.hussh.ai" in provenance["run"]
     symbols = _named(steps, "Assert the archive ships our own debug symbols")
     assert "WebRTC" in symbols["run"]
