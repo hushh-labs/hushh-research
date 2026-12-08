@@ -16,6 +16,7 @@ import asyncio
 import logging
 import math
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -996,6 +997,11 @@ async def _fetch_yahoo_quotes(
     if not symbols:
         return []
 
+    # Yahoo uses dashes for US A/B share classes. Exchange suffixes such as
+    # .L and .NS are part of the provider symbol and must retain their dots.
+    provider_symbols = {
+        symbol: re.sub(r"^([A-Z]{1,5})\.([AB])$", r"\1-\2", symbol) for symbol in symbols
+    }
     timeout = httpx.Timeout(connect=4.0, read=_YAHOO_FAST_TIMEOUT_SECONDS, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
     semaphore = asyncio.Semaphore(_YAHOO_CHART_CONCURRENCY)
@@ -1035,28 +1041,37 @@ async def _fetch_yahoo_quotes(
                     return None
                 chart = results[0]
                 row = _parse_yahoo_chart_meta(chart.get("meta") or {})
-                if row and (symbol.startswith("^") or range_period != "1d"):
+                if not row or row["ticker"] != symbol:
+                    return None
+                if symbol.startswith("^") or range_period != "1d":
                     add_chart_history(row, chart, range_period)
                 return row
 
         settled = await asyncio.gather(
-            *(fetch_one(symbol) for symbol in symbols), return_exceptions=True
+            *(fetch_one(symbol) for symbol in dict.fromkeys(provider_symbols.values())),
+            return_exceptions=True,
         )
 
-    parsed: list[Dict[str, Any]] = []
+    parsed: dict[str, Dict[str, Any]] = {}
     provider_error: BaseException | None = None
     for outcome in settled:
         if isinstance(outcome, BaseException):
             provider_error = provider_error or outcome
             continue
         if outcome:
-            parsed.append(outcome)
+            parsed[outcome["ticker"]] = outcome
 
     # Only raise when the provider said so and nothing at all came back; a partial batch is a
     # better answer than an exception the caller turns into an empty strip.
     if provider_error is not None and not parsed:
         raise provider_error
-    return parsed
+    # Cache and return prices under the caller's symbol, even if both spellings
+    # shared one provider observation.
+    return [
+        {**parsed[provider_symbol], "ticker": symbol}
+        for symbol, provider_symbol in provider_symbols.items()
+        if provider_symbol in parsed
+    ]
 
 
 async def _legacy_fetch_market_company_facts(symbol: str) -> Dict[str, Any]:
