@@ -3,6 +3,7 @@
 [Architecture](../README.md)
 
 People communication: [disabled People calling implementation](./people-calling.md).
+Key recovery: [disabled People message encryption prerequisite](./people-message-encryption.md).
 
 ## Visual Map
 

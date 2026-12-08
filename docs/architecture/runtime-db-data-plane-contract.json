@@ -382,6 +382,21 @@
       "expected_row_growth": "high_per_participant_conversation"
     },
     {
+      "id": "direct_message_client_keys",
+      "owner": "iam-consent-governance",
+      "data_class": "personal_encrypted",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "direct_message_recipient_keys"
+      ],
+      "primary_access_path": "Vault-owner-authenticated People key bootstrap and compare-and-swap rotation. The feature is disabled by default; this directory exposes only the authenticated owner's recovery record and does not publish peer rosters.",
+      "retention_policy": "Keep active and rotated vault-encrypted private-key backups while the account exists so a replacement device can recover historical envelopes. One active key per owner; no automatic key replacement when recovery fails.",
+      "deletion_behavior": "Actor-profile foreign key cascades all key versions on account erasure. Canonical account-deletion guards reject stale writes. Rollback takes an exclusive table lock and refuses to drop nonempty recovery records.",
+      "trust_boundary": "The server holds a purpose-specific P-256 public key and opaque AES-256-GCM vault-encrypted private-key backup. Plain private JWK material is never accepted. Only the unlocked client recovers a nonextractable memory-only handle. Canonical vault-owner authority, immutable key records, default-deny RLS and per-owner rotation serialization apply. This preparatory directory does not establish sender authenticity, verified peer-key bindings or end-to-end message migration; existing message custody is unchanged.",
+      "plaintext_posture": "public_key_and_key_lifecycle_metadata_with_vault_encrypted_backup",
+      "expected_row_growth": "one_row_per_owner_key_version"
+    },
+    {
       "id": "one_person_information_requests",
       "owner": "iam-consent-governance",
       "data_class": "workflow_state",
@@ -1016,7 +1031,7 @@
       "exact_tables": [
         "trusted_connections"
       ],
-      "primary_access_path": "Generalized directional trusted-connection graph. Written only via Agent One (add/remove/list intents delegated to the agent_connections lane) and via circle-invite claim (one-way claimer\u00e2\u2020\u2019inviter edge); read in-process by any backend agent (e.g. Location, Email) through TrustedConnectionsService for SOS recipient resolution and check-in targeting. People are resolved read-only through the One Location verified-recipient directory. Supersedes the former one_location_network_connections table; its forward-only removal is pending live row-count, retention, and backup preflight.",
+      "primary_access_path": "Generalized directional trusted-connection graph. Written only via Agent One (add/remove/list intents delegated to the agent_connections lane) and via circle-invite claim (one-way claimer\u00c3\u00a2\u00e2\u20ac\u00a0\u00e2\u20ac\u2122inviter edge); read in-process by any backend agent (e.g. Location, Email) through TrustedConnectionsService for SOS recipient resolution and check-in targeting. People are resolved read-only through the One Location verified-recipient directory. Supersedes the former one_location_network_connections table; its forward-only removal is pending live row-count, retention, and backup preflight.",
       "retention_policy": "Active directed edges persist as the owner's relationship graph; revoked edges are retained only for bounded operational review before compaction.",
       "deletion_behavior": "Delete rows where the deleting account is the owner or the trusted user; revoke active edges before deletion where possible.",
       "trust_boundary": "Backend stores only connection metadata (owner and trusted-user references, status, source, resolution method, optional label, timestamps). It stores no raw contact identifiers, coordinates, or PKM values, and a connection grants no data access on its own.",

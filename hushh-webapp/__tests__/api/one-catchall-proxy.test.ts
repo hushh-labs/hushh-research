@@ -26,6 +26,25 @@ beforeEach(async () => {
 });
 
 describe("/api/one/[...path] proxy", () => {
+  it("forwards vault key bootstrap exactly and bounds it before contacting the backend", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ key: null }));
+    const path = ["messages", "encryption", "keys"];
+    const body = JSON.stringify({ keyId: "synthetic-key", expectedActiveKeyId: null });
+    const headers = { Authorization: "Bearer firebase-fixture", "X-Hushh-Consent": "vault-owner-fixture", "Content-Type": "application/json" };
+    const response = await route.POST(new NextRequest("http://localhost:3000/api/one/messages/encryption/keys", {
+      method: "POST", headers, body,
+    }), { params: Promise.resolve({ path }) });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(upstream.mock.calls[0]?.[1]?.body).toBe(body);
+    expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get("X-Hushh-Consent")).toBe("vault-owner-fixture");
+    const oversized = await route.POST(new NextRequest("http://localhost:3000/api/one/messages/encryption/keys", {
+      method: "POST", headers, body: "a".repeat(32_001),
+    }), { params: Promise.resolve({ path }) });
+    expect(oversized.status).toBe(413);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
   it("forwards the authenticated combined Messages count without caching it", async () => {
     const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ unreadCount: 137 }));
     const request = new NextRequest("http://localhost:3000/api/one/messages/unread-count", {

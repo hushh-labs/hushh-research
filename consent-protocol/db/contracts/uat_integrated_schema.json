@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 479,
-  "expected_schema_head": 479,
+  "expected_migration_version": 480,
+  "expected_schema_head": 480,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -357,7 +357,8 @@
     "scope_commerce_posting_admission",
     "scope_commerce_queue_continuous_refresh_v1",
     "scope_commerce_payout_account_claims_v1",
-    "enforce_stripe_payout_source_binding"
+    "enforce_stripe_payout_source_binding",
+    "guard_direct_message_recipient_key_write"
   ],
   "required_tables": {
     "account_deletion_tombstones": [
@@ -1469,6 +1470,15 @@
       "message_id",
       "updated_at",
       "user_id"
+    ],
+    "direct_message_recipient_keys": [
+      "user_id",
+      "key_id",
+      "public_key_jwk",
+      "encrypted_private_key",
+      "status",
+      "created_at",
+      "rotated_at"
     ],
     "directory_listing_claims": [
       "created_at",

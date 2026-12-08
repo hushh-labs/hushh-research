@@ -676,7 +676,14 @@ export async function openRecipientPayload(params: {
   } else {
     privateKey = stored.privateKey;
   }
-  const key = await deriveAesKey(privateKey,
+  return openRecipientPayloadWithKey({ privateKey, context: params.context, envelope: params.envelope });
+}
+
+/** Shared cryptographic primitive; callers own private-key custody and recovery. */
+export async function openRecipientPayloadWithKey(params: {
+  privateKey: CryptoKey; context: string; envelope: RecipientPayloadEnvelope;
+}): Promise<ArrayBuffer> {
+  const key = await deriveAesKey(params.privateKey,
     await importPublicKey(params.envelope.senderEphemeralPublicKeyJwk), "decrypt");
   return requireCrypto().subtle.decrypt({ name: "AES-GCM", iv: fromBase64Url(params.envelope.iv),
     additionalData: new TextEncoder().encode(params.context) }, key, fromBase64Url(params.envelope.ciphertext));
