@@ -1483,6 +1483,12 @@ class OneLocationCircleService:
         cleaned_name = _clean_name(name)
         cleaned_kind = _clean_kind(kind)
         cleaned_type = _clean_custom_type_label(custom_type_label, cleaned_kind)
+        from hushh_mcp.services.product_value_receipts import (
+            capture_value_epoch_sync,
+            record_location_effect_sync,
+        )
+
+        value_epoch = capture_value_epoch_sync(owner_user_id)
         try:
             with self._db.engine.begin() as conn:
                 circle_id = self.create_circle_in_transaction(
@@ -1492,6 +1498,12 @@ class OneLocationCircleService:
                     kind=cleaned_kind,
                     **({"custom_type_label": cleaned_type} if cleaned_type else {}),
                 )
+            record_location_effect_sync(
+                user_id=owner_user_id,
+                kind="circle_created",
+                source_id=str(circle_id),
+                generation=value_epoch,
+            )
             logger.info(
                 "one_location.circle_created owner=%s",
                 redact_log_field("user_id", owner_user_id),

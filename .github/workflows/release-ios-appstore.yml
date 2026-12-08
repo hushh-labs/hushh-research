@@ -69,12 +69,13 @@ on:
         required: false
         type: string
       backend_target:
-        description: "Production API by default. Explicit UAT is for legacy diagnostic builds, never public submission."
+        description: "Production API by default. stage_dark targets Dark Production (stage.api.hussh.ai) for internal TestFlight only, never public submission. Explicit UAT is for legacy diagnostic builds."
         required: false
         default: production
         type: choice
         options:
           - uat
+          - stage_dark
           - production
 
 permissions:
@@ -326,7 +327,7 @@ jobs:
         run: |
           set -euo pipefail
           case "${BACKEND_TARGET}" in
-            uat|production) echo "Backend target: ${BACKEND_TARGET}" ;;
+            uat|stage_dark|production) echo "Backend target: ${BACKEND_TARGET}" ;;
             *) echo "Refusing release: unknown backend_target '${BACKEND_TARGET}'." >&2; exit 1 ;;
           esac
           if [ "${BACKEND_TARGET}" != "production" ] && { [ "${{ inputs.submit_for_review }}" = "true" ] || [ "${{ inputs.release_after_approval }}" = "true" ]; }; then
@@ -339,7 +340,7 @@ jobs:
           fi
 
       - name: Authenticate to Google Cloud (production contract)
-        if: env.BACKEND_TARGET == 'production'
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -347,11 +348,11 @@ jobs:
           project_id: ${{ env.PROD_GCP_PROJECT_ID }}
 
       - name: Set up gcloud (production contract)
-        if: env.BACKEND_TARGET == 'production'
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
         uses: google-github-actions/setup-gcloud@v3
 
       - name: Read production routing contract
-        if: env.BACKEND_TARGET == 'production'
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
         shell: bash
         run: |
           set -euo pipefail
@@ -369,9 +370,14 @@ jobs:
           }
           put() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_ENV"; }
 
-          PROD_BACKEND_URL="$(get BACKEND_URL)";                                require BACKEND_URL "$PROD_BACKEND_URL"
-          PROD_APP_URL="$(get APP_FRONTEND_ORIGIN)"
-          [ -n "$PROD_APP_URL" ] || PROD_APP_URL="https://one.hussh.ai"
+          if [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            PROD_BACKEND_URL="https://stage.api.hussh.ai"
+            PROD_APP_URL="https://stage.one.hussh.ai"
+          else
+            PROD_BACKEND_URL="$(get BACKEND_URL)";                              require BACKEND_URL "$PROD_BACKEND_URL"
+            PROD_APP_URL="$(get APP_FRONTEND_ORIGIN)"
+            [ -n "$PROD_APP_URL" ] || PROD_APP_URL="https://one.hussh.ai"
+          fi
           PROD_FB_PROJECT_ID="$(get NEXT_PUBLIC_FIREBASE_PROJECT_ID)";           require NEXT_PUBLIC_FIREBASE_PROJECT_ID "$PROD_FB_PROJECT_ID"
           [ "$PROD_FB_PROJECT_ID" = "hushh-pda" ] || { echo "Production Firebase authority must preserve existing hushh-pda accounts." >&2; exit 1; }
           PROD_FB_APP_ID="$(get NEXT_PUBLIC_FIREBASE_APP_ID)";                   require NEXT_PUBLIC_FIREBASE_APP_ID "$PROD_FB_APP_ID"
@@ -383,6 +389,13 @@ jobs:
           PROD_FB_VAPID="$(get NEXT_PUBLIC_FIREBASE_VAPID_KEY)";                  require NEXT_PUBLIC_FIREBASE_VAPID_KEY "$PROD_FB_VAPID"
           PROD_MAPS_IOS_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY)"
           PROD_MAPS_BROWSER_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"
+          PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID="$(get GOOGLE_IOS_CONNECTOR_CLIENT_ID)"
+          if [ -n "$PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID" ]; then
+            [[ "$PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID" =~ ^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$ ]] || {
+              echo "Invalid production iOS Google connector client." >&2
+              exit 1
+            }
+          fi
           for value in "$PROD_FB_API_KEY" "$PROD_FB_VAPID" "$PROD_MAPS_IOS_KEY" "$PROD_MAPS_BROWSER_KEY"; do
             [ -z "$value" ] || echo "::add-mask::$value"
           done
@@ -397,7 +410,7 @@ jobs:
           PROD_BACKEND_HOST="$(printf '%s' "$PROD_BACKEND_URL" | sed -E 's#^https?://##; s#/.*$##' | tr 'A-Z' 'a-z')"
           case "$PROD_BACKEND_HOST" in
             ""|*uat*|*f2gsa4kfsq*|localhost|127.0.0.1|0.0.0.0|10.0.2.2)
-              echo "Refusing release: backend_target=production but the production BACKEND_URL resolves to '${PROD_BACKEND_HOST}'." >&2
+              echo "Refusing release: backend_target=${BACKEND_TARGET} but the production BACKEND_URL resolves to '${PROD_BACKEND_HOST}'." >&2
               exit 1
               ;;
           esac
@@ -417,8 +430,9 @@ jobs:
           put PROD_MAPS_IOS_KEY "$PROD_MAPS_IOS_KEY"
           put PROD_MAPS_BROWSER_KEY "$PROD_MAPS_BROWSER_KEY"
           put PROD_FIREBASE_PLIST_PATH "$PROD_FIREBASE_PLIST_PATH"
+          [ -n "$PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID" ] && put PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID "$PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID"
           [ -n "$PROD_FB_MEASUREMENT" ] && put PROD_FB_MEASUREMENT "$PROD_FB_MEASUREMENT"
-          echo "Production routing contract read (backend host ${PROD_BACKEND_HOST})."
+          echo "Production routing contract read (target ${BACKEND_TARGET}, backend host ${PROD_BACKEND_HOST})."
 
       - name: Authenticate to Google Cloud (UAT)
         uses: google-github-actions/auth@v3
@@ -463,7 +477,7 @@ jobs:
           }
           put() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_ENV"; }
 
-          if [ "${BACKEND_TARGET}" != "production" ]; then
+          if [ "${BACKEND_TARGET}" != "production" ] && [ "${BACKEND_TARGET}" != "stage_dark" ]; then
           FB_API_KEY="$(get NEXT_PUBLIC_FIREBASE_API_KEY)";           require NEXT_PUBLIC_FIREBASE_API_KEY "$FB_API_KEY"
           FB_AUTH_DOMAIN="$(get NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN)";    require NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$FB_AUTH_DOMAIN"
           FB_PROJECT_ID="$(get NEXT_PUBLIC_FIREBASE_PROJECT_ID)";      require NEXT_PUBLIC_FIREBASE_PROJECT_ID "$FB_PROJECT_ID"
@@ -475,7 +489,7 @@ jobs:
           FB_MEASUREMENT="$(get NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
           fi
 
-          if [ "${BACKEND_TARGET}" = "production" ]; then
+          if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
             # Intentionally independent UAT and PROD Firebase projects are
             # valid. Each target must match its own web/native contract.
             FB_API_KEY="${PROD_FB_API_KEY:?production Firebase contract was not read}"
@@ -488,6 +502,7 @@ jobs:
             APP_URL="${PROD_APP_URL:?production routing contract was not read}"
             FB_STORAGE="${PROD_FB_STORAGE:?production routing contract was not read}"
             FB_MEASUREMENT="${PROD_FB_MEASUREMENT:-}"
+            GOOGLE_IOS_CONNECTOR_ID="${PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID:-}"
             RUNTIME_PROFILE="prod"
             APP_ENV="production"
           else
@@ -508,10 +523,11 @@ jobs:
             esac
             APP_URL="$(get APP_FRONTEND_ORIGIN)"
             [ -n "$APP_URL" ] || APP_URL="https://uat.one.hussh.ai"
+            GOOGLE_IOS_CONNECTOR_ID="$(get GOOGLE_IOS_CONNECTOR_CLIENT_ID)"
             RUNTIME_PROFILE="uat"
             APP_ENV="uat"
           fi
-          if [ "${BACKEND_TARGET}" = "production" ]; then
+          if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
             MAPS_IOS_KEY="${PROD_MAPS_IOS_KEY:-}"
             MAPS_BROWSER_KEY="${PROD_MAPS_BROWSER_KEY:-}"
           else
@@ -533,6 +549,7 @@ jobs:
           put NEXT_PUBLIC_BACKEND_URL "$BACKEND_URL"
           put NEXT_PUBLIC_APP_URL "$APP_URL"
           put NEXT_PUBLIC_PASSKEY_RP_ID "one.hushh.ai"
+          [ -n "$GOOGLE_IOS_CONNECTOR_ID" ] && put NEXT_PUBLIC_GOOGLE_IOS_CONNECTOR_CLIENT_ID "$GOOGLE_IOS_CONNECTOR_ID"
           put NEXT_PUBLIC_FIREBASE_API_KEY "$FB_API_KEY"
           put NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$FB_AUTH_DOMAIN"
           put NEXT_PUBLIC_FIREBASE_PROJECT_ID "$FB_PROJECT_ID"
@@ -551,7 +568,7 @@ jobs:
           # sync:native-firebase-configs --platform ios. The prepare step copies
           # this validated source into the iOS app target.
           PLIST_SOURCE="GoogleService-Info.plist"
-          if [ "${BACKEND_TARGET}" = "production" ]; then
+          if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
             cp "${PROD_FIREBASE_PLIST_PATH:?production native Firebase contract was not read}" "$PLIST_SOURCE"
           else
           if ! gcloud secrets describe IOS_GOOGLESERVICE_INFO_PLIST_B64 --project="${GCP_PROJECT_ID}" >/dev/null 2>&1; then
@@ -614,7 +631,7 @@ jobs:
           set -euo pipefail
           # Both preparers end in verify-ios-bundled-backend.sh, which refuses the
           # archive unless every native plugin's backendUrl equals the selected one.
-          if [ "${BACKEND_TARGET}" = "production" ]; then
+          if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
             npm run --prefix hushh-webapp ios:prepare:prod
           else
             npm run --prefix hushh-webapp ios:prepare:uat
@@ -737,7 +754,10 @@ jobs:
           # to 7.1.2 carries a dSYM. The shipped UUID (01485993-...) equals Plaid's
           # prebuilt binary, so nothing of ours is being dropped. Adding a binary SDK
           # means deciding its entry here; this list is the record of that decision.
-          ALLOWED_WITHOUT_DSYM="FirebaseAnalytics GoogleAppMeasurement GoogleAppMeasurementIdentitySupport GoogleAdsOnDeviceConversion LinkKit"
+          #
+          # WebRTC (stasel/WebRTC 149.0.0, SPM binaryTarget added for encrypted
+          # People calling) ships as a prebuilt upstream xcframework without a dSYM.
+          ALLOWED_WITHOUT_DSYM="FirebaseAnalytics GoogleAppMeasurement GoogleAppMeasurementIdentitySupport GoogleAdsOnDeviceConversion LinkKit WebRTC"
 
           test -f "$APP_BIN" || { echo "::error::No app binary at $APP_BIN"; exit 1; }
           if [ ! -d "$APP_DSYM" ]; then
@@ -788,7 +808,7 @@ jobs:
           python3 "$RUNNER_TEMP/native-release-tools/scripts/ci/release-cadence.py" wait-production --run-id "$PRODUCTION_DEPLOY_RUN_ID" --sha "$RELEASE_SHA"
 
       - name: Reauthenticate production identity before the upload gate
-        if: env.BACKEND_TARGET == 'production'
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -796,20 +816,52 @@ jobs:
           project_id: ${{ env.PROD_GCP_PROJECT_ID }}
 
       - name: Verify matching production backend revision
-        if: env.BACKEND_TARGET == 'production'
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.event.inputs.sha }}
         run: |
           set -euo pipefail
-          python3 scripts/ci/verify-cloudrun-revision-provenance.py \
-            --project "$PROD_GCP_PROJECT_ID" \
-            --region "$GCP_REGION" \
-            --service consent-protocol \
-            --expected-env production \
-            --expected-source deploy-production \
-            --expected-sha "$EXPECTED_SHA" \
-            --report-path "$RUNNER_TEMP/ios-backend-provenance.json"
+          if [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            service_json="$RUNNER_TEMP/stage-dark-backend-service.json"
+            gcloud run services describe consent-protocol \
+              --project="$PROD_GCP_PROJECT_ID" \
+              --region="$GCP_REGION" \
+              --format=json > "$service_json"
+            stage_rev="$(jq -er '[.status.traffic[] | select(.tag == "stage") | .revisionName] | if length == 1 then .[0] else empty end' "$service_json")"
+            revision_json="$RUNNER_TEMP/stage-dark-backend-revision.json"
+            gcloud run revisions describe "$stage_rev" \
+              --project="$PROD_GCP_PROJECT_ID" \
+              --region="$GCP_REGION" \
+              --format=json > "$revision_json"
+            jq -e 'any(.status.conditions[]?; .type == "Ready" and ((.status | ascii_downcase) == "true"))' "$revision_json" >/dev/null
+            actual_env="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_ENV") | .value' "$revision_json")"
+            actual_source="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_SOURCE") | .value' "$revision_json")"
+            actual_sha="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_SHA") | .value' "$revision_json")"
+            test "$actual_env" = "production"
+            test "$actual_source" = "deploy-production"
+            if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
+              git fetch --no-tags origin main
+              git merge-base --is-ancestor "$actual_sha" origin/main
+              actual_tree="$(git rev-parse "${actual_sha}^{tree}")"
+              expected_tree="$(git rev-parse "${EXPECTED_SHA}^{tree}")"
+              test "$actual_tree" = "$expected_tree" || {
+                echo "Dark Production stage revision $stage_rev ($actual_sha tree $actual_tree) does not match iOS source tree ($EXPECTED_SHA tree $expected_tree)." >&2
+                exit 1
+              }
+            fi
+            bash scripts/ci/cloudrun-http-health.sh "https://stage.api.hussh.ai" "/health" 3 15 5 200
+            echo "Verified Dark Production stage backend revision ${stage_rev} (sha ${actual_sha}) and https://stage.api.hussh.ai/health."
+          else
+            python3 scripts/ci/verify-cloudrun-revision-provenance.py \
+              --project "$PROD_GCP_PROJECT_ID" \
+              --region "$GCP_REGION" \
+              --service consent-protocol \
+              --expected-env production \
+              --expected-source deploy-production \
+              --expected-sha "$EXPECTED_SHA" \
+              --report-path "$RUNNER_TEMP/ios-backend-provenance.json"
+          fi
 
       - name: Export & upload to App Store Connect
         id: export_ipa
@@ -861,8 +913,12 @@ jobs:
       - name: Build and upload summary
         if: always()
         run: |
-          echo "Source: ${{ inputs.sha }}; build: ${{ steps.build_number.outputs.next_build }}; export/upload: ${{ steps.export_ipa.outcome }}." >> "$GITHUB_STEP_SUMMARY"
-          echo "Apple processing and App Store preparation run on Ubuntu after successful upload." >> "$GITHUB_STEP_SUMMARY"
+          echo "Source: ${{ inputs.sha }}; backend: ${BACKEND_TARGET}; build: ${{ steps.build_number.outputs.next_build }}; export/upload: ${{ steps.export_ipa.outcome }}." >> "$GITHUB_STEP_SUMMARY"
+          if [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            echo "Dark Production stage_dark binary uploaded for internal TestFlight distribution via ship-ios-testflight.yml (upload_run_id=${{ github.run_id }}, source_branch=main). App Store version preparation intentionally skipped." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Apple processing and App Store preparation run on Ubuntu after successful upload." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Remove protected build files
         if: always()
         run: |
@@ -878,7 +934,7 @@ jobs:
       id-token: write
     name: Process and prepare uploaded App Store build
     needs: [release, deployment-security]
-    if: ${{ needs.release.result == 'success' && inputs.dry_run != true }}
+    if: ${{ needs.release.result == 'success' && inputs.dry_run != true && inputs.backend_target != 'stage_dark' }}
     runs-on: ubuntu-latest
     environment:
       name: production
