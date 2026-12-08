@@ -35,14 +35,20 @@ STATIC_GUARD_SOURCES = (
     "1c5e37c2b0f649e9858b4b59479b274090bcfd33",
 )
 STATIC_GUARD_PATHS = (*production.SOURCE_PATHS, records.PASS_DIAGNOSTICS)
-_RESTORE_TEMPLATE_PREPARE_COMMAND = (
-    *production.PREPARE_COMMAND[:5],
-    'if [[ "${RESTORE_SERVING_TEMPLATE:-}" = true ]]; then flags+=(--restore-serving-template); fi',
-    *production.PREPARE_COMMAND[5:],
-)
+_RESTORE_TEMPLATE_PREPARE_COMMAND = production.RESTORE_TEMPLATE_PREPARE_COMMAND
 STATIC_GUARD_PREPARE_COMMANDS = {
     "b1d5470f175876aaf349fb43aaecad99dc923150": _RESTORE_TEMPLATE_PREPARE_COMMAND,
     "1c5e37c2b0f649e9858b4b59479b274090bcfd33": _RESTORE_TEMPLATE_PREPARE_COMMAND,
+}
+# Reviewed queued repository_dispatch ticks that waited behind a production
+# deployment lock and checked out a forward Main descendant once the lock
+# cleared. Both commits' ancestry and immutable four-blob guard tuples are
+# independently verified before qualifying as no_provider_mutation.
+STATIC_GUARD_QUEUED_CHECKOUTS = {
+    47707070054: (
+        "4d053629a092de32c83bc9f7b83bd9143c1e473b",
+        "3a8475e7e1c07b067ea64f295f389b8f8ae614e4",
+    ),
 }
 PROFILE_TEMPLATE_SOURCE = "publication-84b"
 PROFILE_NAME = "publication-aec6-blobless-v2"
@@ -594,8 +600,8 @@ def qualify_source_refusal(
             current_profiles[reference] = {
                 path: (blob["sha"], blob["size"]) for path, blob in approved.items()
             }
-    checkout = run["head_sha"]
-    core = source_reader(owner, repository, checkout, production.SOURCE_PATHS)
+    head_sha = run["head_sha"]
+    core = source_reader(owner, repository, head_sha, production.SOURCE_PATHS)
     _require(
         owner, isinstance(core, dict), "production refusal source evidence is invalid"
     )
@@ -610,7 +616,7 @@ def qualify_source_refusal(
     if not candidates:
         return None
     paths = tuple(next(iter(candidates.values())))
-    blobs = source_reader(owner, repository, checkout, paths)
+    blobs = source_reader(owner, repository, head_sha, paths)
     matches = [
         name
         for name, profile in candidates.items()
@@ -622,16 +628,28 @@ def qualify_source_refusal(
         owner.command(
             "gh",
             "api",
-            f"repos/{repository}/contents/{workflow_path}?ref={checkout}",
+            f"repos/{repository}/contents/{workflow_path}?ref={head_sha}",
             "--jq",
             "{sha,size}",
         )
     )
     log = log_reader(owner, original_job)
+    actual = production.actual_checkout(log, job, clock_bound=True)
+    if not _valid_sha(actual):
+        return None
+    if actual != head_sha:
+        if (
+            not static
+            or STATIC_GUARD_QUEUED_CHECKOUTS.get(run["id"]) != (head_sha, actual)
+            or not _is_ancestor(owner, repository, head_sha, actual)
+        ):
+            return None
+        actual_blobs = source_reader(owner, repository, actual, paths)
+        if actual_blobs != blobs:
+            return None
     rows = production._raw_rows(log, job)
     if (
         workflow_blob != blobs[base.WORKFLOW]
-        or production.actual_checkout(log, job, clock_bound=True) != checkout
         or rows is None
         or not production._guard_failure(
             rows,
@@ -656,7 +674,7 @@ def qualify_source_refusal(
         "run_id": run["id"],
         "attempt": run["run_attempt"],
         "job_id": job["id"],
-        "checkout_sha": checkout,
+        "checkout_sha": actual,
         "qualification": "no_provider_mutation",
     }
 

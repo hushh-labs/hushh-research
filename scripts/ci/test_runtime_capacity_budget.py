@@ -303,23 +303,25 @@ class RuntimeCapacityBudgetTest(unittest.TestCase):
         profile = json.loads(budget.DEFAULT_PROFILE.read_text())
         inventory = fixtures.retained_production_inventory(profile, revision)
         revisions = inventory["services"]["consent-protocol"]["revisions"]
-        # Serving + newest rollback (2 * 80 = 160) + 1-worker candidate (40) + optional
-        # worker candidate (6) + readiness job (16) + admin reserve (40) = 262 <= 360.
+        # Serving + newest rollback (2 * 80 = 160) + 10-instance, 1-worker candidate
+        # (10 * (4 + 3) = 70) + optional worker (6) + readiness (16) + reserve (40)
+        # = 292 <= 360 under the current production-scale capacity profile.
         next_release = budget.evaluate(profile, "production", inventory)
         self.assertEqual(next_release["phase"], "pre-deploy")
-        self.assertEqual(next_release["projected_connections"], 262)
+        self.assertEqual(next_release["projected_connections"], 292)
         self.assertTrue(next_release["admitted"])
         bootstrap = budget.evaluate(
             profile, "production", inventory,
             additional_candidate_services=("consent-protocol",),
         )
-        self.assertEqual(bootstrap["projected_connections"], 302)
+        self.assertEqual(bootstrap["projected_connections"], 362)
         self.assertEqual(
             next(row["connections"] for row in bootstrap["services"]
                  if row["name"] == "consent-protocol:additional-candidate"),
-            40,
+            70,
         )
-        self.assertTrue(bootstrap["admitted"])
+        self.assertEqual(bootstrap["admission_limit"], 360)
+        self.assertFalse(bootstrap["admitted"])
         for invalid in ("uat", "post-release"):
             with self.subTest(extra_candidate_refusal=invalid):
                 with self.assertRaises(budget.BudgetError):
@@ -354,7 +356,7 @@ class RuntimeCapacityBudgetTest(unittest.TestCase):
         self.assertTrue(recovery["admitted"])
         self.assertEqual(next(row["connections"] for row in recovery["services"] if row["name"] == "consent-protocol:new-candidate"), 6)
         self.assertFalse(any(row["name"] == "consent-protocol-drive-worker:new-candidate" for row in recovery["services"]))
-        self.assertEqual(budget.evaluate(profile, "production", recovering)["projected_connections"], 190)
+        self.assertEqual(budget.evaluate(profile, "production", recovering)["projected_connections"], 220)
         with self.assertRaises(budget.BudgetError):
             budget.evaluate(profile, "production", recovering, maintenance_profile="serving_backend_clone_v2", candidate_services=frozenset())
         with self.assertRaises(budget.BudgetError):
