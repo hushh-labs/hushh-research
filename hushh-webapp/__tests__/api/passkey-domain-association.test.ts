@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GET as getAasa } from "@/app/.well-known/apple-app-site-association/route";
 import { GET as getAssetLinks } from "@/app/.well-known/assetlinks.json/route";
 import { GET as getRelatedOrigins } from "@/app/.well-known/webauthn/route";
+import { isPasskeyRpIdCompatibleWithHost } from "@/lib/vault/passkey-rp";
 import { NextRequest } from "next/server";
 
 const ORIGINAL_ENV = { ...process.env };
@@ -47,6 +48,31 @@ describe.sequential("native passkey domain association routes", () => {
     }
     delete process.env.HUSHH_DEPLOY_ENV;
     expect((await getRelatedOrigins(new NextRequest("https://dev.one.hushh.ai/.well-known/webauthn"))).status).toBe(404);
+  });
+
+  it("publishes dark-stage production related origins only under production env", async () => {
+    process.env.HUSHH_DEPLOY_ENV = "production";
+    const prodStage = await getRelatedOrigins(
+      new NextRequest("https://stage.one.hussh.ai/.well-known/webauthn"),
+    );
+    expect(prodStage.status).toBe(200);
+    expect(await prodStage.json()).toEqual({
+      origins: [
+        "https://one.hushh.ai",
+        "https://one.hussh.ai",
+        "https://one.hussh.si",
+        "https://stage.one.hussh.ai",
+      ],
+    });
+    expect(isPasskeyRpIdCompatibleWithHost("stage.one.hussh.ai", "one.hushh.ai")).toBe(true);
+    expect(isPasskeyRpIdCompatibleWithHost("one.hushh.ai", "stage.one.hussh.ai")).toBe(true);
+    expect(isPasskeyRpIdCompatibleWithHost("uat.one.hussh.ai", "stage.one.hussh.ai")).toBe(false);
+
+    process.env.HUSHH_DEPLOY_ENV = "uat";
+    const uatStage = await getRelatedOrigins(
+      new NextRequest("https://stage.one.hussh.ai/.well-known/webauthn"),
+    );
+    expect(uatStage.status).toBe(404);
   });
 
   it("fails closed when the Android package id is absent, instead of falling back to a stale default", async () => {

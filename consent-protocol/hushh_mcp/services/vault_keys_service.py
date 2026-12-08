@@ -889,6 +889,8 @@ class VaultKeysService:
                 "one.hushh.si",
                 "stage.one.hussh.si",
                 "stage.one.hussh.ai",
+                "stage.one.hushh.si",
+                "stage.one.hushh.ai",
                 "kai.hushh.ai",
                 "www.hushh.ai",
                 "hushh.ai",
@@ -941,6 +943,15 @@ class VaultKeysService:
         configured = (os.getenv("PASSKEY_ALLOWED_RP_IDS") or "").strip()
         if configured:
             allowed.update(collect_from_csv(configured))
+            if allowed & {"one.hushh.ai", "one.hussh.ai", "one.hussh.si"}:
+                allowed.update(
+                    {
+                        "stage.one.hussh.ai",
+                        "stage.one.hussh.si",
+                        "stage.one.hushh.ai",
+                        "stage.one.hushh.si",
+                    }
+                )
             return allowed
 
         # If explicit RP IDs are not configured, derive from frontend/CORS settings

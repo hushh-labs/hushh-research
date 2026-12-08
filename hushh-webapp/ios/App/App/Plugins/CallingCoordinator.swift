@@ -89,10 +89,10 @@ final class CallingCoordinator {
             }
         }
         media.failed = { [weak self] in self?.end(error: "The private relay connection ended.") }
-        authListener = Auth.auth().addStateDidChangeListener { [weak self] _, user in
+        authListener = HushhFirebaseIdentity.auth.addStateDidChangeListener { [weak self] _, user in
             Task { @MainActor in
                 guard let self else { return }
-                guard Auth.auth().currentUser === user else { return }
+                guard HushhFirebaseIdentity.auth.currentUser === user else { return }
                 let changed = !self.ownerSession.matches(user)
                 if changed { self.end(); self.ownerSession.reset(); self.system.unregisterPushes() }
                 // Cold launch restores ONLY a previously enrolled calling installation.
@@ -108,12 +108,12 @@ final class CallingCoordinator {
                 }
             }
         }
-        if Auth.auth().currentUser != nil { system.registerPushes() }
+        if HushhFirebaseIdentity.auth.currentUser != nil { system.registerPushes() }
     }
     func enable(owner: String) async throws {
         launch()
         guard !shuttingDown else { throw CallingError.cancelled }
-        guard Auth.auth().currentUser != nil else { throw CallingError.cancelled }
+        guard HushhFirebaseIdentity.auth.currentUser != nil else { throw CallingError.cancelled }
         if let currentOwner = ownerSession.ownerId, currentOwner != owner {
             end(); ownerSession.reset(); system.unregisterPushes()
         }
@@ -148,7 +148,7 @@ final class CallingCoordinator {
         let epoch = generation
         do {
             guard !shuttingDown else { throw CallingError.cancelled }
-            if api == nil, Auth.auth().currentUser != nil {
+            if api == nil, HushhFirebaseIdentity.auth.currentUser != nil {
                 let restored = try await ownerSession.ready(allowEnrollment: false)
                 try current(epoch, restored)
             }

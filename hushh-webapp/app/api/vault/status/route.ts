@@ -8,6 +8,7 @@
  * Proxies to Python backend /db/vault/status
  */
 
+import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 import { createHotGetJsonCache } from "@/app/api/_utils/hot-get-json-cache";
@@ -35,8 +36,17 @@ async function readJsonBody(request: NextRequest): Promise<Record<string, unknow
   }
 }
 
-function buildCacheKey(backendUrl: string, userId: string, firebaseAuthHeader: string): string {
-  return `${backendUrl}:${userId}:${firebaseAuthHeader}`;
+function buildCacheKey(
+  backendUrl: string,
+  userId: string,
+  firebaseAuthHeader: string,
+  consentToken: string,
+): string {
+  const tokenDigest = createHash("sha256")
+    .update(`${firebaseAuthHeader}:${consentToken}`)
+    .digest("hex")
+    .slice(0, 24);
+  return `${backendUrl}:${userId}:${tokenDigest}`;
 }
 
 async function proxyVaultStatus(params: {
@@ -94,7 +104,12 @@ async function handleStatusRequest(params: {
   }
 
   const backendUrl = getPythonApiUrl(params.request);
-  const hotCacheKey = buildCacheKey(backendUrl, params.userId, params.firebaseAuthHeader);
+  const hotCacheKey = buildCacheKey(
+    backendUrl,
+    params.userId,
+    params.firebaseAuthHeader,
+    params.consentToken,
+  );
   const cached = hotGet.read(hotCacheKey);
   if (cached) {
     return NextResponse.json(cached.payload, { status: cached.status });
@@ -116,9 +131,9 @@ async function handleStatusRequest(params: {
     hotGet.setInflight(hotCacheKey, load);
     const result = await load;
 
-    if (result.status < 500) {
+    if (result.status === 200) {
       hotGet.write(hotCacheKey, result);
-    } else {
+    } else if (result.status >= 500) {
       const stale = hotGet.read(hotCacheKey, { allowStale: true });
       if (stale) {
         return NextResponse.json(stale.payload, { status: stale.status });
