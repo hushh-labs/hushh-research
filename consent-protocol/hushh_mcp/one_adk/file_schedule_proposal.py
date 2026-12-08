@@ -3,6 +3,9 @@
 from datetime import datetime, timezone
 from typing import Literal
 
+FILE_SCHEDULE_TOOL = "propose_file_schedule"
+_FILE_SCHEDULE_REPEAT = frozenset({"daily", "weekdays", "weekly", "monthly"})
+
 
 def propose_file_schedule(
     run_at: str = "",
@@ -29,6 +32,44 @@ def propose_file_schedule(
         except (ValueError, OverflowError):
             pass
     result = {"status": "proposal_ready", "type": "files.schedule_organization", "run_at": instant}
-    if repeat in {"daily", "weekdays", "weekly", "monthly"}:
+    if repeat in _FILE_SCHEDULE_REPEAT:
         result["repeat"] = repeat
     return result
+
+
+def file_schedule_proposal_from_result(result: object) -> dict[str, str | None] | None:
+    """Project only the time and recurrence of an admitted Files review draft."""
+    if not isinstance(result, dict):
+        return None
+    wrapped = result.get("result")
+    payload = wrapped if isinstance(wrapped, dict) else result
+    if (
+        payload.get("status") != "proposal_ready"
+        or payload.get("type") != "files.schedule_organization"
+        or "run_at" not in payload
+    ):
+        return None
+    instant = payload["run_at"]
+    if instant is not None:
+        if not isinstance(instant, str) or len(instant) != 25:
+            return None
+        try:
+            parsed = datetime.fromisoformat(instant)
+            if parsed.utcoffset() is None:
+                return None
+            canonical = parsed.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            return None
+        if canonical.isoformat(timespec="seconds") != instant:
+            return None
+    proposal = {
+        "status": "proposal_ready",
+        "type": "files.schedule_organization",
+        "run_at": instant,
+    }
+    if "repeat" in payload:
+        repeat = payload["repeat"]
+        if not isinstance(repeat, str) or repeat not in _FILE_SCHEDULE_REPEAT:
+            return None
+        proposal["repeat"] = repeat
+    return proposal
