@@ -170,6 +170,36 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  it("delivers the first valid native Files draft once to the schedule review", async () => {
+    const when = "2026-12-09T10:30:00+00:00";
+    const proposal = { status: "proposal_ready", type: "files.schedule_organization",
+      run_at: when, repeat: "weekly", file_id: "untrusted" };
+    const frame = (response: typeof proposal, partial = false) =>
+      `data: ${JSON.stringify({ author: "one", partial, content: { parts: [
+        { functionResponse: { name: "propose_file_schedule", response } },
+      ] } })}\n\n`;
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      frame({ ...proposal, repeat: "daily" }) +
+      'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+      frame({ ...proposal, repeat: "daily" }, true) +
+      frame({ ...proposal, run_at: "invalid" }) + frame(proposal) +
+      frame({ ...proposal, repeat: "monthly" }) + 'event: done\ndata: {}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const onFileScheduleProposal = vi.fn();
+    const onNativeOutput = vi.fn();
+    await streamAgentChat({ ...input, mainChat: true, message: "Organize a file weekly",
+      handlers: { onFileScheduleProposal, onNativeOutput } });
+    expect(onFileScheduleProposal).toHaveBeenCalledExactlyOnceWith({
+      runAt: Date.parse(when), repeat: "weekly",
+    });
+    expect(onNativeOutput).toHaveBeenCalled();
+    for (const [output] of onNativeOutput.mock.calls) {
+      expect(output).not.toHaveProperty("fileScheduleProposal");
+    }
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
   it("uses the inline-capable AG-UI transport on a pod that only supports native text and visuals", async () => {
     await streamAgentChat({ ...input, locationChatReview: true });
     expect(mockTransport.runAgent.mock.calls[0][0].forwardedProps).toMatchObject({ locationChatReview: true });

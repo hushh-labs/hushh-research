@@ -443,7 +443,10 @@ resolver and attaches Google's visual tool to the top-level private agent.
 The native projection also carries a validated `propose_goal_plan` response as a
 draft. The client passes the first valid proposal for the admitted turn to the
 same A2UI review used by AG-UI. The owner confirms the encrypted goal and manual
-task save in that review. Scheduling uses its own approval and receipt.
+task save in that review. A settled `propose_file_schedule` response carries only
+its type, readiness status, proposed time and recurrence. The first valid draft
+for the admitted turn opens the same Files review as AG-UI. File selection and
+explicit confirmation in that review own schedule creation.
 An isolated SDK rehearsal verifies the catalog and the presenter boundary.
 After the owner session settles, the rehearsal emits `done` for completion or
 an empty `review` frame for an approval pause. Access failures use fixed error
