@@ -16,7 +16,6 @@ import {
   readJsonObject,
 } from "@/app/api/_utils/json-body";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function POST(request: NextRequest) {
   try {
@@ -45,7 +44,7 @@ export async function POST(request: NextRequest) {
 
     console.log("[API] Issuing session token");
 
-    const response = await fetch(`${BACKEND_URL}/api/consent/issue-token`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/api/consent/issue-token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

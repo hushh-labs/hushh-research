@@ -18,7 +18,7 @@ export async function GET(
   try {
     const { userId } = await params;
     const authHeader = request.headers.get("Authorization") || "";
-    const backendUrl = `${getPythonApiUrl()}/api/world-model/metadata/${userId}${request.nextUrl.search}`;
+    const backendUrl = `${getPythonApiUrl(request)}/api/world-model/metadata/${userId}${request.nextUrl.search}`;
 
     const response = await fetch(backendUrl, {
       method: "GET",

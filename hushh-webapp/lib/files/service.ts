@@ -236,6 +236,19 @@ function filesWikiSyncTransport(): WikiProjectionSyncTransport {
   };
 }
 
+function notifyPodFilesUpdated(operation: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent("hussh:pod-files-updated", {
+        detail: { source: "files_service", operation },
+      }),
+    );
+  } catch {
+    // Non-fatal in restricted/test environments without CustomEvent.
+  }
+}
+
 export const FilesService = {
   entry: (fileId: string, signal?: AbortSignal) =>
     json<FileEntry>(
@@ -300,6 +313,7 @@ export const FilesService = {
       signal,
     );
     invalidateFilesMutationCache(filesCacheOwner());
+    notifyPodFilesUpdated("create_folder");
     return res;
   },
   mutate: async (
@@ -315,6 +329,7 @@ export const FilesService = {
       signal,
     );
     invalidateFilesMutationCache(filesCacheOwner());
+    notifyPodFilesUpdated(operation);
     return res;
   },
   async upload(
@@ -394,6 +409,7 @@ export const FilesService = {
     }
     const completed = await json<FileEntry>("complete", { file_id: entry.id }, "POST", signal);
     invalidateFilesMutationCache(filesCacheOwner());
+    notifyPodFilesUpdated("upload");
     return completed;
   },
   async readText(

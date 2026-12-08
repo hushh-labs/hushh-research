@@ -6227,11 +6227,32 @@ export function AgentChatWorkspace({
         isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch) && getVaultOwnerToken() === token;
       // Empty chats switch immediately. Never discard unsent text/attachments
       // before the server commits a deletion; a failure leaves that draft intact.
+      const isDeletingMainChat =
+        targetConversationId === pinnedOneConversationIdRef.current ||
+        targetConversationId === pendingMainChatIdRef.current;
+      const previousPendingMainChatId = pendingMainChatIdRef.current;
+      const removedConversationBox: { value: AgentChatConversation | null } = { value: null };
       void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
       const hasDraft = currentDraftRef.current.input.length > 0 || currentDraftRef.current.attachment !== null;
+      if (isDeletingMainChat) {
+        // Detach the cleared main stream id before opening a fresh draft so an
+        // immediate follow-up turn mints a new session id instead of racing the
+        // in-flight DELETE on the cleared conversation.
+        pendingMainChatIdRef.current = null;
+        setPendingMainChatId(null);
+        pinnedOneConversationIdRef.current = null;
+        setConversations((current) => {
+          removedConversationBox.value =
+            current.find((item) => item.id === targetConversationId) ?? null;
+          return current.filter((item) => item.id !== targetConversationId);
+        });
+      }
       if (conversationIdRef.current === targetConversationId && !hasDraft) {
         handleHistoryDrawerOpenChange(false);
-        handleCreateNewChat({ triggerMemory: false });
+        handleCreateNewChat({
+          triggerMemory: false,
+          oneStreamDraft: isDeletingMainChat,
+        });
       }
       setHistoryActionPendingId(targetConversationId);
       const deletion = deleteAgentChatConversation({
@@ -6243,9 +6264,16 @@ export function AgentChatWorkspace({
         if (!stillCurrent()) return;
         // Fence any pre-delete list/transcript read before warming again.
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
+        if (isDeletingMainChat && pendingMainChatIdRef.current === targetConversationId) {
+          pendingMainChatIdRef.current = null;
+          setPendingMainChatId(null);
+        }
         if (conversationIdRef.current === targetConversationId) {
           handleHistoryDrawerOpenChange(false);
-          handleCreateNewChat({ triggerMemory: false });
+          handleCreateNewChat({
+            triggerMemory: false,
+            oneStreamDraft: isDeletingMainChat,
+          });
         }
         setConversations((current) => current.filter((item) => item.id !== targetConversationId));
         toast.success("Chat deleted.");
@@ -6256,7 +6284,21 @@ export function AgentChatWorkspace({
           force: true,
         }).catch(() => undefined);
       } catch {
-        if (stillCurrent()) toast.error("Could not delete chat.");
+        if (stillCurrent()) {
+          if (isDeletingMainChat) {
+            if (previousPendingMainChatId === targetConversationId && !pendingMainChatIdRef.current) {
+              pendingMainChatIdRef.current = previousPendingMainChatId;
+              setPendingMainChatId(previousPendingMainChatId);
+            }
+            const restored = removedConversationBox.value;
+            if (restored) {
+              setConversations((current) =>
+                current.some((item) => item.id === restored.id) ? current : [restored, ...current],
+              );
+            }
+          }
+          toast.error("Could not delete chat.");
+        }
         throw new Error("CHAT_DELETE_FAILED");
       } finally {
         if (stillCurrent()) setHistoryActionPendingId(current => current === targetConversationId ? null : current);

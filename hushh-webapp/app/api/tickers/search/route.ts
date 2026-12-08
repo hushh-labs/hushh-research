@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json([], { status: 200 });
     }
 
-    const backendUrl = getPythonApiUrl();
+    const backendUrl = getPythonApiUrl(request);
     const response = await fetch(
       `${backendUrl}/api/tickers/search?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(limit)}`,
       {

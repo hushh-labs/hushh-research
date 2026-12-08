@@ -687,6 +687,7 @@ describe("owner hosting and software settings", () => {
 
   it("renders the graphical Azure migration card when explicitly enabled outside Dev and submits only after confirmation", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "0");
     vi.stubEnv("NEXT_PUBLIC_HOSTED_POD_TIER_MAINTENANCE", "0");
     vi.stubEnv("NEXT_PUBLIC_HOSTED_AZURE_MIGRATION_ENABLED", "1");
     mocks.hostedMigrationStatus.mockResolvedValue({
@@ -799,6 +800,48 @@ describe("owner hosting and software settings", () => {
     expect(screen.getByTestId("update-details-view")).toBeTruthy();
     expect(screen.getByText(rawSha)).toBeTruthy();
   });
+
+  it("reports Confidential Sandbox as auto-managed when clicking Check for updates without a BYOC receipt", async () => {
+    const response = {
+      hostingMode: "hussh_pods",
+      deploymentTarget: "ace",
+      state: "active",
+      installedReleaseVerified: false,
+    };
+    mocks.getStatus.mockResolvedValue(response);
+    status("hussh_pods", response);
+
+    render(<AgentSettingsPanel userId="owner" kind="software-updates" />);
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
+    expect(mocks.promiseToast.mock.calls[0][1].success(response)).toBe(
+      "Confidential Sandbox updates automatically.",
+    );
+  });
+
+  it.each([
+    ["byoc", "user_gcp"],
+    ["hussh_pods", "gcp"],
+  ] as const)(
+    "keeps unverified Check for updates wording on %s (%s) pods without a verified receipt",
+    async (hostingMode, deploymentTarget) => {
+      const response = {
+        hostingMode,
+        deploymentTarget,
+        state: "active",
+        installedReleaseVerified: false,
+      };
+      mocks.getStatus.mockResolvedValue(response);
+      status(hostingMode, response);
+
+      render(<AgentSettingsPanel userId="owner" kind="software-updates" />);
+      fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+      await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
+      expect(mocks.promiseToast.mock.calls[0][1].success(response)).toBe(
+        "Update status checked. The running version is not yet verified.",
+      );
+    },
+  );
 
   it("enables non-destructive switching from Personal Sandbox (ace) to Bring your own cloud on Dev without Hussh Shared", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");

@@ -3,7 +3,6 @@ import { NextRequest } from "next/server";
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 import { createUpstreamHeaders, resolveRequestId, withRequestIdJson } from "@/app/api/_utils/request-id";
 
-const BACKEND_URL = getPythonApiUrl();
 
 function parseJsonObject(text: string): Record<string, unknown> | null {
   try {
@@ -29,7 +28,7 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const backendUrl = `${BACKEND_URL}/api/account/delete`;
+    const backendUrl = `${getPythonApiUrl(request)}/api/account/delete`;
     console.log(`[API] Proxying account deletion to: ${backendUrl}`);
 
     const response = await fetch(backendUrl, {

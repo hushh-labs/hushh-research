@@ -717,7 +717,7 @@ function CompactActivityReceipt({
       className="one-card-swap-enter min-w-0 rounded-[14px] border border-[color:var(--app-separator)]/60 bg-card/80 dark:bg-white/[0.035]"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
-        <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="min-w-[min(100%,11.5rem)] flex-1 space-y-0.5">
           <div className="flex items-center gap-2">
             <SectionLabel>{resolvedEyebrow}</SectionLabel>
             <Badge variant="secondary" className="rounded-full text-[11.5px]">
@@ -727,7 +727,7 @@ function CompactActivityReceipt({
           <RowLabel>{title}</RowLabel>
           <RowDescription>{detail}</RowDescription>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {actionLabel && onAction ? (
             <Button
               type="button"

@@ -181,8 +181,10 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
       const iconBox = (await emoji.boundingBox())!;
       const menuBox = (await row.getByRole("button", { name: "Message options" }).boundingBox())!;
       await expect(row.getByRole("button", { name: "Message options" })).toHaveCSS("background-image", /12px,.*12\.5px/);
-      expect(menuBox.width).toBeGreaterThanOrEqual(44);
-      expect(menuBox.height).toBeGreaterThanOrEqual(44);
+      expect(menuBox.width).toBe(touchActions ? 44 : 32);
+      expect(menuBox.height).toBe(touchActions ? 44 : 32);
+      expect(iconBox.width).toBe(menuBox.width);
+      expect(Math.abs(iconBox.x - menuBox.x)).toBe(menuBox.width);
       expect(Math.abs(iconBox.y - menuBox.y)).toBeLessThanOrEqual(1);
       const bubbleBox = (await row.locator('[data-chat-bubble]').boundingBox())!;
       if (touchActions) {

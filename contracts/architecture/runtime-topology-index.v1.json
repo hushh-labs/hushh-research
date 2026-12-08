@@ -1759,6 +1759,18 @@
       "primary_access_path": "ClientConnectorService registration, rotation, and revocation of per-owner X25519-AES256-GCM public keys consumed by Document Delivery, Scope Commerce, and Information Request recipient key resolution."
     },
     {
+      "data_class": "personal_metadata",
+      "exact_tables": [
+        "one_lifecycle_email_preferences",
+        "one_workflow_resume_checkpoints",
+        "one_lifecycle_email_outbox"
+      ],
+      "id": "one_lifecycle_email",
+      "lifecycle_status": "current",
+      "owner": "backend-runtime-governance",
+      "primary_access_path": "Owner-authenticated GET/PUT lifecycle-email preference and zero-PII workflow checkpoint upsert/resolve. Bounded drain sweeps authoritative server tables and open checkpoints, re-verifies live state inside the claim transaction, and submits each claimed email once via Gmail OAuth."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "kai_location_referrals",
@@ -7583,11 +7595,11 @@
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "7e64b273731d9b35429996539cb321ab17431df9d6b21d5bf7f2eeafa775cf0c",
-    "agent_registry": "c2ea18a1f9421e480d8dbe1408d25121138871091c38e0c7fe49d67022c96c44",
+    "agent_registry": "c8e14658760bbb9617e773461436e195054ead6def59fe9336289160558e4ab4",
     "cache_manifest": "516007b6fb7780078f954de203d5788928cfcabd730ff2e4eb286dbde8cbc982",
-    "data_plane": "9a9ff8bd28d506a26dee241829711e426e07d41bca57f42bb78b1c94adbd706f",
+    "data_plane": "d5afeaee9e2373c0e3351f393824399e567da595ee24b793b1a3328a734ddd9c",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "630ad432913303011c8b3d20b5799b04adc28ab07992f6d5fc8093a02b79d573",
+    "one_specialist_tools": "9c091fc28aa1035f2a529fc5ab93011bd6e71346fdae68e704f83cb1e55bca1c",
     "route_index": "a6a286221a8823e417d06477d1df777f47b37709ce5b15d500e5275ee1df6db0",
     "route_layout": "d03e7f793c484e508e3d3bf84dcac0a40b0c6f233cd6c0d46115f4b333c9e7e0",
     "surface_map": "0fc8d7244b38f1f8d0aadb951ceb911b7b3c1640bbd38784eb304ef62df1c375",
@@ -7604,6 +7616,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 168,
     "semantic_routes": 17,
-    "table_families": 149
+    "table_families": 150
   }
 }

@@ -1112,6 +1112,13 @@ def verify_items(
     )
     for reason, count in link_rejected.items():
         rejected[reason] = rejected.get(reason, 0) + count
+    # What a message says was done or called off when nothing held open was there for it to settle: kept
+    # (quoted, never shown) so a request read after it can be linked to it.
+    closings, closing_rejected = mail_related.verify_closings(
+        raw.get("settled"), packet, owner_user_id=owner_user_id, account=account, seal=seal
+    )
+    for reason, count in closing_rejected.items():
+        rejected[reason] = rejected.get(reason, 0) + count
     # A date that a link already moved is not also a second reminder for the same event.
     thread_ids = {message.thread: message.thread_id for message in packet.messages}
     for link in links:
@@ -1140,6 +1147,7 @@ def verify_items(
         "updates": updates,
         "reminders": list(reminders.values()),
         "links": links,
+        "closings": closings,
         "rejected": rejected,
         "reasons": {key: sorted(codes) for key, codes in reasons.items()},
         "incomplete": sorted(incomplete),

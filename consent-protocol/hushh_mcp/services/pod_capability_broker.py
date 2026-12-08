@@ -75,6 +75,7 @@ HUB_KMS_BACKEND_ENV = "HUSSH_HUB_CUSTODY_KMS_BACKEND"
 HUB_GCP_KMS_KEY_ENV = "HUSSH_HUB_GCP_KMS_KEY"
 HUB_AWS_KMS_KEY_ENV = "HUSSH_HUB_AWS_KMS_KEY_ARN"
 HUB_PREFIX_GATEWAY_URL_ENV = "HUSSH_HUB_STORAGE_PREFIX_BASE_URL"
+HUB_STAGE_PREFIX_GATEWAY_URL_ENV = "HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL"
 HUB_STORAGE_PROVIDER_ENV = "HUSSH_HUB_STORAGE_TOKEN_PROVIDER"
 HUB_GCS_BUCKET_ENV = "HUSSH_HUB_POD_GCS_BUCKET"
 HUB_S3_BUCKET_ENV = "HUSSH_HUB_POD_S3_BUCKET"
@@ -790,6 +791,29 @@ async def describe_hub_custody_broker_key(
     }
 
 
+def _resolve_prefix_gateway_base_url(request_host: Optional[str] = None) -> str:
+    """Resolve storage-gateway callback base URL, preserving dark-stage Host pairing."""
+    stage_prefix = (os.getenv(HUB_STAGE_PREFIX_GATEWAY_URL_ENV) or "").strip().rstrip("/")
+    if stage_prefix and request_host:
+        from urllib.parse import urlsplit  # noqa: PLC0415
+
+        stage_host = (urlsplit(stage_prefix).hostname or "").strip().lower()
+        req_text = str(request_host).strip().lower()
+        candidate = req_text if "://" in req_text else f"https://{req_text}"
+        req_host = (urlsplit(candidate).hostname or "").strip().lower()
+        if stage_host and req_host == stage_host:
+            return stage_prefix
+        stage_hub_url = (os.getenv("HUSSH_STAGE_HUB_BASE_URL") or "").strip().rstrip("/")
+        stage_hub_host = (urlsplit(stage_hub_url).hostname or "").strip().lower()
+        if stage_hub_host and req_host == stage_hub_host:
+            return stage_prefix
+    return (
+        (os.getenv(HUB_PREFIX_GATEWAY_URL_ENV) or "https://storage-gateway.hussh.ai")
+        .strip()
+        .rstrip("/")
+    )
+
+
 async def broker_pod_storage_token(
     *,
     verified: Any,
@@ -803,6 +827,7 @@ async def broker_pod_storage_token(
     aws_sts_client: Any = None,
     azure_delegation_key: Optional[AzureUserDelegationKey] = None,
     secret: Optional[bytes] = None,
+    request_host: Optional[str] = None,
 ) -> dict[str, Any]:
     """Mint a 15-minute prefix-scoped storage capability (`pods/{hushh_id}/*` or workspace subprefix) for an active pod."""
     if registry is None:
@@ -832,11 +857,7 @@ async def broker_pod_storage_token(
     )
 
     if selected_provider == "ace_prefix_bearer":
-        base_url = (
-            (os.getenv(HUB_PREFIX_GATEWAY_URL_ENV) or "https://storage-gateway.hussh.ai")
-            .strip()
-            .rstrip("/")
-        )
+        base_url = _resolve_prefix_gateway_base_url(request_host)
         token, _ = mint_prefix_gateway_token(
             hushh_id=hushh_id,
             owner_id=owner_id,

@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function POST(request: NextRequest) {
   try {
@@ -15,7 +14,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const response = await fetch(`${BACKEND_URL}/api/consent/export-refresh/fail`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/api/consent/export-refresh/fail`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

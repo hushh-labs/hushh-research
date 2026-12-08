@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
   const init = { headers: { "Cache-Control": "private, no-store" } };
   try {
     const response = await fetch(
-      `${getPythonApiUrl()}/api/consent/center/source-fence`,
+      `${getPythonApiUrl(request)}/api/consent/center/source-fence`,
       {
         cache: "no-store",
         headers: createUpstreamHeaders(requestId, {

@@ -14,7 +14,6 @@ import {
   readJsonObject,
 } from "@/app/api/_utils/json-body";
 
-const BACKEND_URL = getPythonApiUrl();
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,7 +34,7 @@ export async function POST(request: NextRequest) {
   console.log("[API] Destroying session tokens");
 }
 
-    const response = await fetch(`${BACKEND_URL}/api/consent/logout`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/api/consent/logout`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId }),

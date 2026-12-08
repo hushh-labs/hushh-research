@@ -29,7 +29,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const PYTHON_API_URL = getPythonApiUrl();
 const VAULT_GET_TIMEOUT_MS = Number.parseInt(
   process.env.VAULT_GET_TIMEOUT_MS ?? `${resolveSlowRequestTimeoutMs(12_000)}`,
   10
@@ -110,7 +109,7 @@ export async function GET(request: NextRequest) {
       // the cold start. Only timeouts and 5xx responses are
       // retried; 4xx and 404 are returned immediately.
       const attempt = async (timeoutMs: number) =>
-        fetch(`${PYTHON_API_URL}/db/vault/get`, {
+        fetch(`${getPythonApiUrl(request)}/db/vault/get`, {
           method: "POST",
           headers: createUpstreamHeaders(requestId, {
             "Content-Type": "application/json",

@@ -819,7 +819,15 @@ for pub_secret in CONSENT_ED25519_PUBLIC_KEYS OWNER_FEED_ED25519_PUBLIC_KEYS GOO
   fi
 done
 
+EDGE_CPU="1"
+EDGE_MEMORY="1Gi"
+if [[ "${DEPLOY_ENV}" == "production" ]]; then
+  EDGE_CPU="2"
+  EDGE_MEMORY="2Gi"
+fi
+
 echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with image ${IMAGE_REF}..."
+# Keep --max-instances=1 while _leases and _owner_locks remain process-local in edge_gateway_app.py.
 gcloud run deploy "${EDGE_SERVICE}" \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
@@ -832,8 +840,8 @@ gcloud run deploy "${EDGE_SERVICE}" \
   --vpc-egress="private-ranges-only" \
   --min-instances=1 \
   --max-instances=1 \
-  --cpu=1 \
-  --memory=1Gi \
+  --cpu="${EDGE_CPU}" \
+  --memory="${EDGE_MEMORY}" \
   --cpu-boost \
   --timeout=300 \
   --concurrency=80 \

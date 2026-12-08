@@ -7,8 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
 export async function GET(request: NextRequest) {
   try {
@@ -16,7 +15,7 @@ export async function GET(request: NextRequest) {
     const includeEmpty = searchParams.get("include_empty") || "false";
 
     const response = await fetch(
-      `${BACKEND_URL}/api/world-model/domains?include_empty=${includeEmpty}`,
+      `${getPythonApiUrl(request)}/api/world-model/domains?include_empty=${includeEmpty}`,
       {
         headers: {
           "Content-Type": "application/json",

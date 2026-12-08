@@ -167,7 +167,7 @@ async function proxyPkmRequest(
   let load: Promise<PkmProxyResult> | null = null;
 
   try {
-    const backendUrl = `${getPythonApiUrl()}/api/pkm/${pathStr}${query}`;
+    const backendUrl = `${getPythonApiUrl(request)}/api/pkm/${pathStr}${query}`;
     // Ingestion correlation headers make a multi-chunk Memory import traceable
     // server-side (ingestion id + chunk index); they carry no content.
     const ingestionId = request.headers.get("x-pkm-ingestion-id");

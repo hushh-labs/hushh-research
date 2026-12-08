@@ -57,7 +57,7 @@ function isUpstreamTimeoutError(error: unknown): boolean {
 async function proxyRequest(request: NextRequest, params: { path: string[] }) {
   const requestId = resolveRequestId(request);
   const path = params.path.join("/");
-  const url = `${getPythonApiUrl()}/api/account/${path}${request.nextUrl.search}`;
+  const url = `${getPythonApiUrl(request)}/api/account/${path}${request.nextUrl.search}`;
   const authHeader = request.headers.get("authorization");
   const contentType = request.headers.get("content-type") || "";
 

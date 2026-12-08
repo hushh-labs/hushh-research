@@ -5,12 +5,12 @@ import { getPythonApiUrl } from "@/app/api/_utils/backend";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   props: { params: Promise<{ personRef: string }> },
 ) {
   const { personRef } = await props.params;
   const response = await fetch(
-    `${getPythonApiUrl()}/api/public/people/${encodeURIComponent(personRef)}`,
+    `${getPythonApiUrl(request)}/api/public/people/${encodeURIComponent(personRef)}`,
     { cache: "no-store", signal: AbortSignal.timeout(15_000) },
   ).catch(() => null);
   if (!response) {

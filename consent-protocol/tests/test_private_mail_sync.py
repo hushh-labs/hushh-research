@@ -1934,3 +1934,135 @@ async def test_reminders_and_the_window_are_kept_per_mailbox_and_never_cross_acc
     assert third["reminders"] == [] and third["window"]["days"] == 7
     saved = json.loads(log._store.data[LEDGER_KEY])["mailboxes"]
     assert saved["grant-one"]["window"]["days"] == 30 and saved["grant-two"]["window"]["days"] == 7
+
+
+# -- a message that settles a request is read before the request ---------------------------------
+
+
+def _reverse_order_answer(closing_reference):
+    """The model reads one conversation at a time. It records what the closing email says was done,
+    and when it reads the request it is shown that statement and links the two."""
+
+    def answer(payload):
+        messages = payload["messages"]
+        out = {
+            "attention": [],
+            "updates": [],
+            "reminders": [],
+            "links": [],
+            "settled": [],
+            "threads": [],
+            "none_reason": "",
+        }
+        for message in messages:
+            thread = message["thread"]
+            if "I have sent the signed vendor agreement" in message["text"]:
+                out["settled"].append(
+                    {
+                        "thread": thread,
+                        "outcome": "completed",
+                        "about": f"The signed vendor agreement {closing_reference} was sent",
+                        "evidence": [
+                            {
+                                "ref": message["ref"],
+                                "quote": f"I have sent the signed vendor agreement {closing_reference}",
+                            }
+                        ],
+                    }
+                )
+                out["threads"].append({"thread": thread, "verdict": "nothing"})
+            if "Please send me the signed vendor agreement" in message["text"]:
+                out["attention"].append(
+                    {
+                        "thread": thread,
+                        "kind": "reply",
+                        "title": "Send the signed vendor agreement",
+                        "reason": "Dana asked for it.",
+                        "evidence": [
+                            {
+                                "ref": message["ref"],
+                                "quote": "Please send me the signed vendor agreement",
+                            }
+                        ],
+                        "status": "open",
+                        "resolution": None,
+                    }
+                )
+                out["threads"].append({"thread": thread, "verdict": "needs_owner"})
+                closing = next(
+                    (o for o in payload.get("others", []) if o["kind"] == "closing"), None
+                )
+                if closing:
+                    out["links"].append(
+                        {
+                            "thread": thread,
+                            "target": "a0",
+                            "effect": "closes",
+                            "outcome": "completed",
+                            "evidence": [{"ref": closing["item"], "quote": closing["quote"]}],
+                            "tie": "ORCH-4412",
+                            "date": None,
+                            "date_text": None,
+                        }
+                    )
+        return out
+
+    return answer
+
+
+def _reverse_order_mailbox(closing_reference):
+    box = Mailbox(page=1)
+    box.add(
+        "ask1",
+        "tAsk",
+        days=3,
+        text="Please send me the signed vendor agreement ORCH-4412 by Friday.",
+    )
+    box.add(
+        "done1",
+        "tDone",
+        days=1,
+        sent=True,
+        text=f"I have sent the signed vendor agreement {closing_reference} as promised.",
+    )
+    return box
+
+
+@pytest.mark.asyncio
+async def test_a_closing_email_read_before_its_request_still_closes_it(monkeypatch):
+    box, (_log, store) = _reverse_order_mailbox("ORCH-4412"), pod()
+    model = Scripted(monkeypatch, _reverse_order_answer("ORCH-4412"))
+    last = (await sync(box, store))[-1]
+
+    # The newest conversation (the closing email) is read first, the request second.
+    assert len(model.prompts) == 2
+    assert "others" not in model.prompts[0]
+    [closing] = [o for o in model.prompts[1]["others"] if o["kind"] == "closing"]
+    assert closing["outcome"] == "completed" and "ORCH-4412" in closing["quote"]
+    # Nothing is left open, and the request is not shown as a fresh one on the next read.
+    assert last["attention"] == []
+    assert last["incomplete"] == []
+    again = (await sync(box, store))[-1]
+    assert again["attention"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_closing_statement_about_something_else_leaves_the_request_open(monkeypatch):
+    # The email that was sent names a different agreement. The model still tries the link with the
+    # request's reference; code finds that reference nowhere in the statement and keeps the request.
+    box, (_log, store) = _reverse_order_mailbox("ORCH-9999"), pod()
+    Scripted(monkeypatch, _reverse_order_answer("ORCH-9999"))
+    last = (await sync(box, store))[-1]
+    assert [card["title"] for card in last["attention"]] == ["Send the signed vendor agreement"]
+
+
+@pytest.mark.asyncio
+async def test_what_a_closing_email_said_is_kept_sealed_and_never_shown(monkeypatch):
+    box, (log, store) = _reverse_order_mailbox("ORCH-4412"), pod()
+    Scripted(monkeypatch, _reverse_order_answer("ORCH-4412"))
+    last = (await sync(box, store))[-1]
+    assert "vendor agreement" not in json.dumps(last["updates"]) + json.dumps(last["reminders"])
+    # Only the quoted line is kept, never the rest of the message it came from.
+    sealed = json.dumps(log._store.data, default=str)
+    assert "I have sent the signed vendor agreement ORCH-4412" in sealed
+    assert "as promised" not in sealed and BODY_MARKER not in sealed

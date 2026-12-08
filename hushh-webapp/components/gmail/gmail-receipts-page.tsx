@@ -59,7 +59,6 @@ import type { DraftRequest } from "@/components/gmail/mail-brief";
 import { MailFollowupsEntry } from "@/components/gmail/mail-followups-entry";
 import { MailFollowups } from "@/components/gmail/mail-followups";
 import { MailHeader } from "@/components/gmail/mail-header";
-import { MailMailboxPicker } from "@/components/gmail/mail-mailbox-picker";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import briefStyles from "@/components/gmail/mail-brief.module.css";
 import { MailOverviewError, prepareMailReply } from "@/lib/mail/mail-overview-client";
@@ -2630,15 +2629,6 @@ function MailPageContent({
             />
           ) : null}
 
-          {privateMail && mailSession?.viewAll && privateMailbox && workspace !== "overview" ? (
-            <MailMailboxPicker
-              label={workspace === "followups" ? "Follow-ups for" : "Receipts for"}
-              mailboxes={mailSession.accounts.filter(row => row.status === "connected" && row.capabilities.read)
-                .map(row => ({ id: row.accountId, address: row.email || "Connected mailbox" }))}
-              selectedId={privateMailbox.accountId}
-              onChoose={mailSession.focusMailbox}
-            />
-          ) : null}
           {standaloneKyc ? kycPanel : journeyVariant === "workspace" ? withTracking(
             <GmailWorkspacePanels
               value={workspace}

@@ -12,7 +12,6 @@ import { VAULT_WRITE_PROTOCOL_VERSION } from "@/lib/vault/write-protocol-version
 
 export const dynamic = "force-dynamic";
 
-const PYTHON_API_URL = getPythonApiUrl();
 
 type VaultWrapper = {
   method: string;
@@ -93,7 +92,7 @@ export async function POST(request: NextRequest) {
       request.headers.get("x-client-version") ||
       VAULT_WRITE_PROTOCOL_VERSION;
 
-    const response = await fetch(`${PYTHON_API_URL}/db/vault/setup`, {
+    const response = await fetch(`${getPythonApiUrl(request)}/db/vault/setup`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

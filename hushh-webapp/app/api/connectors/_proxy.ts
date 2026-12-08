@@ -110,7 +110,7 @@ export async function proxyExternalConnectorRequest(
   path: string[],
 ): Promise<Response> {
   const requestId = resolveRequestId(request);
-  const targetUrl = `${getPythonApiUrl()}${connectorPath(path)}${request.nextUrl.search}`;
+  const targetUrl = `${getPythonApiUrl(request)}${connectorPath(path)}${request.nextUrl.search}`;
   const authHeader = request.headers.get("authorization");
   const consentHeader = request.headers.get("x-hushh-consent");
   // The owner's chat key (derived in the browser): connector reviews read the

@@ -22,7 +22,7 @@ const hotGet = createHotGetJsonCache({
 export async function GET(request: NextRequest) {
   const requestId = resolveRequestId(request);
   const authHeader = request.headers.get("authorization") || "";
-  const targetUrl = `${getPythonApiUrl()}/api/consent/center/summary${request.nextUrl.search}`;
+  const targetUrl = `${getPythonApiUrl(request)}/api/consent/center/summary${request.nextUrl.search}`;
   const hotCacheKey = authHeader
     ? `${request.nextUrl.search}:${authHeader}`
     : null;

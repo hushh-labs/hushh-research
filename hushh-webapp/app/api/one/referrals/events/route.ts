@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const upstream = await fetch(`${getPythonApiUrl()}/api/one/referrals/events`, {
+    const upstream = await fetch(`${getPythonApiUrl(request)}/api/one/referrals/events`, {
       method: "GET",
       headers: {
         Accept: "text/event-stream",

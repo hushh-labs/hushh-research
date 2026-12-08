@@ -720,6 +720,7 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
 
     override open func capacitorDidLoad() {
         super.capacitorDidLoad()
+        if let webView { NativeWebMediaLifecycle.shared.attach(webView) }
         if #available(iOS 26.0, *), NativeDrawerQualificationPolicy.experimentalInterfaceAvailable,
            let existing = webView, view === existing {
             view = NativePresentationContainer(webView: existing, basePresentation: .coherentDrawers)
