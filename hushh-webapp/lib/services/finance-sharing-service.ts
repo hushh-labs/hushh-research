@@ -10,6 +10,7 @@ import { financeConfigContext, financeContext, financeDigest, readFinanceProject
 export type FinanceShareContext = {
   userId: string; vaultKey: string; vaultOwnerToken: string;
   getIdToken: () => Promise<string>; isCurrent: () => boolean;
+  isSessionCurrent?: () => boolean;
 };
 export class FinanceSharingError extends Error {
   constructor(readonly code: string, readonly status: number) {

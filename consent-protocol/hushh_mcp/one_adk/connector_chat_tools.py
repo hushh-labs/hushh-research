@@ -161,9 +161,9 @@ async def manage_connector(
         status = "manage_available" if connected else "connect_required"
         message = (
             f"Plaid is connected ({institution_count} institution(s)). "
-            "Use the card below to refresh live balances or add another institution."
+            "Use the card here to refresh live balances or add another institution."
             if connected
-            else "Plaid Link is ready in the card below to connect your bank, card, investment, or loan account."
+            else "Plaid Link is ready in the card here to connect your bank, card, investment, or loan account."
         )
         return {
             "status": status,
@@ -178,9 +178,9 @@ async def manage_connector(
         posture = await _stripe_posture(owner, screen_state)
         status = "manage_available" if posture["connected"] else "connect_required"
         message = (
-            "Stripe payouts are linked. Use the card below to review status or open Express setup."
+            "Stripe payouts are linked. Use the card here to review status or open Express setup."
             if posture["connected"]
-            else "Stripe Connect is ready in the card below to set up payouts."
+            else "Stripe Connect is ready in the card here to set up payouts."
         )
         return {
             "status": status,

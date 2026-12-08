@@ -75,12 +75,28 @@ export function AdvisorDiscovery({ context, onChoose }: {
     try {
       const value = await advisorRequest<Result>(context, "/candidates", "POST", { ...criteria, page }, controller.signal);
       if (context.isCurrent() && run.current === version && !controller.signal.aborted) {
+        const dedupeAdvisors = (list: AdvisorCandidate[]) => {
+          const seenRefs = new Set<string>();
+          const seenIdentity = new Set<string>();
+          const out: AdvisorCandidate[] = [];
+          for (const person of list) {
+            const ref = String(person.personRef || "").trim();
+            const crd = String(person.crd || "").trim().toLowerCase();
+            const name = String(person.name || "").trim().toLowerCase();
+            const identityKey = crd && name ? `${crd}::${name}` : "";
+            if (ref && seenRefs.has(ref)) continue;
+            if (identityKey && seenIdentity.has(identityKey)) continue;
+            if (ref) seenRefs.add(ref);
+            if (identityKey) seenIdentity.add(identityKey);
+            out.push(person);
+          }
+          return out;
+        };
         setResult(previous => ({
           ...value,
-          items: page === 1 ? value.items : [
-            ...(previous?.items ?? []),
-            ...value.items.filter(person => !previous?.items.some(existing => existing.personRef === person.personRef)),
-          ],
+          items: page === 1
+            ? dedupeAdvisors(value.items)
+            : dedupeAdvisors([...(previous?.items ?? []), ...value.items]),
           search: criteria, page,
         }));
       }
@@ -181,7 +197,7 @@ export function AdvisorDiscovery({ context, onChoose }: {
         }}>
           <Input aria-label="Postal code" placeholder="Postal code" maxLength={12} value={postalCode} onChange={event => setPostal(event.target.value)} />
           <select aria-label="Search radius" value={radius} onChange={event => setRadius(event.target.value)}>
-            <option value="0.24855">400 m</option><option value="0.621371">1 km</option><option value="5">5 miles</option><option value="25">25 miles</option>
+            <option value="0.25">0.25 miles</option><option value="1">1 mile</option><option value="5">5 miles</option><option value="25">25 miles</option>
           </select>
           <ShellActionSurface type="submit" variant="pill" className={styles.discoveryAction} disabled={busy || postalCode.trim().length < 3}>Search nearby</ShellActionSurface>
         </form>
@@ -212,7 +228,7 @@ export function AdvisorDiscovery({ context, onChoose }: {
           : tab === "connections" ? "No verified advisors in your connections yet. Try All or Nearby." : "No eligible advisors found."}
       </p> : null}
       {recommending && !recommendations.choosing ? <p className="ui-text-helper-text">Matches are based on stated services. Equal matches are tied.</p> : null}
-      {tab !== "all" && result?.hasMore ? <ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={busy} onClick={() => void search(result.search, result.page + 1)}>Load more advisors</ShellActionSurface> : null}
+      {tab !== "all" && result?.hasMore && rows.length > 0 ? <ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={busy} onClick={() => void search(result.search, result.page + 1)}>Load more advisors</ShellActionSurface> : null}
       {result?.directory && rows.length > 0 ? <div className={styles.notice}>
         <p className="ui-text-helper-text">Office distances are approximate. {result.directory.meta.radiusAdjusted ? "The directory adjusted the requested radius." : ""} Directory-only profiles cannot receive an in-app request.</p>
         <a href={result.directory.attribution.sourceUrl} target="_blank" rel="noreferrer">{result.directory.attribution.source}</a><span> · </span>

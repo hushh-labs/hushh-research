@@ -266,7 +266,7 @@ export function useFinanceShareFlow({
     () => [
       ...new Map(
         model.canonicalModel.positions
-          .filter((p) => p.identifierType === "ticker" && p.tickerSymbol)
+          .filter((p) => !p.isCashEquivalent && p.identifierType === "ticker" && p.tickerSymbol)
           .map((p) => [p.tickerSymbol, p]),
       ).values(),
     ],

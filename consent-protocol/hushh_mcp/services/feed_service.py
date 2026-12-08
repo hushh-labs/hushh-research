@@ -240,6 +240,9 @@ def _direct_message_preview(value: object) -> str | None:
     if cleaned.startswith("[wallet-request:") and cleaned.endswith("]"):
         if _direct_message_source_id(cleaned[len("[wallet-request:") : -1]):
             return "Card request"
+    if cleaned.startswith("[finance-share:") and cleaned.endswith("]"):
+        if _direct_message_source_id(cleaned[len("[finance-share:") : -1]):
+            return "Shared Finance view"
     if len(cleaned) <= _DIRECT_MESSAGE_FEED_PREVIEW_MAX_LENGTH:
         return cleaned
     return f"{cleaned[: _DIRECT_MESSAGE_FEED_PREVIEW_MAX_LENGTH - 1].rstrip()}…"

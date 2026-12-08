@@ -33,6 +33,10 @@ export function MarketCurrencyBridge() {
       holdings: KaiFinancialResourceService.peek(userId)?.data?.activePortfolio?.holdings,
       phoneNumber,
       localeTag: typeof navigator === "undefined" ? null : navigator.language,
+      timeZone:
+        typeof Intl === "undefined"
+          ? null
+          : Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     setMarketCurrencyRegion(userId, resolved.region);
   }, [pathname, phoneNumber, userId]);

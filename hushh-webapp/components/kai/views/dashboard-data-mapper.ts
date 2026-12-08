@@ -4,6 +4,7 @@ import {
   type DashboardPosition,
   buildDashboardPortfolioModel,
 } from "@/components/kai/views/dashboard-portfolio-model";
+import { resolveEquitySector } from "@/lib/kai/sector-classification";
 
 export interface AllocationDatum {
   name: string;
@@ -184,11 +185,16 @@ function computeDetailedAllocation(model: DashboardPortfolioModel): {
   );
 
   const equityMap = new Map<string, { value: number; count: number }>();
+  let resolvedEquityCount = 0;
   for (const position of equityPositions) {
-    const sector =
-      (isSpecificSectorLabel(position.sector)
-        ? String(position.sector).trim()
-        : "") || "Other Equity";
+    const resolved = resolveEquitySector({
+      symbol: position.displaySymbol || position.rawSymbol,
+      name: position.name,
+      holdingSector: position.sector,
+      assetType: position.assetType,
+    });
+    if (resolved) resolvedEquityCount += 1;
+    const sector = resolved || "Other Equity";
     const existing = equityMap.get(sector) || { value: 0, count: 0 };
     equityMap.set(sector, {
       value: existing.value + position.marketValue,
@@ -231,9 +237,7 @@ function computeDetailedAllocation(model: DashboardPortfolioModel): {
     quality: {
       equityCoveragePct:
         equityPositions.length > 0
-          ? equityPositions.filter((position) =>
-              isSpecificSectorLabel(position.sector),
-            ).length / equityPositions.length
+          ? resolvedEquityCount / equityPositions.length
           : 1,
       nonEquityCoveragePct: nonEquityPositions.length > 0 ? 1 : 1,
     },
@@ -360,8 +364,21 @@ export function mapPortfolioToDashboardViewModel(
   const allocationMix = Array.isArray(analytics?.allocation_mix)
     ? (analytics?.allocation_mix as Array<Record<string, unknown>>)
     : [];
+  const analyticsAllocationTotal = allocationMix.reduce(
+    (sum, row) => sum + (toNumber(row.value) ?? 0),
+    0,
+  );
+  // Guard against stale server analytics_v2 after manual Add/Edit/Delete holding edits.
+  const analyticsMatchesCanonical =
+    analyticsAllocationTotal > 0 &&
+    canonicalModel.totals.marketValue > 0 &&
+    Math.abs(analyticsAllocationTotal - canonicalModel.totals.marketValue) /
+      Math.max(canonicalModel.totals.marketValue, 1) <=
+      0.005;
   const allocation =
-    allocationMix.length > 0 && !canonicalModel.allocation.some((bucket) =>
+    analyticsMatchesCanonical &&
+    allocationMix.length > 0 &&
+    !canonicalModel.allocation.some((bucket) =>
       bucket.key === "receivables" || (bucket.key === "cash_equivalent" && canonicalModel.counts.cashPositions === 0))
       ? allocationMix
           .map((row) => {
@@ -395,7 +412,7 @@ export function mapPortfolioToDashboardViewModel(
     ? (analytics?.concentration as Array<Record<string, unknown>>)
     : [];
   const concentration =
-    concentrationRaw.length > 0
+    analyticsMatchesCanonical && concentrationRaw.length > 0
       ? concentrationRaw
           .map((row) => ({
             symbol: String(row.symbol || "").trim(),
@@ -423,7 +440,7 @@ export function mapPortfolioToDashboardViewModel(
     ? (analytics?.gain_loss_distribution as Array<Record<string, unknown>>)
     : [];
   const gainLossDistribution =
-    gainLossRaw.length > 0
+    analyticsMatchesCanonical && gainLossRaw.length > 0
       ? gainLossRaw.map((row) => ({
           band: String(row.band || "").trim() || "Unknown",
           count: Number(toNumber(row.count) ?? 0),

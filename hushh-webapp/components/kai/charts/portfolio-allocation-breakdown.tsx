@@ -36,14 +36,28 @@ export function PortfolioAllocationBreakdown({
     return <p className={styles.description}>Allocation is unavailable for this source.</p>;
   }
 
+  const selectedSegment = selectedName
+    ? segments.find((segment) => segment.name === selectedName) ?? null
+    : null;
+  const centerValue = selectedSegment ? selectedSegment.value : total;
+  const centerLabel = selectedSegment
+    ? `${selectedSegment.name} · ${selectedSegment.percent.toFixed(1)}%`
+    : hasReportedTotal
+      ? "Portfolio value"
+      : "Allocated value";
+
   const canShowRing = allocated <= total * 1.001;
   const stops: string[] = [];
   let end = 0;
-  for (const { color, value } of segments) {
+  for (const { name, color, value } of segments) {
     const start = end;
     end = Math.min(100, start + value / Math.max(total, allocated) * 100);
     const gap = segments.length === 1 ? 0 : Math.min(0.8, (end - start) / 10);
-    stops.push(`${color} ${start}% ${end - gap}%`, `var(--muted) ${end - gap}% ${end}%`);
+    const sliceColor =
+      selectedSegment && selectedSegment.name !== name
+        ? `color-mix(in srgb, ${color} 26%, var(--muted))`
+        : color;
+    stops.push(`${sliceColor} ${start}% ${end - gap}%`, `var(--muted) ${end - gap}% ${end}%`);
   }
   if (end < 100) stops.push(`var(--muted) ${end}% 100%`);
 
@@ -52,11 +66,11 @@ export function PortfolioAllocationBreakdown({
       {canShowRing ? (
         <div className={cn(styles.allocationRing, styles.allocationGlow)} style={{ background: `conic-gradient(from -90deg, ${stops.join(", ")})` }}>
           <div className={styles.allocationRingCenter}>
-            <strong title={formatCurrency(total)}>
-              <span aria-hidden="true">{formatCurrencyShort(total)}</span>
-              <span className="sr-only">{formatCurrency(total)}</span>
+            <strong title={formatCurrency(centerValue)}>
+              <span aria-hidden="true">{formatCurrencyShort(centerValue)}</span>
+              <span className="sr-only">{formatCurrency(centerValue)}</span>
             </strong>
-            <span className={styles.description}>{hasReportedTotal ? "Portfolio value" : "Allocated value"}</span>
+            <span className={styles.description}>{centerLabel}</span>
           </div>
         </div>
       ) : (

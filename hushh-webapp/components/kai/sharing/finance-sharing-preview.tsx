@@ -43,7 +43,7 @@ export function FinanceSharingPreview({ projection, section, compact = false }: 
       <h3 className="mb-2 text-sm font-semibold">Allocation</h3>
       <div className={styles.bar} aria-hidden="true">{projection.allocation.map((row, i) => <span key={row.name} style={{ width: `${Math.max(0, row.percent)}%`, background: colors[i % colors.length] }} />)}</div>
       {projection.allocation.map((row, i) => <div key={row.name} className={styles.row}><span className="flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{ background: colors[i % colors.length] }} />{row.name}</span><span className="text-right tabular-nums">{percent(row.percent)}{row.amount ? ` · ${money(row.amount.value, row.amount.currency)}` : ""}</span></div>)}
-      {projection.sectors?.length ? <details className={styles.compactDetails}><summary>Show {projection.sectors.length} equity sectors</summary>{projection.sectors.map(row => <div key={row.name} className={styles.row}><span>{row.name}</span><span className="tabular-nums">{percent(row.percent)}</span></div>)}</details> : null}
+      {projection.sectors?.length ? <details className={styles.compactDetails}><summary>Show {projection.sectors.length} equity {projection.sectors.length === 1 ? "sector" : "sectors"}</summary>{projection.sectors.map(row => <div key={row.name} className={styles.row}><span>{row.name}</span><span className="tabular-nums">{percent(row.percent)}</span></div>)}</details> : null}
     </section> : null}
     {projection.allocation && !compact && (!section || section === "allocation") ? <section className={styles.group} aria-label="Shared allocation">
       <h3 className="mb-4 text-sm font-semibold">Allocation</h3>
@@ -57,7 +57,7 @@ export function FinanceSharingPreview({ projection, section, compact = false }: 
     </section> : null}
     {projection.schema === "finance-share-v2" && (!section || section === "portfolio") ? <p className={`${styles.caption} ${styles.footnote}`}>Cash balance: {projection.cashBalance ? money(projection.cashBalance.value, projection.cashBalance.currency) : "Unavailable"}</p> : null}
     {projection.note !== undefined && (!section || section === "portfolio") ? <section className={styles.group} aria-label="Shared note"><h3 className="mb-2 text-sm font-semibold">Note</h3><p className="whitespace-pre-wrap break-words text-sm leading-[21px]">{projection.note || "No note"}</p></section> : null}
-    {(!section || section === "portfolio") ? <p className={`${styles.caption} ${styles.footnote}`}>{projection.source === "statement" ? "Statement" : "Linked"}{projection.sourcePeriod ? ` · ${projection.sourcePeriod}` : ""}</p> : null}
+    {(!section || section === "portfolio") ? <p className={`${styles.caption} ${styles.footnote}`}>{projection.source === "statement" ? "Brokerage statement" : "Linked account"}{projection.sourcePeriod ? ` · ${projection.sourcePeriod}` : ""}</p> : null}
     {section === "allocation" && !projection.allocation ? <p className={`${styles.caption} ${styles.footnote}`}>Not shared</p> : null}
     {section === "stocks" && !projection.holdings ? <p className={`${styles.caption} ${styles.footnote}`}>Not shared</p> : null}
   </div>;

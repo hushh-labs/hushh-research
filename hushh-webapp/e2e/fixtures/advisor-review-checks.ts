@@ -253,7 +253,7 @@ export function registerAdvisorReviewChecks(
         expect(scenarioBox.y).toBeGreaterThan(mixBox.y);
       }
       await page.getByRole("button", { name: "Select sample portfolio" }).click();
-      await expect(review.getByText("72 / 100")).toBeVisible();
+      await expect(review.getByRole("meter", { name: "Portfolio score" })).toHaveAttribute("aria-valuenow", "72");
       const persona = review.getByText("Growth-oriented", { exact: true });
       await expect(persona).toBeVisible();
       expect(await persona.evaluate((el) => getComputedStyle(el, "::before").backgroundColor)).toBe("rgb(164, 95, 115)");
@@ -270,15 +270,15 @@ export function registerAdvisorReviewChecks(
       await expect(dashes).toHaveCount(13);
       const colors = () => dashes.evaluateAll((steps) => steps.map((step) => getComputedStyle(step).backgroundColor));
       expect(await colors()).toEqual(Array(13).fill("rgb(220, 224, 232)"));
-      await dialog.getByRole("radio", { name: "I can accept large swings over time" }).check();
+      await dialog.getByRole("button", { name: "I can accept large swings over time" }).click();
       expect(await colors()).toEqual(["rgb(164, 95, 115)", ...Array(12).fill("rgb(220, 224, 232)")]);
       await dialog.screenshot({ path: info.outputPath("refine-persona.png") });
 
-      const answers = dialog.getByRole("radio");
+      const answers = dialog.locator("fieldset").getByRole("button");
       const next = dialog.getByRole("button", { name: "Continue", exact: true });
       const answerColors: string[] = [];
       for (const answer of [0, 1, 2]) {
-        await answers.nth(answer).check();
+        await answers.nth(answer).click();
         answerColors.push((await colors())[0]!);
       }
       expect(new Set(answerColors).size).toBe(3);
@@ -286,13 +286,13 @@ export function registerAdvisorReviewChecks(
       for (let index = 1; index < 13; index++) {
         if (index >= 8) {
           for (const answer of [0, 1, 2]) {
-            await answers.nth(answer).check();
+            await answers.nth(answer).click();
             expect((await colors())[index]).toBe(answerColors[answer]);
           }
-          await answers.nth(3).check();
+          await answers.nth(2).click();
           await expect(dashes.nth(index)).toHaveAttribute("data-tone", "unsure");
         } else {
-          await answers.nth(2).check();
+          await answers.nth(2).click();
         }
         if (index < 12) await next.click();
       }
@@ -301,13 +301,13 @@ export function registerAdvisorReviewChecks(
 
       await toggle.click();
       await toggle.click();
-      await expect(review.getByText("72 / 100")).toBeVisible();
+      await expect(review.getByRole("meter", { name: "Portfolio score" })).toHaveAttribute("aria-valuenow", "72");
       await expect(page.locator("body")).toHaveAttribute(calls, "1");
       await page.evaluate(() => { document.body.dataset.portfolioReviewFailed = "true"; });
       await page.getByRole("button", { name: "Update sample portfolio" }).click();
-      await expect(review.getByText("AgentOne couldn’t finish this review.")).toBeVisible();
+      await expect(review.getByText("One couldn’t finish this review.")).toBeVisible();
       await expect(page.locator("body")).toHaveAttribute(calls, "2");
-      await expect(review.getByText("72 / 100")).toHaveCount(0);
+      await expect(review.getByRole("meter", { name: "Portfolio score" })).toHaveCount(0);
 
       await expect(review.getByRole("button", { name: "Turn off automatic review" })).toHaveCount(0);
       await page.getByRole("button", { name: "Find an advisor" }).click();

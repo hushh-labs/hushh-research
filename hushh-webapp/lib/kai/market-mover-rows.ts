@@ -85,6 +85,7 @@ function isDirectionalMover(
 
 export function toMoverGroups(
   payload: KaiHomeInsightsV2 | null,
+  limit = 4,
 ): Record<OneMarketMoverTab, OneMarketDisplayRow[]> {
   // Provider buckets are advisory. The displayed direction must always agree
   // with the quote itself so a negative move can never appear in Gainers.
@@ -94,17 +95,17 @@ export function toMoverGroups(
     ),
   )
     .sort((left, right) => Number(right.changePct) - Number(left.changePct))
-    .slice(0, 4);
+    .slice(0, limit);
   const losers = dedupeOneMarketRows(
     toOneMarketRows(payload?.movers?.losers).filter((row) =>
       isDirectionalMover(row, "lose"),
     ),
   )
     .sort((left, right) => Number(left.changePct) - Number(right.changePct))
-    .slice(0, 4);
+    .slice(0, limit);
   const active = dedupeOneMarketRows(toOneMarketRows(payload?.movers?.active))
     .sort((left, right) => Number(right.volume || 0) - Number(left.volume || 0))
-    .slice(0, 4);
+    .slice(0, limit);
   const groupDegraded = Boolean(payload?.movers?.degraded);
   const withGroupStatus = (rows: OneMarketDisplayRow[]) => rows.map((row) => ({
     ...row, degraded: Boolean(row.degraded || groupDegraded),

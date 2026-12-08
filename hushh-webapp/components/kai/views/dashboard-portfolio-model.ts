@@ -104,7 +104,7 @@ export interface DashboardPortfolioModel {
 }
 
 const CUSIP_REGEX = /^[0-9A-Z]{9}$/;
-const TICKER_REGEX = /^[A-Z]{1,6}$/;
+const TICKER_REGEX = /^[A-Z]{1,6}(?:[.-][A-Z]{1,2})?$/;
 
 const BUCKET_LABELS: Record<DashboardAssetBucket, string> = {
   cash_equivalent: "Cash",
