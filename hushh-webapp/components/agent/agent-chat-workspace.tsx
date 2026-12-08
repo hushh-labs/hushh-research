@@ -7638,6 +7638,11 @@ export function AgentChatWorkspace({
     let turnStopped = false;
     let settledTurnCacheAndNotice = false;
     let locationEnableIssued = false;
+    const receiveFileScheduleProposal = (proposal: FileScheduleProposal) => {
+      if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
+        !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
+      setFileScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
+    };
     const receiveLocationProposal = (proposal: NonNullable<AgentMessage["locationChatProposal"]>) => {
       if (!locationChatReviewEnabled || turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive() ||
           !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== userId) return;
@@ -8249,6 +8254,7 @@ export function AgentChatWorkspace({
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
           },
           onLocationProposal: receiveLocationProposal,
+          onFileScheduleProposal: receiveFileScheduleProposal,
           onToolResult: (toolEvent) => {
             if (streamAbortController.signal.aborted) return;
             setActiveToolCalls(current => current.filter(item => item.id !== toolEvent.callId));
@@ -8336,10 +8342,7 @@ export function AgentChatWorkspace({
             }
             if (toolEvent.raw?.toolName === "propose_file_schedule") {
               const proposal = readFileScheduleProposal(toolEvent.raw.toolName, toolEvent.raw.result);
-              if (proposal && applicationOwnerId && isCanonicalChatRoute && !isPuppySurface &&
-                isVaultSessionEpochCurrent(vaultSessionEpoch) && workspaceOwnerIdRef.current === applicationOwnerId) {
-                setFileScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
-              }
+              if (proposal) receiveFileScheduleProposal(proposal);
               return;
             }
             if (toolEvent.raw?.toolName === "propose_style_settings") {

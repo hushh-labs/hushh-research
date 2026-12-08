@@ -187,12 +187,22 @@ class ScheduledTasks:
         operation: str,
         *,
         confirmed: bool = False,
+        run_at: int | None = None,
         caller_check: Callable[[], Awaitable[None]] | None = None,
         caller_grant: dict | None = None,
     ) -> dict:
-        if operation not in {"pause", "resume", "cancel", "skip_next", "run_now"}:
+        if operation not in {
+            "pause",
+            "resume",
+            "cancel",
+            "skip_next",
+            "run_now",
+            "reschedule_next",
+        }:
             raise ScheduleRefused("SCHEDULE_CONTROL_REFUSED")
-        needs_delivery = operation in {"resume", "skip_next", "run_now"}
+        if (operation == "reschedule_next") != (run_at is not None):
+            raise ScheduleRefused("SCHEDULE_CONTROL_REFUSED")
+        needs_delivery = operation in {"resume", "skip_next", "run_now", "reschedule_next"}
         if needs_delivery:
             self.delivery.require_ready()
             if not confirmed:
@@ -222,6 +232,47 @@ class ScheduledTasks:
                 row.update(
                     regular_run_at=row["next_run_at"],
                     next_run_at=now,
+                    state="pending_delivery",
+                    revision=next_revision,
+                    delivery_revision=next_revision,
+                )
+                return row
+            if operation == "reschedule_next":
+                now = int(self.clock())
+                original = row["next_run_at"]
+                if (
+                    row["state"] != "scheduled"
+                    or row["repeat"] == "once"
+                    or row.get("regular_run_at") is not None
+                    or row.get("checkpoint") is not None
+                    or row["capability"]
+                    not in {"agent_files.organize_file.v1", "agent_one.execute_task.v1"}
+                    or type(run_at) is not int
+                    or original <= now
+                    or run_at == original
+                    or not now + 60 <= run_at < row["authorization_expires_at"]
+                ):
+                    raise ScheduleRefused("SCHEDULE_RESCHEDULE_REFUSED")
+                if row["incarnation"] != self.access.incarnation:
+                    raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
+
+                def successor(due: int) -> int | None:
+                    return next_run_after(
+                        due,
+                        row["repeat"],
+                        row["timezone"],
+                        due,
+                        anchor_at=row["first_run_at"],
+                        weekdays=row.get("weekdays"),
+                    )
+
+                # Both old and new readers calculate the successor from next_run_at.
+                # Keep the same successor so the sealed record needs no new fields.
+                if successor(run_at) != successor(original):
+                    raise ScheduleRefused("SCHEDULE_RESCHEDULE_OUTSIDE_OCCURRENCE")
+                next_revision = row["revision"] + 1
+                row.update(
+                    next_run_at=run_at,
                     state="pending_delivery",
                     revision=next_revision,
                     delivery_revision=next_revision,

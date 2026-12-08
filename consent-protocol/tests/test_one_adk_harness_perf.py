@@ -875,6 +875,35 @@ def test_native_goal_plan_projects_only_valid_review_fields():
     assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
 
 
+def test_native_file_schedule_projects_only_settled_review_fields():
+    from hushh_mcp.one_adk.file_schedule_proposal import FILE_SCHEDULE_TOOL, propose_file_schedule
+
+    proposal = propose_file_schedule("2026-12-09T16:00:00+05:30", "weekly")
+
+    def event(result):
+        return Event(
+            author="one",
+            content=genai_types.Content(
+                parts=[
+                    genai_types.Part.from_function_response(
+                        name=FILE_SCHEDULE_TOOL, response=result
+                    )
+                ],
+            ),
+        )
+
+    source = event({"result": {**proposal, "file_id": "untrusted", "authorization": "untrusted"}})
+    projected = json.loads(encode_native_chat_output(source)[6:])
+    assert projected["content"]["parts"] == [
+        {"functionResponse": {"name": FILE_SCHEDULE_TOOL, "response": proposal}}
+    ]
+    assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
+    assert (
+        encode_native_chat_output(event({**proposal, "run_at": "2026-02-30T10:30:00+00:00"})) == b""
+    )
+    assert encode_native_chat_output(event({**proposal, "repeat": "hourly"})) == b""
+
+
 @pytest.mark.parametrize("location_chat_review", [False, True])
 def test_native_browser_notice_composes_with_gated_location_and_visual_output(location_chat_review):
     from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, propose_location_action

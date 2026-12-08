@@ -14583,7 +14583,7 @@ export function OneLocationAgentPageContent({
     return (
       <AppPageShell
         ref={locationNativeFrame}
-        width="reading"
+        width="agent"
         data-location-page
         data-location-type-scale="connect"
         headerContentSpacing="compact"

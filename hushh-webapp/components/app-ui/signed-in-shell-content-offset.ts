@@ -48,7 +48,9 @@ const FULLSCREEN_FLOW_PAGE_TOP_START = "var(--top-fade-active)";
  * pass. Exported from here so the shell and its contract read one source.
  */
 export const TOP_SHELL_FADE_ACTIVE_PX = {
-  withTabs: "20px",
+  // Contextual tabs end at the page boundary. A blur tail here washes over
+  // the first card on compact Location and Connect screens.
+  withTabs: "0px",
   withoutTabs: "22px",
 } as const;
 

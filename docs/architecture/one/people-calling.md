@@ -150,6 +150,14 @@ Native UI intents and comparison results bind the exact call identifier; delayed
 actions cannot affect a replacement call. App and system mute actions share the
 CallKit transaction and its UUID-fenced callback. First-conversation changes
 refresh Messages through its existing owner-scoped domain event.
+Media open, verification and mute additionally bind a call-specific generation
+lease. CallKit activation is provider-global OS state; its callbacks carry no
+call UUID. A replacement lease cannot inherit peer verification or mute intent.
+Provider reset retires even a reserved call whose start transaction has not yet
+returned, and late transaction completion cannot report that retired call.
+After that genuine reset, the provider/controller are rebuilt once; callbacks
+from the retired provider cannot activate replacement media. Normal calls retain
+the single app-lifetime provider.
 The coordinator survives navigation; terminal state, owner changes,
 revocation, negotiation timeout and prolonged disconnect stop local media.
 Cold recovery ends an orphaned call only when this installation was its selected
@@ -267,6 +275,14 @@ Remaining release blockers:
 
 ## Schema and integration
 
+The authenticated app mounts one owner-and-validation-episode-bound calling host
+above route and retained-tab lifetimes. The People header registers its current
+destination and button placement without creating another transport. Incoming
+calls and first-pair verification remain available on signed-in Home and Profile;
+Back dismisses the active verifier or call before leaving the current route.
+Pending or withdrawn account admission cannot enroll an installation. Android
+and unqualified environments retain the unavailable control.
+
 Migration 452 owns public device-key bindings, calls, busy slots, replay nonces,
 encrypted signals, purpose-bound PushKit registrations and the delivery outbox.
 Its manifest, rollback and environment schema contracts
@@ -288,7 +304,10 @@ requests also capture the validation episode, so returning to the same owner
 does not revive requests or devices from an earlier episode. Native admission
 resolves `/api/account/session-status` before opening owner-bound key storage.
 
-The disposable media rehearsal enables generation admission and exercises
+The disposable media rehearsal uses the production app-wide host with test-only
+auth and route-shell adapters. One recipient leaves Messages before answering
+and verifying the first call from Profile; the reverse direction exercises
+declining without capture. It enables generation admission and exercises
 canonical owners distinct from Firebase UIDs through the real session-status
 and device-enrollment routes. This proves the calling control and backend, not
 the entire Messages route or physical native behavior.
