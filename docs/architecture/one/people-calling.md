@@ -150,6 +150,14 @@ Native UI intents and comparison results bind the exact call identifier; delayed
 actions cannot affect a replacement call. App and system mute actions share the
 CallKit transaction and its UUID-fenced callback. First-conversation changes
 refresh Messages through its existing owner-scoped domain event.
+Media open, verification and mute additionally bind a call-specific generation
+lease. CallKit activation is provider-global OS state; its callbacks carry no
+call UUID. A replacement lease cannot inherit peer verification or mute intent.
+Provider reset retires even a reserved call whose start transaction has not yet
+returned, and late transaction completion cannot report that retired call.
+After that genuine reset, the provider/controller are rebuilt once; callbacks
+from the retired provider cannot activate replacement media. Normal calls retain
+the single app-lifetime provider.
 The coordinator survives navigation; terminal state, owner changes,
 revocation, negotiation timeout and prolonged disconnect stop local media.
 Cold recovery ends an orphaned call only when this installation was its selected

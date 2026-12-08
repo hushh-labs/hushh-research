@@ -64,9 +64,10 @@ def prepare_enrollment(engine):
           ALTER TABLE trusted_devices ADD COLUMN sealed_at BIGINT;
           ALTER TABLE trusted_devices ADD COLUMN last_heartbeat_at BIGINT;
           ALTER TABLE trusted_devices ADD COLUMN heartbeat JSONB;
-          -- Auth presentation reads the identity-cache shape from 037 and 047.
+          -- Auth presentation reads the identity-cache shape from 037, 047 and 107.
           ALTER TABLE actor_identity_cache ADD COLUMN email TEXT;
           ALTER TABLE actor_identity_cache ADD COLUMN photo_url TEXT;
+          ALTER TABLE actor_identity_cache ADD COLUMN custom_photo_url TEXT;
           ALTER TABLE actor_identity_cache ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE;
           ALTER TABLE actor_identity_cache ADD COLUMN phone_number TEXT;
           ALTER TABLE actor_identity_cache ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT FALSE;

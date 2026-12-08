@@ -1,4 +1,6 @@
 import XCTest
+import CallKit
+import AVFoundation
 @testable import App
 
 @MainActor
@@ -18,7 +20,103 @@ private final class DeferredWebMedia: NativeWebMediaTarget {
     }
 }
 
+@MainActor
+private final class ObservedCallingAudio: CallingAudioSessionAdapter {
+    var preparations = 0
+    var activations = 0
+    var deactivations = 0
+    var enabled = false
+    func prepare() { preparations += 1; enabled = false }
+    func setEnabled(_ enabled: Bool) { self.enabled = enabled }
+    func didActivate(_ session: AVAudioSession) { activations += 1 }
+    func didDeactivate(_ session: AVAudioSession) { deactivations += 1 }
+}
+
 final class CallingContractTests: XCTestCase {
+    @MainActor
+    func testSDKActivationOnlyAttachesToCurrentOwnerAndBalancesBeforeHandoff() throws {
+        let audio = ObservedCallingAudio()
+        let media = CallingMedia(audio: audio)
+        let voice = NSObject()
+        let session = AVAudioSession.sharedInstance()
+        defer { media.stop(); NativeAudioOwnership.release(voice) }
+        XCTAssertTrue(NativeAudioOwnership.claim(voice))
+        media.audioActivated(session)
+        media.audioDeactivated(session)
+        XCTAssertEqual(audio.activations, 0)
+        XCTAssertEqual(audio.deactivations, 0, "A CallKit event cannot touch the foreground voice owner's SDK state.")
+        NativeAudioOwnership.release(voice)
+        media.audioActivated(session)
+        XCTAssertEqual(audio.activations, 0, "An event before reservation records OS state without opening WebRTC.")
+        let id = UUID()
+        let first = try media.reserve(callID: id)
+        XCTAssertEqual(audio.activations, 1)
+        XCTAssertFalse(audio.enabled)
+        XCTAssertEqual(try media.reserve(callID: id), first)
+        media.audioActivated(session)
+        XCTAssertEqual(audio.activations, 1, "Duplicate activation must not increment WebRTC's activation counter.")
+        media.stop()
+        XCTAssertEqual(audio.deactivations, 1)
+        XCTAssertFalse(audio.enabled)
+        XCTAssertTrue(NativeAudioOwnership.claim(voice))
+        media.audioDeactivated(session)
+        XCTAssertEqual(audio.deactivations, 1, "A late OS event must not decrement a detached SDK registration.")
+        NativeAudioOwnership.release(voice)
+        media.audioActivated(session)
+        let next = try media.reserve(callID: id)
+        XCTAssertNotEqual(next, first)
+        XCTAssertEqual(audio.activations, 2)
+        media.audioReset()
+        XCTAssertEqual(audio.deactivations, 2)
+        let afterReset = try media.reserve(callID: id)
+        XCTAssertNotEqual(afterReset, next)
+        XCTAssertEqual(audio.activations, 2, "Reset requires a new real OS activation before SDK reattachment.")
+    }
+    @MainActor
+    func testProviderResetRetiresReservedCallBeforeStartTransactionReturns() async throws {
+        try await verifyPreReportCancellation(reset: true)
+    }
+    @MainActor
+    func testLocalHangupRetiresReservedCallBeforeStartTransactionReturns() async throws {
+        try await verifyPreReportCancellation(reset: false)
+    }
+    @MainActor
+    private func verifyPreReportCancellation(reset: Bool) async throws {
+        let provider = CXProvider(configuration: CXProviderConfiguration())
+        let requested = expectation(description: "Start transaction is pending before reporting")
+        var completion: CheckedContinuation<Void, Error>?
+        let system = CallingSystem(provider: provider, submitTransaction: { _ in
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { continuation in
+                completion = continuation
+                requested.fulfill()
+            }
+        })
+        let coordinator = CallingCoordinator(system: system)
+        defer { coordinator.media.stop(); provider.invalidate() }
+        let id = UUID()
+        let lease = try coordinator.media.reserve(callID: id)
+        coordinator.mediaLease = lease
+        coordinator.call = ["id": id.uuidString.lowercased(), "state": "preparing", "isCaller": true]
+        let epoch = coordinator.generation
+        let pending = Task { try await system.outgoing(id) }
+        await fulfillment(of: [requested], timeout: 2)
+        guard let completion else { pending.cancel(); XCTFail("Start transaction was not submitted."); return }
+        if reset { system.providerDidReset(provider) } else { coordinator.end(userInitiated: true) }
+        XCTAssertGreaterThan(coordinator.generation, epoch)
+        XCTAssertNil(coordinator.call)
+        XCTAssertNil(coordinator.mediaLease)
+        completion.resume()
+        do { try await pending.value; XCTFail("A pre-reset transaction must not report or revive the call.") }
+        catch { /* The captured provider episode was retired. */ }
+        let replacement = try coordinator.media.reserve(callID: id)
+        XCTAssertNotEqual(replacement, lease, "Reset must invalidate even an unreported reserved lease.")
+        if reset {
+            system.provider(provider, didActivate: AVAudioSession.sharedInstance())
+            XCTAssertFalse(NativeAudioOwnership.allowsCallKitAudio(for: coordinator.media),
+                           "The retired provider cannot activate its replacement's media lease.")
+        }
+    }
     @MainActor
     func testNativeLifecycleStopsCaptureWithoutRestoringItAndFencesLateWebKitCompletion() {
         var active = false
@@ -106,18 +204,46 @@ final class CallingContractTests: XCTestCase {
         XCTAssertFalse(CallingRecovery.ownsOrphan(["state": "ringing", "isCaller": false, "calleeDeviceId": NSNull()], device: "local"))
         XCTAssertFalse(CallingRecovery.ownsOrphan(["state": "ended", "isCaller": true, "callerDeviceId": "local"], device: "local"))
     }
-    func testNewCallDropsPriorMuteAndRequiresFreshActivationAndVerification() {
-        var gate = CallingAudioGate(activated: true, verified: true, muted: true)
+    func testNewCallDropsPriorMuteAndVerificationAndHonorsOSActivation() {
+        let first = CallingMediaLease(callID: UUID(), generation: UUID())
+        let second = CallingMediaLease(callID: UUID(), generation: UUID())
+        var gate = CallingAudioGate()
+        gate.begin(first, osActivated: true)
+        gate.verify(first)
+        gate.setMuted(true, lease: first)
         XCTAssertTrue(gate.enabled)
         XCTAssertFalse(gate.microphoneEnabled)
-        gate = CallingAudioGate()
+        gate.begin(second, osActivated: false)
         XCTAssertFalse(gate.enabled)
-        gate.verified = true
+        gate.verify(second)
         XCTAssertFalse(gate.enabled)
         gate.activated = true
         XCTAssertTrue(gate.microphoneEnabled)
         gate.activated = false
         XCTAssertFalse(gate.microphoneEnabled)
+    }
+    func testProviderActivationCannotTransferVerificationOrMuteAcrossMediaLeases() {
+        let first = CallingMediaLease(callID: UUID(), generation: UUID())
+        let replacement = CallingMediaLease(callID: first.callID, generation: UUID())
+        var gate = CallingAudioGate()
+        gate.begin(first, osActivated: true)
+        gate.verify(first)
+        XCTAssertTrue(gate.microphoneEnabled)
+        // OS activation is provider-global and can span a rapid call transition.
+        // The replacement still needs its own peer verification and mute intent.
+        gate.begin(replacement, osActivated: true)
+        gate.verify(first)
+        gate.setMuted(true, lease: first)
+        XCTAssertFalse(gate.enabled)
+        XCTAssertFalse(gate.muted)
+        gate.verify(replacement)
+        XCTAssertTrue(gate.microphoneEnabled)
+        gate.activated = false
+        XCTAssertFalse(gate.enabled, "Real OS deactivation disables the current lease globally.")
+        gate = CallingAudioGate()
+        gate.activated = true
+        gate.verify(replacement)
+        XCTAssertFalse(gate.enabled, "Activation without a live lease cannot enable audio.")
     }
     func testAudioOwnersCannotDeactivateAnotherCapture() {
         let voice = NSObject(), call = NSObject()
