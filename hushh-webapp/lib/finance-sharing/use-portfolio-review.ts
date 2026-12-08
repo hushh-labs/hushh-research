@@ -7,6 +7,7 @@ import type { FinanceShareContext } from "@/lib/services/finance-sharing-service
 import { isRequestTimeoutError } from "@/lib/utils/request-timeouts";
 import type { FinanceSource } from "./contract";
 import {
+  authorizeSelectedPortfolioReview,
   hasSelectedPortfolioReviewAuthorization,
   PORTFOLIO_REVIEW_AUTHORIZATION_CHANGED,
 } from "@/lib/finance-sharing/portfolio-review-authorization";
@@ -21,7 +22,8 @@ import { readPortfolioReviewInput } from "./portfolio-review-input";
 type ReviewInput = Awaited<ReturnType<typeof readPortfolioReviewInput>>;
 type ReviewState =
   | { status: "loading" | "unavailable" }
-  | { status: "unselected" | "reviewing"; input: ReviewInput }
+  | { status: "unselected"; input: ReviewInput; confirm: () => Promise<void> }
+  | { status: "authorizing" | "reviewing"; input: ReviewInput }
   | { status: "ready"; input: ReviewInput; review: PortfolioReviewResponse }
   | { status: "failed"; input: ReviewInput; error: string };
 
@@ -81,12 +83,13 @@ export function usePortfolioReview(context: FinanceShareContext | null, source?:
       return context.isCurrent();
     };
     const requestContext = { ...context, isCurrent };
+    const selectedSource = { kind, snapshotId: snapshotId ?? null, representation };
     const publish = (state: ReviewState) => {
       if (isCurrent()) setSettled({ key, state });
     };
     void (async () => {
       const [input, cached] = await Promise.all([
-        readPortfolioReviewInput(requestContext, { kind, snapshotId: snapshotId ?? null, representation }),
+        readPortfolioReviewInput(requestContext, selectedSource),
         readSavedPortfolioReview(requestContext).catch(() => null),
       ]);
       if (!isCurrent()) return;
@@ -97,7 +100,20 @@ export function usePortfolioReview(context: FinanceShareContext | null, source?:
       const authorized = await hasSelectedPortfolioReviewAuthorization(requestContext, input.sourceFence).catch(() => false);
       if (!isCurrent()) return;
       if (!authorized) {
-        publish({ status: "unselected", input });
+        let confirming = false;
+        const confirm = async () => {
+          if (confirming || !isCurrent()) return;
+          confirming = true;
+          publish({ status: "authorizing", input });
+          try {
+            await authorizeSelectedPortfolioReview(requestContext, selectedSource, {
+              sourceFence: input.sourceFence, signal: abort.signal,
+            });
+          } catch {
+            publish({ status: "failed", input, error: "Couldn't confirm this portfolio. Try again to reload it." });
+          }
+        };
+        publish({ status: "unselected", input, confirm });
         return;
       }
       try {

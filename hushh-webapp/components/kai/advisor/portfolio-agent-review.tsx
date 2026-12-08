@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { TrendingDown, TrendingUp } from "@/components/icons";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
@@ -11,6 +11,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { PortfolioAnalysis } from "@/components/kai/views/portfolio-briefing";
 import type { PortfolioReviewController } from "@/lib/finance-sharing/use-portfolio-review";
+import { PORTFOLIO_REVIEW_DISCLOSURE } from "@/lib/finance-sharing/portfolio-review-authorization";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import type { KaiPreferences } from "@/lib/services/kai-profile-service";
 import { PortfolioPersona } from "./portfolio-persona";
@@ -277,6 +278,7 @@ export function PortfolioAgentReview({
   onConnectAdvisor: () => void;
 }) {
   const { state, input, review, refresh } = controller;
+  const disclosureId = useId();
   const activeModel = input?.model ?? initialModel;
   const [recentPreferences, setRecentPreferences] = useState<{ digest: string; value: KaiPreferences } | null>(null);
   const preferences = recentPreferences && recentPreferences.digest === input?.digest
@@ -312,6 +314,13 @@ export function PortfolioAgentReview({
                 {review.advisor_reason ? <p>{review.advisor_reason}</p> : null}
               </details>
             </>
+          ) : state.status === "unselected" ? (
+            <div className="space-y-2">
+              <p id={disclosureId} className="ui-text-helper-text">{PORTFOLIO_REVIEW_DISCLOSURE}</p>
+              <ShellActionSurface variant="pill" aria-describedby={disclosureId} onClick={state.confirm}>
+                Review this portfolio
+              </ShellActionSurface>
+            </div>
           ) : state.status === "failed" ? (
             <div className={styles.row}>
               <p role="status" className="ui-text-helper-text">{state.error}</p>
@@ -320,7 +329,7 @@ export function PortfolioAgentReview({
           ) : (
             <p role="status" className="ui-text-helper-text">
               {state.status === "reviewing" ? "Reviewing your saved portfolio…"
-                : state.status === "unselected" ? "Select or save a portfolio to get a review."
+                : state.status === "authorizing" ? "Confirming your portfolio…"
                   : "Opening your saved review…"}
             </p>
           )}
