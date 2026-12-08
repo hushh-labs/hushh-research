@@ -18,6 +18,7 @@ from api.middleware import require_firebase_auth, require_firebase_auth_read_onl
 from api.middlewares.rate_limit import limiter
 from api.routes.document_feed_stream import StreamLease
 from api.routes.notification_stream import notification_events, open_notification_stream
+from api.routes.one.messages_encryption import router as encryption_router
 from api.routes.one.private_message_route import PrivateMessageRoute
 from hushh_mcp.services.chat_notification_state import unread_message_count
 from hushh_mcp.services.direct_message_route_cipher import DirectMessageRouteCipher
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api/one/messages", tags=["Direct Messages"], route_class=PrivateMessageRoute
 )
+router.include_router(encryption_router)
 
 
 class _CamelModel(BaseModel):

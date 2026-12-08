@@ -331,6 +331,8 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
               ? readCircleChatBody(request)
               : path === "messages" && request.method === "POST"
                 ? readCircleChatBody(request, DIRECT_MESSAGE_MAX_REQUEST_BYTES)
+                : path === "messages/encryption/keys"
+                  ? readCircleChatBody(request, 32_000)
                 : path.startsWith("wallet/card-access")
                   ? readCircleChatBody(request, 16384)
                   : path.startsWith("finance/shares")

@@ -411,7 +411,8 @@
     "476_open_ended_answer_revocation_and_disposal.sql",
     "477_unified_shared_ciphertext_envelopes.sql",
     "478_live_file_grants.sql",
-    "479_one_lifecycle_reminder_emails.sql"
+    "479_one_lifecycle_reminder_emails.sql",
+    "480_direct_message_client_keys.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -591,7 +592,8 @@
       "427_workos_generation_memberships.sql",
       "466_location_auto_approve_window.sql",
       "467_one_location_chat_e2e.sql",
-      "468_browser_credential_fill_authority.sql"
+      "468_browser_credential_fill_authority.sql",
+      "480_direct_message_client_keys.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -880,6 +882,7 @@
     "475_open_ended_negotiation_escrow_and_push.sql": "rollback/475_open_ended_negotiation_escrow_and_push.rollback.sql",
     "476_open_ended_answer_revocation_and_disposal.sql": "rollback/476_open_ended_answer_revocation_and_disposal.rollback.sql",
     "477_unified_shared_ciphertext_envelopes.sql": "rollback/477_unified_shared_ciphertext_envelopes.rollback.sql",
-    "478_live_file_grants.sql": "rollback/478_live_file_grants.rollback.sql"
+    "478_live_file_grants.sql": "rollback/478_live_file_grants.rollback.sql",
+    "480_direct_message_client_keys.sql": "rollback/480_direct_message_client_keys.rollback.sql"
   }
 }
