@@ -1,5 +1,5 @@
 import { getStatementSnapshots } from "@/lib/kai/brokerage/financial-sources";
-import { toPortfolioData as toVaultPortfolioData } from "@/lib/kai/plaid-vault/projection";
+import { projectedLinkedAccounts, toPortfolioData as toVaultPortfolioData } from "@/lib/kai/plaid-vault/projection";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import type { FinanceSource } from "./contract";
 
@@ -14,12 +14,56 @@ function hasUnsupportedExposure(holding: RecordValue): boolean {
     (side && side !== "long"));
 }
 
-function assertLinkedAdvisorSource(financial: RecordValue, portfolio: PortfolioData): void {
-  const holdings = record(financial.holdings_v1);
+function validLinkedHolding(holding: RecordValue, account: RecordValue, security: RecordValue | null): boolean {
+  const units = [...currencies(holding), ...currencies(account), ...currencies(record(account.balances)), ...currencies(security)];
+  return currency(holding.iso_currency_code) === "USD" && units.every(item => item === "USD")
+    && !hasUnsupportedExposure(holding)
+    && typeof holding.quantity === "number" && Number.isFinite(holding.quantity) && holding.quantity > 0
+    && typeof holding.institution_value === "number" && Number.isFinite(holding.institution_value) && holding.institution_value > 0;
+}
+
+function ownerReviewHoldings(financial: RecordValue, holdings: RecordValue): RecordValue {
+  const accounts = projectedLinkedAccounts(financial);
+  const connections = new Map(Object.entries(record(financial.connections_v1) || {}));
+  const securities = record(financial.securities_v1) || {};
+  const qualified = new Map<string, string>();
+  const seen = new Set<string>();
+  const retained: [string, RecordValue][] = [];
+  const invalid = () => new Error("The linked portfolio's positions or account membership could not be verified for review.");
+  for (const [key, account] of accounts) {
+    const identity = JSON.stringify([account.item_id, account.account_id]);
+    if (qualified.has(identity)) throw invalid();
+    qualified.set(identity, key);
+  }
+  for (const [key, raw] of Object.entries(holdings)) {
+    const holding = record(raw);
+    if (!holding || ![holding.item_id, holding.account_id, holding.security_id].every(id => typeof id === "string" && id.trim())) throw invalid();
+    const item = String(holding.item_id);
+    const id = JSON.stringify([item, holding.account_id, holding.security_id]);
+    const qualifiedKey = qualified.get(JSON.stringify([item, holding.account_id]));
+    const account = qualifiedKey === undefined ? undefined : accounts.get(qualifiedKey);
+    if (seen.has(id) || !account || !record(connections.get(item))) throw invalid();
+    seen.add(id);
+    if (!account.duplicate_of) {
+      retained.push([key, holding]);
+      continue;
+    }
+    // A re-link can have a different snapshot. Only its canonical account contributes to the projection.
+    const canonical = accounts.get(account.duplicate_of);
+    if (!canonical || canonical.item_id === item || !record(connections.get(canonical.item_id))
+      || !validLinkedHolding(holding, record(account)!, record(securities[String(holding.security_id)]))) throw invalid();
+  }
+  return Object.fromEntries(retained);
+}
+
+function assertLinkedSource(financial: RecordValue, portfolio: PortfolioData, ownerReview: boolean): void {
+  const rawHoldings = record(financial.holdings_v1);
+  const holdings = rawHoldings && ownerReview ? ownerReviewHoldings(financial, rawHoldings) : rawHoldings;
   const accounts = record(financial.accounts_v1) || {};
   const securities = record(financial.securities_v1) || {};
   const rows = portfolio.holdings || [];
   if (!holdings || Object.keys(holdings).length !== rows.length || rows.length > 100) {
+    if (ownerReview) throw new Error("Some linked positions could not be included in your portfolio review.");
     throw new Error("The linked portfolio cannot be shared completely. Check for duplicate or unavailable positions.");
   }
   const seen = new Set<string>();
@@ -30,16 +74,13 @@ function assertLinkedAdvisorSource(financial: RecordValue, portfolio: PortfolioD
     });
     const holding = record(match?.[1]);
     const account = Object.values(accounts).map(record).find(item => item?.account_id === holding?.account_id && item?.item_id === holding?.item_id);
-    const balances = record(account?.balances);
-    const unit = currency(holding?.iso_currency_code);
     const security = record(securities[String(holding?.security_id || "")]);
-    const units = [...currencies(holding), ...currencies(account), ...currencies(balances), ...currencies(security)];
-    if (!match || seen.has(match[0]) || !holding || !account || unit !== "USD" || units.some(item => item !== "USD")
-      || hasUnsupportedExposure(holding)
-      || typeof holding.quantity !== "number" || !Number.isFinite(holding.quantity) || holding.quantity <= 0
-      || typeof holding.institution_value !== "number" || !Number.isFinite(holding.institution_value) || holding.institution_value <= 0
+    if (!match || seen.has(match[0]) || !holding || !account || !validLinkedHolding(holding, account, security)
       || holding.quantity !== position.quantity || holding.institution_value !== position.market_value
+      || (ownerReview && ((position.persistent_account_id ?? null) !== (account.persistent_account_id ?? null)
+        || (position.account_mask ?? null) !== (account.mask ?? null)))
       || typeof position.price !== "number" || !Number.isFinite(position.price) || position.price <= 0) {
+      if (ownerReview) throw new Error("The value, currency, or account for a linked position could not be verified for your review.");
       throw new Error("The linked source has positions or currency information that cannot be verified accurately for advisor review.");
     }
     seen.add(match[0]);
@@ -47,11 +88,11 @@ function assertLinkedAdvisorSource(financial: RecordValue, portfolio: PortfolioD
 }
 
 /** Check the selected saved source before its normalizer can drop or invent values. */
-export function assertAdvisorSourceIntegrity(financial: RecordValue, source: FinanceSource, portfolio: PortfolioData): void {
+export function assertSavedSourceIntegrity(financial: RecordValue, source: FinanceSource, portfolio: PortfolioData, purpose: "advisor" | "owner-review"): void {
   const connections = record(financial.connections_v1);
   const linkedPortfolio = source.kind === "plaid" && connections && Object.keys(connections).length ? toVaultPortfolioData(financial) : null;
   if (linkedPortfolio?.holdings?.length) {
-    assertLinkedAdvisorSource(financial, portfolio);
+    assertLinkedSource(financial, portfolio, purpose === "owner-review");
     return;
   }
   let raw: RecordValue | null = null;
@@ -113,4 +154,8 @@ export function assertAdvisorSourceIntegrity(financial: RecordValue, source: Fin
   }
   const allCurrencies = [...sourceCurrencies, ...accountCurrencies, ...rowCurrencies];
   if (allCurrencies.some(item => item !== "USD")) throw new Error("Advisor review currently supports USD portfolios only.");
+}
+
+export function assertAdvisorSourceIntegrity(financial: RecordValue, source: FinanceSource, portfolio: PortfolioData): void {
+  assertSavedSourceIntegrity(financial, source, portfolio, "advisor");
 }
