@@ -15,6 +15,127 @@ from tests.helpers.runtime_config_writer import configuration_arguments, configu
 CANDIDATE_SECRET_NAME = "BACKEND_RUNTIME_CONFIG_JSON_DRIVE_17_1"
 
 
+def _calling_policy():
+    return {
+        "direct_calls_enabled": True,
+        "direct_messages_e2ee_qualified": "1",
+        "direct_calls_native_qualified": True,
+        "direct_calls_voip_worker_qualified": True,
+        "direct_calls_turn_host": "turn-uat.example.test",
+        "direct_calls_apns_team_id": "A" * 10,
+        "direct_calls_apns_key_id": "B" * 10,
+        "direct_calls_apns_bundle_id": "com.example.calling",
+        # TestFlight uses production APNs even with a UAT application backend.
+        "direct_calls_apns_environment": "production",
+    }
+
+
+@pytest.mark.parametrize(
+    "environment,candidate",
+    [("dev", False), ("uat", False), ("production", False), ("production", True)],
+)
+def test_calling_policy_survives_writer_hydration_and_native_admission(
+    monkeypatch, plg_runtime_sync, environment, candidate
+):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from hushh_mcp.calling_runtime_settings import CALLING_ENV_MAP, CALLING_FLAGS
+    from hushh_mcp.services import direct_call_voip
+    from hushh_mcp.services.direct_calls_service import DirectCallsService
+
+    monkeypatch.setattr(runtime_settings.os, "environ", os.environ.copy())
+    for name in CALLING_ENV_MAP.values():
+        monkeypatch.delenv(name, raising=False)
+    private_key = (
+        ec.generate_private_key(ec.SECP256R1())
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+    monkeypatch.setenv("DIRECT_CALLS_TURN_SECRET", "s" * 64)
+    monkeypatch.setenv("DIRECT_CALLS_APNS_PRIVATE_KEY", private_key)
+    monkeypatch.setattr(direct_call_voip, "_provider_tokens", {})
+    writes, target = _write_configuration(
+        monkeypatch, plg_runtime_sync, environment, candidate, _calling_policy()
+    )
+    policy = json.loads(writes[target])
+    assert set(CALLING_ENV_MAP) <= policy.keys()
+    assert all(policy[key] is True for key in CALLING_FLAGS)
+    assert "direct_calls_turn_secret" not in policy
+    assert "direct_calls_apns_private_key" not in policy
+    if candidate:
+        assert "BACKEND_RUNTIME_CONFIG_JSON" not in writes
+    monkeypatch.setenv("BACKEND_RUNTIME_CONFIG_JSON", writes[target])
+    runtime_settings.hydrate_runtime_environment()
+    assert DirectCallsService.capabilities()["available"] is True
+    assert DirectCallsService.capabilities()["iosAvailable"] is True
+    # A supervised-worker attestation is independent of basic relay admission.
+    monkeypatch.setenv("DIRECT_CALLS_VOIP_WORKER_QUALIFIED", "0")
+    runtime_settings.hydrate_runtime_environment()
+    assert DirectCallsService.capabilities()["available"] is True
+    assert DirectCallsService.capabilities()["iosAvailable"] is False
+    assert os.environ["DIRECT_CALLS_APNS_PRIVATE_KEY"] == private_key
+    # A cleared or invalid public setting cannot fall back to production APNs.
+    monkeypatch.setenv("DIRECT_CALLS_VOIP_WORKER_QUALIFIED", "1")
+    for environment_value in ("", None, "uat", {}):
+        monkeypatch.delenv("DIRECT_CALLS_APNS_ENVIRONMENT", raising=False)
+        monkeypatch.setenv(
+            "BACKEND_RUNTIME_CONFIG_JSON",
+            json.dumps({**policy, "direct_calls_apns_environment": environment_value}),
+        )
+        runtime_settings.hydrate_runtime_environment()
+        assert DirectCallsService.capabilities()["available"] is True
+        assert DirectCallsService.capabilities()["iosAvailable"] is False
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"environment": "dev"},
+        {"google_cloud_project": "hushh-pda"},
+        {"direct_calls_enabled": "true"},
+        {"direct_calls_native_qualified": {}},
+        {"direct_calls_turn_host": "https://untrusted.example"},
+        {"direct_calls_apns_environment": "uat"},
+        {"direct_calls_turn_secret": "s" * 64},
+        {"DIRECT_CALLS_APNS_PRIVATE_KEY": "x" * 64},
+        {"direct_calls_unknown_override": True},
+    ],
+)
+def test_calling_writer_refuses_foreign_or_ambiguous_policy_without_echoing_credentials(
+    plg_runtime_sync, change
+):
+    retained = plg_runtime_sync._runtime_config_retention["retained_settings"]
+    original = {"environment": "uat", "google_cloud_project": "hushh-pda-uat", **_calling_policy()}
+    with pytest.raises(ValueError) as error:
+        retained({**original, **change}, project="hushh-pda-uat", environment="uat")
+    assert "s" * 64 not in str(error.value)
+    assert "x" * 64 not in str(error.value)
+
+
+def test_calling_writer_keeps_missing_settings_absent_and_accepts_explicit_public_clear(
+    plg_runtime_sync,
+):
+    retained = plg_runtime_sync._runtime_config_retention["retained_settings"]
+    assert not any(
+        key.startswith("direct_calls_")
+        for key in retained({}, project="hushh-pda-uat", environment="uat")
+    )
+    policy = {
+        "environment": "uat",
+        "google_cloud_project": "hushh-pda-uat",
+        "direct_calls_enabled": False,
+        "direct_calls_turn_host": "",
+    }
+    result = retained(policy, project="hushh-pda-uat", environment="uat")
+    assert result["direct_calls_enabled"] is False
+    assert result["direct_calls_turn_host"] == ""
+
+
 def _feature_binding(environment):
     binding = {
         "approved": True,

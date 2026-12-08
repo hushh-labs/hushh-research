@@ -75,6 +75,42 @@ This overview establishes the parity rule between code, local `.env`, and GCP Se
 
 ## Parity rule: code ↔ .env ↔ Secret Manager
 
+### People calling configuration
+
+Calling remains a gated preview. The configuration writer preserves existing,
+explicit calling policy only when its stored environment and project match the
+target: `dev`/`hushh-pda-dev`, `uat`/`hushh-pda-uat`, or
+`production`/`hushh-pda`. Missing settings remain absent and disabled. Invalid,
+unknown or foreign calling policy stops configuration generation before writes.
+
+The public fields in `BACKEND_RUNTIME_CONFIG_JSON` map to their uppercase
+environment names:
+
+- `direct_calls_enabled`, `direct_messages_e2ee_qualified`,
+  `direct_calls_native_qualified`, and `direct_calls_voip_worker_qualified`
+  accept JSON booleans or exact `"1"`/`"0"` strings. Hydration renders `1`/`0`;
+  ambiguous values cannot grant admission.
+- `direct_calls_turn_host` identifies the single relay DNS host.
+- `direct_calls_apns_team_id`, `direct_calls_apns_key_id`,
+  `direct_calls_apns_bundle_id`, and `direct_calls_apns_environment` identify
+  the Apple provider. TestFlight uses APNs `production` even for a UAT backend;
+  `sandbox` is for development-signed apps.
+
+Explicit process environment values take precedence over the bundle, including
+`DIRECT_CALLS_ENABLED=0` or an empty value used to keep admission closed. Public
+settings can be cleared with empty strings. `DIRECT_CALLS_TURN_SECRET` and
+`DIRECT_CALLS_APNS_PRIVATE_KEY` are separate purpose-specific Secret Manager
+mounts; the deployment helper resolves only existing secrets in the target
+project and respects the configured secret prefix. Credentials are rejected
+from the policy bundle and never copied into configuration artifacts.
+
+This wiring does not establish release qualification. Before deploying it,
+review any existing affirmative policy because previously ignored fields can
+now take effect. Enablement still requires verified People message encryption,
+relay operation, native lifecycle behavior, supervised VoIP delivery and
+retention, followed by two-device checks. See the
+[calling contract](../../architecture/one/people-calling.md).
+
 ### One PLG metadata pilot
 
 `one_plg_activity_enabled` in `BACKEND_RUNTIME_CONFIG_JSON` maps to
