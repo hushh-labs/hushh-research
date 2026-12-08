@@ -70,7 +70,6 @@ export async function forgetBrowserSignIn(input: {
 function expectedWireEnvironment(admissionEnv: string): ComputerUseEnvironment | null {
   if (admissionEnv === "dev" || admissionEnv === "development") return "development";
   if (admissionEnv === "uat") return "uat";
-  if (admissionEnv === "production") return "production";
   return null;
 }
 export type ComputerUseCapability = {
@@ -413,12 +412,7 @@ function browserCoordination(value: unknown, binding: ComputerUseBinding, purpos
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("BROWSER_REVIEW_CHANGED");
   const source = value as Record<string, unknown>;
   const selected = source.binding as Record<string, unknown> | undefined;
-  const allowedSourceEnvs =
-    binding.environment === "production"
-      ? ["production"]
-      : binding.environment === "uat"
-        ? ["uat"]
-        : ["dev", "development"];
+  const allowedSourceEnvs = binding.environment === "uat" ? ["uat"] : ["dev", "development"];
   if (!selected || typeof selected !== "object" || Array.isArray(selected)
     || selected.owner_id !== binding.ownerId || selected.pod_id !== binding.podId
     || selected.task_id !== binding.taskId || selected.incarnation !== binding.incarnation

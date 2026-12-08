@@ -111,3 +111,110 @@ def test_production_lane_enables_pooled_sandbox_cutover_and_placement(
     assert placement is not None
     assert placement.environment == "production"
     assert placement.url == url
+
+
+@pytest.mark.asyncio
+async def test_edge_gateway_and_virgin_standby_propagate_production_deploy_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import http.client
+    import json
+    import os
+    from unittest.mock import MagicMock
+
+    import httpx
+
+    from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
+        ClaimedSandboxEndpoint,
+        SandboxEdgeGatewayManager,
+    )
+    from hushh_mcp.services.agent_sandbox.virgin_standby import VirginStandbyRuntime
+
+    captured_payload: dict = {}
+
+    async def _fake_post(self: httpx.AsyncClient, url: str, **kwargs):
+        captured_payload.update(kwargs.get("json") or {})
+        return httpx.Response(
+            status_code=200,
+            json={"status": "activating"},
+            request=httpx.Request("POST", url),
+        )
+
+    async def _fake_get(self: httpx.AsyncClient, url: str, **_kwargs):
+        return httpx.Response(
+            status_code=200,
+            json={"status": "healthy"},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fake_get)
+
+    manager = SandboxEdgeGatewayManager(
+        claim_client=MagicMock(),
+        master_seed=b"p" * 32,
+        deploy_env="production",
+        hub_url="https://stage---consent-protocol-rpphvsc3tq-uc.a.run.app",
+    )
+    rules = manager._build_lease_domain_rules()
+    assert "*" not in rules
+    assert rules["stage---consent-protocol-rpphvsc3tq-uc.a.run.app"] == "allow"
+
+    await manager._activate_claimed_sandbox(
+        hushh_id="ha1_prod_test_owner",
+        lease_id="lease_prod_1",
+        endpoint=ClaimedSandboxEndpoint(
+            claim_name="claim-prod-1",
+            sandbox_name="sbx-prod-1",
+            namespace="hussh-agents",
+            pod_ip="10.0.0.15",
+            port=8080,
+        ),
+    )
+    assert captured_payload["deploy_env"] == "production"
+
+    # Snapshot os.environ keys that VirginStandbyRuntime mutates so tests stay isolated.
+    saved_env = dict(os.environ)
+    for key in (
+        "HUSHH_DEPLOY_ENV",
+        "ENVIRONMENT",
+        "ONE_MAIN_CHAT_LOCATION_ENABLED",
+        "POD_COMPUTER_USE_ENABLED",
+        "HUSSH_SANDBOX_ACTIVATION_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    handoff_called: list[tuple[str, int]] = []
+    runtime = VirginStandbyRuntime(
+        bind_host="127.0.0.1",
+        port=0,
+        activation_guard="",
+        tmp_dir=tmp_path,
+        asgi_launcher=lambda host, port: handoff_called.append((host, port)),
+        uid=10001,
+    )
+    runtime.start_background()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", runtime.port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/internal/v1/activate-lease",
+                body=json.dumps(captured_payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            assert resp.status == 200
+        finally:
+            conn.close()
+        assert runtime._serve_thread is not None
+        runtime._serve_thread.join(timeout=5)
+        assert handoff_called
+        assert os.environ.get("HUSHH_DEPLOY_ENV") == "production"
+        assert os.environ.get("ENVIRONMENT") == "production"
+        assert os.environ.get("ONE_MAIN_CHAT_LOCATION_ENABLED") == "true"
+        assert os.environ.get("POD_COMPUTER_USE_ENABLED") is None
+    finally:
+        runtime.stop()
+        os.environ.clear()
+        os.environ.update(saved_env)
