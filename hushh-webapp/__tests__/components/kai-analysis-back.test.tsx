@@ -19,7 +19,9 @@ const state = vi.hoisted(() => {
     cancel: vi.fn(), setAnalysisParams: vi.fn(), setBusy: vi.fn(), context: vi.fn(), controllerMounts: 0, actions: new Map<string, () => unknown>(),
     loadPreview: vi.fn(),
     analysisParams: null as Record<string, unknown> | null, analysisParamsUpdatedAt: 0,
-    entry: { ticker: "TEST", timestamp: "2026-10-20T14:00:00Z", final_statement: "Saved result", raw_card: { debate_run_id: "run-1" } },
+    entry: { ticker: "TEST", timestamp: "2026-10-20T14:00:00Z", final_statement: "Saved result", raw_card: { debate_run_id: "run-1", market_snapshot: {
+      last_price: 186.5, change_pct: 1.45, observed_at: "2026-10-20T13:58:00Z", currency: "USD",
+    } } },
   };
 });
 vi.mock("next/navigation", async () => {
@@ -57,10 +59,10 @@ vi.mock("@/lib/services/kai-history-service", () => ({
   findAnalysisHistoryEntryByRouteId: () => state.entry,
   getAnalysisHistoryEntryRouteId: () => "run:run-1",
 }));
-vi.mock("@/lib/kai/market-snapshot", () => ({
+vi.mock("@/lib/kai/market-snapshot", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/kai/market-snapshot")>(),
   extractTickerMarketSnapshotFromKaiHome: () => null,
-  getLatestMarketSnapshotFromCache: () => null, marketSnapshotForTicker: () => null,
-  pickPreferredMarketSnapshot: () => null, fetchLatestMarketSnapshot: vi.fn().mockResolvedValue(null),
+  getLatestMarketSnapshotFromCache: () => null, fetchLatestMarketSnapshot: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("@/lib/services/cache-service", () => ({ CacheService: { getInstance: () => ({ subscribe: () => () => undefined }) } }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { getKaiStockPreview: state.loadPreview } }));
@@ -246,6 +248,8 @@ describe("Finance shared Back with the mounted analysis page", () => {
     state.navigate("/one/kai?tab=analysis&analysis_id=run%3Arun-1");
     render(<KaiAnalysisPageContent />);
     await screen.findByText("Saved summary");
+    expect(screen.getByText("$186.50")).toBeVisible();
+    expect(screen.getByText(/^Saved quote/)).toHaveAttribute("datetime", "2026-10-20T13:58:00Z");
     back();
     await screen.findByText("Stock browser");
     expect(screen.queryByText("Saved summary")).toBeNull();

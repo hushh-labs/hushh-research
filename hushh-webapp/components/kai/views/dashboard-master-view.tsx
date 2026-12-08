@@ -90,11 +90,12 @@ import {
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
-import { isSpecificSectorLabel, mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import {
   getTickerUniverseSnapshot,
   preloadTickerUniverse,
 } from "@/lib/kai/ticker-universe-cache";
+import { resolveEquitySector } from "@/lib/kai/sector-classification";
 import { trackEvent } from "@/lib/observability/client";
 import { type PortfolioSource } from "@/lib/kai/brokerage/portfolio-sources";
 import {
@@ -170,22 +171,21 @@ function formatPercent(value: number): string {
   return `${value.toFixed(1)}%`;
 }
 
-function compareHoldingsByNameAsc<T extends { name?: string; symbol?: string }>(
-  left: T,
-  right: T,
-): number {
-  const leftName = String(left.name || "").trim();
-  const rightName = String(right.name || "").trim();
-  const leftSymbol = String(left.symbol || "").trim();
-  const rightSymbol = String(right.symbol || "").trim();
-  const leftKey = leftName || leftSymbol;
-  const rightKey = rightName || rightSymbol;
-
-  if (!leftKey && !rightKey) return 0;
-  if (!leftKey) return 1;
-  if (!rightKey) return -1;
-
-  return leftKey.localeCompare(rightKey, undefined, {
+function compareHoldingsByMarketValueDesc<
+  T extends { market_value?: number | null; symbol?: string; name?: string },
+>(left: T, right: T): number {
+  const leftVal =
+    typeof left.market_value === "number" && Number.isFinite(left.market_value)
+      ? left.market_value
+      : -Infinity;
+  const rightVal =
+    typeof right.market_value === "number" && Number.isFinite(right.market_value)
+      ? right.market_value
+      : -Infinity;
+  if (rightVal !== leftVal) return rightVal - leftVal;
+  const leftSymbol = String(left.symbol || left.name || "").trim();
+  const rightSymbol = String(right.symbol || right.name || "").trim();
+  return leftSymbol.localeCompare(rightSymbol, undefined, {
     sensitivity: "base",
     numeric: true,
   });
@@ -232,22 +232,29 @@ function inferEquityTypeFromName(
 }
 
 function resolveEquitySectorLabel({
+  symbol,
   holdingSector,
   tickerSector,
   assetType,
   name,
 }: {
+  symbol?: string | null;
   holdingSector?: string | null;
   tickerSector?: string | null;
   assetType?: string | null;
   name?: string | null;
 }): string {
-  if (isSpecificSectorLabel(holdingSector)) return String(holdingSector).trim();
-  if (isSpecificSectorLabel(tickerSector)) return String(tickerSector).trim();
-  if (isSpecificSectorLabel(assetType)) return String(assetType).trim();
-  const inferred = inferEquityTypeFromName(name);
-  if (inferred) return inferred;
-  return "Other Equity";
+  return (
+    resolveEquitySector({
+      symbol,
+      holdingSector,
+      tickerSector,
+      assetType,
+      name,
+    }) ||
+    inferEquityTypeFromName(name) ||
+    "Other Equity"
+  );
 }
 
 function classifyNonEquityBucket({
@@ -851,7 +858,7 @@ export function DashboardMasterView({
   );
 
   const sortedHoldingsDraft = useMemo(
-    () => [...holdingsDraft].sort(compareHoldingsByNameAsc),
+    () => [...holdingsDraft].sort(compareHoldingsByMarketValueDesc),
     [holdingsDraft],
   );
 
@@ -861,7 +868,7 @@ export function DashboardMasterView({
     }
     const holdings = (displayedPortfolio?.holdings || []) as PortfolioHolding[];
     return [...holdings]
-      .sort(compareHoldingsByNameAsc)
+      .sort(compareHoldingsByMarketValueDesc)
       .map((holding, index) => ({
         ...holding,
         pending_delete: false,
@@ -870,7 +877,9 @@ export function DashboardMasterView({
   }, [activeSource, displayedPortfolio, sortedHoldingsDraft]);
 
   const allocationFilteredHoldingRows = useMemo(() => {
-    const positions = groupHoldingPositions(sourceHoldingRows);
+    const positions = groupHoldingPositions(sourceHoldingRows).sort(
+      compareHoldingsByMarketValueDesc,
+    );
     if (!selectedAllocationName) return positions;
     const selectedSymbols = new Set(
       model.canonicalModel.positions
@@ -937,6 +946,7 @@ export function DashboardMasterView({
             name: position.name,
             market_value: position.marketValue,
             sector: resolveEquitySectorLabel({
+              symbol: position.displaySymbol || position.rawSymbol,
               holdingSector: position.sector,
               tickerSector: enriched?.sector,
               assetType: position.assetType,
@@ -992,11 +1002,14 @@ export function DashboardMasterView({
           .trim()
           .toUpperCase(),
       );
-      return (
-        isSpecificSectorLabel(position.sector) ||
-        isSpecificSectorLabel(enriched?.sector) ||
-        isSpecificSectorLabel(position.assetType) ||
-        Boolean(inferEquityTypeFromName(position.name))
+      return Boolean(
+        resolveEquitySector({
+          symbol: position.displaySymbol || position.rawSymbol,
+          holdingSector: position.sector,
+          tickerSector: enriched?.sector,
+          assetType: position.assetType,
+          name: position.name,
+        }),
       );
     }).length;
     return covered / equityPositions.length;
@@ -2319,7 +2332,7 @@ export function DashboardMasterView({
                             <span className="block text-[11px] tabular-nums text-muted-foreground">
                               {formatPercent(view.portfolioWeightPct)}
                             </span>
-                            {!view.isCash && <HoldingGainLoss holding={view} className="ui-text-row-description block tabular-nums" />}
+                            {!view.isCash && <HoldingGainLoss holding={view} className="block text-[12px] font-medium leading-4 tabular-nums" />}
                           </span>
                         )
                       }

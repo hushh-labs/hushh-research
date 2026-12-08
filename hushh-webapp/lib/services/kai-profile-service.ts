@@ -4,7 +4,11 @@ import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge
 import { CacheService, CACHE_KEYS, CACHE_TTL } from "@/lib/services/cache-service";
 import { currentDomainContractVersion } from "@/lib/personal-knowledge-model/upgrade-contracts";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
-import { normalizeDetailedPersona, type DetailedPersonaAnswers } from "@/lib/kai/detailed-persona";
+import {
+  detailedPersonaSignals,
+  normalizeDetailedPersona,
+  type DetailedPersonaAnswers,
+} from "@/lib/kai/detailed-persona";
 import { normalizeLossCapacity, type LossCapacity } from "@/lib/kai/investing-persona";
 import { applyKaiPreferenceUpdates } from "@/lib/kai/profile-preferences";
 import { PkmStoreDomainError } from "@/lib/services/pkm-store-domain-error";
@@ -488,6 +492,29 @@ function recomputeDerived(
   preferences: KaiPreferences,
   now: string
 ): KaiPreferences {
+  // When the user has completed the 13-question detailed assessment, derive
+  // risk_profile & risk_score from it so Debate and Portfolio Analysis stay in sync.
+  if (preferences.detailed_assessment_v1) {
+    const detailed = detailedPersonaSignals(preferences.detailed_assessment_v1);
+    if (detailed.kind !== "exploring") {
+      const mapped =
+        detailed.kind === "careful"
+          ? { score: 1, profile: "conservative" as const }
+          : detailed.kind === "growth"
+            ? { score: 5, profile: "aggressive" as const }
+            : { score: 3, profile: "balanced" as const };
+      const changed = preferences.risk_profile !== mapped.profile;
+      return {
+        ...preferences,
+        risk_score: mapped.score,
+        risk_profile: mapped.profile,
+        risk_profile_selected_at: changed
+          ? now
+          : preferences.risk_profile_selected_at ?? now,
+      };
+    }
+  }
+
   const score = computeRiskScore(preferences);
   if (score === null) {
     return {

@@ -11,7 +11,14 @@
   font-size: var(--type-row-label-size);
   line-height: var(--type-row-label-line);
 }
-.workspace { min-width: 0; }
+.workspace {
+  min-width: 0;
+  padding-bottom: calc(var(--app-bottom-content-clearance, 148px) + 24px);
+}
+.workspace :is(button, a, [role="button"], details, summary),
+.detail :is(button, a, [role="button"], details, summary) {
+  scroll-margin-bottom: calc(var(--app-bottom-content-clearance, 148px) + 16px);
+}
 .overviewGrid { display: grid; gap: 20px; align-items: start; }
 .description { font-size: 12px; line-height: 18px; color: var(--muted-foreground); }
 .historyRow { display: flex; align-items: center; gap: 8px; margin-inline: 16px; border-bottom: 1px solid var(--border); }
@@ -188,7 +195,7 @@
 .portfolioScenarioResult span, .portfolioSlideNote { min-width: 0; color: var(--muted-foreground); font-size: 11px; line-height: 14px; }
 .portfolioSlideNote { margin-block-start: 3px; }
 .portfolioDepositsValue { margin-block-start: 8px; }
-.portfolioSlideControls { display: flex; align-items: center; gap: 6px; margin-block-start: auto; padding-block-start: 5px; border-top: 1px solid color-mix(in oklab, var(--border) 65%, transparent); }
+.portfolioSlideControls { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; margin-block-start: auto; padding-block-start: 5px; border-top: 1px solid color-mix(in oklab, var(--border) 65%, transparent); }
 .portfolioSlideOptions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .portfolioSlideOptions > button {
   display: inline-flex;
@@ -224,7 +231,6 @@
   .portfolioSlideStage[data-portfolio-review-swipe],
   .portfolioSlideStage[data-portfolio-review-swipe] .portfolioSlide { touch-action: pan-y pinch-zoom; }
   .portfolioSlideStage:empty { display: none; }
-  .portfolioSlideControls { flex-wrap: wrap; column-gap: 6px; row-gap: 0; }
   .portfolioSlideControls:has(> .portfolioBriefingLink:only-child) { border: 0; padding-block-start: 0; }
   .portfolioSlideControls > .portfolioBriefingLink:only-child { margin-inline-start: 0; }
   .portfolioSlideOptions > button, .portfolioCarousel .portfolioBriefingLink { min-height: 36px; }
@@ -584,16 +590,16 @@ button.interactiveRow::before {
 }
 
 .reviewInsight {
-  --review-stock: #426fc5;
-  --review-bond: #728cba;
-  --review-cash: #a6c1f4;
-  --review-other: #e1e7f1;
+  --review-stock: var(--system-blue);
+  --review-bond: var(--app-teal);
+  --review-cash: var(--system-green);
+  --review-other: var(--app-purple);
 }
 :global(.dark) .reviewInsight {
-  --review-stock: #86adff;
-  --review-bond: #5976ae;
-  --review-cash: #a8bcdf;
-  --review-other: #3e4c63;
+  --review-stock: var(--system-blue);
+  --review-bond: var(--app-teal);
+  --review-cash: var(--system-green);
+  --review-other: var(--app-purple);
 }
 .reviewInsight > div {
   height: 100%;

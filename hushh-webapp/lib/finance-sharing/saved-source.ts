@@ -5,14 +5,14 @@ import { resolveFinancePortfolio } from "@/lib/kai/brokerage/resolve-portfolio-s
 import { loadFinancialForVault } from "@/lib/kai/plaid-vault/vault-sync";
 import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
 import { financeDigest, type FinanceSource } from "./contract";
-import { assertAdvisorSourceIntegrity } from "./advisor-source-integrity";
+import { assertSavedSourceIntegrity } from "./advisor-source-integrity";
 import { requireFinanceSession, type FinanceShareContext } from "@/lib/services/finance-sharing-service";
 
 export { resolveFinancePortfolio };
 
 export async function readSavedFinance(
   context: FinanceShareContext, source: FinanceSource, allowCashOnly = false,
-  options?: { requireActiveSource: boolean },
+  options?: { requireActiveSource: boolean; ownerPortfolioReview?: boolean },
 ) {
   requireFinanceSession(context);
   const financial = await loadFinancialForVault(context);
@@ -28,7 +28,7 @@ export async function readSavedFinance(
     ? { ...source, representation: "current-v7" } : source;
   const portfolio = resolveFinancePortfolio(financial, resolvedSource);
   if (!portfolio) throw new Error("Open the approved portfolio source to refresh this share.");
-  if (allowCashOnly) assertAdvisorSourceIntegrity(financial, resolvedSource, portfolio);
+  if (allowCashOnly) assertSavedSourceIntegrity(financial, resolvedSource, portfolio, options?.ownerPortfolioReview ? "owner-review" : "advisor");
   const cash = portfolio.account_summary?.cash_balance ?? portfolio.cash_balance;
   const cashOnly = !portfolio.holdings?.length && allowCashOnly && typeof cash === "number" && Number.isFinite(cash) && cash >= 0;
   if (!portfolio.holdings?.length && !cashOnly) throw new Error("This source has no shareable positions or reported cash balance.");

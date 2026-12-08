@@ -10,6 +10,8 @@ interface PortfolioReviewSummaryProps {
   cashBalance: number;
   loading?: boolean;
   gainLossAvailable?: boolean;
+  gainLossCoveredCount?: number;
+  gainLossEligibleCount?: number;
   preview?: { totalValue?: number | null; cashBalance?: number | null; positionsFound?: number; currency?: string | null };
 }
 
@@ -21,8 +23,18 @@ export function PortfolioReviewSummary({
   cashBalance,
   loading = false,
   gainLossAvailable = true,
+  gainLossCoveredCount,
+  gainLossEligibleCount,
   preview,
 }: PortfolioReviewSummaryProps) {
+  const formattedGainLoss = `${unrealizedGainLoss > 0 ? "+" : ""}${formatCurrency(unrealizedGainLoss)}`;
+  const partialCoverageNote =
+    typeof gainLossCoveredCount === "number" &&
+    typeof gainLossEligibleCount === "number" &&
+    gainLossCoveredCount > 0 &&
+    gainLossEligibleCount > gainLossCoveredCount
+      ? ` (covers ${gainLossCoveredCount} of ${gainLossEligibleCount} investments)`
+      : "";
   const facts = [
     { label: "Portfolio value", value: formatCurrency(totalValue), partial: formatImportNumber(preview?.totalValue, preview?.currency) },
     { label: loading && preview ? "Positions found" : "Positions", value: holdingCount.toLocaleString(), partial: preview?.positionsFound?.toLocaleString() },
@@ -44,7 +56,7 @@ export function PortfolioReviewSummary({
         </dl>
         {
           <p className="ui-text-row-description mt-3 border-t border-border pt-2 text-muted-foreground">
-            {loading ? <span aria-hidden="true" className="block h-4 w-40 rounded bg-muted motion-safe:animate-pulse" /> : <span className="motion-step-enter">{gainLossAvailable ? `${formatCurrency(unrealizedGainLoss)} unrealized gain / loss` : "Unrealized gain / loss not supplied"}</span>}
+            {loading ? <span aria-hidden="true" className="block h-4 w-40 rounded bg-muted motion-safe:animate-pulse" /> : <span className="motion-step-enter">{gainLossAvailable ? `${formattedGainLoss} unrealized gain / loss${partialCoverageNote}` : "Unrealized gain / loss not supplied"}</span>}
           </p>
         }
       </CardContent>

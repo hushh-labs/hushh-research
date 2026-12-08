@@ -9621,25 +9621,42 @@ export function AgentChatWorkspace({
 
   /** The turn ended: resolve what it held, exactly once, before anything else is sent. */
   const settleLiveTurn = async (queue: LiveTurnQueue | null, isCurrent: () => boolean) => {
-    if (isCurrent()) {
-      stopActiveTurnRef.current = null;
-      setStoppableTurn(false);
+    let keepSettlementBlocked = false;
+    try {
+      if (isCurrent()) {
+        stopActiveTurnRef.current = null;
+        setStoppableTurn(false);
+      }
+      if (!queue || !isCurrent()) return;
+      queue.stopAccepting();
+      await queuedOfferChainRef.current;
+      if (!isCurrent()) return;
+      const { joined, waiting, unresolved } = await queue.settle();
+      if (!isCurrent()) return;
+      landJoinedPrompts(joined);
+      if (waiting.length) setQueuedPlacement(waiting, "waiting");
+      if (unresolved?.length) {
+        keepSettlementBlocked = true;
+        setQueuedDeliveryUnconfirmed(true);
+        return;
+      }
+      setQueuedDeliveryUnconfirmed(false);
+    } catch {
+      // Never leave the queue gate permanently locked after a failed settle.
+      if (isCurrent()) setQueuedDeliveryUnconfirmed(false);
+    } finally {
+      if (!keepSettlementBlocked) {
+        queuedSettlementGateRef.current?.release();
+        queuedSettlementGateRef.current = null;
+        if (
+          isCurrent() &&
+          operationQueueRef.current.snapshot().some((operation) => Boolean(operation.prompt))
+        ) {
+          syncQueuedPrompts();
+          void drainOperationQueue();
+        }
+      }
     }
-    if (!queue || !isCurrent()) return;
-    queue.stopAccepting();
-    await queuedOfferChainRef.current;
-    if (!isCurrent()) return;
-    const { joined, waiting, unresolved } = await queue.settle();
-    if (!isCurrent()) return;
-    landJoinedPrompts(joined);
-    if (waiting.length) setQueuedPlacement(waiting, "waiting");
-    if (unresolved?.length) {
-      setQueuedDeliveryUnconfirmed(true);
-      return;
-    }
-    setQueuedDeliveryUnconfirmed(false);
-    queuedSettlementGateRef.current?.release();
-    queuedSettlementGateRef.current = null;
   };
 
   const recheckQueuedDelivery = async () => {

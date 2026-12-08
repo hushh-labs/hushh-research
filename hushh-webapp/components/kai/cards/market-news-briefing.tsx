@@ -22,6 +22,17 @@ function formatHeadlinePublished(value: string | null | undefined): string | nul
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
+  const diffMs = Date.now() - date.getTime();
+  if (diffMs >= 0 && diffMs < 60_000) return "Just now";
+  if (diffMs >= 60_000 && diffMs < 3_600_000) {
+    return `${Math.floor(diffMs / 60_000)}m ago`;
+  }
+  if (diffMs >= 3_600_000 && diffMs < 86_400_000) {
+    return `${Math.floor(diffMs / 3_600_000)}h ago`;
+  }
+  if (diffMs >= 86_400_000 && diffMs < 172_800_000) {
+    return "Yesterday";
+  }
   return date.toLocaleString(undefined, {
     month: "short",
     day: "numeric",
@@ -112,6 +123,9 @@ export function OneMarketNewsRow({ row, showSummary = false, className }: {
 }) {
   const href = validArticleUrl(row.url);
   const published = formatHeadlinePublished(row.published_at);
+  const symbol = normalizeMarketSymbol(row.symbol);
+  const showTickerBadge = Boolean(symbol && symbol !== "MARKET" && symbol !== "GENERAL" && symbol !== "NEWS");
+  const fullTimestamp = row.published_at ? new Date(row.published_at).toLocaleString() : undefined;
 
   return (
     <article className={cn(marketBriefingStyles.typography, "min-w-0 border-b border-border/60 last:border-b-0", className)}>
@@ -119,17 +133,24 @@ export function OneMarketNewsRow({ row, showSummary = false, className }: {
         type="button"
         disabled={!href}
         onClick={() => { if (href) openExternalUrl(href); }}
-        className="group/news relative isolate flex min-h-11 w-full items-center gap-3 overflow-hidden rounded-sm px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+        className="group/news relative isolate flex min-h-11 w-full items-center gap-3 overflow-hidden rounded-sm px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
       >
         <span className="min-w-0 flex-1">
           <span className={cn(marketBriefingStyles.newsTitle, "text-foreground transition-colors group-hover/news:text-[color:var(--one-link)]")}>{row.title}</span>
-          <span className={cn(marketBriefingStyles.newsMetadata, "truncate")}>
-            {row.source_name?.trim() || "Market news"}
-            {published && <><span aria-hidden="true"> · </span><time dateTime={row.published_at ?? undefined}>{published}</time></>}
+          <span className={cn(marketBriefingStyles.newsMetadata, "mt-1 flex flex-wrap items-center gap-1.5 truncate")}>
+            {showTickerBadge ? (
+              <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-foreground">
+                {symbol}
+              </span>
+            ) : null}
+            <span className="truncate">{row.source_name?.trim() || "Market news"}</span>
+            {published && <><span aria-hidden="true">·</span><time dateTime={row.published_at ?? undefined} title={fullTimestamp}>{published}</time></>}
           </span>
-          {showSummary ? <span className="mt-1 hidden h-5 text-xs leading-5 text-muted-foreground sm:line-clamp-1">{row.summary}</span> : null}
+          {showSummary && row.summary ? (
+            <span className="mt-1 line-clamp-2 text-xs leading-4 text-muted-foreground">{row.summary}</span>
+          ) : null}
         </span>
-        <OneMarketNewsCover row={row} index={0} thumbnail className="h-14 w-14 shrink-0 rounded-lg [&_img]:!h-full [&_img]:!w-full [&_img]:object-cover [&_img[data-publisher-logo]]:!object-contain [&_img[data-publisher-logo]]:!p-3 sm:h-16 sm:w-16" />
+        <OneMarketNewsCover row={row} index={0} thumbnail className="h-14 w-14 shrink-0 rounded-lg [&_img]:!h-full [&_img]:!w-full [&_img]:object-cover [&_img[data-publisher-logo]]:!object-contain [&_img[data-publisher-logo]]:!p-3 sm:h-16 sm:w-16 sm:self-start" />
         <MaterialRipple variant="none" effect="fade" className="z-10" />
       </button>
     </article>
@@ -137,7 +158,13 @@ export function OneMarketNewsRow({ row, showSummary = false, className }: {
 }
 
 export function OneMarketNewsBriefing({ rows, loading = false }: { rows: KaiHomeNewsItem[]; loading?: boolean }) {
-  const stories = rows.slice(0, 4);
+  const stories = rows
+    .slice(0, 4)
+    .sort((a, b) => {
+      const ta = a.published_at ? Date.parse(a.published_at) : 0;
+      const tb = b.published_at ? Date.parse(b.published_at) : 0;
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
   const showSummaries = stories.some((story) => Boolean(story.summary));
   if (!stories.length && loading) return (
     <div className={cn(marketBriefingStyles.typography, "grid sm:grid-cols-2 sm:gap-x-6")} role="status" aria-label="Loading market news" aria-busy="true">

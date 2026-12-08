@@ -4,6 +4,23 @@ import { useState, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 
+const DARK_BACKING_LOGO_SYMBOLS = new Set([
+  "DIS",
+  "HSY",
+  "SONY",
+  "UBER",
+  "NKE",
+  "UA",
+  "UAA",
+  "PYPL",
+  "SBUX",
+  "ADBE",
+  "NFLX",
+  "MCD",
+  "BA",
+  "IBM",
+]);
+
 const localCompanyMarks = new Map([
   ["IBM", "/brand/email-domains/ibm.png"],
   ["ET", "/brand/holdings/energy-transfer.png"],
@@ -97,17 +114,20 @@ export function SymbolAvatar({
    * pick up a different US company's logo. */
   logo?: boolean;
 }) {
+  const normalizedSymbol = String(symbol || "").trim().toUpperCase();
+  const needsDarkLogoBacking = DARK_BACKING_LOGO_SYMBOLS.has(normalizedSymbol);
   const logoUrl = logo ? getCompanyLogoUrl({ symbol, name, isCash }) : null;
   const secondary = logo && !isCash ? localCompanyMarks.get(symbol.trim().toUpperCase()) : undefined;
   const markerGlyph = getMarkerGlyph(symbol, isCash);
   return <SymbolArtwork key={JSON.stringify([logoUrl, secondary])} primary={logoUrl}
-    secondary={secondary} glyph={markerGlyph} iconStyle={getIconStyle(symbol || name || "holding", isCash)}
+    secondary={secondary} darkBacking={needsDarkLogoBacking} glyph={markerGlyph} iconStyle={getIconStyle(symbol || name || "holding", isCash)}
     size={size} className={className} />;
 }
 
-function SymbolArtwork({ primary, secondary, glyph, iconStyle, size, className }: {
+function SymbolArtwork({ primary, secondary, darkBacking, glyph, iconStyle, size, className }: {
   primary: string | null;
   secondary?: string;
+  darkBacking: boolean;
   glyph: string;
   iconStyle: CSSProperties;
   size: keyof typeof SIZE_CLASSES;
@@ -126,7 +146,9 @@ function SymbolArtwork({ primary, secondary, glyph, iconStyle, size, className }
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
         showLogo
-          ? "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+          ? darkBacking && source === primary
+            ? "border-slate-700/60 bg-slate-900"
+            : "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
           : "text-white/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
         sizeClasses.shell,
         sizeClasses.text,
@@ -149,7 +171,10 @@ function SymbolArtwork({ primary, secondary, glyph, iconStyle, size, className }
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={() => setLoaded(source)}
+          onLoad={(event) => {
+            if (event.currentTarget.naturalWidth > 0) setLoaded(source);
+            else setFailed(previous => [...previous, source]);
+          }}
           onError={() => setFailed(previous => [...previous, source])}
         />
       ) : null}

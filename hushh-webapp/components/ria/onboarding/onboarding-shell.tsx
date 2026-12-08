@@ -225,7 +225,7 @@ export function OnboardingShell({
         <div className={cn(isHero ? "mt-[22px]" : "mt-[18px]")}>{children}</div>
 
         {!hideTerminal ? (
-          <div className="mt-8 space-y-1 pb-[calc(var(--app-bottom-inset)+6rem)]">
+          <div className="mt-8 space-y-1 pb-[calc(var(--app-bottom-content-clearance,148px)+2rem)]">
             <div className="w-full">
               <Button
                 type="button"

@@ -38,6 +38,9 @@ export function DetailedPersonaForm({
   const total = detailedPersonaQuestions.length;
   const question = detailedPersonaQuestions[step]!;
   const final = step === total - 1;
+  const answeredCount = answers.filter(
+    (answer) => answer !== undefined && answer !== null,
+  ).length;
   const focusQuestion = useCallback(
     (node: HTMLLegendElement | null) => {
       if (step > 0) node?.focus();
@@ -84,14 +87,17 @@ export function DetailedPersonaForm({
       aria-busy={busy}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 ui-text-helper-text">
-        <p>Question {step + 1} of {total}</p>
+        <p>
+          Question {step + 1} of {total}
+          <span className="ml-2 text-muted-foreground">({answeredCount} answered)</span>
+        </p>
         <p>{step < 8 ? "Risk comfort" : "Planning needs"}</p>
       </div>
       <div
         className={styles.assessmentProgress}
         role="progressbar"
         aria-label="Assessment answers"
-        aria-valuenow={answers.filter((answer) => answer !== undefined).length}
+        aria-valuenow={answeredCount}
         aria-valuemin={0}
         aria-valuemax={total}
       >
@@ -116,6 +122,11 @@ export function DetailedPersonaForm({
           })}
         </fieldset>
       </div>
+      {final && answeredCount === 0 ? (
+        <p role="status" className="ui-text-helper-text text-muted-foreground">
+          No answers selected yet. Saving now will keep your persona as Still exploring.
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className={styles.error}>
           Couldn’t save your assessment. Try again.
@@ -128,7 +139,7 @@ export function DetailedPersonaForm({
           disabled={busy}
           onClick={() => step > 0 ? setStep(step - 1) : onDone()}
         >
-          Back
+          {step > 0 ? "Back" : "Close"}
         </ShellActionSurface>
         <ShellActionSurface
           type="submit"

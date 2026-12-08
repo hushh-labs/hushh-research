@@ -997,7 +997,7 @@ export function AdaptiveDetailSurface({
   desktopMaxWidth,
   headerTextOverflow = "truncate",
 }: AdaptiveDetailSurfaceProps) {
-  const isMobile = useIsMobile();
+  const isMobileViewport = useIsMobile();
   // Wait for the media-query decision: switching Dialog to Drawer mid-open
   // briefly creates two iOS portals for query-backed selections.
   const [presentationReady, setPresentationReady] = useState(false);
@@ -1006,6 +1006,22 @@ export function AdaptiveDetailSurface({
     setPresentationReady(true);
   }, []);
 
+  // Lock presentation while open so crossing desktop/mobile breakpoints mid-wizard
+  // never swaps Dialog <-> Sheet and wipes in-progress user selections.
+  const [lockedMobile, setLockedMobile] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (presentationReady && open && lockedMobile === null) {
+      setLockedMobile(isMobileViewport);
+    } else if (!open && lockedMobile !== null) {
+      setLockedMobile(null);
+    }
+  }, [open, isMobileViewport, lockedMobile, presentationReady]);
+  const isMobile =
+    open && lockedMobile !== null ? lockedMobile : isMobileViewport;
+  const fallbackDescription =
+    typeof title === "string" && title.trim()
+      ? `${title.trim()} panel`
+      : "Panel details";
   if (open && !presentationReady) {
     return null;
   }
@@ -1078,7 +1094,7 @@ export function AdaptiveDetailSurface({
                       !description && "sr-only",
                     )}
                   >
-                    {description ?? "Details"}
+                    {description ?? fallbackDescription}
                   </SheetDescription>
                 </div>
               </div>
@@ -1132,7 +1148,7 @@ export function AdaptiveDetailSurface({
                     !description && "sr-only",
                   )}
                 >
-                  {description ?? "Details"}
+                  {description ?? fallbackDescription}
                 </DrawerDescription>
               </div>
             </div>
@@ -1194,7 +1210,7 @@ export function AdaptiveDetailSurface({
                   !description && "sr-only",
                 )}
               >
-                {description ?? "Details"}
+                {description ?? fallbackDescription}
               </DialogDescription>
             </div>
           </div>

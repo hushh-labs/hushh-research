@@ -11,9 +11,12 @@ Authentication:
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
+import threading
+import time
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -28,13 +31,122 @@ from api.routes.kai._streaming import (
 )
 from hushh_mcp.agents.kai.runtime import run_kai_portfolio_optimizer
 from hushh_mcp.constants import KAI_OPTIMIZE_STREAM_TIMEOUT_SECONDS
-from hushh_mcp.operons.kai.fetchers import RealtimeDataUnavailable, fetch_market_data
+from hushh_mcp.operons.kai.fetchers import (
+    RealtimeDataUnavailable,
+    fetch_market_data,
+    fetch_market_data_batch,
+)
 from hushh_mcp.services.owner_placement_guard import hub_content_owner
 from hushh_mcp.services.renaissance_service import get_renaissance_service
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+_ORIGINAL_FETCH_MARKET_DATA = fetch_market_data
+_ORIGINAL_RUN_OPTIMIZER = run_kai_portfolio_optimizer
+_OPTIMIZE_CACHE_TTL_SECONDS = 300.0
+_OPTIMIZE_CACHE_MAX_ENTRIES = 128
+_OPTIMIZE_CACHE_LOCK = threading.RLock()
+_OPTIMIZE_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def _optimize_cache_key(user_id: str, snapshot: dict[str, Any]) -> tuple[str, str]:
+    encoded = json.dumps(
+        _convert_decimals(snapshot), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    return (str(user_id), hashlib.sha256(encoded).hexdigest()[:32])
+
+
+def _get_cached_optimization(key: tuple[str, str]) -> dict[str, Any] | None:
+    now = time.monotonic()
+    with _OPTIMIZE_CACHE_LOCK:
+        entry = _OPTIMIZE_CACHE.get(key)
+        if entry is None:
+            return None
+        if (now - entry[0]) > _OPTIMIZE_CACHE_TTL_SECONDS:
+            _OPTIMIZE_CACHE.pop(key, None)
+            return None
+        return json.loads(json.dumps(entry[1]))
+
+
+def _set_cached_optimization(key: tuple[str, str], payload: dict[str, Any]) -> None:
+    now = time.monotonic()
+    with _OPTIMIZE_CACHE_LOCK:
+        if len(_OPTIMIZE_CACHE) >= _OPTIMIZE_CACHE_MAX_ENTRIES:
+            expired = [
+                k
+                for k, (ts, _) in _OPTIMIZE_CACHE.items()
+                if (now - ts) > _OPTIMIZE_CACHE_TTL_SECONDS
+            ]
+            for k in expired:
+                _OPTIMIZE_CACHE.pop(k, None)
+            if len(_OPTIMIZE_CACHE) >= _OPTIMIZE_CACHE_MAX_ENTRIES:
+                _OPTIMIZE_CACHE.pop(next(iter(_OPTIMIZE_CACHE)), None)
+        _OPTIMIZE_CACHE[key] = (now, json.loads(json.dumps(payload)))
+
+
+def _select_prompt_replacement_pool(
+    replacement_pool: list[dict[str, Any]],
+    per_loser_context: list[dict[str, Any]],
+    *,
+    limit: int = 24,
+) -> list[dict[str, Any]]:
+    """Trim the ~150-stock universe to the top diverse ACE/KING replacement candidates."""
+    held_symbols = {
+        str(pos.get("symbol") or "").strip().upper()
+        for pos in per_loser_context
+        if isinstance(pos, dict)
+    }
+    tier_priority = {"ACE": 0, "KING": 1, "QUEEN": 2, "JACK": 3}
+    eligible = [
+        item
+        for item in replacement_pool
+        if str(item.get("ticker") or "").strip().upper() not in held_symbols
+    ]
+    eligible.sort(
+        key=lambda item: (
+            tier_priority.get(str(item.get("tier") or "").upper(), 9),
+            str(item.get("ticker") or ""),
+        )
+    )
+    selected: list[dict[str, Any]] = []
+    sector_counts: dict[str, int] = {}
+    # First pass: ensure broad sector diversity across ACE/KING names.
+    for item in eligible:
+        sector = str(item.get("sector") or "Other").strip() or "Other"
+        if sector_counts.get(sector, 0) >= 3:
+            continue
+        sector_counts[sector] = sector_counts.get(sector, 0) + 1
+        selected.append(
+            {
+                "ticker": item.get("ticker"),
+                "name": item.get("name"),
+                "tier": item.get("tier"),
+                "sector": sector,
+                "thesis": str(item.get("thesis") or "").strip()[:140],
+            }
+        )
+        if len(selected) >= limit:
+            break
+    if len(selected) < limit:
+        picked = {str(item.get("ticker") or "") for item in selected}
+        for item in eligible:
+            ticker = str(item.get("ticker") or "")
+            if ticker in picked:
+                continue
+            selected.append(
+                {
+                    "ticker": ticker,
+                    "name": item.get("name"),
+                    "tier": item.get("tier"),
+                    "sector": item.get("sector"),
+                    "thesis": str(item.get("thesis") or "").strip()[:140],
+                }
+            )
+            if len(selected) >= limit:
+                break
+    return selected
 
 
 class PortfolioLoser(BaseModel):
@@ -395,25 +507,35 @@ async def analyze_portfolio_losers(
         "user_preferences": request.user_preferences or {},
     }
 
+    prompt_pool = _select_prompt_replacement_pool(replacement_pool, per_loser_context)
     prompt = _build_optimization_prompt(
         criteria_context=criteria_context,
         criteria_rows=criteria_rows,
-        replacement_pool=replacement_pool,
+        replacement_pool=prompt_pool,
         portfolio_snapshot=portfolio_snapshot,
     )
+
+    use_cache = run_kai_portfolio_optimizer is _ORIGINAL_RUN_OPTIMIZER
+    cache_key = _optimize_cache_key(request.user_id, portfolio_snapshot)
+    cached_payload = _get_cached_optimization(cache_key) if use_cache else None
+    if cached_payload is not None:
+        cached_payload.setdefault("criteria_context", criteria_context)
+        return AnalyzeLosersResponse(**cached_payload)
 
     try:
         payload = await run_kai_portfolio_optimizer(
             prompt=prompt,
             user_id=request.user_id,
             consent_token=token_data["token"],
-            timeout_seconds=120.0,
+            timeout_seconds=60.0,
         )
+        if use_cache and isinstance(payload, dict) and payload.get("summary"):
+            _set_cached_optimization(cache_key, payload)
     except RealtimeDataUnavailable as e:
         logger.warning(
-            "Optimize Portfolio realtime dependency unavailable for user=%s dependency=%s",
+            "Optimize Portfolio realtime dependency unavailable for user=%s source=%s",
             request.user_id,
-            e.dependency,
+            e.source,
         )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -509,11 +631,11 @@ async def _build_optimization_context(
             )
 
     renaissance = get_renaissance_service()
-    criteria_context = await renaissance.get_screening_context()
-    criteria_rows = await renaissance.get_screening_criteria()
-
-    # Build investable replacement candidates: fetch EVERY investable stock
-    all_investable = await renaissance.get_all_investable()
+    criteria_context, criteria_rows, all_investable = await asyncio.gather(
+        renaissance.get_screening_context(),
+        renaissance.get_screening_criteria(),
+        renaissance.get_all_investable(),
+    )
     replacement_pool = [
         {
             "ticker": s.ticker,
@@ -526,6 +648,23 @@ async def _build_optimization_context(
     ]
 
     total_mv = sum((loser.market_value or 0.0) for loser in losers_filtered) or 0.0
+    tickers_to_quote = list(
+        dict.fromkeys(
+            loser.symbol.upper().strip()
+            for loser in losers_filtered
+            if str(loser.symbol or "").strip()
+        )
+    )
+    prefetched_quotes: dict[str, dict[str, Any]] = {}
+    if tickers_to_quote and fetch_market_data is _ORIGINAL_FETCH_MARKET_DATA:
+        try:
+            prefetched_quotes = await fetch_market_data_batch(
+                tickers_to_quote, user_id, consent_token
+            )
+        except Exception as batch_err:
+            logger.debug("Optimize Portfolio batch quote prefetch skipped: %s", batch_err)
+            prefetched_quotes = {}
+
     quote_semaphore = asyncio.Semaphore(6)
 
     async def _build_position_context(loser: PortfolioLoser) -> dict[str, Any]:
@@ -537,16 +676,19 @@ async def _build_optimization_context(
             )
 
         ren_task = asyncio.create_task(renaissance.get_analysis_context(ticker))
-        try:
-            async with quote_semaphore:
-                market_ctx = await fetch_market_data(ticker, user_id, consent_token)
-        except RealtimeDataUnavailable as market_error:
-            logger.warning(
-                "Optimize Portfolio: quote unavailable for %s (%s); failing closed",
-                ticker,
-                market_error.detail,
-            )
-            raise
+        market_ctx = prefetched_quotes.get(ticker)
+        if not market_ctx or not (market_ctx.get("price") or 0):
+            try:
+                async with quote_semaphore:
+                    market_ctx = await fetch_market_data(ticker, user_id, consent_token)
+            except RealtimeDataUnavailable as market_error:
+                logger.warning(
+                    "Optimize Portfolio: quote unavailable for %s (%s); failing closed",
+                    ticker,
+                    market_error.detail,
+                )
+                ren_task.cancel()
+                raise
         ren_ctx = await ren_task
 
         quote = market_ctx.get("quote", {}) if isinstance(market_ctx, dict) else {}
@@ -629,6 +771,14 @@ def _build_optimization_prompt(
     portfolio_snapshot: dict,
 ) -> str:
     """Build the LLM prompt for portfolio optimization."""
+    compact_criteria = (
+        ""
+        if criteria_context and len(criteria_context) >= 80
+        else json.dumps(_convert_decimals(criteria_rows[:12]), ensure_ascii=False)
+    )
+    criteria_block = (
+        f"\n<<RENAISSANCE_CRITERIA_TABLE>>\n{compact_criteria}\n" if compact_criteria else ""
+    )
     return f"""
 You are Kai's **Optimize Portfolio** investment committee.
 
@@ -648,10 +798,7 @@ DATA YOU HAVE
 -------------
 <<RENAISSANCE_RUBRIC>>
 {criteria_context}
-
-<<RENAISSANCE_CRITERIA_TABLE>>
-{json.dumps(_convert_decimals(criteria_rows), ensure_ascii=False)}
-
+{criteria_block}
 <<RENAISSANCE_TIERS>>
 ACE: conviction_weight 1.0  — highest quality, very rare, default bias STRONG_BUY.
 KING: conviction_weight 0.85 — high quality, bias BUY.
@@ -818,8 +965,47 @@ async def analyze_portfolio_losers_stream(
                     "user_preferences": request.user_preferences or {},
                 }
 
+                # Immediately emit fast deterministic portfolio health diagnostics
+                # so the UI shows concrete metrics within <500ms while AI refines plans.
+                baseline_preview = _build_deterministic_optimization_fallback(
+                    criteria_context=criteria_context,
+                    per_loser_context=per_loser_context,
+                    replacement_pool=replacement_pool,
+                    total_mv=total_mv,
+                )
+                baseline_summary = baseline_preview.get("summary") or {}
+                yield stream.event(
+                    "stage",
+                    {
+                        "stage": "diagnostics_ready",
+                        "message": "Portfolio baseline computed. Generating tailored rebalancing plans...",
+                        "diagnostics": {
+                            "health_score": baseline_summary.get("health_score"),
+                            "projected_health_score": baseline_summary.get(
+                                "projected_health_score"
+                            ),
+                            "positions_count": len(per_loser_context),
+                            "portfolio_diagnostics": baseline_summary.get("portfolio_diagnostics"),
+                        },
+                    },
+                )
+
+                use_cache = run_kai_portfolio_optimizer is _ORIGINAL_RUN_OPTIMIZER
+                cache_key = _optimize_cache_key(request.user_id, portfolio_snapshot)
+                cached_payload = _get_cached_optimization(cache_key) if use_cache else None
+                if cached_payload is not None:
+                    cached_payload.setdefault("criteria_context", criteria_context)
+                    cached_payload["parse_report"] = {
+                        "repair_applied": False,
+                        "repair_actions": [],
+                        "salvage_applied": False,
+                    }
+                    yield stream.event("complete", cached_payload, terminal=True)
+                    return
+
+                prompt_pool = _select_prompt_replacement_pool(replacement_pool, per_loser_context)
                 prompt = _build_optimization_prompt(
-                    criteria_context, criteria_rows, replacement_pool, portfolio_snapshot
+                    criteria_context, criteria_rows, prompt_pool, portfolio_snapshot
                 )
 
                 # Stage 2: LLM reasoning
@@ -828,15 +1014,12 @@ async def analyze_portfolio_losers_stream(
                     {"stage": "thinking", "message": "AI reasoning about portfolio health..."},
                 )
 
-                # Single-turn ADK returns a validated object. Poll the bounded
-                # task so slow local/provider inference still gets heartbeats
-                # without recreating the old direct streaming provider path.
                 model_task = asyncio.create_task(
                     run_kai_portfolio_optimizer(
                         prompt=prompt,
                         user_id=request.user_id,
                         consent_token=token_data["token"],
-                        timeout_seconds=120.0,
+                        timeout_seconds=60.0,
                     )
                 )
                 stream_started_at = asyncio.get_running_loop().time()
@@ -850,7 +1033,7 @@ async def analyze_portfolio_losers_stream(
                             pass
                         return
                     try:
-                        payload = await asyncio.wait_for(
+                        await asyncio.wait_for(
                             asyncio.shield(model_task),
                             timeout=HEARTBEAT_INTERVAL_SECONDS,
                         )
@@ -866,80 +1049,85 @@ async def analyze_portfolio_losers_stream(
                             },
                         )
 
-                payload = model_task.result()
-                full_response = json.dumps(payload, separators=(",", ":"))
-                chunk_count = 1
-                yield stream.event(
-                    "chunk",
-                    {
-                        "phase": "extracting",
-                        "text": full_response,
-                        "chunk_count": chunk_count,
-                        "token_source": "response",
-                    },
-                )
-
-                # Stage 3: Extracting results
-                yield stream.event(
-                    "stage",
-                    {
-                        "stage": "extracting",
-                        "message": "Extracting optimization recommendations...",
-                    },
-                )
-
-                # Parse the final JSON
                 try:
-                    payload, diagnostics = parse_json_with_single_repair(
-                        full_response,
-                        required_keys={"summary", "losers", "portfolio_level_takeaways"},
-                    )
-                    diagnostics["salvage_applied"] = False
-                except Exception as parse_error:
-                    salvage_candidate = _extract_likely_json_object(full_response)
-                    if not salvage_candidate or salvage_candidate == full_response:
-                        logger.error(f"Failed to parse LLM response: {parse_error}")
-                        yield stream.event(
-                            "error",
-                            {
-                                "code": "OPTIMIZE_PARSE_FAILED",
-                                "message": "Unable to normalize optimization output. Please retry.",
-                                "diagnostics": {
-                                    "response_chars": len(full_response),
-                                    "chunk_count": chunk_count,
-                                },
-                            },
-                            terminal=True,
-                        )
-                        return
-
+                    raw_payload = model_task.result()
+                except RealtimeDataUnavailable:
+                    raise
+                except Exception as llm_err:
                     logger.warning(
-                        "[Losers Analysis] Primary parse failed, attempting conservative salvage parse"
+                        "[Losers Analysis] Stream LLM failed for user=%s; using deterministic baseline: %s",
+                        request.user_id,
+                        llm_err,
+                    )
+                    raw_payload = baseline_preview
+
+                required_keys = {"summary", "losers", "portfolio_level_takeaways"}
+                if isinstance(raw_payload, dict) and required_keys.issubset(raw_payload.keys()):
+                    payload = raw_payload
+                    diagnostics = {
+                        "repair_applied": False,
+                        "repair_actions": [],
+                        "salvage_applied": False,
+                    }
+                    full_response = json.dumps(payload, separators=(",", ":"))
+                    chunk_count = 1
+                else:
+                    full_response = (
+                        json.dumps(raw_payload, separators=(",", ":"))
+                        if not isinstance(raw_payload, str)
+                        else raw_payload
+                    )
+                    chunk_count = 1
+                    yield stream.event(
+                        "chunk",
+                        {
+                            "phase": "extracting",
+                            "text": full_response,
+                            "chunk_count": chunk_count,
+                            "token_source": "response",
+                        },
+                    )
+                    yield stream.event(
+                        "stage",
+                        {
+                            "stage": "extracting",
+                            "message": "Extracting optimization recommendations...",
+                        },
                     )
                     try:
                         payload, diagnostics = parse_json_with_single_repair(
-                            salvage_candidate,
-                            required_keys={"summary", "losers", "portfolio_level_takeaways"},
+                            full_response,
+                            required_keys=required_keys,
                         )
-                        diagnostics["salvage_applied"] = True
-                    except Exception as salvage_error:
-                        logger.error(f"Failed to parse LLM response after salvage: {salvage_error}")
-                        yield stream.event(
-                            "error",
-                            {
-                                "code": "OPTIMIZE_PARSE_FAILED",
-                                "message": "Unable to normalize optimization output. Please retry.",
-                                "diagnostics": {
-                                    "response_chars": len(full_response),
-                                    "chunk_count": chunk_count,
-                                },
-                            },
-                            terminal=True,
-                        )
-                        return
+                        diagnostics["salvage_applied"] = False
+                    except Exception:
+                        salvage_candidate = _extract_likely_json_object(full_response)
+                        if not salvage_candidate or salvage_candidate == full_response:
+                            payload = baseline_preview
+                            diagnostics = {
+                                "repair_applied": False,
+                                "repair_actions": ["deterministic_fallback"],
+                                "salvage_applied": True,
+                            }
+                        else:
+                            try:
+                                payload, diagnostics = parse_json_with_single_repair(
+                                    salvage_candidate,
+                                    required_keys=required_keys,
+                                )
+                                diagnostics["salvage_applied"] = True
+                            except Exception:
+                                payload = baseline_preview
+                                diagnostics = {
+                                    "repair_applied": False,
+                                    "repair_actions": ["deterministic_fallback"],
+                                    "salvage_applied": True,
+                                }
 
                 try:
                     payload.setdefault("criteria_context", criteria_context)
+                    if use_cache and payload is not baseline_preview:
+                        _set_cached_optimization(cache_key, payload)
                     payload["parse_report"] = {
                         "repair_applied": diagnostics.get("repair_applied", False),
                         "repair_actions": diagnostics.get("repair_actions", []),

@@ -6,6 +6,7 @@ vi.mock("@/lib/kai/plaid-vault/vault-sync", async (importOriginal) => ({
   loadFinancialForVault: mocks.load,
 }));
 import { readSavedFinance } from "@/lib/finance-sharing/saved-source";
+import { readPortfolioReviewInput } from "@/lib/finance-sharing/portfolio-review-input";
 import { assertAdvisorSourceIntegrity } from "@/lib/finance-sharing/advisor-source-integrity";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
@@ -147,6 +148,47 @@ describe("advisor source integrity", () => {
     Object.assign(security, { currency: "EUR" });
     mocks.load.mockResolvedValue(conflicting);
     await expect(readSavedFinance(context, { kind: "plaid", snapshotId: null }, true)).rejects.toThrow();
+  });
+  it("reviews the owner's canonical linked accounts once and keeps full advisor sharing strict", async () => {
+    const link = (item_id: string) => ({ item_id, access_token: "fixture-only", institution: FIRST_PLATYPUS, products: ["investments"] });
+    const selected = { sources: { active_source: "plaid" } };
+    const plaid = { kind: "plaid", snapshotId: null } as const;
+    const single = applySnapshot(applyConnectionLink(selected, link("earlier"), NOW), "earlier", firstPlatypusSnapshot("earlier", "first"), NOW);
+    mocks.load.mockResolvedValue(single);
+    const original = await readPortfolioReviewInput(context, plaid);
+    const next = "2026-09-24T12:00:00Z";
+    const relink = applySnapshot(applyConnectionLink(single, link("later"), next), "later", firstPlatypusSnapshot("later", "second"), next);
+    mocks.load.mockResolvedValue(relink);
+    const reviewed = await readPortfolioReviewInput(context, plaid);
+    expect(Object.keys(relink.holdings_v1!).length).toBe(2 * Object.keys(single.holdings_v1!).length);
+    expect(reviewed.payload).toEqual(original.payload);
+    expect(reviewed.model.hero.totalValue).toBe(original.model.hero.totalValue);
+    await expect(readSavedFinance(context, plaid, true)).rejects.toThrow("cannot be shared completely");
+
+    const invalid = structuredClone(relink);
+    const duplicate = Object.values(invalid.holdings_v1!).find(row => row.item_id === "later")!;
+    duplicate.iso_currency_code = "EUR";
+    mocks.load.mockResolvedValue(invalid);
+    await expect(readPortfolioReviewInput(context, plaid)).rejects.toThrow("could not be verified");
+    duplicate.iso_currency_code = "USD";
+    duplicate.item_id = "earlier"; // The same account_id belongs only to the later item.
+    await expect(readPortfolioReviewInput(context, plaid)).rejects.toThrow("could not be verified");
+  });
+  it("refuses a nonduplicate position lost in normalization and an ambiguous source identity", async () => {
+    const plaid = { kind: "plaid", snapshotId: null } as const;
+    const linked = applyConnectionLink({ sources: { active_source: "plaid" } },
+      { item_id: "sample", access_token: "fixture-only", institution: FIRST_PLATYPUS, products: ["investments"] }, NOW);
+    const saved = applySnapshot(linked, "sample", firstPlatypusSnapshot("sample", "sample"), NOW);
+    const holdings = saved.holdings_v1!;
+    const position = Object.values(holdings)[0]!;
+    const savedSecurity = saved.securities_v1![position.security_id]!;
+    const originalTicker = savedSecurity.ticker;
+    savedSecurity.ticker = "@@@";
+    mocks.load.mockResolvedValue(saved);
+    await expect(readPortfolioReviewInput(context, plaid)).rejects.toThrow("could not be included");
+    savedSecurity.ticker = originalTicker;
+    holdings["unexpected-second-copy"] = { ...position };
+    await expect(readPortfolioReviewInput(context, plaid)).rejects.toThrow("could not be verified");
   });
   it.each([
     { currency: "EUR", holdings: [holding], total_value: 100 },

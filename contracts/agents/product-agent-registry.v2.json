@@ -3047,7 +3047,7 @@
             "mode": "hushh_managed_vertex",
             "name": "gemini-default",
             "provider": "gemini",
-            "thinking_level": "high"
+            "thinking_level": "low"
           },
           "name": "Portfolio Optimizer",
           "outputs": [
@@ -3073,7 +3073,7 @@
             }
           ],
           "performance": {
-            "latency_p95_ms": 120000,
+            "latency_p95_ms": 45000,
             "max_output_tokens": 4096
           },
           "privacy": {
@@ -3439,7 +3439,7 @@
             "mode": "hushh_managed_vertex",
             "name": "gemini-default",
             "provider": "gemini",
-            "thinking_level": "high"
+            "thinking_level": "low"
           },
           "name": "Kai Recommendation Synthesis",
           "outputs": [
@@ -3475,7 +3475,7 @@
             }
           ],
           "performance": {
-            "latency_p95_ms": 90000,
+            "latency_p95_ms": 45000,
             "max_output_tokens": 8192
           },
           "privacy": {

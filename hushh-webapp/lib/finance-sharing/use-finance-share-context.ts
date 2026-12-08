@@ -23,12 +23,13 @@ export function useFinanceShareContextForVault(vault: ReturnType<typeof useVault
     const token = v?.getVaultOwnerToken();
     const generation = snapshotVaultSessionEpoch();
     if (!owner || !a.user || a.loading || a.sessionVerificationRequired || !key || !token) return null;
+    const isSessionCurrent = () => isVaultSessionEpochCurrent(generation) && isValidatedAuthSessionOwnerCurrent(owner)
+      && latest.current.vault?.getVaultKey() === key && latest.current.vault?.getVaultOwnerToken() === token
+      && !latest.current.auth.loading && !latest.current.auth.sessionVerificationRequired;
     return { userId: owner.userId, vaultKey: key, vaultOwnerToken: token,
       getIdToken: () => a.user!.getIdToken(),
-      isCurrent: () => isVaultSessionEpochCurrent(generation) && isValidatedAuthSessionOwnerCurrent(owner)
-        && !document.hidden
-        && latest.current.vault?.getVaultKey() === key && latest.current.vault?.getVaultOwnerToken() === token
-        && !latest.current.auth.loading && !latest.current.auth.sessionVerificationRequired,
+      isCurrent: () => isSessionCurrent() && !document.hidden,
+      isSessionCurrent,
     };
   }, []);
   return { capture, session: `${auth.userId || ""}:${epoch}`, ready: Boolean(!auth.loading && !auth.sessionVerificationRequired && vault?.vaultKey && vault.vaultOwnerToken) };
