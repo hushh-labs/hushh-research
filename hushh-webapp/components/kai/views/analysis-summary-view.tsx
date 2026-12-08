@@ -26,6 +26,7 @@ import {
   getLatestMarketSnapshotFromCache,
   marketSnapshotForTicker,
   pickPreferredMarketSnapshot,
+  readAnalysisMarketSnapshot,
   type TickerMarketSnapshot,
 } from "@/lib/kai/market-snapshot";
 
@@ -107,7 +108,7 @@ function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): bool
   for (const flag of directFlags) {
     if (typeof flag === "boolean") return flag;
   }
-  if (!userId) return null;
+  if (Object.hasOwn(rawCard, "owns_position") || !userId) return null;
 
   const cache = CacheService.getInstance();
   const cachedPortfolio =
@@ -120,7 +121,8 @@ function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): bool
           isRecord(cachedPortfolio.portfolio) &&
           Array.isArray(cachedPortfolio.portfolio.holdings)
         ? cachedPortfolio.portfolio.holdings
-        : [];
+        : null;
+  if (!holdingsRaw) return null;
   const targetTicker = String(entry.ticker || "").trim().toUpperCase();
   if (!targetTicker) return null;
   const targetVariants = new Set([
@@ -133,51 +135,6 @@ function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): bool
     const symbol = String(row.symbol || "").trim().toUpperCase();
     return targetVariants.has(symbol);
   });
-}
-
-function resolveCurrentPrice(rawCard: Record<string, unknown>): number | null {
-  const snapshot = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : undefined;
-  return snapshot ? readNumber(snapshot.last_price) : null;
-}
-
-function resolveDailyChangePct(rawCard: Record<string, unknown>): number | null {
-  const snapshot = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : undefined;
-  return snapshot ? readNumber(snapshot.change_pct) : null;
-}
-
-function resolveRawCardMarketSnapshot(
-  rawCard: Record<string, unknown>,
-  ticker: string,
-  _fallbackObservedAt?: string
-): TickerMarketSnapshot | null {
-  const marketSnapshotRaw = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : {};
-  const direct = readNumber(marketSnapshotRaw.last_price);
-  if (isRecord(rawCard.market_snapshot)) {
-    return {
-      ticker: ticker.trim().toUpperCase(),
-      last_price: direct !== null && direct > 0 ? direct : null,
-      change_pct: readNumber(marketSnapshotRaw.change_pct),
-      observed_at:
-        (typeof marketSnapshotRaw.observed_at === "string" && marketSnapshotRaw.observed_at) ||
-        null,
-      source:
-        (typeof marketSnapshotRaw.source === "string" && marketSnapshotRaw.source) ||
-        "decision_payload.market_snapshot",
-    };
-  }
-
-  const fallback = resolveCurrentPrice(rawCard);
-  if (fallback !== null && fallback > 0) {
-    return {
-      ticker: ticker.trim().toUpperCase(),
-      last_price: fallback,
-      change_pct: resolveDailyChangePct(rawCard),
-      observed_at: null,
-      source: "decision_payload.fallback",
-    };
-  }
-
-  return null;
 }
 
 function formatAgentVoteLabel(agent: string): string {
@@ -194,7 +151,7 @@ function normalizeVoteDisplay(vote: string): { label: string; tone: "positive" |
     return { label: lower === "buy" ? "BUY" : lower.toUpperCase(), tone: "positive" };
   }
   if (["sell", "reduce", "bearish", "overvalued", "underperform"].includes(lower)) {
-    return { label: lower === "reduce" ? "SELL" : lower.toUpperCase(), tone: "negative" };
+    return { label: lower.toUpperCase(), tone: "negative" };
   }
   return { label: lower ? lower.toUpperCase() : "HOLD", tone: "neutral" };
 }
@@ -204,6 +161,10 @@ function resolvePriceTargets(rawCard: Record<string, unknown>): {
   mean: number | null;
   high: number | null;
   analystCount: number | null;
+  basis?: "Mean" | "Median";
+  source?: string;
+  retrievedAt?: string;
+  currency?: string;
 } {
   const direct = isRecord(rawCard.price_targets) ? rawCard.price_targets : null;
   const nested =
@@ -216,7 +177,8 @@ function resolvePriceTargets(rawCard: Record<string, unknown>): {
   const low = readNumber(src.conservative ?? src.low ?? src.target_low);
   const mean = readNumber(src.base_case ?? src.mean ?? src.median ?? src.target_mean);
   const high = readNumber(src.optimistic ?? src.high ?? src.target_high);
-  const analystCount = readNumber(src.analyst_count ?? src.number_of_analysts);
+  const metadata = isRecord(rawCard.price_target_consensus) ? rawCard.price_target_consensus : {};
+  const analystCount = readNumber(metadata.analyst_count ?? src.analyst_count ?? src.number_of_analysts);
 
   const validLow = low !== null && low > 0 ? low : null;
   const validMean = mean !== null && mean > 0 ? mean : null;
@@ -226,6 +188,10 @@ function resolvePriceTargets(rawCard: Record<string, unknown>): {
     mean: validMean,
     high: validHigh,
     analystCount: analystCount !== null && analystCount > 0 ? Math.round(analystCount) : null,
+    basis: metadata.base_case_basis === "median" ? "Median" : metadata.base_case_basis === "mean" ? "Mean" : undefined,
+    source: typeof metadata.source === "string" ? metadata.source : undefined,
+    retrievedAt: typeof metadata.retrieved_at === "string" ? metadata.retrieved_at : undefined,
+    currency: typeof metadata.currency === "string" ? metadata.currency.toUpperCase() : undefined,
   };
 }
 
@@ -253,14 +219,17 @@ function resolveKeyMetrics(rawCard: Record<string, unknown>): Array<{ label: str
     items.push({ label: "P/B Ratio", value: `${pbRatio.toFixed(1)}x` });
   }
 
-  const revCagr = readNumber(quantMetrics.revenue_cagr_3y ?? quantMetrics.revenue_cagr ?? fundMetrics.revenue_growth);
+  const revCagr = readNumber(quantMetrics.revenue_cagr_3y);
   if (revCagr !== null) {
-    const pct = Math.abs(revCagr) <= 2 ? revCagr * 100 : revCagr;
+    const pct = revCagr * 100;
     items.push({ label: "3Y Rev CAGR", value: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` });
   }
 
-  const fcf = readNumber(quantMetrics.free_cash_flow ?? fundMetrics.free_cash_flow);
-  if (fcf !== null && Math.abs(fcf) > 1_000_000) {
+  const fcfBillions = readNumber(fundMetrics.fcf_billions);
+  const fcf = fcfBillions !== null
+    ? fcfBillions * 1_000_000_000
+    : readNumber(quantMetrics.free_cash_flow ?? fundMetrics.free_cash_flow);
+  if (fcf !== null && Number.isFinite(fcf)) {
     items.push({ label: "Free Cash Flow", value: formatCompactNumber(fcf) });
   }
 
@@ -272,7 +241,7 @@ function resolveKeyMetrics(rawCard: Record<string, unknown>): Array<{ label: str
     }
   }
 
-  return items.slice(0, 4);
+  return items;
 }
 
 function ScoreBar({
@@ -332,13 +301,8 @@ export function AnalysisSummaryView({
   );
   const entryRecord = entry as unknown as Record<string, unknown>;
   const rawCardSnapshot = useMemo(
-    () =>
-      resolveRawCardMarketSnapshot(
-        rawCard,
-        entry.ticker,
-        String(rawCard.analysis_updated_at || entry.timestamp || "")
-      ),
-    [entry.ticker, entry.timestamp, rawCard]
+    () => readAnalysisMarketSnapshot(rawCard.market_snapshot, entry.ticker),
+    [entry.ticker, rawCard.market_snapshot]
   );
   const [marketSnapshotState, setMarketSnapshot] = useState<TickerMarketSnapshot | null>(
     rawCardSnapshot
@@ -350,7 +314,7 @@ export function AnalysisSummaryView({
   }, [rawCardSnapshot, entry.ticker]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!showHeader || !userId) return;
     let cancelled = false;
 
     const cached = getLatestMarketSnapshotFromCache(userId, entry.ticker);
@@ -383,7 +347,7 @@ export function AnalysisSummaryView({
     return () => {
       cancelled = true;
     };
-  }, [entry.ticker, userId, vaultOwnerToken]);
+  }, [entry.ticker, showHeader, userId, vaultOwnerToken]);
 
   const companyStrength = readNumber(rawCard.company_strength_score);
   const marketTrendScore = readNumber(rawCard.market_trend_score);
@@ -391,20 +355,28 @@ export function AnalysisSummaryView({
   const fairValueGapPct = readNumber(rawCard.fair_value_gap_pct);
   const marketTrendLabel = String(rawCard.market_trend_label || "Trend unavailable");
   const fairValueLabel = String(rawCard.fair_value_label || "Fair value unavailable");
-  const currentPrice = marketSnapshot?.last_price ?? resolveCurrentPrice(rawCard);
-  const todayChangePct = marketSnapshot?.change_pct ?? resolveDailyChangePct(rawCard);
-  const priceLabel = formatCurrency(currentPrice);
+  const savedPrice = rawCardSnapshot?.last_price ?? null;
+  const currentPrice = marketSnapshot?.last_price ?? savedPrice;
+  const sessionChangePct = marketSnapshot?.change_pct ?? null;
+  const observedQuoteTime = marketSnapshot?.observed_at && Number.isFinite(Date.parse(marketSnapshot.observed_at))
+    ? formatTimestamp(marketSnapshot.observed_at) : null;
+  const quoteCurrency = rawCardSnapshot?.currency ?? "USD";
+  const priceLabel = formatCurrency(currentPrice, marketSnapshot?.currency ?? quoteCurrency);
 
   const priceTargets = useMemo(() => resolvePriceTargets(rawCard), [rawCard]);
+  const targetCurrency = priceTargets.currency ?? quoteCurrency;
+  const analysisPrice = savedPrice !== null && savedPrice > 0 && quoteCurrency === targetCurrency ? savedPrice : null;
+  const analysisPriceLabel = formatCurrency(analysisPrice, quoteCurrency);
   const targetUpsidePct =
-    priceTargets.mean !== null && currentPrice !== null && currentPrice > 0
-      ? ((priceTargets.mean - currentPrice) / currentPrice) * 100
-      : fairValueGapPct;
+    priceTargets.mean !== null && analysisPrice !== null
+      ? ((priceTargets.mean - analysisPrice) / analysisPrice) * 100
+      : null;
 
-  const fairValueGapLabel =
-    targetUpsidePct === null
-      ? null
-      : `${targetUpsidePct >= 0 ? "+" : ""}${targetUpsidePct.toFixed(1)}% vs target`;
+  const shownGapPct = targetUpsidePct ?? fairValueGapPct;
+  const fairValueGapLabel = shownGapPct === null
+    ? null
+    : (shownGapPct >= 0 ? "+" : "") + shownGapPct.toFixed(1) + "% vs "
+      + (targetUpsidePct !== null ? "analyst target at analysis" : "fair value at analysis");
 
   const fundamentalInsight = isRecord(rawCard.fundamental_insight) ? rawCard.fundamental_insight : {};
   const sentimentInsight = isRecord(rawCard.sentiment_insight) ? rawCard.sentiment_insight : {};
@@ -437,10 +409,10 @@ export function AnalysisSummaryView({
   );
 
   const fairValueFallback =
-    priceTargets.mean !== null && currentPrice !== null && currentPrice > 0
-      ? `Analyst consensus target of ${formatCurrency(priceTargets.mean)} implies ${
-          targetUpsidePct !== null && targetUpsidePct >= 0 ? "+" : ""
-        }${(targetUpsidePct ?? 0).toFixed(1)}% from ${formatCurrency(currentPrice)}.`
+    priceTargets.mean !== null && targetUpsidePct !== null
+      ? `Analyst consensus target of ${formatCurrency(priceTargets.mean, targetCurrency)} implies ${
+          targetUpsidePct >= 0 ? "+" : ""
+        }${targetUpsidePct.toFixed(1)}% from ${analysisPriceLabel} at analysis.`
       : fairValueGapLabel
         ? `Valuation assessment: ${fairValueLabel} (${fairValueGapLabel}).`
         : fairValueLabel.toLowerCase().includes("unavailable")
@@ -513,7 +485,9 @@ export function AnalysisSummaryView({
 
   const updatedAt = formatTimestamp(String(rawCard.analysis_updated_at || entry.timestamp || ""));
   const ownsPosition = resolveOwnsPosition(entry, userId);
-  const decisionPresentation = toInvestorDecisionLabel(entry.decision, ownsPosition);
+  const degradedAgents = readStringArray(rawCard.degraded_agents, 8);
+  const insufficientEvidence = ["fundamental", "sentiment", "valuation"].every(agent => degradedAgents.includes(agent));
+  const decisionPresentation = toInvestorDecisionLabel(insufficientEvidence ? "review" : entry.decision, ownsPosition);
 
   const confidenceRaw = readNumber(entry.confidence);
   const confidencePct =
@@ -524,7 +498,7 @@ export function AnalysisSummaryView({
   const agentVotes =
     entry.agent_votes && typeof entry.agent_votes === "object"
       ? Object.entries(entry.agent_votes)
-          .filter(([, vote]) => typeof vote === "string" && vote.trim().length > 0)
+          .filter(([agent, vote]) => !degradedAgents.includes(agent) && typeof vote === "string" && vote.trim().length > 0)
           .map(([agent, vote]) => ({
             agent: formatAgentVoteLabel(agent),
             ...normalizeVoteDisplay(vote),
@@ -550,12 +524,12 @@ export function AnalysisSummaryView({
     priceTargets.high !== null &&
     priceTargets.high > priceTargets.low;
   const targetMarkerPct =
-    hasTargetRange && currentPrice !== null
+    hasTargetRange && analysisPrice !== null
       ? Math.max(
           0,
           Math.min(
             100,
-            ((currentPrice - (priceTargets.low as number)) /
+            ((analysisPrice - (priceTargets.low as number)) /
               ((priceTargets.high as number) - (priceTargets.low as number))) *
               100
           )
@@ -609,26 +583,29 @@ export function AnalysisSummaryView({
             <h2 className="ui-text-section-label">{entry.ticker} Insight</h2>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <span className="text-sm tabular-nums text-muted-foreground">{priceLabel}</span>
-              {todayChangePct !== null ? (
+              {observedQuoteTime ? (
+                <span className="text-xs text-muted-foreground">Quoted {observedQuoteTime}</span>
+              ) : null}
+              {sessionChangePct !== null ? (
                 <span
                   className={cn(
                     "rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums",
-                    todayChangePct >= 0
+                    sessionChangePct >= 0
                       ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                       : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
                   )}
                 >
-                  Today {todayChangePct >= 0 ? "+" : ""}
-                  {todayChangePct.toFixed(2)}%
+                  Session {sessionChangePct >= 0 ? "+" : ""}
+                  {sessionChangePct.toFixed(2)}%
                 </span>
               ) : (
-                <span className="text-xs text-muted-foreground">Today&apos;s status unavailable</span>
+                <span className="text-xs text-muted-foreground">Session change unavailable</span>
               )}
               {fairValueGapLabel ? (
                 <span
                   className={cn(
                     "rounded px-1.5 py-0.5 text-xs font-medium tabular-nums",
-                    (targetUpsidePct ?? 0) >= 0
+                    (shownGapPct ?? 0) >= 0
                       ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                       : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
                   )}
@@ -743,7 +720,7 @@ export function AnalysisSummaryView({
       </SurfaceCard>
 
       {/* Wall Street Analyst Price Target Range (only when real targets exist) */}
-      {!compact && priceTargets.mean !== null ? (
+      {!compact && (priceTargets.mean !== null || priceTargets.low !== null || priceTargets.high !== null) ? (
         <SurfaceCard>
           <SurfaceCardContent className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -752,9 +729,11 @@ export function AnalysisSummaryView({
                 <span className="text-sm font-semibold text-foreground">Analyst Price Targets</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold tabular-nums text-foreground">
-                  Avg {formatCurrency(priceTargets.mean)}
-                </span>
+                {priceTargets.mean !== null ? (
+                  <span className="text-sm font-semibold tabular-nums text-foreground">
+                    {priceTargets.basis ?? "Target"} {formatCurrency(priceTargets.mean, targetCurrency)}
+                  </span>
+                ) : null}
                 {targetUpsidePct !== null ? (
                   <span
                     className={cn(
@@ -779,27 +758,37 @@ export function AnalysisSummaryView({
                     <div
                       className="absolute top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-foreground/70"
                       style={{ left: `${meanMarkerPct}%` }}
-                      title={`Average target ${formatCurrency(priceTargets.mean)}`}
+                      title={`${priceTargets.basis ?? "Consensus"} target ${formatCurrency(priceTargets.mean, targetCurrency)}`}
                     />
                   ) : null}
                   {targetMarkerPct !== null ? (
                     <div
                       className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-blue-600 shadow-sm"
                       style={{ left: `${targetMarkerPct}%` }}
-                      title={`Current price ${priceLabel}`}
+                      title={`Price at analysis ${analysisPriceLabel}`}
                     />
                   ) : null}
                 </div>
                 <div className="flex items-center justify-between text-xs tabular-nums text-muted-foreground">
-                  <span>Low {formatCurrency(priceTargets.low)}</span>
-                  {currentPrice !== null ? (
-                    <span className="font-medium text-foreground">Current {priceLabel}</span>
+                  <span>Low {formatCurrency(priceTargets.low, targetCurrency)}</span>
+                  {analysisPrice !== null ? (
+                    <span className="font-medium text-foreground">At analysis {analysisPriceLabel}</span>
                   ) : null}
-                  <span>High {formatCurrency(priceTargets.high)}</span>
+                  <span>High {formatCurrency(priceTargets.high, targetCurrency)}</span>
                 </div>
+              </div>
+            ) : priceTargets.low !== null || priceTargets.high !== null ? (
+              <div className="flex gap-4 text-xs tabular-nums text-muted-foreground">
+                {priceTargets.low !== null ? <span>Low {formatCurrency(priceTargets.low, targetCurrency)}</span> : null}
+                {priceTargets.high !== null ? <span>High {formatCurrency(priceTargets.high, targetCurrency)}</span> : null}
               </div>
             ) : null}
 
+            {priceTargets.source || priceTargets.retrievedAt ? (
+              <p className="text-[11px] text-muted-foreground">
+                {[priceTargets.source, priceTargets.retrievedAt ? "Retrieved " + formatTimestamp(priceTargets.retrievedAt) : null].filter(Boolean).join(" · ")}
+              </p>
+            ) : null}
             {priceTargets.analystCount ? (
               <p className="text-[11px] text-muted-foreground">
                 Consensus across {priceTargets.analystCount} Wall Street{" "}
@@ -811,7 +800,7 @@ export function AnalysisSummaryView({
       ) : null}
 
       {/* Observed Valuation & Fundamental Snapshot */}
-      {!compact && keyMetrics.length >= 2 ? (
+      {!compact && keyMetrics.length > 0 ? (
         <SurfaceCard>
           <SurfaceCardContent className="p-4">
             <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">

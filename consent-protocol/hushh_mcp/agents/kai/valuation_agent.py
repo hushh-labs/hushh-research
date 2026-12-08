@@ -12,6 +12,7 @@ Key Responsibilities:
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -35,6 +36,7 @@ class ValuationInsight:
     market_snapshot: Dict[str, Any] | None = None
     analysis_degraded: bool = False
     peer_ranking: str | None = None
+    price_target_consensus: Dict[str, Any] | None = None
 
 
 class ValuationAgent(HushhAgent):
@@ -118,6 +120,11 @@ class ValuationAgent(HushhAgent):
         except Exception as e:
             logger.error(f"[Valuation] Data fetch failed: {e}")
             raise
+        if market_data.get("quote_unavailable"):
+            insight = self._build_market_unavailable_fallback(ticker, "quote unavailable")
+            insight.price_targets = _provider_price_targets(consensus)
+            insight.price_target_consensus = _provider_target_metadata(consensus)
+            return insight
 
         # Operon 2: Gemini Deep Valuation Analysis
         from hushh_mcp.operons.kai.llm import (
@@ -218,15 +225,30 @@ def _provider_snapshot(quote: Dict[str, Any]) -> Dict[str, Any]:
 valuation_agent = ValuationAgent()
 
 
-def _validate_consensus_targets(gemini_analysis, consensus):
-    supplied_targets = {
+def _provider_price_targets(consensus: dict[str, Any]) -> dict[str, float]:
+    return {
         name: round(float(consensus[name]), 2)
         for name in ("conservative", "base_case", "optimistic")
         if consensus.get("status") == "available"
         and isinstance(consensus.get(name), (int, float))
         and not isinstance(consensus.get(name), bool)
+        and math.isfinite(consensus[name])
         and consensus[name] > 0
     }
+
+
+def _provider_target_metadata(consensus: dict[str, Any]) -> dict[str, Any] | None:
+    if not _provider_price_targets(consensus):
+        return None
+    return {
+        key: consensus[key]
+        for key in ("source", "retrieved_at", "analyst_count", "base_case_basis", "currency")
+        if consensus.get(key) is not None
+    }
+
+
+def _validate_consensus_targets(gemini_analysis, consensus):
+    supplied_targets = _provider_price_targets(consensus)
     raw_targets = gemini_analysis.get("price_targets")
     cleaned_targets = {
         k: round(float(v), 2)
@@ -234,6 +256,7 @@ def _validate_consensus_targets(gemini_analysis, consensus):
         if k in ("conservative", "base_case", "optimistic")
         and isinstance(v, (int, float))
         and not isinstance(v, bool)
+        and math.isfinite(v)
         and v > 0
     }
     if not supplied_targets:
@@ -265,12 +288,27 @@ async def _valuation_measurements(
 ):
     from hushh_mcp.operons.kai import fetchers as kai_fetchers
 
+    async def fetch_optional_quote():
+        try:
+            return await fetch_market_data(ticker, user_id, consent_token)
+        except unavailable_error:
+            return {"quote_unavailable": True}
+
+    async def fetch_optional_consensus():
+        try:
+            result = await fetch_price_target_consensus(ticker, user_id, consent_token)
+        except unavailable_error:
+            return {}
+        return result if isinstance(result, dict) else {}
+
     market_data_raw, consensus = await asyncio.gather(
-        fetch_market_data(ticker, user_id, consent_token),
-        fetch_price_target_consensus(ticker, user_id, consent_token),
+        fetch_optional_quote(),
+        fetch_optional_consensus(),
     )
     market_data = dict(market_data_raw) if isinstance(market_data_raw, dict) else {}
     market_data["target_consensus"] = consensus
+    if market_data.get("quote_unavailable"):
+        return market_data, consensus, []
 
     # Enrich price-only quotes (where Yahoo Chart sets pe_ratio/market_cap/pb_ratio to None)
     # with cached company valuation multiples so ValuationAgent can evaluate real ratios and
@@ -332,6 +370,7 @@ def _deep_valuation_insight(ticker, gemini_analysis, market_data):
         peer_comparison=gemini_analysis.get("peer_comparison", {}),
         peer_ranking=gemini_analysis.get("peer_ranking"),
         price_targets=gemini_analysis.get("price_targets", {}),
+        price_target_consensus=_provider_target_metadata(market_data.get("target_consensus") or {}),
         sources=gemini_analysis.get("sources", ["Gemini Valuation Analysis"]),
         confidence=gemini_analysis.get("confidence", 0.5),
         recommendation=gemini_analysis.get("recommendation", "fair"),
@@ -347,7 +386,8 @@ def _deterministic_valuation_insight(ticker, analysis, market_data):
         summary=analysis.get("summary", f"Valuation analysis for {ticker}"),
         valuation_metrics=analysis.get("valuation_metrics", {}),
         peer_comparison=analysis.get("peer_comparison", {}),
-        price_targets=analysis.get("price_targets", {}),
+        price_targets=_provider_price_targets(market_data.get("target_consensus") or {}),
+        price_target_consensus=_provider_target_metadata(market_data.get("target_consensus") or {}),
         sources=analysis.get("sources", ["Deterministic Analysis"]),
         confidence=analysis.get("confidence", 0.5),
         recommendation=analysis.get("recommendation", "fair"),

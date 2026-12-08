@@ -231,7 +231,8 @@ async def test_renaissance_service_caches_reference_tables_and_fails_closed_with
     assert service._avoid_cache is None
 
 
-def test_debate_engine_discounts_degraded_specialist_fallback_weight():
+@pytest.mark.asyncio
+async def test_debate_engine_discounts_degraded_specialist_fallback_weight():
     engine = DebateEngine(risk_profile="balanced")
     fundamental = FundamentalInsight(
         summary="Strong gross margins and free cash flow conversion.",
@@ -269,6 +270,18 @@ def test_debate_engine_discounts_degraded_specialist_fallback_weight():
     decision, confidence = engine._calculate_weighted_decision(fundamental, sentiment, valuation)
     assert decision == "buy"
     assert confidence > 0.70
+
+    result = await engine._build_consensus(fundamental, sentiment, valuation)
+    assert not result.consensus_reached
+    assert not any("Sentiment agent dissents" in opinion for opinion in result.dissenting_opinions)
+
+    fundamental.analysis_degraded = True
+    valuation.analysis_degraded = True
+    result = await engine._build_consensus(fundamental, sentiment, valuation)
+    assert result.confidence == 0
+    assert not result.consensus_reached
+    assert result.dissenting_opinions == []
+    assert "too limited" in result.final_statement
 
 
 @pytest.mark.asyncio

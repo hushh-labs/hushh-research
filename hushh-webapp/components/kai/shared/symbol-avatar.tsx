@@ -171,7 +171,10 @@ function SymbolArtwork({ primary, secondary, darkBacking, glyph, iconStyle, size
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={() => setLoaded(source)}
+          onLoad={(event) => {
+            if (event.currentTarget.naturalWidth > 0) setLoaded(source);
+            else setFailed(previous => [...previous, source]);
+          }}
           onError={() => setFailed(previous => [...previous, source])}
         />
       ) : null}

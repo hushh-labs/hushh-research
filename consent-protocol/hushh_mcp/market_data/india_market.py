@@ -272,19 +272,26 @@ def parse_nse_chart(chart: dict[str, Any], name: str) -> dict[str, Any] | None:
     # Use the latest close strictly before the provider quote's trading date.
     previous_close = sessions[max(prior_days)]
     change_pct = (price / previous_close - 1) * 100
+    adjusted_previous = False
     # NSE large-cap daily moves above +/-35% indicate unadjusted split/bonus bar corruption.
     if abs(change_pct) > 35.0:
-        meta_prev = _finite(meta.get("previousClose")) or _finite(meta.get("chartPreviousClose"))
+        # chartPreviousClose may be the close before the full chart range,
+        # which is not necessarily the prior trading session.
+        meta_prev = _finite(meta.get("previousClose"))
         if meta_prev and meta_prev > 0:
             meta_change = (price / meta_prev - 1) * 100
             if abs(meta_change) <= 35.0:
                 change_pct = meta_change
+                previous_close = meta_prev
+                adjusted_previous = True
             else:
                 return None
         else:
             return None
     ordered_closes = [sessions[day] for day in sorted(sessions)]
-    if len(ordered_closes) < 2 or ordered_closes[-1] != price:
+    if adjusted_previous:
+        sparkline = [previous_close, price]
+    elif len(ordered_closes) < 2 or ordered_closes[-1] != price:
         sparkline = [*ordered_closes[-9:], price]
     else:
         sparkline = ordered_closes[-10:]

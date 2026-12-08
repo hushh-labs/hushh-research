@@ -36,7 +36,6 @@ from hushh_mcp.operons.kai.llm import stream_gemini_response
 
 from .config import (
     AGENT_WEIGHTS,
-    CONSENSUS_THRESHOLD,
     DEBATE_ROUNDS,
     DecisionType,
     RiskProfile,
@@ -446,8 +445,8 @@ class DebateEngine:
             },
         }
 
-        # Reset emitted IDs for this turn
-        self.emitted_ids = set()
+        # Different specialists can reuse the same claim ID in parallel.
+        emitted_ids: set[str] = set()
 
         # Build prompt
         prompt = self._build_agent_prompt(
@@ -527,8 +526,8 @@ class DebateEngine:
             )
             for match in claim_iter:
                 claim_id = match.group(1)
-                if claim_id not in self.emitted_ids:
-                    self.emitted_ids.add(claim_id)
+                if claim_id not in emitted_ids:
+                    emitted_ids.add(claim_id)
                     yield {
                         "event": "insight_extracted",
                         "data": {
@@ -551,8 +550,8 @@ class DebateEngine:
                 # For simplicity, we assume unique content for now or just emit.
                 evidence_content = match.group(3).strip()
                 evidence_id = f"ev_{hash(evidence_content)}"
-                if evidence_id not in self.emitted_ids:
-                    self.emitted_ids.add(evidence_id)
+                if evidence_id not in emitted_ids:
+                    emitted_ids.add(evidence_id)
                     yield {
                         "event": "insight_extracted",
                         "data": {
@@ -582,8 +581,8 @@ class DebateEngine:
                     )
                     continue
                 impact_id = f"imp_{hash(impact_content)}"
-                if impact_id not in self.emitted_ids:
-                    self.emitted_ids.add(impact_id)
+                if impact_id not in emitted_ids:
+                    emitted_ids.add(impact_id)
                     yield {
                         "event": "insight_extracted",
                         "data": {
@@ -607,8 +606,8 @@ class DebateEngine:
             if bull_match:
                 bull_content = bull_match.group(1).strip()
                 bull_id = f"bull_{agent_name}_{round_num}"
-                if bull_id not in self.emitted_ids:
-                    self.emitted_ids.add(bull_id)
+                if bull_id not in emitted_ids:
+                    emitted_ids.add(bull_id)
                     yield {
                         "event": "insight_extracted",
                         "data": {
@@ -627,8 +626,8 @@ class DebateEngine:
             if bear_match:
                 bear_content = bear_match.group(1).strip()
                 bear_id = f"bear_{agent_name}_{round_num}"
-                if bear_id not in self.emitted_ids:
-                    self.emitted_ids.add(bear_id)
+                if bear_id not in emitted_ids:
+                    emitted_ids.add(bear_id)
                     yield {
                         "event": "insight_extracted",
                         "data": {
@@ -647,8 +646,8 @@ class DebateEngine:
             if ren_match:
                 ren_content = ren_match.group(1).strip()
                 ren_id = f"ren_{agent_name}_{round_num}"
-                if ren_id not in self.emitted_ids:
-                    self.emitted_ids.add(ren_id)
+                if ren_id not in emitted_ids:
+                    emitted_ids.add(ren_id)
                     yield {
                         "event": "insight_extracted",
                         "data": {
@@ -1033,7 +1032,7 @@ class DebateEngine:
         sentiment: SentimentInsight,
         valuation: ValuationInsight,
     ) -> DebateResult:
-        """Build consensus from agent insights (Unchanged logic)."""
+        """Combine the specialists' opinions and report actual agreement."""
 
         # Collect agent votes
         agent_votes = {
@@ -1045,15 +1044,24 @@ class DebateEngine:
         # Calculate weighted decision
         decision, confidence = self._calculate_weighted_decision(fundamental, sentiment, valuation)
 
-        # Check for consensus
-        unique_votes = set(agent_votes.values())
-        consensus_reached = len(unique_votes) == 1 or confidence >= CONSENSUS_THRESHOLD
+        available_votes = {
+            name: agent_votes[name]
+            for name, insight in (
+                ("fundamental", fundamental),
+                ("sentiment", sentiment),
+                ("valuation", valuation),
+            )
+            if not insight.analysis_degraded
+        }
+        consensus_reached = len(available_votes) == len(agent_votes) and all(
+            vote == decision for vote in available_votes.values()
+        )
 
         # Capture dissent
         dissenting_opinions = []
         majority_decision = decision
         dissenting_agent_count = 0
-        for agent_id, vote in agent_votes.items():
+        for agent_id, vote in available_votes.items():
             if vote != majority_decision:
                 dissenting_agent_count += 1
                 dissenting_opinions.append(
@@ -1062,7 +1070,7 @@ class DebateEngine:
 
         # If no consensus and low confidence, explain the disagreement
         # deterministically without adding another LLM call to the decision path.
-        if not consensus_reached and confidence < 0.60:
+        if len(available_votes) == len(agent_votes) and not consensus_reached and confidence < 0.60:
             logger.info(
                 "[Conflict Resolution] Low confidence detected. Adding deterministic dissent summary."
             )
@@ -1074,12 +1082,16 @@ class DebateEngine:
             if conflict_summary:
                 dissenting_opinions.append(conflict_summary)
 
-        final_statement = self._generate_final_statement(
-            decision,
-            confidence,
-            consensus_reached,
-            dissenting_opinions,
-            dissenting_agent_count=dissenting_agent_count,
+        final_statement = (
+            self._generate_final_statement(
+                decision,
+                confidence,
+                consensus_reached,
+                dissenting_opinions,
+                dissenting_agent_count=dissenting_agent_count,
+            )
+            if available_votes
+            else "The available evidence is too limited for a stock recommendation."
         )
 
         return DebateResult(
@@ -1123,6 +1135,8 @@ class DebateEngine:
             "sentiment": sentiment,
             "valuation": valuation,
         }
+        if all(insight.analysis_degraded for insight in insights_map.values()):
+            return "hold", 0.0
         effective_weights = {
             agent_id: self.agent_weights[agent_id]
             * (0.35 if bool(getattr(insight, "analysis_degraded", False)) else 1.0)
@@ -1289,8 +1303,10 @@ class DebateEngine:
             dissenting_agent_count = sum(
                 1 for item in dissent if not str(item).startswith("Conflict evidence:")
             )
-        if consensus or dissenting_agent_count == 0:
+        if consensus and dissenting_agent_count == 0:
             consensus_word = "unanimous"
+        elif dissenting_agent_count == 0:
+            consensus_word = "provisional"
         elif dissenting_agent_count >= 2:
             consensus_word = "split"
         else:

@@ -3,17 +3,21 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-view";
 import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
+import { toMoverGroups } from "@/lib/kai/market-mover-rows";
+import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
 import type { AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
 
 describe("Finance revamp regressions", () => {
-  it("maps committee decisions to unambiguous BUY, HOLD, and SELL labels", () => {
+  it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
     expect(toInvestorDecisionLabel("buy", false).label).toBe("BUY");
     expect(toInvestorDecisionLabel("hold", false).label).toBe("HOLD");
     expect(toInvestorDecisionLabel("hold", null).label).toBe("HOLD");
     expect(toInvestorDecisionLabel("hold", true).label).toBe("HOLD");
-    expect(toInvestorDecisionLabel("reduce", true).label).toBe("SELL");
+    expect(toInvestorDecisionLabel("reduce", true).label).toBe("REDUCE");
     expect(toInvestorDecisionLabel("sell", false).label).toBe("SELL");
+    expect(toInvestorDecisionLabel("reduce", null).guidance).toMatch(/^If you own shares.*reducing/);
+    expect(toInvestorDecisionLabel("sell", null).guidance).toMatch(/^If you own shares.*exiting/);
   });
 
   it("renders decisive verdict, targets, bull/bear cases, action plan, and strips committee boilerplate", () => {
@@ -53,8 +57,16 @@ describe("Finance revamp regressions", () => {
           conservative: 175,
           base_case: 210,
           optimistic: 235,
-          analyst_count: 22,
         },
+        price_target_consensus: {
+          analyst_count: 22,
+          base_case_basis: "median",
+          source: "Yahoo Finance",
+          retrieved_at: "2026-12-07T22:00:00Z",
+          currency: "USD",
+        },
+        key_metrics: { fundamental: { fcf_billions: 1.82 } },
+        quant_metrics: { revenue_cagr_3y: 0.07 },
         fundamental_insight: {
           summary: "Hershey generates durable free cash flow ($1.82B) with strong confectionery brand share.",
           bull_case: "Pricing power and brand moat support margin recovery.",
@@ -83,7 +95,7 @@ describe("Finance revamp regressions", () => {
       },
     };
 
-    render(<AnalysisSummaryView entry={entry} embedded showHeader={false} />);
+    const { rerender } = render(<AnalysisSummaryView entry={entry} embedded showHeader={false} />);
 
     // Clear BUY / HOLD / SELL call (never WATCH)
     expect(screen.getAllByText("HOLD").length).toBeGreaterThanOrEqual(1);
@@ -109,12 +121,30 @@ describe("Finance revamp regressions", () => {
     // Price targets, key valuation multiples, bull/bear, action plan & triggers
     expect(screen.getByText("Analyst Price Targets")).toBeVisible();
     expect(screen.getByText(/Consensus across 22 Wall Street analysts/i)).toBeVisible();
+    expect(screen.getByText("Median $210.00")).toBeVisible();
+    expect(screen.getByText("At analysis $186.50")).toBeVisible();
+    expect(screen.getByText(/Yahoo Finance · Retrieved/)).toBeVisible();
+    expect(screen.getByText("$1.8B")).toBeVisible();
+    expect(screen.getByText("+7.0%")).toBeVisible();
     expect(screen.getByText("19.4x")).toBeVisible();
     expect(screen.getByText("Bull Case")).toBeVisible();
     expect(screen.getByText("Key Risks")).toBeVisible();
     expect(screen.getByText("Recommended Action Plan")).toBeVisible();
     expect(screen.getByText("What Would Change This Call")).toBeVisible();
     expect(screen.getByText("What to consider")).toBeVisible();
+
+    rerender(<AnalysisSummaryView entry={{
+      ...entry,
+      confidence: 0,
+      raw_card: { ...entry.raw_card, analysis_degraded: true,
+        degraded_agents: ["fundamental", "market sources", "sentiment", "valuation"] },
+    }} embedded showHeader={false} />);
+    expect(screen.getAllByText("REVIEW")[0]).toBeVisible();
+    expect(screen.queryByText("Fundamentals:")).toBeNull();
+    expect(screen.queryByText("Sentiment:")).toBeNull();
+    expect(screen.queryByText("Valuation:")).toBeNull();
+    expect(screen.getByText("Median $210.00")).toBeVisible();
+
   });
 
   it("supports Gainers & Losers / Most Active tab switching and row expansion when showControls is enabled", () => {
@@ -163,4 +193,24 @@ describe("Finance revamp regressions", () => {
     expect(screen.getByText("AAPL")).toBeVisible();
   });
 
+
+  it("keeps Most Active available when a balanced India view has no losing quotes", () => {
+    const active = Array.from({ length: 8 }, (_, index) => ({
+      symbol: "NSE" + (index + 1),
+      company_name: "NSE company " + (index + 1),
+      volume: 8000 - index,
+      price: 100,
+      change_pct: 1,
+    }));
+    const payload = { movers: { gainers: active, losers: [], active } } as KaiHomeInsightsV2;
+    const onSelect = vi.fn();
+    render(<OneMarketMovers groups={toMoverGroups(payload, 8)} balanced linkable={false} showControls onSelect={onSelect} />);
+    expect(screen.getByText("Movers are not available right now.")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Most Active" }));
+    expect(screen.getByText("NSE5")).toBeVisible();
+    expect(screen.queryByText("NSE8")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Show more movers/i }));
+    fireEvent.click(screen.getByText("NSE8"));
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ symbol: "NSE8" }));
+  });
 });

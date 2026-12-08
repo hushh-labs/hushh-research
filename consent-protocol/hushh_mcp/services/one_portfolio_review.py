@@ -1,5 +1,6 @@
 """One's private, nonpersisting review of an owner-approved portfolio summary."""
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -9,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
+from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -18,6 +20,10 @@ _REVIEW_CACHE_TTL_SECONDS = 600.0
 _REVIEW_CACHE_MAX_ENTRIES = 256
 _REVIEW_CACHE_LOCK = threading.RLock()
 _REVIEW_CACHE: dict[tuple[str, str], tuple[float, "PortfolioReview"]] = {}
+_REVIEW_INFLIGHT_LOCKS: WeakValueDictionary[
+    tuple[asyncio.AbstractEventLoop, tuple[str, str]], asyncio.Lock
+] = WeakValueDictionary()
+_REVIEW_BUDGET_SECONDS = 25
 
 
 @lru_cache(maxsize=1)
@@ -65,6 +71,16 @@ def _set_cached_review(key: tuple[str, str], review: "PortfolioReview") -> None:
         _REVIEW_CACHE[key] = (now, review)
 
 
+def _review_lock(key: tuple[str, str]) -> asyncio.Lock:
+    loop_key = (asyncio.get_running_loop(), key)
+    with _REVIEW_CACHE_LOCK:
+        lock = _REVIEW_INFLIGHT_LOCKS.get(loop_key)
+        if lock is None:
+            lock = asyncio.Lock()
+            _REVIEW_INFLIGHT_LOCKS[loop_key] = lock
+        return lock
+
+
 class ReviewModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -104,7 +120,40 @@ async def run_portfolio_review(
     if not summary.allow_model_processing:
         raise PermissionError("Portfolio review was not approved")
 
-    from hushh_mcp.hushh_adk import single_turn
+    prompt = json.dumps(
+        {"saved_portfolio_summary": summary.model_dump(exclude={"allow_model_processing"})},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    cache_key = _review_cache_key(user_id, prompt)
+    # Each request retains its own authorization and cancellation. A waiter
+    # reads only a completed result, or becomes the next producer if the first
+    # review fails or is cancelled. Different owners never share an in-flight key.
+    async with asyncio.timeout(_REVIEW_BUDGET_SECONDS), _review_lock(cache_key):
+        await check_current()
+        cached = _get_cached_review(cache_key)
+        if cached is not None:
+            return cached
+        review = await _generate_review(
+            summary,
+            prompt=prompt,
+            user_id=user_id,
+            consent_token=consent_token,
+            check_current=check_current,
+        )
+        await check_current()
+        _set_cached_review(cache_key, review)
+        return review
+
+
+async def _generate_review(
+    summary: ReviewInput,
+    *,
+    prompt: str,
+    user_id: str,
+    consent_token: str,
+    check_current: Callable[[], Awaitable[None]],
+) -> PortfolioReview:
     from hushh_mcp.hushh_adk.single_turn import (
         SingleTurnEmptyResponseError,
         SingleTurnInvalidJsonError,
@@ -112,25 +161,7 @@ async def run_portfolio_review(
         run_single_turn,
     )
 
-    gene = _load_portfolio_review_gene()
-    prompt = json.dumps(
-        {"saved_portfolio_summary": summary.model_dump(exclude={"allow_model_processing"})},
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-    # Serve identical owner-scoped snapshots from short-lived process memory
-    # when the production single-turn runner is active (bypassed under mocked
-    # test doubles). Revocation/placement checks still run on every cache hit.
-    is_live_runner = getattr(single_turn.run_single_turn, "__module__", "") == single_turn.__name__
-    cache_key = _review_cache_key(user_id, prompt)
-    if is_live_runner:
-        cached = _get_cached_review(cache_key)
-        if cached is not None:
-            await check_current()
-            return cached
-
-    agent = build_single_turn_agent(gene, output_schema=PortfolioReview)
+    agent = build_single_turn_agent(_load_portfolio_review_gene(), output_schema=PortfolioReview)
     review: PortfolioReview | None = None
     for attempt in range(2):
         try:
@@ -139,7 +170,7 @@ async def run_portfolio_review(
                 prompt_parts=prompt,
                 user_id=user_id,
                 consent_token=consent_token,
-                timeout_seconds=25,
+                timeout_seconds=_REVIEW_BUDGET_SECONDS,
             )
             candidate = PortfolioReview.model_validate(result)
             if (candidate.score is not None and not summary.assessable) or (
@@ -161,6 +192,4 @@ async def run_portfolio_review(
             await check_current()
     if review is None:
         raise ValueError("Portfolio review did not produce a valid result.")
-    if is_live_runner:
-        _set_cached_review(cache_key, review)
     return review

@@ -184,15 +184,18 @@ export function toInvestorDecisionLabel(
     };
   }
   if (normalized === "reduce" || normalized === "sell") {
+    const reduce = normalized === "reduce";
+    const action = reduce ? "reducing the position" : "exiting the position";
+    const entryGuidance = "Review the risks before opening a position.";
     return {
-      label: "SELL",
+      label: reduce ? "REDUCE" : "SELL",
       tone: "negative",
       guidance:
         ownsPosition === true
-          ? "Trim or exit exposure to protect capital and align with your risk limits."
+          ? "The analysis favors " + action + ". Review the evidence and your risk limits."
           : ownsPosition === false
-            ? "Review the risks before opening a position."
-            : "If you own this stock, consider trimming exposure; otherwise stay on the sidelines.",
+            ? entryGuidance
+            : "If you own shares, the analysis favors " + action + ". Otherwise, review the risks before buying.",
     };
   }
   if (normalized === "hold" || normalized === "watch") {

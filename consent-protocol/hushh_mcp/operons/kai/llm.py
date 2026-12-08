@@ -703,7 +703,7 @@ Your task: produce a concise, institution-grade synthesis that explicitly fuses:
 3) Renaissance screening signals.
 
 Return STRICT JSON with keys:
-- thesis: string (2-3 crisp sentences starting with the explicit BUY, HOLD, or REDUCE call and the core financial reason why)
+- thesis: string (2-3 concise sentences explaining the financial reasons for the supplied decision without repeating or changing the action label)
 - key_drivers: string[] (3-5 specific, evidence-backed bullish drivers with exact numbers when supplied)
 - key_risks: string[] (3-5 concrete downside risks with exact numbers when supplied)
 - action_plan: string[] (3-4 direct, actionable steps stating clearly what an existing holder vs prospective buyer should do now)

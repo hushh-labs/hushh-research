@@ -36,7 +36,7 @@ function formatMoverPrice(value: number | null | undefined, linkable: boolean): 
   })}`;
 }
 
-function formatMoverVolume(value: number | null | undefined): string | null {
+export function formatMoverVolume(value: number | null | undefined): string | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
   if (value >= 1_000_000_000) return `Vol ${(value / 1_000_000_000).toFixed(1)}B`;
   if (value >= 1_000_000) return `Vol ${(value / 1_000_000).toFixed(1)}M`;
@@ -90,6 +90,8 @@ export function balancedMoverCount(groups: Record<OneMarketMoverTab, readonly un
   return Math.min(3, groups.gain.length, groups.lose.length);
 }
 
+export type MoverViewMode = "directional" | "active";
+
 export function OneMarketMovers({
   groups,
   linkable = true,
@@ -99,6 +101,7 @@ export function OneMarketMovers({
   gainersOnly = false,
   direction,
   showControls = false,
+  controls,
 }: {
   groups: Record<OneMarketMoverTab, OneMarketDisplayRow[]>;
   /** False for markets whose stocks have no analysis screen (India). */
@@ -111,10 +114,15 @@ export function OneMarketMovers({
   direction?: "gain" | "lose";
   /** Show Most Active tab and Show More toggle on full Market Hub surfaces. */
   showControls?: boolean;
+  controls?: { mode: MoverViewMode; expanded: boolean; setMode: (mode: MoverViewMode) => void; toggleExpanded: () => void };
 }) {
   const id = useId();
-  const [viewMode, setViewMode] = useState<"directional" | "active">("directional");
-  const [expanded, setExpanded] = useState(false);
+  const [localMode, setLocalMode] = useState<MoverViewMode>("directional");
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const viewMode = controls?.mode ?? localMode;
+  const expanded = controls?.expanded ?? localExpanded;
+  const setViewMode = controls?.setMode ?? setLocalMode;
+  const toggleExpanded = controls?.toggleExpanded ?? (() => setLocalExpanded((current) => !current));
 
   const singleDirection = gainersOnly ? "gain" : direction;
   const hasActiveTab = showControls && !singleDirection && (groups.active?.length ?? 0) > 0;
@@ -159,13 +167,13 @@ export function OneMarketMovers({
           ? Math.min(groups.gain.length, groups.lose.length) > 3
           : Math.max(groups.gain.length, groups.lose.length) > 3);
 
-  if ((balanced || singleDirection) && effectiveMode === "directional" && slots === 0) {
-    return (
-      <p data-market-mover-none className="ui-text-row-description px-2 py-3 text-muted-foreground">
-        {columns[0]?.title && singleDirection ? columns[0].title : "Movers"} are not available right now.
-      </p>
-    );
-  }
+  const showEmpty = (balanced || singleDirection) && effectiveMode === "directional" && slots === 0;
+  const emptyMessage = (
+    <p data-market-mover-none className="ui-text-row-description px-2 py-3 text-muted-foreground">
+      {columns[0]?.title && singleDirection ? columns[0].title : "Movers"} are not available right now.
+    </p>
+  );
+  if (showEmpty && !hasActiveTab) return emptyMessage;
 
   return (
     <div>
@@ -207,7 +215,7 @@ export function OneMarketMovers({
         </div>
       ) : null}
 
-      <div
+      {showEmpty ? emptyMessage : <div
         className={
           singleDirection || effectiveMode === "active"
             ? undefined
@@ -365,13 +373,13 @@ export function OneMarketMovers({
             </section>
           );
         })}
-      </div>
+      </div>}
 
       {canExpand ? (
         <div className="mt-1 flex justify-center border-t border-border/40 pt-2">
           <button
             type="button"
-            onClick={() => setExpanded((current) => !current)}
+            onClick={toggleExpanded}
             className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
           >
             {expanded ? (

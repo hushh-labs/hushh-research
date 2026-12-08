@@ -64,8 +64,8 @@ import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 import { cn } from "@/lib/utils";
 import { useKaiMarketHome } from "@/components/kai/shared/kai-market-home-context";
 import { formatMarketQuoteTime, formatOverviewAsOf } from "@/lib/kai/market-quote-time";
-import { toMoverGroups, type OneMarketDisplayRow, type OneMarketMoverTab } from "@/lib/kai/market-mover-rows";
-import { OneMarketMovers, openOneMarketHref } from "@/components/kai/cards/one-market-movers";
+import { toMoverGroups, type OneMarketDisplayRow } from "@/lib/kai/market-mover-rows";
+import { formatMoverVolume, OneMarketMovers, openOneMarketHref, type MoverViewMode } from "@/components/kai/cards/one-market-movers";
 
 export { OneMarketMovers, balancedMoverCount } from "@/components/kai/cards/one-market-movers";
 export { toMoverGroups } from "@/lib/kai/market-mover-rows";
@@ -262,8 +262,7 @@ function formatOneMarketPercent(value: number | null | undefined): string {
   return `${sign}${value.toFixed(2)}%`;
 }
 
-function sharedMoverQuoteTime(groups: Record<OneMarketMoverTab, OneMarketDisplayRow[]>): string | null {
-  const shown = [...groups.gain.slice(0, 3), ...groups.lose.slice(0, 3)];
+function sharedMoverQuoteTime(shown: OneMarketDisplayRow[]): string | null {
   const time = shown[0]?.asOf;
   return time && shown.every(row => row.asOf === time) && Number.isFinite(Date.parse(time)) ? time : null;
 }
@@ -611,11 +610,15 @@ export function KaiMarketPreviewView() {
   } = useKaiMarketHome();
   const { userId } = useAuth();
   const [selectedMover, setSelectedMover] = useState<MarketMoverSelection | null>(null);
+  const [moverMode, setMoverMode] = useState<MoverViewMode>("directional");
+  const [moversExpanded, setMoversExpanded] = useState(false);
+  const toggleMoversExpanded = () => setMoversExpanded(value => !value);
   // The selected market is the Finance-wide currency mode; the layout's bridge resolves it
   // once (choice, portfolio, account, device) and this page only reads and changes it.
   const { region: marketRegion, selectRegion: chooseMarket } = useMarketCurrency();
   const indiaHome = useIndiaMarketHome(userId, marketRegion === "IN");
   const inIndia = marketRegion === "IN";
+  const selectMover = (row: OneMarketDisplayRow) => setSelectedMover({ row, market: marketRegion });
   const [retained, setRetained] = useState<{ region: MarketRegion; payload: KaiHomeInsightsV2 } | null>(
     payload ? { region: "US", payload } : null,
   );
@@ -875,7 +878,7 @@ export function KaiMarketPreviewView() {
   usePublishVoiceSurfaceMetadata(marketVoiceSurfaceMetadata);
 
   const moverGroups = useMemo(
-    () => toMoverGroups(effectivePayload),
+    () => toMoverGroups(effectivePayload, 8),
     [effectivePayload],
   );
   const effectiveNewsTape = effectivePayload?.news_tape;
@@ -1033,7 +1036,8 @@ export function KaiMarketPreviewView() {
                 <section className="min-w-0" aria-label="Market movers">
                   <OneMarketSectionHeader title="Market movers" />
                   <SurfaceCard><SurfaceCardContent className={marketBriefingStyles.cardBody}>
-                  <OneMarketMovers groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={row => setSelectedMover({ row, market: inIndia ? "IN" : "US" })}
+                  <OneMarketMovers groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={selectMover}
+                    controls={{ mode: moverMode, expanded: moversExpanded, setMode: setMoverMode, toggleExpanded: toggleMoversExpanded }}
                     note={[
                       effectivePayload?.movers?.stale ? "Saved prices" : null,
                       inIndia && effectivePayload?.movers?.universe_size
@@ -1077,9 +1081,10 @@ export function KaiMarketPreviewView() {
     </div>
   );
   if (!nativeActive) return content;
-  const sections: NativeWorkspaceSurfaceSection[] = [{ key: "market-controls", title: "US markets", rows: [
+  const sections: NativeWorkspaceSurfaceSection[] = [{ key: "market-controls", title: inIndia ? "India markets" : "US markets", rows: [
+    { key: "market-region", label: "Market region", choiceStyle: "segmented", choices: (["US", "IN"] as const).map(region => ({ key: region, label: region === "US" ? "US" : "India", selected: marketRegion === region, run: () => chooseMarket(region) })) },
     ...(marketStatus ? [{ key: "status", label: marketStatus.label }] : []),
-    { key: "refresh", label: "Refresh market home", enabled: !displayRefreshing, pending: displayRefreshing, run: () => loadInsights({ manual: true }) },
+    { key: "refresh", label: "Refresh market home", enabled: !displayRefreshing, pending: displayRefreshing, run: reloadMarket },
   ] }];
   for (let index = 0; index < indexStripItems.length; index += 2) sections.push({ key: `indices:${index}`, ...(index === 0 ? { title: "Index levels in points" } : {}), layout: "tiles", rows: indexStripItems.slice(index, index + 2).map(metric => ({
     key: `index:${metric.id || metric.label}`, label: metric.label,
@@ -1090,11 +1095,11 @@ export function KaiMarketPreviewView() {
   if (displayLoading && !hasPayload) sections.push({ key: "market-loading", rows: [{ key: "loading", label: "Loading your market view.", pending: true }] });
   if (displayError) sections.push({ key: "market-error", rows: [
     { key: "error", label: hasPayload ? "Showing saved data. Couldn't refresh just now." : "Failed to load market home", detail: hasPayload ? undefined : displayError },
-    { key: "retry", label: "Retry", enabled: !displayRefreshing, run: () => loadInsights({ manual: true }) },
+    { key: "retry", label: "Retry", enabled: !displayRefreshing, run: reloadMarket },
   ] });
   if (hasPayload) {
     sections.push({ key: "market-news", title: "Market news", rows: [
-      { key: "all-news", label: "All news", run: () => openOneMarketHref(ROUTES.KAI_NEWS) },
+      { key: "all-news", label: "All news", run: () => openOneMarketHref(inIndia ? ROUTES.KAI_NEWS + "?market=IN" : ROUTES.KAI_NEWS) },
       ...marketNewsRows.slice(0, 4).map((row, index) => ({ key: `headline:${index}:${row.url}`, label: row.title,
         finance: { kind: "headline" as const, publisher: row.source_name || "Market news", publishedAt: row.published_at ? formatOverviewAsOf(row.published_at) : "Recent", sources: marketNewsCoverSources(row, true).map(url => ({ url })) },
         enabled: Boolean(marketNewsArticleUrl(row.url)), run: () => { const url = marketNewsArticleUrl(row.url); return url ? Browser.open({ url }) : undefined; },
@@ -1109,13 +1114,53 @@ export function KaiMarketPreviewView() {
       ...(sectorModel.canExpand ? [{ key: "sector-scope", label: sectorModel.expanded ? "Show highlights" : `All ${sectorModel.chartRows.length} sectors`, detail: !sectorModel.expanded ? "3 highest · 3 lowest" : "All available sectors", run: () => sectorModel.setExpanded(value => !value) }] : []),
       ...(sectorModel.chartRows[0]?.basis ? [{ key: "sector-basis", label: sectorModel.chartRows[0].basis }] : []),
     ] });
-    const moverAsOf = sharedMoverQuoteTime(moverGroups);
-    for (let rank = 0; rank < 3; rank++) sections.push({ key: `movers:${rank}`, ...(rank === 0 ? { title: "Market movers" } : {}), layout: "tiles", rows: (["gain", "lose"] as const).map(group => {
-      const row = moverGroups[group][rank];
-      return row ? { key: `mover:${group}:${row.symbol}`, label: row.symbol, ...(rank === 0 ? { detail: group === "gain" ? "Movers" : "Losers" } : {}), finance: { kind: "security" as const, style: "mover" as const, symbol: row.symbol, artwork: symbolAvatarFallback(row.symbol), price: formatOneMarketPercent(row.changePct), ...(row.changePct === null ? {} : { change: row.changePct }), metadata: row.companyName, ...(!moverAsOf && row.asOf && Number.isFinite(Date.parse(row.asOf)) ? { note: formatMarketQuoteTime(row.asOf) } : {}) },
-        run: () => openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: row.symbol })) } : { key: `mover-empty:${group}:${rank}`, label: "Quote unavailable", detail: `${group === "gain" ? "Movers" : "Losers"} ${rank + 1}` };
-    }) });
-    if (moverAsOf) sections.push({ key: "mover-freshness", rows: [{ key: "mover-time", label: formatOverviewAsOf(moverAsOf) }] });
+    const activeAvailable = moverGroups.active.length > 0;
+    const showingActive = activeAvailable && moverMode === "active";
+    const directionCount = inIndia
+      ? Math.min(moverGroups.gain.length, moverGroups.lose.length)
+      : Math.max(moverGroups.gain.length, moverGroups.lose.length);
+    const visibleCount = Math.min(showingActive ? moverGroups.active.length : directionCount,
+      moversExpanded ? 8 : showingActive ? 5 : 3);
+    const moverTabs = showingActive ? (["active"] as const) : (["gain", "lose"] as const);
+    const moverAsOf = sharedMoverQuoteTime(
+      moverTabs.flatMap(group => moverGroups[group].slice(0, visibleCount)),
+    );
+    sections.push({ key: "mover-controls", title: "Market movers", rows: [
+      ...(activeAvailable ? [{
+        key: "mover-category", label: "Mover category", choiceStyle: "segmented" as const,
+        choices: (["directional", "active"] as const).map(mode => ({
+          key: mode, label: mode === "active" ? "Most Active" : "Gainers and Losers",
+          selected: mode === moverMode, run: () => setMoverMode(mode),
+        })),
+      }] : []),
+      ...(!visibleCount ? [{ key: "mover-empty", label: "Movers are not available right now." }] : []),
+    ] });
+    for (let rank = 0; rank < visibleCount; rank++) {
+      sections.push({ key: "movers:" + rank, layout: showingActive ? undefined : "tiles", rows: moverTabs.flatMap(group => {
+        const row = moverGroups[group][rank];
+        if (!row) return [];
+        const note = [
+          group === "active" ? formatMoverVolume(row.volume) : null,
+          !moverAsOf && row.asOf && Number.isFinite(Date.parse(row.asOf)) ? formatMarketQuoteTime(row.asOf) : null,
+        ].filter(Boolean).join(" · ");
+        return [{
+          key: ["mover", group, row.symbol].join(":"), label: row.symbol,
+          ...(rank === 0 ? { detail: group === "gain" ? "Gainers" : group === "lose" ? "Losers" : "Most Active" } : {}),
+          finance: {
+            kind: "security" as const, style: "mover" as const, symbol: row.symbol, artwork: symbolAvatarFallback(row.symbol),
+            price: formatOneMarketPercent(row.changePct), ...(row.changePct === null ? {} : { change: row.changePct }),
+            metadata: row.companyName, ...(note ? { note } : {}),
+          },
+          web: true, run: () => selectMover(row),
+        }];
+      }) });
+    }
+    const canExpandMovers = showingActive ? moverGroups.active.length > 5 : directionCount > 3;
+    if (canExpandMovers || moverAsOf || effectivePayload?.movers?.stale) sections.push({ key: "mover-freshness", rows: [
+      ...(canExpandMovers ? [{ key: "mover-expand", label: moversExpanded ? "Show top " + (showingActive ? 5 : 3) : "Show more movers", run: toggleMoversExpanded }] : []),
+      ...(effectivePayload?.movers?.stale ? [{ key: "mover-saved", label: "Saved prices" }] : []),
+      ...(moverAsOf ? [{ key: "mover-time", label: formatOverviewAsOf(moverAsOf) }] : []),
+    ] });
     if (showConnectPortfolio) sections.push({ key: "connect-portfolio", rows: vaultOwnerToken ? [
       { key: "portfolio-description", label: "See insights tailored to your portfolio", detail: "Unlock personalized analysis and real-time alerts." },
       { key: "connect-portfolio", label: "Connect Portfolio", run: () => openOneMarketHref(ROUTES.KAI_IMPORT) },

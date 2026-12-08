@@ -262,3 +262,28 @@ async def test_market_news_rejects_a_cursor_for_a_different_snapshot(monkeypatch
         )
 
     assert raised.value.status_code == 409
+
+
+async def test_yahoo_fallback_only_returns_published_stories_in_rolling_window(monkeypatch):
+    from datetime import datetime
+
+    now = datetime.fromisoformat("2026-12-08T12:00:00+00:00")
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    async def yahoo_news(_symbol, *, news_count):
+        return [
+            {"title": "Recent", "publishedAt": "2026-12-08T10:00:00Z"},
+            {"title": "At cutoff", "published_at": "2026-12-07T17:30:00+05:30"},
+            {"title": "Too old", "publishedAt": "2026-12-07T11:59:59Z"},
+            {"title": "Future", "publishedAt": "2026-12-08T12:00:01Z"},
+            {"title": "Unknown date", "publishedAt": "unknown"},
+        ]
+
+    monkeypatch.setattr(market_insights, "datetime", FrozenDateTime)
+    monkeypatch.setattr(market_insights, "fetch_yahoo_finance_news", yahoo_news)
+    result = await market_insights._fetch_yahoo_news_in_window("AAPL", 1)
+    assert [item["title"] for item in result] == ["Recent", "At cutoff"]

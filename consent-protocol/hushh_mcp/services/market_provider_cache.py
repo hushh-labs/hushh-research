@@ -6,6 +6,7 @@ import logging
 import math
 import time
 from contextlib import nullcontext
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
@@ -80,7 +81,7 @@ def _quote_from_history_payload(symbol: str, payload: Any) -> dict[str, Any] | N
     raw_points = payload.get("points")
     if not isinstance(raw_points, list) or not raw_points:
         return None
-    valid: list[tuple[float, float]] = []
+    valid: dict[float, float] = {}
     for point in raw_points:
         if not isinstance(point, dict):
             continue
@@ -94,23 +95,27 @@ def _quote_from_history_payload(symbol: str, payload: Any) -> dict[str, Any] | N
             and math.isfinite(p_val)
             and p_val > 0
         ):
-            valid.append((float(t_val), float(p_val)))
+            try:
+                observed = datetime.fromtimestamp(t_val, tz=timezone.utc)
+            except (ValueError, OverflowError, OSError):
+                continue
+            if observed.year >= 1970:
+                valid[float(t_val)] = float(p_val)
     if not valid:
         return None
-    last_t, last_p = valid[-1]
-    prev_p = valid[-2][1] if len(valid) >= 2 else last_p
-    change = round(last_p - prev_p, 4)
-    change_pct = round((change / prev_p) * 100.0, 4) if prev_p > 0 else 0.0
-    quoted_at = (
-        payload.get("retrieved_at") or datetime.fromtimestamp(last_t, tz=timezone.utc).isoformat()
-    )
+    closes = sorted(valid.items())
+    last_t, last_p = closes[-1]
+    prev_p = closes[-2][1] if len(closes) >= 2 else None
+    change = round(last_p - prev_p, 4) if prev_p is not None else None
+    change_pct = round((last_p / prev_p - 1) * 100.0, 4) if prev_p else None
+    quoted_at = datetime.fromtimestamp(last_t, tz=timezone.utc).isoformat()
     normalized = str(symbol).strip().upper()
     return {
         "ticker": normalized,
         "symbol": normalized,
         "price": round(last_p, 4),
         "close": round(last_p, 4),
-        "previous_close": round(prev_p, 4),
+        "previous_close": round(prev_p, 4) if prev_p is not None else None,
         "change": change,
         "change_percent": change_pct,
         "instrument_type": "EQUITY",
@@ -122,13 +127,20 @@ def _quote_from_history_payload(symbol: str, payload: Any) -> dict[str, Any] | N
     }
 
 
+@dataclass(frozen=True)
+class ClosedQuoteReplay:
+    value: Any
+    cache_tier: str
+    cached_at: float
+
+
 async def _resolve_closed_shared_quote_fallback(
     request: MarketDataRequest,
     *,
     key: str,
     moment: datetime,
     store: Any,
-) -> Any | None:
+) -> ClosedQuoteReplay | None:
     """Resolve a closed-market US quote from shared L1/L2 last-close caches (no live HTTP)."""
     if request.exchange != "US" or request.operation not in {"quote", "quotes"}:
         return None
@@ -148,8 +160,12 @@ async def _resolve_closed_shared_quote_fallback(
             closed_price_snapshot_usable(sibling_l1.fetched_at, moment)
             or last_close_snapshot_usable(sibling_l1.fetched_at, now_ts)
         ):
-            return _quote_stale_view(
-                sibling_l1.value, "market_closed", batch=request.operation == "quotes"
+            return ClosedQuoteReplay(
+                _quote_stale_view(
+                    sibling_l1.value, "market_closed", batch=request.operation == "quotes"
+                ),
+                "memory",
+                sibling_l1.fetched_at,
             )
         try:
             sibling_l2 = await store.get_entry(sibling_key)
@@ -157,8 +173,12 @@ async def _resolve_closed_shared_quote_fallback(
                 closed_price_snapshot_usable(sibling_l2.updated_at_ts, moment)
                 or last_close_snapshot_usable(sibling_l2.updated_at_ts, now_ts)
             ):
-                return _quote_stale_view(
-                    sibling_l2.payload, "market_closed", batch=request.operation == "quotes"
+                return ClosedQuoteReplay(
+                    _quote_stale_view(
+                        sibling_l2.payload, "market_closed", batch=request.operation == "quotes"
+                    ),
+                    "postgres",
+                    sibling_l2.updated_at_ts,
                 )
         except Exception:
             pass
@@ -169,13 +189,18 @@ async def _resolve_closed_shared_quote_fallback(
     l2_picks_entries: list[Any] | None = None
 
     resolved: dict[str, dict[str, Any]] = {}
+    cache_tier = "memory"
+    oldest_cached_at = now_ts
     for sym in symbols:
         found: dict[str, Any] | None = None
+        found_tier = "memory"
+        found_at = now_ts
         for _, cached_entry in l1_entries:
             if not last_close_snapshot_usable(cached_entry.fetched_at, now_ts):
                 continue
             found = _extract_symbol_quote_from_payload(cached_entry.value, sym)
             if found:
+                found_at = cached_entry.fetched_at
                 break
 
         if found is None and hasattr(store, "find_latest_by_prefix"):
@@ -189,6 +214,8 @@ async def _resolve_closed_shared_quote_fallback(
                     continue
                 found = _extract_symbol_quote_from_payload(entry.payload, sym)
                 if found:
+                    found_at = entry.updated_at_ts
+                    found_tier = "postgres"
                     break
 
         # 3. Cached daily close history (stock_history:v1:{SYM}:1mo) in L1 or L2.
@@ -199,24 +226,30 @@ async def _resolve_closed_shared_quote_fallback(
                 if hist_l1 and last_close_snapshot_usable(hist_l1.fetched_at, now_ts):
                     found = _quote_from_history_payload(sym, hist_l1.value)
                     if found:
+                        found_at = hist_l1.fetched_at
                         break
                 try:
                     hist_l2 = await store.get_entry(hist_key)
                     if hist_l2 and last_close_snapshot_usable(hist_l2.updated_at_ts, now_ts):
                         found = _quote_from_history_payload(sym, hist_l2.payload)
                         if found:
+                            found_at = hist_l2.updated_at_ts
+                            found_tier = "postgres"
                             break
                 except Exception:
                     continue
 
         if found:
             resolved[sym] = _quote_stale_view(found, "market_closed", batch=False)
+            oldest_cached_at = min(oldest_cached_at, found_at)
+            if found_tier == "postgres":
+                cache_tier = found_tier
 
     if not resolved:
         return None
     if request.operation == "quotes":
-        return resolved
-    return resolved.get(symbols[0])
+        return ClosedQuoteReplay(resolved, cache_tier, oldest_cached_at)
+    return ClosedQuoteReplay(resolved[symbols[0]], cache_tier, oldest_cached_at)
 
 
 async def cached_market_provider_read(
@@ -318,7 +351,7 @@ async def cached_public_information(
                     store=store,
                 )
                 if shared_fallback is not None:
-                    return shared_fallback
+                    return shared_fallback.value
             raise
 
     async def refresh() -> Any:

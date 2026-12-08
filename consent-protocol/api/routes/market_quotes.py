@@ -140,17 +140,18 @@ async def public_market_quotes(
         # When US markets are closed and this exact batch hash has never been cached,
         # replay last-close quotes already stored in shared picks/history caches
         # instead of failing with 503.
+        replay_at = datetime.now(timezone.utc)
         fallback_quotes = await _resolve_closed_shared_quote_fallback(
             MarketDataRequest("quotes", tuple(requested)),
             key=cache_key,
-            moment=datetime.now(timezone.utc),
+            moment=replay_at,
             store=get_market_cache_store_service(),
         )
-        if isinstance(fallback_quotes, dict) and fallback_quotes:
-            payload = {"quotes": fallback_quotes}
+        if fallback_quotes is not None and fallback_quotes.value:
+            payload = {"quotes": fallback_quotes.value}
             stale = True
-            age_seconds = 0
-            cache_tier = "memory"
+            age_seconds = max(0, int(replay_at.timestamp() - fallback_quotes.cached_at))
+            cache_tier = fallback_quotes.cache_tier
             cache_hit = True
         else:
             raise HTTPException(

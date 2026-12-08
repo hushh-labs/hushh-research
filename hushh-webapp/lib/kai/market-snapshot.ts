@@ -9,6 +9,7 @@ export type TickerMarketSnapshot = {
   observed_at: string | null;
   source: string;
   company_name?: string;
+  currency?: string;
 };
 
 type SnapshotCandidate = Omit<TickerMarketSnapshot, "ticker" | "last_price"> & { last_price: number };
@@ -75,6 +76,21 @@ function collectRowCandidate(params: {
     observed_at: observedAt,
     source: params.source,
     ...(params.companyName?.trim() ? { company_name: params.companyName.trim() } : {}),
+  };
+}
+
+export function readAnalysisMarketSnapshot(value: unknown, ticker: string): TickerMarketSnapshot | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const quote = value as Record<string, unknown>;
+  const price = toFiniteNumber(quote.last_price);
+  if (price === null || price <= 0) return null;
+  return {
+    ticker: ticker.trim().toUpperCase(),
+    last_price: price,
+    change_pct: toFiniteNumber(quote.change_pct),
+    observed_at: typeof quote.observed_at === "string" && toEpoch(quote.observed_at) ? quote.observed_at : null,
+    source: typeof quote.source === "string" ? quote.source : "decision_payload.market_snapshot",
+    currency: typeof quote.currency === "string" ? quote.currency.toUpperCase() : undefined,
   };
 }
 

@@ -154,6 +154,7 @@ class SentimentAgent(HushhAgent):
                 ],
                 news_highlights=[],
                 sources=["Sentiment fallback", "Latest market snapshot"],
+                analysis_degraded=True,
                 confidence=0.25,
                 recommendation="neutral",
             )

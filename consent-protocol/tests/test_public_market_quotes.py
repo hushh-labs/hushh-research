@@ -466,3 +466,54 @@ async def test_company_facts_dont_inherit_price_cache_placeholders(monkeypatch):
     assert facts["debt_to_equity"] == 0.42
     assert facts["financial_period_end"] == "2026-06-27"
     assert facts["summary"] == "A public company description."
+
+
+@pytest.mark.asyncio
+async def test_closed_quote_replays_observed_bar_with_postgres_cache_age(
+    monkeypatch, isolated_cache
+):
+    from hushh_mcp.services import market_provider_cache, market_refresh_policy
+    from tests.helpers.market_public_cache import _FakeEntry, _FakeStore
+
+    now = datetime.fromisoformat("2026-07-18T14:00:00+00:00")
+    observed = datetime.fromisoformat("2026-07-17T20:00:00+00:00")
+    stored = datetime.fromisoformat("2026-07-17T22:00:00+00:00")
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(market_quotes, "datetime", FrozenDateTime)
+    monkeypatch.setattr(market_refresh_policy, "datetime", FrozenDateTime)
+    monkeypatch.setattr(market_insights, "time", now.timestamp)
+    monkeypatch.setattr(fetchers.time, "time", now.timestamp)
+    monkeypatch.setattr(market_provider_cache, "market_insights_cache", MarketInsightsCache())
+    store = _FakeStore()
+    store.entries["stock_history:v1:ADBE:1mo"] = _FakeEntry(
+        {
+            "retrieved_at": "2026-07-17T21:00:00+00:00",
+            "points": [
+                {"t": 1e20, "p": 999},
+                {"t": observed.timestamp(), "p": 105},
+                {"t": observed.timestamp() - 86400, "p": 100},
+            ],
+        },
+        stored.timestamp(),
+        stored.timestamp(),
+        now.timestamp() + 86400,
+    )
+    monkeypatch.setattr(market_quotes, "get_market_cache_store_service", lambda: store)
+    monkeypatch.setattr(market_insights, "get_market_cache_store_service", lambda: store)
+
+    async def no_live_request(*args):
+        pytest.fail("A closed market must use the saved quote")
+
+    monkeypatch.setattr(market_quotes, "fetch_market_data_batch", no_live_request)
+    result = await market_quotes.public_market_quotes(symbols="ADBE")
+    assert result["cache"] == {"tier": "postgres", "hit": True, "age_seconds": 57600}
+    row = result["quotes"][0]
+    assert row["price"] == 105
+    assert row["change_pct"] == 5
+    assert row["as_of"] == row["quoted_at"] == observed.isoformat()
+    assert row["is_stale"] is True

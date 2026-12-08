@@ -813,7 +813,7 @@ def _market_news_publisher_logo(article: dict[str, Any]) -> str | None:
 
 def _market_news_feed_cache_key(symbols: list[str], days_back: int) -> str:
     canonical_symbols = ",".join(sorted(set(symbols)))
-    return f"news_feed:v5:{canonical_symbols}:{days_back}"
+    return f"news_feed:v6:{canonical_symbols}:{days_back}"
 
 
 def _market_news_snapshot_id(rows: list[dict[str, Any]]) -> str:
@@ -993,6 +993,20 @@ def _round_robin_market_news_rows(
 _ORIGINAL_FETCH_MARKET_NEWS = fetch_market_news
 
 
+async def _fetch_yahoo_news_in_window(symbol: str, days_back: int) -> list[dict[str, Any]]:
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days_back)
+    articles = await fetch_yahoo_finance_news(symbol, news_count=12)
+    return [
+        item
+        for item in articles
+        if isinstance(item, dict)
+        and (published := observation_time(item.get("publishedAt") or item.get("published_at")))
+        is not None
+        and cutoff <= published <= now
+    ]
+
+
 async def _fetch_enriched_symbol_news(
     symbol: str,
     *,
@@ -1008,7 +1022,7 @@ async def _fetch_enriched_symbol_news(
     unit test doubles isolated.
     """
     use_symbol_cache = fetch_market_news is _ORIGINAL_FETCH_MARKET_NEWS
-    sym_cache_key = f"news_sym:v1:{symbol}:{days_back}"
+    sym_cache_key = f"news_sym:v2:{symbol}:{days_back}"
     if use_symbol_cache:
         cached_entry = market_insights_cache.peek(sym_cache_key)
         if cached_entry and (time() - cached_entry.fetched_at) <= NEWS_FRESH_TTL_SECONDS:
@@ -1024,11 +1038,11 @@ async def _fetch_enriched_symbol_news(
             days_back=days_back,
         )
     except Exception as exc:
-        if use_symbol_cache:
-            yahoo_fallback = await fetch_yahoo_finance_news(symbol, news_count=12)
-            if yahoo_fallback:
-                market_insights_cache.seed_entry(sym_cache_key, yahoo_fallback, time())
-                return yahoo_fallback, "ok"
+        if use_symbol_cache and not isinstance(exc, PermissionError):
+            fallback = await _fetch_yahoo_news_in_window(symbol, days_back)
+            if fallback:
+                market_insights_cache.seed_entry(sym_cache_key, fallback, time())
+                return fallback, "ok"
         logger.debug(
             "[Kai Market] news failed for %s: %s",
             symbol,
@@ -1038,7 +1052,7 @@ async def _fetch_enriched_symbol_news(
 
     resolved = list(articles or [])
     if not resolved and use_symbol_cache:
-        resolved = await fetch_yahoo_finance_news(symbol, news_count=12)
+        resolved = await _fetch_yahoo_news_in_window(symbol, days_back)
     if resolved:
         resolved = await enrich_market_news_images(symbol, resolved)
         if use_symbol_cache:
@@ -1979,8 +1993,8 @@ async def _fetch_sector_rotation_from_etf_quotes(
             {
                 "sector": sector_name,
                 "change_pct": change_pct,
-                "as_of": (quote or {}).get("fetched_at")
-                if isinstance((quote or {}).get("fetched_at"), str)
+                "as_of": (quote or {}).get("quoted_at")
+                if isinstance((quote or {}).get("quoted_at"), str)
                 else None,
                 "source_tags": [str((quote or {}).get("source") or "Market ETF")],
                 "degraded": False,
@@ -2791,11 +2805,7 @@ async def _get_market_insights_payload(
                 "as_of": (
                     (quote or {}).get("quoted_at")
                     if isinstance((quote or {}).get("quoted_at"), str)
-                    else (
-                        (quote or {}).get("fetched_at")
-                        if isinstance((quote or {}).get("fetched_at"), str)
-                        else None
-                    )
+                    else None
                 ),
             }
             return (
@@ -2871,7 +2881,7 @@ async def _get_market_insights_payload(
         aggregated_cache_hit = aggregated_cache_hit and movers_cache_hit
 
         news_symbols = list(dict.fromkeys(watchlist_symbols_for_cards))[:NEWS_SYMBOL_MAX]
-        news_key = f"news:v5:{','.join(news_symbols)}:{days_back}"
+        news_key = f"news:v6:{','.join(news_symbols)}:{days_back}"
 
         async def fetch_news_bundle() -> dict[str, Any]:
             rows: list[dict[str, Any]] = []

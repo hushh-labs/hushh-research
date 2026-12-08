@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { TrendingDown, TrendingUp } from "@/components/icons";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
@@ -58,7 +58,8 @@ function PortfolioScoreGauge({ score }: { score: number }) {
 
   return (
     <div className="flex shrink-0 flex-col items-center gap-1.5">
-      <div className="relative grid size-[88px] place-items-center">
+      <div className="relative grid size-[88px] place-items-center" role="meter"
+        aria-label="Portfolio score" aria-valuemin={0} aria-valuemax={100} aria-valuenow={clamped}>
         <svg className="size-[88px] -rotate-90" viewBox="0 0 84 84" aria-hidden="true">
           <circle
             cx="42"

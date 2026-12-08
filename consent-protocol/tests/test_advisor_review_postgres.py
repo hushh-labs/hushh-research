@@ -42,8 +42,8 @@ def _advisor_setup(finance_fixture, monkeypatch, *, stub_directory):
             }:
                 conn.execute(text(f'CREATE TABLE IF NOT EXISTS "{table}" (id text)'))
         conn.execute(
-            text("""CREATE TABLE IF NOT EXISTS ria_profiles(user_id text PRIMARY KEY,verification_status text,advisory_status text);
-            INSERT INTO ria_profiles(user_id,verification_status,advisory_status) VALUES('bob','verified',NULL)
+            text("""CREATE TABLE IF NOT EXISTS ria_profiles(user_id text PRIMARY KEY,verification_status text,advisory_status text,finra_crd text,display_name text);
+            INSERT INTO ria_profiles(user_id,verification_status,advisory_status,finra_crd,display_name) VALUES('bob','verified',NULL,'123456','Bob')
               ON CONFLICT (user_id) DO UPDATE SET verification_status='verified',advisory_status=NULL;
             ALTER TABLE connections ADD COLUMN IF NOT EXISTS source text DEFAULT 'request',
               ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now(),

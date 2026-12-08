@@ -49,8 +49,8 @@ import {
   extractTickerMarketSnapshotFromKaiHome,
   fetchLatestMarketSnapshot,
   getLatestMarketSnapshotFromCache,
-  marketSnapshotForTicker,
   pickPreferredMarketSnapshot,
+  readAnalysisMarketSnapshot,
   type TickerMarketSnapshot,
 } from "@/lib/kai/market-snapshot";
 import { cn } from "@/lib/utils";
@@ -77,6 +77,7 @@ import {
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 
 import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatOverviewAsOf } from "@/lib/kai/market-quote-time";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 const ANALYSIS_INTENT_FRESH_MS = 15_000;
 type WorkspaceTab = "debate" | "summary" | "detailed";
@@ -955,7 +956,6 @@ export function KaiAnalysisPageContent() {
     handleStartDebateFromPreview();
     return { status: "started", summary: "Starting the confirmed analysis debate." };
   });
-  const headerSnapshot = marketSnapshotForTicker(headerSnapshotState, activeTicker);
   const activeRawCard = (activeEntry?.raw_card || {}) as Record<string, unknown>;
   const activeSnapshotRaw =
     activeRawCard.market_snapshot &&
@@ -963,6 +963,8 @@ export function KaiAnalysisPageContent() {
     !Array.isArray(activeRawCard.market_snapshot)
       ? (activeRawCard.market_snapshot as Record<string, unknown>)
       : null;
+  const savedHeaderSnapshot = readAnalysisMarketSnapshot(activeSnapshotRaw, activeTicker);
+  const headerSnapshot = pickPreferredMarketSnapshot(savedHeaderSnapshot, headerSnapshotState, activeTicker);
   const activeCompanyName = [
     typeof activeRawCard.company_name === "string" ? activeRawCard.company_name.trim() : "",
     typeof activeSnapshotRaw?.company_name === "string" ? activeSnapshotRaw.company_name.trim() : "",
@@ -971,8 +973,10 @@ export function KaiAnalysisPageContent() {
   const headerPriceLabel =
     headerSnapshotLoading && (headerSnapshot?.last_price ?? null) === null
       ? "Loading price..."
-      : formatCurrency(headerSnapshot?.last_price ?? null);
+      : formatCurrency(headerSnapshot?.last_price ?? null, headerSnapshot?.currency ?? savedHeaderSnapshot?.currency);
   const headerChangePct = headerSnapshot?.change_pct ?? null;
+  const observedQuoteTime = headerSnapshot?.observed_at ?? null;
+  const showsSavedQuote = savedHeaderSnapshot !== null && headerSnapshot === savedHeaderSnapshot;
 
   useEffect(() => {
     if (!showWorkspace || !activeTicker || !userId) {
@@ -1193,7 +1197,7 @@ export function KaiAnalysisPageContent() {
                     ) : null}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium tabular-nums text-muted-foreground">
                     {headerPriceLabel}
                   </span>
@@ -1210,8 +1214,15 @@ export function KaiAnalysisPageContent() {
                       {headerChangePct.toFixed(2)}%
                     </span>
                   ) : (
-                    <span className="text-xs text-muted-foreground">Today --</span>
+                    <span className="text-xs text-muted-foreground">Session change unavailable</span>
                   )}
+                  {observedQuoteTime ? (
+                    <time dateTime={observedQuoteTime} className="text-xs text-muted-foreground">
+                      {showsSavedQuote ? "Saved quote" : "Quoted"} {formatOverviewAsOf(observedQuoteTime)}
+                    </time>
+                  ) : showsSavedQuote ? (
+                    <span className="text-xs text-muted-foreground">Saved quote</span>
+                  ) : null}
                 </div>
               </div>
               </SurfaceCardContent>
@@ -1263,7 +1274,7 @@ export function KaiAnalysisPageContent() {
                           Analyzing {activeTicker || "stock"} across 3 specialist desks
                         </p>
                         <p className="text-xs leading-relaxed text-muted-foreground">
-                          Fundamentals, Market Sentiment, and Valuation analysts are debating a clear Buy, Hold, or Sell call in real time below.
+                          Fundamentals, Market Sentiment, and Valuation are weighing the available evidence below.
                         </p>
                       </div>
                     </SurfaceCardContent>

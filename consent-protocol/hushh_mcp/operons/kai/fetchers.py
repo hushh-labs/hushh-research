@@ -360,7 +360,9 @@ async def fetch_yahoo_finance_news(query: str, *, news_count: int = 15) -> List[
         return []
 
     articles: list[Dict[str, Any]] = []
-    for row in payload.get("news") or []:
+    if not isinstance(payload, dict) or not isinstance(payload.get("news"), list):
+        return []
+    for row in payload["news"]:
         if not isinstance(row, dict):
             continue
         title = str(row.get("title") or "").strip()
@@ -1124,17 +1126,17 @@ async def _legacy_fetch_price_target_consensus(symbol: str) -> Dict[str, Any]:
     # 1. Primary keyless source: Yahoo Finance analyst consensus via company facts.
     try:
         facts = await _legacy_fetch_market_company_facts(normalized)
-        base_case = _positive(facts.get("target_mean_price")) or _positive(
-            facts.get("target_median_price")
-        )
+        mean_target = _positive(facts.get("target_mean_price"))
+        base_case = mean_target or _positive(facts.get("target_median_price"))
         conservative = _positive(facts.get("target_low_price"))
         optimistic = _positive(facts.get("target_high_price"))
         if base_case is not None:
             payload: Dict[str, Any] = {
                 "status": "available",
                 "base_case": base_case,
+                "base_case_basis": "mean" if mean_target is not None else "median",
                 "source": "Yahoo Finance Analyst Consensus",
-                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "retrieved_at": facts.get("retrieved_at"),
             }
             if conservative is not None:
                 payload["conservative"] = conservative
@@ -1175,15 +1177,15 @@ async def _legacy_fetch_price_target_consensus(symbol: str) -> Dict[str, Any]:
                         if isinstance(rows, list) and rows and isinstance(rows[0], dict)
                         else {}
                     )
-                    base_case = _positive(row.get("targetConsensus")) or _positive(
-                        row.get("targetMedian")
-                    )
+                    mean_target = _positive(row.get("targetConsensus"))
+                    base_case = mean_target or _positive(row.get("targetMedian"))
                     conservative = _positive(row.get("targetLow"))
                     optimistic = _positive(row.get("targetHigh"))
                     if base_case is not None:
                         payload = {
                             "status": "available",
                             "base_case": base_case,
+                            "base_case_basis": "mean" if mean_target is not None else "median",
                             "source": "FMP Analyst Consensus",
                             "retrieved_at": datetime.now(timezone.utc).isoformat(),
                         }

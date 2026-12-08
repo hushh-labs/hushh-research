@@ -103,7 +103,7 @@ export function MarketIndexDetailSurface({ metric, open, onOpenChange }: {
   if (!metric || !detail) return null;
 
   return <KaiControlSurface open={open} onOpenChange={onOpenChange}
-    title={detail.title} description={detail.summary} headerTextOverflow="wrap"
+    title={detail.title} description={detail.summary} headerTextOverflow="wrap" showMobileCloseButton
     surfaceClassName={cn(marketStyles.typography, marketStyles.indexDetailSurface)}
     contentClassName="sm:!max-w-[min(36rem,calc(100vw-5rem))] lg:!max-w-[min(38rem,calc(100vw-8rem))]"
     bodyClassName="px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-4 sm:px-6 sm:pt-5">

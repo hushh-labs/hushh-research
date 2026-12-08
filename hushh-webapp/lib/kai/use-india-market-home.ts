@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import { isValidatedAuthSessionOwnerCurrent, snapshotAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { ApiService, type KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
@@ -14,40 +16,35 @@ const INDIA_MEMORY_TTL_MS = 60_000;
  * between US and India paints instantaneously from device cache.
  */
 export function useIndiaMarketHome(userId: string | null | undefined, enabled: boolean) {
+  const generation = useSyncExternalStore(subscribeAuthSessionGeneration, () => snapshotAuthSessionGeneration()?.generation ?? 0, () => 0);
+  const owner = snapshotAuthSessionGeneration();
+  const ownerCurrent = () => owner != null && owner.userId === userId && isValidatedAuthSessionOwnerCurrent(owner);
   const cacheKey = userId
     ? CACHE_KEYS.KAI_MARKET_HOME_INDIA(userId, 7)
     : "kai_market_home_india_guest";
 
   return useStaleResource<KaiHomeInsightsV2 | null>({
     cacheKey,
-    enabled: Boolean(userId) && enabled,
+    requestScope: String(generation),
+    isRequestCurrent: ownerCurrent,
+    enabled: Boolean(userId && owner?.userId === userId) && enabled,
     resourceLabel: "kai_market_home_india",
     cacheTtlMs: INDIA_MEMORY_TTL_MS,
     load: async (options) => {
-      if (!userId) return null;
+      if (!userId || !ownerCurrent()) return null;
       const cache = CacheService.getInstance();
 
-      // Instant L2 device restore before network fetch when not forcing refresh.
       if (!options?.force && !cache.peek<KaiHomeInsightsV2>(cacheKey)?.data) {
         const stored = await DeviceResourceCacheService.read<KaiHomeInsightsV2>({
           userId,
           resourceKey: INDIA_DEVICE_RESOURCE_KEY,
         }).catch(() => null);
-        if (stored) {
-          cache.set(cacheKey, stored, INDIA_MEMORY_TTL_MS);
-          void ApiService.getKaiMarketBaselineInsights({ userId, daysBack: 7, market: "IN" })
-            .then((fresh) => {
-              if (!fresh) return;
-              cache.set(cacheKey, fresh, INDIA_MEMORY_TTL_MS);
-              void DeviceResourceCacheService.write({
-                userId,
-                resourceKey: INDIA_DEVICE_RESOURCE_KEY,
-                value: fresh,
-                ttlMs: INDIA_DEVICE_TTL_MS,
-              }).catch(() => undefined);
-            })
-            .catch(() => undefined);
-          return stored;
+        if (!ownerCurrent()) return null;
+        if (stored && !cache.peek<KaiHomeInsightsV2>(cacheKey)?.data) {
+          cache.set(cacheKey, {
+            ...stored,
+            ...(stored.movers ? { movers: { ...stored.movers, stale: true } } : {}),
+          }, 0);
         }
       }
 
@@ -56,14 +53,15 @@ export function useIndiaMarketHome(userId: string | null | undefined, enabled: b
         daysBack: 7,
         market: "IN",
       });
-      if (fresh) {
-        void DeviceResourceCacheService.write({
-          userId,
-          resourceKey: INDIA_DEVICE_RESOURCE_KEY,
-          value: fresh,
-          ttlMs: INDIA_DEVICE_TTL_MS,
-        }).catch(() => undefined);
-      }
+      if (!ownerCurrent()) return null;
+      if (!fresh) throw new Error("India market data is currently unavailable.");
+
+      await DeviceResourceCacheService.write({
+        userId,
+        resourceKey: INDIA_DEVICE_RESOURCE_KEY,
+        value: fresh,
+        ttlMs: INDIA_DEVICE_TTL_MS,
+      }).catch(() => undefined);
       return fresh;
     },
   });

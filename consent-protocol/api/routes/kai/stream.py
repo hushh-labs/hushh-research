@@ -11,6 +11,7 @@ import contextvars
 import html
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -301,6 +302,12 @@ def _clean_display_text(value: Any) -> str:
     return html.unescape(text).strip()
 
 
+def _clean_debate_highlights(highlights: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {**item, "content": _clean_display_text(item.get("content"))} for item in highlights[:20]
+    ]
+
+
 def _humanize_fallback_reason(error: Exception) -> str:
     raw = str(error or "").strip()
     lowered = raw.lower()
@@ -315,15 +322,17 @@ def _humanize_fallback_reason(error: Exception) -> str:
     return _clean_display_text(raw)
 
 
-def _user_owns_symbol(full_user_context: dict[str, Any], ticker: str) -> bool:
+def _user_owns_symbol(full_user_context: dict[str, Any], ticker: str) -> bool | None:
     normalized = str(ticker or "").strip().upper()
     if not normalized:
-        return False
+        return None
     variants = {normalized, normalized.replace(".", "-"), normalized.replace("-", ".")}
-    holdings_summary = full_user_context.get("holdings_summary")
-    if not isinstance(holdings_summary, list):
-        return False
-    for row in holdings_summary:
+    holdings = full_user_context.get("holdings")
+    summary = full_user_context.get("holdings_summary")
+    rows = holdings if isinstance(holdings, list) else summary
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
         if not isinstance(row, dict):
             continue
         sym = str(row.get("symbol") or "").strip().upper()
@@ -333,7 +342,10 @@ def _user_owns_symbol(full_user_context: dict[str, Any], ticker: str) -> bool:
         mv = _safe_float(row.get("market_value")) or 0.0
         if qty > 0 or mv > 0:
             return True
-    return False
+    count = _safe_int(full_user_context.get("holdings_count"))
+    if (count is None and isinstance(holdings, list)) or (count is not None and len(rows) >= count):
+        return False
+    return None
 
 
 def _build_fallback_fundamental_insight(ticker: str, error: Exception) -> FundamentalInsight:
@@ -353,6 +365,7 @@ def _build_fallback_fundamental_insight(ticker: str, error: Exception) -> Fundam
         sources=["deterministic_fallback"],
         confidence=0.25,
         recommendation="hold",
+        analysis_degraded=True,
     )
 
 
@@ -369,6 +382,7 @@ def _build_fallback_sentiment_insight(ticker: str, error: Exception) -> Sentimen
         sources=["deterministic_fallback"],
         confidence=0.25,
         recommendation="neutral",
+        analysis_degraded=True,
     )
 
 
@@ -385,7 +399,12 @@ def _build_fallback_valuation_insight(ticker: str, error: Exception) -> Valuatio
         sources=["deterministic_fallback"],
         confidence=0.25,
         recommendation="fair",
+        analysis_degraded=True,
     )
+
+
+def _leading_sentence(text: str) -> str:
+    return re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
 
 
 def _build_deterministic_synthesis(
@@ -400,9 +419,7 @@ def _build_deterministic_synthesis(
 ) -> dict[str, Any]:
     """Build a crisp, investor-ready synthesis card whenever LLM synthesis times out."""
     decision = str(getattr(debate_result, "decision", "hold") or "hold").upper()
-    confidence_pct = max(
-        0, min(100, round(float(getattr(debate_result, "confidence", 0.5) or 0.5) * 100))
-    )
+    confidence = _safe_float(getattr(debate_result, "confidence", None))
     fund_summary = _clean_display_text(getattr(fundamental_insight, "summary", "") or "")
     sent_summary = _clean_display_text(getattr(sentiment_insight, "summary", "") or "")
     val_summary = _clean_display_text(getattr(valuation_insight, "summary", "") or "")
@@ -411,11 +428,16 @@ def _build_deterministic_synthesis(
     tier = renaissance_context.get("tier")
     tier_note = f" (Renaissance {tier} tier)" if tier else ""
 
-    thesis_parts = [f"{decision} {ticker}{tier_note} ({confidence_pct}% conviction)."]
+    conviction = (
+        f" ({max(0, min(100, round(confidence * 100)))}% conviction)"
+        if confidence is not None and math.isfinite(confidence)
+        else ""
+    )
+    thesis_parts = [f"{decision} {ticker}{tier_note}{conviction}."]
     if fund_summary:
-        thesis_parts.append(fund_summary.split(".")[0].strip() + ".")
+        thesis_parts.append(_leading_sentence(fund_summary))
     if val_summary and "unavailable" not in val_summary.lower():
-        thesis_parts.append(val_summary.split(".")[0].strip() + ".")
+        thesis_parts.append(_leading_sentence(val_summary))
 
     key_drivers = [
         item[:140]
@@ -435,27 +457,27 @@ def _build_deterministic_synthesis(
     ]
     if decision == "BUY":
         action_plan = [
-            f"Build or add to {ticker} in staged tranches aligned with your {risk_profile} risk budget.",
-            "Confirm position sizing stays within single-stock concentration limits.",
-            "Monitor upcoming earnings and valuation targets for exit discipline.",
+            f"Compare {ticker}'s valuation with the evidence for further growth.",
+            "Review how a larger position would affect portfolio concentration.",
+            "Watch the next earnings report for changes to the investment case.",
         ]
     elif decision == "REDUCE":
         action_plan = [
-            f"Trim existing {ticker} exposure or avoid adding until fundamentals and valuation improve.",
-            "Reallocate trimmed capital toward higher-conviction, stronger cash-flow names.",
-            "Watch for earnings stabilization before reconsidering an entry.",
+            f"Review how much of the portfolio is exposed to {ticker}.",
+            "Compare the downside risks with your tolerance for losses.",
+            "Watch for earnings stabilization and improvements in valuation.",
         ]
     else:
         action_plan = [
-            f"Hold existing {ticker} shares if already owned; avoid chasing new shares at current levels.",
-            "Wait for a stronger valuation discount or earnings inflection before upgrading to BUY.",
-            f"Keep sizing balanced for your {risk_profile} profile while tracking catalysts.",
+            f"Review the current case for {ticker} against your portfolio plan.",
+            "Watch for a stronger valuation discount or a change in earnings.",
         ]
 
-    watchlist_triggers = [
-        "Upgrade to BUY if earnings growth accelerates or price pulls back to a clear valuation discount.",
-        "Downgrade to REDUCE if free cash flow margins contract or balance-sheet leverage worsens.",
-    ]
+    watchlist_triggers = []
+    if decision != "BUY":
+        watchlist_triggers.append("Reassess the upside if earnings improve or valuation falls.")
+    if decision != "REDUCE":
+        watchlist_triggers.append("Reassess the downside if cash flow weakens or leverage rises.")
     if sent_summary:
         watchlist_triggers.append(f"Sentiment check: {sent_summary[:115]}")
 
@@ -477,7 +499,7 @@ def _build_short_recommendation(
     degraded_agents: list[str],
 ) -> str:
     confidence_pct = max(0, min(100, round(confidence * 100)))
-    first_sentence = final_statement.split(".")[0].strip()
+    first_sentence = _leading_sentence(final_statement.strip()).rstrip(".")
     if not first_sentence:
         first_sentence = "Recommendation synthesized from multi-agent debate."
     suffix = ""
@@ -783,17 +805,13 @@ def _safe_float(value: Any) -> float | None:
         return None
     if isinstance(value, (int, float)):
         out = float(value)
-        if out != out:  # NaN guard
-            return None
-        return out
+        return out if math.isfinite(out) else None
     try:
         text = str(value).strip().replace(",", "")
         if not text:
             return None
         out = float(text)
-        if out != out:
-            return None
-        return out
+        return out if math.isfinite(out) else None
     except Exception:
         return None
 
@@ -1537,7 +1555,6 @@ async def analyze_stream_generator(
         request_holdings = request_context.get("holdings")
         if isinstance(request_holdings, list):
             canonical_portfolio_context = _build_canonical_portfolio_context(request_holdings)
-            full_user_context["holdings"] = request_holdings
             full_user_context["holdings_summary"] = canonical_portfolio_context["holdings_summary"]
             full_user_context["holdings_count"] = canonical_portfolio_context["holdings_count"]
             full_user_context["portfolio_snapshot"] = {
@@ -2410,6 +2427,14 @@ async def analyze_stream_generator(
                 ],
             },
         )
+        _collect_degraded_agents(
+            degraded_agents, fundamental_insight, sentiment_insight, valuation_insight
+        )
+        analysis_degraded = bool(degraded_agents)
+        fully_degraded = {"fundamental", "sentiment", "valuation"}.issubset(degraded_agents)
+        if analysis_degraded:
+            analysis_mode = "degraded"
+
         if debate_result.consensus_reached:
             yield create_event(
                 "kai_thinking",
@@ -2420,14 +2445,20 @@ async def analyze_stream_generator(
                     "tokens": ["Unanimous", "agreement:", debate_result.decision.upper()],
                 },
             )
-        else:
+        elif not fully_degraded:
             dissenting_agent_opinions = [
                 item
                 for item in (debate_result.dissenting_opinions or [])
                 if not str(item).strip().lower().startswith("conflict evidence:")
             ]
             dissent_count = len(dissenting_agent_opinions)
-            decision_label = "Split decision" if dissent_count >= 2 else "Majority decision"
+            decision_label = (
+                "Provisional recommendation"
+                if analysis_degraded
+                else "Split decision"
+                if dissent_count >= 2
+                else "Majority decision"
+            )
             yield create_event(
                 "kai_thinking",
                 {
@@ -2438,8 +2469,8 @@ async def analyze_stream_generator(
                         f"{'' if dissent_count == 1 else 's'}."
                     ),
                     "tokens": [
-                        "Split" if dissent_count >= 2 else "Majority",
-                        "recommends:",
+                        decision_label,
+                        ":",
                         debate_result.decision.upper(),
                         "with",
                         "dissent",
@@ -2448,56 +2479,75 @@ async def analyze_stream_generator(
                 },
             )
 
-        try:
-            synthesis_payload = await asyncio.wait_for(
-                synthesize_debate_recommendation_card(
-                    ticker=ticker,
-                    risk_profile=risk_profile,
-                    user_context=full_user_context,
-                    renaissance_context=renaissance_context,
-                    fundamental_payload={
-                        "summary": fundamental_insight.summary,
-                        "recommendation": fundamental_insight.recommendation,
-                        "confidence": fundamental_insight.confidence,
-                        "business_moat": fundamental_insight.business_moat,
-                        "financial_resilience": fundamental_insight.financial_resilience,
-                        "growth_efficiency": fundamental_insight.growth_efficiency,
-                        "bull_case": fundamental_insight.bull_case,
-                        "bear_case": fundamental_insight.bear_case,
-                        "key_metrics": fundamental_insight.key_metrics,
-                        "quant_metrics": fundamental_insight.quant_metrics,
-                    },
-                    sentiment_payload={
-                        "summary": sentiment_insight.summary,
-                        "recommendation": sentiment_insight.recommendation,
-                        "confidence": sentiment_insight.confidence,
-                        "sentiment_score": sentiment_insight.sentiment_score,
-                        "key_catalysts": sentiment_insight.key_catalysts,
-                    },
-                    valuation_payload={
-                        "summary": valuation_insight.summary,
-                        "recommendation": valuation_insight.recommendation,
-                        "confidence": valuation_insight.confidence,
-                        "valuation_metrics": valuation_insight.valuation_metrics,
-                        "peer_comparison": valuation_insight.peer_comparison,
-                        "peer_ranking": valuation_insight.peer_ranking,
-                        "price_targets": valuation_insight.price_targets,
-                    },
-                    debate_payload={
-                        "decision": debate_result.decision,
-                        "confidence": debate_result.confidence,
-                        "consensus_reached": debate_result.consensus_reached,
-                        "agent_votes": debate_result.agent_votes,
-                        "dissenting_opinions": debate_result.dissenting_opinions,
-                        "final_statement": debate_result.final_statement,
-                    },
-                    highlights=debate_highlights,
-                    user_id=user_id,
-                    consent_token=consent_token,
-                ),
-                timeout=min(remaining_timeout(), 45.0),
-            )
-            if not isinstance(synthesis_payload, dict) or synthesis_payload.get("error"):
+        if fully_degraded:
+            thesis = "The available evidence is too limited for a stock recommendation."
+            synthesis_payload = {"thesis": thesis, "short_recommendation": thesis}
+        else:
+            try:
+                synthesis_payload = await asyncio.wait_for(
+                    synthesize_debate_recommendation_card(
+                        ticker=ticker,
+                        risk_profile=risk_profile,
+                        user_context=full_user_context,
+                        renaissance_context=renaissance_context,
+                        fundamental_payload={
+                            "summary": fundamental_insight.summary,
+                            "recommendation": fundamental_insight.recommendation,
+                            "confidence": fundamental_insight.confidence,
+                            "business_moat": fundamental_insight.business_moat,
+                            "financial_resilience": fundamental_insight.financial_resilience,
+                            "growth_efficiency": fundamental_insight.growth_efficiency,
+                            "bull_case": fundamental_insight.bull_case,
+                            "bear_case": fundamental_insight.bear_case,
+                            "key_metrics": fundamental_insight.key_metrics,
+                            "quant_metrics": fundamental_insight.quant_metrics,
+                        },
+                        sentiment_payload={
+                            "summary": sentiment_insight.summary,
+                            "recommendation": sentiment_insight.recommendation,
+                            "confidence": sentiment_insight.confidence,
+                            "sentiment_score": sentiment_insight.sentiment_score,
+                            "key_catalysts": sentiment_insight.key_catalysts,
+                        },
+                        valuation_payload={
+                            "summary": valuation_insight.summary,
+                            "recommendation": valuation_insight.recommendation,
+                            "confidence": valuation_insight.confidence,
+                            "valuation_metrics": valuation_insight.valuation_metrics,
+                            "peer_comparison": valuation_insight.peer_comparison,
+                            "peer_ranking": valuation_insight.peer_ranking,
+                            "price_targets": valuation_insight.price_targets,
+                        },
+                        debate_payload={
+                            "decision": debate_result.decision,
+                            "confidence": debate_result.confidence,
+                            "consensus_reached": debate_result.consensus_reached,
+                            "agent_votes": debate_result.agent_votes,
+                            "dissenting_opinions": debate_result.dissenting_opinions,
+                            "final_statement": debate_result.final_statement,
+                        },
+                        highlights=debate_highlights,
+                        user_id=user_id,
+                        consent_token=consent_token,
+                    ),
+                    timeout=min(remaining_timeout(), 45.0),
+                )
+                if not isinstance(synthesis_payload, dict) or synthesis_payload.get("error"):
+                    synthesis_payload = _build_deterministic_synthesis(
+                        ticker=ticker,
+                        risk_profile=risk_profile,
+                        fundamental_insight=fundamental_insight,
+                        sentiment_insight=sentiment_insight,
+                        valuation_insight=valuation_insight,
+                        debate_result=debate_result,
+                        renaissance_context=renaissance_context,
+                    )
+            except Exception as synth_err:
+                logger.warning(
+                    "[Kai Stream] Synthesis card fallback for %s: %s",
+                    ticker,
+                    type(synth_err).__name__,
+                )
                 synthesis_payload = _build_deterministic_synthesis(
                     ticker=ticker,
                     risk_profile=risk_profile,
@@ -2507,27 +2557,6 @@ async def analyze_stream_generator(
                     debate_result=debate_result,
                     renaissance_context=renaissance_context,
                 )
-        except Exception as synth_err:
-            logger.warning(
-                "[Kai Stream] Synthesis card fallback for %s: %s",
-                ticker,
-                type(synth_err).__name__,
-            )
-            synthesis_payload = _build_deterministic_synthesis(
-                ticker=ticker,
-                risk_profile=risk_profile,
-                fundamental_insight=fundamental_insight,
-                sentiment_insight=sentiment_insight,
-                valuation_insight=valuation_insight,
-                debate_result=debate_result,
-                renaissance_context=renaissance_context,
-            )
-        _collect_degraded_agents(
-            degraded_agents, fundamental_insight, sentiment_insight, valuation_insight
-        )
-        analysis_degraded = len(degraded_agents) > 0
-        if analysis_degraded:
-            analysis_mode = "degraded"
         short_recommendation = _synthesis_recommendation(
             synthesis_payload, debate_result, degraded_agents, _build_short_recommendation
         )
@@ -2601,8 +2630,19 @@ async def analyze_stream_generator(
                 structured_sources.append(structured_advisor_source)
 
         # Build raw_card structure
-        cleaned_highlights = [_clean_display_text(item) for item in debate_highlights[:20]]
-        owns_position = _user_owns_symbol(full_user_context, ticker)
+        owns_position = _user_owns_symbol(
+            {
+                "holdings": request_holdings,
+                "holdings_summary": full_user_context.get("holdings_summary"),
+                "holdings_count": (
+                    full_user_context.get("holdings_count")
+                    if isinstance(request_holdings, list)
+                    or full_user_context.get("holdings_summary")
+                    else None
+                ),
+            },
+            ticker,
+        )
         resolved_company_name = (
             str(
                 (market_snapshot or {}).get("company_name")
@@ -2649,6 +2689,7 @@ async def analyze_stream_generator(
                 "valuation": valuation_insight.valuation_metrics,
             },
             "price_targets": valuation_insight.price_targets,
+            "price_target_consensus": valuation_insight.price_target_consensus,
             "all_sources": list(
                 set(
                     fundamental_insight.sources
@@ -2657,13 +2698,17 @@ async def analyze_stream_generator(
                 )
             ),
             "structured_sources": structured_sources,
-            "risk_persona_alignment": f"This {debate_result.decision.upper()} recommendation aligns with your {risk_profile} risk profile.",
+            "risk_persona_alignment": (
+                None
+                if fully_degraded
+                else f"The analysis weighs the available evidence using your {risk_profile} risk profile."
+            ),
             "debate_digest": _clean_display_text(debate_result.final_statement),
             "consensus_reached": debate_result.consensus_reached,
             "dissenting_opinions": [
                 _clean_display_text(item) for item in (debate_result.dissenting_opinions or [])
             ],
-            "debate_highlights": cleaned_highlights,
+            "debate_highlights": _clean_debate_highlights(debate_highlights),
             "pkm_context": pkm_context,
             "context_integrity": context_integrity,
             "renaissance_comparison": renaissance_comparison,
