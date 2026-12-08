@@ -34,14 +34,127 @@ _KAI_VALUATION_GENE_ID = "agent_kai_valuation"
 _KAI_DEBATE_GENE_ID = "agent_kai_debate"
 _KAI_SYNTHESIS_GENE_ID = "agent_kai_synthesis"
 
+_PLAN_ACTION_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "symbol": {"type": "STRING"},
+        "name": {"type": "STRING", "nullable": True},
+        "action": {"type": "STRING"},
+        "rationale": {"type": "STRING"},
+        "current_weight_pct": {"type": "NUMBER", "nullable": True},
+        "target_weight_pct": {"type": "NUMBER", "nullable": True},
+    },
+    "required": ["symbol", "action", "rationale"],
+}
+
+_PLAN_BUCKET_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "actions": {"type": "ARRAY", "items": _PLAN_ACTION_SCHEMA},
+    },
+    "required": ["actions"],
+}
+
+_RADAR_SCORES_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "Growth": {"type": "NUMBER"},
+        "Moat": {"type": "NUMBER"},
+        "Quality": {"type": "NUMBER"},
+        "Income": {"type": "NUMBER"},
+        "Resilience": {"type": "NUMBER"},
+        "Diversification": {"type": "NUMBER"},
+    },
+}
+
 PORTFOLIO_OPTIMIZER_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
     "properties": {
         "criteria_context": {"type": "STRING"},
-        "summary": {"type": "OBJECT"},
-        "losers": {"type": "ARRAY", "items": {"type": "OBJECT"}},
+        "summary": {
+            "type": "OBJECT",
+            "properties": {
+                "health_score": {"type": "NUMBER"},
+                "projected_health_score": {"type": "NUMBER"},
+                "health_reasons": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "portfolio_diagnostics": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "total_losers_value": {"type": "NUMBER"},
+                        "avoid_weight_estimate_pct": {"type": "NUMBER"},
+                        "investable_weight_estimate_pct": {"type": "NUMBER"},
+                        "concentration_notes": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    },
+                },
+                "plans": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "minimal": _PLAN_BUCKET_SCHEMA,
+                        "standard": _PLAN_BUCKET_SCHEMA,
+                        "maximal": _PLAN_BUCKET_SCHEMA,
+                    },
+                },
+            },
+            "required": ["health_score", "projected_health_score", "health_reasons"],
+        },
+        "losers": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "symbol": {"type": "STRING"},
+                    "name": {"type": "STRING", "nullable": True},
+                    "renaissance_tier": {"type": "STRING", "nullable": True},
+                    "avoid_category": {"type": "STRING", "nullable": True},
+                    "criteria_flags": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "needs_more_data": {"type": "BOOLEAN"},
+                    "likely_driver": {"type": "STRING"},
+                    "confidence": {"type": "NUMBER"},
+                    "action": {"type": "STRING"},
+                    "rationale": {"type": "STRING"},
+                    "replacement_candidates": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "ticker": {"type": "STRING"},
+                                "tier": {"type": "STRING"},
+                                "why": {"type": "STRING"},
+                            },
+                            "required": ["ticker", "tier", "why"],
+                        },
+                    },
+                    "current_weight_pct": {"type": "NUMBER", "nullable": True},
+                    "target_weight_pct": {"type": "NUMBER", "nullable": True},
+                },
+                "required": ["symbol", "action", "rationale", "confidence"],
+            },
+        },
         "portfolio_level_takeaways": {"type": "ARRAY", "items": {"type": "STRING"}},
-        "analytics": {"type": "OBJECT", "nullable": True},
+        "analytics": {
+            "type": "OBJECT",
+            "nullable": True,
+            "properties": {
+                "health_radar": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "current": _RADAR_SCORES_SCHEMA,
+                        "optimized": _RADAR_SCORES_SCHEMA,
+                    },
+                },
+                "sector_shift": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "sector": {"type": "STRING"},
+                            "before_pct": {"type": "NUMBER"},
+                            "after_pct": {"type": "NUMBER"},
+                        },
+                    },
+                },
+            },
+        },
     },
     "required": ["summary", "losers", "portfolio_level_takeaways"],
 }
@@ -100,7 +213,18 @@ KAI_ANALYST_SCHEMAS: dict[str, dict[str, Any]] = {
             "summary": {"type": "STRING"},
             "sentiment_score": {"type": "NUMBER"},
             "key_catalysts": {"type": "ARRAY", "items": {"type": "STRING"}},
-            "news_highlights": {"type": "ARRAY", "items": {"type": "OBJECT"}},
+            "news_highlights": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING"},
+                        "source": {"type": "STRING"},
+                        "impact": {"type": "STRING"},
+                    },
+                    "required": ["title", "source"],
+                },
+            },
             "momentum_signal": {"type": "STRING"},
             "confidence": {"type": "NUMBER"},
             "recommendation": {"type": "STRING"},
@@ -120,11 +244,44 @@ KAI_ANALYST_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "summary": {"type": "STRING"},
             "valuation_verdict": {"type": "STRING"},
-            "valuation_metrics": {"type": "OBJECT"},
+            "valuation_metrics": {
+                "type": "OBJECT",
+                "properties": {
+                    "current_price": {"type": "NUMBER", "nullable": True},
+                    "pe_ratio": {"type": "NUMBER", "nullable": True},
+                    "forward_pe": {"type": "NUMBER", "nullable": True},
+                    "pb_ratio": {"type": "NUMBER", "nullable": True},
+                    "ps_ratio": {"type": "NUMBER", "nullable": True},
+                    "ev_ebitda": {"type": "NUMBER", "nullable": True},
+                    "market_cap": {"type": "NUMBER", "nullable": True},
+                    "dividend_yield": {"type": "NUMBER", "nullable": True},
+                },
+            },
             "peer_ranking": {"type": "STRING"},
-            "peer_comparison": {"type": "OBJECT"},
-            "price_targets": {"type": "OBJECT"},
-            "upside_downside": {"type": "OBJECT"},
+            "peer_comparison": {
+                "type": "OBJECT",
+                "properties": {
+                    "vs_peer_avg": {"type": "STRING", "nullable": True},
+                    "peer_avg_pe": {"type": "NUMBER", "nullable": True},
+                    "company_pe": {"type": "NUMBER", "nullable": True},
+                    "peer_count": {"type": "INTEGER", "nullable": True},
+                },
+            },
+            "price_targets": {
+                "type": "OBJECT",
+                "properties": {
+                    "conservative": {"type": "NUMBER", "nullable": True},
+                    "base_case": {"type": "NUMBER", "nullable": True},
+                    "optimistic": {"type": "NUMBER", "nullable": True},
+                },
+            },
+            "upside_downside": {
+                "type": "OBJECT",
+                "properties": {
+                    "upside_pct": {"type": "NUMBER", "nullable": True},
+                    "downside_pct": {"type": "NUMBER", "nullable": True},
+                },
+            },
             "confidence": {"type": "NUMBER"},
             "recommendation": {"type": "STRING"},
         },
@@ -175,7 +332,7 @@ def load_kai_chat_gene() -> Any:
     return gene
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=8)
 def load_kai_analyst_gene(gene_id: str) -> Any:
     """Load one of Kai's manifest-owned analyst children."""
 

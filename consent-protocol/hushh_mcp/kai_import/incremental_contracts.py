@@ -156,4 +156,11 @@ def nested_csv_facts(flat: dict[str, Any]) -> dict[str, Any]:
             result[section][field] = value
         else:
             result[key] = value
+    top_currency = result.get("currency")
+    if (
+        isinstance(top_currency, str)
+        and top_currency.strip()
+        and not result["statement_details"].get("currency")
+    ):
+        result["statement_details"]["currency"] = top_currency.strip().upper()
     return result

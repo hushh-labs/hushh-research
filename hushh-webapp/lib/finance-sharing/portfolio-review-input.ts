@@ -12,7 +12,7 @@ export async function readPortfolioReviewInput(
     context,
     source,
     true,
-    { requireActiveSource: true },
+    { requireActiveSource: true, ownerPortfolioReview: true },
   );
   const preferences = profile.preferences;
   const { horizon, lossCapacity } = portfolioPlanningSignals(preferences);

@@ -1,7 +1,7 @@
 "use client";
 
-import { useId } from "react";
-import { TrendingDown, TrendingUp } from "@/components/icons";
+import { useId, useState } from "react";
+import { Activity, ChevronDown, ChevronUp, TrendingDown, TrendingUp } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
@@ -27,11 +27,82 @@ function formatOneMarketPercent(value: number | null | undefined): string {
   return `${sign}${value.toFixed(2)}%`;
 }
 
+function formatMoverPrice(value: number | null | undefined, linkable: boolean): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  const prefix = linkable ? "$" : "₹";
+  return `${prefix}${value.toLocaleString(linkable ? "en-US" : "en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function formatMoverVolume(value: number | null | undefined): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  if (value >= 1_000_000_000) return `Vol ${(value / 1_000_000_000).toFixed(1)}B`;
+  if (value >= 1_000_000) return `Vol ${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `Vol ${(value / 1_000).toFixed(0)}K`;
+  return `Vol ${Math.round(value)}`;
+}
+
+function MiniMoverSparkline({
+  series,
+  positive,
+}: {
+  series: number[] | null | undefined;
+  positive: boolean;
+}) {
+  if (!Array.isArray(series) || series.length < 2) return null;
+  const finite = series.filter((pt) => typeof pt === "number" && Number.isFinite(pt));
+  if (finite.length < 2) return null;
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
+  const span = max - min || 1;
+  const width = 44;
+  const height = 16;
+  const points = finite
+    .map((value, idx) => {
+      const x = (idx / (finite.length - 1)) * width;
+      const y = height - 2 - ((value - min) / span) * (height - 4);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      className="shrink-0 overflow-visible"
+      aria-hidden="true"
+    >
+      <polyline
+        fill="none"
+        stroke={positive ? "var(--one-up, #10b981)" : "var(--one-down, #ef4444)"}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={points}
+      />
+    </svg>
+  );
+}
+
 export function balancedMoverCount(groups: Record<OneMarketMoverTab, readonly unknown[]>): number {
   return Math.min(3, groups.gain.length, groups.lose.length);
 }
 
-export function OneMarketMovers({ groups, linkable = true, note, onSelect, balanced = false, gainersOnly = false, direction }: {
+export type MoverViewMode = "directional" | "active";
+
+export function OneMarketMovers({
+  groups,
+  linkable = true,
+  note,
+  onSelect,
+  balanced = false,
+  gainersOnly = false,
+  direction,
+  showControls = false,
+  controls,
+}: {
   groups: Record<OneMarketMoverTab, OneMarketDisplayRow[]>;
   /** False for markets whose stocks have no analysis screen (India). */
   linkable?: boolean;
@@ -41,67 +112,260 @@ export function OneMarketMovers({ groups, linkable = true, note, onSelect, balan
   balanced?: boolean;
   gainersOnly?: boolean;
   direction?: "gain" | "lose";
+  /** Show Most Active tab and Show More toggle on full Market Hub surfaces. */
+  showControls?: boolean;
+  controls?: { mode: MoverViewMode; expanded: boolean; setMode: (mode: MoverViewMode) => void; toggleExpanded: () => void };
 }) {
   const id = useId();
+  const [localMode, setLocalMode] = useState<MoverViewMode>("directional");
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const viewMode = controls?.mode ?? localMode;
+  const expanded = controls?.expanded ?? localExpanded;
+  const setViewMode = controls?.setMode ?? setLocalMode;
+  const toggleExpanded = controls?.toggleExpanded ?? (() => setLocalExpanded((current) => !current));
+
   const singleDirection = gainersOnly ? "gain" : direction;
-  const slots = singleDirection ? Math.min(3, groups[singleDirection].length)
-    : balanced ? balancedMoverCount(groups) : 3;
-  const moverColumns = [
-    { key: "gain", title: "Gainers", rows: groups.gain.slice(0, slots) },
-    { key: "lose", title: "Losers", rows: groups.lose.slice(0, slots) },
-  ] as const;
-  const columns = singleDirection ? moverColumns.filter(column => column.key === singleDirection) : moverColumns;
+  const hasActiveTab = showControls && !singleDirection && (groups.active?.length ?? 0) > 0;
+  const effectiveMode = hasActiveTab ? viewMode : "directional";
+
+  const maxSlots = expanded ? 8 : 3;
+  const slots = singleDirection
+    ? Math.min(maxSlots, groups[singleDirection].length)
+    : balanced
+      ? expanded
+        ? Math.min(8, groups.gain.length, groups.lose.length)
+        : balancedMoverCount(groups)
+      : maxSlots;
+
+  const moverColumns =
+    effectiveMode === "active"
+      ? ([{ key: "active", title: "Most Active", rows: groups.active.slice(0, expanded ? 8 : 5) }] as const)
+      : ([
+          { key: "gain", title: "Gainers", rows: groups.gain.slice(0, slots) },
+          { key: "lose", title: "Losers", rows: groups.lose.slice(0, slots) },
+        ] as const);
+
+  const columns =
+    effectiveMode === "directional" && singleDirection
+      ? moverColumns.filter((column) => column.key === singleDirection)
+      : moverColumns;
+
   const shown = columns.flatMap((column) => column.rows);
   const commonAsOf = shown[0]?.asOf ?? null;
-  const sharedTime = commonAsOf && Number.isFinite(Date.parse(commonAsOf))
-    && shown.every((row) => row.asOf === commonAsOf);
-  if ((balanced || singleDirection) && slots === 0) {
-    return <p data-market-mover-none className="ui-text-row-description px-2 py-3 text-muted-foreground">{columns[0]?.title && singleDirection ? columns[0].title : "Movers"} are not available right now.</p>;
-  }
+  const sharedTime =
+    commonAsOf &&
+    Number.isFinite(Date.parse(commonAsOf)) &&
+    shown.every((row) => row.asOf === commonAsOf);
+
+  const canExpand =
+    showControls &&
+    (effectiveMode === "active"
+      ? groups.active.length > 5
+      : singleDirection
+        ? groups[singleDirection].length > 3
+        : balanced
+          ? Math.min(groups.gain.length, groups.lose.length) > 3
+          : Math.max(groups.gain.length, groups.lose.length) > 3);
+
+  const showEmpty = (balanced || singleDirection) && effectiveMode === "directional" && slots === 0;
+  const emptyMessage = (
+    <p data-market-mover-none className="ui-text-row-description px-2 py-3 text-muted-foreground">
+      {columns[0]?.title && singleDirection ? columns[0].title : "Movers"} are not available right now.
+    </p>
+  );
+  if (showEmpty && !hasActiveTab) return emptyMessage;
+
   return (
     <div>
-      <div className={singleDirection ? undefined : marketBriefingStyles.moverGroups}>
+      {hasActiveTab ? (
+        <div
+          role="tablist"
+          aria-label="Mover category"
+          className="mb-2 flex items-center gap-1.5 px-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveMode === "directional"}
+            onClick={() => setViewMode("directional")}
+            className={cn(
+              "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+              effectiveMode === "directional"
+                ? "bg-foreground text-background"
+                : "bg-muted/70 text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Gainers &amp; Losers
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveMode === "active"}
+            onClick={() => setViewMode("active")}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+              effectiveMode === "active"
+                ? "bg-foreground text-background"
+                : "bg-muted/70 text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Activity className="size-3" aria-hidden="true" />
+            Most Active
+          </button>
+        </div>
+      ) : null}
+
+      {showEmpty ? emptyMessage : <div
+        className={
+          singleDirection || effectiveMode === "active"
+            ? undefined
+            : marketBriefingStyles.moverGroups
+        }
+      >
         {columns.map(({ key, title, rows }) => {
-          const Direction = key === "gain" ? TrendingUp : TrendingDown;
+          const Direction =
+            key === "gain" ? TrendingUp : key === "lose" ? TrendingDown : Activity;
+          const rowSlots = effectiveMode === "active" ? rows.length : slots;
+
           return (
-            <section key={key} className={marketBriefingStyles.moverGroup} data-market-mover-group={key} aria-labelledby={id + "-" + key}>
-              <h3 id={id + "-" + key} className={cn("ui-text-section-label flex items-center gap-2 px-2 py-1.5", marketBriefingStyles.moverHeading)}>
-                <Direction className={cn("size-4 shrink-0", marketBriefingStyles.moverAccent)} aria-hidden="true" />
+            <section
+              key={key}
+              className={marketBriefingStyles.moverGroup}
+              data-market-mover-group={key}
+              aria-labelledby={id + "-" + key}
+            >
+              <h3
+                id={id + "-" + key}
+                className={cn(
+                  "ui-text-section-label flex items-center gap-2 px-2 py-1.5",
+                  marketBriefingStyles.moverHeading,
+                )}
+              >
+                <Direction
+                  className={cn("size-4 shrink-0", marketBriefingStyles.moverAccent)}
+                  aria-hidden="true"
+                />
                 <span className={marketBriefingStyles.moverAccent}>{title}</span>
               </h3>
-              {Array.from({ length: slots }, (_, rank) => {
+              {Array.from({ length: rowSlots }, (_, rank) => {
                 const row = rows[rank];
                 // A slot with no row yet is a placeholder shaped like a mover, not text.
-                if (!row) return <div key={rank} data-market-mover-empty aria-busy="true"
-                  aria-label={title + " " + (rank + 1) + ": loading"}
-                  className="flex min-h-12 min-w-0 flex-col justify-center gap-1.5 border-t border-border/50 px-2 py-2">
-                  <span className="flex justify-between gap-6"><Skeleton className="h-3.5 w-16" /><Skeleton className="h-3.5 w-12" /></span>
-                  <Skeleton className="h-3 w-28" />
-                </div>;
+                if (!row)
+                  return (
+                    <div
+                      key={rank}
+                      data-market-mover-empty
+                      aria-busy="true"
+                      aria-label={title + " " + (rank + 1) + ": loading"}
+                      className="flex min-h-12 min-w-0 flex-col justify-center gap-1.5 border-t border-border/50 px-2 py-2"
+                    >
+                      <span className="flex justify-between gap-6">
+                        <Skeleton className="h-3.5 w-16" />
+                        <Skeleton className="h-3.5 w-12" />
+                      </span>
+                      <Skeleton className="h-3 w-28" />
+                    </div>
+                  );
+
+                const priceLabel = formatMoverPrice(row.price, linkable);
+                const volumeLabel = formatMoverVolume(row.volume);
+                const isPositive = typeof row.changePct === "number" ? row.changePct >= 0 : key === "gain";
+                const changeBadgeTone =
+                  typeof row.changePct !== "number"
+                    ? "text-muted-foreground"
+                    : row.changePct >= 0
+                      ? "text-[color:var(--one-up)]"
+                      : "text-[color:var(--one-down)]";
+
                 const body = (
                   <>
-                    <span className="flex min-w-0 items-baseline justify-between gap-2">
-                      <span className="ui-text-row-label-emphasized min-w-0 truncate text-foreground">{row.symbol}</span>
-                      <span className={cn("ui-text-row-label-emphasized shrink-0 text-right tabular-nums", marketBriefingStyles.moverAccent)}>{formatOneMarketPercent(row.changePct)}</span>
+                    <span className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="ui-text-row-label-emphasized min-w-0 truncate text-foreground">
+                        {row.symbol}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <MiniMoverSparkline series={row.sparkline} positive={isPositive} />
+                        <span className="flex flex-col items-end leading-tight">
+                          {priceLabel ? (
+                            <span className="text-xs font-medium tabular-nums text-foreground">
+                              {priceLabel}
+                            </span>
+                          ) : null}
+                          <span
+                            className={cn(
+                              "ui-text-row-label-emphasized shrink-0 text-right tabular-nums",
+                              key === "active" ? changeBadgeTone : marketBriefingStyles.moverAccent,
+                            )}
+                          >
+                            {formatOneMarketPercent(row.changePct)}
+                          </span>
+                        </span>
+                      </span>
                     </span>
-                    <span className={cn("ui-text-row-description flex min-w-0 items-center gap-1", marketBriefingStyles.moverCompany)}>
-                      <SymbolAvatar symbol={row.symbol} name={row.companyName} size="md" logo={linkable} className="size-4 shrink-0 rounded-full [&_img]:size-4" />
-                      <span className="truncate" title={row.companyName}>{row.companyName}</span>
+                    <span className="flex min-w-0 items-center justify-between gap-2">
+                      <span
+                        className={cn(
+                          "ui-text-row-description flex min-w-0 items-center gap-1.5",
+                          marketBriefingStyles.moverCompany,
+                        )}
+                      >
+                        <SymbolAvatar
+                          symbol={row.symbol}
+                          name={row.companyName}
+                          size="md"
+                          logo={linkable}
+                          className="size-4 shrink-0 rounded-full [&_img]:size-4"
+                        />
+                        <span className="truncate" title={row.companyName}>
+                          {row.companyName}
+                        </span>
+                      </span>
+                      {volumeLabel ? (
+                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                          {volumeLabel}
+                        </span>
+                      ) : null}
                     </span>
-                    {!sharedTime && row.asOf && Number.isFinite(Date.parse(row.asOf)) ? <time dateTime={row.asOf} className="ui-text-row-description text-muted-foreground" title={formatOverviewAsOf(row.asOf)}>{singleDirection ? formatOverviewAsOf(row.asOf) : formatMarketQuoteTime(row.asOf)}</time> : null}
+                    {!sharedTime && row.asOf && Number.isFinite(Date.parse(row.asOf)) ? (
+                      <time
+                        dateTime={row.asOf}
+                        className="ui-text-row-description text-muted-foreground"
+                        title={formatOverviewAsOf(row.asOf)}
+                      >
+                        {singleDirection
+                          ? formatOverviewAsOf(row.asOf)
+                          : formatMarketQuoteTime(row.asOf)}
+                      </time>
+                    ) : null}
                   </>
                 );
                 return linkable || onSelect ? (
-                  <button key={rank} type="button" data-market-mover-rank={rank} aria-describedby={id + "-" + key}
+                  <button
+                    key={rank}
+                    type="button"
+                    data-market-mover-rank={rank}
+                    aria-describedby={id + "-" + key}
                     aria-haspopup={onSelect ? "dialog" : undefined}
-                    onClick={() => onSelect ? onSelect(row) : openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: row.symbol }))}
-                    className={cn(financeStyles.interactiveRow, "relative isolate flex min-h-12 min-w-0 w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary")}>
+                    onClick={() =>
+                      onSelect
+                        ? onSelect(row)
+                        : openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: row.symbol }))
+                    }
+                    className={cn(
+                      financeStyles.interactiveRow,
+                      "relative isolate flex min-h-12 min-w-0 w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+                    )}
+                  >
                     {body}
                     <MaterialRipple variant="none" effect="fade" disableHover className="z-10" />
                   </button>
                 ) : (
-                  <div key={rank} data-market-mover-rank={rank} aria-describedby={id + "-" + key}
-                    className="relative isolate flex min-h-12 min-w-0 w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2 text-left">
+                  <div
+                    key={rank}
+                    data-market-mover-rank={rank}
+                    aria-describedby={id + "-" + key}
+                    className="relative isolate flex min-h-12 min-w-0 w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2 text-left"
+                  >
                     {body}
                   </div>
                 );
@@ -109,12 +373,40 @@ export function OneMarketMovers({ groups, linkable = true, note, onSelect, balan
             </section>
           );
         })}
-      </div>
+      </div>}
+
+      {canExpand ? (
+        <div className="mt-1 flex justify-center border-t border-border/40 pt-2">
+          <button
+            type="button"
+            onClick={toggleExpanded}
+            className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          >
+            {expanded ? (
+              <>
+                Show top {effectiveMode === "active" ? 5 : 3}
+                <ChevronUp className="size-3.5" aria-hidden="true" />
+              </>
+            ) : (
+              <>
+                Show more movers
+                <ChevronDown className="size-3.5" aria-hidden="true" />
+              </>
+            )}
+          </button>
+        </div>
+      ) : null}
+
       {note || sharedTime ? (
-        <p className="mt-1 border-t border-border/50 pt-3 text-xs leading-[18px] text-muted-foreground" data-market-mover-freshness>
+        <p
+          className="mt-1 border-t border-border/50 pt-3 text-xs leading-[18px] text-muted-foreground"
+          data-market-mover-freshness
+        >
           {note}
           {note && sharedTime ? " · " : null}
-          {sharedTime ? <time dateTime={commonAsOf ?? undefined}>{formatOverviewAsOf(commonAsOf)}</time> : null}
+          {sharedTime ? (
+            <time dateTime={commonAsOf ?? undefined}>{formatOverviewAsOf(commonAsOf)}</time>
+          ) : null}
         </p>
       ) : null}
     </div>

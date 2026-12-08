@@ -5,6 +5,10 @@ Unit tests for Kai analyze endpoint (/api/kai/analyze)
 Tests VAULT_OWNER token enforcement and error handling.
 """
 
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,10 +16,13 @@ from api.routes.kai.analyze import router
 
 
 @pytest.fixture
-def client():
+def client(shared_hub_owner, monkeypatch):
     """Create test client with router."""
     from fastapi import FastAPI
 
+    from hushh_mcp.services.consent_db import ConsentDBService
+
+    monkeypatch.setattr(ConsentDBService, "is_token_active", AsyncMock(return_value=True))
     app = FastAPI()
     app.include_router(router)
 
@@ -47,7 +54,8 @@ class TestAnalyzeRequiresVaultOwnerToken:
         )
 
         assert response.status_code == 401
-        assert "Invalid token" in response.json()["detail"]
+        assert response.json()["detail"] == "Token validation failed."
+        assert response.headers["WWW-Authenticate"] == "Bearer"
 
     @pytest.mark.asyncio
     async def test_analyze_mismatched_user_id_returns_403(self, client, vault_owner_token_for_user):
@@ -65,9 +73,30 @@ class TestAnalyzeRequiresVaultOwnerToken:
         assert "User ID does not match" in response.json()["detail"]
 
     @pytest.mark.asyncio
-    async def test_analyze_valid_token_succeeds(self, client, vault_owner_token_for_user):
+    async def test_analyze_valid_token_succeeds(
+        self, client, vault_owner_token_for_user, monkeypatch
+    ):
         """Test that valid VAULT_OWNER token allows analysis."""
+        from hushh_mcp.agents.kai import orchestrator
+
         token = vault_owner_token_for_user("test_user")
+        result = SimpleNamespace(
+            decision_id="test-analysis",
+            ticker="AAPL",
+            decision="hold",
+            confidence=0.72,
+            headline="Wait for earnings",
+            processing_mode="auto",
+            timestamp=datetime(2026, 12, 7, 18, tzinfo=UTC),
+        )
+        analyze = AsyncMock(return_value=result)
+        factory = Mock(
+            return_value=SimpleNamespace(
+                analyze=analyze,
+                decision_generator=SimpleNamespace(to_json=lambda _: '{"ticker":"AAPL"}'),
+            )
+        )
+        monkeypatch.setattr(orchestrator, "KaiOrchestrator", factory)
 
         response = client.post(
             "/analyze",
@@ -75,11 +104,9 @@ class TestAnalyzeRequiresVaultOwnerToken:
             headers={"Authorization": f"Bearer {token}"},
         )
 
-        # Should either succeed or fail with a server error (agent not configured)
-        # but NOT with 401/403 (token should be accepted)
-        assert response.status_code not in [401, 403], (
-            f"Valid token should not be rejected, got {response.status_code}: {response.json()}"
-        )
+        assert response.status_code == 200, response.json()
+        assert response.json()["decision"] == "hold"
+        analyze.assert_awaited_once_with(ticker="AAPL", consent_token=token, context=None)
 
 
 class TestAnalyzeRequestValidation:

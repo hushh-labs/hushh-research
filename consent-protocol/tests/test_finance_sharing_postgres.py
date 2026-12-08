@@ -155,12 +155,12 @@ def test_advisor_access_requires_current_verified_status_and_owner_can_revoke(fi
                 conn.execute(text(f'CREATE TABLE IF NOT EXISTS "{table}" (id TEXT)'))
         conn.execute(
             text(
-                "CREATE TABLE ria_profiles(user_id TEXT PRIMARY KEY, verification_status TEXT, advisory_status TEXT)"
+                "CREATE TABLE ria_profiles(user_id TEXT PRIMARY KEY, verification_status TEXT, advisory_status TEXT, finra_crd TEXT, display_name TEXT)"
             )
         )
         conn.execute(
             text(
-                "INSERT INTO ria_profiles VALUES ('bob','verified',NULL), ('carol','verified',NULL)"
+                "INSERT INTO ria_profiles(user_id, verification_status, advisory_status, finra_crd, display_name) VALUES ('bob','verified',NULL,'123456','Bob'), ('carol','verified',NULL,'123457','Carol')"
             )
         )
     request = body(db, "snapshot").model_dump(mode="json")

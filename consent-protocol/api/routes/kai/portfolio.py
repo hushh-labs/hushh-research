@@ -2242,17 +2242,18 @@ async def get_dashboard_profile_picks(
 
         async def resolve_holding_sector(symbol: str) -> Optional[str]:
             symbol_key = symbol.strip().upper()
+            cached_sector = _HOLDING_SECTOR_CACHE.get(symbol_key)
+            if cached_sector and cached_sector.lower() != "unknown":
+                return cached_sector
             async with sector_sem:
                 try:
                     quote = await fetch_market_data(symbol, user_id, consent_token)
                     sector = str(quote.get("sector") or "").strip()
-                    if sector:
-                        # Persist last-known sector so future calls stay stable
-                        # even when quote providers are in cooldown.
+                    if sector and sector.lower() != "unknown":
+                        # Persist last-known real sector so future calls stay fast and stable.
                         _HOLDING_SECTOR_CACHE[symbol_key] = sector
                         return sector
-                    # Live lookup returned no sector — fall back to last known.
-                    return _HOLDING_SECTOR_CACHE.get(symbol_key)
+                    return cached_sector
                 except Exception as exc:
                     logger.warning(
                         "[Kai Picks] failed to resolve holding sector for %s (%s): %s",
@@ -2260,9 +2261,7 @@ async def get_dashboard_profile_picks(
                         user_id,
                         exc,
                     )
-                    # On hard failure, reuse the last known sector if we have one
-                    # so the dominant-sector blend (and thus picks) stays stable.
-                    return _HOLDING_SECTOR_CACHE.get(symbol_key)
+                    return cached_sector
 
         # Resolve in a deterministic (sorted) order so Counter.most_common ties
         # break the same way every call.
@@ -2313,7 +2312,7 @@ async def get_dashboard_profile_picks(
         ),
         reverse=True,
     )
-    candidate_pool = ranked_candidates[: max(requested_limit * 3, requested_limit)]
+    candidate_pool = ranked_candidates[: min(len(ranked_candidates), requested_limit + 2)]
 
     quote_sem = asyncio.Semaphore(4)
 
@@ -3012,6 +3011,24 @@ async def _portfolio_import_stream_generator(
             )
             portfolio_summary = _normalize_portfolio_summary(parsed_data)
 
+            statement_currency = _normalize_optional_text(
+                statement_details.get("currency")
+            ) or _normalize_optional_text(parsed_data.get("currency"))
+            if not statement_currency:
+                holding_currencies = {
+                    c.upper()
+                    for row in holdings
+                    if isinstance(row, dict)
+                    and (c := _normalize_optional_text(row.get("currency")))
+                }
+                if len(holding_currencies) == 1:
+                    statement_currency = next(iter(holding_currencies))
+            if statement_currency:
+                statement_currency = statement_currency.upper()
+                for row in holdings:
+                    if isinstance(row, dict) and not _normalize_optional_text(row.get("currency")):
+                        row["currency"] = statement_currency
+
             account_info = {
                 "holder_name": statement_details.get("account_name"),
                 "account_number": statement_details.get("account_number"),
@@ -3020,7 +3037,7 @@ async def _portfolio_import_stream_generator(
                 "institution_name": statement_details.get("institution_name"),
                 "statement_period_start": statement_details.get("statement_period_start"),
                 "statement_period_end": statement_details.get("statement_period_end"),
-                "currency": statement_details.get("currency"),
+                "currency": statement_currency,
             }
             account_summary = {
                 "beginning_value": _coerce_optional_number(

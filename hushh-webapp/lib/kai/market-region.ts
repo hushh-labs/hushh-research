@@ -69,9 +69,17 @@ export function marketFromDeviceLocale(localeTag: string | null | undefined): Ma
   }
 }
 
+const INDIA_TIME_ZONES = new Set(["Asia/Kolkata", "Asia/Calcutta"]);
+
+/** Region of the device time zone when language alone is generic (e.g. en-US in India). */
+export function marketFromDeviceTimeZone(timeZone: string | null | undefined): MarketRegion | null {
+  if (!timeZone) return null;
+  return INDIA_TIME_ZONES.has(timeZone.trim()) ? "IN" : null;
+}
+
 /**
  * Selected market, then the portfolio's market, then the account's region, then the
- * device language, else US. A GPS fix is deliberately not a signal: travelling does
+ * device language/time zone, else US. A GPS fix is deliberately not a signal: travelling does
  * not change which market a person follows.
  */
 export function resolveMarketRegion(signals: {
@@ -79,6 +87,7 @@ export function resolveMarketRegion(signals: {
   holdings?: readonly HoldingLike[] | null;
   phoneNumber?: string | null;
   localeTag?: string | null;
+  timeZone?: string | null;
 }): { region: MarketRegion; source: MarketRegionSource } {
   if (signals.selected) return { region: signals.selected, source: "selected" };
   const portfolio = marketFromHoldings(signals.holdings);
@@ -86,6 +95,9 @@ export function resolveMarketRegion(signals: {
   const account = marketFromAccountPhone(signals.phoneNumber);
   if (account) return { region: account, source: "account" };
   const device = marketFromDeviceLocale(signals.localeTag);
+  if (device === "IN") return { region: "IN", source: "device" };
+  const tzRegion = marketFromDeviceTimeZone(signals.timeZone);
+  if (tzRegion === "IN") return { region: "IN", source: "device" };
   if (device) return { region: device, source: "device" };
   return { region: "US", source: "default" };
 }

@@ -29,6 +29,7 @@ import {
   type TickerMarketSnapshot,
 } from "@/lib/kai/market-snapshot";
 import { cn } from "@/lib/utils";
+import { toStockAnalysisDecisionLabel } from "@/lib/copy/investor-language";
 
 import { formatCurrency } from "@/lib/kai/market-value-format";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
@@ -92,6 +93,7 @@ export function HistoryDetailView({
   showHeader = true,
 }: HistoryDetailViewProps) {
   useMarketCurrency();
+  const decision = toStockAnalysisDecisionLabel(entry.decision, null, entry.raw_card?.degraded_agents);
   // State for collapsible transcript rounds
   const [collapsedRounds, setCollapsedRounds] = useState<Record<number, boolean>>({ 1: true, 2: true });
 
@@ -217,10 +219,10 @@ export function HistoryDetailView({
             <div className="flex items-center gap-2">
                  <span
                 className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${getDecisionColor(
-                  entry.decision
+                  decision.label
                 )} bg-white/5 border border-white/10`}
               >
-                {entry.decision}
+                {decision.label}
               </span>
             </div>
            </div>

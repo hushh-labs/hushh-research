@@ -7,6 +7,7 @@ import type { FinanceShareContext } from "@/lib/services/finance-sharing-service
 import { isRequestTimeoutError } from "@/lib/utils/request-timeouts";
 import type { FinanceSource } from "./contract";
 import {
+  authorizeSelectedPortfolioReview,
   hasSelectedPortfolioReviewAuthorization,
   PORTFOLIO_REVIEW_AUTHORIZATION_CHANGED,
 } from "@/lib/finance-sharing/portfolio-review-authorization";
@@ -21,13 +22,16 @@ import { readPortfolioReviewInput } from "./portfolio-review-input";
 type ReviewInput = Awaited<ReturnType<typeof readPortfolioReviewInput>>;
 type ReviewState =
   | { status: "loading" | "unavailable" }
-  | { status: "unselected" | "reviewing"; input: ReviewInput }
+  | { status: "unselected"; input: ReviewInput; confirm: () => Promise<void> }
+  | { status: "authorizing" | "reviewing"; input: ReviewInput }
   | { status: "ready"; input: ReviewInput; review: PortfolioReviewResponse }
   | { status: "failed"; input: ReviewInput; error: string };
 
 export function usePortfolioReview(context: FinanceShareContext | null, source?: FinanceSource) {
   const [revision, setRevision] = useState(0);
   const activeRequest = useRef<AbortController | null>(null);
+  const needsVisibleResume = useRef(false);
+  const [visible, setVisible] = useState(() => typeof document === "undefined" || !document.hidden);
   const refresh = () => {
     activeRequest.current?.abort();
     setRevision(value => value + 1);
@@ -51,26 +55,41 @@ export function usePortfolioReview(context: FinanceShareContext | null, source?:
       if (userId === context.userId && domain === "financial") invalidate();
     });
     window.addEventListener(PORTFOLIO_REVIEW_AUTHORIZATION_CHANGED, invalidate);
-    document.addEventListener("visibilitychange", invalidate);
+    const handleVisibility = () => {
+      setVisible(!document.hidden);
+      if (!document.hidden && needsVisibleResume.current) invalidate();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       unsubscribe();
       window.removeEventListener(PORTFOLIO_REVIEW_AUTHORIZATION_CHANGED, invalidate);
-      document.removeEventListener("visibilitychange", invalidate);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [context, kind]);
 
   useEffect(() => {
-    if (!context?.isCurrent() || !kind) return;
+    if (!context || !kind) return;
+    needsVisibleResume.current = document.hidden;
+    if (!context.isCurrent()) return;
     const abort = new AbortController();
     activeRequest.current = abort;
-    const isCurrent = () => !abort.signal.aborted && context.isCurrent();
+    // Admission stays foreground-only. A dispatched, consented review still belongs to
+    // this session while the window is hidden and remains abortable on authority changes.
+    let dispatched = false;
+    const isCurrent = () => {
+      if (abort.signal.aborted) return false;
+      if (dispatched) return (context.isSessionCurrent ?? context.isCurrent)();
+      if (document.hidden) needsVisibleResume.current = true;
+      return context.isCurrent();
+    };
     const requestContext = { ...context, isCurrent };
+    const selectedSource = { kind, snapshotId: snapshotId ?? null, representation };
     const publish = (state: ReviewState) => {
       if (isCurrent()) setSettled({ key, state });
     };
     void (async () => {
       const [input, cached] = await Promise.all([
-        readPortfolioReviewInput(requestContext, { kind, snapshotId: snapshotId ?? null, representation }),
+        readPortfolioReviewInput(requestContext, selectedSource),
         readSavedPortfolioReview(requestContext).catch(() => null),
       ]);
       if (!isCurrent()) return;
@@ -81,13 +100,27 @@ export function usePortfolioReview(context: FinanceShareContext | null, source?:
       const authorized = await hasSelectedPortfolioReviewAuthorization(requestContext, input.sourceFence).catch(() => false);
       if (!isCurrent()) return;
       if (!authorized) {
-        publish({ status: "unselected", input });
+        let confirming = false;
+        const confirm = async () => {
+          if (confirming || !isCurrent()) return;
+          confirming = true;
+          publish({ status: "authorizing", input });
+          try {
+            await authorizeSelectedPortfolioReview(requestContext, selectedSource, {
+              sourceFence: input.sourceFence, signal: abort.signal,
+            });
+          } catch {
+            publish({ status: "failed", input, error: "Couldn't confirm this portfolio. Try again to reload it." });
+          }
+        };
+        publish({ status: "unselected", input, confirm });
         return;
       }
-      publish({ status: "reviewing", input });
       try {
         const generation = await portfolioReviewCacheGeneration(context.userId);
         if (!isCurrent()) return;
+        dispatched = true;
+        publish({ status: "reviewing", input });
         const review = await advisorRequest<PortfolioReviewResponse>(
           requestContext, "/portfolio-analysis", "POST",
           { ...input.payload, allow_model_processing: true }, abort.signal,
@@ -112,7 +145,7 @@ export function usePortfolioReview(context: FinanceShareContext | null, source?:
     };
   }, [context, key, kind, snapshotId, representation]);
 
-  const state: ReviewState = settled?.key === key && context?.isCurrent()
+  const state: ReviewState = settled?.key === key && visible && context?.isCurrent()
     ? settled.state
     : { status: "loading" };
   return {

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { useAuth } from "@/hooks/use-auth";
 import { buildRiaClientWorkspaceRoute, ROUTES } from "@/lib/navigation/routes";
+import { usePersonaState } from "@/lib/persona/persona-context";
 
 type WorkspaceTab = "overview" | "access" | "kai" | "explorer";
 
@@ -15,6 +16,7 @@ function RiaWorkspaceCompatibilityRedirect() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, loading } = useAuth();
+  const { riaCapability, loading: personaLoading } = usePersonaState();
 
   const target = useMemo(() => {
     const clientId = (searchParams.get("clientId") || "").trim();
@@ -22,18 +24,19 @@ function RiaWorkspaceCompatibilityRedirect() {
     const testProfile = (searchParams.get("test_profile") || "").trim() === "1";
 
     if (!clientId) {
-      return ROUTES.RIA_CLIENTS;
+      return riaCapability === "setup" ? ROUTES.RIA_ONBOARDING : ROUTES.RIA_CLIENTS;
     }
 
     return buildRiaClientWorkspaceRoute(clientId, {
       tab: WORKSPACE_TABS.has(tab as WorkspaceTab) ? (tab as WorkspaceTab) : undefined,
       testProfile,
     });
-  }, [searchParams]);
+  }, [riaCapability, searchParams]);
 
   useEffect(() => {
+    if (personaLoading) return;
     router.replace(target);
-  }, [router, target]);
+  }, [personaLoading, router, target]);
 
   return (
     <AppPageShell

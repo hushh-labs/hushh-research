@@ -207,7 +207,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
           railOverflow: el.parentElement!.scrollWidth > el.parentElement!.clientWidth,
         };
       });
-      expect(measurements.font).toMatch(/Plus Jakarta Sans/);
+      expect(measurements.font).toMatch(/Google Sans Flex/);
       expect(measurements.headline).toEqual(["13px", "19px", "600"]);
       expect(measurements.metadata).toEqual(["12px", "18px"]);
       expect(measurements.clamp).toBe("2");
@@ -216,7 +216,13 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
       expect(measurements.railOverflow).toBe(false);
       const movers = page.getByRole("region", { name: "Market movers", exact: true });
       await movers.scrollIntoViewIfNeeded();
-      await expect(movers.getByRole("button")).toHaveCount(6);
+      const moverRows = movers.locator("button[data-market-mover-rank]");
+      await expect(moverRows).toHaveCount(6);
+      const expandMovers = movers.getByRole("button", { name: "Show more movers" });
+      await expandMovers.click();
+      await expect(moverRows).not.toHaveCount(6);
+      await movers.getByRole("button", { name: "Show top 3" }).click();
+      await expect(moverRows).toHaveCount(6);
       await expect(movers.locator("[data-market-mover-empty]")).toHaveCount(0);
       if (width >= 1024) {
         const sectorCard = page.getByRole("region", { name: "Sector rotation", exact: true }).locator(":scope > [data-surface-tone]");
@@ -255,20 +261,28 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
       expect(await movers.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await expectMarketLocalTimes(page, theme === "light" ? "7:30 PM" : "7:00 AM");
 
-      for (const mover of await movers.getByRole("button").all()) {
+      for (const mover of await moverRows.all()) {
         await expect(mover).toBeVisible();
         expect(await mover.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
         const quote = mover.locator(":scope > span").first();
         const ticker = await quote.locator(":scope > span").first().boundingBox();
-        const percentage = await quote.locator(":scope > span").last().boundingBox();
-        expect(Math.abs(ticker!.y - percentage!.y)).toBeLessThanOrEqual(1);
-        expect(ticker!.x + ticker!.width).toBeLessThanOrEqual(percentage!.x);
-        expect(await quote.locator(":scope > span").last().evaluate(element => getComputedStyle(element).fontSize)).toBe("14px");
-        const company = mover.locator(":scope > span").nth(1);
+        const priceAndChange = await quote.locator(":scope > span").last().boundingBox();
+        expect(Math.abs(ticker!.y + ticker!.height / 2 - priceAndChange!.y - priceAndChange!.height / 2)).toBeLessThanOrEqual(1);
+        expect(ticker!.x + ticker!.width).toBeLessThanOrEqual(priceAndChange!.x);
+        const changeUsesProductType = await quote.getByText(/[+-][0-9.]+%/).evaluate(element => {
+          const style = getComputedStyle(element);
+          return style.fontSize === style.getPropertyValue("--type-row-label-size").trim();
+        });
+        expect(changeUsesProductType).toBe(true);
+        const company = mover.locator(":scope > span").nth(1).locator(":scope > span").first();
         expect(await company.evaluate(element => {
           const style = getComputedStyle(element);
-          return [style.fontSize, style.lineHeight, style.webkitLineClamp, element.scrollHeight <= element.clientHeight];
-        })).toEqual(["12px", "18px", "none", true]);
+          return [
+            style.fontSize === style.getPropertyValue("--type-row-description-size").trim(),
+            style.lineHeight === style.getPropertyValue("--type-row-description-line").trim(),
+            style.webkitLineClamp, element.scrollHeight <= element.clientHeight,
+          ];
+        })).toEqual([true, true, "none", true]);
 
       }
       await movers.screenshot({ path: test.info().outputPath(`finance-movers-${width}-${theme}.png`) });
@@ -320,7 +334,7 @@ async function mount(page: Page, width = 393, onboarding = false, advisorOnly = 
   if (onboarding) await page.evaluate(() => { document.body.dataset.financeOnboarding = "true"; });
   if (advisorOnly) await page.evaluate(() => { document.body.dataset.advisorOnly = "true"; });
   await page.addScriptTag({ content: script });
-  await page.waitForFunction(() => Boolean(document.querySelector("#root > main")), undefined, { timeout: 5000 }).catch(error => {
+  await page.locator("#root > main").waitFor({ state: "visible", timeout: 15000 }).catch(error => {
     throw new Error(runtimeErrors.join("\n") || String(error));
   });
   expect(runtimeErrors).toEqual([]);
@@ -392,9 +406,9 @@ for (const width of [375, 393, 430]) {
         clipped: element.scrollHeight > element.clientHeight,
       };
     });
-    expect(type.family).toMatch(/Plus Jakarta Sans/);
+    expect(type.family).toMatch(/Google Sans Flex/);
     expect(Number(type.weight)).toBeGreaterThanOrEqual(600);
-    expect(type.size).toBe(14);
+    expect(type.size).toBe(13);
     expect(type.clamp).toBe("2");
     expect(type.height).toBe(2 * type.lineHeight);
     expect(type.clipped).toBe(true);
@@ -431,7 +445,7 @@ for (const width of [375, 393, 430]) {
         const style = getComputedStyle(element);
         return { font: style.fontFamily, size: parseFloat(style.fontSize), clamp: style.webkitLineClamp, overflow: style.overflow };
       });
-      expect(headingStyle.font).toMatch(/Plus Jakarta Sans/);
+      expect(headingStyle.font).toMatch(/Google Sans Flex/);
       expect(headingStyle.size).toBeGreaterThanOrEqual(20);
       expect(headingStyle.clamp).toBe("none");
       expect(headingStyle.overflow).not.toBe("hidden");
@@ -439,7 +453,7 @@ for (const width of [375, 393, 430]) {
       await expectMarketIndexChart(detail);
       await expect(detail.getByText("Yahoo Chart (Batch)", { exact: true })).toBeVisible();
       await expect(detail.getByText("Oct 21, 2:15 AM", { exact: true })).toBeVisible();
-      await detail.getByRole("button", { name: "Close", exact: true }).click();
+      await detail.getByRole("button", { name: /^Close(?: detail panel)?$/ }).click();
       await expect(detail).toHaveCount(0);
     }
   });

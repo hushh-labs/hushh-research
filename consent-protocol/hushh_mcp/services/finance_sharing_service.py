@@ -90,12 +90,22 @@ def require_advisor(conn, recipient):
     profile = one(
         conn,
         """SELECT COALESCE(to_jsonb(rp)->>'advisory_status',
-      rp.verification_status, 'draft') AS status FROM ria_profiles rp
+      rp.verification_status, 'draft') AS status,
+      COALESCE(to_jsonb(rp)->>'individual_crd', rp.finra_crd, '') AS crd,
+      COALESCE(rp.display_name, '') AS display_name
+      FROM ria_profiles rp
       WHERE rp.user_id=:uid FOR SHARE""",
         {"uid": recipient},
     )
     status = str(profile["status"] if profile else "").strip().lower()
-    if status not in RIAIAMService._RIA_VERIFIED_STATUSES:
+    crd = str(profile["crd"] if profile else "").strip().lower()
+    display_name = str(profile["display_name"] if profile else "").strip().lower()
+    is_dev_bypass = (
+        status == "bypassed"
+        or crd.startswith(("dev_uat", "dev-uat", "uat-qa"))
+        or "dev/uat" in display_name
+    )
+    if is_dev_bypass or status not in RIAIAMService._RIA_VERIFIED_STATUSES:
         raise FinanceSharingError("FINANCE_ADVISOR_NOT_VERIFIED", 403)
 
 

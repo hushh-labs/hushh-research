@@ -40,6 +40,11 @@ export function NetWorthScoreCard({
       </p>
       {detail && display.updated &&
         <p className="mt-1 text-xs text-[#b6cfc0]">Last updated <time dateTime={report?.asOfTimestamp}>{display.updated}</time></p>}
+      {detail && report?.netWorth == null && !status && (
+        <p className="mt-2 max-w-md text-sm leading-relaxed text-[#d3e2d9]">
+          Connect a bank or brokerage account via Plaid to calculate your verified Net Worth Score across liquid cash, investments, and liabilities.
+        </p>
+      )}
       {status && <p className="mt-2 text-sm text-[#f4d695]" aria-live="polite">{status}</p>}
       {primary && <button type="button" onClick={primary.run}
         className="mt-3 min-h-11 rounded-lg bg-[#f0c95c] px-4 text-sm font-semibold text-[#102c23]">{primary.label}</button>}

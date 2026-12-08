@@ -1,0 +1,252 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-view";
+import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
+import { toMoverGroups } from "@/lib/kai/market-mover-rows";
+import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
+import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
+import type { AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
+
+describe("Finance revamp regressions", () => {
+  it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
+    expect(toInvestorDecisionLabel("buy", false).label).toBe("BUY");
+    expect(toInvestorDecisionLabel("hold", false).label).toBe("HOLD");
+    expect(toInvestorDecisionLabel("hold", null).label).toBe("HOLD");
+    expect(toInvestorDecisionLabel("hold", true).label).toBe("HOLD");
+    expect(toInvestorDecisionLabel("reduce", true).label).toBe("REDUCE");
+    expect(toInvestorDecisionLabel("sell", false).label).toBe("SELL");
+    expect(toInvestorDecisionLabel("reduce", null).guidance).toMatch(/^If you own shares.*reducing/);
+    expect(toInvestorDecisionLabel("sell", null).guidance).toMatch(/^If you own shares.*exiting/);
+  });
+
+  it("renders decisive verdict, targets, bull/bear cases, action plan, and strips committee boilerplate", () => {
+    const entry: AnalysisHistoryEntry = {
+      ticker: "HSY",
+      timestamp: "2026-12-07T22:57:00Z",
+      decision: "hold",
+      confidence: 0.72,
+      consensus_reached: true,
+      agent_votes: {
+        fundamental: "hold",
+        sentiment: "bullish",
+        valuation: "undervalued",
+      },
+      final_statement:
+        "After 2 rounds of analysis, the committee has reached a unanimous decision to HOLD with 50% confidence.",
+      raw_card: {
+        company_name: "The Hershey Company",
+        owns_position: false,
+        company_strength_score: 7.4,
+        market_trend_label: "Bullish",
+        market_trend_score: 6.8,
+        fair_value_label: "Undervalued",
+        fair_value_score: 7.6,
+        fair_value_gap_pct: 12.5,
+        short_recommendation:
+          "Hold HSY while cocoa input margins normalize; add on weakness below $175.",
+        market_snapshot: {
+          last_price: 186.5,
+          change_pct: 1.45,
+          market_cap: 38_000_000_000,
+          pe_ratio: 19.4,
+          pb_ratio: 8.2,
+          source: "yahoo_finance",
+        },
+        price_targets: {
+          conservative: 175,
+          base_case: 210,
+          optimistic: 235,
+        },
+        price_target_consensus: {
+          analyst_count: 22,
+          base_case_basis: "median",
+          source: "Yahoo Finance",
+          retrieved_at: "2026-12-07T22:00:00Z",
+          currency: "USD",
+        },
+        key_metrics: { fundamental: { fcf_billions: 1.82 } },
+        quant_metrics: { revenue_cagr_3y: 0.07 },
+        fundamental_insight: {
+          summary: "Hershey generates durable free cash flow ($1.82B) with strong confectionery brand share.",
+          bull_case: "Pricing power and brand moat support margin recovery.",
+          bear_case: "Elevated cocoa costs pressure near-term gross margins.",
+        },
+        sentiment_insight: {
+          summary:
+            "After 2 rounds of analysis, the committee has reached a unanimous decision to HOLD with 50% confidence.",
+          key_catalysts: ["Q4 margin guidance", "Cocoa futures pullback"],
+        },
+        valuation_insight: {
+          summary:
+            "After 2 rounds of analysis, the committee has reached a unanimous decision to HOLD with 50% confidence.",
+        },
+        llm_synthesis: {
+          thesis: "HSY is a quality compounder trading at a discount, but near-term margin pressure warrants a disciplined HOLD.",
+          key_drivers: ["Leading North American confectionery share", "Strong $1.82B free cash flow"],
+          key_risks: ["Cocoa cost volatility", "Volume elasticity after price increases"],
+          action_plan: [
+            "Hold existing shares and collect the dividend while margins stabilize.",
+            "Set a buy alert near $175 for improved margin of safety.",
+          ],
+          watchlist_triggers: ["Gross margin rebound above 44%", "Sustained cocoa pullback"],
+          horizon_fit: "Best suited for 3-5 year defensive dividend investors.",
+        },
+      },
+    };
+
+    const { rerender } = render(<AnalysisSummaryView entry={entry} embedded showHeader={false} />);
+
+    // Clear BUY / HOLD / SELL call (never WATCH)
+    expect(screen.getAllByText("HOLD").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("WATCH")).toBeNull();
+    expect(screen.getByText("72% conviction")).toBeVisible();
+
+    // Committee votes & thesis
+    expect(screen.getByText("Fundamentals:")).toBeVisible();
+    expect(screen.getByText("Sentiment:")).toBeVisible();
+    expect(screen.getByText("Valuation:")).toBeVisible();
+    expect(
+      screen.getByText(
+        "HSY is a quality compounder trading at a discount, but near-term margin pressure warrants a disciplined HOLD."
+      )
+    ).toBeVisible();
+
+    // Committee boilerplate stripped from pillar descriptions
+    expect(
+      screen.queryByText(/After 2 rounds of analysis, the committee has reached a unanimous decision/i)
+    ).toBeNull();
+    expect(screen.getByText(/Key market signals: Q4 margin guidance/i)).toBeVisible();
+
+    // Price targets, key valuation multiples, bull/bear, action plan & triggers
+    expect(screen.getByText("Analyst Price Targets")).toBeVisible();
+    expect(screen.getByText(/Consensus across 22 Wall Street analysts/i)).toBeVisible();
+    expect(screen.getByText("Median $210.00")).toBeVisible();
+    expect(screen.getByText("At analysis $186.50")).toBeVisible();
+    expect(screen.getByText(/Yahoo Finance · Retrieved/)).toBeVisible();
+    expect(screen.getByText("$1.8B")).toBeVisible();
+    expect(screen.getByText("+7.0%")).toBeVisible();
+    expect(screen.getByText("19.4x")).toBeVisible();
+    expect(screen.getByText("Bull Case")).toBeVisible();
+    expect(screen.getByText("Key Risks")).toBeVisible();
+    expect(screen.getByText("Recommended Action Plan")).toBeVisible();
+    expect(screen.getByText("What Would Change This Call")).toBeVisible();
+    expect(screen.getByText("What to consider")).toBeVisible();
+
+    rerender(<AnalysisSummaryView entry={{
+      ...entry,
+      confidence: 0,
+      raw_card: { ...entry.raw_card, analysis_degraded: true,
+        degraded_agents: ["fundamental", "market sources", "sentiment", "valuation"] },
+    }} embedded showHeader={false} />);
+    expect(screen.getAllByText("REVIEW")[0]).toBeVisible();
+    expect(screen.queryByText("0% conviction")).toBeNull();
+    expect(screen.queryByText(/Hold HSY while cocoa input margins normalize/)).toBeNull();
+    expect(screen.queryByText(/warrants a disciplined HOLD/)).toBeNull();
+    expect(screen.queryByText("Recommended Action Plan")).toBeNull();
+    expect(screen.queryByText("Fundamentals:")).toBeNull();
+    expect(screen.queryByText("Sentiment:")).toBeNull();
+    expect(screen.queryByText("Valuation:")).toBeNull();
+    expect(screen.getByText("Median $210.00")).toBeVisible();
+
+  });
+
+  it("withholds a saved fair value comparison when the quote and target currencies differ", () => {
+    const entry: AnalysisHistoryEntry = {
+      ticker: "TEST",
+      timestamp: "2026-12-07T22:57:00Z",
+      decision: "hold",
+      confidence: 0.6,
+      consensus_reached: false,
+      agent_votes: {},
+      final_statement: "Monitor earnings.",
+      raw_card: {
+        market_snapshot: { last_price: 100, currency: "USD" },
+        fair_value_label: "Undervalued",
+        fair_value_score: 8.6,
+        fair_value_gap_pct: 14.5,
+        price_targets: { base_case: 114.5 },
+        price_target_consensus: { currency: "CAD" },
+      },
+    };
+    const { rerender } = render(<AnalysisSummaryView entry={entry} />);
+    expect(screen.getByText("The saved quote and analyst target use different currencies.")).toBeVisible();
+    expect(screen.getByText("Analyst Price Targets")).toBeVisible();
+    expect(screen.queryByText(/14[.]5%/)).toBeNull();
+    expect(screen.queryByText("Undervalued")).toBeNull();
+
+    rerender(<AnalysisSummaryView entry={{
+      ...entry,
+      raw_card: { ...entry.raw_card, price_targets: {}, price_target_consensus: undefined },
+    }} />);
+    expect(screen.getByText("+14.5% vs fair value at analysis")).toBeVisible();
+    expect(screen.getByText("Undervalued")).toBeVisible();
+  });
+
+  it("supports Gainers & Losers / Most Active tab switching and row expansion when showControls is enabled", () => {
+    const makeRow = (symbol: string, changePct: number) => ({
+      symbol,
+      companyName: `${symbol} Corp`,
+      price: 120,
+      changePct,
+      volume: 12_500_000,
+      sparkline: [115, 117, 118, 120],
+      degraded: false,
+      asOf: "2026-12-07T16:00:00Z",
+    });
+
+    const groups = {
+      gain: [
+        makeRow("NVDA", 5.2),
+        makeRow("AVGO", 4.1),
+        makeRow("META", 3.4),
+        makeRow("MSFT", 2.9),
+      ],
+      lose: [
+        makeRow("INTC", -4.8),
+        makeRow("NKE", -3.2),
+        makeRow("BA", -2.5),
+        makeRow("PFE", -1.9),
+      ],
+      active: [makeRow("TSLA", 1.8), makeRow("AAPL", 0.9)],
+    };
+
+    const onSelect = vi.fn();
+    render(<OneMarketMovers groups={groups} onSelect={onSelect} showControls />);
+
+    // Default shows top 3 gainers & losers, hiding 4th row until expanded
+    expect(screen.getByText("NVDA")).toBeVisible();
+    expect(screen.queryByText("MSFT")).toBeNull();
+
+    // Expand to show more movers
+    fireEvent.click(screen.getByRole("button", { name: /Show more movers/i }));
+    expect(screen.getByText("MSFT")).toBeVisible();
+    expect(screen.getByText("PFE")).toBeVisible();
+
+    // Switch to Most Active tab
+    fireEvent.click(screen.getByRole("tab", { name: "Most Active" }));
+    expect(screen.getByText("TSLA")).toBeVisible();
+    expect(screen.getByText("AAPL")).toBeVisible();
+  });
+
+
+  it("keeps Most Active available when a balanced India view has no losing quotes", () => {
+    const active = Array.from({ length: 8 }, (_, index) => ({
+      symbol: "NSE" + (index + 1),
+      company_name: "NSE company " + (index + 1),
+      volume: 8000 - index,
+      price: 100,
+      change_pct: 1,
+    }));
+    const payload = { movers: { gainers: active, losers: [], active } } as KaiHomeInsightsV2;
+    const onSelect = vi.fn();
+    render(<OneMarketMovers groups={toMoverGroups(payload, 8)} balanced linkable={false} showControls onSelect={onSelect} />);
+    expect(screen.getByText("Movers are not available right now.")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Most Active" }));
+    expect(screen.getByText("NSE5")).toBeVisible();
+    expect(screen.queryByText("NSE8")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Show more movers/i }));
+    fireEvent.click(screen.getByText("NSE8"));
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ symbol: "NSE8" }));
+  });
+});

@@ -376,7 +376,7 @@ export async function expectMarketLocalTimes(page: Page, localTime: string): Pro
   for (const name of ["Gainers", "Losers"]) {
     await expect(movers.getByRole("region", { name, exact: true }).getByRole("button")).toHaveCount(3);
   }
-  await expect(movers.getByRole("button")).toHaveCount(6);
+  await expect(movers.locator("button[data-market-mover-rank]")).toHaveCount(6);
   await expect(movers.locator("[data-market-mover-freshness]")).toContainText(localTime);
   await expect(page.locator("body")).not.toContainText(/\bcached\b/i);
   const index = page.getByRole("button", { name: /^S&P 500:/ });
@@ -408,8 +408,18 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       await search.fill("Berkshire");
       await expect(stocks.getByTestId("market-pick-row")).toHaveCount(1);
       const row = stocks.getByTestId("market-pick-row").first();
-      const typography = await row.locator("[data-stock-name]").evaluate(el => ({ family: getComputedStyle(el).fontFamily, size: getComputedStyle(el).fontSize, weight: getComputedStyle(el).fontWeight }));
-      expect(typography.family).toContain("Plus Jakarta Sans");
+      const typography = await row.locator("[data-stock-name]").evaluate(el => {
+        const style = getComputedStyle(el);
+        const primaryFamily = (family: string) => family.split(",")[0].trim().replace(/["']/g, "");
+        return {
+          family: primaryFamily(style.fontFamily),
+          bodyFamily: primaryFamily(getComputedStyle(document.body).getPropertyValue("--font-app-body")),
+          size: style.fontSize,
+          weight: style.fontWeight,
+        };
+      });
+      expect(typography.bodyFamily).not.toBe("");
+      expect(typography.family).toBe(typography.bodyFamily);
       expect(typography.size).toBe("14px");
       expect(typography.weight).toBe("550");
       await row.click();
