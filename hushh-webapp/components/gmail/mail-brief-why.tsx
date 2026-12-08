@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronLeft } from "@/components/icons";
@@ -15,6 +15,7 @@ import {
   mailReadFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
 import { readableEmailText } from "@/lib/mail/readable-email-text";
+import { MailLinkedText } from "./mail-linked-text";
 import styles from "./mail-brief.module.css";
 import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import mailStyles from "./mail-workspace.module.css";
@@ -46,15 +47,16 @@ function Marked({ text, quote }: { text: string; quote: string }) {
     const match = new RegExp(escaped.join("\\s+"), "i").exec(text);
     return match ? { start: match.index, end: match.index + match[0].length } : null;
   }, [text, quote]);
-  if (!parts) return <>{text}</>;
   return (
-    <Fragment>
-      {text.slice(0, parts.start)}
-      <mark className={styles.mark} data-testid="brief-quote-mark">
-        {text.slice(parts.start, parts.end)}
-      </mark>
-      {text.slice(parts.end)}
-    </Fragment>
+    <MailLinkedText
+      text={text}
+      mark={parts}
+      renderMark={(children) => (
+        <mark className={styles.mark} data-testid="brief-quote-mark">
+          {children}
+        </mark>
+      )}
+    />
   );
 }
 
