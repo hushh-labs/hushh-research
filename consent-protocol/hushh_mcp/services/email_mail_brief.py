@@ -32,7 +32,7 @@ ANALYSIS_CATEGORIES: tuple[AnalysisCategory, ...] = (
     "security_alerts",
 )
 FindingState = Literal["active", "completed", "cancelled", "rescheduled", "unclear"]
-_SOURCE_REF = r"^mail:(?:[1-9]|1[0-9]|2[0-5])$"
+_SOURCE_REF = r"^mail:(?:[1-9]|[1-4][0-9]|50)$"
 _TIME_LIMIT = 40
 
 # How each category reads: "No {none} found", "1 {one} found:", "2 {many} found:"
@@ -73,7 +73,7 @@ class MailAnalysisFinding(BaseModel):
 
 class MailAnalysisAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    findings: list[MailAnalysisFinding] = Field(default_factory=list, max_length=12)
+    findings: list[MailAnalysisFinding] = Field(default_factory=list, max_length=25)
 
 
 class MailBriefItem(BaseModel):
@@ -94,16 +94,16 @@ class MailBriefItem(BaseModel):
 class MailBriefSender(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     name: str = Field(min_length=1, max_length=160)
-    messages: int = Field(ge=1, le=25)
-    unread: int = Field(ge=0, le=25)
+    messages: int = Field(ge=1, le=50)
+    unread: int = Field(ge=0, le=50)
 
 
 class MailBriefCoverage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    checked: int = Field(ge=0, le=25)
-    analyzed: int = Field(ge=0, le=25)
-    unreadable: int = Field(ge=0, le=25)
-    unnamed_sender_messages: int = Field(ge=0, le=25)
+    checked: int = Field(ge=0, le=50)
+    analyzed: int = Field(ge=0, le=50)
+    unreadable: int = Field(ge=0, le=50)
+    unnamed_sender_messages: int = Field(ge=0, le=50)
     more_mail_outside_page: bool
     text_shortened: bool
 
@@ -118,7 +118,7 @@ class MailBrief(BaseModel):
     failed: list[AnalysisCategory] = Field(default_factory=list, max_length=5)
     counts_by_category: dict[AnalysisCategory, int]
     items: list[MailBriefItem] = Field(default_factory=list, max_length=60)
-    senders: list[MailBriefSender] = Field(default_factory=list, max_length=25)
+    senders: list[MailBriefSender] = Field(default_factory=list, max_length=50)
     coverage: MailBriefCoverage
 
 
@@ -176,21 +176,54 @@ def _sender_line(senders: list[dict[str, Any]], unnamed: int) -> str | None:
     return f"Mail in this page came from {listing}."
 
 
+_SECTION_TITLES: dict[AnalysisCategory, str] = {
+    "action_items": "Action items",
+    "personal_info": "Requests for your details",
+    "payments_due": "Payments due",
+    "security_alerts": "Security notices",
+    "meetings": "Meetings in Mail",
+}
+
+
+def _safe_link_label(text: str) -> str:
+    return text.replace("[", "(").replace("]", ")").strip()
+
+
+def _format_finding_bullet(finding: dict[str, Any], row: dict[str, Any]) -> str:
+    ordinal = finding["source_ref"].split(":")[1]
+    sender = _display_name(row.get("sender"))
+    subject = _without_addresses(row.get("subject"), 120)
+    detail = _without_addresses(finding.get("detail"), 280) or subject or "Needs attention"
+    label = _safe_link_label(subject or sender or "Open email")
+    link = f"[{label}](#one-mail-read-{ordinal})"
+    actions: list[str] = []
+    state = finding.get("state")
+    if state in {"active", "unclear", "rescheduled"}:
+        actions.append(f"[Draft reply](#one-mail-reply-{ordinal})")
+        if finding["category"] in {"action_items", "payments_due"}:
+            actions.append(f"[Add to tasks](#one-mail-todo-{ordinal})")
+    action_tail = f" ({' · '.join(actions)})" if actions else ""
+    prefix = f"**{sender}** · {link}" if sender else f"**{link}**"
+    state_tag = f" [{state}]" if state in {"completed", "cancelled", "rescheduled"} else ""
+    return f"- {prefix}{state_tag}: {detail}{action_tail}"
+
+
 def _category_lines(
-    category: AnalysisCategory, failed: list[AnalysisCategory], findings: list[dict[str, Any]]
+    category: AnalysisCategory,
+    failed: list[AnalysisCategory],
+    findings: list[dict[str, Any]],
+    by_ref: dict[str, dict[str, Any]],
 ) -> list[str]:
-    nothing, one, many, failed_name = CATEGORY_LABELS[category]
+    _, _, _, failed_name = CATEGORY_LABELS[category]
     if category in failed:
-        return [f"I couldn't complete the {failed_name} analysis."]
+        return [f"Couldn't finish checking {failed_name}."]
     matches = [finding for finding in findings if finding["category"] == category]
     if not matches:
-        return [f"No {nothing} found among the messages checked."]
+        return []
+    heading = f"**{_SECTION_TITLES[category]} ({len(matches)})**"
     return [
-        f"{len(matches)} {one if len(matches) == 1 else many} found:",
-        *(
-            f"• {match['detail']} (email {match['source_ref'].split(':')[1]}; {match['state']})"
-            for match in matches
-        ),
+        heading,
+        *(_format_finding_bullet(match, by_ref.get(match["source_ref"], {})) for match in matches),
     ]
 
 
@@ -202,22 +235,39 @@ def _answer_text(
     coverage: dict[str, Any],
     senders: list[dict[str, Any]],
     unnamed: int,
+    by_ref: dict[str, dict[str, Any]],
 ) -> str:
-    lines = [f"I checked {coverage['assessed']} Mail messages in this bounded page."]
-    sender_line = _sender_line(senders, unnamed)
-    if sender_line is not None:
-        lines.append(sender_line)
+    open_count = sum(1 for item in findings if item.get("state") not in {"completed", "cancelled"})
+    assessed = int(coverage.get("assessed") or 0)
+    if open_count:
+        lead = (
+            f"{open_count} item needs your attention across {assessed} recent emails."
+            if open_count == 1
+            else f"{open_count} items need your attention across {assessed} recent emails."
+        )
+    elif failed:
+        lead = f"Checked {assessed} recent emails; nothing open stood out in the checks that completed."
+    else:
+        lead = f"Nothing urgent needs your attention across {assessed} recent emails."
+    sections: list[str] = [lead]
     for category in requested:
-        lines.extend(_category_lines(category, failed, findings))
-    if "meetings" in requested:
-        lines.append("These are findings from Mail, not a check of your Calendar.")
+        block = _category_lines(category, failed, findings, by_ref)
+        if block:
+            sections.append("\n".join(block))
+    if not findings:
+        sender_line = _sender_line(senders, unnamed)
+        if sender_line is not None:
+            sections.append(sender_line)
+    notes: list[str] = []
     if coverage.get("matches_beyond_page") or coverage.get("items_omitted"):
-        lines.append("More matching mail may be outside this page.")
-    if coverage.get("content_shortened"):
-        lines.append("Some message text was shortened; open the original for the full text.")
+        notes.append(
+            "Older mail exists beyond this recent sweep. [Check older mail](#one-mail-older)"
+        )
     if coverage["analysis_unassessable"]:
-        lines.append("Some messages had no readable text and were not analyzed.")
-    return "\n\n".join(lines)
+        notes.append("Some messages had no readable text.")
+    if notes:
+        sections.append(" ".join(notes))
+    return "\n\n".join(sections)
 
 
 def _brief_item(finding: dict[str, Any], row: dict[str, Any]) -> MailBriefItem:
@@ -307,6 +357,7 @@ def mail_analysis_outcome(
     for finding in findings:
         by_ref.setdefault(finding["source_ref"], []).append(finding)
     senders, unnamed = _senders(rows)
+    rows_by_ref = {row["source_ref"]: row for row in rows}
     text = _answer_text(
         requested=requested,
         failed=failed,
@@ -314,6 +365,7 @@ def mail_analysis_outcome(
         coverage=coverage,
         senders=senders,
         unnamed=unnamed,
+        by_ref=rows_by_ref,
     )
     brief = _brief(
         rows=rows,

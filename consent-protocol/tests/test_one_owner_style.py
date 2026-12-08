@@ -71,6 +71,22 @@ def test_section_renders_server_templates_and_quotes_owner_text():
     assert HEADER not in _instruction({})
 
 
+def test_agent_name_stays_distinct_from_owner_preferred_name():
+    # Self-heal legacy onboarding collision where preferred_name equals agent_name.
+    collided = owner_style_instruction(
+        _state({"agent_name": "Jhumma", "preferred_name": "Jhumma"}).get
+    )
+    assert 'you are "Jhumma", the owner\'s private agent' in collided
+    assert 'never address the owner as "Jhumma"' in collided
+    assert '- Name: address the owner as "Jhumma"' not in collided
+
+    distinct = owner_style_instruction(
+        _state({"agent_name": "Jhumma", "preferred_name": "Kushal"}).get
+    )
+    assert 'you are "Jhumma"' in distinct
+    assert '- Name: address the owner as "Kushal"' in distinct
+
+
 def test_style_section_is_bounded_at_the_schema_maximum():
     # Measured 2026-10-01 with the local Gemini tokenizer: the maximal section is
     # 1,087 characters (351 tokens); the empty-state composed instruction moved

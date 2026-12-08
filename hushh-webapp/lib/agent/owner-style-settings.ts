@@ -21,6 +21,7 @@
  * client can import it without the PKM write path.
  */
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
+import { ONE_NAME_MAX_LENGTH, oneNameFromIdentity } from "@/lib/agent/one-name-preference";
 
 export const OWNER_STYLE_DOMAIN = "identity" as const;
 export const OWNER_STYLE_BRANCH = "communication_preferences" as const;
@@ -28,6 +29,7 @@ export const OWNER_STYLE_BRANCH = "communication_preferences" as const;
 export const OWNER_STYLE_SETTINGS_SOURCE = "one_settings_communication_preferences" as const;
 
 export const PREFERRED_NAME_MAX = 64;
+export const AGENT_NAME_MAX = ONE_NAME_MAX_LENGTH;
 export const STYLE_NOTE_MAX = 280;
 
 export const OWNER_STYLE_TONES = ["direct", "warm", "casual", "formal", "executive"] as const;
@@ -42,6 +44,7 @@ export type OwnerStyleLanguage = (typeof OWNER_STYLE_LANGUAGES)[number];
 
 /** The closed request shape. An absent key means "no preference". */
 export type OwnerStyleSettings = {
+  agent_name?: string;
   preferred_name?: string;
   tone?: OwnerStyleTone;
   length?: OwnerStyleLength;
@@ -127,6 +130,8 @@ export function ownerStyleFromBranch(raw: unknown): OwnerStyleSettings {
   if (!branch) return {};
   const legacy = typeof branch.reply_style === "string" ? LEGACY_REPLY_STYLE[branch.reply_style] : undefined;
   const settings: OwnerStyleSettings = {};
+  const agentName = boundedText(branch.agent_name, AGENT_NAME_MAX);
+  if (agentName) settings.agent_name = agentName;
   const name = boundedText(branch.preferred_name, PREFERRED_NAME_MAX);
   if (name) settings.preferred_name = name;
   const tone = isOneOf(OWNER_STYLE_TONES, branch.tone) ? branch.tone : legacy?.tone;
@@ -141,14 +146,43 @@ export function ownerStyleFromBranch(raw: unknown): OwnerStyleSettings {
 }
 
 /**
+ * Combine communication_preferences with the custom agent display name stored in
+ * identity._private_agent_preferences. Also self-heals legacy onboarding accounts
+ * where the agent's custom name was accidentally saved as preferred_name.
+ */
+export function ownerStyleFromIdentityDomain(identityData: unknown): OwnerStyleSettings {
+  const domain = asRecord(identityData);
+  const settings = ownerStyleFromBranch(domain?.[OWNER_STYLE_BRANCH]);
+  const agentName = oneNameFromIdentity(domain);
+  if (agentName) {
+    settings.agent_name = agentName;
+    if (
+      settings.preferred_name &&
+      settings.preferred_name.trim().toLowerCase() === agentName.trim().toLowerCase()
+    ) {
+      delete settings.preferred_name;
+    }
+  }
+  return settings;
+}
+
+/**
  * The request field, or undefined when nothing is set. The style text goes into
  * One's prompt verbatim, so a name or note that holds a secret (Secrets:
  * never sent to a model) is left out of the turn; Settings still shows it.
  */
 export function ownerStyleRequestField(settings: OwnerStyleSettings | null | undefined): OwnerStyleSettings | undefined {
   const clean = ownerStyleFromBranch(settings);
+  if (containsSecretSpan(clean.agent_name)) delete clean.agent_name;
   if (containsSecretSpan(clean.preferred_name)) delete clean.preferred_name;
   if (containsSecretSpan(clean.owner_style_note)) delete clean.owner_style_note;
+  if (
+    clean.agent_name &&
+    clean.preferred_name &&
+    clean.agent_name.trim().toLowerCase() === clean.preferred_name.trim().toLowerCase()
+  ) {
+    delete clean.preferred_name;
+  }
   return Object.keys(clean).length ? clean : undefined;
 }
 
