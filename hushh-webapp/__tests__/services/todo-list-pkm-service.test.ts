@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/services/personal-knowledge-model-service", () => ({
-  PersonalKnowledgeModelService: { loadDomainData: vi.fn() },
+  PersonalKnowledgeModelService: { loadDomainData: vi.fn(), loadDomainSnapshot: vi.fn() },
 }));
 
 vi.mock("@/lib/services/pkm-write-coordinator", () => ({
@@ -112,6 +112,28 @@ describe("Goals sharing the encrypted task domain", () => {
     });
     const cleared = await save.mock.calls[3]![0].build({ ...coordinatorContext, currentDomainData: third.domainData });
     expect(readGoals(cleared.domainData)[0]).toMatchObject({ targetDate: null, taskIds: [task.id] });
+  });
+
+  it("checks the durable draft against a fresh owner snapshot after an uncertain save", async () => {
+    const draftId = "12345678-1234-4123-8123-123456789abc";
+    const savedGoal = { ...goal, id: "goal_" + draftId };
+    vi.mocked(PersonalKnowledgeModelService.loadDomainSnapshot).mockResolvedValueOnce({
+      snapshot: null, data: goalDomain([savedGoal]),
+    });
+    await expect(GoalsPkmService.findByDraft({ ...persistence, draftId })).resolves.toEqual(savedGoal);
+    expect(PersonalKnowledgeModelService.loadDomainSnapshot).toHaveBeenCalledWith({
+      ...persistence, domain: TODO_LIST_PKM_DOMAIN, force: true,
+    });
+    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
+  });
+
+  it("identifies a missing task before the first save can write a goal", async () => {
+    vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockImplementationOnce(async ({ build }) => {
+      expect(() => build({ ...coordinatorContext, currentDomainData: goalDomain([], []) })).toThrow("task_unavailable");
+      return { success: false, saveState: "failed", fullBlob: {} };
+    });
+    await expect(GoalsPkmService.create({ title: goal.title, outcome: goal.outcome, taskIds: [task.id] }, goalPersistence))
+      .resolves.toMatchObject({ result: { success: false }, rejection: "task_unavailable" });
   });
 
   it("creates one unscheduled goal identity across retries without overwriting other goals", async () => {
