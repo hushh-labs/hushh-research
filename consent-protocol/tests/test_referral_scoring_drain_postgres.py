@@ -6,7 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 from uuid import uuid4
 
 import pytest
@@ -127,9 +127,10 @@ def test_source_completion_reaches_matrix_through_drain_despite_recovery_budget(
         elapsed[0] = deadline
 
     monkeypatch.setattr(routes, "reconcile_pending_activity", backlog_consumes_budget)
-    monkeypatch.setattr(routes, "claim_due_scoring_jobs", lambda *_: [])
-    optional_publication = Mock()
-    monkeypatch.setattr(routes, "publish_dashboard_state", optional_publication)
+    claim = Mock(return_value=[])
+    monkeypatch.setattr(routes, "claim_due_scoring_jobs", claim)
+    reserved_publication = Mock()
+    monkeypatch.setattr(routes, "publish_dashboard_state", reserved_publication)
     app = FastAPI()
     app.include_router(routes.router)
     with TestClient(app) as client:
@@ -146,7 +147,11 @@ def test_source_completion_reaches_matrix_through_drain_despite_recovery_budget(
                 lifecycle._sent_mail(db, "owner", "provider-confirmed-send")
             else:
                 assert published["snapshotId"] == snapshot_id
-    optional_publication.assert_not_called()
+    # The Main drain contract reserves time for final publication even when
+    # recovery exhausts the optional work budget. Early real publication above
+    # must still reach Matrix without relying on this reserved publisher.
+    assert reserved_publication.call_args_list == [call(), call()]
+    claim.assert_not_called()
     with db.connect() as connection:
         assert (
             connection.execute(text("SELECT COUNT(*) FROM one_referral_activity_receipts")).scalar()

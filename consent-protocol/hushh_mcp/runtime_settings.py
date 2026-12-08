@@ -1041,9 +1041,43 @@ def pod_hub_expected_audience() -> str:
     return _clean_env("HUSSH_HUB_BASE_URL").rstrip("/")
 
 
+_DARK_STAGE_API_HOSTS: frozenset[str] = frozenset(
+    {
+        "stage.api.hussh.ai",
+        "stage.api.hussh.si",
+        "stage.api.hushh.ai",
+        "stage.api.hushh.si",
+    }
+)
+
+
 def pod_hub_stage_base_url() -> str:
     """Explicit dark-stage Hub origin used alongside ``HUSSH_HUB_BASE_URL`` in production."""
     return _clean_env("HUSSH_STAGE_HUB_BASE_URL").rstrip("/")
+
+
+def is_dark_stage_hub_host(
+    raw_host: str | None, *, configured_stage_url: str | None = None
+) -> bool:
+    """Return True when ``raw_host`` matches the configured dark-stage Hub host or stage API alias."""
+    stage_url = (
+        configured_stage_url.strip().rstrip("/")
+        if configured_stage_url is not None
+        else pod_hub_stage_base_url()
+    )
+    if not stage_url or not raw_host:
+        return False
+    from urllib.parse import urlsplit  # noqa: PLC0415
+
+    stage_host = (urlsplit(stage_url).hostname or "").strip().lower()
+    if not stage_host:
+        return False
+    req_text = str(raw_host).strip().lower()
+    candidate = req_text if "://" in req_text else f"https://{req_text}"
+    req_host = (urlsplit(candidate).hostname or "").strip().lower()
+    if not req_host:
+        return False
+    return req_host == stage_host or req_host in _DARK_STAGE_API_HOSTS
 
 
 def pod_hub_stage_audience_for_host(raw_host: str | None) -> str | None:
@@ -1051,21 +1085,13 @@ def pod_hub_stage_audience_for_host(raw_host: str | None) -> str | None:
 
     Reads only Cloud Run's preserved ``Host`` header (never ``X-Forwarded-Host``) so an
     immutable production revision can authenticate dark-stage sandbox pods on
-    ``stage---consent-protocol-*.run.app`` and promote cleanly to 100% live traffic
-    without rebuilding or relaxing Ed25519 audience checks.
+    ``stage---consent-protocol-*.run.app`` or ``stage.api.hussh.ai`` and promote cleanly
+    to 100% live traffic without rebuilding or relaxing Ed25519 audience checks.
     """
     stage_url = pod_hub_stage_base_url()
-    if not stage_url or not raw_host:
+    if not is_dark_stage_hub_host(raw_host, configured_stage_url=stage_url):
         return None
-    from urllib.parse import urlsplit  # noqa: PLC0415
-
-    stage_host = (urlsplit(stage_url).hostname or "").strip().lower()
-    if not stage_host:
-        return None
-    req_text = str(raw_host).strip().lower()
-    candidate = req_text if "://" in req_text else f"https://{req_text}"
-    req_host = (urlsplit(candidate).hostname or "").strip().lower()
-    return stage_url if req_host and req_host == stage_host else None
+    return stage_url
 
 
 def pod_mode() -> bool:

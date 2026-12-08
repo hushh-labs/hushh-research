@@ -189,6 +189,39 @@ def test_authorized_drain_with_no_due_jobs_is_a_clean_no_op(client, monkeypatch)
     process.assert_not_called()
 
 
+@pytest.mark.parametrize("busy_stage", ["reconciliation", "scoring"])
+def test_busy_drain_reserves_time_to_publish_standings(client, monkeypatch, busy_stage):
+    monkeypatch.setattr(routes, "_verify_referral_scoring_drain_oidc_token", lambda *_: _claims())
+    clock = [0.0]
+    monkeypatch.setattr(routes.time, "monotonic", lambda: clock[0])
+
+    def exhaust_work_budget(*_args):
+        clock[0] = 33.0
+        return {"status": "completed"}
+
+    if busy_stage == "reconciliation":
+        monkeypatch.setattr(routes, "reconcile_pending_activity", exhaust_work_budget)
+    claim = Mock(return_value=[{"job_id": "job-1"}, {"job_id": "job-2"}])
+    process = Mock(side_effect=exhaust_work_budget)
+    publish = Mock(return_value=2)
+    monkeypatch.setattr(routes, "claim_due_scoring_jobs", claim)
+    monkeypatch.setattr(routes, "process_one_job", process)
+    monkeypatch.setattr(routes, "publish_dashboard_state", publish)
+
+    response = client.post(PATH, headers=_authorized_headers())
+
+    assert response.status_code == 200
+    publish.assert_called_once()
+    routes.publish_leaderboard_snapshot.assert_called_once_with()
+    if busy_stage == "reconciliation":
+        claim.assert_not_called()
+        process.assert_not_called()
+    else:
+        claim.assert_called_once()
+        process.assert_called_once_with({"job_id": "job-1"})
+        assert response.json()["outcomes"]["completed"] == 1
+
+
 def test_publication_precedes_recovery_and_survives_an_exhausted_work_budget(client, monkeypatch):
     monkeypatch.setattr(routes, "_verify_referral_scoring_drain_oidc_token", lambda *_: _claims())
     elapsed = [0.0]
@@ -210,9 +243,25 @@ def test_publication_precedes_recovery_and_survives_an_exhausted_work_budget(cli
     response = client.post(PATH, headers=_authorized_headers())
 
     assert response.status_code == 200
-    assert calls == ["publish", "reconcile", "claim"]
+    assert calls == ["publish", "reconcile"]
     process.assert_not_called()
-    routes.publish_dashboard_state.assert_not_called()
+    routes.publish_dashboard_state.assert_called_once_with()
+
+
+def test_failed_publication_never_reports_a_successful_drain(client, monkeypatch):
+    monkeypatch.setattr(routes, "_verify_referral_scoring_drain_oidc_token", lambda *_: _claims())
+    monkeypatch.setattr(routes, "claim_due_scoring_jobs", Mock(return_value=[]))
+    monkeypatch.setattr(
+        routes, "publish_dashboard_state", Mock(side_effect=RuntimeError("private database error"))
+    )
+
+    response = client.post(PATH, headers=_authorized_headers())
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "REFERRAL_SCORING_DRAIN_UNAVAILABLE"
+    assert response.headers["Retry-After"] == "5"
+    assert "no-store" in response.headers["Cache-Control"]
+    assert "private database error" not in response.text
 
 
 def test_failed_publication_refuses_before_optional_work_and_is_retryable(client, monkeypatch):
@@ -231,6 +280,7 @@ def test_failed_publication_refuses_before_optional_work_and_is_retryable(client
     assert response.headers["Retry-After"] == "5"
     assert response.json()["detail"]["code"] == "REFERRAL_SCORING_DRAIN_UNAVAILABLE"
     assert "database unavailable" not in response.text
+    assert "no-store" in response.headers["Cache-Control"]
     routes.reconcile_pending_activity.assert_not_called()
     claim.assert_not_called()
     routes.publish_dashboard_state.assert_not_called()

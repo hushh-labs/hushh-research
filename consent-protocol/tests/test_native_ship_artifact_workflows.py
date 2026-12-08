@@ -677,3 +677,28 @@ def test_production_archive_overlaps_deploy_but_upload_joins_exact_healthy_relea
     uat = _workflow("deploy-uat-implementation.yml")
     assert "release" not in uat["jobs"] and "cadence" not in uat["jobs"]
     assert uat["jobs"]["deploy"]["concurrency"]["group"] == "deploy-uat"
+
+
+def test_ios_dark_stage_target_uses_prod_authority_and_never_attaches_public_appstore() -> None:
+    workflow = _workflow("release-ios-appstore.yml")
+    triggers = workflow.get("on") or workflow.get(True)
+    options = triggers["workflow_dispatch"]["inputs"]["backend_target"]["options"]
+    assert "stage_dark" in options
+    prepare = workflow["jobs"]["prepare"]
+    assert "inputs.backend_target != 'stage_dark'" in prepare["if"]
+    steps = _steps(workflow, "release")
+    routing = _named(steps, "Read production routing contract")
+    assert "env.BACKEND_TARGET == 'stage_dark'" in routing["if"]
+    assert 'PROD_BACKEND_URL="https://stage.api.hussh.ai"' in routing["run"]
+    assert 'PROD_APP_URL="https://stage.one.hussh.ai"' in routing["run"]
+    assert "GOOGLE_IOS_CONNECTOR_CLIENT_ID" in routing["run"]
+    materialize = _named(steps, "Materialize frontend contract + native Firebase config")
+    assert "NEXT_PUBLIC_GOOGLE_IOS_CONNECTOR_CLIENT_ID" in materialize["run"]
+    provenance = _named(steps, "Verify matching production backend revision")
+    assert "env.BACKEND_TARGET == 'stage_dark'" in provenance["if"]
+    assert 'select(.tag == "stage")' in provenance["run"]
+    assert "https://stage.api.hussh.ai" in provenance["run"]
+    symbols = _named(steps, "Assert the archive ships our own debug symbols")
+    assert "WebRTC" in symbols["run"]
+    prepare_prod = (ROOT / "hushh-webapp/scripts/native/prepare-ios-prod-archive.mjs").read_text()
+    assert "NEXT_PUBLIC_GOOGLE_IOS_CONNECTOR_CLIENT_ID" in prepare_prod

@@ -961,7 +961,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF_NAME" = main
           [[ "$UPLOAD_RUN_ID" =~ ^[0-9]+$ ]]
-          if [[ "$SOURCE_BRANCH" != main || -n "$REQUESTED_SHA" || -n "$REQUESTED_VERSION" || "$DRY_RUN" == true || "$REQUIRE_HARDWARE" == true || "$RUN_CORE_TESTS" == true ]]; then
+          if [[ ( "$SOURCE_BRANCH" != uat && "$SOURCE_BRANCH" != main ) || -n "$REQUESTED_SHA" || -n "$REQUESTED_VERSION" || "$DRY_RUN" == true || "$REQUIRE_HARDWARE" == true || "$RUN_CORE_TESTS" == true ]]; then
             echo "Existing-upload recovery cannot change source/version or accept build-only options. Supply upload_run_id only." >&2
             exit 1
           fi
