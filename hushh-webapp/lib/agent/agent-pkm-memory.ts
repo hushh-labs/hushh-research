@@ -20,7 +20,7 @@ import {
   AgentPkmContextStore,
   type AgentPkmContextCoverage,
 } from "@/lib/agent/agent-pkm-context-store";
-import { OWNER_STYLE_DOMAIN, OWNER_STYLE_BRANCH, ownerStyleFromBranch, ownerStyleRequestField, type OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
+import { OWNER_STYLE_DOMAIN, ownerStyleFromIdentityDomain, ownerStyleRequestField, type OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import type { ReceiptCanonicalIndex } from "@/lib/profile/gmail-receipt-memory-index";
 import { isDegradedPreviewCard } from "@/lib/profile/pkm-agent-lab-preview";
@@ -1001,7 +1001,7 @@ export async function loadAgentPkmContext(params: {
           return { text: "", domains: [], totalAttributes: 0, updatedAt: null };
         const base = {
           ...markdownMemoryToAgentContext(peekMarkdownMemory(params.userId) ?? markdownMemory),
-          communicationPreferences: ownerStyleRequestField(ownerStyleFromBranch(style?.data?.[OWNER_STYLE_BRANCH])),
+          communicationPreferences: ownerStyleRequestField(ownerStyleFromIdentityDomain(style?.data)),
         };
         const context = params.markdownOnly ? base : withLiveMirrorFacts(params.userId, vaultEpoch, base);
         if (!isVaultSessionEpochCurrent(vaultEpoch) || !isMarkdownMemoryGenerationCurrent(memoryGeneration))
@@ -1065,8 +1065,8 @@ export function peekAgentPkmContext(params: {
   const vaultEpoch = snapshotVaultSessionEpoch();
   const base = {
     ...markdownMemoryToAgentContext(markdownMemory),
-    communicationPreferences: ownerStyleRequestField(ownerStyleFromBranch(
-      PkmDomainResourceService.peek({ userId: params.userId, domain: OWNER_STYLE_DOMAIN })?.data?.data?.[OWNER_STYLE_BRANCH],
+    communicationPreferences: ownerStyleRequestField(ownerStyleFromIdentityDomain(
+      PkmDomainResourceService.peek({ userId: params.userId, domain: OWNER_STYLE_DOMAIN })?.data?.data,
     )),
   };
   const context = params.markdownOnly ? base : withLiveMirrorFacts(params.userId, vaultEpoch, base);

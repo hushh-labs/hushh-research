@@ -30,6 +30,29 @@ function targetsNativeHttpProxy(href: string): boolean {
   }
 }
 
+/**
+ * Closed in-app Mail action anchor grammar (`#one-mail-read-2`,
+ * `#one-mail-reply-2`, `#one-mail-todo-2`, `#one-mail-older`).
+ * Keeps every follow-up inside One without exposing external Gmail URLs or
+ * allowing arbitrary prompt injection through untrusted hrefs.
+ */
+const IN_APP_MAIL_ACTION_PATTERN = /^#one-mail-(read|reply|todo)-([1-9]|[1-4][0-9]|50)$/i;
+
+export function parseInAppMailActionHref(href: string | null | undefined): string | null {
+  const url = normalizeHref(href);
+  if (!url) return null;
+  if (url.toLowerCase() === "#one-mail-older") {
+    return "Check older mail beyond the last 7 days.";
+  }
+  const match = IN_APP_MAIL_ACTION_PATTERN.exec(url);
+  if (!match) return null;
+  const action = match[1]!.toLowerCase();
+  const ordinal = match[2]!;
+  if (action === "read") return `Read email #${ordinal} in full.`;
+  if (action === "reply") return `Draft a reply to email #${ordinal}.`;
+  return `Add email #${ordinal} as a to-do item.`;
+}
+
 export function classifyChatHref(href: string | null | undefined): ChatHrefKind {
   const url = normalizeHref(href);
   if (!url) return "unsafe";
