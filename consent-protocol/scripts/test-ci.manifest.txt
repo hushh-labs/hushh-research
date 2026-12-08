@@ -444,6 +444,7 @@ tests/services/test_one_referral_program_settings_service.py
 tests/test_one_referral_scoring_points.py
 tests/services/test_one_referral_scoring_service.py
 tests/test_referral_scoring_drain_routes.py
+tests/test_referral_scoring_drain_postgres.py
 tests/test_one_referral_scoring_milestones.py
 tests/services/test_one_referral_circle_service.py
 tests/services/test_one_referral_rewards_service.py
@@ -1630,6 +1631,12 @@ tests/services/test_calendar_shared_availability.py
 
 # Referral transaction, privacy and concurrency contracts.
 tests/test_one_referral_lifecycle_postgres.py
+tests/test_one_referral_presence_postgres.py
+tests/test_one_referral_activation_postgres.py
+tests/test_configure_referral_uat_scoring_period.py
+tests/test_one_matrix_referral_period_reader_postgres.py
+tests/test_one_referral_period_recovery_postgres.py
+tests/services/test_one_referral_completion_coverage.py
 tests/test_referral_prize_activation_postgres.py
 
 # V1 request search, exact authority, and isolated checkout/refund lane.

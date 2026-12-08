@@ -29,6 +29,7 @@ import {
   useState,
 } from "react";
 import { AuthProvider } from "@/lib/firebase";
+import { useReferralPresence } from "@/lib/referral/use-referral-presence";
 import { ContactInvitationSessionProvider } from "@/components/connections/contact-invitation-session-provider";
 import { AzureReturnBootRecovery } from "@/components/connections/azure-return-boot-recovery";
 
@@ -273,7 +274,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { isAuthenticated, loading: authLoading, sessionVerificationRequired, userId } = useAuth();
+  const { user, isAuthenticated, loading: authLoading, sessionVerificationRequired, userId } = useAuth();
+  useReferralPresence(isAuthenticated && !authLoading && !sessionVerificationRequired ? user : null);
   const { isVaultUnlocked } = useVault();
   const profileReturnFocus = useRef<{ owner: string | null; target: HTMLElement } | null>(null);
   const [profilePaneResume, setProfilePaneResume] = useState<{

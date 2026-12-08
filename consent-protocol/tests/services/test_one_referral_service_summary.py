@@ -94,6 +94,8 @@ def _conn_with_relationships(all_statuses: list[str]):
             )
         if "pg_advisory_xact_lock" in sql:
             return _Result([])
+        if sql.strip() == "SELECT * FROM one_referral_active_period":
+            return _Result([])
         if "one_referral_attributions" in sql:
             assert "referral_code_id = CAST(:code_id AS UUID)" in sql
             assert params == {"uid": USER_ID, "code_id": _code_row().id}
@@ -102,7 +104,7 @@ def _conn_with_relationships(all_statuses: list[str]):
             return _Result([_policy_row()])
         if "one_referral_codes" in sql:
             return _Result([_code_row()])
-        if "one_referral_relationships" in sql:
+        if "one_referral_visible_relationships" in sql:
             if "LATERAL" in sql:
                 return _Result(detail_rows)
             return _Result(all_rows)

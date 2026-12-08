@@ -159,6 +159,8 @@ class _ProcessJobConnection:
     def execute(self, query, params=None):
         sql = str(query)
         params = params or {}
+        if sql.strip() == "SELECT * FROM one_referral_active_period":
+            return _Result([])
         if "SELECT lease_id" in sql:
             return _Result([SimpleNamespace(lease_id="lease-1")])
         if "SELECT id, referrer_user_id, status, qualified_at" in sql:
@@ -186,7 +188,7 @@ class _ProcessJobConnection:
         if "INSERT INTO one_referral_circle_contributions" in sql:
             self.inserted_circle_contributions.append(dict(params))
             return _Result([])
-        if "SELECT COUNT(*) AS total" in sql and "one_referral_relationships" in sql:
+        if "SELECT COUNT(*) AS total" in sql and "one_referral_visible_relationships" in sql:
             return _Result([SimpleNamespace(total=self.lifetime_qualified_count)])
         if "SELECT milestone_key" in sql and "one_referral_milestone_entitlements" in sql:
             return _Result(

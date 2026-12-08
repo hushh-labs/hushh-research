@@ -17,12 +17,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_NAME = "174_hushh_tech_uat_client_foundation.sql"
 DRIVE_RETIREMENT_MIGRATION_NAME = "360_uat_drive_collection_retirement.sql"
+MATRIX_REFERRAL_READER_MIGRATION_NAME = "483_one_matrix_referral_period_reader.sql"
 UAT_OVERLAY_NAMES = (
     MIGRATION_NAME,
     DRIVE_RETIREMENT_MIGRATION_NAME,
     "438_uat_legacy_generation_settlement.sql",
     "455_uat_account_cleanup_prior_drive_revocation.sql",
     "459_feed_request_realtime.sql",
+    MATRIX_REFERRAL_READER_MIGRATION_NAME,
 )
 ROLLBACK_NAME = "174_hushh_tech_uat_client_foundation.rollback.sql"
 MIGRATION = ROOT / "db" / "migrations" / MIGRATION_NAME
@@ -134,6 +136,7 @@ def test_migration_is_registered_only_in_the_uat_overlay() -> None:
     assert overlay == list(UAT_OVERLAY_NAMES)
     assert MIGRATION_NAME not in manifest["groups"]["iam"]
     assert DRIVE_RETIREMENT_MIGRATION_NAME not in ordered
+    assert MATRIX_REFERRAL_READER_MIGRATION_NAME not in ordered
     assert len(ordered) == len(set(ordered))
     assert "161_atomic_pkm_scope_exposure.sql" in ordered
     assert not set(ordered).intersection(overlay)

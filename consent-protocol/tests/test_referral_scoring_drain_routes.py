@@ -8,6 +8,7 @@ it and that it actually drains the queue, not about scoring correctness
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -27,6 +28,7 @@ PATH = "/api/internal/referral-scoring/drain"
 
 @pytest.fixture
 def client(monkeypatch):
+    monkeypatch.setattr(routes, "publish_leaderboard_snapshot", Mock())
     monkeypatch.setattr(routes, "reconcile_pending_activity", Mock(return_value=0))
     monkeypatch.setattr(routes, "publish_dashboard_state", Mock(return_value=0))
     monkeypatch.setenv("ENVIRONMENT", "test")
@@ -64,6 +66,7 @@ def test_route_is_default_off_and_never_attempts_oidc_when_disabled(client, monk
     assert response.json()["detail"]["code"] == "REFERRAL_SCORING_DRAIN_DISABLED"
     assert "no-store" in response.headers["Cache-Control"]
     verifier.assert_not_called()
+    routes.publish_leaderboard_snapshot.assert_not_called()
 
 
 def test_route_refuses_missing_or_non_oidc_credentials(client, monkeypatch):
@@ -182,4 +185,52 @@ def test_authorized_drain_with_no_due_jobs_is_a_clean_no_op(client, monkeypatch)
         "claimed": 0,
         "outcomes": {"completed": 0, "skipped": 0, "failed": 0},
     }
+    routes.publish_leaderboard_snapshot.assert_called_once_with()
     process.assert_not_called()
+
+
+def test_publication_precedes_recovery_and_survives_an_exhausted_work_budget(client, monkeypatch):
+    monkeypatch.setattr(routes, "_verify_referral_scoring_drain_oidc_token", lambda *_: _claims())
+    elapsed = [0.0]
+    monkeypatch.setattr(routes, "time", SimpleNamespace(monotonic=lambda: elapsed[0]))
+    calls = []
+    monkeypatch.setattr(routes, "publish_leaderboard_snapshot", lambda: calls.append("publish"))
+
+    def consume_budget(limit, deadline):
+        calls.append("reconcile")
+        elapsed[0] = deadline
+
+    monkeypatch.setattr(routes, "reconcile_pending_activity", consume_budget)
+    monkeypatch.setattr(
+        routes, "claim_due_scoring_jobs", lambda *_: calls.append("claim") or [{"job_id": "due"}]
+    )
+    process = Mock()
+    monkeypatch.setattr(routes, "process_one_job", process)
+
+    response = client.post(PATH, headers=_authorized_headers())
+
+    assert response.status_code == 200
+    assert calls == ["publish", "reconcile", "claim"]
+    process.assert_not_called()
+    routes.publish_dashboard_state.assert_not_called()
+
+
+def test_failed_publication_refuses_before_optional_work_and_is_retryable(client, monkeypatch):
+    monkeypatch.setattr(routes, "_verify_referral_scoring_drain_oidc_token", lambda *_: _claims())
+    monkeypatch.setattr(
+        routes,
+        "publish_leaderboard_snapshot",
+        Mock(side_effect=RuntimeError("database unavailable")),
+    )
+    claim = Mock()
+    monkeypatch.setattr(routes, "claim_due_scoring_jobs", claim)
+
+    response = client.post(PATH, headers=_authorized_headers())
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
+    assert response.json()["detail"]["code"] == "REFERRAL_SCORING_DRAIN_UNAVAILABLE"
+    assert "database unavailable" not in response.text
+    routes.reconcile_pending_activity.assert_not_called()
+    claim.assert_not_called()
+    routes.publish_dashboard_state.assert_not_called()
