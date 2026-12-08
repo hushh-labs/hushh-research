@@ -1,7 +1,7 @@
 """Typed Chat proposal for an owner-reviewed goal and its task steps."""
 
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.tools.tool_context import ToolContext
@@ -68,7 +68,7 @@ def _owner_local_today(context: ToolContext | None) -> date | None:
         return None
     instant = turn_instant(context)
     zone_name = context.state.get("hussh:timezone")
-    if instant is None or not isinstance(zone_name, str) or not zone_name:
+    if not isinstance(instant, datetime) or not isinstance(zone_name, str) or not zone_name:
         return None
     try:
         return instant.astimezone(ZoneInfo(zone_name)).date()
