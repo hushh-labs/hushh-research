@@ -124,6 +124,49 @@ async def test_valuation_agent_preserves_authored_peer_ranking(monkeypatch):
     assert result.peer_ranking == "middle"
 
 
+@pytest.mark.parametrize("quote_missing", [False, True])
+async def test_valuation_keeps_provider_targets_on_fallback(
+    monkeypatch, vault_owner_token_for_user, quote_missing
+):
+    from hushh_mcp.agents.kai.valuation_agent import ValuationAgent
+    from hushh_mcp.operons.kai import fetchers
+    from hushh_mcp.operons.kai.fetchers import RealtimeDataUnavailable
+
+    async def quote(*_args):
+        if quote_missing:
+            raise RealtimeDataUnavailable("quote", "quote unavailable")
+        return {"price": 186.50, "pe_ratio": None}
+
+    async def targets(*_args):
+        return {
+            "status": "available",
+            "base_case": 210.50,
+            "source": "Yahoo Finance",
+            "analyst_count": 21,
+            "base_case_basis": "median",
+            "retrieved_at": "2026-12-07T22:00:00Z",
+        }
+
+    async def analyze(**_kwargs):
+        return {"error": "model timed out"}
+
+    monkeypatch.setattr(fetchers, "fetch_market_data", quote)
+    monkeypatch.setattr(fetchers, "fetch_price_target_consensus", targets)
+    monkeypatch.setattr(llm, "is_gemini_ready", lambda: True)
+    monkeypatch.setattr(llm, "analyze_valuation_with_gemini", analyze)
+    result = await ValuationAgent().analyze(
+        "AAPL", "fixture-owner", vault_owner_token_for_user("fixture-owner")
+    )
+    assert result.analysis_degraded
+    assert result.price_targets == {"base_case": 210.50}
+    assert result.price_target_consensus == {
+        "source": "Yahoo Finance",
+        "analyst_count": 21,
+        "base_case_basis": "median",
+        "retrieved_at": "2026-12-07T22:00:00Z",
+    }
+
+
 def _synthesis_inputs() -> dict[str, object]:
     return {
         "ticker": "AAPL",

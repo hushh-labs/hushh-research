@@ -32,9 +32,11 @@ const ALL_FILTER = "all";
 const PICKS_BATCH_SIZE = 24;
 
 function rowSearchText(row: KaiHomeRenaissanceItem): string {
+  const symbolAliases = [row.symbol, row.quote_symbol]
+    .filter((value): value is string => Boolean(value))
+    .flatMap((value) => [value, value.replace(/\./g, "-"), value.replace(/-/g, ".")]);
   return [
-    row.symbol,
-    row.quote_symbol,
+    ...symbolAliases,
     row.company_name,
     row.sector,
     row.tier,

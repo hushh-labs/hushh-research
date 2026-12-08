@@ -140,6 +140,7 @@ function FinanceStockReview({ preview }: { preview: KaiStockPreviewResponse }) {
   const company = quote?.company_name?.trim();
   const source = preview.pick_sources?.find(item => item.id === preview.active_pick_source)?.label ||
     preview.list_match?.label;
+  const hasPrice = quote?.price != null && quote.price > 0;
   return (
     <SurfaceInset className="space-y-2 px-3 py-2.5">
       {company && company !== preview.symbol ? <MediumRowLabel as="p">{company}</MediumRowLabel> : null}
@@ -149,9 +150,9 @@ function FinanceStockReview({ preview }: { preview: KaiStockPreviewResponse }) {
           <MediumRowLabel as="dd" className="break-words">{source || "Unavailable"}</MediumRowLabel>
         </div>
         <div className="min-w-0 text-right">
-          <RowDescription as="dt">Market quote</RowDescription>
+          <RowDescription as="dt">{hasPrice ? "Market quote" : "Market status"}</RowDescription>
           <MediumRowLabel as="dd" className="tabular-nums">
-            {quote?.price != null && quote.price > 0 ? formatCurrency(quote.price) : "Unavailable"}
+            {hasPrice ? formatCurrency(quote.price!) : "Quote pending"}
           </MediumRowLabel>
         </div>
       </dl>
@@ -166,6 +167,7 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, onConfirm 
   const [run, setRun] = useState<{ runId: string; userId: string; ticker: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [startAttempted, setStartAttempted] = useState(false);
+  const [resumeOffered, setResumeOffered] = useState(false);
   const [notice, setNotice] = useState("");
   const operation = useRef<AbortController | null>(null);
   const pendingConfirmation = useRef<string | null>(null);
@@ -234,16 +236,20 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, onConfirm 
       });
       if (controller.signal.aborted) return false;
       if (result.kind === "blocked") {
+        setResumeOffered(true);
         setNotice("A debate is already running. Choose Resume debate to check.");
         return false;
       }
       bindRun(result.task);
       return true;
     } catch {
-      if (!controller.signal.aborted) setNotice(
-        mode === "start" ? "Could not confirm the start. Check for an active debate before trying again."
-          : "Could not check for an active debate.",
-      );
+      if (!controller.signal.aborted) {
+        if (mode === "start") setResumeOffered(true);
+        setNotice(
+          mode === "start" ? "Could not confirm the start. Check for an active debate before trying again."
+            : "Could not check for an active debate.",
+        );
+      }
       return false;
     } finally {
       if (operation.current === controller) {
@@ -291,10 +297,12 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, onConfirm 
                         });
                       }}>Start debate</Button>
                   ) : null}
-                  <Button type="button" size="sm" variant="plain"
-                    disabled={pending} onClick={() => void operate("resume")}>
-                    Resume debate
-                  </Button>
+                  {resumeOffered ? (
+                    <Button type="button" size="sm" variant="plain"
+                      disabled={pending} onClick={() => void operate("resume")}>
+                      Resume debate
+                    </Button>
+                  ) : null}
                 </div>
                 {pending || notice ? <RowDescription as="p" role="status">{pending ? "Connecting to Finance…" : notice}</RowDescription> : null}
               </>

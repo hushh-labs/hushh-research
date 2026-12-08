@@ -376,7 +376,7 @@ export async function expectMarketLocalTimes(page: Page, localTime: string): Pro
   for (const name of ["Gainers", "Losers"]) {
     await expect(movers.getByRole("region", { name, exact: true }).getByRole("button")).toHaveCount(3);
   }
-  await expect(movers.getByRole("button")).toHaveCount(6);
+  await expect(movers.locator("button[data-market-mover-rank]")).toHaveCount(6);
   await expect(movers.locator("[data-market-mover-freshness]")).toContainText(localTime);
   await expect(page.locator("body")).not.toContainText(/\bcached\b/i);
   const index = page.getByRole("button", { name: /^S&P 500:/ });

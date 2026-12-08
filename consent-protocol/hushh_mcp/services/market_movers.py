@@ -6,10 +6,11 @@ and shared public cache enforce session access, single flight and refresh cadenc
 
 import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.movers import (
     MOVER_OBSERVATION_WINDOW,
     number,
@@ -44,8 +45,10 @@ def normalize_screener_row(row: dict) -> dict | None:
         "symbol": row.get("symbol"),
         "company_name": row.get("longName") or row.get("shortName") or row.get("symbol"),
         "price": number(row.get("regularMarketPrice")),
+        "change": number(row.get("regularMarketChange")),
         "change_pct": number(row.get("regularMarketChangePercent")),
         "volume": number(row.get("regularMarketVolume")),
+        "market_cap": number(row.get("marketCap")),
         "as_of": quoted_at,
         "quoted_at": quoted_at,
         "source_tags": ["Yahoo Finance Screener"],
@@ -68,10 +71,12 @@ async def _fetch_mover_recovery(buckets: list[str]) -> dict[str, list[dict]]:
     earliest_quote = max(
         now - MOVER_OBSERVATION_WINDOW, datetime.fromtimestamp(opened_at, tz=timezone.utc)
     )
-    async with httpx.AsyncClient(
+    async with market_http_client(
+        profile="yahoo_movers",
         timeout=httpx.Timeout(6, connect=3),
         headers={"User-Agent": "Mozilla/5.0"},
-        event_hooks={"request": [record_provider_request]},
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
 
         async def fetch(bucket: str) -> tuple[str, list[dict]]:
@@ -91,13 +96,14 @@ async def _fetch_mover_recovery(buckets: list[str]) -> dict[str, list[dict]]:
                 results = response.json().get("finance", {}).get("result") or []
                 quotes = results[0].get("quotes", []) if results else []
                 received_at = datetime.fromtimestamp(time.time(), tz=timezone.utc)
+                skew_bound = received_at + timedelta(seconds=60)
                 rows = [
                     normalized
                     for row in quotes[:SCREENER_LIMIT]
                     if isinstance(row, dict)
                     and (normalized := normalize_screener_row(row)) is not None
                     and (quoted_at := observation_time(normalized["as_of"])) is not None
-                    and earliest_quote <= quoted_at <= received_at
+                    and earliest_quote <= quoted_at <= skew_bound
                 ]
                 return bucket, select_movers(rows, bucket)
             except MarketPriceRefreshPaused:

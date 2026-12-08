@@ -103,7 +103,7 @@ export function MarketIndexDetailSurface({ metric, open, onOpenChange }: {
   if (!metric || !detail) return null;
 
   return <KaiControlSurface open={open} onOpenChange={onOpenChange}
-    title={detail.title} description={detail.summary} headerTextOverflow="wrap"
+    title={detail.title} description={detail.summary} headerTextOverflow="wrap" showMobileCloseButton
     surfaceClassName={cn(marketStyles.typography, marketStyles.indexDetailSurface)}
     contentClassName="sm:!max-w-[min(36rem,calc(100vw-5rem))] lg:!max-w-[min(38rem,calc(100vw-8rem))]"
     bodyClassName="px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-4 sm:px-6 sm:pt-5">
@@ -119,7 +119,9 @@ export function MarketIndexDetailSurface({ metric, open, onOpenChange }: {
         </p>
       </div>
       {metric.sparkline && metric.sparkline.length >= 2 ? <div>
-        <p className="text-xs text-muted-foreground">Intraday · at quote time</p>
+        <p className="text-xs text-muted-foreground">
+          Intraday · {metric.chartTimeZone === "Asia/Kolkata" ? "IST (NSE/BSE)" : "ET (NYSE/NASDAQ)"}
+        </p>
         <IndexSparkline tone={metric.tone} series={metric.sparkline} points={metric.sparklinePoints} timeZone={metric.chartTimeZone} height={200} expanded />
       </div> : null}
       {detail.facts?.length ? <dl className="divide-y divide-border/60 border-y border-border/60">

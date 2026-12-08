@@ -433,3 +433,23 @@ def test_usd_inr_cache_key_is_outside_every_us_session_gated_prefix():
         "movers:",
     )
     assert not "fx:usd_inr:v1".startswith(tuple(gated))
+
+
+def test_nse_split_uses_same_adjusted_close_for_move_and_chart():
+    chart = {
+        "meta": {
+            "regularMarketPrice": 52,
+            "regularMarketTime": 1_794_642_600,
+            "chartPreviousClose": 49,
+            "previousClose": 50,
+        },
+        "timestamp": [1_794_556_200],
+        "indicators": {"quote": [{"close": [100]}]},
+    }
+    row = india_market.parse_nse_chart(chart, "TEST")
+    assert row["change"] == 2
+    assert row["change_pct"] == pytest.approx(4)
+    assert row["sparkline"] == [50, 52]
+
+    del chart["meta"]["previousClose"]
+    assert india_market.parse_nse_chart(chart, "TEST") is None

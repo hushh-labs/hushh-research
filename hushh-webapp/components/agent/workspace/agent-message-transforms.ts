@@ -1638,6 +1638,64 @@ export function storedMessagesToAgentMessages(messages: StoredAgentChatMessage[]
     .filter((message): message is AgentMessage => Boolean(message)));
 }
 
+function toStoredSafeStructuredExperiences(
+  entries: readonly AgentStructuredExperienceEntry[] | undefined,
+): Array<{ id: string; activityType: string; content: unknown }> {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const out: Array<{ id: string; activityType: string; content: unknown }> = [];
+  for (const entry of entries) {
+    const exp = entry.experience;
+    if (!exp || typeof exp !== "object") continue;
+    switch (exp.type) {
+      case "one.finance_portfolio.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: {
+            type: exp.type,
+            section: exp.section,
+            ...(exp.section === "switch" ? { historical: true } : {}),
+          },
+        });
+        break;
+      case "one.finance_top_gainers.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, historical: true },
+        });
+        break;
+      case "one.finance_portfolio_upload.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, offerId: exp.offerId, historical: true },
+        });
+        break;
+      case "one.finance_stock_preview.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, ticker: exp.ticker },
+        });
+        break;
+      case "one.workspace_connector_setup.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: {
+            provider: exp.provider,
+            status: exp.status,
+          },
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
 export function agentMessagesToStoredMessages(
   messages: readonly AgentMessage[],
   conversationId: string,
@@ -1646,8 +1704,13 @@ export function agentMessagesToStoredMessages(
   for (const message of messages) {
     if (message.id === "agent-greeting") continue;
     const receipts = compactActivityReceipts(message.compactActivityReceipts);
+    const storedExperiences =
+      message.role === "assistant"
+        ? toStoredSafeStructuredExperiences(message.structuredExperiences)
+        : [];
     const hasMetadata =
       receipts.length > 0 ||
+      storedExperiences.length > 0 ||
       Boolean(message.locationChatProposal) ||
       Boolean(message.locationChatText || message.locationReplyFor) ||
       Boolean(message.attachments?.length) ||
@@ -1659,6 +1722,17 @@ export function agentMessagesToStoredMessages(
     const metadata: StoredAgentChatMessage["metadata"] = hasMetadata
       ? {
           ...(receipts.length ? { compactActivityReceipts: receipts } : {}),
+          ...(storedExperiences.length
+            ? {
+                kind: "structured_experience",
+                structuredExperiences: storedExperiences,
+                structuredExperience: {
+                  activityType: storedExperiences[0]!.activityType,
+                  content: storedExperiences[0]!.content,
+                },
+                structuredExperienceId: storedExperiences[0]!.id,
+              }
+            : {}),
           ...(message.locationChatProposal ? { locationChatProposal: message.locationChatProposal } : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
