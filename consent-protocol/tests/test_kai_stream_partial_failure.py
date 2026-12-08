@@ -24,6 +24,20 @@ def test_fair_value_requires_provider_price_and_consensus_instead_of_defaulting_
     assert gap == 10
 
 
+@pytest.mark.parametrize(
+    ("targets", "target_currency"),
+    [({"conservative": 80, "optimistic": 110}, "USD"), ({"base_case": 110}, "EUR")],
+)
+def test_fair_value_needs_central_target_in_quote_currency(targets, target_currency):
+    assert stream_routes._derive_fair_value(
+        price_targets=targets,
+        valuation_metrics={},
+        valuation_recommendation="fair",
+        provider_snapshot={"last_price": 100, "currency": "USD"},
+        price_target_consensus={"currency": target_currency},
+    ) == ("Unavailable", None, None)
+
+
 def test_company_strength_does_not_turn_zero_confidence_into_half_confidence():
     result = stream_routes._derive_company_strength_score(
         fundamental_confidence=0,

@@ -1048,8 +1048,13 @@ def _derive_fair_value(
     valuation_metrics: dict[str, Any] | None,
     valuation_recommendation: str,
     provider_snapshot: dict[str, Any] | None = None,
+    price_target_consensus: dict[str, Any] | None = None,
 ) -> tuple[str, float | None, float | None]:
     current_price = _safe_float(provider_snapshot.get("last_price")) if provider_snapshot else None
+    quote_currency = str((provider_snapshot or {}).get("currency") or "").strip().upper()
+    target_currency = str((price_target_consensus or {}).get("currency") or "").strip().upper()
+    if quote_currency and target_currency and quote_currency != target_currency:
+        return "Unavailable", None, None
     target_price = _pick_first_numeric(
         price_targets,
         (
@@ -1058,12 +1063,10 @@ def _derive_fair_value(
             "fair_value",
             "consensus",
             "target",
-            "optimistic",
-            "conservative",
         ),
     )
     gap_pct: float | None = None
-    if current_price and current_price > 0 and target_price is not None:
+    if current_price and current_price > 0 and target_price is not None and target_price > 0:
         gap_pct = ((target_price - current_price) / current_price) * 100.0
         score = _clamp(5.0 + (gap_pct / 4.0), 0.0, 10.0)
     else:
@@ -2480,7 +2483,7 @@ async def analyze_stream_generator(
             )
 
         if fully_degraded:
-            thesis = "The available evidence is too limited for a stock recommendation."
+            thesis = debate_result.final_statement
             synthesis_payload = {"thesis": thesis, "short_recommendation": thesis}
         else:
             try:

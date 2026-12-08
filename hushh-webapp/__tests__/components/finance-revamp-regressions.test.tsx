@@ -140,11 +140,47 @@ describe("Finance revamp regressions", () => {
         degraded_agents: ["fundamental", "market sources", "sentiment", "valuation"] },
     }} embedded showHeader={false} />);
     expect(screen.getAllByText("REVIEW")[0]).toBeVisible();
+    expect(screen.queryByText("0% conviction")).toBeNull();
+    expect(screen.queryByText(/Hold HSY while cocoa input margins normalize/)).toBeNull();
+    expect(screen.queryByText(/warrants a disciplined HOLD/)).toBeNull();
+    expect(screen.queryByText("Recommended Action Plan")).toBeNull();
     expect(screen.queryByText("Fundamentals:")).toBeNull();
     expect(screen.queryByText("Sentiment:")).toBeNull();
     expect(screen.queryByText("Valuation:")).toBeNull();
     expect(screen.getByText("Median $210.00")).toBeVisible();
 
+  });
+
+  it("withholds a saved fair value comparison when the quote and target currencies differ", () => {
+    const entry: AnalysisHistoryEntry = {
+      ticker: "TEST",
+      timestamp: "2026-12-07T22:57:00Z",
+      decision: "hold",
+      confidence: 0.6,
+      consensus_reached: false,
+      agent_votes: {},
+      final_statement: "Monitor earnings.",
+      raw_card: {
+        market_snapshot: { last_price: 100, currency: "USD" },
+        fair_value_label: "Undervalued",
+        fair_value_score: 8.6,
+        fair_value_gap_pct: 14.5,
+        price_targets: { base_case: 114.5 },
+        price_target_consensus: { currency: "CAD" },
+      },
+    };
+    const { rerender } = render(<AnalysisSummaryView entry={entry} />);
+    expect(screen.getByText("The saved quote and analyst target use different currencies.")).toBeVisible();
+    expect(screen.getByText("Analyst Price Targets")).toBeVisible();
+    expect(screen.queryByText(/14[.]5%/)).toBeNull();
+    expect(screen.queryByText("Undervalued")).toBeNull();
+
+    rerender(<AnalysisSummaryView entry={{
+      ...entry,
+      raw_card: { ...entry.raw_card, price_targets: {}, price_target_consensus: undefined },
+    }} />);
+    expect(screen.getByText("+14.5% vs fair value at analysis")).toBeVisible();
+    expect(screen.getByText("Undervalued")).toBeVisible();
   });
 
   it("supports Gainers & Losers / Most Active tab switching and row expansion when showControls is enabled", () => {

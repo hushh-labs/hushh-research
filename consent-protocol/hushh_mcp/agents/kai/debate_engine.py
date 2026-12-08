@@ -1091,7 +1091,7 @@ class DebateEngine:
                 dissenting_agent_count=dissenting_agent_count,
             )
             if available_votes
-            else "The available evidence is too limited for a stock recommendation."
+            else "Kai could not complete a reliable stock recommendation for this run."
         )
 
         return DebateResult(

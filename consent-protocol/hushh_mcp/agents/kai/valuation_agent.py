@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from hushh_mcp.agents.base_agent import HushhAgent
 from hushh_mcp.constants import GEMINI_MODEL
+from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
 
 logger = logging.getLogger(__name__)
 
@@ -291,7 +292,7 @@ async def _valuation_measurements(
     async def fetch_optional_quote():
         try:
             return await fetch_market_data(ticker, user_id, consent_token)
-        except unavailable_error:
+        except (unavailable_error, MarketPriceRefreshPaused):
             return {"quote_unavailable": True}
 
     async def fetch_optional_consensus():

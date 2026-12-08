@@ -117,6 +117,41 @@ it("opens the dated analysis and keeps deletion in the actions menu", () => {
   expect(onDelete).toHaveBeenCalledWith(entry);
 });
 
+it("shows a fully degraded saved run as review-only and preserves a partial HOLD", () => {
+  const entry = {
+    ticker: "HSY",
+    timestamp: "2026-12-07T22:57:00Z",
+    decision: "hold",
+    confidence: 0,
+    consensus_reached: false,
+    agent_votes: {},
+    final_statement: "The analysis could not produce a reliable recommendation for this run.",
+    raw_card: {
+      analysis_degraded: true,
+      degraded_agents: ["valuation", "market sources", "fundamental", "sentiment"],
+    },
+  };
+  const partial = {
+    ...entry,
+    ticker: "MSFT",
+    confidence: 0.58,
+    raw_card: { analysis_degraded: true, degraded_agents: ["valuation"] },
+  };
+  render(<AnalysisHistoryList entries={[entry, partial]} onOpen={vi.fn()} onDelete={vi.fn()} />);
+
+  const limited = screen.getByRole("button", { name: "Open HSY analysis" });
+  expect(limited).toHaveTextContent("REVIEW · Limited analysis");
+  expect(limited).not.toHaveTextContent("0% confidence");
+  const hold = screen.getByRole("button", { name: "Open MSFT analysis" });
+  expect(hold).toHaveTextContent("HOLD · Limited analysis");
+  expect(hold).toHaveTextContent("58% confidence");
+
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Saved decision" }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: "Review" }));
+  expect(screen.getByRole("button", { name: "Open HSY analysis" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Open MSFT analysis" })).toBeNull();
+});
+
 it("previews a report before export and closes its local layer before route Back", () => {
   state.params = new URLSearchParams("tab=portfolio");
   const onExport = vi.fn();
