@@ -59,6 +59,8 @@ let presence: typeof import("@/components/agent/one-presence-avatar");
 const fetchAsset = vi.fn();
 const decode = vi.fn();
 const pixels = vi.fn();
+const fadeMs = 180;
+const minDwellMs = 320;
 const originalDecode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "decode");
 
 beforeEach(async () => {
@@ -161,38 +163,172 @@ describe("One mascot", () => {
     await advance();
     await paint(1);
     expect(next.canvas()).toBeVisible();
-    expect(fetchAsset.mock.calls.map(([url]) => url)).toEqual([
+    // StrictMode mounts each layer twice in development; the first request is aborted.
+    expect([...new Set(fetchAsset.mock.calls.map(([url]) => url))]).toEqual([
       "/one-presence/compact/connected.riv", "/one-presence/rive.wasm",
     ]);
   });
 
-  it("follows a 250ms turn and drops pending artwork and callbacks", async () => {
+  // Each warmed pose is created after the previous one painted, in this order.
+  async function warmAllFrom(first: number) {
+    for (let index = first; index <= 3; index++) {
+      await advance(300);
+      await paint(index);
+    }
+  }
+  const pose = (container: HTMLElement, name: OnePresenceState) =>
+    container.querySelector<HTMLElement>(`[data-one-presence-artwork="${name}"]`)!;
+
+  it("warms the other compact poses one at a time and parks them on their first frame", async () => {
+    const avatar = mount();
+    setViewport(true);
+    await advance();
+    const idle = await paint(0);
+    expect(runtime.instances).toHaveLength(1);
+    await advance(300);
+    expect(runtime.instances).toHaveLength(2);
+    // The next pose waits for the previous one to paint.
+    await advance(2000);
+    expect(runtime.instances).toHaveLength(2);
+    await paint(1);
+    await warmAllFrom(2);
+    expect(runtime.instances).toHaveLength(4);
+    for (const parked of runtime.instances.slice(1)) {
+      expect(parked.play).toHaveBeenCalledOnce();
+      expect(parked.pause).toHaveBeenCalled();
+      expect(parked.stopRendering).toHaveBeenCalled();
+    }
+    expect(idle.pause).not.toHaveBeenCalled();
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
+    expect(avatar.container.querySelectorAll("canvas")).toHaveLength(4);
+    // StrictMode mounts each layer twice in development; the first request is aborted.
+    expect([...new Set(fetchAsset.mock.calls.map(([url]) => url))]).toEqual([
+      "/one-presence/compact/connected.riv", "/one-presence/rive.wasm",
+      "/one-presence/compact/thinking.riv", "/one-presence/compact/working.riv", "/one-presence/compact/answering.riv",
+    ]);
+  });
+
+  it("changes pose between running animations without loading or freezing anything", async () => {
+    const avatar = mount();
+    setViewport(true);
+    await advance();
+    const idle = await paint(0);
+    await warmAllFrom(1);
+    const loaded = runtime.instances.length;
+    const requests = fetchAsset.mock.calls.length;
+    const [, thinking] = runtime.instances;
+
+    avatar.pose("thinking");
+    // The new pose is current in the same turn of the event loop: no poster
+    // wait, no new instance, no request.
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "thinking");
+    expect(avatar.layer()).toHaveStyle({ opacity: 1 });
+    expect(pose(avatar.container, "connected")).toHaveStyle({ opacity: 0 });
+    expect(thinking!.play).toHaveBeenCalledTimes(2);
+    expect(idle.pause).not.toHaveBeenCalled();
+    await advance(fadeMs - 20);
+    expect(idle.pause).not.toHaveBeenCalled();
+    await advance(40);
+    // After the fade the old pose is parked, not destroyed.
+    expect(idle.pause).toHaveBeenCalledOnce();
+    expect(idle.cleanup).not.toHaveBeenCalled();
+    expect(runtime.instances).toHaveLength(loaded);
+    expect(fetchAsset).toHaveBeenCalledTimes(requests);
+    expect(avatar.canvas()).toBeVisible();
+    // Returning to the first pose resumes the parked animation the same way.
+    await advance(minDwellMs);
+    avatar.pose("connected");
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
+    expect(idle.play).toHaveBeenCalledTimes(2);
+    expect(runtime.instances).toHaveLength(loaded);
+  });
+
+  it("keeps the outgoing pose moving while a cold pose loads", async () => {
     const avatar = mount();
     setViewport(true);
     await advance();
     const idle = await paint(0);
     avatar.pose("thinking");
-    await advance(125);
-    const thinking = runtime.instances[1]!;
-    avatar.pose("working");
-    await advance(125);
-    const working = runtime.instances[2]!;
-    avatar.pose("connected");
-    act(() => {
-      thinking.options.onLoad();
-      thinking.options.onLoadError();
-      working.options.onLoad();
-    });
-    await advance(250);
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
-    expect(avatar.layer()).toHaveStyle({ opacity: 1 });
-    expect(avatar.canvas()).toBeVisible();
-    expect(avatar.container.querySelectorAll("canvas")).toHaveLength(1);
-    expect(thinking.cleanup).toHaveBeenCalledOnce();
-    expect(working.cleanup).toHaveBeenCalledOnce();
+    await advance();
+    // The incoming pose has its decoded poster, so it is current; the old one
+    // never paused and is still the only animation on screen until the
+    // incoming canvas paints.
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "thinking");
+    expect(idle.pause).not.toHaveBeenCalled();
+    expect(idle.stopRendering).not.toHaveBeenCalled();
+    expect(pose(avatar.container, "connected").querySelector("canvas")!.style.visibility).toBe("visible");
+    await paint(1);
+    await advance(fadeMs);
+    expect(idle.pause).toHaveBeenCalledOnce();
     expect(idle.cleanup).not.toHaveBeenCalled();
+    expect(avatar.canvas()).toBeVisible();
+  });
+
+  it("shows only the latest pose when activity flickers", async () => {
+    const avatar = mount();
+    setViewport(true);
+    await advance();
+    await paint(0);
+    await warmAllFrom(1);
+    avatar.pose("thinking");
+    await advance(100);
+    avatar.pose("working");
+    await advance(100);
+    avatar.pose("thinking");
+    await advance(1000);
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "thinking");
+    expect(pose(avatar.container, "working")).toHaveStyle({ opacity: 0 });
+    // A pose that does persist is shown once its minimum time has passed.
+    avatar.pose("working");
+    await advance(1);
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "working");
+    await advance(500);
+    avatar.pose("answering");
+    avatar.pose("connected");
+    await advance(1000);
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
+    expect(runtime.instances).toHaveLength(4);
+    for (const instance of runtime.instances) expect(instance.cleanup).not.toHaveBeenCalled();
+    expect(avatar.container.querySelectorAll("[data-one-presence-layer=\"current\"]")).toHaveLength(1);
+  });
+
+  it("never freezes the compact artwork for scrolling, unlike the large profile artwork", async () => {
+    const compact = mount();
+    setViewport(true);
+    await advance();
+    const instance = await paint(0);
+    act(() => { window.dispatchEvent(new Event("scroll")); });
+    await advance(400);
+    expect(instance.pause).not.toHaveBeenCalled();
+    expect(compact.canvas()).toHaveAttribute("data-one-presence-playback", "playing");
+    compact.unmount();
+
+    const profile = mount("connected", true);
+    setViewport(true);
+    await advance();
+    // The compact avatar above also warmed a second pose before it unmounted.
+    const large = await paint(runtime.instances.length - 1);
+    act(() => { window.dispatchEvent(new Event("scroll")); });
+    expect(large.pause).toHaveBeenCalled();
+    expect(profile.canvas()).toHaveAttribute("data-one-presence-playback", "scroll-shed");
+    await advance(200);
+    expect(profile.canvas()).toHaveAttribute("data-one-presence-playback", "playing");
+  });
+
+  it("keeps the large profile artwork to the visible pose", async () => {
+    const avatar = mount("thinking", true);
+    setViewport(true);
+    await advance();
+    const outgoing = await paint(0);
+    avatar.pose("connected");
+    await advance();
+    const incoming = await paint(1);
+    await advance(fadeMs + 20);
+    expect(outgoing.cleanup).toHaveBeenCalledOnce();
+    expect(incoming.cleanup).not.toHaveBeenCalled();
     await advance(5000);
-    expect(runtime.instances).toHaveLength(3);
+    expect(runtime.instances).toHaveLength(2);
+    expect(avatar.container.querySelectorAll("canvas")).toHaveLength(1);
   });
 
   it("shows the correct poster while loading and an embedded still if the poster never decodes", async () => {
