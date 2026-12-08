@@ -66,9 +66,25 @@ describe("Mail brief in chat", () => {
     expect(screen.queryByText("Old request")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Show all 3/ }));
     expect(screen.getAllByTestId("mail-brief-item")).toHaveLength(3);
-    expect(screen.getByText("Only recent mail was checked.")).toBeTruthy();
+    expect(screen.getByText("Showing recent mail; older messages exist.")).toBeTruthy();
     act(() => { expect(unwindBackLayer("/")).toBe(true); });
     expect(screen.getAllByTestId("mail-brief-item")).toHaveLength(1);
+  });
+
+  it("dispatches in-app Open thread, Draft reply, Add to tasks, and Check older mail actions without external Gmail links", () => {
+    const onMailQuickAction = vi.fn();
+    const experience = parse({ mail_brief: brief }) as MailBriefExperience;
+    render(<MailChatCard experience={experience} onMailQuickAction={onMailQuickAction} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add to tasks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check older mail" }));
+    expect(onMailQuickAction.mock.calls.map(([prompt]) => prompt)).toEqual([
+      "Read email #1 in full.",
+      "Draft a reply to email #1.",
+      "Add email #1 as a to-do item.",
+      "Check older mail beyond the last 7 days.",
+    ]);
   });
 
   it("counts open items only, so a paid bill never reads as a payment due", () => {
@@ -93,7 +109,7 @@ describe("Mail brief in chat", () => {
     render(<MailChatCard experience={experience} />);
     expect(screen.getByText("The checks that finished found nothing that needs you · Couldn't check for payments due"))
       .toBeTruthy();
-    expect(screen.getByText("Some messages couldn't be read.")).toBeTruthy();
+    expect(screen.getByText(/Some messages couldn't be read\./)).toBeTruthy();
     expect(screen.queryByText(/Nothing needs you/)).toBeNull();
   });
 
@@ -129,6 +145,18 @@ describe("Mail brief in chat", () => {
     render(<MailChatCard experience={receiptSetupExperience("syncing") as never} />);
     expect(screen.getByRole("status")).toHaveTextContent("Syncing receipts…");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("parses only closed in-app Mail action anchors and rejects arbitrary or out-of-range hashes", async () => {
+    const { parseInAppMailActionHref } = await import("@/lib/agent/chat-links");
+    expect(parseInAppMailActionHref("#one-mail-read-2")).toBe("Read email #2 in full.");
+    expect(parseInAppMailActionHref("#one-mail-reply-12")).toBe("Draft a reply to email #12.");
+    expect(parseInAppMailActionHref("#one-mail-todo-45")).toBe("Add email #45 as a to-do item.");
+    expect(parseInAppMailActionHref("#one-mail-older")).toBe("Check older mail beyond the last 7 days.");
+    expect(parseInAppMailActionHref("#one-mail-read-0")).toBeNull();
+    expect(parseInAppMailActionHref("#one-mail-read-51")).toBeNull();
+    expect(parseInAppMailActionHref("#one-mail-delete-2")).toBeNull();
+    expect(parseInAppMailActionHref("https://mail.google.com/mail/#all/abc")).toBeNull();
   });
 
   it("drops a running receipt sync card when its turn is stopped, and keeps every other card", () => {
