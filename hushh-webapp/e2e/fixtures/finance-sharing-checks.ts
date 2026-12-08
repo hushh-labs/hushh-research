@@ -117,7 +117,10 @@ for (const width of [393, 1440]) for (const theme of ["light", "dark"]) {
     page.on("pageerror", error => errors.push(error.message));
     await mount(page, width);
     await page.evaluate(mode => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
-    await page.getByRole("button", { name: "Open sample Finance sharing", exact: true }).click();
+    const opener = page.getByRole("button", { name: "Open sample Finance sharing", exact: true });
+    await opener.scrollIntoViewIfNeeded();
+    await expect(opener).toBeInViewport({ ratio: 1 });
+    await opener.click();
     const edit = page.getByRole("dialog", { name: "Share Finance", exact: true });
     await expect(edit).toBeVisible();
     const people = edit.getByTestId("finance-share-people");
