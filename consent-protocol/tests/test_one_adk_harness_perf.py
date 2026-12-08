@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import nullcontext
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -851,10 +852,88 @@ def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn
     assert encode_native_chat_output(malformed, location_chat_review=True) == b""
 
 
+@pytest.mark.parametrize(
+    ("instant", "zone", "count", "unit", "expected"),
+    [
+        ("2026-12-08T20:00:00+00:00", "Asia/Kolkata", 2, "years", "2028-12-09"),
+        ("2028-02-29T11:00:00+00:00", "UTC", 1, "years", "2029-02-28"),
+        ("2026-01-31T11:00:00+00:00", "UTC", 1, "months", "2026-02-28"),
+        ("2026-12-31T11:00:00+00:00", "UTC", 1, "days", "2027-01-01"),
+        ("2026-12-08T20:00:00+00:00", "", 2, "years", None),
+    ],
+)
+def test_goal_target_uses_the_admitted_local_calendar_day(instant, zone, count, unit, expected):
+    from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+
+    context = SimpleNamespace(
+        state={
+            "temp:hussh:turn_started_at": datetime.fromisoformat(instant).timestamp(),
+            "hussh:timezone": zone,
+        }
+    )
+    proposal = propose_goal_plan(
+        "Buy a car",
+        "Choose and purchase a car",
+        ["Estimate ownership costs"],
+        target_after_count=count,
+        target_after_unit=unit,
+        tool_context=context,
+    )
+    assert proposal["status"] == "proposal_ready"
+    assert proposal.get("target_date") == expected
+
+
+def test_goal_target_rejects_past_invalid_and_conflicting_dates():
+    from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+
+    context = SimpleNamespace(
+        state={
+            "temp:hussh:turn_started_at": datetime.fromisoformat(
+                "2026-12-08T20:00:00+00:00"
+            ).timestamp(),
+            "hussh:timezone": "Asia/Kolkata",
+        }
+    )
+    args = ("Buy a car", "Purchase a car", ["Compare ownership costs"])
+    assert (
+        propose_goal_plan(*args, target_date="2028-02-29", tool_context=context)["target_date"]
+        == "2028-02-29"
+    )
+    assert (
+        propose_goal_plan(*args, target_date="2026-12-09", tool_context=context)["target_date"]
+        == "2026-12-09"
+    )
+    for invalid in ("2027-02-29", "2026-12-08"):
+        assert propose_goal_plan(*args, target_date=invalid, tool_context=context) == {
+            "status": "invalid_proposal"
+        }
+    assert "target_date" not in propose_goal_plan(*args, target_date="2028-02-29")
+    assert propose_goal_plan(
+        *args,
+        target_date="2028-02-29",
+        target_after_count=1,
+        target_after_unit="years",
+        tool_context=context,
+    ) == {"status": "invalid_proposal"}
+
+
 def test_native_goal_plan_projects_only_valid_review_fields():
     from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, propose_goal_plan
 
-    proposal = propose_goal_plan("Plan launch", "Agenda approved", ["Draft agenda"])
+    proposal = propose_goal_plan(
+        "Plan launch",
+        "Agenda approved",
+        ["Draft agenda"],
+        target_date="2028-02-29",
+        tool_context=SimpleNamespace(
+            state={
+                "temp:hussh:turn_started_at": datetime.fromisoformat(
+                    "2026-12-08T20:00:00+00:00"
+                ).timestamp(),
+                "hussh:timezone": "Asia/Kolkata",
+            }
+        ),
+    )
 
     def event(result):
         return Event(
@@ -872,6 +951,7 @@ def test_native_goal_plan_projects_only_valid_review_fields():
         {"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}}
     ]
     assert encode_native_chat_output(event({**proposal, "steps": [""]})) == b""
+    assert encode_native_chat_output(event({**proposal, "target_date": "2027-02-29"})) == b""
     assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
 
 

@@ -31,6 +31,7 @@ export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksS
     title: initial.title,
     outcome: initial.outcome,
     category: editing ? initial.category : initial.category?.trim() || "General",
+    targetDate: initial.targetDate,
     taskIds: initial.taskIds,
   }));
   const [draftTasks, setDraftTasks] = useState<DraftTask[]>(() =>
@@ -105,6 +106,11 @@ export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksS
           <Label htmlFor={`${id}-outcome`}>What would success look like?</Label>
           <Textarea id={`${id}-outcome`} required maxLength={4000} rows={3} value={plan.outcome}
             onChange={event => setPlan({ ...plan, outcome: event.target.value })} />
+        </div>
+        <div className="w-full max-w-xs space-y-2">
+          <Label htmlFor={id + "-target-date"}>Target date (optional)</Label>
+          <Input id={id + "-target-date"} type="date" value={plan.targetDate ?? ""}
+            onChange={event => setPlan({ ...plan, targetDate: event.target.value || null })} />
         </div>
         {!editing ? (
           <fieldset className="min-w-0 space-y-2">

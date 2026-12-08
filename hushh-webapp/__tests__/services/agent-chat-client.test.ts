@@ -154,7 +154,8 @@ describe("native Cloud chat", () => {
 
   it("delivers the first valid native goal draft once through the review handler", async () => {
     const proposal = { status: "proposal_ready", type: "goals.plan", title: "Plan launch",
-      outcome: "Agenda approved", category: null, steps: ["Draft agenda"], taskIds: ["untrusted"] };
+      outcome: "Agenda approved", category: null, steps: ["Draft agenda"],
+      target_date: "2028-02-29", taskIds: ["untrusted"] };
     const frame = (response: typeof proposal) => `data: ${JSON.stringify({ author: "one", content: { parts: [
       { functionResponse: { name: "propose_goal_plan", response } },
     ] } })}\n\n`;
@@ -166,7 +167,7 @@ describe("native Cloud chat", () => {
     const onGoalPlanProposal = vi.fn();
     await streamAgentChat({ ...input, mainChat: true, message: "Help me plan the launch", handlers: { onGoalPlanProposal } });
     expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ title: "Plan launch", outcome: "Agenda approved",
-      category: null, steps: ["Draft agenda"], taskIds: [] });
+      category: null, steps: ["Draft agenda"], targetDate: "2028-02-29", taskIds: [] });
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
@@ -1092,17 +1093,21 @@ describe("AG-UI Agent One client", () => {
     const onToolResult = vi.fn();
     const onToolWaiting = vi.fn();
     const draft = { title: "PRIVATE GOAL NAME", outcome: "A completed plan", category: null, steps: ["Review the agenda"] };
+    const targetDate = "2028-02-29";
+    const wireDraft = { ...draft, target_date: targetDate };
     mockTransport.emitEvents = subscriber => {
       subscriber.onToolCallStartEvent({ event: { toolCallId: "goal", toolCallName: "propose_goal_plan" } });
-      subscriber.onToolCallEndEvent({ event: { toolCallId: "goal" }, toolCallName: "propose_goal_plan", toolCallArgs: draft });
+      subscriber.onToolCallEndEvent({ event: { toolCallId: "goal" }, toolCallName: "propose_goal_plan", toolCallArgs: wireDraft });
       subscriber.onToolCallResultEvent({ event: { toolCallId: "goal", content: JSON.stringify({
-        status: "proposal_ready", type: "goals.plan", ...draft,
+        status: "proposal_ready", type: "goals.plan", ...wireDraft,
       }) } });
     };
     await streamAgentChat({ vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Draft a goal", vaultOwnerToken: "fixture",
       handlers: { onGoalPlanProposal, onToolResult, onToolWaiting } });
-    expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ ...draft, taskIds: [] });
-    expect(JSON.stringify([onToolResult.mock.calls, onToolWaiting.mock.calls])).not.toContain(draft.title);
+    expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ ...draft, targetDate, taskIds: [] });
+    const genericToolEvents = JSON.stringify([onToolResult.mock.calls, onToolWaiting.mock.calls]);
+    expect(genericToolEvents).not.toContain(draft.title);
+    expect(genericToolEvents).not.toContain(targetDate);
   });
 
   it.each(["user-1", "other-owner"])("keeps browser content private and rediscovers only the current owner: %s", async (owner) => {

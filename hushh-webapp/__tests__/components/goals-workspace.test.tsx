@@ -81,12 +81,15 @@ describe("Goals workspace", () => {
 
   it("binds native collection and detail to the same editor and authored return path", async () => {
     mocks.native = true;
-    mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
+    mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, targetDate: "2028-02-29" }], tasks: [task] });
     const view = render(<GoalsWorkspace />);
     await screen.findByRole("button", { name: /Plan launch/ });
     const current = () => mocks.projection.mock.lastCall![0];
     const row = (key: string) => current().sections.flatMap(section => section.rows).find(item => item.key === key)!;
+    expect(row("goal:goal-a").trailing).toContain("Target");
     act(() => { row("goal:goal-a").run!(); });
+    expect(row("outcome").detail).toContain("Target");
+    expect(screen.getByText(/Target /)).toHaveAttribute("datetime", "2028-02-29");
     expect(current().contentKey).toBe(goal.id);
     expect(row("task:task-a")).toMatchObject({ label: task.title, trailing: "Done" });
     act(() => { row("tasks").run!(); });
@@ -94,6 +97,7 @@ describe("Goals workspace", () => {
     expect(row("edit").web).toBe(true);
     act(() => { row("edit").run!(); });
     expect(current().webChild).toBe(true);
+    expect(screen.getByLabelText("Target date (optional)")).toHaveValue("2028-02-29");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(current().webChild).toBe(false);
     expect(current().contentKey).toBe(goal.id);
@@ -162,8 +166,9 @@ describe("Goals workspace", () => {
 
   it("reviews a typed Chat draft without writing, then saves edited steps only after confirmation", async () => {
     const proposal = { type: "goals.plan", status: "proposal_ready", title: goal.title, outcome: goal.outcome,
-      category: "Work", steps: ["Draft the notes", "Find a venue"], taskIds: ["untrusted-id"] };
+      category: "Work", steps: ["Draft the notes", "Find a venue"], target_date: "2028-02-29", taskIds: ["untrusted-id"] };
     expect(readGoalPlanProposal({ ...proposal, steps: [""] })).toBeNull();
+    expect(readGoalPlanProposal({ ...proposal, target_date: "2027-02-29" })).toBeNull();
     const draft = readGoalPlanProposal(proposal)!;
     expect(draft.taskIds).toEqual([]);
     mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
@@ -178,6 +183,9 @@ describe("Goals workspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
     expect(await screen.findByLabelText("Category (optional)")).toHaveValue("Work");
+    const dateInput = screen.getByLabelText("Target date (optional)");
+    expect(dateInput).toHaveValue("2028-02-29");
+    fireEvent.change(dateInput, { target: { value: "2028-03-01" } });
     fireEvent.click(screen.getByRole("button", { name: "Remove task 1" }));
     expect(screen.getByLabelText("Task 1")).toHaveValue("Find a venue");
     expect(screen.getByLabelText("Task 1")).toHaveFocus();
@@ -195,7 +203,9 @@ describe("Goals workspace", () => {
     expect(await screen.findByRole("link", { name: "View goal" })).toHaveAttribute("href", "/one/goals?goal=goal-a");
     expect(screen.queryByRole("button", { name: "Review plan" })).not.toBeInTheDocument();
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ category: "Work", steps: ["Organize the notes", "Send the agenda"], taskIds: [task.id] }),
+      expect.objectContaining({
+        category: "Work", targetDate: "2028-03-01", steps: ["Organize the notes", "Send the agenda"], taskIds: [task.id],
+      }),
       expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }),
     );
   });
