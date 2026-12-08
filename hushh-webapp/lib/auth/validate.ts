@@ -32,6 +32,7 @@ export interface FirebaseValidationResult {
   userId?: string;
   email?: string;
   error?: string;
+  unavailable?: boolean;
 }
 
 // ============================================================================
@@ -173,14 +174,22 @@ export async function validateFirebaseToken(
       logSecurityEvent("FIREBASE_VALIDATION_ERROR", {
         error: result.error || "Firebase validation unavailable",
       });
-      return { valid: false, error: "Firebase validation unavailable" };
+      return {
+        valid: false,
+        error: "Firebase validation unavailable",
+        unavailable: true,
+      };
     } else {
       logSecurityEvent("FIREBASE_TOKEN_INVALID", {});
       return { valid: false, error: "Invalid Firebase ID token" };
     }
   } catch (error) {
     logSecurityEvent("FIREBASE_VALIDATION_ERROR", { error: String(error) });
-    return { valid: false, error: "Firebase validation failed" };
+    return {
+      valid: false,
+      error: "Firebase validation failed",
+      unavailable: true,
+    };
   }
 }
 

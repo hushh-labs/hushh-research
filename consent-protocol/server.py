@@ -119,6 +119,9 @@ def _parse_cors_allowed_origins() -> list[str]:
         for prod_companion_origin in (
             "https://stage.one.hussh.si",
             "https://stage.one.hussh.ai",
+            "https://stage.one.hushh.si",
+            "https://stage.one.hushh.ai",
+            "app://localhost",
             "capacitor://localhost",
             "ionic://localhost",
             "https://localhost",

@@ -548,7 +548,11 @@ jobs:
           put NEXT_PUBLIC_APP_ENV "$APP_ENV"
           put NEXT_PUBLIC_BACKEND_URL "$BACKEND_URL"
           put NEXT_PUBLIC_APP_URL "$APP_URL"
-          put NEXT_PUBLIC_PASSKEY_RP_ID "one.hushh.ai"
+          if [[ "${BACKEND_TARGET:-production}" == "uat" ]]; then
+            put NEXT_PUBLIC_PASSKEY_RP_ID "uat.one.hushh.ai"
+          else
+            put NEXT_PUBLIC_PASSKEY_RP_ID "one.hushh.ai"
+          fi
           [ -n "$GOOGLE_IOS_CONNECTOR_ID" ] && put NEXT_PUBLIC_GOOGLE_IOS_CONNECTOR_CLIENT_ID "$GOOGLE_IOS_CONNECTOR_ID"
           put NEXT_PUBLIC_FIREBASE_API_KEY "$FB_API_KEY"
           put NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$FB_AUTH_DOMAIN"

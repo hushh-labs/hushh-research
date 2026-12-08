@@ -5,12 +5,16 @@ import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
 import { KaiNavTourLocalService } from "@/lib/services/kai-nav-tour-local-service";
+import { CapabilityTourService } from "@/lib/services/capability-tour-service";
+import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
+import { deleteOwnerPodRecords } from "@/lib/services/owner-pod-storage";
 import { PreVaultOnboardingService } from "@/lib/services/pre-vault-onboarding-service";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { FinanceSetupDraftService } from "@/lib/services/finance-setup-draft-service";
 import { KycIdentityProfileDraftService } from "@/lib/services/kyc-identity-profile-pkm-service";
 import { RiaOnboardingDraftLocalService } from "@/lib/services/ria-onboarding-draft-local-service";
+import { RiaOnboardingStatusLocalService } from "@/lib/services/ria-onboarding-status-local-service";
 import { VaultMethodPromptLocalService } from "@/lib/services/vault-method-prompt-local-service";
 import { VaultQuickUnlockTrustLocalService } from "@/lib/services/vault-quick-unlock-trust-local-service";
 
@@ -103,10 +107,14 @@ export class UserLocalStateService {
     const tasks: [Promise<unknown>, ...Promise<unknown>[]] = [
       messageDraftCleanup,
       deleteEncryptedOwnerUiRecords(userId),
+      DeviceResourceCacheService.invalidateResourcePrefix(userId, ""),
+      deleteOwnerPodRecords(userId),
       PreVaultOnboardingService.clear(userId),
       FinanceSetupDraftService.clear(userId),
+      CapabilityTourService.clear(userId),
       KaiNavTourLocalService.clear(userId),
       RiaOnboardingDraftLocalService.clear(userId),
+      RiaOnboardingStatusLocalService.clear(userId),
       VaultMethodPromptLocalService.clear(userId),
       VaultQuickUnlockTrustLocalService.clear(userId),
     ];
