@@ -13,6 +13,10 @@ from pydantic import ValidationError
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult
 from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
+from hushh_mcp.one_adk.file_schedule_proposal import (
+    FILE_SCHEDULE_TOOL,
+    file_schedule_proposal_from_result,
+)
 from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, goal_plan_proposal_from_result
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
@@ -146,6 +150,18 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             proposal = goal_plan_proposal_from_result(response.response)
             if proposal:
                 parts.append({"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}})
+            continue
+        if response.name == FILE_SCHEDULE_TOOL:
+            schedule_proposal = file_schedule_proposal_from_result(response.response)
+            if schedule_proposal:
+                parts.append(
+                    {
+                        "functionResponse": {
+                            "name": FILE_SCHEDULE_TOOL,
+                            "response": schedule_proposal,
+                        }
+                    }
+                )
             continue
         if response.name == "ask_email_agent":
             surface = _mail_brief_surface(response.response)

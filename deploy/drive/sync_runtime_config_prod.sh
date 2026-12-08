@@ -42,7 +42,7 @@ if [[ -n "${NEARBY_CHECK_IN_COHORT:-}" ]]; then nearby_mode=production; fi
   --drive-document-sharing "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
   --gmail-chat-reads "true" \
   --google-drive-chat-reads "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
-  --connector-production-all-users "true" \
+  --connector-production-all-users "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
   --curated-mcp-connectors "$PROD_CURATED_MCP_CONNECTORS" \
   --production-drive-candidate-secret "${DRIVE_CANDIDATE_RUNTIME_SECRET}" \
   --one-location-read-only-state-enabled "false" \
