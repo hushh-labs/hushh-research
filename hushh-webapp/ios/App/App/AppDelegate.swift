@@ -4,8 +4,10 @@ import FirebaseCore
 import FirebaseAuth
 import FirebaseMessaging
 import GoogleSignIn
+import Security
 import UserNotifications
 import AVFoundation
+import WebKit
 #if canImport(AppIntents)
 import AppIntents
 #endif
@@ -32,6 +34,220 @@ enum HushhFirebaseIdentity {
         // Analytics stays on the default app. The notification bridge
         // explicitly requests and unregisters tokens for the shared sender.
         Messaging.messaging().isAutoInitEnabled = false
+    }
+}
+
+/// Ensures an in-place TestFlight/Xcode install that switches identity/vault
+/// environments (for example UAT `hushh-pda-uat` -> Dark Production `hushh-pda`)
+/// starts with clean auth, vault keystore, preferences, and WebView storage,
+/// while preserving same-environment upgrades (including Dark Prod <-> Prod).
+enum HushhRuntimeEnvironmentGuard {
+    static let defaultsBoundaryKey = "hushh.runtime_env_boundary.v1"
+    private static let boundaryKeychainService = "com.hushh.pda.runtime_boundary"
+    private static let boundaryKeychainAccount = "boundary_fingerprint"
+
+    private static let productionHosts: Set<String> = [
+        "api.hushh.ai",
+        "api.hussh.ai",
+        "api.hussh.si",
+        "stage.api.hussh.ai",
+        "stage.api.hussh.si",
+        "consent-protocol-rpphvsc3tq-uc.a.run.app",
+        "stage---consent-protocol-rpphvsc3tq-uc.a.run.app",
+        "one.hushh.ai",
+        "one.hussh.ai",
+        "one.hussh.si",
+        "stage.one.hussh.ai",
+        "stage.one.hussh.si",
+    ]
+
+    static func classifyBackendLane(backendUrl: String?) -> String {
+        guard let raw = backendUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return "unknown"
+        }
+        let parsedHost = (URL(string: raw)?.host ?? raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if parsedHost.isEmpty {
+            return "unknown"
+        }
+        if productionHosts.contains(parsedHost) {
+            return "production"
+        }
+        if parsedHost.contains("uat") || parsedHost.contains("f2gsa4kfsq") {
+            return "uat"
+        }
+        if parsedHost.contains("dev") || parsedHost == "localhost" || parsedHost == "127.0.0.1" {
+            return "dev"
+        }
+        return parsedHost
+    }
+
+    static func fingerprint(projectId: String?, backendUrl: String?) -> String? {
+        guard let project = projectId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !project.isEmpty else {
+            return nil
+        }
+        let lane = classifyBackendLane(backendUrl: backendUrl)
+        return "\(project)|\(lane)"
+    }
+
+    static func shouldResetForEnvironmentSwitch(
+        storedFingerprint: String?,
+        currentFingerprint: String,
+        cachedJwtToken: String?,
+        currentProjectId: String?,
+        hasForeignUatFirebaseKeychain: Bool
+    ) -> Bool {
+        if let stored = storedFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !stored.isEmpty {
+            return stored != currentFingerprint
+        }
+        if let token = cachedJwtToken, !token.isEmpty,
+           !HushhAuthPlugin.jwtProjectMatches(token, expectedProjectId: currentProjectId) {
+            return true
+        }
+        if currentProjectId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "hushh-pda",
+           hasForeignUatFirebaseKeychain {
+            return true
+        }
+        return false
+    }
+
+    static func bundledBackendUrl() -> String? {
+        guard let file = Bundle.main.url(forResource: "capacitor.config", withExtension: "json"),
+              let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let plugins = json["plugins"] as? [String: Any] else {
+            return nil
+        }
+        if let runtime = plugins["HushhRuntime"] as? [String: Any],
+           let url = runtime["backendUrl"] as? String, !url.isEmpty {
+            return url
+        }
+        if let vault = plugins["HushhVault"] as? [String: Any],
+           let url = vault["backendUrl"] as? String, !url.isEmpty {
+            return url
+        }
+        return nil
+    }
+
+    static func reconcileOnLaunch() {
+        let projectId = HushhFirebaseIdentity.app?.options.projectID
+        let backendUrl = bundledBackendUrl()
+        guard let current = fingerprint(projectId: projectId, backendUrl: backendUrl) else {
+            return
+        }
+
+        let stored = UserDefaults.standard.string(forKey: defaultsBoundaryKey)
+            ?? readBoundaryFromKeychain()
+        let cachedJwt = HushhAuthPlugin.persistedCachedIdToken()
+        let hasForeignUatFirebase = hasFirebaseKeychainEntry(
+            googleAppID: HushhFirebaseIdentity.uatAnalyticsAppID
+        )
+
+        if shouldResetForEnvironmentSwitch(
+            storedFingerprint: stored,
+            currentFingerprint: current,
+            cachedJwtToken: cachedJwt,
+            currentProjectId: projectId,
+            hasForeignUatFirebaseKeychain: hasForeignUatFirebase
+        ) {
+            print("🧹 [HushhRuntimeEnvironmentGuard] Environment boundary shifted (\(stored ?? "unrecorded") -> \(current)); clearing cross-environment auth, vault keystore, and local state")
+            performEnvironmentSwitchReset(currentProjectId: projectId)
+        }
+
+        persistBoundary(current)
+    }
+
+    private static func performEnvironmentSwitchReset(currentProjectId: String?) {
+        do {
+            try HushhFirebaseIdentity.auth.signOut()
+        } catch {
+            print("⚠️ [HushhRuntimeEnvironmentGuard] Failed signing out active Firebase auth: \(error)")
+        }
+        if let defaultApp = FirebaseApp.app(), defaultApp !== HushhFirebaseIdentity.app {
+            do {
+                try Auth.auth(app: defaultApp).signOut()
+            } catch {
+                print("⚠️ [HushhRuntimeEnvironmentGuard] Failed signing out default Firebase auth: \(error)")
+            }
+        }
+        if currentProjectId?.lowercased() == "hushh-pda" {
+            deleteKeychainService("firebase_auth_\(HushhFirebaseIdentity.uatAnalyticsAppID)")
+        }
+        GIDSignIn.sharedInstance.signOut()
+        HushhAuthPlugin.clearPersistedSessionForEnvironmentSwitch()
+        for service in [
+            "com.hushh.pda.keystore",
+            "hussh.chat.preview.v1",
+            "hussh.sms.alarms.v1",
+            "hussh.sms.deleted.v1",
+        ] {
+            deleteKeychainService(service)
+        }
+        HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+        if let bundleId = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: bundleId)
+            UserDefaults.standard.synchronize()
+        }
+        // Clear WebKit storage asynchronously without blocking the main thread
+        // (WKWebsiteDataStore completion runs on main); the JS boot guard also
+        // enforces the same boundary synchronously before providers hydrate.
+        let allTypes = WKWebsiteDataStore.allWebsiteDataTypes()
+        WKWebsiteDataStore.default().removeData(ofTypes: allTypes, modifiedSince: .distantPast) {}
+    }
+
+    private static func hasFirebaseKeychainEntry(googleAppID: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "firebase_auth_\(googleAppID)",
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        return SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess
+    }
+
+    private static func deleteKeychainService(_ service: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    private static func readBoundaryFromKeychain() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: boundaryKeychainService,
+            kSecAttrAccount as String: boundaryKeychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data {
+            return String(data: data, encoding: .utf8)
+        }
+        return nil
+    }
+
+    private static func persistBoundary(_ fingerprint: String) {
+        UserDefaults.standard.set(fingerprint, forKey: defaultsBoundaryKey)
+        UserDefaults.standard.synchronize()
+        guard let data = fingerprint.data(using: .utf8) else { return }
+        let identity: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: boundaryKeychainService,
+            kSecAttrAccount as String: boundaryKeychainAccount,
+        ]
+        SecItemDelete(identity as CFDictionary)
+        var addQuery = identity
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        addQuery[kSecValueData as String] = data
+        SecItemAdd(addQuery as CFDictionary, nil)
     }
 }
 
@@ -70,6 +286,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         }
 
         HushhFirebaseIdentity.configureSharedIdentity()
+        HushhRuntimeEnvironmentGuard.reconcileOnLaunch()
         AppLifecycleHandlers.install()
         if FirebaseApp.allApps?.isEmpty == false {
             Task { @MainActor in CallingCoordinator.shared.launch() }

@@ -781,6 +781,26 @@ function OwnerVaultFlow({
             setUnlockWithPassphraseFallback(false);
           }
         } catch (metadataError) {
+          const errObj = metadataError as { status?: unknown; code?: unknown; name?: unknown } | null | undefined;
+          const isVaultMissing =
+            errObj?.name === "VaultNotFoundError" ||
+            errObj?.code === "VAULT_NOT_FOUND" ||
+            errObj?.status === 404;
+          if (isVaultMissing) {
+            // Cached vault presence disagreed with the active environment
+            // (for example after switching from UAT to Dark Production). Clear
+            // the stale cache and route cleanly into vault creation / setup.
+            VaultService.setVaultCheckCache?.(ownerId, false);
+            if (!isCurrent()) return;
+            if (!allowVaultCreation) {
+              setStep("setup_required");
+              return;
+            }
+            setVaultMode("passphrase");
+            setUnlockWithPassphraseFallback(false);
+            setStep("create");
+            return;
+          }
           // A failed metadata read is not evidence of a passphrase Vault.
           // In particular, terminal account errors must never select unlock.
           throw metadataError;
