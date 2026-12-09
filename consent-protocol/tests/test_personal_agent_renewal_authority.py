@@ -2461,3 +2461,64 @@ def test_erasure_stage_predicates_preserve_rejection_and_null_semantics(pg):
                         values + values,
                     )[0]
                     assert new is old, (family, stage, old, new)
+
+
+@pytest.mark.asyncio
+async def test_reapprove_standing_pkm_read_reopens_lineage_through_real_postgres_guard(
+    pg, monkeypatch
+):
+    from sqlalchemy import create_engine
+
+    from db.db_client import DatabaseClient
+    from hushh_mcp.services import consent_audit_chain_service
+    from hushh_mcp.services import personal_agent_grant_service as grants
+    from hushh_mcp.services.consent_db import ConsentDBService
+
+    expiry = int(time.time() * 1000) + 86_400_000
+    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    ledger = ConsentDBService()
+    monkeypatch.setattr(ledger, "_get_db", lambda: DatabaseClient(engine))
+    monkeypatch.setattr(consent_audit_chain_service, "append_consent_receipt_safe", AsyncMock())
+    monkeypatch.setattr(grants, "personal_agent_enabled", lambda: True)
+    issued_counter = {"n": 0}
+
+    def _issue(**_kwargs):
+        issued_counter["n"] += 1
+        return SimpleNamespace(
+            token=f"HCT:synthetic-{issued_counter['n']}",
+            expires_at=expiry,
+        )
+
+    monkeypatch.setattr(grants, "issue_token", _issue)
+    validator = AsyncMock(return_value=(True, None, object()))
+    service = grants.PersonalAgentGrantService()
+    try:
+        # 1. Initial standing grant succeeds.
+        initial = await service.issue_standing_pkm_read("synthetic-owner", ledger=ledger)
+        assert initial["token"] == "HCT:synthetic-1"
+
+        # 2. Pod deprovision / owner revocation closes automatic renewal.
+        await service.revoke_standing_pkm_read("synthetic-owner", ledger=ledger)
+        with pytest.raises(PermissionError, match="renewal authority unavailable"):
+            await service.issue_or_reuse_standing_pkm_read(
+                "synthetic-owner",
+                ledger=ledger,
+                lookup=ledger.get_active_tokens,
+                validator=validator,
+            )
+
+        # 3. Explicit owner re-approval succeeds through the real Postgres guard.
+        reapproved = await service.reapprove_standing_pkm_read("synthetic-owner", ledger=ledger)
+        assert reapproved["token"] == "HCT:synthetic-3"
+
+        # 4. Subsequent standing-read reuse succeeds cleanly on the fresh owner-approved grant.
+        reused = await service.issue_or_reuse_standing_pkm_read(
+            "synthetic-owner",
+            ledger=ledger,
+            lookup=ledger.get_active_tokens,
+            validator=validator,
+        )
+        assert reused["reused"] is True
+        assert reused["token"] == reapproved["token"]
+    finally:
+        engine.dispose()

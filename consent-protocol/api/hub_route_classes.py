@@ -471,6 +471,7 @@ GET /api/one/personal-agent/hosting/inspection
 GET /api/one/personal-agent/endpoint
 POST /api/one/personal-agent/direct-ingress/retry
 POST /api/one/personal-agent/provision
+POST /api/one/personal-agent/standing-read/reapprove
 GET,PUT /api/one/personal-agent/space-name
 GET /api/one/personal-agent/status
 POST /api/one/personal-agent/update/approve
