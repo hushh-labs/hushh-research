@@ -2773,6 +2773,9 @@ export function AgentChatWorkspace({
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
     if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking")
       return rotatingWakeStatus;
+    // The label and the artwork describe the same moment: once the answer is
+    // being written, "Thinking" would contradict the typing pose beside it.
+    if (isStreaming && hasResponseOutput) return "Writing";
     if (isChatLoading) return "Thinking";
     if (isStreaming) return "Streaming";
     if (chatWake.livePresence === "gone") return "Not responding";
@@ -2784,6 +2787,7 @@ export function AgentChatWorkspace({
     chatWake.isWaking,
     chatWake.isWarmingUp,
     chatWake.livePresence,
+    hasResponseOutput,
     isChatLoading,
     isQueueWarmingWait,
     isTurnWaking,
