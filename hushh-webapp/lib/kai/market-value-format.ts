@@ -59,6 +59,33 @@ export function formatSavedPortfolioMoney(value: number, currency: string, compa
   });
 }
 
+/** Format a security's quote or analyst target in its own listing currency (never FX-converted). */
+export function formatNativeCurrency(
+  value: number | null | undefined,
+  currency: string | null | undefined = "USD",
+): string {
+  const normalized = normalizeCurrency(currency);
+  return formatMoney(
+    value,
+    { region: normalized === "INR" ? "IN" : "US", rate: null },
+    { source: normalized },
+  );
+}
+
+/** Format compact security financials (market cap, FCF) in the security's native currency. */
+export function formatNativeCompactNumber(
+  value: number | null | undefined,
+  currency: string | null | undefined = "USD",
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "N/A";
+  const normalized = normalizeCurrency(currency);
+  return formatMoney(
+    value,
+    { region: normalized === "INR" ? "IN" : "US", rate: null },
+    { source: normalized, notation: "compact", maximumFractionDigits: 1 },
+  );
+}
+
 /** Whole-unit money, no cents: the format summary strips and projections use. */
 export function formatCurrencyWhole(value: number | null | undefined, currency = "USD"): string {
   return formatMoney(value, getMarketCurrencySnapshot(), { source: currency, maximumFractionDigits: 0 });

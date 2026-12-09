@@ -1079,7 +1079,20 @@ export function KaiMarketPreviewView() {
         historyLoader={selectedMover?.market === marketRegion ? historyLoader : undefined}
         userId={userId}
         onClose={() => setSelectedMover(null)}
-        footer={selectedMover?.market === "US" ? <Button size="standard" onClick={() => openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: selectedMover.row.symbol }))}>Analyze {selectedMover.row.symbol}</Button> : undefined}
+        footer={
+          selectedMover?.market === "US" ? (
+            <Button
+              size="standard"
+              onClick={() => {
+                const symbol = selectedMover.row.symbol;
+                setSelectedMover(null);
+                openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: symbol }));
+              }}
+            >
+              Analyze {selectedMover.row.symbol}
+            </Button>
+          ) : undefined
+        }
       />
     </div>
   );

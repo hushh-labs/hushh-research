@@ -11,9 +11,8 @@ import { HistoryDebateReplay } from "@/components/kai/views/history-debate-repla
 import { HistoryDetailView } from "@/components/kai/views/history-detail-view";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useAuth } from "@/hooks/use-auth";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatNativeCurrency } from "@/lib/kai/market-value-format";
 import { prepareStockDebate } from "@/lib/kai/prepare-stock-debate";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 import { useStockPreview } from "@/lib/kai/use-stock-preview";
 import { Button } from "@/lib/morphy-ux/button";
 import type { KaiStockPreviewResponse } from "@/lib/services/api-service";
@@ -135,7 +134,6 @@ function FinanceDebateResult({
 }
 
 function FinanceStockReview({ preview }: { preview: KaiStockPreviewResponse }) {
-  useMarketCurrency();
   const quote = preview.quote;
   const company = quote?.company_name?.trim();
   const source = preview.pick_sources?.find(item => item.id === preview.active_pick_source)?.label ||
@@ -152,7 +150,7 @@ function FinanceStockReview({ preview }: { preview: KaiStockPreviewResponse }) {
         <div className="min-w-0 text-right">
           <RowDescription as="dt">{hasPrice ? "Market quote" : "Market status"}</RowDescription>
           <MediumRowLabel as="dd" className="tabular-nums">
-            {hasPrice ? formatCurrency(quote.price!) : "Quote pending"}
+            {hasPrice ? formatNativeCurrency(quote.price!, quote.currency ?? "USD") : "Quote pending"}
           </MediumRowLabel>
         </div>
       </dl>
