@@ -92,6 +92,9 @@ _QUERY_BYTES = 512
 # content, so a row reports the field as missing instead of showing them.
 # The brief reads a short, recent window: what is current, not an archive.
 BRIEF_WINDOW_DAYS = 21
+# How far back the owner can choose to look, in days, and the longest of them.
+BRIEF_WINDOW_CHOICES = (1, 7, 30, 90)
+BRIEF_WINDOW_MAX_DAYS = max(BRIEF_WINDOW_CHOICES)
 BRIEF_LIST_LIMIT = 30
 BRIEF_MAX_MESSAGES = 24
 BRIEF_TEXT_BYTES = 1400
@@ -356,7 +359,11 @@ class OverviewMailReader(GmailMetadataReader):
             or not 1 <= limit <= BRIEF_LIST_LIMIT
         ):
             raise GmailMetadataError("invalid_argument")
-        if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 60:
+        if (
+            not isinstance(days, int)
+            or isinstance(days, bool)
+            or not 1 <= days <= BRIEF_WINDOW_MAX_DAYS
+        ):
             raise GmailMetadataError("invalid_argument")
 
         async def body(client, token):

@@ -1128,6 +1128,49 @@ async def test_the_same_mail_is_not_sent_to_the_model_twice_in_a_row():
     assert len(calls) == 1
 
 
+def _queried_days(fake):
+    """The look-back each listing asked Gmail for, as `newer_than:Nd`."""
+    return [
+        request.url.params["q"].split("newer_than:")[1].split()[0]
+        for request in fake.requests
+        if request.url.path.endswith("/messages") and "q" in request.url.params
+    ]
+
+
+@pytest.mark.parametrize("chosen", [1, 7, 30, 90])
+async def test_the_shared_brief_reads_exactly_the_window_the_owner_chose(chosen):
+    fake = _mailbox()
+
+    async def answer(_prompt):
+        return _raw()
+
+    result, _ = await _brief(fake, answer, scan_window_days=chosen)
+
+    assert _queried_days(fake) == [f"{chosen}d"]
+    assert result["coverage"]["window_days"] == chosen
+
+
+@pytest.mark.parametrize("loose", [None, 0, 2, 21, 91, True, "7"])
+async def test_the_shared_brief_reads_the_default_window_for_anything_that_is_not_a_choice(loose):
+    fake = _mailbox()
+
+    async def answer(_prompt):
+        return _raw()
+
+    result, _ = await _brief(fake, answer, scan_window_days=loose)
+
+    default = mail_overview.BRIEF_WINDOW_DAYS
+    assert _queried_days(fake) == [f"{default}d"]
+    assert result["coverage"]["window_days"] == default
+
+
+def test_the_shared_and_private_scans_offer_the_same_windows():
+    from hushh_mcp.services.pod_mail_sync_state import WINDOW_CHOICES
+
+    assert tuple(mail_overview.BRIEF_WINDOW_CHOICES) == tuple(WINDOW_CHOICES)
+    assert mail_overview.BRIEF_WINDOW_MAX_DAYS == max(WINDOW_CHOICES)
+
+
 async def test_an_empty_window_asks_the_model_nothing():
     fake = FakeGmail(listing={"messages": []})
     calls = []
