@@ -111,7 +111,7 @@ export function GoalEditor({ initial, tasks, owner, editing, saving, error, save
         </div>
         {!editing ? (
           <fieldset className="min-w-0 space-y-2">
-            <legend className="text-sm font-medium">{initial.steps ? "Proposed tasks" : "New tasks"}</legend>
+            <legend className="ui-text-form-label">{initial.steps ? "Proposed tasks" : "New tasks"}</legend>
             {draftTasks.map((task, index) => (
               <div key={task.id} className="flex items-center gap-2">
                 <Input ref={input => {
