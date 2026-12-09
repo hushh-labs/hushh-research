@@ -659,6 +659,62 @@ def test_a_suggested_draft_cannot_introduce_a_link_or_a_new_number():
         assert (result["attention"][0]["action"]["draft"] == text) is kept
 
 
+_THREAD = "Hi, I will send the final brand assets by 21 Nov. Thanks, Maya"
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        # What the prompt asks for is kept as written.
+        (
+            "Could you send the assets when you can? Thank you.",
+            "Could you send the assets when you can? Thank you.",
+        ),
+        ("Thank you, Priya.", "Thank you, Priya."),
+        ("May I ask when it will arrive?", "May I ask when it will arrive?"),
+        ("Could you send them by 21 Nov?", "Could you send them by 21 Nov?"),
+        # A greeting line and a signature are not part of the message: they are taken off.
+        (
+            "Hi Maya,\nCould you send the assets when you can?",
+            "Could you send the assets when you can?",
+        ),
+        ("Dear Maya:\nCould you send the assets?", "Could you send the assets?"),
+        ("Could you send the assets?\nThanks,\nAlex", "Could you send the assets?"),
+        ("Could you send the assets?\nBest regards\nAlex Morgan", "Could you send the assets?"),
+        ("Hello,\nCould you send the assets?\nKind regards,", "Could you send the assets?"),
+    ],
+)
+def test_a_draft_follows_the_prompts_rules_in_code_not_by_the_models_good_behaviour(written, shown):
+    assert mail_overview_brief._safe_draft(written, _THREAD) == shown
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "One. Two. Three. Four.",  # more than three sentences
+        "Could you send them? Thanks. I will wait. Please confirm.",
+        "Could you send them by Friday?",  # a day the thread never says
+        "I will check back tomorrow.",
+        "Could you confirm by May 5?",
+        "Let us settle this in December.",
+        "Hi Maya,",  # nothing is left once the greeting is off
+        "Could you send them? https://example.com",
+        "Could you send them for 9,000?",  # an amount the thread never says
+    ],
+)
+def test_a_draft_that_breaks_a_rule_is_dropped_not_shown(written):
+    assert mail_overview_brief._safe_draft(written, _THREAD) is None
+
+
+def test_a_date_the_thread_already_says_may_be_used_in_a_draft():
+    thread = "Please reply by Friday. The offer ends in March."
+    assert (
+        mail_overview_brief._safe_draft("I will reply by Friday.", thread)
+        == "I will reply by Friday."
+    )
+    assert mail_overview_brief._safe_draft("I will reply by Monday.", thread) is None
+
+
 def test_copy_carrying_a_link_or_an_address_is_refused():
     for field in ("title", "reason"):
         for bad in (

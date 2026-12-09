@@ -492,15 +492,74 @@ def _quote(raw: Any, packet: Packet, thread: Any) -> tuple[Message, str]:
     return message, quote
 
 
+_GREETING_LINE = re.compile(
+    r"^(?:hi|hello|hey|dear|greetings|good (?:morning|afternoon|evening))\b(?:\s+[\w'’.-]+){0,3}\s*[,:!]$",
+    re.I,
+)
+_SIGN_OFF_LINE = re.compile(
+    r"^(?:thanks|thank you|many thanks|best|best regards|kind regards|warm regards|regards|"
+    r"sincerely|cheers|yours truly|yours sincerely)\s*[,]?\s*$",
+    re.I,
+)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_DRAFT_MAX_SENTENCES = 3
+_DRAFT_MONTH_WORDS = (
+    "january|february|march|april|june|july|august|september|october|november|december|"
+    "jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec"
+)
+_DRAFT_DAY_WORDS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+# A date said in words: a month, a weekday or a relative day. "May" counts only beside a day number,
+# so the verb is not taken for the month.
+_DATE_WORD = re.compile(
+    rf"\b(?:{_DRAFT_MONTH_WORDS}|{_DRAFT_DAY_WORDS}|today|tonight|tomorrow|yesterday|next (?:week|month|year)|"
+    rf"(?:this|next) (?:{_DRAFT_DAY_WORDS})|\d{{1,2}}(?:st|nd|rd|th)? may|may \d{{1,2}})\b",
+    re.I,
+)
+
+
+def _date_words(text: str) -> set[str]:
+    return {" ".join(match.group(0).lower().split()) for match in _DATE_WORD.finditer(text)}
+
+
+def _without_greeting_and_signature(lines: list[str]) -> list[str]:
+    """The prompt says no greeting line and no signature. The model sometimes writes them anyway, and
+    they are not part of the message, so they are taken off here rather than shown."""
+    if lines and _GREETING_LINE.fullmatch(lines[0]):
+        lines = lines[1:]
+    for index, line in enumerate(lines):
+        # A bare sign-off ("Thanks," / "Best regards") and the name lines after it end the message.
+        if index and _SIGN_OFF_LINE.fullmatch(line) and len(lines) - index <= 3:
+            return lines[:index]
+    if len(lines) == 1:
+        return lines
+    if lines and _SIGN_OFF_LINE.fullmatch(lines[-1]):
+        return lines[:-1]
+    return lines
+
+
 def _safe_draft(value: Any, source_text: str) -> str | None:
-    """An optional suggested body, kept only when nothing in it is new to the thread."""
+    """An optional suggested body, kept only when it follows the rules the model was given.
+
+    The prompt asks for at most three sentences, no links, no greeting line, no signature and no new
+    facts, dates or amounts. None of that is left to the model: a greeting or signature is taken off,
+    and a draft with a link, markup, too many sentences, a number or a date in words that the thread
+    does not already say is dropped.
+    """
     text = str(value or "").replace("\x00", " ").strip()
     if not text:
         return None
-    text = "\n".join(" ".join(line.split()) for line in text.splitlines()).strip()
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    text = "\n".join(_without_greeting_and_signature([line for line in lines if line])).strip()
     if len(text) < 5 or len(text) > _DRAFT_MAX or _URLISH.search(text) or _MARKUP.search(text):
         return None
+    if (
+        len([part for part in _SENTENCE_END.split(text.replace("\n", " ")) if part])
+        > _DRAFT_MAX_SENTENCES
+    ):
+        return None
     if not _numbers(text) <= _numbers(source_text):
+        return None
+    if not _date_words(text) <= _date_words(source_text):
         return None
     return text
 
