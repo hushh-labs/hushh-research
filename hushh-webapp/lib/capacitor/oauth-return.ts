@@ -11,7 +11,13 @@ import { SANDBOX_IOS_APP_ID, SANDBOX_ANDROID_APP_ID, sandboxNativeFrontendOrigin
  * `lib/navigation/use-deep-link-return.ts` already routes in place.
  */
 const NATIVE_APP_LINK_HOSTS = new Set([
-  "one.hushh.ai", "uat.one.hushh.ai", "dev.one.hushh.ai",
+  "one.hushh.ai",
+  "uat.one.hushh.ai",
+  "dev.one.hushh.ai",
+  "one.hussh.ai",
+  "stage.one.hussh.ai",
+  "uat.one.hussh.ai",
+  "dev.one.hussh.ai",
 ]);
 
 /** Localhost callbacks cannot return to a packaged app. Never start a doomed native flow. */

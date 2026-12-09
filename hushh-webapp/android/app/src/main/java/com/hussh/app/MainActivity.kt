@@ -296,9 +296,11 @@ class MainActivity : BridgeActivity() {
         
         Log.d("MainActivity", "All 13 plugins registered successfully")
 
+        AndroidRuntimeEnvironmentGuard.reconcileOnLaunch(this)
         applyPerfProbeLaunchExtras(intent?.extras)
 
         super.onCreate(savedInstanceState)
+        bridge?.webView?.settings?.mediaPlaybackRequiresUserGesture = false
         preferHighRefreshDisplayMode()
 
         // Only the non-shipping perf build sets this (android/app/build.gradle).
