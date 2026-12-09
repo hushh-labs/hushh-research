@@ -1215,6 +1215,7 @@ export interface KaiHomePickSource {
 
 export interface KaiStockPreviewQuote {
   price: number | null;
+  currency?: string | null;
   change_pct: number | null;
   as_of: string | null;
   company_name: string;

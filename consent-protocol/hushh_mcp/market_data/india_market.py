@@ -62,8 +62,8 @@ NSE_LARGE_CAPS: tuple[str, ...] = (
 )  # fmt: skip
 INDIA_MOVERS_MIN_COVERAGE = len(NSE_LARGE_CAPS) * 4 // 5
 INDIA_MOVERS_MAX_QUOTE_SPREAD = timedelta(minutes=20)
-INDIA_MOVERS_CONCURRENCY = 10
-INDIA_MOVERS_DEADLINE_SECONDS = 12.0
+INDIA_MOVERS_CONCURRENCY = 16
+INDIA_MOVERS_DEADLINE_SECONDS = 9.0
 INDIA_NEWS_QUERY = "NIFTY OR SENSEX OR NSE OR BSE"
 INDIA_NEWS_LIMIT = 20
 
@@ -226,7 +226,7 @@ async def fetch_india_news(
     search = f'"{symbol}" NSE stock' if symbol else INDIA_NEWS_QUERY
     query = urllib.parse.quote_plus(f"{search} when:{max(1, days_back)}d")
     url = f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
-    timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
+    timeout = httpx.Timeout(connect=3.0, read=6.0, write=6.0, pool=3.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
     async with market_http_client(
         profile="india_news",
@@ -347,7 +347,7 @@ async def fetch_india_movers() -> dict[str, Any]:
     """
     from hushh_mcp.operons.kai.fetchers import record_provider_request
 
-    timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
+    timeout = httpx.Timeout(connect=3.0, read=6.0, write=6.0, pool=3.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
     semaphore = asyncio.Semaphore(INDIA_MOVERS_CONCURRENCY)
     throttled = asyncio.Event()

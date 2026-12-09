@@ -76,9 +76,8 @@ import {
 } from "@/lib/kai/actions/voice-surface-metadata";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatNativeCurrency } from "@/lib/kai/market-value-format";
 import { formatOverviewAsOf } from "@/lib/kai/market-quote-time";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 const ANALYSIS_INTENT_FRESH_MS = 15_000;
 type WorkspaceTab = "debate" | "summary" | "detailed";
 
@@ -98,7 +97,6 @@ function extractDebateId(entry: AnalysisHistoryEntry | null): string | null {
 }
 
 export function KaiAnalysisPageContent() {
-  useMarketCurrency();
   const pageOpenedAtRef = useRef(Date.now());
   const workspaceTopRef = useRef<HTMLDivElement | null>(null);
   const summaryLoadingToastIdRef = useRef<string | number | null>(null);
@@ -973,7 +971,7 @@ export function KaiAnalysisPageContent() {
   const headerPriceLabel =
     headerSnapshotLoading && (headerSnapshot?.last_price ?? null) === null
       ? "Loading price..."
-      : formatCurrency(headerSnapshot?.last_price ?? null, headerSnapshot?.currency ?? savedHeaderSnapshot?.currency);
+      : formatNativeCurrency(headerSnapshot?.last_price ?? null, headerSnapshot?.currency ?? savedHeaderSnapshot?.currency ?? "USD");
   const headerChangePct = headerSnapshot?.change_pct ?? null;
   const observedQuoteTime = headerSnapshot?.observed_at ?? null;
   const showsSavedQuote = savedHeaderSnapshot !== null && headerSnapshot === savedHeaderSnapshot;

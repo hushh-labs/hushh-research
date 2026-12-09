@@ -31,8 +31,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toStockAnalysisDecisionLabel } from "@/lib/copy/investor-language";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatNativeCurrency } from "@/lib/kai/market-value-format";
 // ============================================================================
 // PROPS
 // ============================================================================
@@ -92,7 +91,6 @@ export function HistoryDetailView({
   vaultOwnerToken,
   showHeader = true,
 }: HistoryDetailViewProps) {
-  useMarketCurrency();
   const decision = toStockAnalysisDecisionLabel(entry.decision, null, entry.raw_card?.degraded_agents);
   // State for collapsible transcript rounds
   const [collapsedRounds, setCollapsedRounds] = useState<Record<number, boolean>>({ 1: true, 2: true });
@@ -157,7 +155,10 @@ export function HistoryDetailView({
     };
   }, [entry.ticker, userId, vaultOwnerToken]);
 
-  const priceLabel = formatCurrency(marketSnapshot?.last_price ?? null);
+  const priceLabel = formatNativeCurrency(
+    marketSnapshot?.last_price ?? null,
+    marketSnapshot?.currency ?? "USD",
+  );
   const todayChangePct = marketSnapshot?.change_pct ?? null;
 
   if (embedded) {
