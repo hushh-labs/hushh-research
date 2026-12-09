@@ -57,7 +57,7 @@ test.beforeAll(async () => {
         ...["@/lib/finance-sharing/use-finance-share-context", "@/lib/finance-sharing/saved-source", "@/lib/services/finance-sharing-service", "@/lib/finance-sharing/portfolio-review-cache", "@/lib/finance-sharing/portfolio-review-authorization"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-sharing-boundaries.ts") })),
         { find: /^@\/lib\/kai\/ticker-universe-cache$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
         { find: /^@\/lib\/kai\/kai-market-home-resource$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
-        ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") })),
+        ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/lib/services/api-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") })),
         { find: /^next\/navigation$/, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") },
         { find: "@", replacement: root },
       ],

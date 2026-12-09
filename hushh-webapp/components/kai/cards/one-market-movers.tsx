@@ -8,6 +8,7 @@ import financeStyles from "@/components/kai/shared/finance-workspace.module.css"
 import marketBriefingStyles from "@/components/kai/shared/market-briefing.module.css";
 import type { OneMarketDisplayRow, OneMarketMoverTab } from "@/lib/kai/market-mover-rows";
 import { formatMarketQuoteTime, formatOverviewAsOf } from "@/lib/kai/market-quote-time";
+import { historyRowIntent, useVisibleHistoryPreview, type StockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { buildKaiMarketRoute } from "@/lib/navigation/routes";
 import { openExternalUrl, requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
@@ -102,7 +103,9 @@ export function OneMarketMovers({
   direction,
   showControls = false,
   controls,
+  historyLoader,
 }: {
+  historyLoader?: StockHistoryLoader;
   groups: Record<OneMarketMoverTab, OneMarketDisplayRow[]>;
   /** False for markets whose stocks have no analysis screen (India). */
   linkable?: boolean;
@@ -117,6 +120,7 @@ export function OneMarketMovers({
   controls?: { mode: MoverViewMode; expanded: boolean; setMode: (mode: MoverViewMode) => void; toggleExpanded: () => void };
 }) {
   const id = useId();
+  const visibleHistory = useVisibleHistoryPreview(historyLoader);
   const [localMode, setLocalMode] = useState<MoverViewMode>("directional");
   const [localExpanded, setLocalExpanded] = useState(false);
   const viewMode = controls?.mode ?? localMode;
@@ -341,7 +345,10 @@ export function OneMarketMovers({
                 );
                 return linkable || onSelect ? (
                   <button
-                    key={rank}
+                    key={row.symbol}
+                    ref={rank === 0 ? visibleHistory : undefined}
+                    data-history-symbol={row.symbol}
+                    {...historyRowIntent(historyLoader, row.symbol)}
                     type="button"
                     data-market-mover-rank={rank}
                     aria-describedby={id + "-" + key}

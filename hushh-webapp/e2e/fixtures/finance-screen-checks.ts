@@ -432,6 +432,17 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       await range.click();
       await expect(range).toHaveAttribute("aria-pressed", "true");
       await expect(chart.getByRole("button", { name: "1D", exact: true })).toHaveCount(0);
+      const axis = await chart.locator("svg.recharts-surface").evaluate(svg => ({
+        bounds: svg.getBoundingClientRect().toJSON(),
+        labels: Array.from(svg.querySelectorAll(".recharts-xAxis .recharts-cartesian-axis-tick text"))
+          .map(text => text.getBoundingClientRect().toJSON()).filter(rect => rect.width > 0),
+      }));
+      expect(axis.labels.length).toBeGreaterThanOrEqual(2);
+      expect(axis.labels[0]!.left).toBeGreaterThanOrEqual(axis.bounds.left - 1);
+      expect(axis.labels.at(-1)!.right).toBeLessThanOrEqual(axis.bounds.right + 1);
+      for (let i = 1; i < axis.labels.length; i++) {
+        expect(axis.labels[i]!.left).toBeGreaterThanOrEqual(axis.labels[i - 1]!.right);
+      }
       expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const ids = await page.locator("linearGradient[id^='price-']").evaluateAll(nodes => nodes.map(node => node.id));

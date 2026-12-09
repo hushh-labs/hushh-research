@@ -959,6 +959,8 @@ def _parse_yahoo_chart_meta(meta: Dict[str, Any]) -> Dict[str, Any] | None:
     return {
         "ticker": symbol,
         "instrument_type": meta.get("instrumentType"),
+        "currency": meta.get("currency"),
+        "exchange": meta.get("exchangeName"),
         "price": float(price),
         "change_percent": change_percent,
         "volume": meta.get("regularMarketVolume"),
