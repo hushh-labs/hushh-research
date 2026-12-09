@@ -103,6 +103,35 @@ describe("View email", () => {
     expect(body.querySelector("a, img, script, style")).toBeNull();
   });
 
+  it("shows each link as one short blue link to the whole address, and still marks the quote around it", async () => {
+    const address = `https://track.example.test/click/very/long/path?ref=${"abc".repeat(12)}`;
+    client.openMailMessage.mockResolvedValue(
+      opened({ body: `Hi,\n\nThanks for the call. ${QUOTE}.\nSee ${address}, www.example.test/brand-assets and javascript:alert(1)\n\nMaya` }),
+    );
+    mount();
+    fireEvent.click(screen.getAllByRole("button", { name: "View email" })[0]!);
+
+    const body = await screen.findByTestId("brief-message-body");
+    const links = within(body).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([address, "https://www.example.test/brand-assets"]);
+    expect(links[0]).toHaveTextContent("track.example.test/click/very/long/path");
+    expect(links[0]).toHaveAttribute("target", "_blank");
+    expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
+    expect(body).not.toHaveTextContent("abcabcabcabc");
+    // Only web and mail addresses become links.
+    expect(body).toHaveTextContent("javascript:alert(1)");
+    expect(within(body).getByTestId("brief-quote-mark")).toHaveTextContent(QUOTE);
+  });
+
+  it("keeps the whole link inside the marked words when the quote ends in it", async () => {
+    const quote = "by 21 Nov at https://assets.example.test/brand/final-2026";
+    client.openMailMessage.mockResolvedValue(opened({ body: `Hi,\nI will send the final brand assets ${quote} today.` }));
+    mount(target({ evidence: [{ sourceId: sid("promise"), from: "Maya Rao", on: "2026-11-19", direction: "received", quote }] }));
+    fireEvent.click(screen.getAllByRole("button", { name: "View email" })[0]!);
+    const mark = await screen.findByTestId("brief-quote-mark");
+    expect(within(mark).getByRole("link")).toHaveAttribute("href", "https://assets.example.test/brand/final-2026");
+  });
+
   it("marks the quote even when the message wraps its words differently", async () => {
     client.openMailMessage.mockResolvedValue(opened({ body: "I will send the\nfinal brand  assets by 21 Nov, promise." }));
     mount();

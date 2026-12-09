@@ -62,7 +62,7 @@ function remindOptions(row: ReminderRow, now: Date): { options: WhenOption[]; la
   return { options: remindChoices(now, latest, suggested), latest };
 }
 
-function ReminderLine({ row, now, onRemind, onMore, onOpen }: { row: ReminderRow; now: Date; onRemind: () => void; onMore: () => void; onOpen: () => void }) {
+function ReminderLine({ row, now, onRemind, onChange, onMore, onOpen }: { row: ReminderRow; now: Date; onRemind: () => void; onChange: () => void; onMore: () => void; onOpen: () => void }) {
   const tile = tileOf(row.effectiveAt);
   const titleId = useId();
   const when = row.remindAt;
@@ -100,7 +100,7 @@ function ReminderLine({ row, now, onRemind, onMore, onOpen }: { row: ReminderRow
       </div>
       <div className={styles.actions}>
         {when ? (
-          <button type="button" className={styles.chip} onClick={onMore} aria-label={`${row.delivered ? "Reminded" : "Reminder set for"} ${whenLabel(when, now)}. Manage`} data-testid="reminder-time">
+          <button type="button" className={styles.chip} onClick={onChange} aria-label={`${row.delivered ? "Reminded" : "Reminder set for"} ${whenLabel(when, now)}. ${row.delivered ? "Remind again" : "Change"}`} aria-haspopup="dialog" data-testid="reminder-time">
             <Bell aria-hidden="true" className="size-4" />
             {row.delivered ? "Reminded" : whenLabel(when, now)}
           </button>
@@ -236,6 +236,9 @@ export function MailReminders({
               row={item}
               now={now}
               onRemind={() => open("remind", item)}
+              // The time on a row is the reminder itself: tapping it goes straight to choosing another
+              // time. The ... control is the one that lists Change, Snooze, View email and Dismiss.
+              onChange={() => open(item.delivered ? "remind" : "change", item)}
               onMore={() => open("manage", item)}
               onOpen={() => actions.openEmail(item)}
             />
