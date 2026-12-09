@@ -486,12 +486,89 @@ describe("what matters most", () => {
     const plain = attention("p");
     render(<MailBriefSections {...props({ brief: part(briefOf([urgent, routine, plain])), onWhy })} />);
 
-    const marks = screen.getAllByTestId("attention-priority");
+    const marks = screen.getAllByTestId("attention-badge");
     expect(marks).toHaveLength(1);
     expect(marks[0]).toHaveTextContent("Urgent");
-    expect(marks[0]).toHaveAttribute("data-level", "urgent");
+    expect(marks[0]).toHaveAttribute("data-badge", "urgent");
     fireEvent.click(within(screen.getAllByTestId("attention-card")[0]!).getByRole("button", { name: "Why this?" }));
     expect(onWhy.mock.calls[0]![0].reason).toContain("Urgent: A payment is due tomorrow.");
+  });
+
+  describe("one badge per card", () => {
+    const important = { level: "important", why: "The renewal is due this week." } as const;
+    const routine = { level: "routine", why: null } as const;
+    const reaction = { emoji: "👍", by: "Maya Rao" };
+
+    function badges(item: AttentionItem) {
+      const { unmount } = render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
+      const card = screen.getByTestId("attention-card");
+      const found = within(card).queryAllByTestId("attention-badge");
+      const text = card.textContent ?? "";
+      return { card, found, text, unmount };
+    }
+
+    it("shows Important once when the product and Gmail both say so, with or without a star and a reaction", () => {
+      for (const signals of [{ important: true as const }, { important: true as const, starred: true as const }, { important: true as const, starred: true as const, reaction }]) {
+        const { found, text, unmount } = badges(attention("both", { priority: important, signals }));
+        expect(found).toHaveLength(1);
+        expect(found[0]).toHaveTextContent(/^Important$/);
+        expect(found[0]).toHaveAttribute("data-badge", "important");
+        expect(text).not.toContain("Marked important");
+        expect(text).not.toContain("Starred");
+        expect(text).not.toContain("reacted");
+        unmount();
+      }
+    });
+
+    it("shows Urgent alone when it is also starred", () => {
+      const { found, text } = badges(attention("u", { priority: { level: "urgent", why: "Due tomorrow." }, signals: { starred: true, important: true } }));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toHaveTextContent(/^Urgent$/);
+      expect(text).not.toContain("Starred");
+      expect(text).not.toContain("Marked important");
+    });
+
+    it("still shows a routine card's Gmail importance, a star, or a reaction once", () => {
+      const cases: [Partial<AttentionItem>, string, string][] = [
+        [{ priority: routine, signals: { important: true } }, "Marked important", "marked_important"],
+        [{ signals: { starred: true } }, "Starred", "starred"],
+        [{ signals: { starred: true, important: true } }, "Starred", "starred"],
+        [{ signals: { reaction } }, "Maya reacted 👍", "reaction"],
+      ];
+      for (const [over, label, kind] of cases) {
+        const { found, unmount } = badges(attention("r", over));
+        expect(found).toHaveLength(1);
+        expect(found[0]).toHaveTextContent(label);
+        expect(found[0]).toHaveAttribute("data-badge", kind);
+        unmount();
+      }
+    });
+
+    it("keeps the badge out of the middle of the card and shows nothing when there is nothing to say", () => {
+      const { card, found } = badges(attention("m", { priority: important, signals: { starred: true } }));
+      const facts = card.querySelector("[data-testid='attention-due']")?.parentElement ?? card.querySelector("[class*='facts']");
+      expect(facts?.textContent ?? "").not.toMatch(/Important|Starred/);
+      expect(found[0]?.closest("[class*='cardTop']")).not.toBeNull();
+      cleanup();
+      render(<MailBriefSections {...props({ brief: part(briefOf([attention("none", { priority: routine })])) })} />);
+      expect(screen.queryByTestId("attention-badge")).toBeNull();
+    });
+
+    it("opens Why this? from the badge, and Why this? names every fact the badge did not need", () => {
+      const onWhy = vi.fn();
+      render(
+        <MailBriefSections
+          {...props({ brief: part(briefOf([attention("w", { priority: important, signals: { important: true, starred: true, reaction } })])), onWhy })}
+        />,
+      );
+      fireEvent.click(screen.getByTestId("attention-badge"));
+      const reason = onWhy.mock.calls[0]![0].reason as string;
+      expect(reason).toContain("Important: The renewal is due this week.");
+      expect(reason).toContain("You starred this conversation.");
+      expect(reason).toContain("Your mailbox marks it important too.");
+      expect(reason).toContain("Maya reacted 👍.");
+      expect(onWhy.mock.calls[0]![0].evidence.length).toBeGreaterThan(0);
+    });
   });
 
   it("marks an important update with its reason and none that is routine", () => {
