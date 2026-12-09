@@ -1084,7 +1084,9 @@ async def _legacy_fetch_market_company_facts(symbol: str) -> Dict[str, Any]:
     """Public company facts, independent of the price-only quote cache."""
     quote = await _fetch_yfinance_quote(symbol, timeout_seconds=8.0, require_price=False)
 
-    def finite(field: str, *, positive: bool = False) -> float | None:
+    def finite(
+        field: str, *, positive: bool = False, min_value: float | None = None
+    ) -> float | None:
         value = quote.get(field)
         if (
             not isinstance(value, (int, float))
@@ -1093,6 +1095,8 @@ async def _legacy_fetch_market_company_facts(symbol: str) -> Dict[str, Any]:
         ):
             return None
         if positive and value <= 0:
+            return None
+        if min_value is not None and value < min_value:
             return None
         return float(value)
 
@@ -1103,11 +1107,11 @@ async def _legacy_fetch_market_company_facts(symbol: str) -> Dict[str, Any]:
         "sector": str(quote.get("sector") or "").strip() or None,
         "industry": str(quote.get("industry") or "").strip() or None,
         "market_cap": finite("market_cap", positive=True),
-        "pe_ratio": finite("pe_ratio", positive=True),
-        "forward_pe": finite("forward_pe", positive=True),
-        "pb_ratio": finite("pb_ratio", positive=True),
-        "ps_ratio": finite("ps_ratio", positive=True),
-        "ev_ebitda": finite("ev_ebitda", positive=True),
+        "pe_ratio": finite("pe_ratio", positive=True, min_value=0.01),
+        "forward_pe": finite("forward_pe", positive=True, min_value=0.01),
+        "pb_ratio": finite("pb_ratio", positive=True, min_value=0.01),
+        "ps_ratio": finite("ps_ratio", positive=True, min_value=0.01),
+        "ev_ebitda": finite("ev_ebitda", positive=True, min_value=0.01),
         "enterprise_value": finite("enterprise_value", positive=True),
         "52w_low": finite("52w_low", positive=True),
         "52w_high": finite("52w_high", positive=True),

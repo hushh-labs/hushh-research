@@ -496,7 +496,17 @@ export function DebateStreamView({
   const processedSeqRef = useRef(0);
   const decisionNotifiedRef = useRef(false);
   const finalizingNotifiedRef = useRef(false);
+  const finalizingToastIdRef = useRef<string | number | null>(null);
   const persistedNotifiedRef = useRef(false);
+
+  const dismissFinalizingToast = useCallback(() => {
+    if (finalizingToastIdRef.current !== null) {
+      toast.dismiss(finalizingToastIdRef.current);
+      finalizingToastIdRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => dismissFinalizingToast(), [dismissFinalizingToast]);
   const tokenPaintFrameRef = useRef<number | null>(null);
   const pendingTokenPaintRef = useRef<{ round1: boolean; round2: boolean }>({
     round1: false,
@@ -646,12 +656,13 @@ export function DebateStreamView({
     cancelTokenPaint();
     decisionNotifiedRef.current = false;
     finalizingNotifiedRef.current = false;
+    dismissFinalizingToast();
     persistedNotifiedRef.current = false;
     processedSeqRef.current = 0;
     // Reset refs
     round1StatesRef.current = JSON.parse(JSON.stringify(INITIAL_ROUND_STATE));
     round2StatesRef.current = JSON.parse(JSON.stringify(INITIAL_ROUND_STATE));
-  }, [cancelTokenPaint]);
+  }, [cancelTokenPaint, dismissFinalizingToast]);
 
   const resolveRoundForEnvelope = useCallback((data: StreamPayload): 1 | 2 => {
     if (data.round === 2 || data.round === "2") return 2;
@@ -803,7 +814,9 @@ export function DebateStreamView({
             setKaiThinking("Preparing your final recommendation...");
             if (!finalizingNotifiedRef.current) {
               finalizingNotifiedRef.current = true;
-              toast.message("Final recommendation in progress. Final consensus is being prepared.");
+              finalizingToastIdRef.current = toast.message(
+                "Final recommendation in progress. Final consensus is being prepared."
+              );
             }
           }
           break;
@@ -839,6 +852,7 @@ export function DebateStreamView({
         }
         case "decision": {
           finalizingNotifiedRef.current = false;
+          dismissFinalizingToast();
           const degradedAgents = Array.isArray(data.degraded_agents)
             ? data.degraded_agents
                 .map((item) => String(item || "").trim().toLowerCase())
@@ -963,6 +977,8 @@ export function DebateStreamView({
           break;
         }
         case "error": {
+          finalizingNotifiedRef.current = false;
+          dismissFinalizingToast();
           const rawError = data.message || "Analysis failed";
           const errMsg = toInvestorStreamErrorMessage(rawError);
           const errType = isCapacityLimitMessage(String(rawError || ""))
@@ -974,6 +990,8 @@ export function DebateStreamView({
           break;
         }
         case "aborted": {
+          finalizingNotifiedRef.current = false;
+          dismissFinalizingToast();
           const rawError = data.message || "Analysis stream stopped";
           const errMsg = toInvestorStreamErrorMessage(rawError);
           setBusyOperation("stock_analysis_stream", false);
@@ -987,6 +1005,7 @@ export function DebateStreamView({
     },
     [
       currentRunId,
+      dismissFinalizingToast,
       flushTokenPaint,
       onDecisionReady,
       resolveRoundForEnvelope,

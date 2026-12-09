@@ -561,19 +561,20 @@ button.interactiveRow::before {
   --foundation-title1-line: var(--type-page-title-line);
 }
 .reviewTable {
-  min-width: 42rem;
-  table-layout: auto;
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
   font-variant-numeric: tabular-nums;
 }
-.reviewTable th:nth-child(1) { width: 34%; }
+.reviewTable th:nth-child(1) { width: 31%; }
 .reviewTable th:nth-child(2) { width: 19%; }
 .reviewTable th:nth-child(3) { width: 20%; }
-.reviewTable th:nth-child(4) { width: 27%; padding-inline-end: calc(max(10px, var(--data-table-cell-px) - 2px) + 52px); }
+.reviewTable th:nth-child(4) { width: 30%; padding-inline-end: calc(max(10px, var(--data-table-cell-px) - 2px) + 48px); }
 .reviewTable :is(th, td) {
   white-space: nowrap;
   overflow-wrap: normal;
 }
-.reviewTable td:first-child { max-width: 14rem; }
+.reviewTable td:first-child { max-width: 14rem; overflow: hidden; }
 .reviewTable :is(th, td):not(:first-child) { text-align: end; }
 .reviewTable td[colspan] { text-align: center; }
 @media (max-width: 639px) {
