@@ -91,6 +91,7 @@ export class LivePlaybackScheduler {
   private underruns = 0;
   private speakingValue = false;
   private closed = false;
+  private suspendedSinceMs: number | null = null;
   private levelTimer: ReturnType<typeof setInterval> | null = null;
   private lastLevel = 0;
   private speakingListeners = new Set<(speaking: boolean) => void>();
@@ -176,6 +177,12 @@ export class LivePlaybackScheduler {
     if (samples.length === 0) return false;
     const context = this.ensureContext();
     if (!context) return false;
+    if (context.state === "suspended") {
+      if (this.suspendedSinceMs === null) this.suspendedSinceMs = Date.now();
+      void context.resume().catch(() => undefined);
+    } else if (context.state === "running") {
+      this.suspendedSinceMs = null;
+    }
     if (itemId) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(itemId)) return false;
       const known = this.playbackItems.get(itemId);
@@ -262,8 +269,36 @@ export class LivePlaybackScheduler {
   }
 
   async resume(): Promise<void> {
-    if (!this.context || this.context.state === "running") return;
-    await this.context.resume().catch(() => undefined);
+    const context = this.context;
+    if (!context || context.state === "running") return;
+    await context.resume().catch(() => undefined);
+    if ((this.context as PlaybackAudioContext | null)?.state === "running") {
+      this.suspendedSinceMs = null;
+      this.refreshSpeaking();
+    }
+  }
+
+  /**
+   * Synchronously wake and prime the audio context inside an iOS WebKit
+   * user activation gesture (`touchend`/`click`) so playback never stays
+   * suspended when the first speech chunk arrives.
+   */
+  prime(): void {
+    if (this.closed) return;
+    const context = this.ensureContext();
+    if (!context) return;
+    if (context.state === "suspended") {
+      void context.resume().catch(() => undefined);
+    }
+    try {
+      const silent = context.createBuffer(1, 1, this.sampleRate);
+      const source = context.createBufferSource();
+      source.buffer = silent;
+      source.connect(context.destination);
+      source.start(0);
+    } catch {
+      // Best-effort iOS WebKit unlock.
+    }
   }
 
   /** Release the context (if owned) and every listener. */
@@ -322,9 +357,14 @@ export class LivePlaybackScheduler {
   }
 
   private refreshSpeaking(): void {
-    const speaking = this.active.size > 0;
-    if (speaking) this.startLevelTimer();
+    const context = this.context;
+    const hasQueued = this.active.size > 0;
+    const running = !context || context.state === "running";
+    if (hasQueued) this.startLevelTimer();
     else this.stopLevelTimer();
+    // Never hold the speaking flag (and iOS HalfDuplexGate) locked forever
+    // while the AudioContext is suspended and cannot advance playback time.
+    const speaking = hasQueued && running;
     if (speaking === this.speakingValue) return;
     this.speakingValue = speaking;
     for (const listener of this.speakingListeners) listener(speaking);
@@ -345,10 +385,27 @@ export class LivePlaybackScheduler {
 
   private tickLevel(): void {
     const context = this.context;
-    if (!context || context.state !== "running" || this.active.size === 0) {
+    if (!context || this.active.size === 0) {
+      this.suspendedSinceMs = null;
       this.emitLevel(0);
       return;
     }
+    if (context.state !== "running") {
+      if (this.suspendedSinceMs === null) this.suspendedSinceMs = Date.now();
+      void context.resume().catch(() => undefined);
+      // If WebAudio stays suspended past 1.8s, retire stuck unplayed chunks so
+      // playback state and HalfDuplexGate stay honest rather than deadlocking.
+      if (Date.now() - this.suspendedSinceMs > 1800) {
+        this.suspendedSinceMs = null;
+        this.flush();
+      } else {
+        this.refreshSpeaking();
+        this.emitLevel(0);
+      }
+      return;
+    }
+    this.suspendedSinceMs = null;
+    if (!this.speakingValue) this.refreshSpeaking();
     const now = context.currentTime;
     this.reportPlayback(false);
     let level = 0;

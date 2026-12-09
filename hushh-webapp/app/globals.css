@@ -2892,7 +2892,7 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
   height: auto !important;
   min-height: 56px;
   padding-top: max(
-    8px,
+    0px,
     calc(
       var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, 0px) -
         var(--app-side-pane-top-inset, 0px)
@@ -2900,7 +2900,7 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
   ) !important;
   padding-bottom: 6px !important;
   padding-inline: max(
-    12px,
+    0px,
     calc(
       var(--agent-chat-header-inline-gutter, 16px) -
         var(--app-side-pane-left-inset, 0px)
@@ -2913,7 +2913,7 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
     height: auto !important;
     min-height: 60px;
     padding-top: max(
-      8px,
+      0px,
       calc(
         var(--agent-chat-header-control-top, 15px) + var(--agent-chat-header-safe-top, 0px) -
           var(--app-side-pane-top-inset, 0px)
@@ -2921,7 +2921,7 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
     ) !important;
     padding-bottom: 6px !important;
     padding-inline: max(
-      12px,
+      0px,
       calc(
         var(--agent-chat-header-inline-gutter, 24px) -
           var(--app-side-pane-left-inset, 0px)
@@ -3782,7 +3782,7 @@ html.kb-open [data-slot="dialog-content"]:not([data-keyboard-anchor="bottom"]):n
  * the active field. Scoped to layout="fixed": the in-chat slot composer, which
  * IS the input the person is typing into, keeps its keyboard lift. Inert on
  * desktop (kb-open never set there). See mobile-bug-log B21. */
-html.kb-open [data-agent-bar-shell][data-agent-bar-layout="fixed"] {
+html.kb-open [data-agent-bar-shell][data-agent-bar-layout="fixed"]:not(:has([data-voice-mode="typing"])) {
   opacity: 0;
   transform: translate3d(0, 1rem, 0);
   pointer-events: none;
@@ -3836,7 +3836,7 @@ html.native-keyboard-inset iframe[id^="plaid-link-iframe"] {
  * flipping and two backdrop-blur layers taking their first paint in the
  * middle of the composer's descent, which the keyboard trace showed as a
  * 4 px step followed by a 74 px step (bug log B48). */
-html.kb-open:not(.native-keyboard-inset) [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]),
+html.kb-open:not(.native-keyboard-inset) [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]):not(:has([data-voice-mode="typing"])),
 html.kb-open:not(.native-keyboard-inset) .ambient-chrome-mask--bottom {
   opacity: 0;
   visibility: hidden;
@@ -3844,6 +3844,50 @@ html.kb-open:not(.native-keyboard-inset) .ambient-chrome-mask--bottom {
   transition:
     opacity 150ms ease,
     visibility 0s linear 150ms;
+}
+
+/* Voice Agent Bar typing mode mirrors Chat's keyboard lift: hide the bottom
+ * navigation bar so only the agent bar and conversation panel remain visible,
+ * then glide smoothly above the keyboard on the native keyboard motion curve. */
+[data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-motion-stack] {
+  translate: 0 0;
+  transition: translate var(--kb-motion-duration) var(--kb-motion-curve);
+}
+
+html.kb-open [data-app-bottom-shell]:has([data-voice-mode="typing"]) {
+  padding-bottom: 0.5rem !important;
+}
+
+html.kb-open [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-navigation-slot] {
+  display: none !important;
+}
+
+html.kb-open:not(.kb-resizes) [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-motion-stack],
+html.native-keyboard-inset.kb-open [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-motion-stack] {
+  transform: none !important;
+  translate: 0 calc(var(--kb-height, 0px) * -1);
+}
+
+html.kb-open:not(.kb-resizes) [data-agent-bar-shell][data-agent-bar-layout="fixed"]:has([data-voice-mode="typing"]),
+html.native-keyboard-inset.kb-open [data-agent-bar-shell][data-agent-bar-layout="fixed"]:has([data-voice-mode="typing"]) {
+  bottom: 0.5rem !important;
+  translate: 0 calc(var(--kb-height, 0px) * -1);
+  transition: translate var(--kb-motion-duration) var(--kb-motion-curve);
+}
+
+html.kb-open [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-testid="one-voice-panel"],
+html.kb-open [data-agent-bar-shell]:has([data-voice-mode="typing"]) [data-testid="one-voice-panel"] {
+  max-height: max(
+    10rem,
+    calc(100dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px) - 6.75rem)
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-motion-stack],
+  html.kb-open [data-agent-bar-shell][data-agent-bar-layout="fixed"]:has([data-voice-mode="typing"]) {
+    transition: none;
+  }
 }
 
 /* The small iPhone keyboard leaves room for the Circle search, result list,
@@ -3880,7 +3924,7 @@ html.kb-open [data-circle-invite-picker] .circle-invite-group > div:first-child 
  * Ultra, 2026-09-22). iOS keeps its frame and the keyboard covers the tab
  * bar; here the tab bar steps aside for the same result, and the root
  * composer gives back the room it reserved for the bar. */
-html.kb-open.kb-resizes [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]),
+html.kb-open.kb-resizes [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]):not(:has([data-voice-mode="typing"])),
 html.kb-open.kb-resizes .ambient-chrome-mask--bottom {
   opacity: 0;
   visibility: hidden;
@@ -4349,10 +4393,13 @@ html.native-ios {
   --app-safe-area-top: max(var(--app-native-safe-area-top, 59px), env(safe-area-inset-top, 0px));
   /* A measured zero is valid after rotation; stale CSS probes must not win. */
   --app-system-safe-area-top: var(--app-native-safe-area-top, max(var(--app-safe-area-top), env(safe-area-max-inset-top, 0px), var(--app-safe-area-top-probe)));
-  /* Lift persistent bottom chrome above the iOS home indicator zone. */
-  --app-bottom-chrome-lift: 10px;
-  /* Keep a small effective inset because WKWebView already applies content inset on iOS. */
-  --app-safe-area-bottom-effective: 10px;
+  /* Lift persistent bottom chrome cleanly above the iOS home indicator bar
+   * (`ios.contentInset = "never"` means CSS owns the bottom safe clearance). */
+  --app-bottom-chrome-lift: 14px;
+  --app-safe-area-bottom-effective: max(
+    24px,
+    calc(var(--app-native-safe-area-bottom, env(safe-area-inset-bottom, 34px)) - 6px)
+  );
   /* On iOS onboarding screens, keep CTA comfortably above the bottom theme/nav pill. */
   --app-screen-footer-pad: calc(56px + var(--app-bottom-inset));
 }
@@ -9192,12 +9239,12 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
   }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner,
   html.native-full-window-overlays :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner {
-    padding-top: calc(var(--agent-chat-header-control-top, 8px) + var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px))) !important;
-    padding-right: max(16px, env(safe-area-inset-right, 0px)) !important;
+    padding-top: calc(var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px)))) !important;
+    padding-right: max(var(--agent-chat-header-inline-gutter, 16px), env(safe-area-inset-right, 0px)) !important;
   }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-close,
   html.native-full-window-overlays :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-close {
-    top: calc(var(--agent-chat-header-control-top, 8px) + var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px))) !important;
+    top: calc(var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px)))) !important;
     right: max(var(--agent-chat-header-inline-gutter, 16px), env(safe-area-inset-right, 0px)) !important;
   }
 }
@@ -11742,52 +11789,69 @@ html.native-ios [data-agent-settled-row="true"] {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
-  /* True Apple iOS 26 progressive liquid-glass blur mask shared token-for-token
-     with .ambient-chrome-mask--top across every route. No transform or
-     will-change on the backdrop-filter layer so Blink never drops blur. */
-  height: calc(172px + var(--agent-chat-header-safe-top));
+  /* Single lightweight progressive frosted-glass veil shared across Web and
+     native iOS WKWebView: softly frosts scrolled messages with a smooth
+     transparent dissolve without an opaque wall smothering the blur. */
+  height: calc(168px + var(--agent-chat-header-safe-top));
   z-index: -1;
   pointer-events: none;
-  background: var(--app-top-frost-tint, color-mix(in srgb, var(--one-chat-canvas) 82%, transparent));
-  backdrop-filter: var(--app-top-frost-blur, blur(26px) saturate(190%));
-  -webkit-backdrop-filter: var(--app-top-frost-blur, blur(26px) saturate(190%));
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--one-chat-canvas) 66%, transparent) 0%,
+    color-mix(in srgb, var(--one-chat-canvas) 44%, transparent) 52%,
+    color-mix(in srgb, var(--one-chat-canvas) 16%, transparent) 80%,
+    transparent 100%
+  );
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
   -webkit-mask-image: linear-gradient(
     to bottom,
     #000 0%,
-    #000 56%,
-    rgba(0, 0, 0, 0.90) 68%,
-    rgba(0, 0, 0, 0.62) 80%,
-    rgba(0, 0, 0, 0.28) 90%,
-    rgba(0, 0, 0, 0.08) 96%,
+    #000 48%,
+    rgba(0, 0, 0, 0.84) 64%,
+    rgba(0, 0, 0, 0.52) 78%,
+    rgba(0, 0, 0, 0.18) 90%,
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
     #000 0%,
-    #000 56%,
-    rgba(0, 0, 0, 0.90) 68%,
-    rgba(0, 0, 0, 0.62) 80%,
-    rgba(0, 0, 0, 0.28) 90%,
-    rgba(0, 0, 0, 0.08) 96%,
+    #000 48%,
+    rgba(0, 0, 0, 0.84) 64%,
+    rgba(0, 0, 0, 0.52) 78%,
+    rgba(0, 0, 0, 0.18) 90%,
     transparent 100%
   );
 }
 
-/* Native iOS WKWebView: replace dual full-width masked 26-28px Gaussian
-   backdrop-filter layers with GPU-cheap alpha gradients for locked 120Hz scroll. */
 html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   background: linear-gradient(
     to bottom,
-    var(--one-chat-canvas) 0,
-    var(--one-chat-canvas) calc(var(--agent-chat-header-safe-top) + 58px),
-    color-mix(in srgb, var(--one-chat-canvas) 92%, transparent) calc(var(--agent-chat-header-safe-top) + 78px),
-    color-mix(in srgb, var(--one-chat-canvas) 48%, transparent) calc(var(--agent-chat-header-safe-top) + 98px),
+    color-mix(in srgb, var(--one-chat-canvas) 68%, transparent) 0%,
+    color-mix(in srgb, var(--one-chat-canvas) 46%, transparent) 54%,
+    color-mix(in srgb, var(--one-chat-canvas) 16%, transparent) 82%,
     transparent 100%
   );
-  -webkit-mask-image: none;
-  mask-image: none;
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 48%,
+    rgba(0, 0, 0, 0.84) 64%,
+    rgba(0, 0, 0, 0.52) 78%,
+    rgba(0, 0, 0, 0.18) 90%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 48%,
+    rgba(0, 0, 0, 0.84) 64%,
+    rgba(0, 0, 0, 0.52) 78%,
+    rgba(0, 0, 0, 0.18) 90%,
+    transparent 100%
+  );
 }
 
 html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
@@ -11804,38 +11868,16 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
   mask-image: none;
 }
 
-[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  /* Rich top-edge atmospheric cushion behind the floating header and centered
-     identity pill so scrolled bubbles softly frost out before colliding with text. */
-  height: calc(144px + var(--agent-chat-header-safe-top));
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 96%, transparent)) 0%,
-    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 94%, transparent)) 58%,
-    var(--app-top-frost-cushion-mid, color-mix(in srgb, var(--one-chat-canvas) 74%, transparent)) 78%,
-    transparent 100%
-  );
-}
-
 .dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-  background: var(--app-top-frost-tint, color-mix(in srgb, var(--one-chat-canvas) 82%, transparent));
-  backdrop-filter: var(--app-top-frost-blur, blur(28px) saturate(180%));
-  -webkit-backdrop-filter: var(--app-top-frost-blur, blur(28px) saturate(180%));
-}
-
-.dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
   background: linear-gradient(
     to bottom,
-    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 96%, transparent)) 0%,
-    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 95%, transparent)) 58%,
-    var(--app-top-frost-cushion-mid, color-mix(in srgb, var(--one-chat-canvas) 76%, transparent)) 78%,
+    color-mix(in srgb, var(--one-chat-canvas) 72%, transparent) 0%,
+    color-mix(in srgb, var(--one-chat-canvas) 48%, transparent) 54%,
+    color-mix(in srgb, var(--one-chat-canvas) 18%, transparent) 82%,
     transparent 100%
   );
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] > :first-child,
@@ -11912,18 +11954,31 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
   }
   html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
     height: calc(156px + var(--agent-chat-header-safe-top, 0px));
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+    backdrop-filter: blur(16px) saturate(160%);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
     background: linear-gradient(
       to bottom,
-      var(--one-chat-canvas) 0,
-      var(--one-chat-canvas) calc(124px + var(--agent-chat-header-safe-top, 0px)),
-      color-mix(in srgb, var(--one-chat-canvas) 82%, transparent) calc(136px + var(--agent-chat-header-safe-top, 0px)),
-      color-mix(in srgb, var(--one-chat-canvas) 36%, transparent) calc(148px + var(--agent-chat-header-safe-top, 0px)),
+      color-mix(in srgb, var(--one-chat-canvas) 68%, transparent) 0,
+      color-mix(in srgb, var(--one-chat-canvas) 44%, transparent) calc(114px + var(--agent-chat-header-safe-top, 0px)),
+      color-mix(in srgb, var(--one-chat-canvas) 16%, transparent) calc(138px + var(--agent-chat-header-safe-top, 0px)),
       transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
     );
-    -webkit-mask-image: none;
-    mask-image: none;
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(114px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.78) calc(128px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.36) calc(142px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(114px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.78) calc(128px + var(--agent-chat-header-safe-top, 0px)),
+      rgba(0, 0, 0, 0.36) calc(142px + var(--agent-chat-header-safe-top, 0px)),
+      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
+    );
   }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after,
   .dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {

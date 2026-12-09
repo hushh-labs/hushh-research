@@ -1,0 +1,166 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiService } from "@/lib/services/api-service";
+import {
+  attachPodChatLiveStream,
+  subscribePodChatRunEvents,
+  type PodChatRunEvent,
+} from "@/lib/services/pod-chat-live-mirror";
+
+function sseResponse(
+  chunks: string[],
+  headers: Record<string, string> = {},
+  status = 200,
+): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status,
+    headers: {
+      "Content-Type": "text/event-stream",
+      ...headers,
+    },
+  });
+}
+
+describe("pod-chat-live-mirror", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("delivers snapshot, run_started, and run_finished events and exits cleanly on 404", async () => {
+    const events: PodChatRunEvent[] = [];
+    const abort = new AbortController();
+    const spy = vi
+      .spyOn(ApiService, "ownerPodRequest")
+      .mockResolvedValueOnce(
+        sseResponse([
+          'event: snapshot\ndata: {"active":[{"conversationId":"conv-1","transport":"native-adk-v1","startedAt":123}]}\n\n',
+          'event: run_started\ndata: {"conversationId":"conv-2","transport":"ag-ui","startedAt":456}\n\n',
+          'event: run_finished\ndata: {"conversationId":"conv-2","transport":"ag-ui"}\n\n',
+        ]),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+    await subscribePodChatRunEvents({
+      vaultOwnerToken: "tok",
+      isCurrent: () => true,
+      signal: abort.signal,
+      onEvent: (ev) => {
+        events.push(ev);
+        if (ev.type === "run_finished") {
+          // Let loop exit on the 404 fallback rather than waiting on backoff.
+        }
+      },
+    });
+
+    expect(spy).toHaveBeenCalled();
+    expect(events).toEqual([
+      {
+        type: "snapshot",
+        active: [{ conversationId: "conv-1", transport: "native-adk-v1", startedAt: 123 }],
+      },
+      { type: "run_started", conversationId: "conv-2", transport: "ag-ui", startedAt: 456 },
+      { type: "run_finished", conversationId: "conv-2", transport: "ag-ui" },
+    ]);
+  });
+
+  it("attaches to an active native-adk-v1 turn and mirrors tool activity and text", async () => {
+    vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValueOnce(
+      sseResponse(
+        [
+          'event: start\ndata: {"sessionId":"conv-live"}\n\n',
+          'event: activity\ndata: {"phase":"start","callId":"c1","tool":"gmail_search_mail"}\n\n',
+          'event: activity\ndata: {"phase":"result","callId":"c1","tool":"gmail_search_mail"}\n\n',
+          'event: message\ndata: {"author":"one","partial":true,"content":{"parts":[{"text":"Checked "}]}}\n\n',
+          'event: message\ndata: {"author":"one","partial":false,"id":"msg-1","content":{"parts":[{"text":"Checked 3 threads."}]}}\n\n',
+          'event: done\ndata: {}\n\n',
+        ],
+        { "X-One-Chat-Transport": "native-adk-v1" },
+      ),
+    );
+
+    const texts: string[] = [];
+    const startedTools: string[] = [];
+    const finishedTools: string[] = [];
+    const onComplete = vi.fn();
+
+    const outcome = await attachPodChatLiveStream({
+      conversationId: "conv-live",
+      vaultOwnerToken: "tok",
+      isCurrent: () => true,
+      signal: new AbortController().signal,
+      handlers: {
+        onText: (t) => texts.push(t),
+        onToolStart: (ev) => startedTools.push(String(ev.raw?.toolName ?? "")),
+        onToolResult: (ev) => finishedTools.push(String(ev.raw?.toolName ?? "")),
+        onComplete,
+      },
+    });
+
+    expect(outcome).toEqual({ attached: true, completed: true });
+    expect(startedTools).toEqual(["gmail_search_mail"]);
+    expect(finishedTools).toEqual(["gmail_search_mail"]);
+    expect(texts[texts.length - 1]).toBe("Checked 3 threads.");
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("attaches to an active ag-ui turn and mirrors text deltas and tool calls", async () => {
+    vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValueOnce(
+      sseResponse(
+        [
+          'data: {"type":"TOOL_CALL_START","toolCallId":"tc-1","toolCallName":"gmail_search_mail"}\n\n',
+          'data: {"type":"TOOL_CALL_RESULT","toolCallId":"tc-1"}\n\n',
+          'data: {"type":"TEXT_MESSAGE_CONTENT","delta":"Hello "}\n\n',
+          'data: {"type":"TEXT_MESSAGE_CONTENT","delta":"from iPhone"}\n\n',
+          'data: {"type":"RUN_FINISHED"}\n\n',
+        ],
+        { "X-One-Chat-Transport": "ag-ui" },
+      ),
+    );
+
+    const texts: string[] = [];
+    const startedTools: string[] = [];
+    const finishedTools: string[] = [];
+    const onComplete = vi.fn();
+
+    const outcome = await attachPodChatLiveStream({
+      conversationId: "conv-agui",
+      vaultOwnerToken: "tok",
+      isCurrent: () => true,
+      signal: new AbortController().signal,
+      handlers: {
+        onText: (t) => texts.push(t),
+        onToolStart: (ev) => startedTools.push(String(ev.raw?.toolName ?? "")),
+        onToolResult: (ev) => finishedTools.push(String(ev.raw?.toolName ?? "")),
+        onComplete,
+      },
+    });
+
+    expect(outcome).toEqual({ attached: true, completed: true });
+    expect(startedTools).toEqual(["gmail_search_mail"]);
+    expect(finishedTools).toEqual(["gmail_search_mail"]);
+    expect(texts).toEqual(["Hello ", "Hello from iPhone"]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns attached=false gracefully on 204 when no turn is active", async () => {
+    vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValueOnce(
+      new Response(null, { status: 204 }),
+    );
+    const outcome = await attachPodChatLiveStream({
+      conversationId: "conv-done",
+      vaultOwnerToken: "tok",
+      isCurrent: () => true,
+      signal: new AbortController().signal,
+      handlers: { onText: vi.fn() },
+    });
+    expect(outcome).toEqual({ attached: false, completed: false });
+  });
+});
