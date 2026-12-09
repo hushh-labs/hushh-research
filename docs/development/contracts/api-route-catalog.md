@@ -1712,6 +1712,16 @@ the endpoint returns an empty list after the normal authority and rollout checks
 This is a guard on explicit task state, not a second task store: completion and
 dismissal continue to belong to the existing encrypted task records.
 
+On Dev, the goal editor can send `{allow_model_processing: true, goal, candidates}` to
+the same Shared or owner-direct private endpoint after **Find relevant tasks**.
+The `goal` contains a title (up to 240 characters) and outcome (up to 4,000).
+`candidates` contains 1-100 unique request-local refs and task titles of up to
+240 characters. The two request shapes cannot be mixed. One selects existing
+tasks that directly support the outcome and returns the matching refs in order.
+The editor resolves refs against the offered records and leaves all matches
+unchecked. Linking still requires owner confirmation through the Goal writer.
+The existing source-summary rollout flag still governs the original request shape.
+
 One's manifest-owned `one_todo_suggestions` single-turn gene has no tools or
 conversation history. Its strict response is `{items: [{source_ref,title,reason}]}`,
 at most 12 rows with title length 1-160 and reason length 1-240. Unknown or

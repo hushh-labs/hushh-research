@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   findByDraft: vi.fn(),
   savePlan: vi.fn(),
   setStatus: vi.fn(),
+  findRelevantGoalTasks: vi.fn(),
 }));
 
 vi.mock("next/navigation", async (original) => ({
@@ -46,6 +47,10 @@ vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({
 }) }));
 vi.mock("@/lib/pkm/use-pkm-domain-change-revision", () => ({ usePkmDomainChangeRevision: () => 0 }));
 vi.mock("@/lib/services/goals-pkm-service", () => ({ GoalsPkmService: mocks }));
+vi.mock("@/lib/services/todo-suggestion-service", () => ({
+  findRelevantGoalTasks: mocks.findRelevantGoalTasks,
+  MAX_GOAL_TASK_CANDIDATES: 100,
+}));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TODO_LIST_PKM_DOMAIN: "one_todos" }));
 
 const task: TodoItem = {
@@ -130,6 +135,7 @@ describe("Goals workspace", () => {
     expect(screen.getByLabelText("Category (optional)")).toHaveValue("General");
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
     fireEvent.change(screen.getByLabelText("What would success look like?"), { target: { value: goal.outcome } });
+    fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Draft agenda/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     await screen.findByRole("alert");
@@ -198,6 +204,7 @@ describe("Goals workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add task" }));
     expect(screen.getByLabelText("Task 2")).toHaveFocus();
     fireEvent.change(screen.getByLabelText("Task 2"), { target: { value: " Send the agenda " } });
+    fireEvent.click(await screen.findByRole("button", { name: "Other tasks" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: /Draft agenda/ }));
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
@@ -295,6 +302,7 @@ describe("Goals workspace", () => {
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Other tasks" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: /Draft agenda/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("A linked task is no longer available");
@@ -326,8 +334,36 @@ describe("Goals workspace", () => {
     fireEvent.change(screen.getByLabelText("Task 1"), { target: { value: "Review the notes" } });
     expect(await screen.findByText("Saved tasks couldn’t load.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Other tasks" }));
     expect(await screen.findByRole("checkbox", { name: /Draft agenda/ })).toBeVisible();
     expect(screen.getByLabelText("Task 1")).toHaveValue("Review the notes");
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("shows only assessed matches until Other tasks opens and saves only selected links", async () => {
+    const unrelated = { ...task, id: "task-unrelated", title: "Complete the lab assignment" };
+    mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [unrelated, task] });
+    mocks.findRelevantGoalTasks.mockResolvedValue([task.id]);
+    mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
+    render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
+      credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    const find = await screen.findByRole("button", { name: "Find relevant tasks" });
+    expect(mocks.findRelevantGoalTasks).not.toHaveBeenCalled();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    fireEvent.click(find);
+    const match = await screen.findByRole("checkbox", { name: /Draft agenda/ });
+    expect(match).not.toBeChecked();
+    expect(mocks.findRelevantGoalTasks).toHaveBeenCalledWith(expect.objectContaining({
+      goal: { title: goal.title, outcome: goal.outcome },
+    }));
+    expect(screen.queryByRole("checkbox", { name: /lab assignment/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
+    const manual = screen.getByRole("checkbox", { name: /lab assignment/ });
+    fireEvent.click(manual);
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(await screen.findByRole("link", { name: "View goal" })).toBeVisible();
+    expect(mocks.create.mock.calls[0]?.[0]).toMatchObject({ taskIds: [unrelated.id] });
   });
 });
