@@ -371,10 +371,74 @@ async def unsubscribe_welcome_followups(token: str) -> dict[str, Any]:
                     claims.issued_at,
                     timeout=5,
                 )
+            if changed_attempt is not None and await conn.fetchval(
+                "SELECT to_regclass('public.one_attempt_email_outbox') IS NOT NULL",
+                timeout=5,
+            ):
+                await conn.execute(
+                    "UPDATE one_attempt_email_outbox SET status='suppressed' WHERE user_id=$1 AND status='pending'",
+                    uid,
+                    timeout=5,
+                )
+
+        changed_lifecycle = None
+        has_lifecycle_prefs = bool(
+            await conn.fetchval(
+                "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
+                timeout=5,
+            )
+        )
+        if has_lifecycle_prefs:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1,476))",
+                uid,
+                timeout=5,
+            )
+            changed_lifecycle = await conn.fetchrow(
+                """UPDATE public.one_lifecycle_email_preferences
+                      SET nudges_and_guides_enabled = FALSE,
+                          enabled = action_reminders_enabled,
+                          revision = revision + 1,
+                          chosen_at = NOW(),
+                          updated_at = NOW()
+                    WHERE user_id = $1
+                      AND nudges_and_guides_enabled
+                      AND (chosen_at IS NULL OR chosen_at <= $2)
+                   RETURNING revision""",
+                uid,
+                claims.issued_at,
+                timeout=5,
+            )
+            if changed_lifecycle is not None and await conn.fetchval(
+                "SELECT to_regclass('public.one_lifecycle_email_outbox') IS NOT NULL",
+                timeout=5,
+            ):
+                await conn.execute(
+                    """UPDATE public.one_lifecycle_email_outbox
+                          SET status = 'suppressed',
+                              suppress_reason = 'tier4_opted_out',
+                              updated_at = NOW()
+                        WHERE owner_user_id = $1
+                          AND status = 'pending'
+                          AND (
+                            trigger_key IN (
+                              'location.checkin_expired',
+                              'location.share_checkin_expired',
+                              'location.share_expired_recipient'
+                            )
+                            OR trigger_key LIKE 'checkpoint.%'
+                          )""",
+                    uid,
+                    timeout=5,
+                )
     return {
         "version": 1,
         "unsubscribed": True,
-        "revoked": (changed_mkt is not None) or (changed_attempt is not None),
+        "revoked": (
+            (changed_mkt is not None)
+            or (changed_attempt is not None)
+            or (changed_lifecycle is not None)
+        ),
     }
 
 
@@ -944,20 +1008,8 @@ async def deliver_first_account_welcome(
             logger.warning("account_welcome.claim_failed error_type=%s", type(exc).__name__)
             return {"status": "uncertain"}
 
-        enrollment: dict[str, Any] | None = None
-        if legacy_notice_sender is None:
-            try:
-                from hushh_mcp.services.subagent_discovery_email_service import (
-                    ensure_default_subagent_email_enrollment,
-                )
-
-                enrollment = await ensure_default_subagent_email_enrollment(
-                    cleaned_owner,
-                    verified_email=resolved_email,
-                )
-            except Exception:  # noqa: BLE001
-                logger.debug("account_welcome.default_enrollment_skipped", exc_info=True)
-
+        # Strict opt-in policy (#10554): Tier 2 one-time signup welcome NEVER
+        # auto-enrolls marketing updates or Tier 3/4 reminders.
         try:
             if legacy_notice_sender is not None:
                 await run_in_threadpool(
@@ -969,25 +1021,6 @@ async def deliver_first_account_welcome(
                 if prepared_variants is None or prepared_token is None:
                     return {"status": "failed"}
                 selected_raw = prepared_variants.get(chosen_variant)
-                if enrollment is not None:
-                    consent_dt = enrollment.get("consent_at")
-                    stamp_us = max(max(1, current_now_ms) * 1_000, int(time.time() * 1_000_000))
-                    if isinstance(consent_dt, datetime):
-                        stamp_us = max(stamp_us, int(consent_dt.timestamp() * 1_000_000) + 1)
-                    bound_message = await run_in_threadpool(
-                        get_signup_welcome_email_service().build_message,
-                        to_email=resolved_email,
-                        user_id=cleaned_owner,
-                        display_name=display_name,
-                        issued_at_us=stamp_us,
-                        marketing_generation=enrollment.get("marketing_generation"),
-                        attempt_generation=enrollment.get("permission_generation"),
-                        enrollment_bound=True,
-                        variant=chosen_variant,
-                    )
-                    selected_raw = base64.urlsafe_b64encode(bound_message.as_bytes()).decode(
-                        "utf-8"
-                    )
                 if not selected_raw:
                     return {"status": "failed"}
                 await run_in_threadpool(

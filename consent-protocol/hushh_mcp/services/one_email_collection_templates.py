@@ -440,7 +440,7 @@ def _plain_footer(*, origin: str, manage_url: str, unsubscribe_url: str) -> str:
         f"Privacy: {origin}/privacy\n"
         f"Manage emails: {manage_url}\n"
         f"Unsubscribe: {unsubscribe_url}\n\n"
-        "You’re receiving this because you signed up for One.\n"
+        "You're receiving this because you opted in to emails from One.\n"
         "Hussh\n"
     )
 
@@ -468,7 +468,7 @@ def render_collection_email(
     )
 
     if template_key == "welcome_option_a":
-        subject = "Welcome to One. We’re glad you’re here."
+        subject = "Welcome to One. We're glad you're here."
         preheader = "A little help for everyday life."
         cta_url = f"{origin}/one"
         mark_url = html.escape(f"{origin}/brand/hushh-mark.png", quote=True)
@@ -630,7 +630,7 @@ def render_collection_email(
 
     if template_key == "gentle_reminder":
         subject = "A little help, whenever you need it."
-        preheader = "Start with one thing you’d like a hand with."
+        preheader = "Start with one thing you'd like a hand with."
         cta_url = f"{origin}/one"
         mark_url = html.escape(f"{origin}/brand/hushh-mark.png", quote=True)
         pose_url = html.escape(f"{origin}/brand/welcome/pose-03-listening.png", quote=True)
@@ -694,11 +694,11 @@ def render_collection_email(
 {footer_center}"""
         text = (
             "One\n\n"
-            "Whenever you’re ready.\n"
+            "Whenever you're ready.\n"
             "One can help you draft a reply when you need the words.\n\n"
             f"Open One -> {cta_url}\n\n"
             "Try asking:\n"
-            "“Help me reply to this email.”\n\n"
+            '"Help me reply to this email."\n\n'
             + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
         )
         return RenderedCollectionEmail(
@@ -777,12 +777,12 @@ def render_collection_email(
           </tr>
 {footer_left}"""
         text = (
-            "One · Mail\n\n"
+            "One - Mail\n\n"
             "Find the right words.\n"
             "Tell One what you want to say, and get a draft to review.\n\n"
             "For example:\n"
-            "“Ask for more time.”\n\n"
-            "One’s draft:\n"
+            '"Ask for more time."\n\n'
+            "One's draft:\n"
             "Could I send this tomorrow? Thanks for your patience.\n\n"
             f"Open One -> {cta_url}\n\n"
             + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
@@ -871,9 +871,9 @@ def render_collection_email(
             "One\n\n"
             "More ways One can help.\n"
             "Start with what matters to you.\n\n"
-            f"- Location — Share where you are with people you trust: {origin}/one/location\n"
-            f"- Mail — Find the words for your next reply: {origin}/one/email\n"
-            f"- Finance — Understand your money in plain English: {origin}/one\n\n"
+            f"- Location - Share where you are with people you trust: {origin}/one/location\n"
+            f"- Mail - Find the words for your next reply: {origin}/one/email\n"
+            f"- Finance - Understand your money in plain English: {origin}/one\n\n"
             f"Open One -> {cta_url}\n\n"
             + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
         )
@@ -1236,7 +1236,7 @@ def render_coalesced_lifecycle_reminder_email(
     origin = one_origin.rstrip("/")
     count = len(items)
     subject = f"{count} things waiting where you left off in One."
-    preheader = "Pick up right where you paused whenever you’re ready."
+    preheader = "Pick up right where you paused whenever you're ready."
     cta_url = f"{origin}/one"
     pose_url = html.escape(f"{origin}/brand/welcome/pose-03-listening.png", quote=True)
     footer_left = _footer_html(
