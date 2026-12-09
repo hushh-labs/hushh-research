@@ -609,8 +609,8 @@ export function AgentTurnStreamPanel({
     () => (specialistItems.length === 0 ? progressItems : [...progressItems, ...specialistItems]),
     [progressItems, specialistItems],
   );
-  const checkingMail = isStreaming && streamEvents.some((event) =>
-    event.brand === "gmail" && event.status === "running");
+  const hasRunningToolStep = isStreaming && combinedProgressItems.some((item) =>
+    item.status === "running" || item.status === "waiting");
   const currentBatchProgress = [...streamEvents].reverse().find((event) =>
     event.status === "running" && event.batchProgress,
   )?.batchProgress;
@@ -660,9 +660,7 @@ export function AgentTurnStreamPanel({
       // A running turn shows its elapsed time in an isolated leaf only while
       // prose streams without an active tool trace. A finished turn shows none
       // so live and restored answers match identically.
-      statusMessage={checkingMail
-        ? "Checking your email…"
-        : showElapsedLabel && streamStartedAtMs !== null
+      statusMessage={showElapsedLabel && streamStartedAtMs !== null
           ? <StreamingElapsedLabel startedAtMs={streamStartedAtMs} />
         : undefined}
       responseText={responseText}
@@ -709,7 +707,7 @@ export function AgentTurnStreamPanel({
         ) : null
       }
       responsePendingLabel={
-        checkingMail || preparingPrivateMemory || currentBatchProgress
+        hasRunningToolStep || preparingPrivateMemory || currentBatchProgress
           ? pendingTrailingAction
             ? (
                 <div className="flex w-full items-center justify-end">

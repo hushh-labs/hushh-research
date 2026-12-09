@@ -694,8 +694,8 @@ const SERVER_TOOL_PRESENTATION: Record<
   },
   ask_email_agent: {
     label: "Gmail",
-    message: "Checking your mail request.",
-    activity: "Checking your Gmail",
+    message: "Checking your mail.",
+    activity: "Checking your mail",
   },
   ask_documents_agent: {
     label: "Google Drive",

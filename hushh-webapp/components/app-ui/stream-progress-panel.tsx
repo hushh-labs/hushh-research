@@ -333,6 +333,8 @@ export type AppStreamSectionProps = {
   title: string;
   /** Compact visible summary pill (e.g. "Used 3 tools · 1.2s") while preserving `title` for a11y. */
   summaryTitle?: string;
+  /** Optional mark shown beside the compact live summary pill. */
+  summaryMark?: ReactNode;
   /** Optional sibling action beside the collapsible trigger (e.g. "Always expand" pin). */
   headerTrailing?: ReactNode;
   items: AppStreamProgressItem[];
@@ -352,6 +354,7 @@ export type AppStreamSectionProps = {
 export function AppStreamSection({
   title,
   summaryTitle,
+  summaryMark,
   headerTrailing,
   items,
   icon: Icon = Activity,
@@ -382,7 +385,11 @@ export function AppStreamSection({
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           {isPlain ? (
-            hasRunningStep ? (
+            summaryMark ? (
+              <span aria-hidden="true" className="inline-flex shrink-0 items-center">
+                {summaryMark}
+              </span>
+            ) : hasRunningStep ? (
               <span
                 aria-hidden="true"
                 className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
@@ -500,6 +507,28 @@ export function AppStreamProgressMeter({ value, label, className, indicatorClass
   return <Progress value={value} aria-label={label} className={className} indicatorClassName={indicatorClassName} />;
 }
 
+/** Avoid redundant "Gmail · Checking your mail." stutters when label and verb overlap. */
+function formatConciseStepSummary(item: AppStreamProgressItem): string {
+  const label = (item.label ?? "").trim();
+  const message = item.message.trim();
+  if (!label) return message;
+  const labelLower = label.toLowerCase();
+  const messageLower = message.toLowerCase();
+  const aliases = labelLower === "gmail"
+    ? ["gmail", "mail", "email", "inbox"]
+    : labelLower === "google drive"
+      ? ["drive", "file", "document"]
+      : labelLower === "google calendar" || labelLower === "calendar"
+        ? ["calendar", "schedule", "event", "meeting"]
+        : labelLower === "private memory"
+          ? ["memory"]
+          : [labelLower];
+  if (aliases.some((token) => messageLower.includes(token))) {
+    return message;
+  }
+  return `${label} · ${message}`;
+}
+
 export function AppStreamPanel({
   title = "Response stream",
   progressValue = null,
@@ -532,20 +561,22 @@ export function AppStreamPanel({
   );
   const showProgressMeter =
     progressIndeterminate || (typeof progressValue === "number" && Number.isFinite(progressValue));
-  // Activity stays open while the turn streams or waits on the person.
-  // Once finished, it collapses cleanly to a single scannable summary line
-  // (like Antigravity) unless a step errored or flagged a partial batch.
+  // Antigravity single-line focus: while 1 tool runs, stay on one crisp status
+  // line without echoing the same step again in an expanded list underneath.
+  // Auto-expand into the deduplicated timeline on multi-step chains (2+ steps)
+  // or whenever a step needs attention, and collapse to one summary pill on done.
   const activityNeedsAttention = progressItems.some(
     (item) =>
       item.status === "waiting" ||
       item.status === "error" ||
       item.attentionOnDone === true,
   );
-  const activityOpen = isStreaming || activityNeedsAttention;
+  const activityOpen = (isStreaming && progressItems.length >= 2) || activityNeedsAttention;
+  const activityBasis = `${isStreaming ? "live" : "done"}:${activityOpen ? "open" : "closed"}`;
   const autoThinkingOpen = isStreaming && !hasResponse;
-  const [activityToggle, setActivityToggle] = useState<{ basis: boolean; open: boolean } | null>(null);
+  const [activityToggle, setActivityToggle] = useState<{ basis: string; open: boolean } | null>(null);
   const [thinkingToggle, setThinkingToggle] = useState<{ basis: boolean; open: boolean } | null>(null);
-  const resolvedActivityOpen = activityToggle?.basis === activityOpen ? activityToggle.open : activityOpen;
+  const resolvedActivityOpen = activityToggle?.basis === activityBasis ? activityToggle.open : activityOpen;
   const resolvedThinkingOpen = thinkingToggle?.basis === autoThinkingOpen ? thinkingToggle.open : autoThinkingOpen;
   const totalToolDurationMs = progressItems.reduce(
     (sum, item) =>
@@ -575,7 +606,9 @@ export function AppStreamPanel({
     : undefined;
   const liveFocusSummary =
     isStreaming && liveFocusStep
-      ? `${liveFocusStep.label ? `${liveFocusStep.label} · ` : ""}${liveFocusStep.message}`
+      ? progressItems.length >= 2 && resolvedActivityOpen
+        ? `Working · ${progressItems.length} steps`
+        : formatConciseStepSummary(liveFocusStep)
       : undefined;
   const finishedSummaryTitle =
     !isStreaming && progressItems.length > 0
@@ -615,12 +648,13 @@ export function AppStreamPanel({
                 <AppStreamSection
                   title="Activity"
                   summaryTitle={finishedSummaryTitle ?? liveFocusSummary}
+                  summaryMark={isStreaming && progressItems.length === 1 ? liveFocusStep?.mark : undefined}
                   appearance={activityAppearance}
                   items={progressItems}
                   count={progressItems.length}
                   open={resolvedActivityOpen}
                   settledClosed={!isStreaming && !resolvedActivityOpen}
-                  onOpenChange={(next) => setActivityToggle({ basis: activityOpen, open: next })}
+                  onOpenChange={(next) => setActivityToggle({ basis: activityBasis, open: next })}
                 />
               ) : isStreaming && liveFocusSummary ? (
                 <span
