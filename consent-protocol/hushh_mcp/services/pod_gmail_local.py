@@ -230,7 +230,7 @@ class PodGmailConnection(GmailReceiptsService):
             else store.STATUS_NEEDS_REAUTH,
             "revoked": False,
             "google_sub": credential.account_subject,
-            "google_email": self._email,
+            "google_email": self._email or credential.account_email,
             "scope_csv": " ".join(scopes),
             "credential_id": credential.credential_id,
             "generation": credential.generation,

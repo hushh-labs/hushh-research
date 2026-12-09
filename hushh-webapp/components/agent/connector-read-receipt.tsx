@@ -141,6 +141,11 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
                             />
                           ) : null}
                           <span className="truncate font-medium text-foreground/90">{source.sender}</span>
+                          {source.accountEmail ? (
+                            <span className="shrink-0 truncate rounded-full bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] text-muted-foreground dark:bg-white/[0.08]">
+                              {source.accountEmail}
+                            </span>
+                          ) : null}
                         </div>
                         <p className="truncate text-sm font-medium text-foreground">{source.subject}</p>
                         {source.attachments.length > 0 ? (
