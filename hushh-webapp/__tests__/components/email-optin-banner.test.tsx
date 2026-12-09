@@ -1,0 +1,188 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { EmailOptInBanner } from "@/components/account/email-optin-banner";
+import {
+  ACTION_REMINDERS_TITLE,
+  NUDGES_AND_GUIDES_TITLE,
+} from "@/components/account/lifecycle-email-preference-panel";
+import { PRODUCT_UPDATES_TITLE } from "@/components/account/marketing-preference-panel";
+
+const mocks = vi.hoisted(() => ({
+  token: vi.fn(),
+  fetch: vi.fn(),
+  toast: vi.fn(),
+  dismiss: vi.fn(),
+  pathname: "/one",
+  userId: "owner-banner-1",
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => mocks.pathname,
+}));
+vi.mock("@/hooks/use-auth", () => ({
+  useAuth: () => ({
+    user: mocks.userId ? { uid: mocks.userId } : null,
+    userId: mocks.userId,
+    loading: false,
+    sessionVerificationRequired: false,
+  }),
+}));
+vi.mock("@/lib/services/api-service", () => ({
+  ApiService: { getFirebaseIdTokenForOwner: mocks.token, apiFetch: mocks.fetch },
+}));
+vi.mock("@capacitor/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@capacitor/core")>();
+  return { ...actual, Capacitor: { ...actual.Capacitor, isNativePlatform: () => false } };
+});
+vi.mock("@/lib/capacitor/session-privacy", () => ({
+  nativePrivacyObservation: () => ({
+    epoch: 0,
+    state: { generation: 0, appIsActive: true, shielded: false },
+  }),
+  subscribeNativePrivacyObservation: () => () => undefined,
+}));
+vi.mock("@/lib/morphy-ux/morphy", () => ({
+  morphyToast: { promise: mocks.toast, dismiss: mocks.dismiss },
+}));
+
+const defaultMarketing = {
+  enabled: false,
+  frequency: "weekly",
+  revision: 0,
+  generation: null,
+  disclosureVersion: "one-email-updates-v1",
+  consentAt: null,
+  chosenAt: null,
+};
+
+const defaultLifecycle = {
+  enabled: false,
+  actionRemindersEnabled: false,
+  nudgesAndGuidesEnabled: false,
+  quietHoursEnabled: false,
+  timeZone: null,
+  mutedSubagents: [],
+  revision: 0,
+  generation: null,
+  deliveryBlocked: false,
+};
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+beforeEach(() => {
+  window.localStorage.clear();
+  mocks.pathname = "/one";
+  mocks.userId = "owner-banner-1";
+  publishValidatedAuthSessionOwner(null);
+  publishValidatedAuthSessionOwner("owner-banner-1");
+  mocks.toast.mockReset().mockReturnValue(77);
+  mocks.dismiss.mockReset();
+  mocks.token.mockReset().mockResolvedValue("fixture-token");
+  mocks.fetch.mockReset().mockImplementation(async (url: string) => {
+    if (url.includes("/api/one/lifecycle-email-preferences")) {
+      return jsonResponse(defaultLifecycle);
+    }
+    return jsonResponse(defaultMarketing);
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  publishValidatedAuthSessionOwner(null);
+});
+
+describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
+  it("shows all 3 optional email toggles strictly OFF by default and keeps Save disabled until chosen", async () => {
+    render(<EmailOptInBanner />);
+
+    const banner = await screen.findByTestId("one-email-optin-banner");
+    expect(banner).toBeInTheDocument();
+
+    expect(screen.getByRole("switch", { name: ACTION_REMINDERS_TITLE })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: NUDGES_AND_GUIDES_TITLE })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: PRODUCT_UPDATES_TITLE })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save choices" })).toBeDisabled();
+
+    // Clicking "Keep push only" dismisses with ZERO write requests
+    fireEvent.click(screen.getByRole("button", { name: "Keep push only" }));
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("saves explicitly selected opt-in choices and dismisses cleanly", async () => {
+    render(<EmailOptInBanner />);
+
+    const actionSwitch = await screen.findByRole("switch", { name: ACTION_REMINDERS_TITLE });
+    const nudgesSwitch = screen.getByRole("switch", { name: NUDGES_AND_GUIDES_TITLE });
+    fireEvent.click(actionSwitch);
+    fireEvent.click(nudgesSwitch);
+
+    const saveBtn = screen.getByRole("button", { name: "Save choices" });
+    expect(saveBtn).toBeEnabled();
+
+    mocks.fetch.mockResolvedValueOnce(
+      jsonResponse({
+        ...defaultLifecycle,
+        enabled: true,
+        actionRemindersEnabled: true,
+        nudgesAndGuidesEnabled: true,
+        revision: 1,
+      }),
+    );
+
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    });
+
+    const patchCall = mocks.fetch.mock.calls.find(
+      ([url, options]) => url === "/api/one/lifecycle-email-preferences" && options.method === "PATCH",
+    );
+    expect(patchCall).toBeDefined();
+    expect(JSON.parse(patchCall![1].body)).toMatchObject({
+      actionRemindersEnabled: true,
+      nudgesAndGuidesEnabled: true,
+      quietHoursEnabled: false,
+      timeZone: null,
+      expectedRevision: 0,
+    });
+  });
+
+  it("stays hidden when user already made an explicit email choice or is on Account settings", async () => {
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return jsonResponse({ ...defaultLifecycle, revision: 1 });
+      }
+      return jsonResponse(defaultMarketing);
+    });
+    render(<EmailOptInBanner />);
+    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+
+    cleanup();
+    mocks.pathname = "/one/profile/account";
+    mocks.fetch.mockClear();
+    render(<EmailOptInBanner />);
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("stays open with an alert and does not dismiss when saving fails", async () => {
+    render(<EmailOptInBanner />);
+
+    const actionSwitch = await screen.findByRole("switch", { name: ACTION_REMINDERS_TITLE });
+    fireEvent.click(actionSwitch);
+
+    mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
+    fireEvent.click(screen.getByRole("button", { name: "Save choices" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByTestId("one-email-optin-banner")).toBeInTheDocument();
+    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBeNull();
+  });
+});
