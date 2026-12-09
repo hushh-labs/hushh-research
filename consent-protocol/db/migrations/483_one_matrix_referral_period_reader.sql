@@ -3,7 +3,7 @@
 -- Matrix source: hushh-labs/hussh-matrix-dashboard e0f8ced3c08956799dc9bdc81c5c1667aac3931c
 -- Path: src/server/referral-rankings.sql
 -- Raw SHA256: b7fe862e87f8998b95259124e765ed5d53ce1bbddcfba79e03a74e4136dc30a9 (15129 bytes)
--- Allowed predecessors: main 64fe5f1ec3b7301b66843b9a1f82b671e4b4267b or the pinned reader.
+-- Allowed predecessors: main 64fe5f1ec3b7301b66843b9a1f82b671e4b4267b, dc710a6ece (#369), or the pinned reader.
 -- Never create an owner, change ownership, switch roles or widen a grant.
 DO $matrix483_preflight$
 DECLARE
@@ -36,7 +36,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_proc WHERE oid=ANY(object_ids) AND (
        NOT prosecdef OR provolatile <> 's'
        OR proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']::text[]
-       OR md5(prosrc) NOT IN ('4a34a5ba7d88fdc69df611c13bbd188b','7dd59f4c631edd244eb75a0a32a3cb5a','37afc899dc6813d9d55ca850c583515a','ab249f7184a1d077f24eb9397160c797','7dd59f4c631edd244eb75a0a32a3cb5a','eaef0dfa9525a8ec087f1df9a71c751b')
+       OR md5(prosrc) NOT IN ('4a34a5ba7d88fdc69df611c13bbd188b','7dd59f4c631edd244eb75a0a32a3cb5a','37afc899dc6813d9d55ca850c583515a','976ccdc2811601e00123cdc37f716889','ab249f7184a1d077f24eb9397160c797','7dd59f4c631edd244eb75a0a32a3cb5a','eaef0dfa9525a8ec087f1df9a71c751b')
        OR EXISTS (SELECT 1 FROM aclexplode(COALESCE(proacl,acldefault('f',proowner))) a
                   WHERE a.grantee=0 AND a.privilege_type='EXECUTE'))) THEN
     RAISE EXCEPTION '483 installed projection is not an approved predecessor or has PUBLIC execute; approved SQL owner review required';
