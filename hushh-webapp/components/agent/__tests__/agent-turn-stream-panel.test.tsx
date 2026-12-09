@@ -156,7 +156,8 @@ describe("AgentTurnStreamPanel", () => {
       />
     );
     const live = render(turn(true));
-    expect(screen.getByRole("button", { name: /Activity/ })).toHaveAttribute("aria-expanded", "true");
+    // Single running tool uses Antigravity single-line focus (no duplicate expanded echo).
+    expect(screen.getByRole("button", { name: /Activity/ })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /Thinking|Reasoning/ })).not.toBeInTheDocument();
     live.rerender(turn(false));
     const reopened = render(turn(false));
@@ -201,8 +202,12 @@ describe("AgentTurnStreamPanel", () => {
     const finished = { ...agentToolEventToVisibleStreamEvent("result", tool, 1_700_000), durationMs: 420 };
     const { rerender } = render(<AgentTurnStreamPanel
       streamEvents={[running]} responseText="" isStreaming />);
-    expect(screen.getByText("Checking your email…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Activity/ })).toHaveAttribute("aria-expanded", "true");
+    // Single running tool renders once as a concise live line without the legacy duplicate banner.
+    expect(screen.queryByText("Checking your email…")).not.toBeInTheDocument();
+    const liveActivity = screen.getByRole("button", { name: /Activity/ });
+    expect(liveActivity).toHaveAttribute("aria-expanded", "false");
+    expect(liveActivity).toHaveTextContent(/4 threads found\./);
+    fireEvent.click(liveActivity);
     expect(screen.getByText("gmail_search_mail")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
 
     rerender(<AgentTurnStreamPanel streamEvents={[finished]} responseText="Four threads found."
@@ -234,7 +239,9 @@ describe("AgentTurnStreamPanel", () => {
       />
     );
 
-    expect(screen.getByText("Activity")).toBeInTheDocument();
+    const activityButton = screen.getByRole("button", { name: /Activity/ });
+    expect(activityButton).toHaveTextContent(/Open workspace · Opening the right workspace\./);
+    fireEvent.click(activityButton);
     expect(screen.getByText("Open workspace")).toBeInTheDocument();
     expect(screen.getByText("Opening the right workspace.")).toBeInTheDocument();
     expect(screen.getByText("1.3s").getAttribute("data-operation-timing")).toBe("done");
@@ -291,7 +298,8 @@ describe("AgentTurnStreamPanel", () => {
       />
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent("Thinking…");
+    // Single running tool communicates live status directly without a duplicate generic Thinking row.
+    expect(screen.getByRole("button", { name: /Activity/ })).toHaveTextContent(/Opening the right workspace\./);
     expect(screen.queryByText("One is preparing your response.")).not.toBeInTheDocument();
     expect(screen.queryByText("Waiting for response tokens.")).not.toBeInTheDocument();
   });
@@ -683,7 +691,7 @@ describe("AgentTurnStreamPanel", () => {
       />,
     );
     expect(screen.getByTestId("quiet-inline-tool-status")).toHaveTextContent(
-      /Connections · Checking connections\./i,
+      /Checking connections\./i,
     );
 
     rerender(

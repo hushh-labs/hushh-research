@@ -693,7 +693,7 @@ const SERVER_TOOL_PRESENTATION: Record<
   },
   ask_email_agent: {
     label: "Gmail",
-    message: "Checking your mail request.",
+    message: "Checking your mail.",
     activity: "Checking your Gmail",
   },
   ask_documents_agent: {

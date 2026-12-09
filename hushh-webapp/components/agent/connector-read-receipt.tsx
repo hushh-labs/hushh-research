@@ -36,6 +36,9 @@ import {
   type ConnectorContinuationSpec,
 } from "@/lib/connections/connector-adapter-registry";
 import type { DriveCompilationUiState } from "@/lib/agent/drive-batch-progress";
+import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
+
+const PRIVATE_MAIL_GRANTS_CHANGED_EVENT = "one:private-mail-grants-changed";
 
 const STATUS_TEXT: Record<ConnectorReadExperience["status"], string> = {
   ok: "Mail metadata checked",
@@ -138,6 +141,11 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
                             />
                           ) : null}
                           <span className="truncate font-medium text-foreground/90">{source.sender}</span>
+                          {source.accountEmail ? (
+                            <span className="shrink-0 truncate rounded-full bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] text-muted-foreground dark:bg-white/[0.08]">
+                              {source.accountEmail}
+                            </span>
+                          ) : null}
                         </div>
                         <p className="truncate text-sm font-medium text-foreground">{source.subject}</p>
                         {source.attachments.length > 0 ? (
@@ -882,31 +890,194 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
 }) {
   const { user, userId } = useAuth();
+  const vault = useContext(VaultContext);
+  const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const token = useCallback(() => user?.getIdToken() ?? Promise.resolve(""), [user]);
   const gmail = useGmailConnectorStatus({ userId, idTokenProvider: user ? token : null });
+  const [accounts, setAccounts] = useState<PrivateMailAccount[]>([]);
   const [confirm, setConfirm] = useState(false);
   const [confirmOwner, setConfirmOwner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [accountMessage, setAccountMessage] = useState("");
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const ownerUid = userId;
   const refreshGmailStatus = gmail.refreshStatus;
+  const loadPrivateAccounts = useCallback(async (signal?: AbortSignal) => {
+    if (!ownerUid || !vaultOwnerToken || typeof ApiService.ownerPodRequest !== "function") {
+      setAccounts((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    try {
+      const response = await ApiService.ownerPodRequest("connectors/gmail/accounts", {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+      if (!response.ok) return;
+      const body = (await response.json().catch(() => null)) as { accounts?: unknown } | null;
+      const raw = body?.accounts;
+      if (!Array.isArray(raw) || raw.length > 20) return;
+      const valid = raw.filter(
+        (item): item is Omit<PrivateMailAccount, "connectorId"> =>
+          Boolean(
+            item &&
+              typeof item === "object" &&
+              typeof (item as Record<string, unknown>).accountId === "string" &&
+              typeof (item as Record<string, unknown>).credentialId === "string" &&
+              ["connected", "needs_reauth"].includes(String((item as Record<string, unknown>).status)),
+          ),
+      ).map((item) => ({
+        ...item,
+        connectorId: "gmail" as const,
+        capabilities: {
+          read: item.status === "connected" && item.capabilities?.read === true,
+          manage: item.status === "connected" && item.capabilities?.manage === true,
+        },
+      }));
+      if (mounted.current && !signal?.aborted) setAccounts(valid);
+    } catch {
+      // Keep legacy status fallback when pod mail accounts are unavailable.
+    }
+  }, [ownerUid, vaultOwnerToken]);
   useEffect(() => {
     if (!ownerUid) return;
+    const controller = new AbortController();
     void refreshGmailStatus().catch(() => undefined);
-  }, [ownerUid, refreshGmailStatus]);
+    void loadPrivateAccounts(controller.signal);
+    const onChanged = () => {
+      void refreshGmailStatus().catch(() => undefined);
+      void loadPrivateAccounts(controller.signal);
+    };
+    window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED_EVENT, onChanged);
+    return () => {
+      controller.abort();
+      window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED_EVENT, onChanged);
+    };
+  }, [ownerUid, refreshGmailStatus, loadPrivateAccounts]);
   useEffect(() => {
     if (!allowAction || (confirmOwner && confirmOwner !== userId)) setConfirm(false);
   }, [allowAction, confirmOwner, userId]);
-  const connected = Boolean(gmail.status?.connected && !gmail.status?.needs_reauth);
-  const action = connected ? "Disconnect Gmail" : gmail.status?.needs_reauth ? "Reconnect Gmail" : "Connect Gmail";
-  const gmailState = gmail.loadingStatus && !gmail.status ? "Checking" : connected ? "Connected" : gmail.status?.needs_reauth ? "Reconnect needed" : "Not connected";
+  const connectedAccounts = accounts.filter((item) => item.status === "connected");
+  const connected = Boolean(
+    connectedAccounts.length > 0 || (gmail.status?.connected && !gmail.status?.needs_reauth),
+  );
+  const needsReauth = !connected && Boolean(
+    accounts.some((item) => item.status === "needs_reauth") || gmail.status?.needs_reauth,
+  );
+  const canAddAnother = connected && Boolean(vaultOwnerToken) && accounts.length < 20;
+  const gmailState = gmail.loadingStatus && !gmail.status && accounts.length === 0
+    ? "Checking"
+    : connectedAccounts.length > 1
+      ? `${connectedAccounts.length} connected accounts`
+      : connected
+        ? "Connected"
+        : needsReauth
+          ? "Reconnect needed"
+          : "Not connected";
+  const handleAddAccount = async (trigger: HTMLButtonElement) => {
+    if (!vaultOwnerToken) {
+      onOpenConnections?.("gmail", trigger);
+      return;
+    }
+    setAddingAccount(true);
+    setAccountMessage("");
+    try {
+      const { connectGoogleConnector, connectRefusalMessage } = await import(
+        "@/lib/one/google-native-connect"
+      );
+      const outcome = await connectGoogleConnector("gmail", {
+        mailAccount: { mode: "add" },
+        vaultOwnerCapability: vaultOwnerToken,
+      });
+      if (!mounted.current) return;
+      if (outcome.ok) {
+        await loadPrivateAccounts();
+        void refreshGmailStatus().catch(() => undefined);
+        morphyToast.success("Google account connected to Gmail.");
+      } else if (outcome.code === "PHONE_HANDOFF_REQUIRED") {
+        onOpenConnections?.("gmail", trigger);
+      } else {
+        setAccountMessage(connectRefusalMessage(outcome.code, "Gmail"));
+      }
+    } catch {
+      if (mounted.current) setAccountMessage("Could not add another Google account right now. Try again.");
+    } finally {
+      if (mounted.current) setAddingAccount(false);
+    }
+  };
   return <ConnectorCardShell
     ariaLabel="Gmail connection"
     brand="gmail"
     title={`Gmail · ${gmailState}`}
-    detail={!connected ? "Connecting does not share information with anyone." : undefined}
-    action={allowAction ? <Button type="button" variant="muted" size="compact" data-connector-action={connected ? "disconnect" : "connect"} disabled={busy || !user || (!connected && !onOpenConnections) || (gmail.loadingStatus && !gmail.status)}
-      onClick={event => { if (connected) { setConfirmOwner(userId); setConfirm(true); } else onOpenConnections?.("gmail", event.currentTarget); }}>{action}</Button> : null}
+    detail={accountMessage || (!connected ? "Connecting does not share information with anyone." : undefined)}
+    action={allowAction ? (
+      <div className="flex flex-wrap items-center gap-2">
+        {canAddAnother ? (
+          <Button
+            type="button"
+            size="compact"
+            data-testid="chat-gmail-add-account"
+            data-connector-action="add-account"
+            disabled={busy || addingAccount || !user}
+            onClick={(event) => void handleAddAccount(event.currentTarget)}
+          >
+            {addingAccount ? "Connecting…" : "Add another account"}
+          </Button>
+        ) : null}
+        {connected && onOpenConnections ? (
+          <Button
+            type="button"
+            variant="muted"
+            size="compact"
+            data-connector-action="manage"
+            disabled={busy || addingAccount || !user}
+            onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
+          >
+            Manage
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant="muted"
+          size="compact"
+          data-connector-action={connected ? "disconnect" : "connect"}
+          disabled={busy || addingAccount || !user || (!connected && !onOpenConnections) || (gmail.loadingStatus && !gmail.status && accounts.length === 0)}
+          onClick={event => {
+            if (connected) {
+              setConfirmOwner(userId);
+              setConfirm(true);
+            } else {
+              onOpenConnections?.("gmail", event.currentTarget);
+            }
+          }}
+        >
+          {connected ? "Disconnect Gmail" : needsReauth ? "Reconnect Gmail" : "Connect Gmail"}
+        </Button>
+      </div>
+    ) : null}
   >
+    {accounts.length > 0 ? (
+      <ul className="mt-2 divide-y divide-border/70" aria-label="Connected Gmail accounts">
+        {accounts.map((account) => (
+          <li key={account.accountId} className="flex min-h-9 items-center justify-between gap-3 py-1 text-xs">
+            <span className="min-w-0 truncate font-medium text-foreground">
+              {account.email || "Google account"}
+            </span>
+            <span className="shrink-0 text-muted-foreground">
+              {account.status === "needs_reauth"
+                ? "Sign in again"
+                : account.capabilities.manage
+                  ? "Reading & changes"
+                  : "Reading only"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    ) : null}
     <AlertDialog open={allowAction && confirm} onOpenChange={setConfirm}><AlertDialogContent size="sm"><AlertDialogHeader>
       <AlertDialogTitle>Disconnect Gmail?</AlertDialogTitle>
       <AlertDialogDescription>One will stop reading Mail and delete its synced Mail receipt data. Information saved to private memory stays. You can also remove app access in your Google Account.</AlertDialogDescription>
@@ -918,6 +1089,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
         const operation = gmail.disconnectGmail().then(result => {
           if (!result || result.connected) throw new Error("disconnect_failed");
           setConfirm(false);
+          void loadPrivateAccounts();
         });
         morphyToast.promise(operation, { loading: "Disconnecting Gmail…", success: "Gmail disconnected.", error: "Could not disconnect Gmail. Check and retry." });
         void operation.catch(() => undefined).finally(() => setBusy(false));

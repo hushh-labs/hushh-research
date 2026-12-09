@@ -47,8 +47,8 @@ export function OpenProfileAction({ avatarUrl, displayName }: {
   >
     <Avatar className="size-9 ring-1 ring-black/[0.08] dark:ring-white/[0.14]">
       {avatarUrl ? <AvatarImage src={avatarUrl} alt="" /> : null}
-      <AvatarFallback className="bg-transparent text-[15px] font-semibold leading-5 text-current">
-        {initials || <UserRound className="h-5 w-5" />}
+      <AvatarFallback className="bg-[color:var(--app-neutral-fill)] text-[14px] font-semibold leading-5 text-foreground">
+        {initials || <UserRound className="h-4 w-4" />}
       </AvatarFallback>
     </Avatar>
   </ShellActionSurface>;

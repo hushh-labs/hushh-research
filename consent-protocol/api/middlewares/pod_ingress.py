@@ -121,6 +121,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/plaid/vault/remove",
         "/api/one/pod/agent-chat",
         "/api/one/pod/agent-chat/capabilities",
+        "/api/one/pod/agent-chat/events",
         "/api/one/pod/agent-chat/search",
         "/api/one/pod/agent-chat/browser-activity",
         "/api/one/pod/agent-chat/portfolio-context",
@@ -239,8 +240,8 @@ APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         # only owner-registered custom connectors, exactly as the hub routes admit.
         r"/api/one/pod/agent-chat/connectors/custom_[0-9a-f]{32}"
         r"/mcp/(?:catalog|verify|oauth/(?:begin|complete|cancel))",
-        # Messages sent while a turn runs, and stop (pod_agent_chat.py).
-        rf"/api/one/pod/agent-chat/runs/{_CONVERSATION}/(?:queue|stop)",
+        # Messages sent while a turn runs, live mirror attach, and stop (pod_agent_chat.py).
+        rf"/api/one/pod/agent-chat/runs/{_CONVERSATION}/(?:queue|stop|stream)",
         rf"/api/one/pod/agent-chat/runs/{_CONVERSATION}/queue/[A-Za-z0-9_-]{{8,64}}",
         rf"/api/one/pod/agent-chat/proposals/{_UUID}(?:/(?:settle|dispatch))?",
         r"/api/one/pod/connectors/(?:gmail|calendar|drive|contacts)",
