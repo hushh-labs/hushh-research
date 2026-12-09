@@ -823,8 +823,9 @@ def test_schedule_delivery_is_model_independent_but_refuses_a_foreign_queue(monk
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("restart", [False, True])
 async def test_resident_schedule_delivery_executes_due_occurrence_and_rehydrates_from_sealed_log(
-    scheduled_tasks, monkeypatch
+    scheduled_tasks, monkeypatch, restart
 ):
     from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
     from hushh_mcp.services.pod_scheduled_tasks import ScheduleAccess, ScheduledTasks
@@ -848,12 +849,16 @@ async def test_resident_schedule_delivery_executes_due_occurrence_and_rehydrates
     )
     delivery.bind_runner(runtime.run)
 
-    created = await runtime.create(
+    # A fresh resident process has the same sealed journal and no surviving timers.
+    creator = world.runtime if restart else runtime
+    created = await creator.create(
         schedule_request(first_run_at=1001),
         grant={"subject_id": "browser", "version": 1},
     )
     assert created["state"] == "scheduled"
     world.clock[0] = 1001
+    if restart:
+        delivery.ensure_rehydrated(runtime)
     for _ in range(200):
         if (await runtime.get(created["id"]))["state"] == "completed":
             break
