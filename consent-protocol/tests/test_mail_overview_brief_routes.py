@@ -70,9 +70,38 @@ def test_brief_uses_the_owners_identity_and_consent_token_and_is_never_cached(ap
     assert service.calls == [
         (
             "brief",
-            {"user_id": USER, "consent_token": "vault-fixture", "expected_account": "acct"},
+            {
+                "user_id": USER,
+                "consent_token": "vault-fixture",
+                "expected_account": "acct",
+                "scan_window_days": None,
+            },
         )
     ]
+
+
+@pytest.mark.parametrize("days", [1, 7, 30, 90])
+def test_brief_passes_the_owners_chosen_window_to_the_service(app, days):
+    client, service = app
+
+    response = client.post(
+        "/api/one/mail/overview/brief", json={"expected_account": "acct", "scan_window_days": days}
+    )
+
+    assert response.status_code == 200, response.text
+    assert service.calls[-1][1]["scan_window_days"] == days
+
+
+@pytest.mark.parametrize("days", [0, 2, 21, 91, "7", True, -1])
+def test_brief_refuses_a_window_that_is_not_one_of_the_offered_choices(app, days):
+    client, service = app
+
+    response = client.post(
+        "/api/one/mail/overview/brief", json={"expected_account": "acct", "scan_window_days": days}
+    )
+
+    assert response.status_code == 422
+    assert service.calls == []
 
 
 def test_completed_needs_no_model_authority_and_is_never_cached(app):
