@@ -16,7 +16,10 @@ function tryPeekOwnerFinancial(
   source: FinanceSource,
   requireActiveSource: boolean,
 ): Record<string, unknown> | null {
-  const peeked = PkmDomainResourceService.peek({ userId, domain: "financial" })?.data?.data;
+  const peeked =
+    PkmDomainResourceService.peek({ userId, domain: "financial" })?.data?.data ??
+    KaiFinancialResourceService.peek(userId)?.data?.financialDomain ??
+    null;
   if (!peeked || typeof peeked !== "object" || Object.keys(peeked).length === 0) return null;
   if (requireActiveSource) {
     const active = KaiFinancialResourceService.activeSavedSource(userId, peeked);

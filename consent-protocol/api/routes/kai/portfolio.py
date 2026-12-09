@@ -2679,21 +2679,33 @@ async def _portfolio_import_stream_generator(
 
     extraction_model = _resolve_portfolio_import_model()
 
-    async def current() -> None:
+    auth_cache_window_seconds = 2.5
+    last_authority_verified_at: float | None = None
+
+    async def current(*, force: bool = False) -> None:
+        nonlocal last_authority_verified_at
         if await request.is_disconnected():
             raise asyncio.CancelledError
+
+        if (
+            not force
+            and last_authority_verified_at is not None
+            and (time.monotonic() - last_authority_verified_at) < auth_cache_window_seconds
+        ):
+            return
 
         async def owner_active() -> None:
             if await validate_first_party_owner_token(user_id, consent_token) is None:
                 raise HTTPException(403, {"code": "IMPORT_AUTHORITY_EXPIRED"})
 
         await require_hub_content_current(user_id, "portfolio_import", owner_active)
+        last_authority_verified_at = time.monotonic()
         if await request.is_disconnected():
             raise asyncio.CancelledError
 
     try:
         async with asyncio.timeout(hard_timeout_seconds):
-            await current()
+            await current(force=True)
             yield stream.event(
                 "stage",
                 {
@@ -2907,7 +2919,7 @@ async def _portfolio_import_stream_generator(
                 detailed_holdings_raw if isinstance(detailed_holdings_raw, list) else []
             )
             if len(detailed_holdings) == 0:
-                await current()
+                await current(force=True)
                 yield stream.event(
                     "error",
                     {
@@ -3211,7 +3223,7 @@ async def _portfolio_import_stream_generator(
 
             parse_fallback_used = False
             if not quality_gate_allows_continue:
-                await current()
+                await current(force=True)
                 yield stream.event(
                     "aborted",
                     {
@@ -3287,7 +3299,7 @@ async def _portfolio_import_stream_generator(
                 total_value,
             )
 
-            await current()
+            await current(force=True)
             yield stream.event(
                 "complete",
                 {
