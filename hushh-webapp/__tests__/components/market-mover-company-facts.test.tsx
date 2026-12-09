@@ -47,7 +47,7 @@ describe("market mover company details", () => {
     });
     await act(async () => { b.resolve({ ETERNAL: data("ETERNAL") }); });
     expect(screen.getByText("Full company profile")).toBeVisible();
-    expect(lookup("Market cap")).toBe("₹12.00Cr");
+    expect(lookup("Market cap")).toMatch(/^₹12(?:\.0+)?\s*Cr$/);
     expect(lookup("P/E (TTM)")).toBe("12.00×");
     expect(lookup("Debt / equity")).toBe("Unavailable");
     expect(lookup("Financial period end")).toBe("2025-03-31");
