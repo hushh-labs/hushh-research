@@ -12701,49 +12701,41 @@ export function AgentChatWorkspace({
                 data-agent-chat-brand-tile
                 className="grid h-11 w-11 shrink-0 place-items-center"
               >
-                {isPuppySurface ? (
-                  <OnePresenceAvatar state="connected" className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
-                ) : (
-                  <ShellActionSurface
-                    variant="icon" ripple={false}
-                    data-agent-chat-one-profile-trigger
-                    aria-label="Open One profile"
-                    aria-haspopup="dialog"
-                    ref={oneProfileTriggerRef}
-                    aria-expanded={isOneProfileOpen}
-                    onClick={() => setIsOneProfileOpen(true)}
-                    className="!size-[var(--one-header-artwork-size,44px)] !rounded-none !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
-                  >
-                    <OnePresenceAvatar state={onePresenceState} className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
-                  </ShellActionSurface>
-                )}
+                <ShellActionSurface
+                  variant="icon" ripple={false}
+                  data-agent-chat-one-profile-trigger
+                  aria-label={isPuppySurface ? "Open Puppy One and agent controls" : "Open One profile"}
+                  aria-haspopup="dialog"
+                  ref={oneProfileTriggerRef}
+                  aria-expanded={isOneProfileOpen}
+                  onClick={() => setIsOneProfileOpen(true)}
+                  className="!size-[var(--one-header-artwork-size,44px)] !rounded-none !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
+                >
+                  <OnePresenceAvatar state={isPuppySurface ? "connected" : onePresenceState} className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
+                </ShellActionSurface>
               </div>
               {/* The name in the header is the reader's only guarantee about
                   which agent is answering, so it names the agent actually on
                   screen rather than the workspace. */}
               <div
-                data-agent-chat-identity-pill={!isPuppySurface ? "true" : undefined}
-                role={!isPuppySurface ? "button" : undefined}
-                tabIndex={!isPuppySurface ? 0 : undefined}
-                aria-label={!isPuppySurface ? `Open ${oneDisplayName} status and profile` : undefined}
-                aria-haspopup={!isPuppySurface ? "dialog" : undefined}
-                aria-expanded={!isPuppySurface ? isOneProfileOpen : undefined}
-                onClick={!isPuppySurface ? () => {
+                data-agent-chat-identity-pill="true"
+                role="button"
+                tabIndex={0}
+                aria-label={isPuppySurface ? "Open Puppy One status and switch agent" : `Open ${oneDisplayName} status and profile`}
+                aria-haspopup="dialog"
+                aria-expanded={isOneProfileOpen}
+                onClick={() => {
                   appHaptic("light");
                   setIsOneProfileOpen(true);
-                } : undefined}
-                onKeyDown={!isPuppySurface ? (event) => {
+                }}
+                onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
                     appHaptic("light");
                     setIsOneProfileOpen(true);
                   }
-                } : undefined}
-                className={cn(
-                  "min-w-0",
-                  !isPuppySurface &&
-                    "cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] duration-150 hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
-                )}
+                }}
+                className="min-w-0 cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] duration-150 hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
               <div data-profile-role="label" className="truncate text-base font-semibold leading-5 text-foreground">
                   {isPuppySurface ? "Puppy One" : oneDisplayName}
@@ -12842,55 +12834,57 @@ export function AgentChatWorkspace({
                   </SelectContent>
                 </Select>
               ) : null}
-              {/* The shared finite-selector family: a retained 150ms thumb,
-                  compact paint and full 44px targets. Icons keep their names. */}
-              <NativeChatChrome kind="agent-surface" owner={renderedWorkspaceOwnerId}
-                context={chatChromeContext}
-                eligible={isCanonicalChatActive && hasChatAccess && (customNativePresentationEnabled() || !isHistoryDrawerOpen)}
-                value={agentSurface} onValueChange={(next) => {
-                  if (next === "puppy") enterPuppySurface();
-                  else setAgentSurface(next);
-                }} focusRef={agentSurfaceFocusRef}
-                className="agent-chat-surface-control flex h-11 w-[84px] shrink-0 items-center justify-center sm:w-[112px]">
-              <SegmentedControl
-                selectedButtonRef={agentSurfaceFocusRef}
-                variant="sliding"
-                size="sm"
-                ariaLabel="Where your agent runs"
-                value={agentSurface}
-                onValueChange={(next) => {
-                  const surface = next as AgentChatSurface;
-                  if (surface === "puppy") {
-                    enterPuppySurface();
-                    return;
-                  }
-                  setAgentSurface(surface);
-                }}
-                options={[
-                  {
-                    value: "one",
-                    label: "One",
-                    icon: Cloud,
-                    accessibleLabel: "One, your cloud agent",
-                  },
-                  {
-                    value: "puppy",
-                    label: "Puppy",
-                    icon: Laptop,
-                    accessibleLabel: "Puppy One, on your linked computer",
-                  },
-                ]}
-                iconClassName="hidden"
-                labelClassName=""
-                className="w-full shrink-0 text-xs"
-              />
-              </NativeChatChrome>
+              {/* Responsive parity with Model picker: Cloud/Puppy lives inside the
+                  Character sheet on compact/mobile viewports and stays inline on
+                  wide desktop screens. */}
+              {hasInlineModelPicker ? (
+                <NativeChatChrome kind="agent-surface" owner={renderedWorkspaceOwnerId}
+                  context={chatChromeContext}
+                  eligible={isCanonicalChatActive && hasChatAccess && (customNativePresentationEnabled() || !isHistoryDrawerOpen)}
+                  value={agentSurface} onValueChange={(next) => {
+                    if (next === "puppy") enterPuppySurface();
+                    else setAgentSurface(next);
+                  }} focusRef={agentSurfaceFocusRef}
+                  className="agent-chat-surface-control flex h-11 w-[84px] shrink-0 items-center justify-center sm:w-[112px]">
+                <SegmentedControl
+                  selectedButtonRef={agentSurfaceFocusRef}
+                  variant="sliding"
+                  size="sm"
+                  ariaLabel="Where your agent runs"
+                  value={agentSurface}
+                  onValueChange={(next) => {
+                    const surface = next as AgentChatSurface;
+                    if (surface === "puppy") {
+                      enterPuppySurface();
+                      return;
+                    }
+                    setAgentSurface(surface);
+                  }}
+                  options={[
+                    {
+                      value: "one",
+                      label: "One",
+                      icon: Cloud,
+                      accessibleLabel: "One, your cloud agent",
+                    },
+                    {
+                      value: "puppy",
+                      label: "Puppy",
+                      icon: Laptop,
+                      accessibleLabel: "Puppy One, on your linked computer",
+                    },
+                  ]}
+                  iconClassName="hidden"
+                  labelClassName=""
+                  className="w-full shrink-0 text-xs"
+                />
+                </NativeChatChrome>
+              ) : null}
               <ShellActionSurface
                 variant="avatar"
                 data-testid="profile-open-button"
                 aria-label="Open Profile"
                 className="!size-11 !border-0 !bg-transparent !shadow-none"
-                contentClassName="!size-11"
                 onPointerEnter={requestProfilePanePrewarm}
                 onFocus={requestProfilePanePrewarm}
                 onPointerDown={(event) => {
@@ -12917,7 +12911,7 @@ export function AgentChatWorkspace({
                   {userAvatarUrl ? (
                     <AvatarImage src={userAvatarUrl} alt="" />
                   ) : null}
-                  <AvatarFallback className="bg-transparent text-[15px] font-semibold leading-5 text-current">
+                  <AvatarFallback className="bg-[color:var(--app-neutral-fill)] text-[14px] font-semibold leading-5 text-foreground">
                     {user?.displayName ? (
                       user.displayName
                         .split(" ")
@@ -12934,8 +12928,44 @@ export function AgentChatWorkspace({
             </div>
           </div>
 
-          <OneAgentProfileSheet presenceState={onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={setIsOneProfileOpen} triggerRef={oneProfileTriggerRef}
+          <OneAgentProfileSheet presenceState={isPuppySurface ? "connected" : onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={setIsOneProfileOpen} triggerRef={oneProfileTriggerRef}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
+            surfaceControl={!hasInlineModelPicker ? (
+              <div data-testid="character-surface-control" className="w-full">
+                <SegmentedControl
+                  selectedButtonRef={agentSurfaceFocusRef}
+                  variant="sliding"
+                  size="sm"
+                  ariaLabel="Where your agent runs"
+                  value={agentSurface}
+                  onValueChange={(next) => {
+                    const surface = next as AgentChatSurface;
+                    if (surface === "puppy") {
+                      enterPuppySurface();
+                      setIsOneProfileOpen(false);
+                      return;
+                    }
+                    setAgentSurface(surface);
+                    setIsOneProfileOpen(false);
+                  }}
+                  options={[
+                    {
+                      value: "one",
+                      label: "Cloud (One)",
+                      icon: Cloud,
+                      accessibleLabel: "One, your cloud agent",
+                    },
+                    {
+                      value: "puppy",
+                      label: "Local (Puppy)",
+                      icon: Laptop,
+                      accessibleLabel: "Puppy One, on your linked computer",
+                    },
+                  ]}
+                  className="w-full text-xs"
+                />
+              </div>
+            ) : null}
             modelControl={modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
               ? <OneModelConnection connection={modelPreference} fullWidth />
               : canPickOneModel && modelPreference && !isPuppySurface && !hasInlineModelPicker ? (
