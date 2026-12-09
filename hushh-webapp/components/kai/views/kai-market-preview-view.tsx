@@ -64,6 +64,7 @@ import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 import { cn } from "@/lib/utils";
 import { useKaiMarketHome } from "@/components/kai/shared/kai-market-home-context";
 import { formatMarketQuoteTime, formatOverviewAsOf } from "@/lib/kai/market-quote-time";
+import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { toMoverGroups, type OneMarketDisplayRow } from "@/lib/kai/market-mover-rows";
 import { formatMoverVolume, OneMarketMovers, openOneMarketHref, type MoverViewMode } from "@/components/kai/cards/one-market-movers";
 
@@ -617,6 +618,7 @@ export function KaiMarketPreviewView() {
   // once (choice, portfolio, account, device) and this page only reads and changes it.
   const { region: marketRegion, selectRegion: chooseMarket } = useMarketCurrency();
   const indiaHome = useIndiaMarketHome(userId, marketRegion === "IN");
+  const historyLoader = useStockHistoryLoader(userId, marketRegion);
   const inIndia = marketRegion === "IN";
   const selectMover = (row: OneMarketDisplayRow) => setSelectedMover({ row, market: marketRegion });
   const [retained, setRetained] = useState<{ region: MarketRegion; payload: KaiHomeInsightsV2 } | null>(
@@ -1036,7 +1038,7 @@ export function KaiMarketPreviewView() {
                 <section className="min-w-0" aria-label="Market movers">
                   <OneMarketSectionHeader title="Market movers" />
                   <SurfaceCard><SurfaceCardContent className={marketBriefingStyles.cardBody}>
-                  <OneMarketMovers groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={selectMover}
+                  <OneMarketMovers historyLoader={historyLoader} groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={selectMover}
                     controls={{ mode: moverMode, expanded: moversExpanded, setMode: setMoverMode, toggleExpanded: toggleMoversExpanded }}
                     note={[
                       effectivePayload?.movers?.stale ? "Saved prices" : null,
@@ -1074,6 +1076,7 @@ export function KaiMarketPreviewView() {
       />
       <MarketMoverDetailSurface
         selection={selectedMover}
+        historyLoader={selectedMover?.market === marketRegion ? historyLoader : undefined}
         userId={userId}
         onClose={() => setSelectedMover(null)}
         footer={selectedMover?.market === "US" ? <Button size="standard" onClick={() => openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: selectedMover.row.symbol }))}>Analyze {selectedMover.row.symbol}</Button> : undefined}

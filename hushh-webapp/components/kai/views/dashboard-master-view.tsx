@@ -45,6 +45,7 @@ import { allocationColor } from "@/lib/kai/allocation-colors";
 import { nativeColorTokenHex, useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import { symbolAvatarFallback } from "@/components/kai/shared/symbol-avatar";
 import { normalizePriceHistory } from "@/lib/kai/price-history";
+import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { PortfolioOverview, portfolioOverviewLayout } from "@/components/kai/views/portfolio-overview";
 import { portfolioBriefingFacts, PortfolioBriefing } from "@/components/kai/views/portfolio-briefing";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
@@ -60,7 +61,6 @@ import { HoldingDetailsDrawer } from "@/components/kai/holdings/holding-details-
 import { finiteNumber, toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
 import { HoldingGainLoss } from "@/components/kai/holdings/holding-gain-loss";
 import { holdingTableColumns } from "@/components/kai/holdings/holding-table-columns";
-import { ApiService } from "@/lib/services/api-service";
 import { EditHoldingModal } from "@/components/kai/modals/edit-holding-modal";
 import { findHoldingValidationIssue, holdingValueIssue, isCashEquivalentHolding, type HoldingValidationIssue } from "@/lib/kai/holding-validation";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
@@ -1555,8 +1555,7 @@ export function DashboardMasterView({
     const position = groupHoldingPositions(sourceHoldingRows).find(row => row.client_id === selectedHoldingId);
     return (position?.entries ?? []).map(row => toHoldingViewModel(row, holdingsTableDenominator));
   }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator]);
-  const loadHoldingHistory = useCallback((symbol: string, signal: AbortSignal) =>
-    ApiService.getKaiStockPriceHistory(userId, symbol, signal), [userId]);
+  const loadHoldingHistory = useStockHistoryLoader(userId);
 
   const openHoldingEntries = useCallback((holdingId: string) => {
     setSelectedHoldingId(holdingId);
