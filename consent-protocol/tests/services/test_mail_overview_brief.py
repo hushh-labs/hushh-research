@@ -486,6 +486,7 @@ def test_the_nearest_due_date_comes_first_and_a_repeated_obligation_is_not_added
     later = _follow_up(
         thread=refs["g-b"][1],
         title="Get the signed document",
+        reason="Sam said he would send it by 24 Nov and nothing has arrived.",
         evidence=[{"ref": refs["g-b"][0], "quote": "I will send the signed document by 24 Nov"}],
         due={"date": "2026-11-24", "date_text": "24 Nov", "role": "promised"},
     )
@@ -523,6 +524,7 @@ def test_no_count_cuts_what_the_owner_is_told():
             "kind": "reply",
             "thread": m.thread,
             "title": f"Send report {m.message_id}",
+            "reason": "Maya asked for it and nothing has arrived.",
             "evidence": [{"ref": m.ref, "quote": m.text.rstrip(".")}],
             "due": None,
         }

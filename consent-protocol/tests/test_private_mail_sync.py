@@ -1281,7 +1281,7 @@ def _several_requests_answer(settled):
                     "thread": thread,
                     "kind": "reply",
                     "title": title,
-                    "reason": "Maya asked for it.",
+                    "reason": "They asked for it.",
                     "evidence": [{"ref": source["ref"], "quote": quote}],
                     "status": "resolved" if done else "open",
                     "resolution": {"ref": owner[0]["ref"], "quote": "NDA attached"}
@@ -1977,7 +1977,7 @@ def _reverse_order_answer(closing_reference):
                         "thread": thread,
                         "kind": "reply",
                         "title": "Send the signed vendor agreement",
-                        "reason": "Dana asked for it.",
+                        "reason": "They asked for it.",
                         "evidence": [
                             {
                                 "ref": message["ref"],
