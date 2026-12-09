@@ -12,6 +12,7 @@ import type { NativeWorkspaceSurfaceRow } from "@/lib/capacitor/native-workspace
 import { RiaPicksList } from "@/components/kai/cards/renaissance-market-list";
 import { useKaiMarketHome } from "@/components/kai/shared/kai-market-home-context";
 import { marketSurfaceVariablesClassName } from "@/components/kai/shared/market-surface-theme";
+import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { useAuth } from "@/hooks/use-auth";
 import { ApiService } from "@/lib/services/api-service";
 import { loadPublicStockQuote } from "@/lib/services/public-stock-quote";
@@ -43,10 +44,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
     if (!userId) return Promise.resolve({});
     return ApiService.getKaiMarketCompanyFacts({ userId, symbols });
   }, [userId]);
-  const loadHistory = useCallback((symbol: string, signal: AbortSignal) => {
-    if (!userId) return Promise.reject(new Error("Sign in to read price history"));
-    return ApiService.getKaiStockPriceHistory(userId, symbol, signal);
-  }, [userId]);
+  const loadHistory = useStockHistoryLoader(active ? userId : null);
   const historyButton = history ? <ShellActionSurface variant="pill" className="h-12 text-xs sm:text-xs" onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" />History</ShellActionSurface> : null;
 
   const nativeStatus: NativeWorkspaceSurfaceRow[] = [

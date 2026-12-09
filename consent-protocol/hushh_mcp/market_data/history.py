@@ -8,7 +8,48 @@ from .ports import MarketDataRequest, MarketDataUnavailable
 from .runtime import get_market_runtime
 
 
-def daily_history_snapshot(points: list[dict[str, Any]], *, source: str) -> dict[str, Any]:
+class UnsupportedHistoryListing(MarketDataUnavailable):
+    """The requested US listing could not be confirmed."""
+
+
+# Effective date for this symbol and security, not its predecessor's IPO date.
+# This reference only trims price history; it never establishes eligibility.
+LISTING_TRANSITIONS = {
+    "AGXI": ("2026-12-02", "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-889"),
+}
+
+
+def require_us_equity_listing(listing: dict[str, Any], symbol: str) -> None:
+    if not all(listing.get(key) for key in ("ticker", "currency", "instrument_type", "exchange")):
+        raise MarketDataUnavailable("listing_verification_unavailable")
+    if (
+        listing.get("ticker") != symbol
+        or listing.get("currency") != "USD"
+        or listing.get("instrument_type") != "EQUITY"
+        or listing.get("exchange")
+        not in {
+            "NMS",
+            "NGM",
+            "NCM",
+            "NYQ",
+            "ASE",
+            "PCX",
+            "BTS",
+            "BATS",
+            "NASDAQ",
+            "NYSE",
+            "AMEX",
+            "NYSE AMERICAN",
+            "NYSE ARCA",
+            "CBOE",
+        }
+    ):
+        raise UnsupportedHistoryListing("unsupported_us_listing")
+
+
+def daily_history_snapshot(
+    points: list[dict[str, Any]], *, source: str, allow_single: bool = False
+) -> dict[str, Any]:
     observed = {
         float(point["t"]): float(point["p"])
         for point in points
@@ -20,7 +61,7 @@ def daily_history_snapshot(points: list[dict[str, Any]], *, source: str) -> dict
             for key in ("t", "p")
         )
     }
-    if len(observed) < 2:
+    if not observed or (len(observed) == 1 and not allow_single):
         raise MarketDataUnavailable("insufficient_observations")
     return {
         "points": [
@@ -31,10 +72,15 @@ def daily_history_snapshot(points: list[dict[str, Any]], *, source: str) -> dict
     }
 
 
-async def fetch_daily_history(symbol: str) -> dict[str, Any]:
+async def fetch_daily_history(symbol: str, *, require_us_listing: bool = False) -> dict[str, Any]:
     # The history route's existing public L1/L2 cache owns freshness and single
     # flight. Do not create a second cache or enter the live-price refresh scope.
     snapshot: dict[str, Any] = await get_market_runtime().fetch(
-        MarketDataRequest("daily_history", (symbol,), days_back=30), cached=False
+        MarketDataRequest(
+            "daily_history", (symbol,), days_back=30, require_us_listing=require_us_listing
+        ),
+        cached=False,
     )
+    if require_us_listing:
+        require_us_equity_listing(snapshot.get("listing") or {}, symbol)
     return snapshot
