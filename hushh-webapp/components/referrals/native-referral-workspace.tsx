@@ -1,6 +1,7 @@
 "use client";
 
 import { referralDisplayName } from "@/lib/referral/leaderboard-presentation";
+import { activityPeriodPresentation } from "@/lib/referral/activity-period-presentation";
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import type { ReferralDashboardModel } from "./referral-dashboard-page";
@@ -109,14 +110,27 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
     }
   } else if (model.showHowItWorks) {
     page = "rules"; title = "How it works";
-    section("rules", resource("rules", "referral rules", model.policyRes, model.reloadPolicy, policy => [
+    section("rules", resource("rules", "referral rules", model.policyRes, model.reloadPolicy, policy => {
+      const activity = activityPeriodPresentation(policy);
+      if (activity) return [
+        read("rules-invite", "Invite a friend"),
+        read("rules-setup", activity.signup),
+        read("rules-qualification", "Qualify through activity", activity.qualification),
+        ...(activity.coverageNotice ? [read("rules-coverage", "UAT activity coverage", activity.coverageNotice)] : []),
+        read("rules-earn", activity.earningTitle, `+${activity.points} points per completed action. ${activity.earningDescription}`),
+        read("rules-bonuses", "Points rules", activity.bonuses),
+        read("rules-history", "Past rewards", activity.retainedRewards),
+        read("rules-circles", "Win with your circle", "Choose an existing Circle or create one, then explicitly join Circle Wars for the current week. Each member joins separately and chooses one Circle per week."),
+      ];
+      return [
       read("rules-invite", "Invite a friend"), read("rules-setup", "They finish setup and use Agent One"), read("rules-earn", `Earn ${policy.points.qualified_referral_points} coins`),
       read("rules-circles", "Win with your circle", "Choose an existing Circle or create one, then explicitly join Circle Wars for the current week. Each member joins separately and chooses one Circle per week."),
       read("rules-qualification", "Qualified referrals", "Each new referral started after you join adds one team referral when it qualifies. Individual coins and lifetime rewards keep working independently. The weekly deadline follows the program timezone shown in Circle Wars."),
       read("rules-streak", "Keep your streak", `View your referral dashboard on ${policy.streak_rules.run_length_days} consecutive days · ${policy.streak_rules.bonus_points} coins`),
       ...(policy.flash_bonus_enabled !== false && policy.points.flash_window_total_points > 0 ? [read("rules-flash", "Flash boost", `Replaces ${policy.points.qualified_referral_points} coins when active · ${policy.points.flash_window_total_points} coins`)] : []),
       ...[["Referral activity", policy.points.referral_qualified_activity_total_points], ["Memory updates", policy.points.pkm_daily_points], ["Connection Builder", policy.points.connection_created_points], ["Agent usage", policy.points.agent_usage_points]].flatMap(([label, amount], index) => typeof amount === "number" && amount > 0 ? [read(`rules-activity-${index}`, String(label), `${amount} coins`)] : []),
-    ]));
+      ];
+    }));
   } else {
     if (model.tab === "you") {
       section("invite", resource("summary", "your referrals", model.summaryRes, model.reloadSummary, summary => [

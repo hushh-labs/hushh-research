@@ -16,7 +16,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sse_starlette.sse import EventSourceResponse
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
@@ -41,6 +41,7 @@ from hushh_mcp.services.one_referral_leaderboard_service import (
     get_individual_leaderboard,
     get_milestone_progress,
 )
+from hushh_mcp.services.one_referral_period_service import get_scoring_period_policy
 from hushh_mcp.services.one_referral_program_settings_service import (
     ProgramSettingsUnavailable,
     get_active_program_settings,
@@ -330,16 +331,25 @@ def referral_program_policy(_firebase_uid: str = Depends(require_firebase_auth))
         settings = get_active_program_settings()
     except ProgramSettingsUnavailable:
         raise HTTPException(status_code=503, detail={"code": "REFERRAL_PROGRAM_SETTINGS_OFF"})
+    period = get_scoring_period_policy()
     return {
         "version": settings.version,
         "challenge_duration_days": 7
         if next_weekly_cutoff(datetime.now(timezone.utc), settings.weekly_schedule)
         else None,
-        "points": settings.points,
-        "streak_rules": settings.streak_rules,
+        "points": {
+            key: 0 if isinstance(value, (int, float)) else value
+            for key, value in settings.points.items()
+        }
+        if period
+        else settings.points,
+        "streak_rules": {**settings.streak_rules, "bonus_points": 0}
+        if period
+        else settings.streak_rules,
         "weekly_schedule": settings.weekly_schedule,
         "weekly_prizes_enabled": settings.feature_active,
-        "flash_bonus_enabled": bool(settings.flash_windows),
+        "flash_bonus_enabled": False if period else bool(settings.flash_windows),
+        **({"scoring_period": period} if period else {}),
     }
 
 
@@ -356,6 +366,30 @@ def referral_weekly_challenge(_firebase_uid: str = Depends(require_firebase_auth
 class ProductActivityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: UUID
+
+
+class PresenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_session_id: UUID
+    sequence: StrictInt = Field(ge=0, le=2**63 - 1)
+    foreground: StrictBool
+    recent_interaction: StrictBool
+
+
+@router.post("/presence")
+def referral_presence(
+    payload: PresenceRequest,
+    response: Response,
+    firebase_uid: str = Depends(require_firebase_auth),
+):
+    from hushh_mcp.services.one_referral_presence_service import record_presence
+    from hushh_mcp.services.one_referral_service import sync_referral_qualification_from_onboarding
+
+    response.headers["Cache-Control"] = "private, no-store"
+    result = record_presence(firebase_uid, **payload.model_dump())
+    if result.get("qualified_by_presence") or result.get("verified_completed_actions"):
+        result["qualification"] = sync_referral_qualification_from_onboarding(firebase_uid)
+    return result
 
 
 @router.post("/activity")
