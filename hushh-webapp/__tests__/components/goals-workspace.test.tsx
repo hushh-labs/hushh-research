@@ -82,6 +82,7 @@ describe("Goals workspace", () => {
     mocks.owner = "owner-a";
     publishValidatedAuthSessionOwner(mocks.owner);
     mocks.unlocked = true;
+    mocks.findRelevantGoalTasks.mockResolvedValue([]);
     mocks.native = false;
     mocks.search = "";
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
@@ -133,7 +134,7 @@ describe("Goals workspace", () => {
     render(<GoalsWorkspace />);
     await screen.findByText("No goals yet");
     expect(screen.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals");
-    fireEvent.click(screen.getByRole("button", { name: "New goal" }));
+    fireEvent.click(screen.getByRole("button", { name: "New goal with suggestions" }));
     expect(screen.getByLabelText("Category (optional)")).toHaveValue("General");
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
     fireEvent.change(screen.getByLabelText("What would success look like?"), { target: { value: goal.outcome } });
@@ -144,7 +145,7 @@ describe("Goals workspace", () => {
     expect(screen.getByLabelText("Goal name")).toHaveValue(goal.title);
     expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-    await screen.findByRole("button", { name: "Edit goal" });
+    await screen.findByRole("button", { name: "Edit with task suggestions" });
     const first = mocks.create.mock.calls[0];
     expect(first?.[0]).toMatchObject({ taskIds: [task.id] });
     expect(first?.[1]).toMatchObject({ confirmedByUser: true, draftId: expect.any(String) });
@@ -157,10 +158,10 @@ describe("Goals workspace", () => {
     mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
     const view = render(<GoalsWorkspace />);
     fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit goal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit with task suggestions" }));
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: "Private unsaved edit" } });
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
-    expect(screen.getByRole("button", { name: "Edit goal" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit with task suggestions" })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
     expect(screen.getByRole("button", { name: /Plan launch/ })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(false); });
@@ -183,14 +184,14 @@ describe("Goals workspace", () => {
     mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
     render(<ChatGoalPlanCard proposal={draft} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
-    const review = screen.getByRole("button", { name: "Review plan" });
+    const review = screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ });
     expect(review.closest("[data-a2ui-surface]")).not.toBeNull();
     fireEvent.click(review);
     expect(await screen.findByLabelText("Task 1")).toHaveValue("Draft the notes");
     act(() => { expect(unwindBackLayer("/")).toBe(true); });
     expect(mocks.create).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     expect(await screen.findByLabelText("Category (optional)")).toHaveValue("Work");
     const dateInput = screen.getByLabelText("Target date (optional)");
     expect(dateInput).toHaveValue("2028-02-29");
@@ -211,7 +212,7 @@ describe("Goals workspace", () => {
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     expect(await screen.findByRole("link", { name: "View goal" })).toHaveAttribute("href", "/one/goals?goal=goal-a");
-    expect(screen.queryByRole("button", { name: "Review plan" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Review (plan|with task suggestions)$/ })).not.toBeInTheDocument();
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         category: "Work", targetDate: "2028-03-01", steps: ["Organize the notes", "Send the agenda"], taskIds: [task.id],
@@ -247,17 +248,17 @@ describe("Goals workspace", () => {
     render(<ChatGoalPlanCard proposal={proposal}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
-    expect(screen.getByRole("button", { name: "Review selected approach" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
+    expect(screen.getByRole("button", { name: "Review approach with suggestions" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: primary.label }));
-    fireEvent.click(screen.getByRole("button", { name: "Review selected approach" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review approach with suggestions" }));
     expect(screen.getByLabelText("Task 1")).toHaveValue(primary.steps[0]);
 
     act(() => { expect(dismissTopmostOverlay()).toBe(true); });
     expect(screen.getByRole("radiogroup", { name: "Goal approaches" })).toBeVisible();
     fireEvent.click(screen.getByRole("radio", { name: alternative.label }));
-    fireEvent.click(screen.getByRole("button", { name: "Review selected approach" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review approach with suggestions" }));
     expect(screen.getByLabelText("Task 1")).toHaveValue(alternative.steps[0]);
     expect(screen.getByLabelText("Target date (optional)")).toHaveValue(wire.target_date);
     fireEvent.change(screen.getByLabelText("Task 1"), { target: { value: "Compare two written quotes" } });
@@ -269,7 +270,7 @@ describe("Goals workspace", () => {
     expect(screen.getByLabelText("Task 1")).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Change approach" })).not.toBeInTheDocument();
     act(() => { expect(dismissTopmostOverlay()).toBe(true); });
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     expect(screen.getByLabelText("Task 1")).toHaveValue("Compare two written quotes");
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     const retry = screen.getByRole("button", { name: "Retry save" });
@@ -303,7 +304,7 @@ describe("Goals workspace", () => {
     render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Other tasks" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: /Draft agenda/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
@@ -332,7 +333,7 @@ describe("Goals workspace", () => {
     mocks.loadWorkspace.mockRejectedValueOnce(new Error("offline"));
     const proposal = { title: goal.title, outcome: goal.outcome, taskIds: [], steps: [task.title] };
     render(<ChatGoalPlanCard proposal={proposal} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     fireEvent.change(screen.getByLabelText("Task 1"), { target: { value: "Review the notes" } });
     expect(await screen.findByText("Saved tasks couldn’t load.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -342,25 +343,23 @@ describe("Goals workspace", () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
-  it("loads relevant tasks on later editor opens after approval and saves only selected links", async () => {
+  it("asks the agent on each review, shows its reason and saves only the links the owner selects", async () => {
     const unrelated = { ...task, id: "task-unrelated", title: "Complete the lab assignment" };
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [unrelated, task] });
-    mocks.findRelevantGoalTasks.mockResolvedValue([task.id]);
+    mocks.findRelevantGoalTasks.mockResolvedValue([{ taskId: task.id, reason: "An agenda helps prepare the launch." }]);
     mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
     render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
-    const automatic = await screen.findByRole("checkbox", { name: "Suggest relevant tasks automatically" });
     expect(mocks.findRelevantGoalTasks).not.toHaveBeenCalled();
-    expect(automatic).not.toBeChecked();
-    expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).not.toBeInTheDocument();
-    fireEvent.click(automatic);
+    fireEvent.click(screen.getByRole("button", { name: "Review with task suggestions" }));
+    expect(await screen.findByText("An agenda helps prepare the launch.")).toBeVisible();
     await screen.findByRole("checkbox", { name: /Draft agenda/ });
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     const match = await screen.findByRole("checkbox", { name: /Draft agenda/ });
     expect(match).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: "Allow for this session" })).toBeNull();
     expect(mocks.findRelevantGoalTasks).toHaveBeenCalledTimes(2);
     expect(mocks.findRelevantGoalTasks).toHaveBeenCalledWith(expect.objectContaining({
       goal: { title: goal.title, outcome: goal.outcome },
@@ -374,23 +373,34 @@ describe("Goals workspace", () => {
     expect(mocks.create.mock.calls[0]?.[0]).toMatchObject({ taskIds: [unrelated.id] });
   });
 
+  it("offers manual linking when the private agent finds no relevant tasks in the Goals editor", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, taskIds: [] }], tasks: [task] });
+    render(<GoalsWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
+    expect(mocks.findRelevantGoalTasks).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Edit with task suggestions" }));
+    expect(await screen.findByText("No relevant tasks found.")).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
+    expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).not.toBeChecked();
+    expect(mocks.savePlan).not.toHaveBeenCalled();
+  });
+
   it("drops an in-flight match when vault authority changes", async () => {
-    const pending = Promise.withResolvers<string[]>();
+    const pending = Promise.withResolvers<{ taskId: string; reason: string }[]>();
     mocks.findRelevantGoalTasks.mockReturnValue(pending.promise);
     render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
-    const automatic = await screen.findByRole("checkbox", { name: "Suggest relevant tasks automatically" });
-    fireEvent.click(automatic);
+    fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     await waitFor(() => expect(mocks.findRelevantGoalTasks).toHaveBeenCalledOnce());
     const request = mocks.findRelevantGoalTasks.mock.calls[0]?.[0];
     await act(async () => {
       advanceVaultSessionEpoch();
-      pending.resolve([task.id]);
+      pending.resolve([{ taskId: task.id, reason: "From a previous review" }]);
     });
     expect(request.signal.aborted).toBe(true);
     expect(request.isCurrent()).toBe(false);
-    expect(automatic).not.toBeChecked();
+    expect(screen.queryByText("From a previous review")).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
     expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).not.toBeChecked();

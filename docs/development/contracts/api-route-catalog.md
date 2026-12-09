@@ -1713,9 +1713,10 @@ This is a guard on explicit task state, not a second task store: completion and
 dismissal continue to belong to the existing encrypted task records.
 
 On Dev, the goal editor can send `{allow_model_processing: true, goal, candidates}` to
-the same Shared or owner-direct private endpoint after the owner turns on
-**Suggest relevant tasks automatically**. The editor reuses that approval for
-open goal reviews during the current owner and vault credential generation.
+the same Shared or owner-direct private endpoint. Opening a goal editor or Chat
+review with task suggestions requests agent matching for that review. The entry
+action explains that the agent compares this goal with up to 100 saved task titles.
+Closing the editor or changing owner or vault credentials ends the request.
 The `goal` contains a title (up to 240 characters) and outcome (up to 4,000).
 `candidates` contains 1-100 unique request-local refs and task titles of up to
 240 characters. The two request shapes cannot be mixed. One selects existing

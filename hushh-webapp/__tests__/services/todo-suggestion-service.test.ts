@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { suggestTodoTasks } from "@/lib/services/todo-suggestion-service";
+import { findRelevantGoalTasks, suggestTodoTasks } from "@/lib/services/todo-suggestion-service";
 import { apiJson } from "@/lib/services/api-client";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 
@@ -14,6 +14,27 @@ describe("One task suggestion boundary", () => {
     podRequest.mockReset().mockResolvedValue(new Response(JSON.stringify({ items: [] })));
     vi.mocked(ownerContentIsPrivate).mockResolvedValue(false);
     vi.mocked(apiJson).mockReset().mockResolvedValue({ items: [{ source_ref: "s1", title: "Prepare notes", reason: "Prepare for the upcoming meeting." }] });
+  });
+  it("shows the private agent’s ranked reasons against the original saved tasks", async () => {
+    vi.mocked(ownerContentIsPrivate).mockResolvedValue(true);
+    podRequest.mockResolvedValue(new Response(JSON.stringify({ items: [
+      { source_ref: "s2", title: "Model wording", reason: "This measures the instrument the car must fit." },
+    ] })));
+    const goal = { title: "Buy a hatchback", outcome: "Fit my cello case" };
+    const tasks = [{ id: "a", title: "Practice the concert" }, { id: "b", title: "Measure the cello case" }];
+    const request = { ...input(), signal: new AbortController().signal, goal, tasks };
+    await expect(findRelevantGoalTasks(request)).resolves.toEqual([
+      { taskId: "b", reason: "This measures the instrument the car must fit." },
+    ]);
+    expect(JSON.parse(podRequest.mock.calls[0][1].body)).toEqual({
+      allow_model_processing: true, goal,
+      candidates: [{ ref: "s1", title: tasks[0].title }, { ref: "s2", title: tasks[1].title }],
+    });
+    podRequest.mockResolvedValue(new Response(JSON.stringify({ items: [
+      { source_ref: "s3", title: "Other", reason: "Outside the offered tasks" },
+    ] })));
+    await expect(findRelevantGoalTasks(request)).rejects.toThrow("could not be verified");
+    expect(apiJson).not.toHaveBeenCalled();
   });
   it("sends only approved summary fields and resolves navigation locally", async () => {
     const result = await suggestTodoTasks(input());
