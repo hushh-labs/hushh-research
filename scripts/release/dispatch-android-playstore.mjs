@@ -2,16 +2,18 @@
 /**
  * Manual Android Google Play internal or production release dispatcher.
  *
- * The workflow resolves an exact green main SHA, builds against the UAT backend
- * (which must already be serving that exact SHA), signs the AAB with the existing
- * upload key, and uploads to the selected Google Play track. Production remains
- * blocked until a production runtime and customer-data transition are verified.
- * Internal testing is the default. There are no scheduled releases.
+ * The workflow resolves an exact green main SHA, builds against the selected
+ * backend target (`stage_dark` Dark Production by default, `uat`, or
+ * `production`) which must already be serving that exact SHA, signs the AAB
+ * with the existing upload key, and uploads to the selected Google Play track.
+ * Live public `production` track uploads require `--backend production`.
+ * Internal testing on `stage_dark` is the default. There are no scheduled releases.
  *
  * Usage:
  *   node scripts/release/dispatch-android-playstore.mjs
+ *   node scripts/release/dispatch-android-playstore.mjs --backend stage_dark --track internal
+ *   node scripts/release/dispatch-android-playstore.mjs --backend uat --track internal
  *   node scripts/release/dispatch-android-playstore.mjs --sha <green-main-sha>
- *   node scripts/release/dispatch-android-playstore.mjs --track internal
  *   node scripts/release/dispatch-android-playstore.mjs --dry-run
  *   node scripts/release/dispatch-android-playstore.mjs --notes "Release summary"
  *   node scripts/release/dispatch-android-playstore.mjs --no-watch
@@ -24,6 +26,7 @@ import { pathToFileURL } from "node:url";
 const WORKFLOW_FILE = "ship-android-playstore-v1.yml";
 const WORKFLOW_NAME = "Ship Android to Google Play Store";
 const REF = "main";
+const BACKEND_TARGETS = ["stage_dark", "uat", "production"];
 
 function fail(message) {
   console.error(`\n✖ ${message}\n`);
@@ -42,6 +45,7 @@ function run(cmd, args, { capture = false, input } = {}) {
 
 export function parseArgs(argv) {
   const options = {
+    backendTarget: "stage_dark",
     track: "internal",
     sha: null,
     dryRun: false,
@@ -51,6 +55,13 @@ export function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     switch (argument) {
+      case "--backend":
+      case "--backend-target":
+        options.backendTarget = argv[++index] ?? "";
+        if (!BACKEND_TARGETS.includes(options.backendTarget)) {
+          fail("Backend target must be stage_dark, uat, or production.");
+        }
+        break;
       case "--track":
         options.track = argv[++index] ?? "";
         if (!["internal", "production"].includes(options.track)) {
@@ -73,7 +84,7 @@ export function parseArgs(argv) {
       case "-h":
         console.log(
           "Usage: node scripts/release/dispatch-android-playstore.mjs " +
-            "[--track <internal|production>] [--sha <green-main-sha>] [--dry-run] [--notes <text>] [--no-watch]",
+            "[--backend <stage_dark|uat|production>] [--track <internal|production>] [--sha <green-main-sha>] [--dry-run] [--notes <text>] [--no-watch]",
         );
         process.exit(0);
         break;
@@ -140,8 +151,27 @@ export function requireCompletedRelease(result, runId) {
 }
 
 export function validateReleaseTarget(options) {
-  if (options.track === "production" && !options.dryRun) {
-    throw new Error("Public Android upload is blocked: this workflow targets UAT. Verify production routing and legacy customer data transition first.");
+  const backendTarget = options.backendTarget ?? "stage_dark";
+  if (!BACKEND_TARGETS.includes(backendTarget)) {
+    throw new Error(`Unsupported backend target: ${backendTarget}`);
+  }
+  if (options.track === "production" && !options.dryRun && backendTarget !== "production") {
+    throw new Error(
+      `Public Android upload is blocked unless backend_target=production (got ${backendTarget}). Verify production routing and legacy customer data transition first.`,
+    );
+  }
+}
+
+function describeBackendTarget(backendTarget) {
+  switch (backendTarget) {
+    case "stage_dark":
+      return "Dark Production stage (https://stage.api.hussh.ai, hushh-pda)";
+    case "production":
+      return "Live Production (hushh-pda)";
+    case "uat":
+      return "UAT backend (hushh-pda-uat)";
+    default:
+      return backendTarget;
   }
 }
 
@@ -156,11 +186,11 @@ async function main() {
     ? "DRY RUN (query Play, build, sign, and verify; no upload)"
     : `LIVE ${options.track.toUpperCase()} RELEASE`;
   console.log("\nHussh One Android Google Play release");
-  console.log("─────────────────────────────────────");
+  console.log("-------------------------------------");
   console.log(`  Workflow : ${WORKFLOW_NAME}`);
   console.log(`  Ref      : ${REF}`);
   console.log(`  SHA      : ${sha}`);
-  console.log("  Runtime  : UAT backend (hushh-pda-uat)");
+  console.log(`  Runtime  : ${describeBackendTarget(options.backendTarget)}`);
   console.log("  Package  : com.hussh.app");
   console.log(`  Track    : ${options.track}`);
   console.log(`  Mode     : ${mode}`);
@@ -187,7 +217,12 @@ async function main() {
     fail("Could not resolve the target GitHub repository.");
   }
 
-  const inputs = { track: options.track, sha, dry_run: String(options.dryRun) };
+  const inputs = {
+    backend_target: options.backendTarget,
+    track: options.track,
+    sha,
+    dry_run: String(options.dryRun),
+  };
   if (options.notes) inputs.notes = options.notes;
   const dispatch = run(
     "gh",

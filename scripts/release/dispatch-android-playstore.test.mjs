@@ -4,14 +4,44 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { parseArgs, validateReleaseTarget } from "./dispatch-android-playstore.mjs";
 
-test("the UAT-backed workflow cannot publish publicly or silently select PROD data", () => {
-  assert.equal(parseArgs([]).track, "internal");
-  assert.throws(() => validateReleaseTarget({ track: "production", dryRun: false }), /targets UAT/);
-  assert.doesNotThrow(() => validateReleaseTarget({ track: "production", dryRun: true }));
-  assert.doesNotThrow(() => validateReleaseTarget({ track: "internal", dryRun: false }));
-  const workflow = readFileSync(new URL("../../.github/workflows/ship-android-playstore-v1.yml", import.meta.url), "utf8");
+test("Android dispatcher defaults to stage_dark internal and blocks public uploads unless backend_target=production", () => {
+  const defaults = parseArgs([]);
+  assert.equal(defaults.track, "internal");
+  assert.equal(defaults.backendTarget, "stage_dark");
+  assert.equal(parseArgs(["--backend", "uat"]).backendTarget, "uat");
+  assert.equal(parseArgs(["--backend", "production"]).backendTarget, "production");
+
+  assert.throws(
+    () => validateReleaseTarget({ backendTarget: "stage_dark", track: "production", dryRun: false }),
+    /backend_target=production/,
+  );
+  assert.throws(
+    () => validateReleaseTarget({ backendTarget: "uat", track: "production", dryRun: false }),
+    /backend_target=production/,
+  );
+  assert.doesNotThrow(() =>
+    validateReleaseTarget({ backendTarget: "stage_dark", track: "production", dryRun: true }),
+  );
+  assert.doesNotThrow(() =>
+    validateReleaseTarget({ backendTarget: "stage_dark", track: "internal", dryRun: false }),
+  );
+  assert.doesNotThrow(() =>
+    validateReleaseTarget({ backendTarget: "uat", track: "internal", dryRun: false }),
+  );
+  assert.doesNotThrow(() =>
+    validateReleaseTarget({ backendTarget: "production", track: "production", dryRun: false }),
+  );
+
+  const workflow = readFileSync(
+    new URL("../../.github/workflows/ship-android-playstore-v1.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(workflow, /default: stage_dark/);
   assert.match(workflow, /default: internal/);
-  assert.match(workflow, /DRY_RUN: \$\{\{ inputs.dry_run \}\}/);
-  assert.match(workflow, /\[ "\$TARGET_TRACK" = "production" \] && \[ "\$\{DRY_RUN:-false\}" != "true" \]/);
-  assert.match(workflow, /Public Android upload is blocked/);
+  assert.match(workflow, /DRY_RUN: \$\{\{ inputs\.dry_run \}\}/);
+  assert.match(
+    workflow,
+    /\[ "\$TARGET_TRACK" = "production" \] && \[ "\$\{DRY_RUN:-false\}" != "true" \] && \[ "\$BACKEND_TARGET" != "production" \]/,
+  );
+  assert.match(workflow, /Public Android upload is blocked unless backend_target=production/);
 });
