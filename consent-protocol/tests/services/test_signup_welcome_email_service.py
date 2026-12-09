@@ -107,7 +107,7 @@ def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domai
     assert msg_a["From"] == "Hussh One <one@hushh.ai>"
     assert msg_a["Reply-To"] == "one@hushh.ai"
     assert msg_a["To"] == "teammate@hushh.ai"
-    assert msg_a["Subject"] == "Welcome to One. We’re glad you’re here."
+    assert msg_a["Subject"] == "Welcome to One. We're glad you're here."
     assert msg_a["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     assert msg_a["List-Unsubscribe"].startswith("<https://one.hussh.ai/email/unsubscribe/welcome.")
     assert "metrics.hussh" not in msg_a["List-Unsubscribe"]
@@ -466,7 +466,7 @@ def test_welcome_delivery_guards_disabled_historical_test_mode_and_concurrent_de
     mime = message_from_bytes(sent_envelopes[0], policy=email_default_policy)
     assert mime["To"] == "qa-sink@hushh.ai"
     assert mime["Subject"] in {
-        "Welcome to One. We’re glad you’re here.",
+        "Welcome to One. We're glad you're here.",
         "Good to have you here.",
     }
     assert "[TEST]" not in mime["Subject"]
@@ -520,7 +520,7 @@ def test_welcome_delivery_guards_disabled_historical_test_mode_and_concurrent_de
     }
     mime2 = message_from_bytes(sent_envelopes[1], policy=email_default_policy)
     assert {mime["Subject"], mime2["Subject"]} == {
-        "Welcome to One. We’re glad you’re here.",
+        "Welcome to One. We're glad you're here.",
         "Good to have you here.",
     }
 
@@ -684,6 +684,7 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
         "epoch": {"generation": uuid4()},
     }
     if initial_attempt_opt_out:
+        prior_consent = db_clock["now"] - timedelta(seconds=1)
         state["mkt"] = {
             "user_id": owner_id,
             "user_hash": owner_hash,
@@ -693,8 +694,8 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
             "generation": uuid4(),
             "disclosure_version": marketing_preferences.DISCLOSURE_VERSION,
             "email_hash": marketing_preferences._email_hash("subsecond@hushh.ai"),
-            "consent_at": db_clock["now"],
-            "chosen_at": db_clock["now"],
+            "consent_at": prior_consent,
+            "chosen_at": prior_consent,
         }
         state["attempt"] = {
             "user_id": owner_id,
@@ -705,8 +706,8 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
             "generation": uuid4(),
             "activity_generation": state["epoch"]["generation"],
             "email_hash": marketing_preferences._email_hash("subsecond@hushh.ai"),
-            "consent_at": db_clock["now"],
-            "chosen_at": db_clock["now"],
+            "consent_at": prior_consent,
+            "chosen_at": prior_consent,
         }
     initial_attempt_preference = dict(state["attempt"]) if state["attempt"] is not None else None
 
@@ -815,6 +816,13 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
                     mkt["revision"] = int(mkt["revision"]) + 1
                     return {"revision": mkt["revision"]}
                 return None
+            if "UPDATE one_marketing_preferences" in sql and "consent_at <= $2" in sql:
+                mkt = state["mkt"]
+                if mkt and mkt["enabled"] and mkt["consent_at"] <= args[1]:
+                    mkt["enabled"] = False
+                    mkt["revision"] = int(mkt["revision"]) + 1
+                    return {"revision": mkt["revision"]}
+                return None
             if "UPDATE one_attempt_email_preferences" in sql and "generation=$2" in sql:
                 att = state["attempt"]
                 if (
@@ -919,11 +927,13 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
         )
     )
     assert result["status"] == "sent"
-    assert state["mkt"] is not None and state["mkt"]["enabled"] is True
-    assert state["attempt"] is not None
-    assert state["attempt"]["enabled"] is (not initial_attempt_opt_out)
+    # Strict opt-in policy (#10554): Tier 2 welcome NEVER auto-enrolls marketing or Tier 4 discovery
     if initial_attempt_opt_out:
         assert state["attempt"] == initial_attempt_preference
+        assert state["mkt"] is not None and state["mkt"]["enabled"] is True
+    else:
+        assert state["attempt"] is None
+        assert state["mkt"] is None
 
     mime = message_from_bytes(sent_envelopes[0], policy=email_default_policy)
     list_unsub = str(mime["List-Unsubscribe"])
@@ -932,32 +942,35 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
     welcome_token = match.group(1)
     assert len(welcome_token) <= 220
 
-    # 1. Clicking welcome unsubscribe revokes BOTH enrolled preferences (`revoked: True`)
+    # 1. Clicking welcome unsubscribe revokes only pre-existing enrolled marketing (or no-ops if unenrolled)
     unsub_res = asyncio.run(unsubscribe_welcome_followups(welcome_token))
-    assert unsub_res == {"version": 1, "unsubscribed": True, "revoked": True}
-    assert state["mkt"]["enabled"] is False
-    assert state["attempt"]["enabled"] is False
+    assert unsub_res == {
+        "version": 1,
+        "unsubscribed": True,
+        "revoked": bool(initial_attempt_opt_out),
+    }
 
-    # 2. Negative control: explicit re-opt-in within the exact same second (+100ms) is protected
+    # 2. Negative control: explicit opt-in after welcome (+100ms) is protected against the earlier token
     db_clock["now"] = db_clock["now"] + timedelta(milliseconds=100)
+    expected_rev = int(state["mkt"]["revision"]) if state["mkt"] is not None else 0
     reopted = asyncio.run(
         marketing_preferences.choose_preference(
             owner_id,
             enabled=True,
             frequency="weekly",
-            expected_revision=int(state["mkt"]["revision"]),
+            expected_revision=expected_rev,
             disclosure_version=marketing_preferences.DISCLOSURE_VERSION,
             surface="account",
         )
     )
     assert reopted["enabled"] is True
     assert state["mkt"]["enabled"] is True
-    assert state["attempt"]["enabled"] is True
+    # Marketing opt-in never silently auto-enrolls attempt/discovery emails
+    assert state["attempt"] is None or state["attempt"]["enabled"] is False
 
     stale_replay = asyncio.run(unsubscribe_welcome_followups(welcome_token))
     assert stale_replay == {"version": 1, "unsubscribed": True, "revoked": False}
     assert state["mkt"]["enabled"] is True
-    assert state["attempt"]["enabled"] is True
 
 
 def test_start_fresh_replacement_generation_sends_alternating_welcome_on_retained_firebase_uid(

@@ -413,7 +413,8 @@
     "478_live_file_grants.sql",
     "479_one_lifecycle_reminder_emails.sql",
     "480_one_referral_activity_period.sql",
-    "481_one_referral_presence.sql"
+    "481_one_referral_presence.sql",
+    "484_strict_optin_email_preferences.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -886,6 +887,7 @@
     "478_live_file_grants.sql": "rollback/478_live_file_grants.rollback.sql",
     "480_one_referral_activity_period.sql": "rollback/480_one_referral_activity_period.rollback.sql",
     "481_one_referral_presence.sql": "rollback/481_one_referral_presence.rollback.sql",
-    "483_one_matrix_referral_period_reader.sql": "rollback/483_one_matrix_referral_period_reader.rollback.sql"
+    "483_one_matrix_referral_period_reader.sql": "rollback/483_one_matrix_referral_period_reader.rollback.sql",
+    "484_strict_optin_email_preferences.sql": "rollback/484_strict_optin_email_preferences.rollback.sql"
   }
 }

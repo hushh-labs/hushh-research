@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -274,7 +275,7 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
             CoalescedReminderItem(
                 subagent_key="location",
                 section_label="Location",
-                summary="Reply to Maya’s pending location request.",
+                summary="Reply to Maya's pending location request.",
                 cta_path="/one/location?section=approvals&requestId=req-1",
             ),
             CoalescedReminderItem(
@@ -296,30 +297,86 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
     assert "https://one.hussh.ai/one/career" in coalesced.html_body
     c_imgs = _extract_img_srcs(coalesced.html_body)
     assert len(c_imgs) == len(set(c_imgs)), f"Duplicate images in coalesced email: {c_imgs}"
+    # Verify outbound lifecycle copy has zero em/en dashes or curly apostrophes
+    for text_blob in (coalesced.subject, coalesced.preheader, coalesced.text_body):
+        for forbidden in ("\u2014", "\u2013", "\u2019", "\u2018"):
+            assert forbidden not in text_blob
 
 
 @pytest.mark.asyncio
-async def test_no_quiet_hours_or_global_cap_blocks_late_night_multi_agent_reminders():
-    # 2026-12-05 07:30 UTC == 23:30 PST / 01:00 IST — late-night reminders still deliver
-    # cleanly across multiple subagents with no overnight wall or 24h global cap.
-    night_utc = datetime(2026, 12, 5, 7, 30, tzinfo=timezone.utc)
-    pref = {"muted_subagents": []}
+async def test_quiet_hours_defers_only_when_explicitly_enabled_with_valid_local_iana_zone():
+    # 1. Quiet hours OFF (default) never defers late-night reminders (even if time_zone is set)
+    night_utc = datetime(
+        2026, 12, 5, 7, 30, tzinfo=timezone.utc
+    )  # 23:30 PST / 13:00 IST / 16:30 JST
+    pref_off = {
+        "muted_subagents": [],
+        "action_reminders_enabled": True,
+        "nudges_and_guides_enabled": True,
+        "quiet_hours_enabled": False,
+        "time_zone": "America/Los_Angeles",
+    }
+    conn_off = AsyncMock()
+    conn_off.fetchrow = AsyncMock(return_value={"total_cnt": 0, "non_urgent_cnt": 0})
+    conn_off.fetchval = AsyncMock(side_effect=[False, False, False, False])
+    decision, defer_until, reason = await svc._check_owner_anti_spam_guards(
+        conn_off,
+        owner_id="u1",
+        subagent_key="location",
+        priority="normal",
+        pref_row=pref_off,
+        now=night_utc,
+        trigger_key="location.access_request_pending",
+    )
+    assert decision == "send"
+    assert defer_until is None
+    assert reason is None
 
-    for subagent in ("location", "career", "finance", "mail", "calendar"):
-        conn = AsyncMock()
-        # No recent send for this subagent, no recent discovery email (None), not active in last 5m
-        conn.fetchval = AsyncMock(side_effect=[False, True, None, True, False])
-        decision, defer_until, reason = await svc._check_owner_anti_spam_guards(
-            conn,
-            owner_id="u1",
-            subagent_key=subagent,
-            priority="normal",
-            pref_row=pref,
-            now=night_utc,
+    # 2. Quiet hours ON with unset time_zone (None) NEVER defers on implicit UTC
+    assert (
+        svc.compute_quiet_hours_defer_until(
+            quiet_hours_enabled=True,
+            time_zone=None,
+            now=datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc),
         )
-        assert decision == "send"
-        assert defer_until is None
-        assert reason is None
+        is None
+    )
+
+    # 3. Quiet hours ON with valid IANA zones across Asia/Tokyo, Asia/Kolkata, and America/Los_Angeles (incl. DST)
+    # 2026-12-05 14:30 UTC == 23:30 Asia/Tokyo -> defer to 2026-12-06 08:00 JST (2026-12-05 23:00 UTC)
+    wake_tokyo = svc.compute_quiet_hours_defer_until(
+        quiet_hours_enabled=True,
+        time_zone="Asia/Tokyo",
+        now=datetime(2026, 12, 5, 14, 30, tzinfo=timezone.utc),
+    )
+    assert wake_tokyo == datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)
+
+    # 2026-12-05 18:00 UTC == 23:30 Asia/Kolkata -> defer to 2026-12-06 08:00 IST (2026-12-06 02:30 UTC)
+    wake_kolkata = svc.compute_quiet_hours_defer_until(
+        quiet_hours_enabled=True,
+        time_zone="Asia/Kolkata",
+        now=datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc),
+    )
+    assert wake_kolkata == datetime(2026, 12, 6, 2, 30, tzinfo=timezone.utc)
+
+    # DST spring-forward boundary in America/Los_Angeles (2026-03-08 02:00 PST -> 03:00 PDT):
+    # 2026-03-08 06:30 UTC == 2026-03-07 22:30 PST -> 2026-03-08 08:00 PDT == 2026-03-08 15:00 UTC
+    wake_la_dst = svc.compute_quiet_hours_defer_until(
+        quiet_hours_enabled=True,
+        time_zone="America/Los_Angeles",
+        now=datetime(2026, 3, 8, 6, 30, tzinfo=timezone.utc),
+    )
+    assert wake_la_dst == datetime(2026, 3, 8, 15, 0, tzinfo=timezone.utc)
+
+    # Daytime local (14:00 IST) -> no deferral
+    assert (
+        svc.compute_quiet_hours_defer_until(
+            quiet_hours_enabled=True,
+            time_zone="Asia/Kolkata",
+            now=datetime(2026, 12, 5, 8, 30, tzinfo=timezone.utc),
+        )
+        is None
+    )
 
 
 def test_lifecycle_unsubscribe_token_roundtrip_and_tamper_rejection():
@@ -586,23 +643,102 @@ async def test_sweep_location_auto_completes_expired_checkins_and_enqueues_ratin
 
 
 @pytest.mark.asyncio
-async def test_anti_spam_guards_mute_cooldown_discovery_and_active_grace():
+async def test_anti_spam_guards_caps_urgent_spacing_quiet_hours_cooldown_and_active_grace():
     now = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)
-    pref = {"muted_subagents": []}
+    pref = {
+        "muted_subagents": [],
+        "action_reminders_enabled": True,
+        "nudges_and_guides_enabled": True,
+        "quiet_hours_enabled": False,
+        "time_zone": None,
+    }
 
-    # 1. Muted subagent suppressed immediately
+    # 1. Tier isolation: Tier 3 disabled suppresses Tier 3 while Tier 4 stays allowed
+    decision_t3, _, reason_t3 = await svc._check_owner_anti_spam_guards(
+        AsyncMock(),
+        owner_id="u1",
+        subagent_key="wallet",
+        priority="normal",
+        pref_row={**pref, "action_reminders_enabled": False},
+        now=now,
+        trigger_key="wallet.card_request_pending",
+        budget_24h=(0, 0),
+    )
+    assert decision_t3 == "suppress"
+    assert reason_t3 == "tier3_opted_out"
+
+    decision_t4, _, reason_t4 = await svc._check_owner_anti_spam_guards(
+        AsyncMock(),
+        owner_id="u1",
+        subagent_key="location",
+        priority="urgent",
+        pref_row={**pref, "nudges_and_guides_enabled": False},
+        now=now,
+        trigger_key="location.checkin_expired",
+        budget_24h=(0, 0),
+    )
+    assert decision_t4 == "suppress"
+    assert reason_t4 == "tier4_opted_out"
+
+    # 2. Muted subagent suppressed immediately
     decision_m, _, reason_m = await svc._check_owner_anti_spam_guards(
         AsyncMock(),
         owner_id="u1",
         subagent_key="career",
         priority="normal",
-        pref_row={"muted_subagents": ["career"]},
+        pref_row={**pref, "muted_subagents": ["career"]},
         now=now,
+        trigger_key="checkpoint.career.resume_review_pending",
+        budget_24h=(0, 0),
     )
     assert decision_m == "suppress"
     assert reason_m == "subagent_muted"
 
-    # 2. Same subagent within 6h cooldown suppressed for normal priority
+    # 3. Rolling 24h cap: 3rd non-urgent suppressed (max 2 non-urgent) and 4th total suppressed (max 3 total)
+    decision_nu, _, reason_nu = await svc._check_owner_anti_spam_guards(
+        AsyncMock(),
+        owner_id="u1",
+        subagent_key="wallet",
+        priority="normal",
+        pref_row=pref,
+        now=now,
+        trigger_key="wallet.card_request_pending",
+        budget_24h=(2, 2),
+    )
+    assert decision_nu == "suppress"
+    assert reason_nu == "daily_non_urgent_cap"
+
+    decision_tot, _, reason_tot = await svc._check_owner_anti_spam_guards(
+        AsyncMock(),
+        owner_id="u1",
+        subagent_key="location",
+        priority="urgent",
+        pref_row=pref,
+        now=now,
+        trigger_key="location.checkin_expired",
+        budget_24h=(3, 2),
+    )
+    assert decision_tot == "suppress"
+    assert reason_tot == "daily_total_cap"
+
+    # 4. 30-minute urgent burst spacing defers back-to-back urgent sends
+    conn_urgent_burst = AsyncMock()
+    last_urgent = now - timedelta(minutes=10)
+    conn_urgent_burst.fetchval = AsyncMock(side_effect=[last_urgent])
+    decision_ub, defer_ub, _ = await svc._check_owner_anti_spam_guards(
+        conn_urgent_burst,
+        owner_id="u1",
+        subagent_key="location",
+        priority="urgent",
+        pref_row=pref,
+        now=now,
+        trigger_key="location.share_expired_recipient",
+        budget_24h=(1, 0),
+    )
+    assert decision_ub == "defer"
+    assert defer_ub == last_urgent + timedelta(minutes=svc.URGENT_MIN_SPACING_MINUTES)
+
+    # 5. Same subagent within 6h cooldown suppressed for normal priority
     conn_cool = AsyncMock()
     conn_cool.fetchval = AsyncMock(side_effect=[True])
     decision_c, _, reason_c = await svc._check_owner_anti_spam_guards(
@@ -612,13 +748,15 @@ async def test_anti_spam_guards_mute_cooldown_discovery_and_active_grace():
         priority="normal",
         pref_row=pref,
         now=now,
+        trigger_key="location.access_request_pending",
+        budget_24h=(0, 0),
     )
     assert decision_c == "suppress"
     assert reason_c == "subagent_cooldown"
 
-    # 3. Urgent reminder (e.g. check-out / share expiry) bypasses 6h cooldown when inactive
+    # 6. Urgent reminder (when >30m since last urgent & inactive) delivers cleanly
     conn_urgent = AsyncMock()
-    conn_urgent.fetchval = AsyncMock(side_effect=[True, False])
+    conn_urgent.fetchval = AsyncMock(side_effect=[None, True, False])
     decision_u, _, _ = await svc._check_owner_anti_spam_guards(
         conn_urgent,
         owner_id="u1",
@@ -626,10 +764,12 @@ async def test_anti_spam_guards_mute_cooldown_discovery_and_active_grace():
         priority="urgent",
         pref_row=pref,
         now=now,
+        trigger_key="location.checkin_expired",
+        budget_24h=(0, 0),
     )
     assert decision_u == "send"
 
-    # 4. Recent discovery guide accepted 26m ago defers normal reminder to exact +30m boundary (now + 4m)
+    # 7. Recent discovery guide accepted 26m ago defers normal reminder to exact +30m boundary
     conn_disc = AsyncMock()
     recent_disc_at = now - timedelta(minutes=26)
     conn_disc.fetchval = AsyncMock(side_effect=[False, True, recent_disc_at])
@@ -640,13 +780,15 @@ async def test_anti_spam_guards_mute_cooldown_discovery_and_active_grace():
         priority="normal",
         pref_row=pref,
         now=now,
+        trigger_key="checkpoint.finance.import_review_pending",
+        budget_24h=(0, 0),
     )
     assert decision_d == "defer"
     assert defer_d == recent_disc_at + timedelta(minutes=svc.DISCOVERY_DECONFLICT_MINUTES)
 
-    # 5. Active in app within 5m -> deferred 10m
+    # 8. Active in app within 5m -> deferred 10m
     conn_active = AsyncMock()
-    conn_active.fetchval = AsyncMock(side_effect=[True, True])
+    conn_active.fetchval = AsyncMock(side_effect=[None, True, True])
     decision_a, defer_until, _ = await svc._check_owner_anti_spam_guards(
         conn_active,
         owner_id="u1",
@@ -654,9 +796,174 @@ async def test_anti_spam_guards_mute_cooldown_discovery_and_active_grace():
         priority="urgent",
         pref_row=pref,
         now=now,
+        trigger_key="location.checkin_expired",
+        budget_24h=(0, 0),
     )
     assert decision_a == "defer"
     assert defer_until == now + timedelta(minutes=svc.ACTIVE_SESSION_DEFER_MINUTES)
+
+
+def test_lifecycle_reminders_enabled_defaults_off_on_production_and_on_in_dev_uat(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("ONE_LIFECYCLE_REMINDERS_ENABLED", raising=False)
+    monkeypatch.setattr("api.utils.firebase_auth.current_auth_lane", lambda: "production")
+    assert svc.lifecycle_reminders_enabled() is False
+
+    monkeypatch.setattr("api.utils.firebase_auth.current_auth_lane", lambda: "uat")
+    assert svc.lifecycle_reminders_enabled() is True
+
+    monkeypatch.setattr("api.utils.firebase_auth.current_auth_lane", lambda: "dev")
+    assert svc.lifecycle_reminders_enabled() is True
+
+    monkeypatch.setenv("ONE_LIFECYCLE_REMINDERS_ENABLED", "true")
+    monkeypatch.setattr("api.utils.firebase_auth.current_auth_lane", lambda: "production")
+    assert svc.lifecycle_reminders_enabled() is True
+
+    monkeypatch.setenv("ONE_LIFECYCLE_REMINDERS_ENABLED", "false")
+    monkeypatch.setattr("api.utils.firebase_auth.current_auth_lane", lambda: "uat")
+    assert svc.lifecycle_reminders_enabled() is False
+
+
+def test_visit_place_fails_closed_on_missing_category_and_strips_crlf_headers():
+    # Uncategorized venue -> fail closed to generic subject (never leaks venue name)
+    with patch.object(
+        svc, "_decrypt_visit_place", return_value={"label": "Private Clinic", "category": ""}
+    ):
+        label, sensitive = svc.resolve_safe_visit_place_info({"owner_user_id": "u1"})
+        assert label is None
+        assert sensitive is False
+        copy = svc._build_reminder_copy(
+            subagent_key="location",
+            trigger_key="location.checkin_expired",
+            payload_safe={"duration_minutes": 30},
+            place_label=label,
+        )
+        assert copy["subject"] == "How was your recent visit?"
+
+    # Sensitive category -> suppressed completely
+    with patch.object(
+        svc, "_decrypt_visit_place", return_value={"label": "City Hospital", "category": "hospital"}
+    ):
+        label_s, sensitive_s = svc.resolve_safe_visit_place_info({"owner_user_id": "u1"})
+        assert label_s is None
+        assert sensitive_s is True
+
+    # CRLF injection in venue label is sanitized and never raises EmailMessage header error
+    with patch.object(
+        svc,
+        "_decrypt_visit_place",
+        return_value={"label": "Blue Bottle\r\nBcc: evil@example.com", "category": "cafe"},
+    ):
+        label_crlf, sensitive_crlf = svc.resolve_safe_visit_place_info({"owner_user_id": "u1"})
+        assert sensitive_crlf is False
+        assert label_crlf is not None
+        assert "\r" not in label_crlf and "\n" not in label_crlf
+        rendered = render_lifecycle_reminder_email(
+            subagent_key="location",
+            trigger_key="location.checkin_expired",
+            subject=f"How was your visit at {label_crlf}\r\nInjected: bad?",
+            preheader="Rate your visit",
+            headline="How was your visit?",
+            body="Share a rating.",
+            context_label="VISIT WRAPPED UP",
+            context_detail="Auto-checked out",
+            cta_label="Rate Your Visit",
+            cta_path="/one/location?action=ratings",
+            one_origin="https://uat.one.hussh.ai",
+            manage_url="https://uat.one.hussh.ai/one/profile/account#email-updates",
+            unsubscribe_url="https://uat.one.hussh.ai/email/unsubscribe/lifecycle.demo",
+        )
+        with (
+            patch.object(svc, "welcome_unsubscribe_authority", return_value=("uat", "s" * 48)),
+            patch.object(
+                svc.SupportEmailConfig,
+                "from_env",
+                return_value=SimpleNamespace(delivery_mode="live", test_to_email=None),
+            ),
+        ):
+            msg = svc._build_email_message(
+                rendered=rendered,
+                to_email="owner@example.com",
+                unsubscribe_url="https://uat.one.hussh.ai/email/unsubscribe/lifecycle.demo",
+            )
+            assert "\r" not in msg["Subject"]
+            assert "\n" not in msg["Subject"]
+
+
+@pytest.mark.asyncio
+async def test_zero_trust_missing_preference_row_never_auto_enrolls():
+    conn = AsyncMock()
+    conn.fetchrow = AsyncMock(return_value=None)
+    pref, reason = await svc._get_opted_in_lifecycle_preference_row(
+        conn, user_id="new-user", email_hash="a" * 64
+    )
+    assert pref is None
+    assert reason == "not_opted_in"
+    assert svc._public_preference(None) == {
+        "enabled": False,
+        "actionRemindersEnabled": False,
+        "nudgesAndGuidesEnabled": False,
+        "quietHoursEnabled": False,
+        "timeZone": None,
+        "mutedSubagents": [],
+        "revision": 0,
+        "generation": None,
+        "deliveryBlocked": False,
+    }
+
+
+def test_patch_lifecycle_preferences_rejects_invalid_iana_timezone_with_400():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.middleware import require_firebase_auth_read_only
+    from api.routes.one.lifecycle_reminders import router as lifecycle_router
+
+    app = FastAPI()
+    app.include_router(lifecycle_router)
+    app.dependency_overrides[require_firebase_auth_read_only] = lambda: "owner-tz-test"
+    client = TestClient(app)
+
+    bad_tz = client.patch(
+        "/api/one/lifecycle-email-preferences",
+        json={
+            "actionRemindersEnabled": False,
+            "nudgesAndGuidesEnabled": False,
+            "quietHoursEnabled": True,
+            "timeZone": "Mars/Olympus_Mons",
+        },
+    )
+    assert bad_tz.status_code == 400
+
+    missing_tz = client.patch(
+        "/api/one/lifecycle-email-preferences",
+        json={
+            "actionRemindersEnabled": False,
+            "nudgesAndGuidesEnabled": False,
+            "quietHoursEnabled": True,
+            "timeZone": None,
+        },
+    )
+    assert missing_tz.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_overdue_checkin_sweep_query_is_bounded_to_50_rows_with_skip_locked():
+    now = datetime.now(timezone.utc)
+    conn = AsyncMock()
+    conn.fetchval = AsyncMock(return_value=True)
+    executed_sql: list[str] = []
+
+    async def capture_fetch(sql: str, *_args, **_kwargs):
+        executed_sql.append(sql)
+        return []
+
+    conn.fetch = AsyncMock(side_effect=capture_fetch)
+    await svc._sweep_location_candidates(conn, now)
+    update_sql = next(s for s in executed_sql if "UPDATE public.one_location_nearby_presences" in s)
+    assert "LIMIT 50" in update_sql
+    assert "FOR UPDATE SKIP LOCKED" in update_sql
 
 
 @pytest.mark.asyncio

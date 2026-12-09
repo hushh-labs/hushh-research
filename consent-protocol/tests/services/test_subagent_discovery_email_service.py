@@ -201,6 +201,15 @@ def test_subagent_touch_and_settle_routes_enqueue_once_and_deliver_real_email(
                     "generation": fake_mkt_gen,
                     "consent_at": consent_at,
                 }
+            if "FROM public.one_lifecycle_email_preferences WHERE user_id=$1" in sql:
+                return {
+                    "nudges_and_guides_enabled": True,
+                    "delivery_blocked": False,
+                    "quiet_hours_enabled": False,
+                    "time_zone": None,
+                }
+            if "FROM public.one_lifecycle_email_outbox" in sql:
+                return {"total_cnt": 0, "non_urgent_cnt": 0}
             if "FROM one_attempt_email_outbox o" in sql:
                 return {
                     "status": outbox_state["status"],
@@ -220,6 +229,8 @@ def test_subagent_touch_and_settle_routes_enqueue_once_and_deliver_real_email(
             return None
 
         async def fetchval(self, sql: str, *_args, **_kwargs):
+            if "SELECT COUNT(*)" in sql and "one_attempt_email_outbox" in sql:
+                return 0
             if "to_regclass" in sql:
                 return True
             if "SELECT enabled FROM one_marketing_preferences" in sql:
@@ -405,11 +416,11 @@ def test_existing_marketing_opt_out_blocks_default_enrollment_and_frequency_chan
         ),
     )
 
-    # 1. Existing disabled marketing preference blocks default attempt enrollment
+    # 1. Missing Tier 4 opt-in blocks discovery guide enrollment (strict zero-trust opt-in)
     enrolled = asyncio.run(
         subagent_service.ensure_default_subagent_email_enrollment(owner, verified_email=email)
     )
-    assert enrolled == {"enrolled": False, "reason": "opted_out_or_blocked"}
+    assert enrolled == {"enrolled": False, "reason": "not_opted_in"}
     assert db_state["attempt"] is None
 
     # 2. Independent attempt opt-out (`enabled=False`) is preserved across a marketing frequency change
@@ -538,6 +549,15 @@ def test_temporary_identity_outage_remains_retryable_and_recovers_with_single_su
         async def fetchrow(self, sql: str, *_args, **_kwargs):
             if "FROM one_marketing_preferences WHERE user_id=$1" in sql:
                 return {"enabled": True, "generation": mkt_gen, "consent_at": consent_at}
+            if "FROM public.one_lifecycle_email_preferences WHERE user_id=$1" in sql:
+                return {
+                    "nudges_and_guides_enabled": True,
+                    "delivery_blocked": False,
+                    "quiet_hours_enabled": False,
+                    "time_zone": None,
+                }
+            if "FROM public.one_lifecycle_email_outbox" in sql:
+                return {"total_cnt": 0, "non_urgent_cnt": 0}
             if "FROM one_attempt_email_outbox o" in sql:
                 return {
                     "status": row_state["status"],
@@ -557,6 +577,8 @@ def test_temporary_identity_outage_remains_retryable_and_recovers_with_single_su
             return None
 
         async def fetchval(self, sql: str, *_args, **_kwargs):
+            if "SELECT COUNT(*)" in sql and "one_attempt_email_outbox" in sql:
+                return 0
             if "to_regclass" in sql:
                 return True
             if "SET status='sending'" in sql and row_state["status"] == "pending":
