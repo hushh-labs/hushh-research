@@ -148,14 +148,14 @@ describe("the cards", () => {
     expect(within(one).getByTestId("attention-more")).toBeVisible();
   });
 
-  it("says a star, an important mark or a reaction only as a quiet line", () => {
+  it("says a star, an important mark or a reaction only as one quiet badge", () => {
     const items = [
       card("star", { signals: { starred: true } }),
       card("imp", { signals: { important: true } }),
       card("react", { signals: { reaction: { emoji: "👍", by: "Maya Rao" } } }),
     ];
     mount({ attention: items }, briefOf({ attention: items }));
-    const lines = screen.getAllByTestId("attention-signal").map((line) => line.textContent);
+    const lines = screen.getAllByTestId("attention-badge").map((line) => line.textContent);
     expect(lines).toEqual(["Starred", "Marked important", "Maya reacted 👍"]);
   });
 
