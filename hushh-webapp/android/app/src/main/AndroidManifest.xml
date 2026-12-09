@@ -108,6 +108,7 @@
                 <data android:scheme="https" android:host="one.hushh.ai" />
                 <data android:scheme="https" android:host="uat.one.hushh.ai" />
                 <data android:scheme="https" android:host="one.hussh.ai" />
+                <data android:scheme="https" android:host="stage.one.hussh.ai" />
                 <data android:scheme="https" android:host="uat.one.hussh.ai" />
                 <data android:pathPrefix="/one/kai/plaid/oauth/return" />
                 <data android:pathPrefix="/one/profile/google/oauth/return" />

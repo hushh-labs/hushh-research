@@ -24,6 +24,20 @@ internal object ScopeCommerceSandboxOAuthPolicy {
     }
 }
 
+internal object NativeOAuthReturnHostPolicy {
+    val hosts: Set<String> = setOf(
+        "one.hushh.ai",
+        "uat.one.hushh.ai",
+        "dev.one.hushh.ai",
+        "one.hussh.ai",
+        "stage.one.hussh.ai",
+        "uat.one.hussh.ai",
+        "dev.one.hussh.ai",
+    )
+
+    fun admitsHost(host: String?): Boolean = host?.trim()?.lowercase() in hosts
+}
+
 /**
  * Android counterpart of the iOS plugin: a provider OAuth flow that ends by
  * navigating the WebView to the app's https return route must come back into
@@ -33,7 +47,6 @@ internal object ScopeCommerceSandboxOAuthPolicy {
  */
 @CapacitorPlugin(name = "HushhOAuthReturn")
 class HushhOAuthReturnPlugin : Plugin() {
-    private val hosts = setOf("one.hushh.ai", "uat.one.hushh.ai", "dev.one.hushh.ai")
     private val customReturnPath = "/one/profile/connectors/oauth/return"
 
     private fun admitsReturn(url: Uri): Boolean {
@@ -42,7 +55,7 @@ class HushhOAuthReturnPlugin : Plugin() {
                 bridge.config.getString("plugins.HushhOAuthReturn.sandboxFrontendOrigin"), context.packageName,
                 context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
         }
-        return url.host?.lowercase() in hosts
+        return NativeOAuthReturnHostPolicy.admitsHost(url.host)
     }
 
     @PluginMethod
