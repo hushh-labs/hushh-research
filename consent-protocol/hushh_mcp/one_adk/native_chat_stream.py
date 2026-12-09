@@ -118,6 +118,7 @@ async def native_chat_frames(
             ),
             busy_frame=lambda: _BUSY,
             error_frame=lambda _: _FAILED,
+            transport="native-adk-v1",
         )
     ) as stream:
         async for frame in stream:

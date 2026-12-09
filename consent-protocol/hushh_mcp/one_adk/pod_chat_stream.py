@@ -44,6 +44,7 @@ async def pod_chat_events(
             is_terminal=is_terminal,
             busy_frame=busy,
             error_frame=failure,
+            transport="ag-ui",
         )
     ) as stream:
         async for frame in stream:

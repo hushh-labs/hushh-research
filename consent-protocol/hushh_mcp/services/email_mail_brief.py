@@ -56,6 +56,25 @@ _ADDRESS_STAND_IN = "an email address"
 _SENDERS_IN_TEXT = 6
 
 
+class MailAnalysisWireFinding(BaseModel):
+    """Flat structured-output wire shape (avoids nested bounded arrays on Vertex)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    category: Literal["action_items", "meetings", "payments_due", "security_alerts"]
+    source_ref: str = Field(pattern=_SOURCE_REF)
+    # Comma-separated source_refs of later messages in the same thread (e.g. "mail:2,mail:5").
+    update_refs_csv: str = Field(default="", max_length=120)
+    detail: str = Field(min_length=1, max_length=280)
+    state: FindingState
+    due_at: str | None = Field(default=None, max_length=_TIME_LIMIT)
+    event_at: str | None = Field(default=None, max_length=_TIME_LIMIT)
+
+
+class MailAnalysisWireAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    findings: list[MailAnalysisWireFinding] = Field(default_factory=list, max_length=25)
+
+
 class MailAnalysisFinding(BaseModel):
     """One analyzer finding. personal_info comes from the classifier, never here."""
 
@@ -74,6 +93,35 @@ class MailAnalysisFinding(BaseModel):
 class MailAnalysisAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     findings: list[MailAnalysisFinding] = Field(default_factory=list, max_length=25)
+
+
+def normalize_mail_analysis_answer(raw: Any) -> MailAnalysisAnswer:
+    """Validate either the flat wire schema or the legacy nested update_refs shape."""
+    if isinstance(raw, MailAnalysisAnswer):
+        return raw
+    if isinstance(raw, MailAnalysisWireAnswer):
+        raw = raw.model_dump()
+    if isinstance(raw, dict) and isinstance(raw.get("findings"), list):
+        converted_findings: list[Any] = []
+        for entry in raw["findings"]:
+            if (
+                isinstance(entry, dict)
+                and "update_refs_csv" in entry
+                and "update_refs" not in entry
+            ):
+                item = dict(entry)
+                csv_val = item.pop("update_refs_csv")
+                if isinstance(csv_val, str):
+                    item["update_refs"] = [
+                        part.strip() for part in csv_val.split(",") if part.strip()
+                    ]
+                else:
+                    item["update_refs"] = []
+                converted_findings.append(item)
+            else:
+                converted_findings.append(entry)
+        raw = {**raw, "findings": converted_findings}
+    return MailAnalysisAnswer.model_validate(raw)
 
 
 class MailBriefItem(BaseModel):
@@ -394,9 +442,12 @@ __all__ = [
     "MailAnalysisAnswer",
     "MailAnalysisFinding",
     "MailAnalysisOutcome",
+    "MailAnalysisWireAnswer",
+    "MailAnalysisWireFinding",
     "MailBrief",
     "MailBriefCoverage",
     "MailBriefItem",
     "MailBriefSender",
     "mail_analysis_outcome",
+    "normalize_mail_analysis_answer",
 ]
