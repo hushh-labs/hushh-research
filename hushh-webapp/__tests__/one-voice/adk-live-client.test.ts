@@ -11,6 +11,8 @@ import {
 } from "@/lib/one-voice/local-floci-pod";
 import type { LiveSocket } from "@/lib/one-voice/live-client";
 import type { ServerFrame } from "@/lib/one-voice/protocol";
+import { VoiceUnavailableError } from "@/lib/one-voice/ticket";
+import { ApiService } from "@/lib/services/api-service";
 
 class FakeSocket implements LiveSocket {
   static instances: FakeSocket[] = [];
@@ -168,6 +170,77 @@ describe("PodAdkLiveClient", () => {
     expect(
       getPodLiveResumptionHandle("uid-1", "http://127.0.0.1:8090/u/ha1_owner_1"),
     ).toBeNull();
+  });
+
+  it("maps POD_LIVE_CONSENT_REAPPROVAL_REQUIRED into consent_reapproval_required VoiceUnavailableError", async () => {
+    vi.spyOn(ApiService, "ownerPodRequest").mockRejectedValue(
+      Object.assign(
+        new Error(
+          "POD_CHAT_AUTHORITY_UNAVAILABLE:403:POD_LIVE_CONSENT_REAPPROVAL_REQUIRED",
+        ),
+        {
+          code: "POD_CHAT_AUTHORITY_UNAVAILABLE:403:POD_LIVE_CONSENT_REAPPROVAL_REQUIRED",
+        },
+      ),
+    );
+
+    const client = new PodAdkLiveClient({
+      podBaseUrl: "https://pod.example/u/ha1_owner_1",
+      localFlociPod: false,
+      userId: "uid-1",
+      options: {
+        ticket: async () => ({ ticket: "unused", wsPath: "/unused" }),
+        auth: () => ({
+          vaultOwnerToken: "vault-tok",
+          conversationId: "conv-1",
+          client: "web",
+        }),
+        onFrame: vi.fn(),
+        onClose: vi.fn(),
+        WebSocketImpl: FakeSocket as unknown as new (url: string) => LiveSocket,
+      },
+    });
+
+    await expect(client.connect()).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof VoiceUnavailableError &&
+        error.reason === "consent_reapproval_required" &&
+        error.code === "consent_reapproval_required" &&
+        error.status === 403 &&
+        !error.message.includes("POD_LIVE_")
+      );
+    });
+  });
+
+  it("maps raw POD_LIVE_GRANTS_UNAVAILABLE transport throws into plain-English provider_unavailable", async () => {
+    vi.spyOn(ApiService, "ownerPodRequest").mockRejectedValue(
+      new Error("POD_LIVE_GRANTS_UNAVAILABLE"),
+    );
+
+    const client = new PodAdkLiveClient({
+      podBaseUrl: "https://pod.example/u/ha1_owner_1",
+      localFlociPod: false,
+      userId: "uid-1",
+      options: {
+        ticket: async () => ({ ticket: "unused", wsPath: "/unused" }),
+        auth: () => ({
+          vaultOwnerToken: "vault-tok",
+          conversationId: "conv-1",
+          client: "web",
+        }),
+        onFrame: vi.fn(),
+        onClose: vi.fn(),
+        WebSocketImpl: FakeSocket as unknown as new (url: string) => LiveSocket,
+      },
+    });
+
+    await expect(client.connect()).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof VoiceUnavailableError &&
+        error.reason === "provider_unavailable" &&
+        !error.message.includes("POD_LIVE_GRANTS_UNAVAILABLE")
+      );
+    });
   });
 });
 

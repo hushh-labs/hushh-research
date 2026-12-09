@@ -51,6 +51,7 @@ const TITLE_BY_CODE: Record<string, string> = {
   voice_unavailable: "Voice is unavailable",
   disabled: "Voice is off",
   auth: "Unlock to continue",
+  consent_reapproval_required: "Approval needed for Voice",
   capacity: "Voice is busy",
   replaced: "Voice moved",
   max_duration: "Session time limit",
@@ -144,7 +145,9 @@ export function VoiceErrorCard({
               data-testid="one-voice-error-retry"
               className="min-h-8 px-3 text-[12px]"
             >
-              Try again
+              {error.code === "consent_reapproval_required"
+                ? "Approve & try again"
+                : "Try again"}
             </Button>
           ) : null}
         </div>

@@ -291,7 +291,22 @@ export function OneVoicePanel({
   const canRetry =
     error !== null && (state.phase === "idle" || state.phase === "error");
   const retry = canRetry
-    ? () => void controller.start({ source: "retry" })
+    ? () => {
+        if (error?.code === "consent_reapproval_required") {
+          void (async () => {
+            try {
+              const { ApiService } = await import("@/lib/services/api-service");
+              await ApiService.reapprovePersonalAgentStandingRead();
+            } catch {
+              morphyToast.error("Could not approve Voice access right now. Please try again.");
+              return;
+            }
+            await controller.start({ source: "retry" });
+          })();
+          return;
+        }
+        void controller.start({ source: "retry" });
+      }
     : undefined;
 
   return (

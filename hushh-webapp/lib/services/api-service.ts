@@ -4285,6 +4285,28 @@ export class ApiService {
     return response.json();
   }
 
+  static async reapprovePersonalAgentStandingRead(options?: {
+    signal?: AbortSignal;
+  }): Promise<{ success?: boolean; scope?: string; expiresAt?: number }> {
+    const idToken = await ApiService.getFirebaseToken();
+    const headers: Record<string, string> = {};
+    if (idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+    const response = await ApiService.apiFetch(
+      "/api/one/personal-agent/standing-read/reapprove",
+      {
+        method: "POST",
+        headers,
+        signal: options?.signal,
+      },
+    );
+    if (!response.ok) {
+      throw new Error(`STANDING_READ_REAPPROVE_FAILED:${response.status}`);
+    }
+    return response.json();
+  }
+
   static async getPersonalAgentStatus(options?: { signal?: AbortSignal }): Promise<PersonalAgentStatus> {
     return readPersonalAgentStatus(await ApiService.getFirebaseToken(), ApiService.apiFetch, options);
   }

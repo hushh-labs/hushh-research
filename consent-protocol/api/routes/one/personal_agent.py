@@ -960,6 +960,53 @@ async def provision_personal_agent(
     return {"success": True, **result}
 
 
+@router.post("/standing-read/reapprove")
+async def reapprove_personal_agent_standing_read(
+    request: Request,
+    user_id: str = Depends(require_firebase_auth),
+):
+    """Explicit owner re-approval of the private agent's standing pkm.read access.
+
+    Body-less owner door: only reachable by the authenticated owner of an active
+    provisioned agent. Writes an owner-approved (non-automatic) CONSENT_GRANTED
+    event to the visible consent ledger so the Postgres renewal guard re-opens
+    the lineage after a prior revocation without weakening automatic-renewal
+    protection.
+    """
+    from fastapi.responses import JSONResponse
+
+    from hushh_mcp.services.personal_agent_grant_service import (
+        PersonalAgentDisabledError,
+        PersonalAgentGrantService,
+    )
+
+    _require_enabled()
+    async for chunk in request.stream():
+        if chunk:
+            raise HTTPException(400, detail={"code": "STANDING_READ_REAPPROVE_BODY_REFUSED"})
+    row = await PersonalAgentRegistryRepo().get(user_id)
+    if not row or row.get("status") != "provisioned" or not row.get("hushh_id"):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "POD_NOT_READY",
+                "message": "Your private agent must be active before re-approving access.",
+            },
+        )
+    try:
+        grant = await PersonalAgentGrantService().reapprove_standing_pkm_read(user_id)
+    except PersonalAgentDisabledError as exc:
+        raise HTTPException(404, detail={"code": "PERSONAL_AGENT_UNAVAILABLE"}) from exc
+    return JSONResponse(
+        {
+            "success": True,
+            "scope": grant["scope"],
+            "expiresAt": grant["expiresAt"],
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 class SpaceNameRequest(BaseModel):
     """The owner's chosen handle for their space."""
 
