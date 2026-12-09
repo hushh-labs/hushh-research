@@ -715,6 +715,37 @@ def _known_promise(selection, row, reader, owner_email: str, source_ref):
     }
 
 
+async def _brief_window_days(selection, owner, credential_id, delivery_context) -> int:
+    """How far back a single-pass brief reads.
+
+    The owner's choice in this request wins. Otherwise the mailbox's own saved window, which the
+    sealed scan uses, so the two ways of reading one mailbox never disagree. A mailbox with no
+    saved window, or a store that cannot be read, reads the default window.
+    """
+    from hushh_mcp.services import mail_overview_brief as brief
+
+    chosen = getattr(selection, "scan_window_days", None)
+    if chosen is not None:
+        return brief.window_days_of(chosen)
+    held = delivery_context[1] if delivery_context else None
+    try:
+        from hushh_mcp.services.pod_mail_sync_state import (
+            fingerprint,
+            model_identity,
+            resolve_store,
+        )
+
+        ledger = await resolve_store(owner).load(
+            credential_id,
+            getattr(held, "account_subject", None) or credential_id,
+            fingerprint(model_identity()),
+            time.time(),
+        )
+        return brief.window_days_of(ledger.window_days())
+    except Exception:
+        return brief.BRIEF_WINDOW_DAYS
+
+
 async def assess_mail(
     operation,
     selection,
@@ -763,17 +794,15 @@ async def assess_mail(
         from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 
         revision = ai_selection_revision()
+        # The same window the sealed scan reads: the one chosen in this request, else the mailbox's own.
+        days = await _brief_window_days(selection, owner, credential_id, delivery_context)
         try:
-            rows = await reader.brief_window(
-                days=brief.BRIEF_WINDOW_DAYS, limit=brief.BRIEF_MAX_MESSAGES
-            )
+            rows = await reader.brief_window(days=days, limit=brief.BRIEF_MAX_MESSAGES)
         except GmailMetadataError as error:
             if error.code != "response_too_large":
                 raise
             reader = new_reader()
-            rows = await reader.brief_window(
-                days=brief.BRIEF_WINDOW_DAYS, limit=brief.BRIEF_SMALL_WINDOW
-            )
+            rows = await reader.brief_window(days=days, limit=brief.BRIEF_SMALL_WINDOW)
         now = datetime.now(timezone.utc)
         packet = brief.build_packet(rows, now=now)
         verified = {"attention": [], "updates": []}
@@ -799,7 +828,7 @@ async def assess_mail(
             "generated_at": now.isoformat(),
             "coverage": {
                 "messages": len(packet.messages),
-                "window_days": brief.BRIEF_WINDOW_DAYS,
+                "window_days": days,
                 "may_be_partial": reader.brief_has_more,
             },
             "incomplete": verified.get("incomplete", []),

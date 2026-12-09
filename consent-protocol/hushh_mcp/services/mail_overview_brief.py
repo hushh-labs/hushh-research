@@ -42,6 +42,7 @@ from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
 from hushh_mcp.services.mail_overview import (
     BRIEF_MAX_MESSAGES,
+    BRIEF_WINDOW_CHOICES,
     BRIEF_WINDOW_DAYS,
     MailOverviewError,
     OverviewMailReader,
@@ -1251,6 +1252,11 @@ def reset_brief_state() -> None:
     _active.clear()
 
 
+def window_days_of(chosen: Any) -> int:
+    """The look-back to read: the owner's choice when it is one of the offered windows, else the default."""
+    return chosen if type(chosen) is int and chosen in BRIEF_WINDOW_CHOICES else BRIEF_WINDOW_DAYS
+
+
 async def build_brief(
     *,
     gmail: GmailReceiptsService,
@@ -1260,8 +1266,14 @@ async def build_brief(
     reader_factory: ReaderFactory = OverviewMailReader,
     runner: Runner | None = None,
     clock: Callable[[], datetime] | None = None,
+    scan_window_days: int | None = None,
 ) -> dict[str, Any]:
-    """The verified attention items and updates for the connected mailbox."""
+    """The verified attention items and updates for the connected mailbox.
+
+    `scan_window_days` is how far back the owner chose to look (1, 7, 30 or 90). Without a choice the
+    default window is read. The newest `BRIEF_MAX_MESSAGES` in that window are assessed and
+    `coverage.may_be_partial` says when the window held more.
+    """
     _require_reads(user_id)
     if not brief_enabled():
         raise MailOverviewError(
@@ -1269,6 +1281,7 @@ async def build_brief(
         )
     await _connection_gate(gmail, user_id, expected_account)
     now = (clock or (lambda: datetime.now(timezone.utc)))()
+    days = window_days_of(scan_window_days)
     rows: list[dict[str, Any]] = []
     reader: OverviewMailReader | None = None
     # One pass at the full window, then one smaller pass if the provider's answer was too large to hold.
@@ -1280,7 +1293,7 @@ async def build_brief(
             expect_account=expected_account or None,
         )
         try:
-            rows = await reader.brief_window(days=BRIEF_WINDOW_DAYS, limit=window)
+            rows = await reader.brief_window(days=days, limit=window)
             break
         except PermissionError:
             raise MailOverviewError(
@@ -1300,7 +1313,7 @@ async def build_brief(
     packet = build_packet(rows, now=now)
     coverage = {
         "messages": len(packet.messages),
-        "window_days": BRIEF_WINDOW_DAYS,
+        "window_days": days,
         "may_be_partial": reader.brief_has_more,
     }
     base = {"account": account, "generated_at": now.isoformat(), "coverage": coverage}
