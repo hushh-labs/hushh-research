@@ -55,6 +55,19 @@ import { toStockAnalysisDecisionLabel } from "@/lib/copy/investor-language";
 // Types
 // ============================================================================
 
+const COMMITTEE_BOILERPLATE_RE = /^after\s+\d+\s+rounds?\s+of\s+analysis\b/i;
+
+function pickVerdictRationale(...candidates: Array<string | null | undefined>): string {
+  let fallback = "";
+  for (const candidate of candidates) {
+    const trimmed = typeof candidate === "string" ? candidate.trim() : "";
+    if (!trimmed) continue;
+    if (!fallback) fallback = trimmed;
+    if (!COMMITTEE_BOILERPLATE_RE.test(trimmed)) return trimmed;
+  }
+  return fallback;
+}
+
 export interface DecisionResult {
   ticker: string;
   decision: "buy" | "hold" | "reduce" | string;
@@ -1012,7 +1025,14 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
               <Icon icon={FileText} size="xs" />
               <span className={DETAIL_LABEL_CLASSNAME}>Verdict Rationale</span>
             </div>
-            <p className="text-sm font-medium leading-relaxed">{rawCard?.debate_digest || result.final_statement}</p>
+            <p className="text-sm font-medium leading-relaxed">
+              {pickVerdictRationale(
+                rawCard?.debate_digest,
+                result.final_statement,
+                llmSynthesis?.thesis,
+                rawCard?.short_recommendation,
+              )}
+            </p>
           </div>
         ) : null}
 

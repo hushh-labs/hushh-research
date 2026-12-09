@@ -16,6 +16,8 @@ import { formatDisplayMoney } from "@/lib/kai/market-value-format";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 export type { StockHistoryLoader } from "@/components/kai/charts/stock-history-panel";
 const ratio = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)}×` : "Unavailable";
+const positiveRatio = (value: number | null | undefined) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0.005 ? `${value.toFixed(2)}×` : "Unavailable";
 const asOf = (value: string | null | undefined) => value && Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Unavailable";
 
@@ -52,8 +54,8 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
   const financialFacts = [
     ["Market cap", capDisplay],
     ...(!marketMover ? [["List tier", row.tier || "Unavailable"]] : []),
-    ["P/E (TTM)", ratio(facts?.pe_ratio)],
-    ["P/B", ratio(facts?.pb_ratio)],
+    ["P/E (TTM)", positiveRatio(facts?.pe_ratio)],
+    ["P/B", positiveRatio(facts?.pb_ratio)],
     ["Debt / equity", ratio(facts?.debt_to_equity)],
     ...(!marketMover ? [["List free cash flow", typeof row.fcf_billions === "number" ? `$${row.fcf_billions.toFixed(1)}B` : "Unavailable"]] : []),
     ["Financial period end", facts?.financial_period_end || "Unavailable"],

@@ -5,11 +5,12 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from api.middlewares.rate_limit import RateLimits, limiter
 from api.routes.one.finance_sharing import PrivateFinanceRoute, identity
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
+from hushh_mcp.hushh_adk.single_turn import SingleTurnDecodeError
 from hushh_mcp.services.advisor_matching import AdvisorService
 from hushh_mcp.services.advisor_review_billing import AdvisorBillingService
 from hushh_mcp.services.advisor_review_contract import (
@@ -128,6 +129,8 @@ async def portfolio_analysis(
         )
     except TimeoutError as exc:
         raise HTTPException(504, {"code": "FINANCE_REVIEW_TIMED_OUT"}) from exc
+    except (SingleTurnDecodeError, ValidationError, ValueError) as exc:
+        raise HTTPException(503, {"code": "FINANCE_REVIEW_UNAVAILABLE"}) from exc
 
 
 @router.get("")

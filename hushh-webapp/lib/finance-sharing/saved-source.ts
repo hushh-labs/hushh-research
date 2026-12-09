@@ -4,18 +4,42 @@ import { getStatementSnapshots } from "@/lib/kai/brokerage/financial-sources";
 import { resolveFinancePortfolio } from "@/lib/kai/brokerage/resolve-portfolio-source";
 import { loadFinancialForVault } from "@/lib/kai/plaid-vault/vault-sync";
 import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { financeDigest, type FinanceSource } from "./contract";
 import { assertSavedSourceIntegrity } from "./advisor-source-integrity";
 import { requireFinanceSession, type FinanceShareContext } from "@/lib/services/finance-sharing-service";
 
 export { resolveFinancePortfolio };
 
+function tryPeekOwnerFinancial(
+  userId: string,
+  source: FinanceSource,
+  requireActiveSource: boolean,
+): Record<string, unknown> | null {
+  const peeked = PkmDomainResourceService.peek({ userId, domain: "financial" })?.data?.data;
+  if (!peeked || typeof peeked !== "object" || Object.keys(peeked).length === 0) return null;
+  if (requireActiveSource) {
+    const active = KaiFinancialResourceService.activeSavedSource(userId, peeked);
+    if (!active || active.kind !== source.kind || active.snapshotId !== source.snapshotId) {
+      return null;
+    }
+  }
+  const resolvedSource: FinanceSource =
+    String(peeked.pkm_contract_version || "").startsWith("7.") && !source.representation
+      ? { ...source, representation: "current-v7" }
+      : source;
+  return resolveFinancePortfolio(peeked, resolvedSource) ? peeked : null;
+}
+
 export async function readSavedFinance(
   context: FinanceShareContext, source: FinanceSource, allowCashOnly = false,
   options?: { requireActiveSource: boolean; ownerPortfolioReview?: boolean },
 ) {
   requireFinanceSession(context);
-  const financial = await loadFinancialForVault(context);
+  const financial =
+    (options?.ownerPortfolioReview
+      ? tryPeekOwnerFinancial(context.userId, source, Boolean(options.requireActiveSource))
+      : null) ?? (await loadFinancialForVault(context));
   requireFinanceSession(context);
   if (!financial) throw new Error("This portfolio source is no longer available.");
   if (options?.requireActiveSource) {
