@@ -70,6 +70,7 @@ export const AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS = 8 * 60_000;
 
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
+import type { ConnectorContinuationWirePayload } from "@/lib/connections/connector-adapter-registry";
 import type { LocationConversationScope } from "@/lib/agent/main-chat-location-conversation";
 
 export type AgentMessage = {
@@ -156,6 +157,8 @@ export type AgentMessage = {
   consentAccessEnded?: boolean;
   /** Whose shared information this answer used (`metadata.consentAccess`), names and labels only. */
   consentAccess?: AgentChatConsentAccess;
+  /** Typed hidden continuation user turn (suppressed in live and cached transcripts). */
+  hiddenContinuation?: boolean;
 };
 
 export type AgentLostTurn = { conversationId: string; startedAtMs: number };
@@ -457,6 +460,8 @@ export type AgentRunTurnOptions = {
   attachments?: AgentTextAttachment[];
   /** Encrypted staged media/files sent via out-of-band pod staging handles. */
   mediaAttachments?: AgentMediaAttachment[];
+  /** Typed hidden connector continuation envelope forwarded to server admission. */
+  connectorContinuation?: ConnectorContinuationWirePayload;
   /**
    * Queued messages sent together as this one turn, in order. Each shows as
    * its own bubble; the first one's id identifies the turn's message.
@@ -1440,6 +1445,7 @@ export function storedMessageToAgentMessage(
   seenExperienceIds: Set<string> = new Set(),
 ): AgentMessage | null {
   if (!message || (message.role !== "user" && message.role !== "assistant")) return null;
+  if (message.role === "user" && message.metadata?.hiddenContinuation === true) return null;
   const createdAt = restoredMessageTime(message.created_at);
   const rawContent = typeof message.content === "string" ? message.content : "";
   const rawDisplay =
@@ -1702,7 +1708,7 @@ export function agentMessagesToStoredMessages(
 ): StoredAgentChatMessage[] {
   const result: StoredAgentChatMessage[] = [];
   for (const message of messages) {
-    if (message.id === "agent-greeting") continue;
+    if (message.id === "agent-greeting" || message.hiddenContinuation) continue;
     const receipts = compactActivityReceipts(message.compactActivityReceipts);
     const storedExperiences =
       message.role === "assistant"

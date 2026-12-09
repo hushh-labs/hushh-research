@@ -11745,30 +11745,30 @@ html.native-ios [data-agent-settled-row="true"] {
   /* True Apple iOS 26 progressive liquid-glass blur mask shared token-for-token
      with .ambient-chrome-mask--top across every route. No transform or
      will-change on the backdrop-filter layer so Blink never drops blur. */
-  height: calc(148px + var(--agent-chat-header-safe-top));
+  height: calc(172px + var(--agent-chat-header-safe-top));
   z-index: -1;
   pointer-events: none;
-  background: var(--app-top-frost-tint, color-mix(in srgb, var(--one-chat-canvas) 78%, transparent));
+  background: var(--app-top-frost-tint, color-mix(in srgb, var(--one-chat-canvas) 82%, transparent));
   backdrop-filter: var(--app-top-frost-blur, blur(26px) saturate(190%));
   -webkit-backdrop-filter: var(--app-top-frost-blur, blur(26px) saturate(190%));
   -webkit-mask-image: linear-gradient(
     to bottom,
     #000 0%,
-    #000 44%,
-    rgba(0, 0, 0, 0.90) 58%,
-    rgba(0, 0, 0, 0.64) 72%,
-    rgba(0, 0, 0, 0.30) 85%,
-    rgba(0, 0, 0, 0.08) 94%,
+    #000 56%,
+    rgba(0, 0, 0, 0.90) 68%,
+    rgba(0, 0, 0, 0.62) 80%,
+    rgba(0, 0, 0, 0.28) 90%,
+    rgba(0, 0, 0, 0.08) 96%,
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
     #000 0%,
-    #000 44%,
-    rgba(0, 0, 0, 0.90) 58%,
-    rgba(0, 0, 0, 0.64) 72%,
-    rgba(0, 0, 0, 0.30) 85%,
-    rgba(0, 0, 0, 0.08) 94%,
+    #000 56%,
+    rgba(0, 0, 0, 0.90) 68%,
+    rgba(0, 0, 0, 0.62) 80%,
+    rgba(0, 0, 0, 0.28) 90%,
+    rgba(0, 0, 0, 0.08) 96%,
     transparent 100%
   );
 }
@@ -11808,15 +11808,16 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
-  /* Rich top-edge atmospheric cushion behind the floating header buttons so
-     scrolled bubbles softly frost behind chrome without clashing against icons. */
-  height: calc(84px + var(--agent-chat-header-safe-top));
+  /* Rich top-edge atmospheric cushion behind the floating header and centered
+     identity pill so scrolled bubbles softly frost out before colliding with text. */
+  height: calc(144px + var(--agent-chat-header-safe-top));
   z-index: -1;
   pointer-events: none;
   background: linear-gradient(
     to bottom,
-    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 94%, transparent)) 0%,
-    var(--app-top-frost-cushion-mid, color-mix(in srgb, var(--one-chat-canvas) 62%, transparent)) 52%,
+    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 96%, transparent)) 0%,
+    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 94%, transparent)) 58%,
+    var(--app-top-frost-cushion-mid, color-mix(in srgb, var(--one-chat-canvas) 74%, transparent)) 78%,
     transparent 100%
   );
 }
@@ -11830,8 +11831,9 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
 .dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
   background: linear-gradient(
     to bottom,
-    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 95%, transparent)) 0%,
-    var(--app-top-frost-cushion-mid, color-mix(in srgb, var(--one-chat-canvas) 64%, transparent)) 52%,
+    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 96%, transparent)) 0%,
+    var(--app-top-frost-cushion-start, color-mix(in srgb, var(--one-chat-canvas) 95%, transparent)) 58%,
+    var(--app-top-frost-cushion-mid, color-mix(in srgb, var(--one-chat-canvas) 76%, transparent)) 78%,
     transparent 100%
   );
 }
