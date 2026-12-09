@@ -593,11 +593,11 @@ def _strip_dynamic_turn_context(parts: list[Any]) -> list[Any]:
 _STEP_DYNAMIC_CONTEXT: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar(
     "one_step_dynamic_context", default=None
 )
-_INVOCATION_INSTRUCTION_CACHE: OrderedDict[tuple[int, str], str] = OrderedDict()
+_INVOCATION_INSTRUCTION_CACHE: OrderedDict[tuple[int, str, bool], str] = OrderedDict()
 _MAX_PINNED_INVOCATIONS = 64
 
 
-def _cache_invocation_instruction(cache_key: tuple[int, str] | None, rendered: str) -> str:
+def _cache_invocation_instruction(cache_key: tuple[int, str, bool] | None, rendered: str) -> str:
     if cache_key is None:
         return rendered
     if cache_key not in _INVOCATION_INSTRUCTION_CACHE and (
