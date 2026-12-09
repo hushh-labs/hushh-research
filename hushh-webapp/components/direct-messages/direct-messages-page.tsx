@@ -92,6 +92,10 @@ import {
   Download,
   Trash2,
   X,
+  CreditCard,
+  MapPin,
+  Share2,
+  ShieldCheck,
 } from "@/components/icons";
 import { useAuth } from "@/hooks/use-auth";
 import { DirectMessagesResourceService, type DirectMessageSelection } from "@/lib/services/direct-messages-resource-service";
@@ -124,6 +128,10 @@ import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadat
 import styles from "./direct-messages-page.module.css";
 import quietStyles from "./messages-quiet-action.module.css";
 import { DirectMessageSharedContent, directMessagePlainText } from "./direct-message-shared-content";
+import {
+  DirectMessageAnswerRequestDialog,
+  DirectMessageInfoRequestLauncher,
+} from "./direct-message-share-request-dialogs";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
 import { connectionMessagePreview as walletMessagePreview } from "@/lib/finance-sharing/message-preview";
@@ -483,6 +491,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const hasUnconfirmedSend = unconfirmedDraft !== null;
   const [composerError, setComposerError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [shareDialogMode, setShareDialogMode] = useState<"answer" | "info" | null>(null);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [chatDeleteRequest, setChatDeleteRequest] = useState<{ ownerId: string; conversation: DirectMessageConversation } | null>(null);
@@ -1582,6 +1591,71 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     }
   };
 
+  /** Send a hussh-native opaque share/request card with client idempotency. */
+  const sendOpaqueShareMessage = async (
+    opaqueContent: string,
+    clientMessageId: string,
+  ) => {
+    const recipientPersonRef = thread.peerPersonRef ?? requestedPersonRef;
+    if (!user || !userId || !recipientPersonRef) {
+      throw new Error("Open a connected conversation to send this request.");
+    }
+    const idToken = await user.getIdToken();
+    const result = await DirectMessagesService.sendMessage({
+      idToken,
+      content: opaqueContent,
+      recipientPersonRef,
+      clientMessageId,
+    });
+    atBottomRef.current = true;
+    setAtBottom(true);
+    loadGeneration.current += 1;
+    setMessages((current) => mergeMessages(current, [result.message]));
+    setThread((current) =>
+      threadFromConversation(result.conversation, {
+        peerPersonRef: current.peerPersonRef ?? result.conversation.peerPersonRef,
+        peerDisplayName:
+          current.peerDisplayName ?? result.conversation.peerDisplayName,
+        peerPhotoUrl: current.peerPhotoUrl ?? result.conversation.peerPhotoUrl,
+        canSend: true,
+        nextBefore: current.nextBefore,
+      }),
+    );
+    setInbox((current) => {
+      const items = current?.ownerId === userId ? current.items : [];
+      const withoutConversation = items.filter(
+        (conversation) => conversation.id !== result.conversation.id,
+      );
+      return {
+        ownerId: userId,
+        items: [result.conversation, ...withoutConversation],
+        nextCursor: current?.ownerId === userId ? current.nextCursor : null,
+      };
+    });
+    dispatchDirectMessagesUpdated({
+      userId,
+      conversationId: result.conversation.id,
+      messageId: result.message.id,
+      source: "send",
+    });
+    const href = await resolveDirectMessageHref({
+      conversationId: result.conversation.id,
+    }).catch(() => null);
+    if (href) {
+      const destinationScope = JSON.stringify([
+        userId,
+        `conversation:${result.conversation.id}`,
+      ]);
+      const handoffScopes = readScope
+        ? [readScope, destinationScope]
+        : [destinationScope];
+      ++loadGeneration.current;
+      loadedReadScopes.current = handoffScopes;
+      setSettledReadScopes(handoffScopes);
+      router.replace(href, { scroll: false });
+    }
+  };
+
   const loadOlderMessages = async () => {
     const conversationId = thread.conversation?.id;
     const before = thread.nextBefore;
@@ -2560,6 +2634,35 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           <FileText className="h-4 w-4" aria-hidden="true" /> Document
                         </DropdownMenuItem>
                         <p className={styles.attachmentLimit}>Up to 5 MB</p>
+                        {(thread.peerPersonRef ?? requestedPersonRef) ? (
+                          <>
+                            <div className="my-1 border-t border-border/60" role="separator" />
+                            <DropdownMenuItem
+                              data-testid="dm-composer-ask-or-request-doc"
+                              onSelect={() => setShareDialogMode("answer")}
+                            >
+                              <Share2 className="h-4 w-4" aria-hidden="true" /> Ask or request doc
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              data-testid="dm-composer-request-info"
+                              onSelect={() => setShareDialogMode("info")}
+                            >
+                              <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Request info
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              data-testid="dm-composer-share-location"
+                              onSelect={() => router.push(`${ROUTES.ONE_LOCATION}?action=share`)}
+                            >
+                              <MapPin className="h-4 w-4" aria-hidden="true" /> Share location
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              data-testid="dm-composer-share-wallet"
+                              onSelect={() => router.push(ROUTES.ONE_WALLET)}
+                            >
+                              <CreditCard className="h-4 w-4" aria-hidden="true" /> Share Wallet card
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
                     <label className="sr-only" htmlFor="direct-message-draft">
@@ -2775,6 +2878,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </div>
         </DialogContent>
       </Dialog>
+      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "answer" ? (
+        <DirectMessageAnswerRequestDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setShareDialogMode(null);
+          }}
+          peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
+          peerDisplayName={selectedLabel}
+          onSendOpaqueMessage={sendOpaqueShareMessage}
+        />
+      ) : null}
+      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "info" ? (
+        <DirectMessageInfoRequestLauncher
+          open
+          onOpenChange={(next) => {
+            if (!next) setShareDialogMode(null);
+          }}
+          peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
+          peerDisplayName={selectedLabel}
+          onSendOpaqueMessage={sendOpaqueShareMessage}
+        />
+      ) : null}
     </AppPageShell>
   );
 }

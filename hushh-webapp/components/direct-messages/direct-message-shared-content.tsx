@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Component, type ReactNode } from "react";
 import { FinanceShareMessage } from "@/components/kai/sharing/finance-share-message";
 import { financeReference } from "@/lib/finance-sharing/contract";
 import { AdvisorReviewMessage } from "@/components/kai/advisor/advisor-review-message";
@@ -13,11 +14,49 @@ import {
   cardRequestReference,
   walletCardRequestHref,
 } from "@/lib/wallet/card-request";
+import {
+  answerRequestReference,
+  infoRequestReference,
+  isPeopleShareReference,
+  locationShareReference,
+} from "@/lib/direct-messages/shared-content-contract";
+import { AnswerRequestCard } from "@/components/consent/answer-request-card";
+import { DirectMessageInfoRequestCard } from "./direct-message-info-request-card";
+import { DirectMessageLocationShareCard } from "./direct-message-location-share-card";
+
+/** Per-card crash isolation so a stale or malformed authorization card never crashes a conversation. */
+class SharedCardErrorBoundary extends Component<
+  { children: ReactNode; fallbackLabel: string },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <div className="rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
+          {this.props.fallbackLabel} is temporarily unavailable.
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 /** Only ordinary message text may be copied; opaque shares keep their own owner. */
 export function directMessagePlainText(content: string): string | null {
-  if (advisorReviewReference(content) || financeReference(content) || cardRequestReference(content)
-    || cardAccessReference(content) || isWalletCardShare(content)) return null;
+  if (
+    advisorReviewReference(content) ||
+    financeReference(content) ||
+    cardRequestReference(content) ||
+    cardAccessReference(content) ||
+    isWalletCardShare(content) ||
+    isPeopleShareReference(content)
+  ) {
+    return null;
+  }
   return content;
 }
 
@@ -33,6 +72,42 @@ export function DirectMessageSharedContent({
   peerPersonRef?: string | null;
   textClassName?: string;
 }) {
+  const answerRequest = answerRequestReference(content);
+  if (answerRequest) {
+    return (
+      <SharedCardErrorBoundary fallbackLabel="This request card">
+        <div
+          data-testid={`dm-answer-request-card-${answerRequest}`}
+          className="min-w-[240px] max-w-[360px]"
+        >
+          <AnswerRequestCard requestId={answerRequest} embedded />
+        </div>
+      </SharedCardErrorBoundary>
+    );
+  }
+  const infoRequest = infoRequestReference(content);
+  if (infoRequest) {
+    return (
+      <SharedCardErrorBoundary fallbackLabel="This information request">
+        <DirectMessageInfoRequestCard
+          bundleId={infoRequest}
+          senderIsViewer={senderIsViewer}
+          peerPersonRef={peerPersonRef}
+        />
+      </SharedCardErrorBoundary>
+    );
+  }
+  const locationShare = locationShareReference(content);
+  if (locationShare) {
+    return (
+      <SharedCardErrorBoundary fallbackLabel="This location share">
+        <DirectMessageLocationShareCard
+          grantId={locationShare}
+          senderIsViewer={senderIsViewer}
+        />
+      </SharedCardErrorBoundary>
+    );
+  }
   const advisor = advisorReviewReference(content);
   if (advisor) return <AdvisorReviewMessage id={advisor} />;
   const finance = financeReference(content);
