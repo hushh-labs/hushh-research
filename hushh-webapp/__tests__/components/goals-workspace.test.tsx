@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import type { NativeWorkspaceRoute } from "@/lib/capacitor/native-workspace-surface";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GoalsPage from "@/app/one/goals/page";
 import { GoalsWorkspace } from "@/components/goals/goals-workspace";
@@ -9,6 +9,7 @@ import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { readGoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mocks = vi.hoisted(() => ({
   native: false,
@@ -77,6 +78,7 @@ it("rejects direct Goals links on UAT", () => {
 describe("Goals workspace", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    advanceVaultSessionEpoch();
     mocks.owner = "owner-a";
     publishValidatedAuthSessionOwner(mocks.owner);
     mocks.unlocked = true;
@@ -340,7 +342,7 @@ describe("Goals workspace", () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
-  it("shows only assessed matches until Other tasks opens and saves only selected links", async () => {
+  it("loads relevant tasks on later editor opens after approval and saves only selected links", async () => {
     const unrelated = { ...task, id: "task-unrelated", title: "Complete the lab assignment" };
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [unrelated, task] });
     mocks.findRelevantGoalTasks.mockResolvedValue([task.id]);
@@ -349,12 +351,17 @@ describe("Goals workspace", () => {
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
-    const find = await screen.findByRole("button", { name: "Find relevant tasks" });
+    const automatic = await screen.findByRole("checkbox", { name: "Suggest relevant tasks automatically" });
     expect(mocks.findRelevantGoalTasks).not.toHaveBeenCalled();
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-    fireEvent.click(find);
+    expect(automatic).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).not.toBeInTheDocument();
+    fireEvent.click(automatic);
+    await screen.findByRole("checkbox", { name: /Draft agenda/ });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
     const match = await screen.findByRole("checkbox", { name: /Draft agenda/ });
     expect(match).not.toBeChecked();
+    expect(mocks.findRelevantGoalTasks).toHaveBeenCalledTimes(2);
     expect(mocks.findRelevantGoalTasks).toHaveBeenCalledWith(expect.objectContaining({
       goal: { title: goal.title, outcome: goal.outcome },
     }));
@@ -365,5 +372,27 @@ describe("Goals workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     expect(await screen.findByRole("link", { name: "View goal" })).toBeVisible();
     expect(mocks.create.mock.calls[0]?.[0]).toMatchObject({ taskIds: [unrelated.id] });
+  });
+
+  it("drops an in-flight match when vault authority changes", async () => {
+    const pending = Promise.withResolvers<string[]>();
+    mocks.findRelevantGoalTasks.mockReturnValue(pending.promise);
+    render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
+      credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    const automatic = await screen.findByRole("checkbox", { name: "Suggest relevant tasks automatically" });
+    fireEvent.click(automatic);
+    await waitFor(() => expect(mocks.findRelevantGoalTasks).toHaveBeenCalledOnce());
+    const request = mocks.findRelevantGoalTasks.mock.calls[0]?.[0];
+    await act(async () => {
+      advanceVaultSessionEpoch();
+      pending.resolve([task.id]);
+    });
+    expect(request.signal.aborted).toBe(true);
+    expect(request.isCurrent()).toBe(false);
+    expect(automatic).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
+    expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).not.toBeChecked();
   });
 });
