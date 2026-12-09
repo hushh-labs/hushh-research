@@ -344,15 +344,22 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
   // What is waiting belongs to this owner's unlocked session: a new session (another owner, or the vault
   // locked and unlocked again) starts with nothing waiting.
   const scope = `${userId}:${epoch}`;
+  // The rows live in a ref that every change writes at once, so a Tasks change that arrives right after a
+  // reminder appears sees it; React state only mirrors it for rendering.
+  const heldRef = useRef<{ scope: string; rows: DuePrompt[] }>({ scope, rows: [] });
   const [held, setHeld] = useState<{ scope: string; rows: DuePrompt[] }>({ scope, rows: [] });
   const due = useMemo(() => (held.scope === scope ? held.rows : []), [held, scope]);
-  const setDue = useCallback(
-    (update: (rows: DuePrompt[]) => DuePrompt[]) =>
-      setHeld((previous) => ({ scope, rows: update(previous.scope === scope ? previous.rows : []) })),
+  const rowsNow = useCallback(
+    () => (heldRef.current.scope === scope ? heldRef.current.rows : []),
     [scope],
   );
-  const dueRef = useRef(due);
-  useEffect(() => { dueRef.current = due; }, [due]);
+  const setDue = useCallback(
+    (update: (rows: DuePrompt[]) => DuePrompt[]) => {
+      heldRef.current = { scope, rows: update(rowsNow()) };
+      setHeld(heldRef.current);
+    },
+    [rowsNow, scope],
+  );
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -365,7 +372,7 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
     requestInternalAppNavigation({ href: ROUTES.ONE_TASKS, source: "tap" });
   }, [epoch, remove]);
   const snooze = useCallback(async (item: DueReminder, when: Date) => {
-    const row = dueRef.current.find((candidate) => candidate.key === item.key);
+    const row = rowsNow().find((candidate) => candidate.key === item.key);
     if (!row) return;
     const isCurrent = () => live.current && isVaultSessionEpochCurrent(epoch);
     const write = { userId, vaultKey, vaultOwnerToken };
@@ -380,7 +387,7 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       : await tasks.setPersonalReminder(write, row.task, dueAt, isCurrent);
     if (!result.success) throw new Error("That did not save. Try again.");
     if (isCurrent()) remove(item.key);
-  }, [epoch, remove, userId, vaultKey, vaultOwnerToken]);
+  }, [epoch, remove, rowsNow, userId, vaultKey, vaultOwnerToken]);
   useEffect(() => {
     let disposed = false;
     let noWatches = false;
@@ -396,7 +403,7 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
     };
     // A reminder the owner changed on another screen or device is no longer waiting here.
     async function dismissObsoleteNotices(scope: AbortSignal) {
-      const waiting = dueRef.current;
+      const waiting = rowsNow();
       if (!waiting.length) return;
       const saved = await tasks.load({ userId, vaultKey, vaultOwnerToken }).catch(() => null);
       if (disposed || scope.aborted || !isVaultSessionEpochCurrent(epoch) || !saved) return;
@@ -470,6 +477,6 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       window.removeEventListener("pageshow", wake);
       window.removeEventListener("pagehide", retireSessionScope);
     };
-  }, [userId, vaultKey, vaultOwnerToken, epoch, setDue]);
+  }, [userId, vaultKey, vaultOwnerToken, epoch, rowsNow, setDue]);
   return <MailReminderPrompt items={due} onOpen={open} onSnooze={snooze} onDismiss={(item) => remove(item.key)} />;
 }
