@@ -346,6 +346,24 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   repeated runs. Unit tests prove validators/authority only; the default-off
   rollout is not qualified until live model and real-provider rehearsals pass.
 
+### Declared: Personal context in Chat goal plans
+
+- Owner: the private agent's goal-planning instruction in
+  `hushh_mcp/agents/one/agent.yaml`. It decides which confirmed preferences and
+  constraints matter, and asks the owner when a missing decision changes the plan.
+- Inputs: the current conversation and information admitted to that owner turn.
+  Read-only memory recall and the narrow Plaid mirror retain their existing
+  admission. A balance or transaction snapshot cannot establish how much the
+  owner has set aside, their future income or their spending preference.
+- Output: a targeted question in Chat or the existing `propose_goal_plan`
+  review. The proposal validator bounds the steps and dates, and the owner
+  confirms any save. Background runs receive no new access.
+- Dev evaluation: compare the same car goal with two synthetic owners who have
+  different transport preferences and cash flow. Cover a current correction
+  to saved memory, inaccessible or partial finance information, and an unknown
+  spending limit. Expect differentiated tasks with known facts, one question
+  for a material unknown, and no sensitive financial details saved by default.
+
 ### Declared: Saved task relevance for a goal
 
 - Owner: the existing `one_todo_suggestions` single-turn agent in

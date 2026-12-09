@@ -34,14 +34,17 @@ def propose_goal_plan(
     Use a concise title, an observable outcome, and up to eight concrete task
     steps. Supply a short category that reflects the person's goal, preferring
     their wording when they provide one. Use General if no category fits.
-    Suggest useful first actions from the outcome and the person's stated
-    preferences, even if they supplied no steps. Keep steps neutral and
-    owner-actionable. Never recommend specific lenders, interest rates,
-    securities, tax positions, or medical or legal actions. Prefer collecting
-    facts, defining requirements, and preparing questions for professionals.
+    Ground useful next actions in the outcome and relevant preferences or
+    constraints confirmed in the current conversation or through admitted
+    owner context. If a material decision is missing, ask about it in Chat
+    before drafting rather than making it a generic task. Treat stale or
+    partial records as limited evidence. Include confirmed goal targets, and
+    keep raw balances, pay figures, and account details out of the draft unless
+    explicitly requested there. Never recommend specific lenders, rates,
+    securities, tax positions, or medical or legal actions.
 
     Offer one checklist by default. When two approaches are both workable
-    with the information the person shared and differ in a meaningful trade-off,
+    with the confirmed information and differ in a meaningful trade-off,
     pass exactly two approaches for the same goal and target date, with an
     empty steps list. Give each a short label, one sentence explaining its
     trade-off, and one to eight concrete tasks. Let the person choose in review.
