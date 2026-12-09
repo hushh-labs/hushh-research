@@ -1,10 +1,12 @@
 "use client";
 
+import { memo } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable } from "@/components/app-ui/data-table";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { MoreHorizontal } from "@/components/icons";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
+import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import type { Holding } from "@/components/kai/types/portfolio";
 import type { HoldingPosition } from "@/lib/kai/holding-positions";
 import { isCashEquivalentHolding } from "@/lib/kai/holding-validation";
@@ -12,7 +14,7 @@ import { formatReviewMoney } from "@/lib/kai/import/review-currency";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 import { cn } from "@/lib/utils";
 import { HoldingGainLoss } from "./holding-gain-loss";
-import { toHoldingViewModel, type HoldingsListItem } from "./holding-view-model";
+import { holdingHasCompanyLogo, toHoldingViewModel, type HoldingsListItem } from "./holding-view-model";
 
 type ReviewPosition = HoldingPosition<HoldingsListItem>;
 
@@ -26,7 +28,7 @@ function positionSide(holding: Holding): "long" | "short" | "liability" {
   return holding.quantity < 0 || holding.market_value < 0 ? "short" : "long";
 }
 
-export function PortfolioReviewHoldingsTable({
+export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHoldingsTable({
   positions,
   totalValue,
   onManageEntries,
@@ -44,15 +46,19 @@ export function PortfolioReviewHoldingsTable({
       cell: ({ row: { original: position } }) => {
         const side = positionSide(position);
         return (
-          <div className="min-w-0">
-            <p title={position.symbol} className={cn("font-semibold truncate", position.pending_delete && "line-through")}>{position.symbol}</p>
-            <p title={position.name} className="truncate text-muted-foreground">
-              {position.name || "Unnamed security"}{side === "long" ? "" : " · " + side}
-            </p>
-            {position.entries.length > 1 ? (
-              <p className="text-muted-foreground">{position.entries.length} entries</p>
-            ) : null}
-            {position.pending_delete ? <p className="text-rose-600 dark:text-rose-400">Pending removal</p> : null}
+          <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+            <SymbolAvatar symbol={position.symbol} name={position.name} isCash={isCashEquivalentHolding(position)}
+              logo={position.showCompanyLogo ?? holdingHasCompanyLogo(position)} size="sm" />
+            <div className="min-w-0">
+              <p title={position.symbol} className={cn("font-semibold truncate", position.pending_delete && "line-through")}>{position.symbol}</p>
+              <p title={position.name} className="truncate text-muted-foreground">
+                {position.name || "Unnamed security"}{side === "long" ? "" : " · " + side}
+              </p>
+              {position.entries.length > 1 ? (
+                <p className="text-muted-foreground">{position.entries.length} entries</p>
+              ) : null}
+              {position.pending_delete ? <p className="text-rose-600 dark:text-rose-400">Pending removal</p> : null}
+            </div>
           </div>
         );
       },
@@ -128,4 +134,4 @@ export function PortfolioReviewHoldingsTable({
       />
     </section>
   );
-}
+});
