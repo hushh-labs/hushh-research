@@ -11090,7 +11090,12 @@ export function AgentChatWorkspace({
       ),
     [openEndedTimelineEnabled, openEndedTimelineRequests, visibleMessages],
   );
-  const peopleShareTimelineItems = usePeopleShareTimeline(openEndedTimelineEnabled);
+  const peopleShareTimelineItems = usePeopleShareTimeline({
+    enabled: openEndedTimelineEnabled,
+    userId: applicationOwnerId,
+    vaultOwnerToken,
+    isVaultUnlocked,
+  });
   const peopleShareTimeline = useMemo(
     () =>
       bucketPeopleShareTimelineItems(

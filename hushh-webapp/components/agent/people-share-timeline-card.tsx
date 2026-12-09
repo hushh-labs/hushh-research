@@ -11,10 +11,8 @@
  */
 
 import Link from "next/link";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthService } from "@/lib/services/auth-service";
-import { useAuth } from "@/hooks/use-auth";
-import { VaultContext } from "@/lib/vault/vault-context";
 import { ConsentCenterService } from "@/lib/services/consent-center-service";
 import { OneLocationService } from "@/lib/one-location/service";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
@@ -77,11 +75,17 @@ function formatShortTime(iso: string | null): string | null {
  * Read-only derived projection of People share & request events for Main Chat.
  * Zero passive agent wake-ups: queries only Hub authorization ledgers.
  */
-export function usePeopleShareTimeline(enabled: boolean): PeopleShareTimelineItem[] {
-  const { userId } = useAuth();
-  const vault = useContext(VaultContext);
-  const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
-  const isVaultUnlocked = Boolean(vault?.isVaultUnlocked);
+export function usePeopleShareTimeline({
+  enabled,
+  userId,
+  vaultOwnerToken,
+  isVaultUnlocked,
+}: {
+  enabled: boolean;
+  userId: string | null | undefined;
+  vaultOwnerToken: string | null | undefined;
+  isVaultUnlocked: boolean;
+}): PeopleShareTimelineItem[] {
   const [items, setItems] = useState<PeopleShareTimelineItem[]>([]);
   const seqRef = useRef(0);
 
