@@ -100,7 +100,9 @@ from hushh_mcp.one_adk.pod_chat_tool_admission import (
     admit_pod_chat_tools,
 )
 from hushh_mcp.one_adk.pod_chat_transport import (
+    attach_pod_chat_frames,
     stop_preparing_turn,
+    subscribe_owner_run_events,
     turn_is_preparing,
 )
 from hushh_mcp.one_adk.portfolio_context_contract import (
@@ -941,6 +943,31 @@ async def queued_input_status(
     except QueuedInputError as exc:
         raise HTTPException(400, detail=str(exc)) from None
     return {"receipts": [_receipt(receipt) for receipt in receipts]}
+
+
+@router.get("/events")
+async def stream_owner_run_events(owner: PodChatContext = Depends(owner_context)):
+    """Lightweight per-owner turn lifecycle events for live cross-device mirroring."""
+    return _stream_response(subscribe_owner_run_events(owner.owner))
+
+
+@router.get("/runs/{conversation_id}/stream")
+async def attach_agent_turn_stream(
+    conversation_id: str, owner: PodChatContext = Depends(owner_context)
+):
+    """Attach a live mirror observer to an in-flight turn (replays frames + live tail)."""
+    attached = attach_pod_chat_frames(owner.owner, conversation_id)
+    if attached is None:
+        return Response(status_code=204)
+    transport, frames = attached
+    return EventSourceResponse(
+        frames,
+        headers={
+            "Cache-Control": "no-cache, no-store, no-transform",
+            "X-Accel-Buffering": "no",
+            "X-One-Chat-Transport": transport,
+        },
+    )
 
 
 @router.post("/runs/{conversation_id}/stop")

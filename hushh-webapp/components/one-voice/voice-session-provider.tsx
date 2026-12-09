@@ -175,6 +175,7 @@ export interface VoicePlaybackLike {
   enqueue(pcm16: Uint8Array, turnId: string, itemId?: string): boolean;
   flush(): void;
   fenceTurn(turnId: string): void;
+  prime?(): void;
   onSpeakingChanged(callback: (speaking: boolean) => void): () => void;
   onPlaybackStarted(callback: (turnId: string) => void): () => void;
   onPlaybackProgress?(callback: (turnId: string, itemId: string, playedMs: number) => void): () => void;
@@ -264,11 +265,20 @@ function pendingCardIsVisible(pendingActionId: string): boolean {
   if (!panel?.isConnected || !card?.isConnected) return false;
   if (card.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
 
-  // On mobile web the keyboard hides the entire bottom shell after a fade.
-  // Check the class too, so the fade's first frames never certify an unseen card.
+  // On mobile web the keyboard hides the bottom shell after a fade, EXCEPT when
+  // the Voice Agent Bar itself is in typing mode (where the shell lifts cleanly
+  // above the keyboard just like Chat).
   const root = document.documentElement;
-  if (card.closest("[data-app-bottom-shell]") && root.classList.contains("kb-open") &&
-      (!root.classList.contains("native-keyboard-inset") || root.classList.contains("kb-resizes"))) {
+  const bottomShell = card.closest("[data-app-bottom-shell]");
+  const voiceTypingOpen = Boolean(
+    bottomShell?.querySelector('[data-voice-mode="typing"]'),
+  );
+  if (
+    bottomShell &&
+    !voiceTypingOpen &&
+    root.classList.contains("kb-open") &&
+    (!root.classList.contains("native-keyboard-inset") || root.classList.contains("kb-resizes"))
+  ) {
     return false;
   }
   for (let element: HTMLElement | null = card; element; element = element.parentElement) {
@@ -1385,6 +1395,13 @@ export function VoiceSessionProvider({
         depsRef.current?.createPlayback ??
         ((context) => new LivePlaybackScheduler(context ? { context } : {}))
       )(audioContext);
+      // Wake and prime the AudioContext synchronously if created inside a
+      // valid gesture (click/touchend), and schedule a one-shot gesture unlock
+      // below for iOS WebKit pointerdown launches.
+      if (audioContext && audioContext.state === "suspended") {
+        void audioContext.resume().catch(() => undefined);
+      }
+      playback.prime?.();
       const clientKind = detectClientKind();
       const mint = depsRef.current?.mintTicket ?? defaultMintTicket;
 
@@ -1509,6 +1526,32 @@ export function VoiceSessionProvider({
         return false;
       }
       sessionRef.current = session;
+      // On iOS WKWebView/Safari, pointerdown does not count as a WebAudio
+      // unlock gesture, whereas the touchend/click ~60ms later on that very
+      // same tap DOES. Listen once until AudioContext reaches "running" so
+      // playback and half-duplex capture never stall on iPhone.
+      if (typeof document !== "undefined" && session.audioContext && session.audioContext.state !== "running") {
+        const unlockAudio = () => {
+          if (sessionRef.current !== session || session.tornDown) {
+            cleanupUnlock();
+            return;
+          }
+          if (session.audioContext?.state === "suspended") {
+            void session.audioContext.resume().catch(() => undefined);
+          }
+          session.playback.prime?.();
+          if (session.audioContext?.state === "running") {
+            cleanupUnlock();
+          }
+        };
+        const cleanupUnlock = () => {
+          document.removeEventListener("touchend", unlockAudio, true);
+          document.removeEventListener("click", unlockAudio, true);
+        };
+        document.addEventListener("touchend", unlockAudio, { capture: true, passive: true });
+        document.addEventListener("click", unlockAudio, { capture: true, passive: true });
+        session.unsubscribes.push(cleanupUnlock);
+      }
       // Seed the client's initial app_context before the socket opens so the
       // pod/relay receives the active route and screen on its very first frame.
       sendAppContext();
@@ -1859,6 +1902,11 @@ export function VoiceSessionProvider({
   const submitText = useCallback(
     (session: LiveSession, text: string): boolean => {
       if (session.tornDown || session.paused) return false;
+      // A typed submit is a valid user gesture on iOS WebKit; unlock audio here too.
+      if (session.audioContext?.state === "suspended") {
+        void session.audioContext.resume().catch(() => undefined);
+      }
+      session.playback.prime?.();
       // Ground every typed turn in the live screen and route before sending.
       sendAppContext();
       const requestId = crypto.randomUUID();

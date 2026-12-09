@@ -751,6 +751,7 @@ type OneAgentProfileProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   triggerRef?: RefObject<HTMLButtonElement | null>;
+  surfaceControl?: ReactNode;
   modelControl?: ReactNode;
   nativeReady?: boolean;
   presenceState?: OnePresenceState;
@@ -762,6 +763,7 @@ type OneAgentProfileProps = {
 function NativeOneAgentProfile({
   open,
   onOpenChange,
+  surfaceControl,
   modelControl,
   nativeReady = false,
   presenceState = "connected",
@@ -790,6 +792,7 @@ function NativeOneAgentProfile({
       <OneProfileContent
         open={open && nativeReady}
         onOpenChange={onOpenChange}
+        surfaceControl={surfaceControl}
         modelControl={modelControl}
         presenceState={presenceState}
         sessionActions={sessionActions}
@@ -814,6 +817,7 @@ function WebOneAgentProfile({
   open,
   onOpenChange,
   triggerRef,
+  surfaceControl,
   modelControl,
   presenceState = "connected",
   sessionActions,
@@ -878,6 +882,7 @@ function WebOneAgentProfile({
       <OneProfileContent
         open={open}
         onOpenChange={onOpenChange}
+        surfaceControl={surfaceControl}
         modelControl={modelControl}
         presenceState={presenceState}
         sessionActions={sessionActions}
@@ -1044,6 +1049,7 @@ function OneApprovalsWorkspace({
 function OneProfileContent({
   open,
   onOpenChange,
+  surfaceControl,
   modelControl,
   presenceState = "connected",
   sessionActions,
@@ -1156,7 +1162,12 @@ function OneProfileContent({
           </div>
         </div>
       </div>
-      {modelControl ? <div className={styles.modelControl}>{modelControl}</div> : null}
+      {surfaceControl || modelControl ? (
+        <div className={cn(styles.modelControl, "flex flex-col gap-2.5")}>
+          {surfaceControl}
+          {modelControl}
+        </div>
+      ) : null}
       <Tabs value={tab} onValueChange={changeTab} className={styles.tabs}>
         <div className={styles.tabRail}>
           <TabsList className={styles.tabList} aria-label="One agent sections">

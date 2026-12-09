@@ -153,9 +153,11 @@ def test_every_agent_chat_route_is_named_on_the_app_surface(walled):
     routes = _agent_chat_routes()
     paths = {p for _, p in routes}
     for expected in (
+        "/api/one/pod/agent-chat/events",
         "/api/one/pod/agent-chat/runs/{conversation_id}/queue",
         "/api/one/pod/agent-chat/runs/{conversation_id}/queue/{client_message_id}",
         "/api/one/pod/agent-chat/runs/{conversation_id}/stop",
+        "/api/one/pod/agent-chat/runs/{conversation_id}/stream",
         "/api/one/pod/agent-chat/feedback",
         "/api/one/pod/agent-chat/proposals",
         "/api/one/pod/agent-chat/proposals/typed",

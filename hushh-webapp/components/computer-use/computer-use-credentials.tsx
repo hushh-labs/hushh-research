@@ -8,7 +8,9 @@ import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vau
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
+import { normalizeVaultGovernance } from "@/lib/pkm/vault-governance";
 import { assertBrowserCredentialFillEligible, sealTransientCredentialUse, type BrowserLoginSelection } from "@/lib/pkm/website-credential-lease";
+import { WalletService, type WalletCardSummary } from "@/lib/services/wallet-service";
 import { WebsiteCredentialError, type WebsiteLoginSummary } from "@/lib/pkm/website-credential";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration, getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useVault } from "@/lib/vault/vault-context";
@@ -86,7 +88,17 @@ export function ComputerUseCredentials({ controller, snapshot, route, pending, o
     try {
       const summaries = await SecretsVaultService.listWebsiteLogins(context());
       assertCurrent();
-      if (!abort.signal.aborted) setView({ open: true, rows: summaries.filter(item => item.boundOrigins.includes(selection.origin)), loading: false });
+      if (!abort.signal.aborted) {
+        setView({
+          open: true,
+          rows: summaries.filter(
+            (item) =>
+              item.boundOrigins.includes(selection.origin) &&
+              normalizeVaultGovernance(item.governance, "login").agentAccess !== "never",
+          ),
+          loading: false,
+        });
+      }
     } catch {
       if (presentationCurrent() && !abort.signal.aborted) { close(); morphyToast.error("Couldn’t load saved logins. Type the sign-in yourself or try again."); }
     } finally { if (request.current === abort) setView(value => ({ ...value, loading: false })); }
@@ -158,4 +170,142 @@ export function ComputerUseCredentials({ controller, snapshot, route, pending, o
       </DialogContent>
     </Dialog>
   </section>;
+}
+
+/**
+ * Owner-controlled Blind Broker approval card for browser checkout card field fill.
+ * Excludes Wallet cards marked Vault-only (`agentAccess === "never"`), displays
+ * only card nickname + last4 + exact merchant origin, never exposes PAN/CVV to
+ * the model, and never clicks Pay or Submit.
+ */
+export function WalletCheckoutBlindBrokerCard({
+  origin,
+  userId,
+  vaultKey,
+  vaultOwnerToken,
+  busy = false,
+  onApprove,
+  onTypeMyself,
+}: {
+  origin: string;
+  userId: string;
+  vaultKey: string;
+  vaultOwnerToken: string;
+  busy?: boolean;
+  onApprove: (selection: { cardId: string; cvv?: string }) => Promise<void> | void;
+  onTypeMyself: () => void;
+}) {
+  const [cards, setCards] = useState<WalletCardSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [cvv, setCvv] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    void WalletService.listCardSummaries({ userId, vaultKey, vaultOwnerToken })
+      .then((list) => {
+        if (!active) return;
+        const eligible = list.filter(
+          (card) => normalizeVaultGovernance(card.governance, "card").agentAccess !== "never",
+        );
+        setCards(eligible);
+        setSelectedCardId((prev) =>
+          prev && eligible.some((card) => card.cardId === prev)
+            ? prev
+            : (eligible[0]?.cardId ?? null),
+        );
+      })
+      .catch(() => {
+        if (active) setCards([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId, vaultKey, vaultOwnerToken]);
+
+  const selected = cards.find((card) => card.cardId === selectedCardId) ?? null;
+
+  return (
+    <section
+      className="space-y-2.5"
+      aria-label="Private checkout card fill"
+      data-testid="browser-wallet-checkout-prompt"
+    >
+      <p className="font-medium">Fill checkout fields on {origin}?</p>
+      <p className="text-xs text-muted-foreground">
+        Only you can allow this fill. One never sees your card number and never clicks Pay.
+      </p>
+      {loading ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          Loading eligible Wallet cards…
+        </p>
+      ) : cards.length === 0 ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          No Blind Broker cards are enabled in Wallet. Choose Type myself or enable Blind Broker in Vault &amp; Secrets.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            {cards.map((card) => (
+              <ShellActionSurface
+                key={card.cardId}
+                variant="pill"
+                className="min-h-11"
+                data-selected={selectedCardId === card.cardId ? "true" : "false"}
+                onClick={() => setSelectedCardId(card.cardId)}
+              >
+                {card.nickname || card.brand.toUpperCase()} ····{card.last4}
+              </ShellActionSurface>
+            ))}
+          </div>
+          <label className="block space-y-1">
+            <span className="text-xs text-muted-foreground">Security code (optional, never stored)</span>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={4}
+              value={cvv}
+              onChange={(event) => setCvv(event.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
+              placeholder="CVV"
+              className="h-10 w-28 rounded-xl border border-border bg-background px-3 text-sm"
+            />
+          </label>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <ShellActionSurface
+          variant="pill"
+          className="min-h-11"
+          disabled={busy || !selected}
+          onClick={() => {
+            if (!selected) return;
+            const trimmedCvv = cvv.trim();
+            setCvv("");
+            void onApprove({
+              cardId: selected.cardId,
+              ...(trimmedCvv ? { cvv: trimmedCvv } : {}),
+            });
+          }}
+        >
+          Allow field fill
+        </ShellActionSurface>
+        <ShellActionSurface
+          variant="pill"
+          className="min-h-11"
+          disabled={busy}
+          onClick={() => {
+            setCvv("");
+            onTypeMyself();
+          }}
+        >
+          Type myself
+        </ShellActionSurface>
+      </div>
+    </section>
+  );
 }
