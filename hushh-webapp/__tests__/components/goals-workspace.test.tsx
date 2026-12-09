@@ -7,7 +7,7 @@ import { GoalsWorkspace } from "@/components/goals/goals-workspace";
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { readGoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
-import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 const mocks = vi.hoisted(() => ({
@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   unlocked: true,
   loadWorkspace: vi.fn(),
   create: vi.fn(),
+  findByDraft: vi.fn(),
   savePlan: vi.fn(),
   setStatus: vi.fn(),
 }));
@@ -208,6 +209,101 @@ describe("Goals workspace", () => {
       }),
       expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }),
     );
+  });
+
+  it.each([false, true])("reconciles a chosen approach after an uncertain save (saved: %s)", async (alreadySaved) => {
+    const primary = {
+      label: "Save toward buying outright", tradeoff: "More saving before purchase.",
+      steps: ["Calculate a savings target"],
+    };
+    const alternative = {
+      label: "Compare financing", tradeoff: "Compare the full cost of different offers.",
+      steps: ["Request comparable quotes", "Check total cost"], taskIds: ["ignored"],
+    };
+    const wire = {
+      status: "proposal_ready", type: "goals.plan", title: "Buy a car", outcome: "Choose and purchase a car",
+      category: "Vehicle", target_date: "2028-12-09", steps: primary.steps, approaches: [primary, alternative],
+    };
+    expect(readGoalPlanProposal({ ...wire, approaches: [primary] })).toBeNull();
+    expect(readGoalPlanProposal({ ...wire, approaches: [primary, alternative, primary] })).toBeNull();
+    expect(readGoalPlanProposal({ ...wire, approaches: [primary, { ...alternative, steps: [] }] })).toBeNull();
+    const oversized = { ...alternative, steps: Array.from({ length: 9 }, (_, i) => "Step " + i) };
+    expect(readGoalPlanProposal({ ...wire, approaches: [primary, oversized] })).toBeNull();
+    expect(readGoalPlanProposal({ ...wire, steps: ["Unreviewed step"] })).toBeNull();
+    const proposal = readGoalPlanProposal(wire)!;
+    expect(proposal.approaches?.[1]).not.toHaveProperty("taskIds");
+    mocks.create.mockResolvedValueOnce({ result: { success: false } })
+      .mockResolvedValueOnce({ goalId: goal.id, result: { success: true } });
+    mocks.findByDraft.mockResolvedValueOnce(alreadySaved ? goal : null);
+    render(<ChatGoalPlanCard proposal={proposal}
+      credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    expect(screen.getByRole("button", { name: "Review selected approach" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: primary.label }));
+    fireEvent.click(screen.getByRole("button", { name: "Review selected approach" }));
+    expect(screen.getByLabelText("Task 1")).toHaveValue(primary.steps[0]);
+
+    act(() => { expect(dismissTopmostOverlay()).toBe(true); });
+    expect(screen.getByRole("radiogroup", { name: "Goal approaches" })).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: alternative.label }));
+    fireEvent.click(screen.getByRole("button", { name: "Review selected approach" }));
+    expect(screen.getByLabelText("Task 1")).toHaveValue(alternative.steps[0]);
+    expect(screen.getByLabelText("Target date (optional)")).toHaveValue(wire.target_date);
+    fireEvent.change(screen.getByLabelText("Task 1"), { target: { value: "Compare two written quotes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove task 2" }));
+    expect(mocks.create).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("Task 1")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Change approach" })).not.toBeInTheDocument();
+    act(() => { expect(dismissTopmostOverlay()).toBe(true); });
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    expect(screen.getByLabelText("Task 1")).toHaveValue("Compare two written quotes");
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Retry save" });
+    expect(retry).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Check status" }));
+    if (!alreadySaved) {
+      expect(await screen.findByText(/No saved goal was found/)).toBeVisible();
+      expect(retry).toBeEnabled();
+      fireEvent.click(retry);
+    }
+
+    expect(await screen.findByRole("link", { name: "View goal" })).toBeVisible();
+    expect(mocks.findByDraft).toHaveBeenCalledWith(expect.objectContaining({
+      userId: mocks.owner, draftId: mocks.create.mock.calls[0]?.[1].draftId,
+    }));
+    expect(mocks.create).toHaveBeenCalledTimes(alreadySaved ? 1 : 2);
+    const first = mocks.create.mock.calls[0];
+    expect(first?.[0]).toEqual({
+      title: wire.title, outcome: wire.outcome, category: wire.category, targetDate: wire.target_date,
+      taskIds: [], steps: ["Compare two written quotes"],
+    });
+    expect(first?.[1]).toMatchObject({ confirmedByUser: true, draftId: expect.any(String) });
+    if (!alreadySaved) expect(mocks.create.mock.calls[1]).toEqual(first);
+  });
+
+  it("lets the owner remove a disappeared task after a definitive pre-write rejection", async () => {
+    mocks.create.mockResolvedValueOnce({ result: { success: false }, rejection: "task_unavailable" })
+      .mockResolvedValueOnce({ goalId: goal.id, result: { success: true } });
+    mocks.loadWorkspace.mockResolvedValueOnce({ goals: [], tasks: [task] })
+      .mockResolvedValueOnce({ goals: [], tasks: [] });
+    render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
+      credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Draft agenda/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A linked task is no longer available");
+    expect(screen.queryByRole("button", { name: "Check status" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Unavailable task" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+
+    expect(await screen.findByRole("link", { name: "View goal" })).toBeVisible();
+    expect(mocks.create.mock.calls.map(([plan]) => plan.taskIds)).toEqual([[task.id], []]);
   });
 
   it("opens the saved goal from Chat and unwinds the link to the collection", async () => {

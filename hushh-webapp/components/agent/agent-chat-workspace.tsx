@@ -390,7 +390,7 @@ import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { areGoalsAvailable } from "@/lib/goals/availability";
-import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
+import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
 import { calendarSlotInstruction, calendarSlotProposalError, calendarSlotStarts, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
@@ -1873,7 +1873,7 @@ export function AgentChatWorkspace({
     proposal: FileScheduleProposal; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalPlanReview, setGoalPlanReview] = useState<{
-    proposal: GoalPlanInput; assistantId: string; ownerId: string; epoch: number;
+    proposal: GoalPlanProposal; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
