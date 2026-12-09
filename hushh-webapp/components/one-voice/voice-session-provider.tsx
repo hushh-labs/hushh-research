@@ -374,6 +374,7 @@ function toVoiceError(error: unknown): VoiceError {
       "timeout",
       "rate_limited",
       "capacity",
+      "consent_reapproval_required",
     ]);
     // The relay's own wording is for logs; the person hears the one message
     // that also tells them typing still works.
