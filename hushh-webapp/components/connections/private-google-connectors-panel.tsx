@@ -97,15 +97,16 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const [backgroundConfig, setBackgroundConfig] = useState<PodBackgroundConfig>(DEFAULT_POD_BACKGROUND_CONFIG);
   const [backgroundBusy, setBackgroundBusy] = useState<GoogleConnector | null>(null);
   const activeDetailConnector = GOOGLE_CONNECTORS.find(item => item === visitKey) ?? null;
-  const refresh = useCallback(async (options?: { force?: boolean }) => {
+  const refresh = useCallback(async (options?: { force?: boolean; includeAccounts?: boolean }) => {
     if (!enabled || !userId || !isOwnerCurrent()) return;
     const sequence = ++reads.current;
+    const shouldReadAccounts = options?.includeAccounts === true || activeDetailConnector === 'gmail';
     const [snapshot, accounts] = await Promise.all([
       fetchPrivateGoogleConnectorStatuses(userId, vaultEpoch, {
         force: options?.force === true,
         isCurrent: isOwnerCurrent,
       }),
-      privateMailAccounts().catch(() => null),
+      shouldReadAccounts ? privateMailAccounts().catch(() => null) : Promise.resolve(null),
     ]);
     if (isOwnerCurrent() && reads.current === sequence) {
       if (snapshot) {
@@ -117,25 +118,27 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         setMailAccounts(accounts);
       }
     }
-  }, [enabled, userId, vaultEpoch, isOwnerCurrent]);
+  }, [enabled, userId, vaultEpoch, isOwnerCurrent, activeDetailConnector]);
   useEffect(() => {
     if (!enabled || !userId) {
       setMailAccounts((prev) => (prev.length === 0 ? prev : []));
       return;
     }
     const controller = new AbortController();
-    void privateMailAccounts(controller.signal)
-      .then((accounts) => { if (isOwnerCurrent()) setMailAccounts(accounts); })
-      .catch(() => undefined);
+    if (activeDetailConnector === 'gmail') {
+      void privateMailAccounts(controller.signal)
+        .then((accounts) => { if (isOwnerCurrent()) setMailAccounts(accounts); })
+        .catch(() => undefined);
+    }
     const onChanged = () => {
-      void refresh({ force: true });
+      void refresh({ force: true, includeAccounts: activeDetailConnector === 'gmail' });
     };
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, onChanged);
     return () => {
       controller.abort();
       window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED, onChanged);
     };
-  }, [enabled, userId, isOwnerCurrent, refresh]);
+  }, [enabled, userId, activeDetailConnector, isOwnerCurrent, refresh]);
   // Re-hydrate synchronously from bounded L1 SWR strictly on owner/vault/enabled changes.
   useLayoutEffect(() => {
     const warm = ownerScope.enabled
