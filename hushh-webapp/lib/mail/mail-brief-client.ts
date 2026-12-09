@@ -623,9 +623,12 @@ export function parseMailCompleted(body: unknown): MailCompleted {
 }
 
 /** What needs the owner and what changed. Reads mail; changes nothing. */
-export async function fetchMailBrief(input: Auth): Promise<MailBrief> {
+export async function fetchMailBrief(input: Auth & { scanWindowDays?: ScanWindowDays | null }): Promise<MailBrief> {
+  // The owner's first answer, sent only until the hub confirms it saved it. The hub keeps the first
+  // answer and ignores any later one, so a repeat is harmless.
+  const choice = input.scanWindowDays && SCAN_WINDOW_CHOICES.includes(input.scanWindowDays) ? { scan_window_days: input.scanWindowDays } : {};
   return parseMailBrief(
-    await overviewPost("/brief", { ...accountField(input) }, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }),
+    await overviewPost("/brief", { ...accountField(input), ...choice }, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }),
   );
 }
 
