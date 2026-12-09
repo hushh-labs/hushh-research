@@ -49,6 +49,7 @@ _REAL_MIGRATION_FILES = [
     "450_one_attempt_email_outbox.sql",
     "473_calendar_holds.sql",
     "479_one_lifecycle_reminder_emails.sql",
+    "484_strict_optin_email_preferences.sql",
 ]
 
 
@@ -315,17 +316,66 @@ async def _exercise_real_postgres_sweeps(
             ok, reason = await svc._verify_still_actionable(conn, row, now)
             assert ok is True, f"Expected actionable row for {row['trigger_key']}, got {reason}"
 
+        # Zero-trust default check: missing preference row never auto-enrolls
+        pref_none, reason_none = await svc._get_opted_in_lifecycle_preference_row(
+            conn, user_id=owner_id, email_hash="a" * 64
+        )
+        assert pref_none is None
+        assert reason_none == "not_opted_in"
+
+        # Insert explicit Tier 3 opt-in (Tier 4 stays FALSE) and verify DB trigger suppresses Tier 4
+        await conn.execute(
+            """
+            INSERT INTO public.one_lifecycle_email_preferences (
+              user_id, enabled, action_reminders_enabled, nudges_and_guides_enabled
+            ) VALUES ($1, TRUE, TRUE, FALSE)
+            """,
+            owner_id,
+        )
+        pref_row = await conn.fetchrow(
+            "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+            owner_id,
+        )
         decision, defer_until, reason = await svc._check_owner_anti_spam_guards(
             conn,
             owner_id=owner_id,
             subagent_key="wallet",
             priority="normal",
-            pref_row={"muted_subagents": []},
+            pref_row=pref_row,
             now=now,
+            trigger_key="wallet.card_request_pending",
         )
         assert decision == "send"
         assert defer_until is None
         assert reason is None
+
+        # Tier 4 trigger is suppressed while nudges_and_guides_enabled is FALSE
+        decision_t4, _, reason_t4 = await svc._check_owner_anti_spam_guards(
+            conn,
+            owner_id=owner_id,
+            subagent_key="career",
+            priority="normal",
+            pref_row=pref_row,
+            now=now,
+            trigger_key="checkpoint.career.resume_review_pending",
+        )
+        assert decision_t4 == "suppress"
+        assert reason_t4 == "tier4_opted_out"
+
+        # Disabling Tier 3 immediately fires trigger and suppresses pending Tier 3 outbox rows
+        await conn.execute(
+            """
+            UPDATE public.one_lifecycle_email_preferences
+               SET action_reminders_enabled = FALSE, enabled = FALSE
+             WHERE user_id = $1
+            """,
+            owner_id,
+        )
+        remaining_pending = await conn.fetchval(
+            "SELECT COUNT(*) FROM public.one_lifecycle_email_outbox WHERE owner_user_id = $1 AND status = 'pending'",
+            owner_id,
+        )
+        assert remaining_pending == 0
     finally:
         await conn.close()
         admin2 = await asyncpg.connect(admin_dsn)

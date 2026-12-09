@@ -121,21 +121,13 @@ async def assert_subagent_discovery_postgres_cases(pool, monkeypatch) -> None:
                     await conn.execute("INSERT INTO actor_profiles VALUES($1)", uid)
                     await conn.execute("INSERT INTO vault_keys VALUES($1)", uid)
 
-            # --- Case 1 (Finding 1): Existing marketing opt-out blocks default enrollment
-            #     AND marketing frequency edit preserves independent attempt opt-out ---
+            # --- Case 1 (Strict Tier 4 opt-in): Unenrolled user gets zero discovery emails;
+            #     marketing opt-in never auto-enrolls Tier 4 discovery guides ---
             optout_owner = "subagent-optout-owner"
-            await marketing.choose_preference(
-                optout_owner,
-                enabled=False,
-                frequency="weekly",
-                expected_revision=0,
-                disclosure_version=marketing.DISCLOSURE_VERSION,
-                surface="account",
-            )
             touch_while_off = await subagent_service.record_subagent_touch(
                 optout_owner, "finance", app=fake_app, schedule_timer=False
             )
-            assert touch_while_off == {"queued": False, "reason": "opted_out_or_blocked"}
+            assert touch_while_off == {"queued": False, "reason": "not_opted_in"}
             async with pool.acquire() as conn:
                 assert (
                     await conn.fetchval(
@@ -152,24 +144,16 @@ async def assert_subagent_discovery_postgres_cases(pool, monkeypatch) -> None:
                     == 0
                 )
 
-            # Explicit marketing opt-in enables both; independent attempt opt-out stays off on frequency change
+            # Marketing opt-in is strictly independent and does NOT auto-enroll discovery guides
             mkt_on = await marketing.choose_preference(
                 optout_owner,
                 enabled=True,
                 frequency="weekly",
-                expected_revision=1,
+                expected_revision=0,
                 disclosure_version=marketing.DISCLOSURE_VERSION,
                 surface="account",
             )
             assert mkt_on["enabled"] is True
-            att_pref = await emails.preference(optout_owner)
-            assert att_pref["enabled"] is True
-            await emails.choose(
-                optout_owner,
-                enabled=False,
-                expected_revision=att_pref["revision"],
-                disclosure=emails.DISCLOSURE,
-            )
             assert (await emails.preference(optout_owner))["enabled"] is False
             mkt_freq = await marketing.choose_preference(
                 optout_owner,
@@ -182,7 +166,7 @@ async def assert_subagent_discovery_postgres_cases(pool, monkeypatch) -> None:
             assert mkt_freq["enabled"] is True and mkt_freq["frequency"] == "daily"
             assert (await emails.preference(optout_owner))["enabled"] is False
 
-            # --- Case 2 (Finding 2): Welcome enrollment + immediate unsubscribe + re-opt-in protection ---
+            # --- Case 2: Tier 2 welcome sends WITHOUT auto-enrolling marketing or Tier 4 ---
             welcome_owner = "subagent-welcome-owner"
 
             async def welcome_runner(target_owner: str, *, operation, **_kw):
@@ -199,8 +183,8 @@ async def assert_subagent_discovery_postgres_cases(pool, monkeypatch) -> None:
                 now_ms_fn=lambda: now_ms,
             )
             assert welcome_out["status"] == "sent"
-            assert (await marketing.preference(welcome_owner))["enabled"] is True
-            assert (await emails.preference(welcome_owner))["enabled"] is True
+            assert (await marketing.preference(welcome_owner))["enabled"] is False
+            assert (await emails.preference(welcome_owner))["enabled"] is False
 
             _, welcome_raw = next(
                 item for item in submitted_messages if item[0] == identities[welcome_owner]["email"]
@@ -212,20 +196,21 @@ async def assert_subagent_discovery_postgres_cases(pool, monkeypatch) -> None:
             assert tok_match is not None
             welcome_token = tok_match.group(1)
 
-            revoked = await unsubscribe_welcome_followups(welcome_token)
-            assert revoked == {"version": 1, "unsubscribed": True, "revoked": True}
-            assert (await marketing.preference(welcome_owner))["enabled"] is False
-            assert (await emails.preference(welcome_owner))["enabled"] is False
-
-            # Explicit re-opt-in rotates generations; stale welcome token cannot revoke it
-            current_mkt = await marketing.preference(welcome_owner)
+            # Explicit opt-in after welcome cannot be revoked by the earlier welcome token
             await marketing.choose_preference(
                 welcome_owner,
                 enabled=True,
                 frequency="weekly",
-                expected_revision=current_mkt["revision"],
+                expected_revision=0,
                 disclosure_version=marketing.DISCLOSURE_VERSION,
                 surface="account",
+            )
+            await asyncio.to_thread(activity.admission, welcome_owner)
+            await emails.choose(
+                welcome_owner,
+                enabled=True,
+                expected_revision=0,
+                disclosure=emails.DISCLOSURE,
             )
             assert (await marketing.preference(welcome_owner))["enabled"] is True
             assert (await emails.preference(welcome_owner))["enabled"] is True
@@ -246,13 +231,11 @@ async def assert_subagent_discovery_postgres_cases(pool, monkeypatch) -> None:
                 and subagent_service.resolve_subagent_template_key(row["id"]) is not None
             )
             await asyncio.to_thread(activity.admission, race_owner)
-            await marketing.choose_preference(
+            await emails.choose(
                 race_owner,
                 enabled=True,
-                frequency="weekly",
                 expected_revision=0,
-                disclosure_version=marketing.DISCLOSURE_VERSION,
-                surface="account",
+                disclosure=emails.DISCLOSURE,
             )
             for trial in range(6):
                 async with pool.acquire() as conn:
@@ -302,13 +285,11 @@ async def assert_subagent_discovery_postgres_cases(pool, monkeypatch) -> None:
             # --- Case 4 (Finding 4 reset/re-enrollment): Stale legacy row never rebinds ---
             reset_owner = "subagent-reset-owner"
             await asyncio.to_thread(activity.admission, reset_owner)
-            await marketing.choose_preference(
+            await emails.choose(
                 reset_owner,
                 enabled=True,
-                frequency="weekly",
                 expected_revision=0,
-                disclosure_version=marketing.DISCLOSURE_VERSION,
-                surface="account",
+                disclosure=emails.DISCLOSURE,
             )
             async with pool.acquire() as conn:
                 old_pref = await conn.fetchrow(
@@ -355,6 +336,13 @@ async def assert_subagent_discovery_postgres_cases(pool, monkeypatch) -> None:
 
             # --- Case 5 (Finding 5): Temporary identity failure recovers on real PG with 1 send ---
             retry_owner = "subagent-retry-owner"
+            await asyncio.to_thread(activity.admission, retry_owner)
+            await emails.choose(
+                retry_owner,
+                enabled=True,
+                expected_revision=0,
+                disclosure=emails.DISCLOSURE,
+            )
             queued = await subagent_service.record_subagent_touch(
                 retry_owner, "location", app=fake_app, schedule_timer=False
             )
