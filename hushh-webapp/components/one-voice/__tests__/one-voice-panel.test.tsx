@@ -16,6 +16,7 @@ import {
   selectPanelResult,
 } from "@/components/one-voice/one-voice-panel";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { ApiService } from "@/lib/services/api-service";
 import {
   executeDirective,
   type DirectiveOutcome,
@@ -1250,5 +1251,36 @@ describe("OneVoicePanel: Save My Soul", () => {
     expect(screen.getAllByTestId("one-voice-tool-result")).toHaveLength(1);
     expect(screen.getByRole("alert")).toHaveTextContent("Not sent");
     expect(screen.queryByText("Done")).toBeNull();
+  });
+
+  it("re-approves standing read before restarting Voice when consent_reapproval_required is active", async () => {
+    const reapproveSpy = vi
+      .spyOn(ApiService, "reapprovePersonalAgentStandingRead")
+      .mockResolvedValue({ success: true, scope: "pkm.read" });
+    const ctrl = controller();
+    const state: VoiceSessionState = {
+      ...INITIAL_VOICE_SESSION_STATE,
+      phase: "error",
+      error: {
+        code: "consent_reapproval_required",
+        message:
+          "Voice needs your approval to read your private details again after a recent reset.",
+        recoverable: false,
+      },
+    };
+
+    render(<OneVoicePanel state={state} controller={ctrl} />);
+    const approveButton = screen.getByTestId("one-voice-error-retry");
+    expect(approveButton).toHaveTextContent("Approve & try again");
+
+    await act(async () => {
+      fireEvent.click(approveButton);
+    });
+
+    await waitFor(() => {
+      expect(reapproveSpy).toHaveBeenCalledTimes(1);
+      expect(ctrl.start).toHaveBeenCalledWith({ source: "retry" });
+    });
+    reapproveSpy.mockRestore();
   });
 });

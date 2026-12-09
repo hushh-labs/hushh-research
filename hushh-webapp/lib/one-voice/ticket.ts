@@ -30,6 +30,7 @@ export type VoiceUnavailableReason =
   | "backend_origin_missing"
   | "auth_missing"
   | "unauthorized"
+  | "consent_reapproval_required"
   | "invalid_conversation"
   | "rate_limited"
   | "capacity"
@@ -47,6 +48,8 @@ const REASON_MESSAGES: Record<VoiceUnavailableReason, string> = {
   backend_origin_missing: "Voice needs a backend origin to connect to.",
   auth_missing: "Sign in and unlock your vault to use voice.",
   unauthorized: "Voice could not verify your sign-in.",
+  consent_reapproval_required:
+    "Voice needs your approval for your private agent to read your memory. Tap Approve & try again to resume.",
   invalid_conversation: "This voice conversation is not valid.",
   rate_limited: "Voice is busy. Try again in a moment.",
   capacity: "Voice is busy right now.",

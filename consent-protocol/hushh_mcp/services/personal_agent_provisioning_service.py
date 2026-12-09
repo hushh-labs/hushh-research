@@ -1188,7 +1188,13 @@ class PersonalAgentProvisioningService:
             # authority does; a grant minted against an unrecorded key would be
             # held by something the registry cannot name.
             await _record("connecting")
-            grant = await self._grant.issue_standing_pkm_read(user_id, ledger=ledger)
+            try:
+                grant = await self._grant.issue_standing_pkm_read(user_id, ledger=ledger)
+            except PermissionError:
+                reapprove = getattr(self._grant, "reapprove_standing_pkm_read", None)
+                if not callable(reapprove):
+                    raise
+                grant = await reapprove(user_id, ledger=ledger)
             await _record("provisioned")
         except Exception as exc:
             try:
