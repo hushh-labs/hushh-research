@@ -10,9 +10,9 @@ import { formatDisplayMoney } from "@/lib/kai/market-value-format";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 
 /** Shared, non-smoothed area chart: never manufactures candles or a trend. */
-export function PriceHistoryChart({ data, label, height = 248, currency = "USD", timeZone = "America/New_York", formatValue, animate = true }: {
+export function PriceHistoryChart({ data, label, height = 248, currency = "USD", timeZone = "America/New_York", formatValue, stockDetail = false }: {
   data: PriceHistoryPoint[]; label: string; height?: number; currency?: string; timeZone?: string;
-  formatValue?: (value: number, compact: boolean) => string; animate?: boolean;
+  formatValue?: (value: number, compact: boolean) => string; stockDetail?: boolean;
 }) {
   useMarketCurrency();
   const money = (value: number, compact = false) => formatValue?.(value, compact) ??
@@ -31,6 +31,22 @@ export function PriceHistoryChart({ data, label, height = 248, currency = "USD",
   const color = positive ? "var(--finance-positive, var(--app-success-deep))" : "var(--finance-negative, var(--app-destructive-deep))";
   if (visible.length < 2 || !first || !last) return <p className="py-8 text-sm text-muted-foreground">Price history is unavailable for this source.</p>;
 
+  const tickDate = (date: string) => new Intl.DateTimeFormat("en-US", {
+    month: "short", day: "numeric", timeZone: date.length === 10 ? "UTC" : timeZone,
+  }).format(new Date(date));
+  // Use observed dates and the axis's supplied width. Recharts' automatic ticks
+  // otherwise synchronously measure a temporary body element for every label.
+  const firstDate = first.date;
+  const lastDate = last.date;
+  const middleDate = visible[Math.floor((visible.length - 1) / 2)]?.date;
+  const stockDateTicks = middleDate && middleDate !== firstDate ? [firstDate, middleDate, lastDate] : [firstDate, lastDate];
+  function drawDateTick({ x, y, width, payload }: { x: number; y: number; width: number; payload: { value: string } }) {
+    const date = payload.value;
+    const anchor = date === firstDate ? "start" : date === lastDate ? "end" : "middle";
+    return <text x={x} y={y} dy="0.71em" textAnchor={anchor}
+      display={anchor === "middle" && width < 208 ? "none" : undefined}>{tickDate(date)}</text>;
+  }
+
   return <section aria-label={label} className="min-w-0" data-no-route-swipe>
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <p className="text-sm font-semibold">{label}</p>
@@ -47,14 +63,16 @@ export function PriceHistoryChart({ data, label, height = 248, currency = "USD",
         <defs><linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity={0.24} /><stop offset="100%" stopColor={color} stopOpacity={0.01} /></linearGradient></defs>
         <CartesianGrid vertical={false} strokeDasharray="3 4" />
         <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={36} tickMargin={10}
-          tickFormatter={date => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: String(date).length === 10 ? "UTC" : timeZone }).format(new Date(date))} />
+          tickFormatter={tickDate}
+          {...(stockDetail && { ticks: stockDateTicks, interval: 0, tick: drawDateTick })} />
         <YAxis orientation="right" tickLine={false} axisLine={false} width={62} tickCount={4}
+          {...(stockDetail && { interval: 0, tick: { width: 0 } })}
           domain={([min, max]: [number, number]) => { const padding = Math.max((max - min) * 0.12, max * 0.001); return [Math.max(0, min - padding), max + padding]; }}
           tickFormatter={value => money(Number(value), Number(value) >= 10_000)} />
         <ReferenceLine y={first.value} stroke="var(--muted-foreground)" strokeDasharray="3 4" strokeOpacity={0.5} />
         <ChartTooltip trigger={CHART_TOOLTIP_TRIGGER} cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 4" }}
           content={<ChartTooltipContent labelFormatter={date => dateLabel(String(date))} formatter={value => money(Number(value))} />} />
-        <Area dataKey="value" type="linear" stroke={color} strokeWidth={2} fill={`url(#${fillId})`} isAnimationActive={animate && CHART_ANIMATION_ACTIVE} animationDuration={350}
+        <Area dataKey="value" type="linear" stroke={color} strokeWidth={2} fill={`url(#${fillId})`} isAnimationActive={!stockDetail && CHART_ANIMATION_ACTIVE} animationDuration={350}
           activeDot={{ r: 4, stroke: "var(--background)", strokeWidth: 2 }} />
       </AreaChart>
     </ChartContainer>

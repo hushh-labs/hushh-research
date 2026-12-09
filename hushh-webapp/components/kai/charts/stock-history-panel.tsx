@@ -56,7 +56,7 @@ function ActiveStockHistory({ symbol, loadHistory, market = "US" }: PanelProps) 
       onClick={() => setAttempt(value => value + 1)}>Retry price history</Button> : null}
   </div>;
   return <div className="space-y-2">
-    <PriceHistoryChart data={history.points} label="Price history" animate={false} currency={market === "IN" ? "INR" : "USD"} timeZone={market === "IN" ? "Asia/Kolkata" : "America/New_York"} />
+    <PriceHistoryChart data={history.points} label="Price history" stockDetail currency={market === "IN" ? "INR" : "USD"} timeZone={market === "IN" ? "Asia/Kolkata" : "America/New_York"} />
     <p className="text-xs leading-[18px] text-muted-foreground">
       {[history.source, history.historyBasis === "provider_continuity" ? "Provider symbol history may include a predecessor listing" : null, history.stale ? "Cached history" : history.cached ? "Saved daily history" : "Daily observations",
         history.retrievedAt && Number.isFinite(Date.parse(history.retrievedAt)) ? `Retrieved ${new Date(history.retrievedAt).toLocaleString()}` : null].filter(Boolean).join(" · ")}
