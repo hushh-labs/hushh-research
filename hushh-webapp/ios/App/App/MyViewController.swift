@@ -300,6 +300,7 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
     private var networkOnline: Bool?
     private var safeAreaObservation: NSKeyValueObservation?
     private var lastPublishedSafeAreaTop: CGFloat?
+    private var lastPublishedSafeAreaBottom: CGFloat?
     private static let launchCoverSafetyTimeout: TimeInterval = 4
     private static let launchCoverFadeDuration: TimeInterval = 0.12
     private var navigationDelegateForwarder: HushhMainFrameNavigationDelegate?
@@ -318,7 +319,12 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
         localScheme = instanceConfiguration.localURL.scheme ?? "capacitor"
         initialAssetBasePath = instanceConfiguration.appLocation.path
         configuredServerURL = instanceConfiguration.serverURL
-        return super.webViewConfiguration(for: instanceConfiguration)
+        let config = super.webViewConfiguration(for: instanceConfiguration)
+        // Allow live Voice WebAudio playback to unlock cleanly in WKWebView
+        // without deadlocking iOS half-duplex capture when greeting audio starts.
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        return config
     }
 
     private func currentAssetBasePath() -> String {
@@ -462,9 +468,15 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
         // when its container reports a different safe area. Subtract the
         // WebView's window position so an already inset viewport stays at zero.
         let inset = NativeWebSafeArea.topInset(for: webView, in: window)
-        guard inset.isFinite, inset != lastPublishedSafeAreaTop else { return }
-        lastPublishedSafeAreaTop = inset
-        webView.evaluateJavaScript("document.documentElement.style.setProperty('--app-native-safe-area-top', '\(Double(inset))px')", completionHandler: nil)
+        if inset.isFinite, inset != lastPublishedSafeAreaTop {
+            lastPublishedSafeAreaTop = inset
+            webView.evaluateJavaScript("document.documentElement.style.setProperty('--app-native-safe-area-top', '\(Double(inset))px')", completionHandler: nil)
+        }
+        let bottomInset = max(0, window.safeAreaInsets.bottom)
+        if bottomInset.isFinite, bottomInset != lastPublishedSafeAreaBottom {
+            lastPublishedSafeAreaBottom = bottomInset
+            webView.evaluateJavaScript("document.documentElement.style.setProperty('--app-native-safe-area-bottom', '\(Double(bottomInset))px')", completionHandler: nil)
+        }
     }
 
     private func publishNetworkStatus() {
