@@ -32,6 +32,11 @@ import type { PkmUserConfirmation } from "@/lib/personal-knowledge-model/mutatio
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 
 import type { WalletCardPresentation, WalletArtworkRejection } from "@/lib/wallet/wallet-presentation-state";
+import {
+  normalizeVaultGovernance,
+  serializeVaultGovernance,
+  type VaultItemGovernance,
+} from "@/lib/pkm/vault-governance";
 
 export const WALLET_DOMAIN = "wallet";
 
@@ -44,6 +49,7 @@ export interface WalletCardSummary {
   expiryYear: number;
   issuingRegion: string;
   createdAt: string;
+  governance?: VaultItemGovernance;
 }
 
 export interface WalletCardSecrets {
@@ -148,6 +154,7 @@ function toSummary(cardId: string, value: unknown): WalletCardSummary | null {
     expiryYear: Number(value.expiry_year ?? 0),
     issuingRegion: String(value.issuing_region ?? ""),
     createdAt: String(value.created_at ?? ""),
+    governance: normalizeVaultGovernance(value.governance, "card"),
   };
 }
 
@@ -747,6 +754,45 @@ export class WalletService {
       cardholderName: secretsRecord.cardholder_name,
       artwork,
     };
+  }
+
+  static async updateCardGovernance(
+    params: VaultContextParams & {
+      cardId: string;
+      governance: Partial<VaultItemGovernance>;
+      surface: PkmUserConfirmation["surface"];
+      source: string;
+    },
+  ): Promise<VaultItemGovernance> {
+    let resolved = normalizeVaultGovernance(params.governance, "card");
+    await PersonalKnowledgeModelService.storeWalletDomain({
+      userId: params.userId,
+      vaultKey: params.vaultKey,
+      vaultOwnerToken: params.vaultOwnerToken,
+      scopePath: "summary",
+      explanation: "The owner updated access governance for a stored payment card.",
+      confirmation: {
+        confirmedByUser: true,
+        surface: params.surface,
+        source: params.source,
+      },
+      applyMutation: (base) => {
+        const next = isRecord(base) ? { ...base } : {};
+        const summary = isRecord(next.summary) ? { ...next.summary } : {};
+        const existing = summary[params.cardId];
+        if (isRecord(existing)) {
+          const current = normalizeVaultGovernance(existing.governance, "card");
+          resolved = normalizeVaultGovernance({ ...current, ...params.governance }, "card");
+          summary[params.cardId] = {
+            ...existing,
+            governance: serializeVaultGovernance(resolved),
+          };
+        }
+        next.summary = summary;
+        return next;
+      },
+    });
+    return resolved;
   }
 
   static async updateCardNickname(
