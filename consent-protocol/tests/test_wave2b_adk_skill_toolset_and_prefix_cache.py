@@ -32,6 +32,7 @@ from hushh_mcp.one_adk.skill_toolset import (
     ONE_SKILLS_DIR,
     OneSkillToolset,
     load_one_domain_skills,
+    load_voice_gateway_skill_instructions,
 )
 from hushh_mcp.one_adk.tool_scoping import (
     CLEAN_ROOT_TOOL_INVENTORY,
@@ -205,6 +206,25 @@ def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplica
         f"Expected >=50% reduction from {legacy_baseline} chars, got {len(current_instruction)}"
     )
     assert len(current_instruction.split()) <= 1_550
+
+    # Tier 0 immutable Root Kernel stays lean (above Vertex 2,048-token cache floor,
+    # well below the retired 39.5k-char monolith), while Live Audio pre-attaches the
+    # single-source app-navigation-and-voice-gateway SKILL.md from disk.
+    assert 8_192 <= len(agent_tree.ONE_IDENTITY_INSTRUCTION) <= 14_500, (
+        f"Tier 0 ONE_IDENTITY_INSTRUCTION out of budget: {len(agent_tree.ONE_IDENTITY_INSTRUCTION)} chars"
+    )
+    voice_skill = load_voice_gateway_skill_instructions()
+    assert voice_skill and voice_skill in agent_tree.ONE_VOICE_IDENTITY_INSTRUCTION
+    assert voice_skill not in agent_tree.ONE_IDENTITY_INSTRUCTION
+
+    # Tier 2 L3 references keep calendar-scheduling L2 crisp and zero em/en dash.
+    cal_skill = next(s for s in load_one_domain_skills() if s.name == "calendar-scheduling")
+    assert len(cal_skill.instructions) <= 6_500
+    cal_refs = ONE_SKILLS_DIR / "calendar-scheduling" / "references"
+    for ref_name in ("insights-changes-and-notes.md", "invitations-and-provenance.md"):
+        ref_text = (cal_refs / ref_name).read_text(encoding="utf-8")
+        assert len(ref_text) >= 400
+        assert "\u2014" not in ref_text and "\u2013" not in ref_text
 
     # Verify clean root inventory & zero duplicate tool names across hub & pod rosters.
     assert CLEAN_ROOT_TOOL_INVENTORY["progressive_skills"] == (

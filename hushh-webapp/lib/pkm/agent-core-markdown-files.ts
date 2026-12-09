@@ -206,7 +206,7 @@ export function defaultCoreAgentMarkdown(
   const tone = style?.tone ? OWNER_STYLE_TONE_LABEL[style.tone] : "Warm";
   const length = style?.length ? OWNER_STYLE_LENGTH_LABEL[style.length] : "Balanced";
   const language = style?.language ? OWNER_STYLE_LANGUAGE_LABEL[style.language] : "Automatic";
-  const avoidEmDashes = style?.avoid_em_dashes ? "Yes" : "No";
+  const avoidEmDashes = style?.avoid_em_dashes === false ? "No" : "Yes";
   const extraStyle = style?.owner_style_note?.trim() ? `\n- Standing note: ${style.owner_style_note.trim()}` : "";
 
   if (id === "style.md") {

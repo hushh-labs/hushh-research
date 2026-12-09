@@ -75,7 +75,7 @@ def _adk_context_cache_config(root_agent: Any) -> Any | None:
     if not supports_gemini_cache:
         return None
     return ContextCacheConfig(
-        min_tokens=4096,
+        min_tokens=2048,
         ttl_seconds=1800,
         cache_intervals=10,
         create_http_options=genai_types.HttpOptions(timeout=5000),

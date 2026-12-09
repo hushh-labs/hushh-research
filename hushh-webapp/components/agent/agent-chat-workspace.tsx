@@ -115,8 +115,14 @@ import {
 } from "@/components/agent/agent-structured-experience";
 import {
   AgentConnectorContinuationContext,
-  isSilentConnectorContinuationPrompt,
 } from "@/components/agent/connector-read-receipt";
+import {
+  getConnectorAdapter,
+  isHiddenContinuationMessage,
+  type ConnectorContinuationProvider,
+  type ConnectorContinuationSpec,
+} from "@/lib/connections/connector-adapter-registry";
+import { notifyCalendarConnectionChanged } from "@/lib/calendar/use-calendar-connection-status";
 import { CustomConnectorChatContext } from "@/components/agent/custom-connector-probe-card";
 import { vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
 import type { FinancialDomain } from "@/lib/kai/plaid-vault/types";
@@ -1641,17 +1647,22 @@ export function AgentChatWorkspace({
       window.removeEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
     };
   }, []);
-  // Chat cards and History's footer use Profile's connector destination
-  // without replacing the Chat workspace or its draft.
-  const calendarChatRecoveryRef = useRef<() => void>(() => undefined);
-  const calendarChatRecoveryBusy = useRef(false);
+  // Unified modular connector lifecycle controller backed by connector-adapter-registry.
+  const connectorContinueRef = useRef<(provider: ConnectorContinuationProvider) => void>(() => undefined);
+  const connectorInlineConnectRef = useRef<(provider: ConnectorContinuationProvider) => void>(() => undefined);
+  const connectorContinueBusyRef = useRef<Set<ConnectorContinuationProvider>>(new Set());
   const openConnectorSurface = useCallback((
     provider?: WorkspaceConnectorProvider,
     trigger?: HTMLButtonElement,
   ) => {
     if (trigger) historyDrawerTriggerRef.current = trigger;
-    if (provider === "calendar") {
-      calendarChatRecoveryRef.current();
+    const adapter = provider ? getConnectorAdapter(provider) : null;
+    if (adapter?.supportsInlineDirectiveConnect) {
+      if (trigger?.dataset.connectorAction === "continue") {
+        connectorContinueRef.current(adapter.provider);
+      } else {
+        connectorInlineConnectRef.current(adapter.provider);
+      }
       return;
     }
     // The pane is the one modal surface: leave the history drawer first.
@@ -1660,9 +1671,7 @@ export function AgentChatWorkspace({
     openProfilePane(
       window.location.pathname,
       window.location.search,
-      profileConnectorsLocation(
-        provider === "drive" ? "google_drive" : provider === "gmail" ? "gmail" : null,
-      ),
+      profileConnectorsLocation(adapter?.profileConnectorId ?? null),
       { returnsToOrigin: true, returnFocus: trigger },
     );
   }, []);
@@ -3999,14 +4008,27 @@ export function AgentChatWorkspace({
         if (cancelled || !isCurrent()) return;
         const pending = pendingSpecialistDirectiveRef.current;
         if (outcome === "connected") {
-          if (pending && ownsDirective(pending)) {
+          const directiveStillActive = Boolean(pending && ownsDirective(pending));
+          if (directiveStillActive && pending) {
             settleConnectorMessage(pending);
             setPendingSpecialistDirective(current => ownsDirective(current) ? null : current);
           } else if (!sourceDirective) {
             setPendingSpecialistDirective(null);
           }
           toast.success(kind === "calendar" ? "Calendar access updated." : inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
-          if (kind === "calendar") calendarChatRecoveryRef.current();
+          if (kind === "calendar") {
+            notifyCalendarConnectionChanged(ownerId);
+            if ((directiveStillActive || !sourceDirective) && conversationIdRef.current) {
+              connectorContinueRef.current("calendar");
+            }
+          } else {
+            if (typeof onboardingGmail.refreshStatus === "function") {
+              void onboardingGmail.refreshStatus({ force: true }).catch(() => undefined);
+            }
+            if (!sourceDirective && conversationIdRef.current) {
+              connectorContinueRef.current("gmail");
+            }
+          }
         } else if (outcome === "failed") {
           if (!sourceDirective || (pending && ownsDirective(pending))) {
             toast.error(inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
@@ -4025,6 +4047,13 @@ export function AgentChatWorkspace({
       // not yet include gmail.modify; never start a grant they would reject.
       setPendingSpecialistDirective(null);
       addErrorMessage("Allow Gmail changes from One on the web for now.");
+    }
+  };
+  connectorInlineConnectRef.current = (provider: ConnectorContinuationProvider) => {
+    if (provider === "calendar") {
+      runDirectiveConnect("calendar");
+    } else if (provider === "gmail") {
+      runDirectiveConnect("gmail_read");
     }
   };
 
@@ -7486,6 +7515,7 @@ export function AgentChatWorkspace({
       ...(mediaAttachments.length ? { mediaAttachments } : {}),
       timestamp,
       sentAtMs,
+      ...(options.connectorContinuation?.hidden ? { hiddenContinuation: true } : {}),
       gmailInformationRequestWorkflowId: options.gmailInformationRequestWorkflowId,
       calendarMeeting: options.calendarMeeting,
     };
@@ -7971,6 +8001,7 @@ export function AgentChatWorkspace({
         timeZoneOverride: options.timeZoneOverride,
         attachments,
         ...(mediaAttachments.length ? { mediaAttachments } : {}),
+        ...(options.connectorContinuation ? { connectorContinuation: options.connectorContinuation } : {}),
         messageId: options.queuedPrompts?.[0]?.id,
         conversationId: turnConversationId,
         vaultOwnerToken: token,
@@ -9532,7 +9563,7 @@ export function AgentChatWorkspace({
     personSelectionHandle?: string,
     options: Pick<
       AgentRunTurnOptions,
-      "deferPkmContext" | "driveSearchSelection" | "attachments" | "mediaAttachments" | "calendarMeeting" | "timeZoneOverride" | "directLocationComposer" | "locationShareSubmission"
+      "deferPkmContext" | "driveSearchSelection" | "attachments" | "mediaAttachments" | "calendarMeeting" | "timeZoneOverride" | "directLocationComposer" | "locationShareSubmission" | "connectorContinuation"
     > & { offerToLiveTurn?: boolean } = {},
   ) => {
     const chatEpoch = chatSessionRef.current.value;
@@ -9551,14 +9582,15 @@ export function AgentChatWorkspace({
       deferPkmContext: options.deferPkmContext,
       driveSearchSelection: options.driveSearchSelection,
       timeZoneOverride: options.timeZoneOverride,
+      connectorContinuation: options.connectorContinuation,
       gmailInformationRequestWorkflowId: gmailKycReplyRequest?.workflow_id,
       // A reply supplies owner facts for Soul, not structured identity writes.
       // Once a draft is on screen, a follow-up revises that draft
       // instead ("remove the account number"), so it confirms no save.
       kycInformationSaveConfirmed:
         Boolean(gmailKycReplyRequest?.workflow_id) && !emailDraftOpen,
-      // Plain typed text only; a picker choice or file attachment keeps its own turn.
-      joinable: hasChatAccess && !mediaAttachments.length && !personSelectionHandle && !options.calendarMeeting && !options.timeZoneOverride,
+      // Plain typed text only; a picker choice, file attachment, or hidden connector continuation keeps its own turn.
+      joinable: hasChatAccess && !mediaAttachments.length && !personSelectionHandle && !options.calendarMeeting && !options.timeZoneOverride && !options.connectorContinuation,
       placement: "waiting",
     };
     const operation: QueuedWorkspaceOperation = {
@@ -9603,6 +9635,7 @@ export function AgentChatWorkspace({
             deferPkmContext: current.deferPkmContext,
             driveSearchSelection: current.driveSearchSelection,
             timeZoneOverride: current.timeZoneOverride,
+            connectorContinuation: current.connectorContinuation,
             gmailInformationRequestWorkflowId: options.calendarMeeting ? undefined : current.gmailInformationRequestWorkflowId,
             kycInformationSaveConfirmed: options.calendarMeeting ? false : current.kycInformationSaveConfirmed,
           });
@@ -10349,23 +10382,31 @@ export function AgentChatWorkspace({
     });
   };
 
-  calendarChatRecoveryRef.current = () => {
-    if (pendingSpecialistDirective?.delegateAgentId === "agent_calendar" &&
-        pendingSpecialistDirective.directive.payload.type === "calendar.execute_proposal") {
+  connectorContinueRef.current = (provider: ConnectorContinuationProvider) => {
+    const adapter = getConnectorAdapter(provider);
+    if (
+      provider === "calendar" &&
+      pendingSpecialistDirective?.delegateAgentId === "agent_calendar" &&
+      pendingSpecialistDirective.directive.payload.type === "calendar.execute_proposal"
+    ) {
       toast.info("Review the Calendar proposal in this conversation before continuing.", { className: calendarType.toast });
       return;
     }
     if (!conversationIdRef.current) {
-      toast.info("Open the conversation containing your Calendar request to continue.", { className: calendarType.toast });
+      toast.info(`Open the conversation containing your ${adapter.label} request to continue.`, provider === "calendar" ? { className: calendarType.toast } : undefined);
       return;
     }
-    if (calendarChatRecoveryBusy.current || isChatLoading || isStreaming || isToolWorking) return;
-    calendarChatRecoveryBusy.current = true;
-    // Re-enter the existing typed tools with this conversation's context.
-    // Authorization is not confirmation: the backend proposal executor still
-    // requires a new, explicit review confirmation before any write.
-    void runAgentTurn("Continue my pending Calendar request in this conversation. Check the connected account and the permissions required for that request. If access is missing, show the inline authorization action. If the request changes Calendar, show its proposal for my review; do not execute it yet.")
-      .finally(() => { calendarChatRecoveryBusy.current = false; });
+    if (connectorContinueBusyRef.current.has(provider) || isChatLoading || isStreaming || isToolWorking) return;
+    connectorContinueBusyRef.current.add(provider);
+    const spec = adapter.buildContinuation();
+    // Re-enter the existing typed tools with this conversation's context and typed
+    // hidden-continuation metadata so reload hides the resume turn deterministically.
+    void runAgentTurn(spec.prompt, {
+      source: "typed",
+      connectorContinuation: { provider: spec.provider, hidden: true },
+    }).finally(() => {
+      connectorContinueBusyRef.current.delete(provider);
+    });
   };
 
   const submitComposerText = async (
@@ -10821,9 +10862,7 @@ export function AgentChatWorkspace({
   });
   const visibleMessages = dedupeAdjacentAgentMessages(
     messages.map(message => message.receiptPrivate && (message.receiptPrivate.ownerId !== applicationOwnerId || !isVaultUnlocked || !vaultKey || message.receiptPrivate.vaultEpoch !== vaultSessionEpoch || message.receiptPrivate.conversationId !== conversationId || message.receiptPrivate.expiresAt <= Date.now()) ? redactReceiptAnswer(message) : message).filter((message) => {
-      if (message.id === "agent-greeting" || (
-        message.role === "user" && !message.attachments?.length && isSilentConnectorContinuationPrompt(message.text)
-      )) return false;
+      if (message.id === "agent-greeting" || isHiddenContinuationMessage(message)) return false;
       if (isEmptySettledAssistantMessage(message, liveNativeVisual)) {
         return false;
       }
@@ -10939,11 +10978,11 @@ export function AgentChatWorkspace({
         activeControlTurnId: responseControls === "onboarding" ? chatOnboarding.activeControlTurnId : null,
         busy: chatOnboarding.busy || openingOnboardingRoute || responseActionBusy,
         isActiveTurn: (turn) => latestResponseScope.current === responseScope &&
-          responseControls === "onboarding" && !onboardingRouteLaunching.current && !calendarChatRecoveryBusy.current &&
+          responseControls === "onboarding" && !onboardingRouteLaunching.current && connectorContinueBusyRef.current.size === 0 &&
           !responseActionBusy && chatOnboarding.isActiveTurn(turn),
         onChip: (turn, chipId) => {
           if (latestResponseScope.current === responseScope && responseControls === "onboarding" &&
-            !onboardingRouteLaunching.current && !calendarChatRecoveryBusy.current && !responseActionBusy)
+            !onboardingRouteLaunching.current && connectorContinueBusyRef.current.size === 0 && !responseActionBusy)
             chatOnboarding.onChip(turn, chipId);
         },
       }}
@@ -12497,8 +12536,13 @@ export function AgentChatWorkspace({
     () =>
       hasChatAccess && !isStreaming
         ? {
-            continueAfterConnectorSync: (prompt: string) => {
-              enqueuePromptRef.current(prompt);
+            continueAfterConnectorSync: (continuation: ConnectorContinuationSpec) => {
+              enqueuePromptRef.current(continuation.prompt, undefined, {
+                connectorContinuation: {
+                  provider: continuation.provider,
+                  hidden: continuation.hidden,
+                },
+              });
             },
           }
         : null,
@@ -13218,11 +13262,7 @@ export function AgentChatWorkspace({
                   message.locationComposerProposal && !message.restoredFromHistory &&
                   liveLocationOrigin.current?.id === message.locationChatProposal?.id && liveLocationOrigin.current?.current();
                 const liveLocationConversation = (locationConversation || resumedLocation) && (freshLocation || resumedLocation);
-                if (
-                  message.role === "user" &&
-                  !message.attachments?.length &&
-                  isSilentConnectorContinuationPrompt(message.text)
-                ) {
+                if (isHiddenContinuationMessage(message)) {
                   return null;
                 }
                 return (

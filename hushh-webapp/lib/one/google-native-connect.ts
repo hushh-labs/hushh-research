@@ -202,7 +202,20 @@ export async function sendConnectorCredentialToAgent(
   } catch (error) {
     const value = error instanceof Error ? ('code' in error ? String(error.code) : error.message) : '';
     const code = value === 'POD_VAULT_SESSION_CHANGED' ? 'PRIVATE_AGENT_UNLOCK_REQUIRED' : value;
-    return { ok: false, code: ['DEVICE_UNSUPPORTED', 'POD_OWNER_CHANGED', 'PRIVATE_AGENT_UNLOCK_REQUIRED', 'OWNER_SESSION_REQUIRED', 'AGENT_KEY_MISMATCH'].includes(code) ? code : 'AGENT_UNREACHABLE' };
+    return {
+      ok: false,
+      code: [
+        'DEVICE_UNSUPPORTED',
+        'POD_OWNER_CHANGED',
+        'PRIVATE_AGENT_UNLOCK_REQUIRED',
+        'OWNER_SESSION_REQUIRED',
+        'AGENT_KEY_MISMATCH',
+        'CONTACTS_OWNER_CLOUD_ONLY',
+        'CONNECTOR_CUSTODY_UNSUPPORTED',
+      ].includes(code)
+        ? code
+        : 'AGENT_UNREACHABLE',
+    };
   }
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (response.ok && body?.status === "connected") return { ok: true, status: "connected", ...(typeof body.accountId === 'string' && /^[a-f0-9]{32}$/.test(body.accountId) ? { accountId: body.accountId } : {}), ...(body.legacyCleanup === 'unconfirmed' ? { legacyCleanup: 'unconfirmed' as const } : {}) };
@@ -390,9 +403,10 @@ export function connectRefusalMessage(code: string, connectorName: string): stri
     case 'GOOGLE_TRANSITION_CONNECTION_CHANGED': return `Your Google connection changed. Review it again before continuing.`;
     case 'GOOGLE_TRANSITION_PRIVATE_POD_REQUIRED': return `Set up your private agent before connecting Google.`;
     case 'CONTACTS_OWNER_CLOUD_ONLY': return `Google Contacts is available when your private agent runs in your own cloud.`;
+    case 'CONNECTOR_CUSTODY_UNSUPPORTED': return `${connectorName} requires a Personal Sandbox or owner-cloud private agent. Switch your agent placement and try again.`;
     case 'DEVICE_UNSUPPORTED': return `This app cannot protect the Google connection on this device. Update the app and try again.`;
-    case 'OWNER_SESSION_REQUIRED':
-    case 'AGENT_KEY_MISMATCH': return `Your private agent's identity could not be verified. Refresh its connection and try again.`;
+    case 'OWNER_SESSION_REQUIRED': return `Your private agent session needs to be refreshed. Re-unlock your vault and try again.`;
+    case 'AGENT_KEY_MISMATCH': return `Your private agent's verification key changed. Refresh its connection and try again.`;
     case 'POD_OWNER_CHANGED': return `Your signed-in account changed. Start connecting again.`;
     case "SCOPE_NOT_GRANTED": return `Google did not grant access to ${connectorName}. Try again and allow access.`;
     case "REFRESH_TOKEN_MISSING": return `Google did not give your agent lasting access. Try again.`;
