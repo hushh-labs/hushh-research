@@ -170,9 +170,9 @@ export function useLifecycleEmailPreference(userId: string | null) {
     });
   };
 
-  const save = async (draft?: LifecycleEmailDraft) => {
+  const save = async (draft?: LifecycleEmailDraft): Promise<boolean> => {
     if (!canAct() || action !== scope.action || !visible.value || visible.loading || scope.saving) {
-      return;
+      return false;
     }
     const nextDraft: LifecycleEmailDraft = draft ?? {
       actionRemindersEnabled: visible.actionRemindersDraft,
@@ -225,6 +225,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
           saved: true,
         }));
       }
+      return true;
     } catch (error) {
       if (isCurrent()) {
         const verificationRequired = error instanceof EmailVerificationRequired;
@@ -243,6 +244,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
               : "Reminder preferences were not confirmed. Retry before choosing again.",
         }));
       }
+      return false;
     } finally {
       if (isCurrent()) scope.saving = false;
     }

@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
+import { EmailOptInBanner } from "@/components/account/email-optin-banner";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import {
   LocationFunnelObserver,
@@ -156,7 +157,10 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
       {funnelObserver}
       <VaultLockGuard>
         <LocationVaultUnlockedObserver />
-        <PhoneMandateGuard>{children}</PhoneMandateGuard>
+        <PhoneMandateGuard>
+          {children}
+          <EmailOptInBanner />
+        </PhoneMandateGuard>
       </VaultLockGuard>
     </>
   );
