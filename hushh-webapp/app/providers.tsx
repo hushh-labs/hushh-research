@@ -30,6 +30,7 @@ import {
 } from "react";
 import { AuthProvider } from "@/lib/firebase";
 import { useReferralPresence } from "@/lib/referral/use-referral-presence";
+import { reconcileRuntimeEnvironmentBoundary } from "@/lib/runtime/environment-boundary";
 import { ContactInvitationSessionProvider } from "@/components/connections/contact-invitation-session-provider";
 import { AzureReturnBootRecovery } from "@/components/connections/azure-return-boot-recovery";
 
@@ -1217,6 +1218,12 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
 }
 
 export function Providers({ children, enableRetainedPrimaryTabs = false }: ProvidersProps) {
+  // Enforce environment-boundary storage isolation synchronously before
+  // AuthProvider/VaultProvider read any persisted session, onboarding, or
+  // vault cache after an in-place UAT -> Dark Production upgrade.
+  if (typeof window !== "undefined") {
+    reconcileRuntimeEnvironmentBoundary();
+  }
   return (
     <>
       <ProvidersRootNavigationEffects />

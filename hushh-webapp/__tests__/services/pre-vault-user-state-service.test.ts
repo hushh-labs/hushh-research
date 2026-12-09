@@ -233,6 +233,27 @@ describe("PreVaultUserStateService.bootstrapState", () => {
     ).toMatchObject({ userId, setupCompleted: true });
   });
 
+  it("does not self-heal setupCompleted when the backend explicitly reports hasVault=false", async () => {
+    const userId = "bootstrap-no-vault-no-heal-user";
+    getIdTokenMock.mockResolvedValue("firebase-token");
+    OneSetupCompletionHintService.markResolved(userId);
+    apiJsonMock.mockResolvedValueOnce({
+      userId,
+      hasVault: false,
+      vaultStatus: "placeholder",
+      setupCompleted: false,
+    });
+
+    await PreVaultUserStateService.bootstrapState(userId);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // A brand-new account with no vault in the active environment (e.g. after
+    // switching from UAT to Dark Production) must never have setupCompleted=true
+    // written to the backend from a stale device latch.
+    expect(apiJsonMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not self-heal when the backend read is unknown (null)", async () => {
     const userId = "bootstrap-null-no-heal-user";
     getIdTokenMock.mockResolvedValue("firebase-token");

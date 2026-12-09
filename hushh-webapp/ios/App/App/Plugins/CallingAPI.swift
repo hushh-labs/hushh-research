@@ -30,7 +30,7 @@ final class CallingAPI {
     /// Resolve application ownership before touching owner-scoped Keychain state.
     static func admitted(user: User, origin: URL) async throws -> CallingAPI {
         func current() throws {
-            guard !Task.isCancelled, Auth.auth().currentUser === user else { throw CallingError.cancelled }
+            guard !Task.isCancelled, HushhFirebaseIdentity.auth.currentUser === user else { throw CallingError.cancelled }
         }
         try current()
         let token = try await user.getIDToken()
@@ -62,7 +62,7 @@ final class CallingAPI {
         identity = try CallingIdentity(owner: principal.ownerId, origin: origin.absoluteString)
     }
     func check() throws {
-        guard !closed, Auth.auth().currentUser === user else { throw CallingError.cancelled }
+        guard !closed, HushhFirebaseIdentity.auth.currentUser === user else { throw CallingError.cancelled }
     }
     func close() { closed = true; session.invalidateAndCancel() }
 
