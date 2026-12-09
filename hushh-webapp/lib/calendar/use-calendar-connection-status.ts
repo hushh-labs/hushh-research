@@ -11,6 +11,17 @@ import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const MAX_SETTLED_CALENDAR_SNAPSHOTS = 8;
 const settledCalendarStatuses = new Map<string, GoogleCalendarStatus>();
+const calendarStatusListeners = new Set<(userId: string | null) => void>();
+
+export function notifyCalendarConnectionChanged(userId: string | null = null): void {
+  if (userId) {
+    const key = calendarCacheKey(userId);
+    if (key) settledCalendarStatuses.delete(key);
+  }
+  for (const listener of calendarStatusListeners) {
+    listener(userId);
+  }
+}
 
 function calendarCacheKey(userId: string | null): string | null {
   if (!userId) return null;
@@ -117,6 +128,18 @@ export function useCalendarConnectionStatus({
   useEffect(() => {
     if (canLoad && (!current || !snapshot.loading)) void load();
   }, [canLoad, current, load]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!canLoad || !userId) return;
+    const handleChange = (changedUserId: string | null) => {
+      if (changedUserId && changedUserId !== userId) return;
+      void load();
+    };
+    calendarStatusListeners.add(handleChange);
+    return () => {
+      calendarStatusListeners.delete(handleChange);
+    };
+  }, [canLoad, userId, load]);
 
   const status = current ? snapshot.status : warmStatus ?? null;
   const loaded = current ? snapshot.loaded : warmStatus !== undefined;

@@ -1,5 +1,6 @@
 import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import type { AgentTextAttachment } from "@/lib/agent/large-text-attachment";
+import type { ConnectorContinuationWirePayload } from "@/lib/connections/connector-adapter-registry";
 import type { DriveSearchSelection } from "@/lib/services/drive-search-service";
 
 export type QueuedAgentPrompt = {
@@ -31,6 +32,8 @@ export type QueuedAgentPrompt = {
   driveSearchSelection?: DriveSearchSelection;
   /** Exact Calendar zone for this one queued turn; never visible prompt copy. */
   timeZoneOverride?: string;
+  /** Typed hidden connector continuation envelope; never merges into visible typed prompts. */
+  connectorContinuation?: ConnectorContinuationWirePayload;
   /**
    * Only plain typed text may join One's running turn or share a turn with
    * other queued messages. A prompt that carries its own per-turn authority

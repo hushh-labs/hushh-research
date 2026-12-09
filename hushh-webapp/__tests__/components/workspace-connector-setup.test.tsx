@@ -161,7 +161,9 @@ describe("Workspace connector setup card", () => {
       );
 
       const label = provider === "drive" ? "Drive" : provider === "gmail" ? "Gmail" : "Calendar";
-      fireEvent.click(screen.getByRole("button", { name: `Connect ${label}` }));
+      const button = screen.getByRole("button", { name: `Connect ${label}` });
+      expect(button).toHaveAttribute("data-connector-action", "connect");
+      fireEvent.click(button);
       expect(onOpenConnections).toHaveBeenCalledWith(provider, expect.any(HTMLButtonElement));
       expect(screen.getByText(/Connecting does not share information with anyone/)).toBeInTheDocument();
     },
@@ -216,7 +218,9 @@ describe("Workspace connector setup card", () => {
     expect(screen.queryByText("Connect Calendar to continue")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Continue in chat" })).not.toBeInTheDocument();
     rerender(card(true));
-    fireEvent.click(screen.getByRole("button", { name: "Continue in chat" }));
+    const continueButton = screen.getByRole("button", { name: "Continue in chat" });
+    expect(continueButton).toHaveAttribute("data-connector-action", "continue");
+    fireEvent.click(continueButton);
     expect(onOpenConnections).toHaveBeenCalledWith("calendar", expect.any(HTMLButtonElement));
     calendarState.connected = false;
   });
@@ -268,7 +272,11 @@ describe("Workspace connector setup card", () => {
     await waitFor(() => expect(plaidState.wikiSync).toHaveBeenCalledOnce());
     await waitFor(() =>
       expect(continueAfterConnectorSync).toHaveBeenCalledWith(
-        expect.stringContaining("First Platypus Bank"),
+        expect.objectContaining({
+          provider: "plaid",
+          hidden: true,
+          prompt: expect.stringContaining("First Platypus Bank"),
+        }),
       ),
     );
 
@@ -333,7 +341,11 @@ describe("Workspace connector setup card", () => {
     await waitFor(() => expect(locationBusMock.request).toHaveBeenCalledOnce());
     await waitFor(() =>
       expect(continueAfterConnectorSync).toHaveBeenCalledWith(
-        expect.stringContaining("Location access is now allowed"),
+        expect.objectContaining({
+          provider: "location",
+          hidden: true,
+          prompt: expect.stringContaining("Location access is now allowed"),
+        }),
       ),
     );
     expect(screen.getByTestId("turn-location-permission-card")).toHaveTextContent(
