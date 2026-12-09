@@ -16,7 +16,6 @@ import asyncio
 import logging
 import math
 import os
-import re
 import threading
 import time
 import urllib.parse
@@ -31,7 +30,7 @@ from hushh_mcp.consent.token import validate_token
 from hushh_mcp.constants import ConsentScope
 from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.runtime import get_market_runtime
-from hushh_mcp.market_data.yahoo_chart import add_chart_history
+from hushh_mcp.market_data.yahoo_chart import add_chart_history, yahoo_listing_symbol
 from hushh_mcp.observability.market_provider_calls import record_provider_url
 from hushh_mcp.services.fmp_call_budget import is_budget_critical, record_fmp_call
 from hushh_mcp.services.market_refresh_policy import (
@@ -765,7 +764,9 @@ async def _fetch_finnhub_peers(ticker: str) -> List[str]:
         return peers
 
 
-async def _fetch_yfinance_quote(ticker: str, *, timeout_seconds: float = 3.5) -> Dict[str, Any]:
+async def _fetch_yfinance_quote(
+    ticker: str, *, timeout_seconds: float = 3.5, require_price: bool = True
+) -> Dict[str, Any]:
     try:
         import yfinance as yf
     except ImportError as exc:
@@ -786,6 +787,11 @@ async def _fetch_yfinance_quote(ticker: str, *, timeout_seconds: float = 3.5) ->
 
     if not info:
         raise RuntimeError("yfinance_empty_payload")
+    reported_symbol = str(info.get("symbol") or "").strip().upper()
+    if reported_symbol and yahoo_listing_symbol(reported_symbol) != yahoo_listing_symbol(
+        ticker.upper()
+    ):
+        raise RuntimeError("yfinance_symbol_mismatch")
 
     payload = {
         "ticker": ticker.upper(),
@@ -838,7 +844,7 @@ async def _fetch_yfinance_quote(ticker: str, *, timeout_seconds: float = 3.5) ->
         "ttl_seconds": 60,
         "is_stale": False,
     }
-    if not payload["price"] or payload["price"] <= 0:
+    if require_price and (not payload["price"] or payload["price"] <= 0):
         raise RuntimeError("yfinance_invalid_quote")
     return payload
 
@@ -1001,9 +1007,7 @@ async def _fetch_yahoo_quotes(
 
     # Yahoo uses dashes for US A/B share classes. Exchange suffixes such as
     # .L and .NS are part of the provider symbol and must retain their dots.
-    provider_symbols = {
-        symbol: re.sub(r"^([A-Z]{1,5})\.([AB])$", r"\1-\2", symbol) for symbol in symbols
-    }
+    provider_symbols = {symbol: yahoo_listing_symbol(symbol) for symbol in symbols}
     timeout = httpx.Timeout(connect=4.0, read=_YAHOO_FAST_TIMEOUT_SECONDS, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
     semaphore = asyncio.Semaphore(_YAHOO_CHART_CONCURRENCY)
@@ -1078,7 +1082,7 @@ async def _fetch_yahoo_quotes(
 
 async def _legacy_fetch_market_company_facts(symbol: str) -> Dict[str, Any]:
     """Public company facts, independent of the price-only quote cache."""
-    quote = await _fetch_yfinance_quote(symbol, timeout_seconds=8.0)
+    quote = await _fetch_yfinance_quote(symbol, timeout_seconds=8.0, require_price=False)
 
     def finite(field: str, *, positive: bool = False) -> float | None:
         value = quote.get(field)
@@ -1094,6 +1098,7 @@ async def _legacy_fetch_market_company_facts(symbol: str) -> Dict[str, Any]:
 
     return {
         "symbol": symbol,
+        "currency": quote.get("currency") or None,
         "company_name": str(quote.get("company_name") or "").strip() or None,
         "sector": str(quote.get("sector") or "").strip() or None,
         "industry": str(quote.get("industry") or "").strip() or None,

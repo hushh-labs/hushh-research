@@ -9,6 +9,7 @@ import { useKaiCompanyNews } from "@/lib/kai/use-kai-company-news";
 import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { loadPublicStockQuote } from "@/lib/services/public-stock-quote";
 import { useVault } from "@/lib/vault/vault-context";
+import { useMoverCompanyFacts } from "@/lib/kai/use-mover-company-facts";
 
 export type MarketMoverSelection = { row: OneMarketDisplayRow; market: "US" | "IN" };
 
@@ -21,6 +22,7 @@ export function MarketMoverDetailSurface({ selection, userId, onClose, footer, h
 }) {
   const { vaultOwnerToken } = useVault();
   const market = selection?.market ?? "US";
+  const { facts, loading } = useMoverCompanyFacts(userId, market, selection?.row.symbol);
   const loadData = useKaiCompanyNews(userId, vaultOwnerToken);
   const loadCompanyNews = useCallback((symbol: string, signal: AbortSignal) =>
     loadData(symbol, signal, market), [loadData, market]);
@@ -38,9 +40,12 @@ export function MarketMoverDetailSurface({ selection, userId, onClose, footer, h
     >
       {selection ? (
         <StockDetailContent
-          key={market + ":" + selection.row.symbol}
+          key={JSON.stringify([userId, market, selection.row.symbol])}
           market={market}
           marketMover
+          facts={facts}
+          factsLoading={loading}
+          quoteCurrency={selection.row.currency}
           row={toMoverQuoteRow(selection.row)}
           loadHistory={historyLoader ?? localHistory}
           loadQuote={market === "US" ? loadPublicStockQuote : undefined}
