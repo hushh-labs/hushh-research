@@ -15,6 +15,7 @@ import {
   ONE_RUNTIME_SETUP_PREREQUISITE_ID,
 } from "@/lib/onboarding/setup-capability-ids";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
+import { notifyReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 export type VaultStatus = "placeholder" | "active";
 
@@ -502,6 +503,9 @@ export class PreVaultUserStateService {
       normalized,
       CACHE_TTL.SESSION,
     );
+    if (updates.setupCompleted === true && normalized.setupCompleted === true) {
+      notifyReferralPresenceEligibilityChanged(userId);
+    }
     return normalized;
   }
 

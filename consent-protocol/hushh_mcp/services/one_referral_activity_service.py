@@ -28,6 +28,11 @@ def record_score(
 ):
     if points <= 0:
         return
+    from hushh_mcp.services.one_referral_period_service import active_period
+
+    if active_period(connection):
+        # The new period awards only through atomic completion receipts.
+        return
     connection.execute(
         text("""
         INSERT INTO one_referral_score_events
@@ -243,7 +248,7 @@ def get_transaction_history(user_id: str, before_id: int | None = None, limit: i
     with get_db_connection() as connection:
         rows = connection.execute(
             text("""
-            SELECT id,event_type,points,coins,created_at FROM one_referral_score_events
+            SELECT id,event_type,points,coins,created_at FROM one_referral_visible_scores
              WHERE user_id=:uid AND (:before IS NULL OR id<:before)
              ORDER BY id DESC LIMIT :limit
         """),
@@ -270,7 +275,7 @@ def get_balances(user_id: str) -> dict:
         row = connection.execute(
             text("""
           SELECT COALESCE(SUM(points),0) AS points
-            FROM one_referral_score_events WHERE user_id=:uid
+            FROM one_referral_visible_scores WHERE user_id=:uid
         """),
             {"uid": user_id},
         ).fetchone()
