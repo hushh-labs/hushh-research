@@ -122,6 +122,24 @@ def test_private_suggestions_owner_http_filters_before_inference(task_owner):
     assert "Disabled source" not in prompt and "Existing task" not in prompt
 
 
+def test_private_suggestions_match_saved_tasks_on_dev(task_owner, monkeypatch):
+    app, runner = task_owner
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    response = app.client.post(
+        TASK_URL,
+        json={
+            "allow_model_processing": True,
+            "goal": {"title": "Rehearse the demo", "outcome": "Give a five-minute demo"},
+            "candidates": [{"ref": "s1", "title": "Plan the demo"}],
+        },
+        headers={"Authorization": "Bearer owner-fixture"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.json()["items"][0]["source_ref"] == "s1"
+    assert '"saved_task_candidates"' in runner.call_args.kwargs["prompt"]
+
+
 @pytest.mark.parametrize(
     "headers", [{}, {"X-Consent-Token": "hub-token"}, {"Authorization": "Bearer foreign"}]
 )

@@ -346,6 +346,23 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   repeated runs. Unit tests prove validators/authority only; the default-off
   rollout is not qualified until live model and real-provider rehearsals pass.
 
+### Declared: Saved task relevance for a goal
+
+- Owner: the existing `one_todo_suggestions` single-turn agent in
+  `hushh_mcp/agents/one/agent.yaml`. It ranks offered saved-task titles against
+  the current goal and can abstain.
+- Output: the existing `TaskSuggestions` schema. The editor uses the ordered
+  `source_ref` values to display the original saved-task records.
+- Validators bound the goal and candidate titles, reject duplicate or unoffered
+  refs, require an explicit owner request and revalidate the current owner before
+  returning. The additive request is Dev-only. Shared and owner-direct private
+  placement use their existing admission. The request reads no stored source,
+  writes no links and adds no information to Chat history.
+- Live eval before promotion: compare distinct and ambiguous goals against
+  closely related, superficially similar, and unrelated saved tasks. Include a
+  no-match case, owner edits and prompt-like titles. Verify that closing or
+  changing the review discards late results and saving links only selected tasks.
+
 ### Declared: Drive request package assessment
 
 - Owner: the existing Documents `agent_documents_suggestions` gene, with explicit

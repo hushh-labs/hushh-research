@@ -212,7 +212,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       {!workspace && !loadError ? <HelperText role="status">Loading your goals…</HelperText> : null}
       {draft ? (
         <SurfaceCard>
-          <GoalEditor key={draft.id} initial={draft.initial} tasks={tasks} editing={Boolean(draft.goal)}
+          <GoalEditor key={draft.id} initial={draft.initial} tasks={tasks} owner={credentials} editing={Boolean(draft.goal)}
             saving={saving} error={error} onSave={savePlan} onCancel={cancelDraft} />
         </SurfaceCard>
       ) : selected ? (
