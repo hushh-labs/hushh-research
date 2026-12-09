@@ -22,6 +22,7 @@ export function MailFollowups({
   draftFailure,
   onWhy,
   onDraft,
+  onDraftIntent,
   onRetry,
   onReconnect,
   onUnlock,
@@ -33,6 +34,7 @@ export function MailFollowups({
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  onDraftIntent?: (request: DraftRequest) => void;
   onRetry: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
@@ -100,6 +102,7 @@ export function MailFollowups({
                 failure={draftFailure?.key === item.id ? draftFailure.message : null}
                 onWhy={onWhy}
                 onDraft={onDraft}
+                onDraftIntent={onDraftIntent}
               />
             ))}
           </ul>

@@ -4,7 +4,7 @@
  * empty read is never worded as the same thing.
  */
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MailBriefSections, type MailBriefSectionsProps } from "@/components/gmail/mail-brief";
@@ -661,5 +661,38 @@ describe("freshness", () => {
   it("claims no time before a read has succeeded", () => {
     render(<MailBriefSections {...props({ brief: part<MailBrief>(null, { status: "loading" }) })} />);
     expect(screen.queryByTestId("brief-updated")).toBeNull();
+  });
+});
+
+describe("reaching for a draft button", () => {
+  it("hints once a mouse is over it, the keyboard is on it or a finger goes down, and never sends anything", () => {
+    const onDraftIntent = vi.fn();
+    const onDraft = vi.fn();
+    render(<MailBriefSections {...props({ onDraftIntent, onDraft })} />);
+    const button = screen.getByTestId("attention-action");
+
+    // jsdom has no PointerEvent, so the pointer type is put on the event the way a browser would.
+    const pointer = (make: typeof createEvent.pointerOver, pointerType: string) => {
+      const event = make(button);
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      fireEvent(button, event);
+    };
+    pointer(createEvent.pointerOver, "touch");
+    expect(onDraftIntent).not.toHaveBeenCalled();
+    pointer(createEvent.pointerOver, "mouse");
+    fireEvent.focus(button);
+    pointer(createEvent.pointerDown, "touch");
+
+    expect(onDraftIntent).toHaveBeenCalledTimes(3);
+    expect(onDraftIntent).toHaveBeenCalledWith(expect.objectContaining({ key: "att_a", sourceId: sid("a") }));
+    expect(onDraft).not.toHaveBeenCalled();
+  });
+
+  it("is left alone where no surface asked for it", () => {
+    render(<MailBriefSections {...props()} />);
+    expect(() => {
+      fireEvent.pointerEnter(screen.getByTestId("attention-action"), { pointerType: "mouse" });
+      fireEvent.focus(screen.getByTestId("attention-action"));
+    }).not.toThrow();
   });
 });
