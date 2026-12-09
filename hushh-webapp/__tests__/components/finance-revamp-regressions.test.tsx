@@ -22,6 +22,11 @@ import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache
 import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
 import type { AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { prepareStockDebate } from "@/lib/kai/prepare-stock-debate";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
+import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { KaiProfileService } from "@/lib/services/kai-profile-service";
 
 describe("Finance revamp regressions", () => {
   it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
@@ -433,6 +438,114 @@ describe("Finance revamp regressions", () => {
       writeSpy.mockRestore();
       readSpy.mockRestore();
       clearPortfolioReviewMemoryCache();
+    }
+  });
+
+  it("keeps StockDetailContent spot price and market cap in native USD under India currency mode while preserving INR listings", () => {
+    setMarketCurrencyRegion("IN");
+    setMarketCurrencyRate(88);
+    try {
+      const usRow = {
+        symbol: "HSY",
+        quote_symbol: "HSY",
+        company_name: "The Hershey Company",
+        price: 186.5,
+        change_pct: 1.45,
+        market_cap: 38_000_000_000,
+        fcf_billions: 1.82,
+        tier: "Tier 1",
+        degraded: false,
+      } as unknown as KaiHomeRenaissanceItem;
+
+      const { unmount } = render(
+        <StockDetailContent
+          row={usRow}
+          market="US"
+          quoteCurrency="USD"
+          facts={{
+            symbol: "HSY",
+            market_cap: 38_000_000_000,
+            currency: "USD",
+            pe_ratio: 19.4,
+            pb_ratio: 8.2,
+            debt_to_equity: 1.1,
+            source: "Yahoo Finance",
+          }}
+        />,
+      );
+      expect(screen.getByText("$186.50")).toBeVisible();
+      expect(screen.getByText(/^\$38(?:\.00)?B$/)).toBeVisible();
+      expect(screen.queryByText(/₹/)).toBeNull();
+      unmount();
+
+      const inRow = {
+        symbol: "RELIANCE",
+        quote_symbol: "RELIANCE.NS",
+        company_name: "Reliance Industries",
+        price: 1412.5,
+        change_pct: 0.75,
+        market_cap: 120_000_000,
+        degraded: false,
+      } as unknown as KaiHomeRenaissanceItem;
+
+      render(
+        <StockDetailContent
+          row={inRow}
+          market="IN"
+          quoteCurrency="INR"
+          marketMover
+          facts={{
+            symbol: "RELIANCE.NS",
+            market_cap: 120_000_000,
+            currency: "INR",
+            pe_ratio: 24.5,
+            source: "Yahoo Finance",
+          }}
+        />,
+      );
+      expect(screen.getByText("₹1,412.50")).toBeVisible();
+      expect(screen.getByText(/^₹12(?:\.0+)?\s*Cr$/)).toBeVisible();
+    } finally {
+      resetMarketCurrency();
+    }
+  });
+
+  it("reuses in-memory financial domain during prepareStockDebate without triggering remote PKM loads", async () => {
+    const userId = "debate-cache-user";
+    const cache = CacheService.getInstance();
+    cache.set(CACHE_KEYS.DOMAIN_DATA(userId, "financial"), {
+      profile: {
+        schema_version: 3,
+        preferences: {
+          investment_horizon: "long_term",
+          drawdown_response: "stay",
+          volatility_preference: "moderate",
+          risk_score: 3,
+          risk_profile: "balanced",
+        },
+        setup: { completed: true, skipped_preferences: false, version: 3 },
+        updated_at: "2026-12-08T00:00:00Z",
+      },
+      portfolio: { holdings: [] },
+    });
+    const staleFirstSpy = vi.spyOn(PkmDomainResourceService, "getStaleFirst");
+    const loadDomainSpy = vi.spyOn(PersonalKnowledgeModelService, "loadDomainData");
+    const profileSpy = vi.spyOn(KaiProfileService, "getProfile");
+    try {
+      const prepared = await prepareStockDebate({
+        userId,
+        vaultKey: "vault-key",
+        vaultOwnerToken: "owner-token",
+      });
+      expect(prepared.effectiveRiskProfile).toBe("balanced");
+      expect(staleFirstSpy).not.toHaveBeenCalled();
+      expect(loadDomainSpy).not.toHaveBeenCalled();
+      expect(profileSpy).not.toHaveBeenCalled();
+    } finally {
+      staleFirstSpy.mockRestore();
+      loadDomainSpy.mockRestore();
+      profileSpy.mockRestore();
+      cache.clear();
     }
   });
 });
