@@ -37,7 +37,7 @@ from typing import Any
 
 from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
-from hushh_mcp.services import mail_related
+from hushh_mcp.services import mail_related, mail_repeats
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
 from hushh_mcp.services.mail_overview import (
@@ -1068,10 +1068,34 @@ def verify_items(
             date_value=(checked["due"] or {}).get("date"),
         )
     attention: list[dict[str, Any]] = []
+    leads: dict[str, Message] = {}
     for thread, items in by_thread.items():
         card = _card(thread, items, owner_user_id=owner_user_id, account=account, seal=seal)
         if card is not None:
             attention.append(card)
+            leads[thread] = min(
+                (item for item in items if item["status"] == "open"), key=lambda item: item["_key"]
+            )["_primary"]
+    # How many times each request was stated (a resend, a forwarded copy), counted from the mail
+    # itself. Shown only when it is more than once; never a claim, only a count.
+    carded = {card["_thread"] for card in attention}
+    # A copy in a conversation with no card of its own is counted by one card only, so two cards that
+    # merge later do not both count the same forward.
+    claimed: set[str] = set()
+    for card in attention:
+        lead = leads[card["_thread"]]
+        times = mail_repeats.count_occurrences(
+            quote=card["evidence"][0]["quote"],
+            primary_id=lead.message_id,
+            primary_thread=card["_thread"],
+            sender=norm(lead.from_address or lead.from_name),
+            messages=packet.messages,
+            carded_threads=carded,
+            claimed=claimed,
+            words=norm,
+        )
+        if times > 1:
+            card["repeat_count"] = times
     for card in attention:
         marks = signals_of(packet.thread(card["_thread"]))
         if marks:
@@ -1230,7 +1254,10 @@ def verify_brief(
     Nothing is cut to a fixed count here; the screen decides how many to show at once.
     """
     checked = verify_items(raw, packet, owner_user_id=owner_user_id, account=account, seal=seal)
-    attention, updates = checked["attention"], checked["updates"]
+    # The same ask in several conversations is one card here, read time only (see mail_repeats).
+    attention, updates = mail_repeats.merge_repeats(checked["attention"]), checked["updates"]
+    if len(attention) != len(checked["attention"]):
+        attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
     for item in attention + updates:
         item.pop("_thread", None)
         item.pop("_sort", None)

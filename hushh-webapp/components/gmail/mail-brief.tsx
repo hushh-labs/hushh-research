@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronRight,
   FileText,
+  Layers,
   Loader2,
   MoreHorizontal,
   PenLine,
@@ -187,6 +188,12 @@ export function AttentionCard({
               <span className={styles.fact} data-testid="attention-term">
                 {!item.due ? <FileText aria-hidden="true" className="size-4 shrink-0" /> : null}
                 <span>{item.term}</span>
+              </span>
+            ) : null}
+            {item.repeatCount ? (
+              <span className={styles.fact} data-testid="attention-repeat">
+                <Layers aria-hidden="true" className="size-4 shrink-0" />
+                <span>Repeated {item.repeatCount} times</span>
               </span>
             ) : null}
           </div>

@@ -494,6 +494,15 @@ describe("what matters most", () => {
     expect(onWhy.mock.calls[0]![0].reason).toContain("Urgent: A payment is due tomorrow.");
   });
 
+  it("says how many times an ask came, only when it came more than once", () => {
+    const repeated = attention("rep", { repeatCount: 3 });
+    const once = attention("once");
+    render(<MailBriefSections {...props({ brief: part(briefOf([repeated, once])) })} />);
+    const cards = screen.getAllByTestId("attention-card");
+    expect(within(cards[0]!).getByTestId("attention-repeat")).toHaveTextContent("Repeated 3 times");
+    expect(within(cards[1]!).queryByTestId("attention-repeat")).toBeNull();
+  });
+
   describe("one badge per card", () => {
     const important = { level: "important", why: "The renewal is due this week." } as const;
     const routine = { level: "routine", why: null } as const;

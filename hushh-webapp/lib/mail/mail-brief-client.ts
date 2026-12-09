@@ -109,6 +109,8 @@ export type AttentionItem = {
   /** Every obligation of this conversation, open ones first. At least the one this card leads with. */
   obligations: Obligation[];
   signals?: BriefSignals;
+  /** How many times the same ask came (a resend, a forwarded copy, a new conversation). Only set when it is more than once. */
+  repeatCount?: number;
   origin?: MailOrigin;
 };
 
@@ -367,7 +369,14 @@ function parseAttention(value: unknown): AttentionItem {
     obligations,
     ...priorityOf(item),
     ...signalsOf(item),
+    ...repeatOf(item),
   };
+}
+
+/** A count the product sent only when the same ask came more than once. Anything else is left out, never an error. */
+function repeatOf(item: Record<string, unknown>): { repeatCount?: number } {
+  const count = item.repeat_count;
+  return typeof count === "number" && Number.isInteger(count) && count >= 2 && count <= 99 ? { repeatCount: count } : {};
 }
 
 function parseUpdate(value: unknown): UpdateItem {
