@@ -246,6 +246,28 @@ export async function sealConnectorCredentialWithFixedInputs(
   return sealWithEphemeral(plaintext, recipient, { privateKey, publicKeyRaw }, fixed.iv, aad);
 }
 
+const SANDBOX_ELIGIBLE_GOOGLE_CONNECTORS = new Set(["gmail", "calendar", "drive"]);
+const UNIFIED_FIRST_PARTY_GOOGLE_PROFILES = new Set(["hussh_ios", "hussh_android", "hussh_web"]);
+
+function podCustodyForConnectorCredential(
+  connectorId: string,
+  plaintext: ConnectorCredentialPlaintext,
+): "owner_cloud_only" | "private_pod_or_sandbox" | "uat_ace_sandbox_only" {
+  if (plaintext.kind !== "authorization_code") {
+    return "owner_cloud_only";
+  }
+  if (plaintext.clientProfile === "hussh_uat_mail_web") {
+    return "uat_ace_sandbox_only";
+  }
+  if (
+    SANDBOX_ELIGIBLE_GOOGLE_CONNECTORS.has(connectorId) &&
+    UNIFIED_FIRST_PARTY_GOOGLE_PROFILES.has(plaintext.clientProfile)
+  ) {
+    return "private_pod_or_sandbox";
+  }
+  return "owner_cloud_only";
+}
+
 /**
  * Replace a plaintext connector login body with its sealed envelope for
  * exactly the pod this request is addressed to (the hub-signed binding).
@@ -269,9 +291,8 @@ export async function sealConnectorCredentialRequestBody(
       !['hussh_ios', 'hussh_android', 'hussh_web', 'hussh_uat_mail_web'].includes(plaintext.clientProfile))) throw new ConnectorSealError('GOOGLE_TRANSITION_INVALID');
   const recipient = await agentRecipientFromBinding(context, {
     requiredScope: 'pod.config',
-    ownerCloudOnly: true,
-    uatMailSandbox: plaintext.kind === 'authorization_code' && plaintext.clientProfile === 'hussh_uat_mail_web',
-    hostedWebSandbox: plaintext.kind === 'authorization_code' && plaintext.clientProfile === 'hussh_web',
+    custody: podCustodyForConnectorCredential(connectorId, plaintext),
+    connectorId,
   });
   const envelope = await sealConnectorCredential(connectorId, plaintext, recipient, now);
   return JSON.stringify(transition ? { envelope, transition } : envelope);

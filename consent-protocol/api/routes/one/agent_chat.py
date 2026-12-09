@@ -55,6 +55,10 @@ from hushh_mcp.one_adk.agui_factory import (
 )
 from hushh_mcp.one_adk.agui_factory import _DurableSessionManager as _DurableSessionManager
 from hushh_mcp.one_adk.agui_turn_timing import HEAD_INTRO, TimedADKAgent
+from hushh_mcp.one_adk.connector_continuation import (
+    STATE_CONNECTOR_CONTINUATION,
+    admit_connector_continuation,
+)
 from hushh_mcp.one_adk.consent_continuation import (
     ConsentContinuationError,
     continued_outcomes,
@@ -727,6 +731,7 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         "temp:hussh:split_dynamic_context": not bool(
             consent_continuation.get("temp:hussh:consent_continuation")
         ),
+        STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
         STATE_SCREEN: str(screen_context.get("screen") or "")[:64],
         STATE_VOICE_CONTEXT: screen_context,
         STATE_PKM_CONTEXT: store_request_secret(raw_pkm_context, preserve_whitespace=True)

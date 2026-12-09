@@ -32,6 +32,7 @@ ONE_SKILL_TOOL_NAMES: frozenset[str] = frozenset(
 
 EXPECTED_ONE_SKILL_NAMES: tuple[str, ...] = (
     "a2ui-surface-composition",
+    "app-navigation-and-voice-gateway",
     "calendar-scheduling",
     "consent-and-connections",
     "drive-and-files",
@@ -42,6 +43,7 @@ EXPECTED_ONE_SKILL_NAMES: tuple[str, ...] = (
 
 SKILL_TRACE_PROVIDERS: dict[str, str] = {
     "a2ui-surface-composition": "one",
+    "app-navigation-and-voice-gateway": "one",
     "calendar-scheduling": "calendar",
     "consent-and-connections": "consent",
     "drive-and-files": "drive",
@@ -68,6 +70,15 @@ def load_one_domain_skills() -> tuple[Skill, ...]:
         if (child / "SKILL.md").is_file() or (child / "skill.md").is_file():
             loaded.append(load_skill_from_dir(child))
     return tuple(loaded)
+
+
+@lru_cache(maxsize=1)
+def load_voice_gateway_skill_instructions() -> str:
+    """Load the single-source voice/app-action playbook for real-time Live Audio."""
+    for skill in load_one_domain_skills():
+        if skill.name == "app-navigation-and-voice-gateway":
+            return _sanitize_punctuation(skill.instructions).strip()
+    return ""
 
 
 class OneSkillToolset(SkillToolset):
@@ -138,4 +149,5 @@ __all__ = [
     "SkillToolset",
     "is_one_skill_tool",
     "load_one_domain_skills",
+    "load_voice_gateway_skill_instructions",
 ]
