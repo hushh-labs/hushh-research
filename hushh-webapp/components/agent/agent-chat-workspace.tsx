@@ -467,6 +467,11 @@ import {
   openPreparedEmailReview,
 } from "@/lib/chat/email-draft-review";
 import { buildPendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
+import {
+  attachPodChatLiveStream,
+  stopMirroredPodTurn,
+  subscribePodChatRunEvents,
+} from "@/lib/services/pod-chat-live-mirror";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { createMailReplyBindings } from "@/lib/mail/mail-reply-binding";
 import { useMailReplyRenewal } from "@/lib/mail/use-mail-reply-renewal";
@@ -11585,6 +11590,312 @@ export function AgentChatWorkspace({
       }
     }
   }, [conversations.length, drawerMode, isHistoryDrawerOpen, isPuppySurface, loadConversationList]);
+  const isLocalTurnBusyRef = useRef(false);
+  isLocalTurnBusyRef.current = isStreaming || isChatLoading;
+  const activeRemoteRunsRef = useRef<Set<string>>(new Set());
+  const activeMirrorRef = useRef<{ conversationId: string; controller: AbortController } | null>(null);
+
+  const attachRemoteLiveTurn = useCallback(
+    (targetConversationId: string) => {
+      if (
+        !hasChatAccess ||
+        isPuppySurface ||
+        !applicationOwnerId ||
+        !targetConversationId ||
+        conversationIdRef.current !== targetConversationId ||
+        isLocalTurnBusyRef.current ||
+        activeMirrorRef.current?.conversationId === targetConversationId
+      ) {
+        return;
+      }
+      const token = getVaultOwnerToken();
+      if (!token) return;
+      activeMirrorRef.current?.controller.abort();
+      const controller = new AbortController();
+      activeMirrorRef.current = { conversationId: targetConversationId, controller };
+      const mirrorMessageId = `mirror-${crypto.randomUUID()}`;
+      const ownerId = applicationOwnerId;
+      const chatEpoch = chatSessionRef.current.value;
+      const isStillMirroring = () =>
+        isWorkspaceMountedRef.current &&
+        !controller.signal.aborted &&
+        chatSessionRef.current.isCurrent(chatEpoch) &&
+        workspaceOwnerIdRef.current === ownerId &&
+        conversationIdRef.current === targetConversationId &&
+        activeMirrorRef.current?.controller === controller;
+
+      let bubbleMounted = false;
+      const ensureBubble = () => {
+        if (bubbleMounted || !isStillMirroring()) return;
+        bubbleMounted = true;
+        const { timestamp, sentAtMs } = stampNow();
+        setMessages((current) => {
+          if (current.some((item) => item.id === mirrorMessageId)) return current;
+          return [
+            ...current,
+            {
+              id: mirrorMessageId,
+              role: "assistant",
+              text: "",
+              timestamp,
+              status: "streaming",
+              createdAtMs: sentAtMs,
+              streamEvents: [],
+            },
+          ];
+        });
+        setIsChatLoading(true);
+        setIsStreaming(true);
+        setStoppableTurn(true);
+        stopActiveTurnRef.current = async () => {
+          const latestToken = getVaultOwnerToken();
+          if (latestToken) {
+            await stopMirroredPodTurn({
+              conversationId: targetConversationId,
+              vaultOwnerToken: latestToken,
+            }).catch(() => false);
+          }
+          controller.abort();
+        };
+      };
+
+      void (async () => {
+        try {
+          const outcome = await attachPodChatLiveStream({
+            conversationId: targetConversationId,
+            vaultOwnerToken: token,
+            isCurrent: isStillMirroring,
+            signal: controller.signal,
+            handlers: {
+              onStart: () => {
+                ensureBubble();
+              },
+              onText: (nextText) => {
+                if (!isStillMirroring()) return;
+                ensureBubble();
+                responseOutputRef.current = Boolean(nextText);
+                setHasResponseOutput(Boolean(nextText));
+                updateMessage(mirrorMessageId, (message) => ({
+                  ...message,
+                  text: nextText,
+                  status: "streaming",
+                }));
+              },
+              onNativeOutput: (output) => {
+                if (!isStillMirroring()) return;
+                ensureBubble();
+                const outputText = output.settledText + output.partialText;
+                responseOutputRef.current = Boolean(outputText || output.surfaces.size > 0);
+                setHasResponseOutput(responseOutputRef.current);
+                updateMessage(mirrorMessageId, (message) => ({
+                  ...message,
+                  text: outputText,
+                }));
+              },
+              onThinkingSummary: (chunk) => {
+                if (!isStillMirroring() || !chunk) return;
+                ensureBubble();
+                updateMessage(mirrorMessageId, (message) => ({
+                  ...message,
+                  thinkingSummary: `${message.thinkingSummary ?? ""}${chunk}`.slice(-2048),
+                  isThinkingStreaming: true,
+                }));
+              },
+              onToolStart: (toolEvent) => {
+                if (!isStillMirroring() || isSilentMemoryToolEvent(toolEvent)) return;
+                ensureBubble();
+                setActiveToolCalls((current) => [
+                  ...current.filter((item) => item.id !== toolEvent.callId),
+                  {
+                    id: toolEvent.callId,
+                    label: toolEvent.label,
+                    activity: toolEvent.activity,
+                    icon: agentActivityIconForTool(toolEvent.raw?.toolName),
+                    brand: connectorBrandForTool(
+                      toolEvent.raw?.toolName,
+                      toolEvent.raw?.provider ?? toolEvent.slots?.provider,
+                    ),
+                  },
+                ]);
+                updateMessage(mirrorMessageId, (message) => ({
+                  ...message,
+                  streamEvents: upsertVisibleStreamEvent(
+                    message.streamEvents,
+                    agentToolEventToVisibleStreamEvent("start", toolEvent),
+                  ),
+                }));
+              },
+              onToolResult: (toolEvent) => {
+                if (!isStillMirroring() || isSilentMemoryToolEvent(toolEvent)) return;
+                ensureBubble();
+                setActiveToolCalls((current) =>
+                  current.filter((item) => item.id !== toolEvent.callId),
+                );
+                updateMessage(mirrorMessageId, (message) => ({
+                  ...message,
+                  streamEvents: upsertVisibleStreamEvent(
+                    message.streamEvents,
+                    agentToolEventToVisibleStreamEvent("result", toolEvent),
+                  ),
+                }));
+              },
+              onComplete: () => {
+                if (!isStillMirroring()) return;
+                setActiveToolCalls([]);
+                updateMessage(mirrorMessageId, (message) => ({
+                  ...message,
+                  status: "done",
+                  isThinkingStreaming: false,
+                  streamEvents: settleVisibleStreamEvents(message.streamEvents, "done"),
+                }));
+              },
+              onError: () => {
+                if (!isStillMirroring()) return;
+                setActiveToolCalls([]);
+                updateMessage(mirrorMessageId, (message) => ({
+                  ...message,
+                  status: "done",
+                  isThinkingStreaming: false,
+                  streamEvents: settleVisibleStreamEvents(message.streamEvents, "error"),
+                }));
+              },
+            },
+          });
+          if (!isStillMirroring()) return;
+          if (bubbleMounted) {
+            setActiveToolCalls([]);
+            setIsChatLoading(false);
+            setIsStreaming(false);
+            setStoppableTurn(false);
+            stopActiveTurnRef.current = null;
+          }
+          if (outcome.attached || bubbleMounted) {
+            const latestToken = getVaultOwnerToken();
+            if (latestToken) {
+              dispatchAgentChatHistoryInvalidated(ownerId);
+              await restoreConversationMessages(
+                targetConversationId,
+                latestToken,
+                () =>
+                  isWorkspaceMountedRef.current &&
+                  chatSessionRef.current.isCurrent(chatEpoch) &&
+                  conversationIdRef.current === targetConversationId,
+                true,
+              ).catch(() => undefined);
+              void loadConversationList(true).catch(() => undefined);
+            }
+          }
+        } finally {
+          if (activeMirrorRef.current?.controller === controller) {
+            activeMirrorRef.current = null;
+          }
+        }
+      })();
+    },
+    [
+      applicationOwnerId,
+      getVaultOwnerToken,
+      hasChatAccess,
+      isPuppySurface,
+      loadConversationList,
+      restoreConversationMessages,
+      updateMessage,
+    ],
+  );
+
+  useEffect(() => {
+    if (!hasChatAccess || isPuppySurface || !applicationOwnerId || !vaultOwnerToken) {
+      activeMirrorRef.current?.controller.abort();
+      activeMirrorRef.current = null;
+      activeRemoteRunsRef.current.clear();
+      return;
+    }
+    const controller = new AbortController();
+    const ownerId = applicationOwnerId;
+    const chatEpoch = chatSessionRef.current.value;
+    const stillCurrent = () =>
+      isWorkspaceMountedRef.current &&
+      !controller.signal.aborted &&
+      chatSessionRef.current.isCurrent(chatEpoch) &&
+      workspaceOwnerIdRef.current === ownerId;
+
+    void subscribePodChatRunEvents({
+      vaultOwnerToken,
+      isCurrent: stillCurrent,
+      signal: controller.signal,
+      onEvent: (event) => {
+        if (!stillCurrent()) return;
+        if (event.type === "snapshot") {
+          activeRemoteRunsRef.current = new Set(
+            event.active.map((item) => item.conversationId),
+          );
+          const currentConv = conversationIdRef.current;
+          if (currentConv && activeRemoteRunsRef.current.has(currentConv)) {
+            attachRemoteLiveTurn(currentConv);
+          }
+          return;
+        }
+        if (event.type === "run_started") {
+          activeRemoteRunsRef.current.add(event.conversationId);
+          if (event.conversationId === conversationIdRef.current) {
+            attachRemoteLiveTurn(event.conversationId);
+          } else {
+            void loadConversationList(true).catch(() => undefined);
+          }
+          return;
+        }
+        if (event.type === "run_finished") {
+          activeRemoteRunsRef.current.delete(event.conversationId);
+          if (
+            event.conversationId === conversationIdRef.current &&
+            !isLocalTurnBusyRef.current &&
+            activeMirrorRef.current?.conversationId !== event.conversationId
+          ) {
+            const latestToken = getVaultOwnerToken();
+            if (latestToken) {
+              dispatchAgentChatHistoryInvalidated(ownerId);
+              void restoreConversationMessages(
+                event.conversationId,
+                latestToken,
+                () =>
+                  stillCurrent() &&
+                  conversationIdRef.current === event.conversationId &&
+                  !isLocalTurnBusyRef.current,
+                true,
+              ).catch(() => undefined);
+            }
+          }
+          void loadConversationList(true).catch(() => undefined);
+        }
+      },
+    });
+
+    return () => {
+      controller.abort();
+      activeMirrorRef.current?.controller.abort();
+      activeMirrorRef.current = null;
+    };
+  }, [
+    applicationOwnerId,
+    attachRemoteLiveTurn,
+    getVaultOwnerToken,
+    hasChatAccess,
+    isPuppySurface,
+    loadConversationList,
+    restoreConversationMessages,
+    vaultOwnerToken,
+  ]);
+
+  useEffect(() => {
+    if (
+      conversationId &&
+      activeRemoteRunsRef.current.has(conversationId) &&
+      !isLocalTurnBusyRef.current
+    ) {
+      attachRemoteLiveTurn(conversationId);
+    }
+  }, [attachRemoteLiveTurn, conversationId]);
+
   // Seen messages stay acknowledged when the reader returns to older history.
   const [messagesBelow, setMessagesBelow] = useState(0);
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);

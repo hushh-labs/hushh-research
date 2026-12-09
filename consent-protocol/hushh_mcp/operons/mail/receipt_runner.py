@@ -432,6 +432,7 @@ async def run_receipt_batches(
     model: Any | None = None,
     timeout_seconds: float = 25.0,
     target_batch_size: int | None = None,
+    max_parallel_batches: int | None = None,
 ) -> list[BatchBranchResult]:
     """Run receipt candidates through ADK SequentialAgent -> ParallelAgent batch workers."""
     if not candidates:
@@ -440,6 +441,25 @@ async def run_receipt_batches(
         raise ValueError("Receipt batch authority is required")
 
     chunks = split_candidate_batches(candidates, target_batch_size=target_batch_size)
+    if max_parallel_batches is not None and 1 <= max_parallel_batches < len(chunks):
+        combined: list[BatchBranchResult] = []
+        for idx in range(0, len(chunks), max_parallel_batches):
+            wave_chunks = chunks[idx : idx + max_parallel_batches]
+            wave_candidates = [item for chunk in wave_chunks for item in chunk]
+            combined.extend(
+                await run_receipt_batches(
+                    gene=gene,
+                    output_schema=output_schema,
+                    candidates=wave_candidates,
+                    user_id=user_id,
+                    consent_token=consent_token,
+                    model=model,
+                    timeout_seconds=timeout_seconds,
+                    target_batch_size=target_batch_size,
+                    max_parallel_batches=None,
+                )
+            )
+        return combined
     worker_count = len(chunks)
     bundle, is_pooled, evicted = _build_batch_runner(
         gene=gene, output_schema=output_schema, worker_count=worker_count, model=model
