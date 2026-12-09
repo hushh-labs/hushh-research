@@ -61,6 +61,7 @@ function knownOrigins(): string[] {
     "https://uat.one.hushh.ai",
     "https://dev.one.hushh.ai",
     "https://one.hussh.ai",
+    "https://stage.one.hussh.ai",
     "https://uat.one.hussh.ai",
     "https://dev.one.hussh.ai",
   ];
