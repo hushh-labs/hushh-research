@@ -245,9 +245,40 @@ def test_production_cors_includes_dark_stage_and_capacitor_origins(
         "https://one.hushh.ai",
         "https://stage.one.hussh.si",
         "https://stage.one.hussh.ai",
+        "https://stage.one.hushh.si",
+        "https://stage.one.hushh.ai",
+        "app://localhost",
         "capacitor://localhost",
         "ionic://localhost",
         "https://localhost",
     ):
         assert expected in origins
     assert "*" not in origins
+
+
+def test_explicit_production_passkey_rp_allowlist_merges_dark_stage_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.vault_keys_service import VaultKeysService
+    from hushh_mcp.services.webauthn_service import get_webauthn_settings
+
+    monkeypatch.setenv(
+        "PASSKEY_ALLOWED_RP_IDS",
+        "localhost,127.0.0.1,one.hushh.ai,one.hussh.ai,one.hussh.si",
+    )
+    allowed = VaultKeysService._get_allowed_passkey_rp_ids()
+    for host in (
+        "one.hushh.ai",
+        "stage.one.hussh.ai",
+        "stage.one.hussh.si",
+        "stage.one.hushh.ai",
+        "stage.one.hushh.si",
+    ):
+        assert host in allowed
+    assert "uat.one.hushh.ai" not in allowed
+
+    monkeypatch.delenv("WEBAUTHN_ORIGINS", raising=False)
+    monkeypatch.delenv("WEBAUTHN_RP_ID", raising=False)
+    webauthn = get_webauthn_settings()
+    assert "https://stage.one.hussh.ai" in webauthn.origins
+    assert "https://stage.one.hussh.si" in webauthn.origins
