@@ -1137,31 +1137,154 @@ def _queried_days(fake):
     ]
 
 
+class _Windows:
+    """The owner's saved look-back by account, with the rules of the real store: the first choice only."""
+
+    def __init__(self, **saved):
+        self.saved = dict(saved)
+        self.asked = []
+
+    async def load(self, user_id, account):
+        return self.saved.get((user_id, account))
+
+    async def choose(self, user_id, account, days):
+        self.asked.append((user_id, account, days))
+        return self.saved.setdefault((user_id, account), days)
+
+
+async def _answer_nothing(_prompt):
+    return _raw()
+
+
 @pytest.mark.parametrize("chosen", [1, 7, 30, 90])
-async def test_the_shared_brief_reads_exactly_the_window_the_owner_chose(chosen):
+async def test_a_fresh_shared_mailbox_is_read_over_exactly_the_window_the_owner_chose(chosen):
     fake = _mailbox()
+    windows = _Windows()
 
-    async def answer(_prompt):
-        return _raw()
-
-    result, _ = await _brief(fake, answer, scan_window_days=chosen)
+    result, _ = await _brief(fake, _answer_nothing, scan_window_days=chosen, windows=windows)
 
     assert _queried_days(fake) == [f"{chosen}d"]
     assert result["coverage"]["window_days"] == chosen
+    assert result["window"] == {"days": chosen, "needed": False, "choices": [1, 7, 30, 90]}
+    assert windows.saved == {(OWNER, result["account"]): chosen}
 
 
-@pytest.mark.parametrize("loose", [None, 0, 2, 21, 91, True, "7"])
-async def test_the_shared_brief_reads_the_default_window_for_anything_that_is_not_a_choice(loose):
+@pytest.mark.parametrize("answer", [None, 0, 2, 21, 91, True, "7"])
+async def test_a_fresh_shared_mailbox_reads_nothing_until_the_owner_chooses_an_offered_window(
+    answer,
+):
     fake = _mailbox()
+    windows = _Windows()
+    runs = []
 
-    async def answer(_prompt):
+    async def run(prompt):
+        runs.append(prompt)
         return _raw()
 
-    result, _ = await _brief(fake, answer, scan_window_days=loose)
+    result, _ = await _brief(fake, run, scan_window_days=answer, windows=windows)
 
-    default = mail_overview.BRIEF_WINDOW_DAYS
-    assert _queried_days(fake) == [f"{default}d"]
-    assert result["coverage"]["window_days"] == default
+    assert result["window"] == {"days": None, "needed": True, "choices": [1, 7, 30, 90]}
+    assert result["attention"] == [] and result["updates"] == []
+    assert fake.requests == [] and runs == [] and windows.asked == []
+
+
+async def test_only_the_first_choice_counts_and_the_saved_window_is_read_whatever_is_asked_later():
+    fake = _mailbox()
+    windows = _Windows()
+    first, _ = await _brief(fake, _answer_nothing, scan_window_days=7, windows=windows)
+    windows.saved[(OWNER, first["account"])] = 7
+
+    second, _ = await _brief(fake, _answer_nothing, scan_window_days=90, windows=windows)
+
+    assert _queried_days(fake) == ["7d", "7d"]
+    assert second["coverage"]["window_days"] == 7
+    assert windows.asked == [(OWNER, first["account"], 7)]
+
+
+async def test_a_mailbox_read_before_the_choice_existed_keeps_21_days_and_is_never_asked():
+    legacy = mail_overview.BRIEF_WINDOW_DAYS
+    fake = _mailbox()
+    windows = _Windows()
+    probe, _ = await _brief(fake, _answer_nothing, scan_window_days=1, windows=_Windows())
+    windows.saved[(OWNER, probe["account"])] = legacy
+    fake.requests.clear()
+
+    result, _ = await _brief(fake, _answer_nothing, windows=windows)
+
+    assert _queried_days(fake) == [f"{legacy}d"]
+    assert result["window"]["needed"] is False and result["window"]["days"] == legacy
+    assert windows.asked == []
+
+
+class _ConnectionRows:
+    """A Gmail service with one connection row, as the real store reads and writes it."""
+
+    def __init__(self, row):
+        self.row = row
+        self.writes = []
+        self.db = self
+
+    def _fetch_connection_row(self, *, user_id):
+        return dict(self.row) if self.row and self.row["user_id"] == user_id else None
+
+    def execute_raw(self, sql, params):
+        self.writes.append((" ".join(sql.split()), params))
+        if self.row.get("overview_scan_window_days") is None or (
+            self.row.get("overview_scan_window_account") != params["account"]
+        ):
+            self.row.update(
+                overview_scan_window_days=params["days"],
+                overview_scan_window_account=params["account"],
+            )
+
+
+def _connection(**over):
+    return {"user_id": OWNER, "google_sub": "acct-1", **over}
+
+
+async def test_the_connection_row_store_asks_for_a_mailbox_with_no_saved_window():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    store = ConnectionRowStore(_ConnectionRows(_connection(overview_scan_window_days=None)))
+    assert await store.load(OWNER, "acct-1") is None
+
+
+async def test_the_connection_row_store_keeps_a_window_per_account():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    row = _connection(overview_scan_window_days=30, overview_scan_window_account="acct-1")
+    store = ConnectionRowStore(_ConnectionRows(row))
+    assert await store.load(OWNER, "acct-1") == 30
+    # Connecting another Google account is another mailbox: asked again.
+    assert await store.load(OWNER, "acct-2") is None
+
+
+async def test_the_connection_row_store_reads_the_default_where_the_database_has_no_columns_yet():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    store = ConnectionRowStore(_ConnectionRows(_connection()))
+    assert await store.load(OWNER, "acct-1") == mail_overview.BRIEF_WINDOW_DAYS
+    assert await ConnectionRowStore(_ConnectionRows(_connection())).load("someone-else", "a") == (
+        mail_overview.BRIEF_WINDOW_DAYS
+    )
+
+
+async def test_the_connection_row_store_writes_only_an_offered_window_to_the_owners_own_row():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    rows = _ConnectionRows(_connection(overview_scan_window_days=None))
+    store = ConnectionRowStore(rows)
+
+    assert await store.choose(OWNER, "acct-1", 7) == 7
+    # A later answer, from another tab or device, never replaces the first.
+    assert await store.choose(OWNER, "acct-1", 90) == 7
+    for bad in (0, 21, 91, True, "7"):
+        with pytest.raises(ValueError):
+            await store.choose(OWNER, "acct-1", bad)
+    sql, params = rows.writes[0]
+    assert "WHERE user_id = :user_id AND google_sub = :account" in sql
+    assert "overview_scan_window_days IS NULL" in sql
+    assert params == {"user_id": OWNER, "account": "acct-1", "days": 7}
 
 
 def test_the_shared_and_private_scans_offer_the_same_windows():
