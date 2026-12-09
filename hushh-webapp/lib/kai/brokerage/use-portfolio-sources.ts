@@ -35,6 +35,7 @@ import {
   setActiveStatementSnapshot,
 } from "@/lib/kai/brokerage/financial-sources";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { trackGrowthFunnelStepCompleted } from "@/lib/observability/growth";
 import { UnlockWarmOrchestrator } from "@/lib/services/unlock-warm-orchestrator";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
@@ -151,6 +152,110 @@ function supportsSourceMutation(financial: Record<string, unknown> | null) {
   return !String(financial?.pkm_contract_version ?? "").startsWith("7.");
 }
 
+function peekCachedFinancialDomain(userId: string): {
+  financial: Record<string, unknown> | null;
+  dataVersion: number | undefined;
+} {
+  const cachedBlob = PersonalKnowledgeModelService.peekCachedFullBlob(userId);
+  const fullBlobFinancial =
+    cachedBlob?.blob &&
+    typeof cachedBlob.blob.financial === "object" &&
+    !Array.isArray(cachedBlob.blob.financial)
+      ? (cachedBlob.blob.financial as Record<string, unknown>)
+      : null;
+  if (fullBlobFinancial) {
+    return {
+      financial: fullBlobFinancial,
+      dataVersion:
+        cachedBlob?.dataVersion ??
+        PersonalKnowledgeModelService.peekCachedEncryptedBlob(userId)?.dataVersion,
+    };
+  }
+  const peekedResource = PkmDomainResourceService.peek({
+    userId,
+    domain: "financial",
+  })?.data;
+  if (
+    peekedResource?.data &&
+    typeof peekedResource.data === "object" &&
+    !Array.isArray(peekedResource.data)
+  ) {
+    return {
+      financial: peekedResource.data,
+      dataVersion:
+        peekedResource.key?.contentRevision ??
+        PersonalKnowledgeModelService.peekCachedEncryptedBlob(userId)?.dataVersion,
+    };
+  }
+  const cachedDomain = CacheService.getInstance().peek<Record<string, unknown>>(
+    CACHE_KEYS.DOMAIN_DATA(userId, "financial")
+  )?.data;
+  if (cachedDomain && typeof cachedDomain === "object" && !Array.isArray(cachedDomain)) {
+    return {
+      financial: cachedDomain,
+      dataVersion: PersonalKnowledgeModelService.peekCachedEncryptedBlob(userId)?.dataVersion,
+    };
+  }
+  return {
+    financial: null,
+    dataVersion:
+      cachedBlob?.dataVersion ??
+      PersonalKnowledgeModelService.peekCachedEncryptedBlob(userId)?.dataVersion,
+  };
+}
+
+function buildInitialPortfolioSourcesSeed(params: {
+  userId: string | null | undefined;
+  vaultOwnerToken?: string | null;
+  vaultKey?: string | null;
+  initialStatementPortfolio: PortfolioData | null;
+  vaultEpoch: number;
+}) {
+  if (!params.userId || !params.vaultKey || !params.vaultOwnerToken) {
+    return null;
+  }
+  const financial = toFinancialDomain(peekCachedFinancialDomain(params.userId).financial);
+  if (!financial) return null;
+  const plaidStatus = buildVaultPlaidStatus(financial, params.userId);
+  const statementPortfolio =
+    getStatementPortfolio(financial) ??
+    (params.initialStatementPortfolio && hasPortfolioHoldings(params.initialStatementPortfolio)
+      ? params.initialStatementPortfolio
+      : null);
+  const statementSnapshots = getStatementSnapshotOptions(financial);
+  const activeStatementSnapshotId = getActiveStatementSnapshotId(financial);
+  const plaidPortfolio =
+    getPlaidPortfolio(financial) ??
+    ((plaidStatus?.aggregate?.portfolio_data as PortfolioData | null | undefined) ?? null);
+  const availableSources = resolveAvailableSources({
+    statementPortfolio,
+    plaidPortfolio,
+  });
+  const desiredSource = resolvePreferredPortfolioSource({
+    storedActiveSource: getStoredActiveSource(financial),
+    backendPreferredSource: plaidStatus?.source_preference,
+    hasStatementPortfolio: hasPortfolioHoldings(statementPortfolio),
+    hasPlaidPortfolio: hasPortfolioHoldings(plaidPortfolio),
+  });
+  const activeSource = pickPreferredSource({
+    preferred: desiredSource,
+    availableSources,
+  });
+  const score = selectLinkedNetWorthScore(financial);
+  return {
+    statementPortfolio,
+    plaidStatus,
+    nwsSnapshot: score
+      ? { ownerId: params.userId, epoch: params.vaultEpoch, value: score }
+      : null,
+    plaidPortfolio,
+    statementSnapshots,
+    activeStatementSnapshotId,
+    activeSource,
+    sourceMutationSupported: supportsSourceMutation(financial),
+  };
+}
+
 export function usePortfolioSources({
   userId,
   vaultOwnerToken,
@@ -159,27 +264,51 @@ export function usePortfolioSources({
   trackPortfolioReady = true,
   requireCompatibleStoredSource = false,
 }: UsePortfolioSourcesParams): UsePortfolioSourcesResult {
-  const [statementPortfolio, setStatementPortfolio] = useState<PortfolioData | null>(
-    initialStatementPortfolio
-  );
-  const [plaidStatus, setPlaidStatus] = useState<PlaidPortfolioStatusResponse | null>(null);
-  const [nwsSnapshot, setNwsSnapshot] = useState<{
-    ownerId: string;
-    epoch: number;
-    value: LinkedNetWorthScore;
-  } | null>(null);
   const vaultEpoch = useSyncExternalStore(
     subscribeVaultSessionEpoch,
     snapshotVaultSessionEpoch,
     snapshotVaultSessionEpoch,
   );
-  const [plaidPortfolio, setPlaidPortfolio] = useState<PortfolioData | null>(null);
-  const [statementSnapshots, setStatementSnapshots] = useState<StatementSnapshotOption[]>([]);
-  const [activeStatementSnapshotId, setActiveStatementSnapshotId] = useState<string | null>(null);
-  const [activeSource, setActiveSource] = useState<PortfolioSource>("statement");
-  const [sourceMutationSupported, setSourceMutationSupported] = useState(false);
+  const [initialSeed] = useState(() =>
+    buildInitialPortfolioSourcesSeed({
+      userId,
+      vaultOwnerToken,
+      vaultKey,
+      initialStatementPortfolio,
+      vaultEpoch,
+    })
+  );
+  const [statementPortfolio, setStatementPortfolio] = useState<PortfolioData | null>(
+    () => initialSeed?.statementPortfolio ?? initialStatementPortfolio
+  );
+  const [plaidStatus, setPlaidStatus] = useState<PlaidPortfolioStatusResponse | null>(
+    () => initialSeed?.plaidStatus ?? null
+  );
+  const [nwsSnapshot, setNwsSnapshot] = useState<{
+    ownerId: string;
+    epoch: number;
+    value: LinkedNetWorthScore;
+  } | null>(() => initialSeed?.nwsSnapshot ?? null);
+  const [plaidPortfolio, setPlaidPortfolio] = useState<PortfolioData | null>(
+    () => initialSeed?.plaidPortfolio ?? null
+  );
+  const [statementSnapshots, setStatementSnapshots] = useState<StatementSnapshotOption[]>(
+    () => initialSeed?.statementSnapshots ?? []
+  );
+  const [activeStatementSnapshotId, setActiveStatementSnapshotId] = useState<string | null>(
+    () => initialSeed?.activeStatementSnapshotId ?? null
+  );
+  const [activeSource, setActiveSource] = useState<PortfolioSource>(
+    () => initialSeed?.activeSource ?? "statement"
+  );
+  const [sourceMutationSupported, setSourceMutationSupported] = useState(
+    () => initialSeed?.sourceMutationSupported ?? false
+  );
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => !initialSeed);
+  const seededSessionKeyRef = useRef<string | null>(
+    initialSeed && userId ? `${userId}:${vaultEpoch}` : null
+  );
   const [isPlaidRefreshing, setIsPlaidRefreshing] = useState(false);
   const [isChangingSource, setIsChangingSource] = useState(false);
   const [isChangingStatementSnapshot, setIsChangingStatementSnapshot] =
@@ -209,15 +338,9 @@ export function usePortfolioSources({
       };
     }
 
-    const cachedBlob = PersonalKnowledgeModelService.peekCachedFullBlob(userId);
-    const cachedFinancial =
-      cachedBlob?.blob &&
-      typeof cachedBlob.blob.financial === "object" &&
-      !Array.isArray(cachedBlob.blob.financial)
-        ? (cachedBlob.blob.financial as Record<string, unknown>)
-        : null;
+    const cached = peekCachedFinancialDomain(userId);
     const financial =
-      cachedFinancial ??
+      cached.financial ??
       (await PersonalKnowledgeModelService.loadDomainData({
         userId,
         domain: "financial",
@@ -225,8 +348,7 @@ export function usePortfolioSources({
         vaultOwnerToken: vaultOwnerToken || undefined,
       }));
 
-    const expectedDataVersion =
-      cachedBlob?.dataVersion ?? PersonalKnowledgeModelService.peekCachedEncryptedBlob(userId)?.dataVersion;
+    const expectedDataVersion = cached.dataVersion;
 
     return {
       fullBlob: financial ? { financial } : ({} as Record<string, unknown>),
@@ -385,8 +507,13 @@ export function usePortfolioSources({
   }, [applyFinancialSnapshot, loadFinancialContext, userId, vaultOwnerToken, vaultEpoch]);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    const currentKey = userId ? `${userId}:${vaultEpoch}` : null;
+    const background = Boolean(currentKey && seededSessionKeyRef.current === currentKey);
+    if (background) {
+      seededSessionKeyRef.current = null;
+    }
+    void reload({ background });
+  }, [reload, userId, vaultEpoch]);
 
   const availableSources = useMemo(
     () =>
@@ -541,8 +668,10 @@ export function usePortfolioSources({
             plaidStatus,
             preferredSource: nextSource,
           });
-          await refreshDerivedMarketCaches();
-          await reload();
+          // Durable vault write and in-memory state are already settled; warm
+          // derived market caches and background-reconcile without blocking UI.
+          void refreshDerivedMarketCaches().catch(() => undefined);
+          void reload({ background: true }).catch(() => undefined);
         } catch (selectionError) {
           // The visible source stays confirmed until the durable write succeeds.
           setActiveSource(previousSource);
@@ -606,8 +735,8 @@ export function usePortfolioSources({
             plaidStatus,
             preferredSource: "statement",
           });
-          await refreshDerivedMarketCaches();
-          await reload();
+          void refreshDerivedMarketCaches().catch(() => undefined);
+          void reload({ background: true }).catch(() => undefined);
         } catch (selectionError) {
           void reload({ background: true });
           throw selectionError;

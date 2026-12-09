@@ -606,11 +606,54 @@ export function KaiFlow({
   const effectiveVaultOwnerToken =
     contextVaultOwnerToken || initialVaultOwnerToken || undefined;
   const { getPortfolioData, setPortfolioData, invalidateDomain } = useCache();
+  const {
+    data: financialResource,
+    loading: financialResourceLoading,
+    error: financialResourceError,
+    refresh: refreshFinancialResource,
+  } = useKaiFinancialResource({
+    userId,
+    vaultOwnerToken: effectiveVaultOwnerToken,
+    vaultKey,
+    enabled: Boolean(userId),
+    backgroundRefresh: true,
+    skipEmptyFinancialProbe: mode === "import",
+  });
   const searchParams = useSearchParams();
-  const [internalState, setInternalState] = useState<FlowState>("checking");
+  const [initialDashboardSeed] = useState<FlowData | null>(() => {
+    if (mode !== "dashboard" || !userId) return null;
+    const cachedPortfolio = getPortfolioData(userId) ?? null;
+    const seededPortfolio =
+      financialResource?.activePortfolio ??
+      financialResource?.statementPortfolio ??
+      financialResource?.plaidPortfolio ??
+      cachedPortfolio;
+    if (
+      (seededPortfolio && hasPortfolioHoldings(seededPortfolio)) ||
+      financialResource?.hasFinancialData
+    ) {
+      return {
+        hasFinancialData: true,
+        holdingsCount:
+          seededPortfolio?.holdings?.length || financialResource?.holdingsCount || 0,
+        portfolioData: seededPortfolio ?? undefined,
+        holdings:
+          seededPortfolio?.holdings?.map((holding) => holding.symbol) ||
+          financialResource?.holdings ||
+          [],
+      };
+    }
+    return null;
+  });
+  const [internalState, setInternalState] = useState<FlowState>(() =>
+    initialDashboardSeed ? "dashboard" : "checking",
+  );
+  const pendingDropStageRef = useRef<string | null>(null);
   const requestedStage = searchParams?.get("stage");
   const urlStage = requestedStage === "import_complete" ? "reviewing" : requestedStage as FlowState | null | undefined;
-  const state = urlStage || internalState;
+  const effectiveUrlStage =
+    urlStage && pendingDropStageRef.current === urlStage ? null : urlStage;
+  const state = effectiveUrlStage || internalState;
 
   // Provisional facts stay in component memory, outside persisted stream snapshots.
   const [extractionProgress, setExtractionProgress] = useState<ImportExtractionProgress | null>(null);
@@ -632,6 +675,7 @@ export function KaiFlow({
         newState === "reviewing" ||
         newState === "importing"
       ) {
+        pendingDropStageRef.current = null;
         const previousStage = params.get("stage");
         if (previousStage === newState) return;
         params.set("stage", newState);
@@ -644,8 +688,12 @@ export function KaiFlow({
         return;
       }
       // The URL stage wins over internal state, so a terminal transition must
-      // drop it or the flow stays pinned to the stage it just left.
+      // drop it AND suppress the still-settling query value until router.replace
+      // updates searchParams; otherwise the sync effect below reverts to "reviewing".
       if (params.has("stage")) {
+        const droppedStage = params.get("stage");
+        pendingDropStageRef.current =
+          droppedStage === "import_complete" ? "reviewing" : droppedStage;
         params.delete("stage");
         const query = params.toString();
         router.replace(query ? pathname + "?" + query : pathname, {
@@ -664,15 +712,24 @@ export function KaiFlow({
 
   // Old links can still reopen a saved extraction through the review stage.
   useEffect(() => {
-    if (requestedStage === "import_complete") setState("reviewing");
+    if (requestedStage === "import_complete" && pendingDropStageRef.current !== "reviewing") {
+      setState("reviewing");
+    }
   }, [requestedStage, setState]);
 
   useEffect(() => {
-    if (urlStage && urlStage !== internalState) setInternalState(urlStage);
-  }, [internalState, urlStage]);
-  const [flowData, setFlowData] = useState<FlowData>({
-    hasFinancialData: false,
-  });
+    if (!urlStage || urlStage !== pendingDropStageRef.current) {
+      pendingDropStageRef.current = null;
+    }
+    if (effectiveUrlStage && effectiveUrlStage !== internalState) {
+      setInternalState(effectiveUrlStage);
+    }
+  }, [effectiveUrlStage, internalState, urlStage]);
+  const [flowData, setFlowData] = useState<FlowData>(() =>
+    initialDashboardSeed ?? {
+      hasFinancialData: false,
+    },
+  );
   const [, setError] = useState<string | null>(null);
   const isDashboardMode = mode === "dashboard";
   const setupReturnTo =
@@ -686,7 +743,7 @@ export function KaiFlow({
     const journey = PreVaultUserStateService.getCachedBootstrapState?.(userId);
     return isActiveFinanceSetupJourney(journey) && journey.hasVault === false;
   }, [deferSensitiveActionsUntilSetupFinalized, mode, userId]);
-  const stateRef = useRef<FlowState>("checking");
+  const stateRef = useRef<FlowState>(state);
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
   const [resumeImportAfterVault, setResumeImportAfterVault] = useState(false);
@@ -753,19 +810,6 @@ export function KaiFlow({
     },
     [mode, onSetupSourceSettled, router, userId],
   );
-  const {
-    data: financialResource,
-    loading: financialResourceLoading,
-    error: financialResourceError,
-    refresh: refreshFinancialResource,
-  } = useKaiFinancialResource({
-    userId,
-    vaultOwnerToken: effectiveVaultOwnerToken,
-    vaultKey,
-    enabled: Boolean(userId),
-    backgroundRefresh: true,
-    skipEmptyFinancialProbe: mode === "import",
-  });
 
   // Streaming state for real-time progress
   const [streaming, setStreaming] = useState<StreamingState>(
@@ -1902,14 +1946,15 @@ export function KaiFlow({
       }
 
       const extractionEpoch = resetExtractionProgress();
-      const forceRefreshVaultOwnerToken = async (
+      const resolveImportVaultOwnerToken = async (
         currentToken: string | null,
+        forceRefresh = false,
       ): Promise<string> => {
         const token = await ensureKaiVaultOwnerToken({
           userId,
           currentToken,
           currentExpiresAt: tokenExpiresAt,
-          forceRefresh: true,
+          forceRefresh,
           onIssued: (issuedToken, expiresAt) => {
             if (vaultKey && extractionEpochRef.current === extractionEpoch) {
               unlockVault(vaultKey, issuedToken, expiresAt);
@@ -1923,7 +1968,7 @@ export function KaiFlow({
       statementPreparationInFlight.current = true;
       setIsPreparingStatement(true);
       try {
-        tokenForImport = await forceRefreshVaultOwnerToken(tokenForImport);
+        tokenForImport = await resolveImportVaultOwnerToken(tokenForImport, false);
         if (extractionEpochRef.current !== extractionEpoch) return;
       } catch (tokenError) {
         if (extractionEpochRef.current !== extractionEpoch) return;
@@ -2290,7 +2335,7 @@ export function KaiFlow({
           response = await runImportRequest(tokenForImport);
           if (!isCurrentAttempt()) return;
           if (response.status === 401) {
-            tokenForImport = await forceRefreshVaultOwnerToken(tokenForImport);
+            tokenForImport = await resolveImportVaultOwnerToken(tokenForImport, true);
             response = await runImportRequest(tokenForImport);
           }
         } catch (fetchError) {

@@ -12,8 +12,7 @@ import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { StockQuoteHeader } from "./stock-quote-header";
 import type { StockQuoteLoader } from "@/lib/services/public-stock-quote";
 
-import { formatDisplayMoney } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatMoney } from "@/lib/kai/market-value-format";
 export type { StockHistoryLoader } from "@/components/kai/charts/stock-history-panel";
 const ratio = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)}×` : "Unavailable";
 const positiveRatio = (value: number | null | undefined) =>
@@ -28,7 +27,6 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
   loadCompanyNews?: (symbol: string, signal: AbortSignal) => Promise<KaiHomeNewsItem[]>;
   market?: "US" | "IN"; marketMover?: boolean;
 }) {
-  useMarketCurrency();
   const symbol = row.quote_symbol || row.symbol;
   const [loadedNews, setLoadedNews] = useState<KaiHomeNewsItem[] | null>(null);
   const [newsLoading, setNewsLoading] = useState(false);
@@ -48,7 +46,11 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
   const capCurrency = facts?.market_cap != null ? facts.currency : quoteCurrency;
   const capUnit = capCurrency ?? (marketMover ? null : "USD");
   const capDisplay = Number.isFinite(cap) && capUnit && /^[A-Z]{3}$/i.test(capUnit)
-    ? formatDisplayMoney(cap, { source: capUnit, notation: "compact", maximumFractionDigits: 2 })
+    ? formatMoney(
+        cap,
+        { region: capUnit.toUpperCase() === "INR" ? "IN" : "US", rate: null },
+        { source: capUnit, notation: "compact", maximumFractionDigits: 2 },
+      )
     : "Unavailable";
   const waitingForFacts = factsLoading && !facts;
   const financialFacts = [
