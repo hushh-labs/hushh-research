@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
-import { nativeFeedbackToast } from "@/lib/capacitor/native-feedback";
 import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { localDay } from "@/lib/mail/mail-reminder-model";
+import { MailReminderPrompt, type DueReminder } from "./mail-reminder-prompt";
 import { ApiService } from "@/lib/services/api-service";
 import { MailFollowupsService as mail } from "@/lib/services/mail-followups-service";
 import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts } from "@/lib/services/private-google-connections";
@@ -189,8 +189,6 @@ export async function confirmArrivedMailFollowup(
 
 type ReminderNotice = (task: TodoItem, sessionSignal: AbortSignal) => void;
 
-/** Reminders delivered within this long of each other are one notice. */
-const REMINDER_BURST_MS = 20_000;
 /** With nothing to watch, look again this often (another device may have set a reminder). */
 const IDLE_RECHECK_MS = 5 * 60_000;
 /** Never wait longer than this for a due reminder before looking again. */
@@ -331,58 +329,80 @@ async function checkWatchedTasks(
   return true;
 }
 
-/** Mounted for an unlocked owner session, independent of the current One route. */
+/** A reminder that came due and is waiting for the owner, with the task it belongs to. */
+type DuePrompt = DueReminder & { taskId: string; reminderId: string; task: TodoItem };
+
+/**
+ * Mounted for an unlocked owner session, independent of the current One route. A reminder that comes
+ * due is shown as one prompt at the top of the screen that stays until the owner chooses Open, Snooze or
+ * Dismiss. It survives the tab being hidden and shown again; it goes when the vault locks (the reminder's
+ * words are only readable while it is unlocked) and, being claimed once, is never shown a second time.
+ */
 export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParams }) {
   const { userId, vaultKey, vaultOwnerToken } = session;
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, snapshotVaultSessionEpoch);
+  // What is waiting belongs to this owner's unlocked session: a new session (another owner, or the vault
+  // locked and unlocked again) starts with nothing waiting.
+  const scope = `${userId}:${epoch}`;
+  const [held, setHeld] = useState<{ scope: string; rows: DuePrompt[] }>({ scope, rows: [] });
+  const due = useMemo(() => (held.scope === scope ? held.rows : []), [held, scope]);
+  const setDue = useCallback(
+    (update: (rows: DuePrompt[]) => DuePrompt[]) =>
+      setHeld((previous) => ({ scope, rows: update(previous.scope === scope ? previous.rows : []) })),
+    [scope],
+  );
+  const dueRef = useRef(due);
+  useEffect(() => { dueRef.current = due; }, [due]);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+  const remove = useCallback((key: string) => setDue((rows) => rows.filter((row) => row.key !== key)), [setDue]);
+  const open = useCallback((item: DueReminder) => {
+    if (!live.current || !isVaultSessionEpochCurrent(epoch)) return;
+    remove(item.key);
+    requestInternalAppNavigation({ href: ROUTES.ONE_TASKS, source: "tap" });
+  }, [epoch, remove]);
+  const snooze = useCallback(async (item: DueReminder, when: Date) => {
+    const row = dueRef.current.find((candidate) => candidate.key === item.key);
+    if (!row) return;
+    const isCurrent = () => live.current && isVaultSessionEpochCurrent(epoch);
+    const write = { userId, vaultKey, vaultOwnerToken };
+    const dueAt = when.toISOString();
+    // The owner's own reminder from the Overview is decided again with the new time; a reminder on a
+    // follow-up they are tracking gets a new time on that task. Neither touches an email.
+    const result = row.task.mailReminder
+      ? await tasks.decideMailItem(write, {
+        meta: row.task.mailReminder, title: row.task.title, date: row.task.date ?? null,
+        time: row.task.time ?? null, notes: row.task.notes ?? null, remindAt: dueAt, status: "pending",
+      }, isCurrent)
+      : await tasks.setPersonalReminder(write, row.task, dueAt, isCurrent);
+    if (!result.success) throw new Error("That did not save. Try again.");
+    if (isCurrent()) remove(item.key);
+  }, [epoch, remove, userId, vaultKey, vaultOwnerToken]);
   useEffect(() => {
     let disposed = false;
     let noWatches = false;
     let changeVersion = 0;
     let flight: AbortController | undefined;
     let sessionScope = new AbortController();
-    type Announced = { taskId: string; reminderId: string; title: string };
-    const notices = new Map<string | number, Announced[]>();
-    // Reminders that come due one after another (several that came due while the vault was locked) are
-    // one notice that grows, never a stack of notices.
-    let burst: { toast: string | number; items: Announced[]; at: number } | undefined;
+    // A reminder that comes due is added to the prompt; several together are one prompt with one row each.
     const notify: ReminderNotice = (task, scope) => {
       const reminder = task.personalReminder;
       if (!reminder || disposed || scope.aborted || !isVaultSessionEpochCurrent(epoch)) return;
-      const now = Date.now();
-      const items: Announced[] = burst && now - burst.at < REMINDER_BURST_MS ? [...burst.items] : [];
-      if (burst && items.length) {
-        nativeFeedbackToast.dismiss(burst.toast);
-        notices.delete(burst.toast);
-      }
-      if (!items.some((item) => item.taskId === task.id && item.reminderId === reminder.id))
-        items.push({ taskId: task.id, reminderId: reminder.id, title: task.title });
-      const many = items.length > 1;
-      const toastId = nativeFeedbackToast.info(many ? "Task reminders" : "Task reminder", {
-        description: many ? `${items.length} reminders: ${items.map((item) => item.title).join(", ")}` : task.title,
-        action: { label: "Open Tasks", onClick: () => {
-          if (!disposed && !scope.aborted && isVaultSessionEpochCurrent(epoch))
-            requestInternalAppNavigation({ href: ROUTES.ONE_TASKS, source: "tap" });
-        } },
-        onDismiss: (notice) => { notices.delete(notice.id); if (burst?.toast === notice.id) burst = undefined; },
-        onAutoClose: (notice) => { notices.delete(notice.id); if (burst?.toast === notice.id) burst = undefined; },
-      });
-      notices.set(toastId, items);
-      burst = { toast: toastId, items, at: now };
+      const key = `${task.id}:${reminder.id}`;
+      setDue((rows) => (rows.some((row) => row.key === key) ? rows : [...rows, { key, title: task.title, taskId: task.id, reminderId: reminder.id, task }]));
     };
+    // A reminder the owner changed on another screen or device is no longer waiting here.
     async function dismissObsoleteNotices(scope: AbortSignal) {
-      const visibleNotices = [...notices.entries()];
-      if (!visibleNotices.length) return;
+      const waiting = dueRef.current;
+      if (!waiting.length) return;
       const saved = await tasks.load({ userId, vaultKey, vaultOwnerToken }).catch(() => null);
-      if (disposed || scope.aborted || !isVaultSessionEpochCurrent(epoch)) return;
-      for (const [toastId, announced] of visibleNotices) {
-        if (notices.get(toastId) !== announced) continue;
-        if (announced.some((notice) => saved?.tasks.some((item) => item.id === notice.taskId && item.status === "pending" &&
-          item.personalReminder?.id === notice.reminderId && item.personalReminder.state === "delivered"))) continue;
-        nativeFeedbackToast.dismiss(toastId);
-        notices.delete(toastId);
-        if (burst?.toast === toastId) burst = undefined;
-      }
+      if (disposed || scope.aborted || !isVaultSessionEpochCurrent(epoch) || !saved) return;
+      const stale = waiting.filter((row) => !saved.tasks.some((item) => item.id === row.taskId && item.status === "pending" &&
+        item.personalReminder?.id === row.reminderId && item.personalReminder.state === "delivered"));
+      if (stale.length) setDue((rows) => rows.filter((row) => !stale.some((gone) => gone.key === row.key)));
     }
     let dueTimer: number | undefined;
     let lastPass = 0;
@@ -412,8 +432,6 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       sessionScope.abort();
       sessionScope = new AbortController();
       interrupt();
-      for (const id of notices.keys()) nativeFeedbackToast.dismiss(id);
-      notices.clear();
     }
     function wake() {
       changeVersion += 1;
@@ -452,6 +470,6 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       window.removeEventListener("pageshow", wake);
       window.removeEventListener("pagehide", retireSessionScope);
     };
-  }, [userId, vaultKey, vaultOwnerToken, epoch]);
-  return null;
+  }, [userId, vaultKey, vaultOwnerToken, epoch, setDue]);
+  return <MailReminderPrompt items={due} onOpen={open} onSnooze={snooze} onDismiss={(item) => remove(item.key)} />;
 }
