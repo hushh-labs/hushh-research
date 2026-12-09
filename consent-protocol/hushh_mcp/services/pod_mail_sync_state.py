@@ -30,7 +30,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any
 
-from hushh_mcp.services import mail_related
+from hushh_mcp.services import mail_related, mail_repeats
 from hushh_mcp.services.mail_priority import attention_key, update_key
 from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
 
@@ -238,10 +238,15 @@ class MailboxLedger:
         # not dated, and a request overdue by weeks no longer leads its level. Updates read by level,
         # then newest first. A finding saved before levels existed counts as routine.
         # Copies, so a caller can never change what is saved. The order key is not sent on.
+        # The same ask in several conversations is one card here, at read time: the saved findings are
+        # never rewritten, so a conversation that changes later is still read on its own.
         return (
             [
                 _shown(item)
-                for item in sorted(attention, key=lambda item: attention_key(item, today))
+                for item in sorted(
+                    mail_repeats.merge_repeats(attention),
+                    key=lambda item: attention_key(item, today),
+                )
             ],
             [_shown(item) for item in sorted(updates, key=update_key)],
             unverified,
