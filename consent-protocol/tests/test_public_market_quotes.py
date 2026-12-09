@@ -505,6 +505,32 @@ async def test_company_facts_dont_inherit_price_cache_placeholders(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_listing_profile_without_price_keeps_native_currency_and_reported_facts(monkeypatch):
+    from types import SimpleNamespace
+
+    import yfinance
+
+    info = {
+        "symbol": "ETERNAL.NS",
+        "currency": "INR",
+        "financialCurrency": "USD",
+        "marketCap": 1_250_000_000,
+        "longBusinessSummary": "Provider company profile.",
+    }
+    monkeypatch.setattr(yfinance, "Ticker", lambda *args, **kwargs: SimpleNamespace(info=info))
+    facts = await fetchers.fetch_market_company_facts("ETERNAL.NS")
+    assert facts["currency"] == "INR"
+    assert facts["market_cap"] == 1_250_000_000
+    assert facts["summary"] == "Provider company profile."
+    assert facts["debt_to_equity"] is None
+    assert facts["financial_period_end"] is None
+    with pytest.raises(RuntimeError, match="yfinance_invalid_quote"):
+        await fetchers._fetch_yfinance_quote("ETERNAL.NS")
+    with pytest.raises(RuntimeError, match="yfinance_symbol_mismatch"):
+        await fetchers.fetch_market_company_facts("SBILIFE.NS")
+
+
+@pytest.mark.asyncio
 async def test_closed_quote_replays_observed_bar_with_postgres_cache_age(
     monkeypatch, isolated_cache
 ):

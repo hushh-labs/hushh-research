@@ -36,6 +36,7 @@ from hushh_mcp.market_data.movers import (
     select_movers,
     stale_movers,
 )
+from hushh_mcp.market_data.yahoo_chart import yahoo_listing_symbol
 from hushh_mcp.operons.kai.fetchers import (
     _fetch_yahoo_quotes,
     _provider_in_cooldown,
@@ -66,6 +67,7 @@ from hushh_mcp.services.ria_iam_service import RIAIAMService
 from hushh_mcp.services.symbol_master_service import get_symbol_master_service
 
 from . import _shared_last_close as shared_last_close
+from ._company_facts import read_company_facts
 from ._market_presentation import (
     market_home_response,
     overlay_index_rows,
@@ -3342,6 +3344,7 @@ async def get_market_company_facts(
     user_id: _UserId,
     symbols: str = Query(min_length=1, max_length=128),
     firebase_uid: str = Depends(require_firebase_auth),
+    market: Literal["US", "IN"] | None = None,
 ) -> dict[str, Any]:
     """Authenticated public company information, never derived from a person's vault."""
     verify_user_id_match(firebase_uid, user_id)
@@ -3352,33 +3355,50 @@ async def get_market_company_facts(
         not requested
         or len(requested) > 8
         or any(
-            len(symbol) > 16
+            not symbol.isascii()
+            or len(symbol) > 16
             or not symbol[0].isalnum()
-            or not all(char.isalnum() or char in ".-" for char in symbol)
+            or not all(
+                char.isalnum() or char in (".-&" if market == "IN" else ".-") for char in symbol
+            )
             for symbol in requested
         )
     ):
         raise HTTPException(status_code=400, detail="Provide up to eight valid stock symbols.")
+    if market == "IN" and any(symbol not in india_market.NSE_LARGE_CAPS for symbol in requested):
+        raise HTTPException(status_code=422, detail="Select a supported NSE stock.")
+    if market == "US" and any("." in yahoo_listing_symbol(symbol) for symbol in requested):
+        raise HTTPException(status_code=422, detail="Select a supported US-listed stock.")
     semaphore = asyncio.Semaphore(4)
 
     async def load(symbol: str) -> tuple[str, dict[str, Any]]:
+        provider_symbol = f"{symbol}.NS" if market == "IN" else yahoo_listing_symbol(symbol)
+        # Existing callers can also submit fully qualified symbols without a market.
+        listing_market = market
+        if listing_market is None:
+            if provider_symbol.endswith(".NS"):
+                listing_market = "IN"
+            elif "." not in provider_symbol:
+                listing_market = "US"
+        identity = {"symbol": symbol, "market": listing_market, "provider_symbol": provider_symbol}
+
         async def fetch_facts() -> dict[str, Any]:
             # Hold the permit during provider work, including background stale refreshes.
             async with semaphore:
-                return await fetch_market_company_facts(symbol)
+                return await fetch_market_company_facts(provider_symbol)
 
         try:
-            value, stale, *_ = await _get_or_refresh_public_module(
-                key=f"company_facts:v1:{symbol}",
-                fresh_ttl_seconds=6 * 60 * 60,
-                stale_ttl_seconds=24 * 60 * 60,
-                fetcher=fetch_facts,
-                warm_source="market_company_facts",
+            value = await read_company_facts(
+                f"company_facts:v2:{listing_market or 'qualified'}:{provider_symbol}",
+                provider_symbol,
+                _get_or_refresh_public_module,
+                fetch_facts,
+                market_insights_cache,
             )
-            return symbol, {**value, "stale": stale}
+            return symbol, {**value, **identity}
         except Exception:
             logger.debug("[Kai Market] company facts unavailable for %s", symbol)
-            return symbol, {"symbol": symbol, "unavailable": True}
+            return symbol, {**identity, "unavailable": True}
 
     return {"facts": dict(await asyncio.gather(*(load(symbol) for symbol in requested)))}
 

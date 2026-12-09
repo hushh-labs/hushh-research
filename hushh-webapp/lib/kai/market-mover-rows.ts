@@ -7,6 +7,8 @@ export type OneMarketDisplayRow = {
   price: number | null;
   changePct: number | null;
   volume?: number | null;
+  marketCap?: number | null;
+  currency?: string | null;
   sparkline?: number[] | null;
   degraded?: boolean;
   asOf?: string | null;
@@ -54,6 +56,8 @@ function toOneMarketRows(
           typeof row?.volume === "number" && Number.isFinite(row.volume)
             ? row.volume
             : null,
+        marketCap: row && "market_cap" in row && typeof row.market_cap === "number" && Number.isFinite(row.market_cap) ? row.market_cap : null,
+        currency: row && "currency" in row && typeof row.currency === "string" ? row.currency : null,
         sparkline: sparkline && sparkline.length > 1 ? sparkline : null,
         degraded: Boolean(row?.degraded),
         asOf: row?.as_of ?? null,
@@ -120,7 +124,7 @@ export function toMoverQuoteRow(row: OneMarketDisplayRow): KaiHomeRenaissanceIte
     price: row.price,
     change_pct: row.changePct,
     volume: row.volume ?? null,
-    market_cap: null,
+    market_cap: row.marketCap ?? null,
     source_tags: [],
     degraded: Boolean(row.degraded),
     as_of: row.asOf ?? null,

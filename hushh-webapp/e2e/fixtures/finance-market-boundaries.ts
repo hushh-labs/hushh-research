@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { KaiMarketNewsPage } from "../../lib/services/api-service";
 
 export const ApiService = {
+  getKaiMarketCompanyFacts: async () => ({}),
   getKaiStockPriceHistory: async () => ({ points: [], stale: true, retrievedAt: null }),
   getKaiMarketNews: async () => ({ items: [] }),
 };

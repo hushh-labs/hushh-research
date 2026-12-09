@@ -218,6 +218,18 @@ Stock facts load separately through
 authentication must match the path owner. At most eight validated symbols are
 accepted per request, with four provider calls in flight; the existing
 `ApiService` splits visible stock pages into bounded batches on web/native.
+Opening a Market mover requests facts for the selected stock. For an Indian
+mover, pass its display ticker and `market=IN`, for example
+`?symbols=SBILIFE,ETERNAL&market=IN`. Unqualified tickers default to US
+listings. Existing callers that supply a qualified ticker without a market
+keep that listing. The server resolves the NSE provider symbol and returns
+facts keyed by the display ticker. Each result identifies the listing and
+the observed `currency` of its market cap. A missing ratio can coexist with
+a reported market cap, financial period or company profile.
+When the provider returns quote fields alone, the API serves the last complete
+profile within its retention window with its original retrieval time. On a
+cold read, it returns the observed fields with `partial: true` and makes a new
+provider read eligible after ten minutes.
 Public company facts use a separate six-hour fresh/24-hour stale cache, so a
 price-only quote cache cannot suppress market cap, P/E (TTM), P/B, total
 debt/equity, or the provider company description. Unknown ratios are null.
