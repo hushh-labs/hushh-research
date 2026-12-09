@@ -2,11 +2,26 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-view";
+import { DecisionCard } from "@/components/kai/views/decision-card";
 import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
+import { StockDetailContent } from "@/components/kai/cards/stock-detail-content";
+import {
+  clearPortfolioReviewMemoryCache,
+  readSavedPortfolioReview,
+  savePortfolioReviewOnDevice,
+} from "@/lib/finance-sharing/portfolio-review-cache";
+import {
+  resetMarketCurrency,
+  setMarketCurrencyRate,
+  setMarketCurrencyRegion,
+} from "@/lib/kai/market-currency-store";
 import { toMoverGroups } from "@/lib/kai/market-mover-rows";
-import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
+import type { KaiHomeInsightsV2, KaiHomeRenaissanceItem } from "@/lib/services/api-service";
+import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
+import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache-service";
 import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
 import type { AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 describe("Finance revamp regressions", () => {
   it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
@@ -248,5 +263,176 @@ describe("Finance revamp regressions", () => {
     fireEvent.click(screen.getByRole("button", { name: /Show more movers/i }));
     fireEvent.click(screen.getByText("NSE8"));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ symbol: "NSE8" }));
+  });
+
+  it("preserves native USD currency on Stock Analysis even when Market currency mode is India (INR)", () => {
+    setMarketCurrencyRegion("owner-1", "IN");
+    setMarketCurrencyRate({ rate: 92.5, asOf: "2026-12-08", stale: false });
+    try {
+      const entry: AnalysisHistoryEntry = {
+        ticker: "HSY",
+        timestamp: "2026-12-08T18:00:00Z",
+        decision: "hold",
+        confidence: 0.72,
+        consensus_reached: true,
+        agent_votes: { fundamental: "hold", sentiment: "neutral", valuation: "fair" },
+        final_statement: "Hold HSY while margins stabilize.",
+        raw_card: {
+          market_snapshot: {
+            last_price: 181.89,
+            currency: "USD",
+            market_cap: 36_890_000_000,
+            pe_ratio: 26.5,
+          },
+          price_targets: { conservative: 154, base_case: 180.81, optimistic: 228 },
+          price_target_consensus: {
+            analyst_count: 21,
+            base_case_basis: "mean",
+            source: "Yahoo Finance",
+            currency: "USD",
+          },
+          key_metrics: { fundamental: { fcf_billions: 1.82 } },
+        },
+      };
+      const { container } = render(<AnalysisSummaryView entry={entry} embedded showHeader />);
+      expect(screen.getByText("$181.89")).toBeVisible();
+      expect(screen.getByText("Mean $180.81")).toBeVisible();
+      expect(screen.getByText("$36.9B")).toBeVisible();
+      expect(container.textContent).not.toContain("₹");
+    } finally {
+      resetMarketCurrency();
+    }
+  });
+
+  it("normalizes near-zero negative percent in OneMarketMovers without rendering -0.00%", () => {
+    const groups = {
+      gain: [],
+      lose: [],
+      active: [
+        {
+          symbol: "GRAB",
+          companyName: "Grab Holdings Limited",
+          price: 4.5,
+          changePct: -0.001,
+          volume: 42_000_000,
+          sparkline: [4.5, 4.5],
+          degraded: false,
+          asOf: "2026-12-08T16:00:00Z",
+        },
+      ],
+    };
+    const { container } = render(<OneMarketMovers groups={groups} showControls />);
+    fireEvent.click(screen.getByRole("tab", { name: "Most Active" }));
+    expect(screen.getByText("0.00%")).toBeVisible();
+    expect(container.textContent).not.toContain("-0.00%");
+  });
+
+  it("hides near-zero P/B ratio like BRK-B as Unavailable while preserving 0.00× Debt / equity", () => {
+    const brkRow: KaiHomeRenaissanceItem = {
+      symbol: "BRK-B",
+      quote_symbol: "BRK-B",
+      company_name: "Berkshire Hathaway Inc.",
+      sector: "Financials",
+      tier: "ACE",
+      tier_rank: 1,
+      conviction_weight: 0.9,
+      recommendation_bias: "BUY",
+      investment_thesis: "Fortress balance sheet.",
+      fcf_billions: 25.0,
+      price: 578.0,
+      change_pct: 0.4,
+      volume: 3_000_000,
+      market_cap: 1_050_000_000_000,
+      company_facts: {
+        symbol: "BRK-B",
+        currency: "USD",
+        market_cap: 1_050_000_000_000,
+        pe_ratio: 21.4,
+        pb_ratio: 0.0005,
+        debt_to_equity: 0.0,
+        summary: "Diversified holding company.",
+      },
+      source_tags: ["renaissance"],
+      degraded: false,
+      alias_repaired: false,
+      as_of: "2026-12-08T16:00:00Z",
+    };
+    render(<StockDetailContent row={brkRow} />);
+    const pbTerm = screen.getByText("P/B");
+    expect(pbTerm.nextElementSibling?.textContent).toBe("Unavailable");
+    const peTerm = screen.getByText("P/E (TTM)");
+    expect(peTerm.nextElementSibling?.textContent).toBe("21.40×");
+    const deTerm = screen.getByText("Debt / equity");
+    expect(deTerm.nextElementSibling?.textContent).toBe("0.00×");
+  });
+
+  it("replaces committee boilerplate in DecisionCard Verdict Rationale with synthesis thesis", () => {
+    render(
+      <DecisionCard
+        result={{
+          ticker: "HSY",
+          decision: "hold",
+          confidence: 0.72,
+          consensus_reached: true,
+          final_statement:
+            "After 2 rounds of analysis, the committee has reached a unanimous decision to HOLD with 50% confidence.",
+          raw_card: {
+            debate_digest:
+              "After 2 rounds of analysis, the committee has reached a unanimous decision to HOLD with 50% confidence.",
+            llm_synthesis: {
+              thesis: "Strong cash flow supports holding while cocoa margins recover.",
+            },
+          },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Rationale & fundamentals" }));
+    expect(
+      screen.getByText("Strong cash flow supports holding while cocoa margins recover."),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/After 2 rounds of analysis, the committee has reached/i),
+    ).toBeNull();
+  });
+
+  it("serves saved portfolio review from in-memory session cache on warm reopen and invalidates on epoch change", async () => {
+    clearPortfolioReviewMemoryCache();
+    const writeSpy = vi
+      .spyOn(SecureResourceCacheService, "writeRequired")
+      .mockResolvedValue(undefined);
+    const readSpy = vi.spyOn(SecureResourceCacheService, "read").mockResolvedValue(null);
+    const context: FinanceShareContext = {
+      userId: "owner-cache-test",
+      vaultKey: "vault-key",
+      vaultOwnerToken: "owner-token",
+      getIdToken: async () => "id-token",
+      isCurrent: () => true,
+      isSessionCurrent: () => true,
+    };
+    const saved = {
+      digest: "digest-1",
+      review: {
+        score: 78,
+        takeaway: "Balanced core holdings.",
+        reason: "Broad equity allocation fits your horizon.",
+        next_step: "Review top weight quarterly.",
+        advisor_reason: null,
+      },
+    };
+    try {
+      await savePortfolioReviewOnDevice(context, saved, 1);
+      const warm = await readSavedPortfolioReview(context);
+      expect(warm).toEqual(saved);
+      expect(readSpy).not.toHaveBeenCalled();
+
+      advanceVaultSessionEpoch();
+      const afterEpoch = await readSavedPortfolioReview(context);
+      expect(afterEpoch).toBeNull();
+      expect(readSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      writeSpy.mockRestore();
+      readSpy.mockRestore();
+      clearPortfolioReviewMemoryCache();
+    }
   });
 });

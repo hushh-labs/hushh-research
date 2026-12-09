@@ -109,9 +109,11 @@ export function MarketIndexDetailSurface({ metric, open, onOpenChange }: {
     bodyClassName="px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-4 sm:px-6 sm:pt-5">
     <div className="space-y-5">
       <div>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <p className="text-xs text-muted-foreground">Index level · points</p>
-          {detail.statusLabel ? <span className="text-xs text-muted-foreground">{detail.statusLabel}</span> : null}
+          {detail.statusLabel ? (
+            <span className="text-xs text-muted-foreground">· {detail.statusLabel}</span>
+          ) : null}
         </div>
         <p className={marketStyles.indexDetailValue}>{detail.value || metric.value}</p>
         <p className={cn("mt-1 text-sm font-semibold tabular-nums", returnColor(metric.tone))}>

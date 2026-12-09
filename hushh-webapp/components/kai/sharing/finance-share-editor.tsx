@@ -25,10 +25,23 @@ const sectionLabel = {
   note: "Your note",
 };
 
-function DurationSelect({ className, ...props }: ComponentProps<"select">) {
+function DurationSelect({ className, style, ...props }: ComponentProps<"select">) {
   return (
     <span className={cn("relative block", className)}>
-      <select {...props} className={cn(INPUT_CLASSNAME, "appearance-none pr-9")} />
+      <select
+        {...props}
+        style={{
+          appearance: "none",
+          WebkitAppearance: "none",
+          MozAppearance: "none",
+          backgroundImage: "none",
+          ...style,
+        }}
+        className={cn(
+          INPUT_CLASSNAME,
+          "appearance-none bg-none pr-9 [-moz-appearance:none] [-webkit-appearance:none]",
+        )}
+      />
       <ChevronDown className="pointer-events-none absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
     </span>
   );

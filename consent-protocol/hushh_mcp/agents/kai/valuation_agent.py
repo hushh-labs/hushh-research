@@ -364,6 +364,41 @@ async def _valuation_measurements(
     return market_data, consensus, peer_data
 
 
+def _valuation_inputs_degraded(
+    market_data: dict[str, Any], gemini_analysis: dict[str, Any]
+) -> bool:
+    """Return True only when Valuation genuinely lacked price or valuation anchors.
+
+    Prior-close quotes (``is_stale`` outside market hours) and optional peer-group
+    multiples (``peer_coverage == 'unavailable'``) must not downgrade a complete
+    valuation when a real quote plus analyst targets or multiples are present.
+    """
+    if market_data.get("quote_unavailable"):
+        return True
+    price = market_data.get("price") or market_data.get("current_price")
+    if not isinstance(price, (int, float)) or price <= 0:
+        return True
+    consensus = market_data.get("target_consensus") or {}
+    targets = gemini_analysis.get("price_targets") or {}
+    has_targets = any(
+        isinstance(val, (int, float)) and val > 0
+        for val in (
+            consensus.get("target_mean"),
+            consensus.get("target_median"),
+            consensus.get("target_high"),
+            consensus.get("target_low"),
+            targets.get("base_case"),
+            targets.get("conservative"),
+            targets.get("optimistic"),
+        )
+    )
+    has_multiples = any(
+        isinstance(market_data.get(key), (int, float)) and market_data.get(key) > 0
+        for key in ("pe_ratio", "forward_pe", "pb_ratio", "ps_ratio", "ev_ebitda")
+    )
+    return not (has_targets or has_multiples)
+
+
 def _deep_valuation_insight(ticker, gemini_analysis, market_data):
     return ValuationInsight(
         summary=gemini_analysis.get("summary", f"Valuation analysis for {ticker}"),
@@ -376,9 +411,7 @@ def _deep_valuation_insight(ticker, gemini_analysis, market_data):
         confidence=gemini_analysis.get("confidence", 0.5),
         recommendation=gemini_analysis.get("recommendation", "fair"),
         market_snapshot=_provider_snapshot(market_data),
-        analysis_degraded=bool(
-            market_data.get("is_stale") or market_data.get("peer_coverage") == "unavailable"
-        ),
+        analysis_degraded=_valuation_inputs_degraded(market_data, gemini_analysis),
     )
 
 
