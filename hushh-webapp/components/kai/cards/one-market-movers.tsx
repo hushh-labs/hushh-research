@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { type CSSProperties, useId, useState } from "react";
 import { Activity, ChevronDown, ChevronUp, TrendingDown, TrendingUp } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
@@ -216,11 +216,8 @@ export function OneMarketMovers({
       ) : null}
 
       {showEmpty ? emptyMessage : <div
-        className={
-          singleDirection || effectiveMode === "active"
-            ? undefined
-            : marketBriefingStyles.moverGroups
-        }
+        className={columns.length === 2 ? marketBriefingStyles.moverGroups : undefined}
+        style={columns.length === 2 ? { "--market-mover-tracks": slots + 1 } as CSSProperties : undefined}
       >
         {columns.map(({ key, title, rows }) => {
           const Direction =
@@ -380,6 +377,7 @@ export function OneMarketMovers({
           <button
             type="button"
             onClick={toggleExpanded}
+            aria-expanded={expanded}
             className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
           >
             {expanded ? (
