@@ -1012,6 +1012,13 @@ async def direct_live_grants(
         pkm_grant = await pkm_issuer(user_id)
     except PersonalAgentDisabledError as exc:
         raise HTTPException(404, detail={"code": "PERSONAL_AGENT_UNAVAILABLE"}) from exc
+    except PermissionError as exc:
+        logger.warning("pod_relay.live_grant_reapproval_required %s", type(exc).__name__)
+        if "renewal authority" in str(exc).lower():
+            raise HTTPException(
+                403, detail={"code": "POD_LIVE_CONSENT_REAPPROVAL_REQUIRED"}
+            ) from None
+        raise HTTPException(503, detail={"code": "POD_LIVE_CONSENT_UNAVAILABLE"}) from exc
     except Exception as exc:  # noqa: BLE001 - fail closed without a verified pkm.read grant
         logger.warning("pod_relay.live_grant_failed %s", type(exc).__name__)
         raise HTTPException(503, detail={"code": "POD_LIVE_CONSENT_UNAVAILABLE"}) from exc
