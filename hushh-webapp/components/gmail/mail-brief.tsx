@@ -14,7 +14,7 @@ import {
   TrendingUp,
   Workflow,
 } from "@/components/icons";
-import type { ReactNode } from "react";
+import type { PointerEvent, ReactNode } from "react";
 
 import type {
   AttentionItem,
@@ -93,6 +93,21 @@ function obligationEvidence(obligations: Obligation[]): BriefEvidence[] {
     });
 }
 
+/**
+ * Hint handlers for a draft button: the owner is about to press it. A mouse hovering, the keyboard
+ * focusing it and a finger going down all say so before the click lands.
+ */
+function draftIntent(hint: ((request: DraftRequest) => void) | undefined, request: DraftRequest) {
+  if (!hint) return {};
+  return {
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse") hint(request);
+    },
+    onPointerDown: () => hint(request),
+    onFocus: () => hint(request),
+  };
+}
+
 export function AttentionCard({
   scope,
   item,
@@ -102,6 +117,7 @@ export function AttentionCard({
   failure,
   onWhy,
   onDraft,
+  onDraftIntent,
   onMore,
 }: {
   /** Which surface this card is on, so the same item on two retained panes never shares an id. */
@@ -113,6 +129,8 @@ export function AttentionCard({
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  /** The owner is reaching for the draft button (hover, focus, the start of a tap). Only a hint. */
+  onDraftIntent?: (request: DraftRequest) => void;
   /** Opens the card's "…" menu. Surfaces that offer none leave it out and the card is unchanged. */
   onMore?: (item: AttentionItem) => void;
 }) {
@@ -232,6 +250,7 @@ export function AttentionCard({
             onClick={() =>
               onDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })
             }
+            {...draftIntent(onDraftIntent, { key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })}
             data-testid="attention-action"
           >
             {busy ? (
@@ -309,12 +328,14 @@ function UpdateRow({
   failure,
   onWhy,
   onDraft,
+  onDraftIntent,
 }: {
   item: UpdateItem;
   busy: boolean;
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  onDraftIntent?: (request: DraftRequest) => void;
 }) {
   const Icon = UPDATE_ICON[item.kind];
   const mark = markedPriority(item.priority);
@@ -362,6 +383,7 @@ function UpdateRow({
             disabled={busy}
             aria-busy={busy}
             onClick={() => onDraft({ key: item.id, sourceId: thank.sourceId, draft: thank.draft })}
+            {...draftIntent(onDraftIntent, { key: item.id, sourceId: thank.sourceId, draft: thank.draft })}
             data-testid="update-action"
           >
             {busy ? (
@@ -418,6 +440,8 @@ export type MailBriefSectionsProps = {
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  /** The owner is reaching for a draft button; the shared path uses it to have the reply ready. */
+  onDraftIntent?: (request: DraftRequest) => void;
   onOpenReceipt: (findingId: string) => void;
   onOpenFollowups: () => void;
   onRetry: () => void;
@@ -531,6 +555,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                 failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                 onWhy={props.onWhy}
                 onDraft={props.onDraft}
+                onDraftIntent={props.onDraftIntent}
                 {...(props.cardActions ? { onMore: setMenuCard } : {})}
               />
             ))}
@@ -580,6 +605,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                   failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                   onWhy={props.onWhy}
                   onDraft={props.onDraft}
+                onDraftIntent={props.onDraftIntent}
                 />
               ))}
               {receiptUpdates.slice(0, Math.max(0, updatesVisible - updates.length)).map((update) => (
