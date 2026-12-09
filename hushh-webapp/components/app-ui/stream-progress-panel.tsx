@@ -45,6 +45,8 @@ type AppStreamEventListProps = {
   items: AppStreamProgressItem[];
   emptyLabel?: string;
   ariaLabel: string;
+  /** Show compact single-line live focus when only 1 tool runs (Agent Chat). */
+  collapseSingleLiveStep?: boolean;
   className?: string;
 };
 
@@ -346,6 +348,8 @@ export type AppStreamSectionProps = {
   settledClosed?: boolean;
   onOpenChange?: (open: boolean) => void;
   emptyLabel?: string;
+  /** Show compact single-line live focus when only 1 tool runs (Agent Chat). */
+  collapseSingleLiveStep?: boolean;
   className?: string;
   bodyClassName?: string;
   appearance?: "surface" | "plain";
@@ -499,6 +503,8 @@ export type AppStreamPanelProps = {
   isError?: boolean;
   opportunities?: ReactNode;
   footerNote?: ReactNode;
+  /** Show compact single-line live focus when only 1 tool runs (Agent Chat). */
+  collapseSingleLiveStep?: boolean;
   className?: string;
 };
 
@@ -552,6 +558,7 @@ export function AppStreamPanel({
   isError = false,
   opportunities,
   footerNote,
+  collapseSingleLiveStep = false,
   className,
 }: AppStreamPanelProps) {
   const hasResponseText = responseText.trim().length > 0;
@@ -571,7 +578,9 @@ export function AppStreamPanel({
       item.status === "error" ||
       item.attentionOnDone === true,
   );
-  const activityOpen = (isStreaming && progressItems.length >= 2) || activityNeedsAttention;
+  const activityOpen =
+    (isStreaming && (!collapseSingleLiveStep || progressItems.length >= 2)) ||
+    activityNeedsAttention;
   const activityBasis = `${isStreaming ? "live" : "done"}:${activityOpen ? "open" : "closed"}`;
   const autoThinkingOpen = isStreaming && !hasResponse;
   const [activityToggle, setActivityToggle] = useState<{ basis: string; open: boolean } | null>(null);

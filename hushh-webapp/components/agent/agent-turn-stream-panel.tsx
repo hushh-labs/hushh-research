@@ -736,6 +736,7 @@ export function AgentTurnStreamPanel({
       }
       isStreaming={isStreaming}
       isError={isError}
+      collapseSingleLiveStep
       opportunities={opportunities}
       footerNote={resolveProductionTurnGoogleNote({ isStreaming, streamEvents, sources, experienceItems, responseText, isError })}
       className={className}
