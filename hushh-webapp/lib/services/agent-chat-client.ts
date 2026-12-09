@@ -24,6 +24,10 @@ import { serverNow } from "@/lib/agent/server-clock";
 import { projectCustomConnectorTurnConfigurations, type CustomConnectorConfiguration } from "@/lib/connections/custom-connector-schema";
 import { nativeStreamFetch } from "@/lib/services/native-sse-fetch";
 import { parseConnectorReadReceipt, type ConnectorReadExperience } from "@/lib/agent/connector-read-receipt";
+import type {
+  ConnectorContinuationProvider,
+  ConnectorContinuationWirePayload,
+} from "@/lib/connections/connector-adapter-registry";
 import {
   parseDriveBatchProgressActivity,
   type DriveBatchProgress,
@@ -155,6 +159,9 @@ export type AgentChatMessage = {
     consentAccessEnded?: boolean;
     /** Whose shared information this answer used, by name and human label only. */
     consentAccess?: AgentChatConsentAccess;
+    /** Typed hidden connector continuation metadata (zero English text matching). */
+    hiddenContinuation?: boolean;
+    connectorProvider?: ConnectorContinuationProvider;
   } | null;
 };
 
@@ -1826,6 +1833,8 @@ async function streamAgentChatAttempt(input: {
   locationChatContinuation?: MainLocationContinuation;
   /** Out-of-band encrypted pod attachment handles (up to 10 files / 100 MB). */
   mediaAttachments?: AgentMediaAttachment[];
+  /** Typed hidden continuation envelope after inline connector auth or sync. */
+  connectorContinuation?: ConnectorContinuationWirePayload;
   signal?: AbortSignal;
   handlers?: AgentChatStreamHandlers;
   /** A keyed native interrupt recovered from the pod; never a new user turn. */
@@ -1962,6 +1971,7 @@ async function streamAgentChatAttempt(input: {
           ...connectors, timezone, turnLocation, communicationPreferences, screenContext: input.screenContext,
           specialistFocus: input.specialistFocus, mainChat: input.mainChat,
           ...(wireMediaAttachments.length ? { chatAttachments: wireMediaAttachments } : {}),
+          ...(input.connectorContinuation ? { connectorContinuation: input.connectorContinuation } : {}),
           ...(!nativeResume ? locationReviewProps : {}),
           ...(approval ? { mcpApproval: {
             directiveId: approval.directiveId, connectorId: approval.connectorId, toolName: approval.toolName,
@@ -3581,6 +3591,7 @@ async function streamAgentChatAttempt(input: {
         ...(accountContextEnabled ? { accountContextContract: ACCOUNT_CONTEXT_CONTRACT } : {}),
         screenContext: input.screenContext,
         ...(input.consentContinuation ? { consentContinuation: input.consentContinuation } : {}),
+        ...(input.connectorContinuation ? { connectorContinuation: input.connectorContinuation } : {}),
         ...(input.financeShare ? { financeShare: input.financeShare } : {}),
         ...(input.feedAttention ? { feedAttention: { itemId: input.feedAttention.itemId } } : {}),
         ...(input.resumeMcpReview?.approval ? { mcpApproval: {

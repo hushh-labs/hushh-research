@@ -44,9 +44,6 @@ router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
 router.include_router(mail_accounts_router)
 router.include_router(mail_receipts_router)
 
-router.include_router(mail_accounts_router)
-router.include_router(mail_receipts_router)
-
 #: A sealed login is a few kilobytes at most; anything far larger is not one.
 _MAX_BODY_BYTES = 32 * 1024
 

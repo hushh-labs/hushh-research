@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from hushh_mcp.one_adk.browser_activity_history import restored_browser_activity
+from hushh_mcp.one_adk.connector_continuation import hidden_continuation_invocations
 from hushh_mcp.one_adk.consent_continuation import CONSENT_OUTCOME_LABELS, continued_outcomes
 from hushh_mcp.one_adk.consent_redaction import shared_record_for_history
 from hushh_mcp.one_adk.drive_result_privacy import _safe_result as safe_connector_result
@@ -480,6 +481,7 @@ def project_conversation_history(
 ) -> dict[str, Any]:
     messages: list[dict[str, object]] = []
     state = session_state or {}
+    hidden_turns = hidden_continuation_invocations(state)
     outcomes = continued_outcomes(state)
     outcome_labels = {CONSENT_OUTCOME_LABELS[outcome] for outcome in outcomes.values()}
     if opened_feed_items(state):
@@ -504,6 +506,8 @@ def project_conversation_history(
         attachments = history_text_attachments(event)
         if attachments:
             metadata = {**(metadata or {}), "attachments": attachments}
+        if event.author == "user" and turn and turn in hidden_turns:
+            continue
         if (event.author not in {"user", "one"} and not metadata) or (not text and not metadata):
             continue
         if event.author not in {"user", "one"}:

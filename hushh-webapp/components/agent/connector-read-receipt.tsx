@@ -31,6 +31,10 @@ import {
   type WorkspaceConnectorProvider,
   type WorkspaceConnectorSetupExperience,
 } from "@/lib/agent/connector-read-receipt";
+import {
+  getConnectorAdapter,
+  type ConnectorContinuationSpec,
+} from "@/lib/connections/connector-adapter-registry";
 import type { DriveCompilationUiState } from "@/lib/agent/drive-batch-progress";
 
 const STATUS_TEXT: Record<ConnectorReadExperience["status"], string> = {
@@ -225,45 +229,9 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
   );
 }
 
-const WORKSPACE_PROVIDER_LABEL: Record<WorkspaceConnectorProvider, string> = {
-  drive: "Drive",
-  gmail: "Gmail",
-  calendar: "Calendar",
-  custom: "Connectors",
-  plaid: "Plaid",
-  stripe: "Stripe",
-};
-
 export type AgentConnectorContinuationHandler = {
-  continueAfterConnectorSync: (prompt: string) => void;
+  continueAfterConnectorSync: (continuation: ConnectorContinuationSpec) => void;
 };
-
-export const SILENT_LOCATION_CONTINUATION_PROMPT =
-  "Location access is now allowed. Answer my previous question using my current location.";
-
-export const SILENT_CALENDAR_CONTINUATION_PROMPT =
-  "Continue my pending Calendar request in this conversation. Check the connected account and the permissions required for that request. If access is missing, show the inline authorization action. If the request changes Calendar, show its proposal for my review; do not execute it yet.";
-
-export function isSilentConnectorContinuationPrompt(text: string | null | undefined): boolean {
-  const normalized = (text ?? "").trim();
-  if (!normalized) return false;
-  if (normalized === SILENT_LOCATION_CONTINUATION_PROMPT) return true;
-  if (normalized === SILENT_CALENDAR_CONTINUATION_PROMPT) return true;
-  if (
-    /^I just connected .+ with Plaid\. Summarize my connected accounts, balances, and updated financial scopes\.$/i.test(
-      normalized,
-    )
-  ) {
-    return true;
-  }
-  if (
-    normalized ===
-    "I just refreshed my Plaid bank accounts. Summarize my updated balances and confirm my shared scopes updated."
-  ) {
-    return true;
-  }
-  return false;
-}
 
 export const AgentConnectorContinuationContext =
   createContext<AgentConnectorContinuationHandler | null>(null);
@@ -367,7 +335,9 @@ export function TurnLocationPermissionCard({
       if (!mounted.current) return;
       if (fix) {
         setRequesting(false);
-        continuation?.continueAfterConnectorSync(SILENT_LOCATION_CONTINUATION_PROMPT);
+        continuation?.continueAfterConnectorSync(
+          getConnectorAdapter("location").buildContinuation(),
+        );
         return;
       }
       const latest = LocationBus.getState();
@@ -515,7 +485,7 @@ function GoogleConnectorSetupCard({
   experience: WorkspaceConnectorSetupExperience;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
 }) {
-  const label = WORKSPACE_PROVIDER_LABEL[experience.provider];
+  const label = getConnectorAdapter(experience.provider).label;
   const live = useLiveConnection(experience.provider);
   const connected = live === "connected" || (live !== "not_connected" && live !== "reconnect" && experience.status === "manage_available");
   const reconnect = live === "reconnect";
@@ -672,9 +642,10 @@ export function PlaidConnectorChatCard({
         setStatusMessage(label);
         setBusyAction(null);
         continuation?.continueAfterConnectorSync(
-          result.institutionName
-            ? `I just connected ${result.institutionName} with Plaid. Summarize my connected accounts, balances, and updated financial scopes.`
-            : "I just connected my bank account with Plaid. Summarize my connected accounts, balances, and updated financial scopes.",
+          getConnectorAdapter("plaid").buildContinuation({
+            institutionName: result.institutionName,
+            action: "connected",
+          }),
         );
       } else if (result.status === "blocked") {
         setStatusMessage(result.reason);
@@ -715,7 +686,7 @@ export function PlaidConnectorChatCard({
         setStatusMessage("Balances refreshed, financial scopes & Personal Wiki updated.");
         setBusyAction(null);
         continuation?.continueAfterConnectorSync(
-          "I just refreshed my Plaid bank accounts. Summarize my updated balances and confirm my shared scopes updated.",
+          getConnectorAdapter("plaid").buildContinuation({ action: "refreshed" }),
         );
       } else {
         setStatusMessage("Accounts are already up to date.");
@@ -933,7 +904,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
     brand="gmail"
     title={`Gmail · ${gmailState}`}
     detail={!connected ? "Connecting does not share information with anyone." : undefined}
-    action={allowAction ? <Button type="button" variant="muted" size="compact" disabled={busy || !user || (!connected && !onOpenConnections) || (gmail.loadingStatus && !gmail.status)}
+    action={allowAction ? <Button type="button" variant="muted" size="compact" data-connector-action={connected ? "disconnect" : "connect"} disabled={busy || !user || (!connected && !onOpenConnections) || (gmail.loadingStatus && !gmail.status)}
       onClick={event => { if (connected) { setConfirmOwner(userId); setConfirm(true); } else onOpenConnections?.("gmail", event.currentTarget); }}>{action}</Button> : null}
   >
     <AlertDialog open={allowAction && confirm} onOpenChange={setConfirm}><AlertDialogContent size="sm"><AlertDialogHeader>

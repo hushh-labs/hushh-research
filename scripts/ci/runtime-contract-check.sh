@@ -340,7 +340,8 @@ done
 python3 - \
   "$REPO_ROOT/deploy/google-oauth-web-origins.json" \
   "$REPO_ROOT/hushh-webapp/lib/one/hosted-web-oauth-origins.ts" \
-  "$REPO_ROOT/consent-protocol/hushh_mcp/services/agent_sandbox/sentinel_proxy_server.py" <<'PY_OAUTH_ORIGINS'
+  "$REPO_ROOT/consent-protocol/hushh_mcp/services/agent_sandbox/sentinel_proxy_server.py" \
+  "$REPO_ROOT/consent-protocol/hushh_mcp/services/pod_google_oauth.py" <<'PY_OAUTH_ORIGINS'
 import json
 import re
 import sys
@@ -348,12 +349,13 @@ from pathlib import Path
 
 registry = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 frontend_src = Path(sys.argv[2]).read_text(encoding="utf-8")
-backend_src = Path(sys.argv[3]).read_text(encoding="utf-8")
+sentinel_src = Path(sys.argv[3]).read_text(encoding="utf-8")
+pod_oauth_src = Path(sys.argv[4]).read_text(encoding="utf-8")
 
 def extract_set(src: str, pattern: str, label: str) -> set[str]:
     match = re.search(pattern, src, re.DOTALL)
     if not match:
-        raise SystemExit(f"Could not locate HOSTED_WEB_OAUTH_ORIGINS in {label}")
+        raise SystemExit(f"Could not locate hosted OAuth origins in {label}")
     return set(re.findall(r'"(https://[^"]+)"', match.group(1)))
 
 registry_origins = set(registry.get("hosted_web_oauth_origins", []))
@@ -362,17 +364,29 @@ frontend_origins = extract_set(
     r"HOSTED_WEB_OAUTH_ORIGINS\s*=\s*new Set<string>\(\[(.*?)\]\)",
     "hosted-web-oauth-origins.ts",
 )
-backend_origins = extract_set(
-    backend_src,
+sentinel_origins = extract_set(
+    sentinel_src,
     r"HOSTED_WEB_OAUTH_ORIGINS:\s*frozenset\[str\]\s*=\s*frozenset\(\s*\{(.*?)\}\s*\)",
     "sentinel_proxy_server.py",
 )
+pod_oauth_origins = extract_set(
+    pod_oauth_src,
+    r"HOSTED_WEB_ORIGINS_BY_ENV:\s*dict\[str,\s*frozenset\[str\]\]\s*=\s*\{(.*?)\n\}",
+    "pod_google_oauth.py",
+)
 
-if frontend_origins != backend_origins:
+if frontend_origins != sentinel_origins:
     raise SystemExit(
-        f"Frontend/backend HOSTED_WEB_OAUTH_ORIGINS drift: "
-        f"frontend_only={sorted(frontend_origins - backend_origins)}, "
-        f"backend_only={sorted(backend_origins - frontend_origins)}"
+        f"Frontend/sentinel HOSTED_WEB_OAUTH_ORIGINS drift: "
+        f"frontend_only={sorted(frontend_origins - sentinel_origins)}, "
+        f"sentinel_only={sorted(sentinel_origins - frontend_origins)}"
+    )
+
+if frontend_origins != pod_oauth_origins:
+    raise SystemExit(
+        f"Frontend/pod_google_oauth HOSTED_WEB_ORIGINS_BY_ENV drift: "
+        f"frontend_only={sorted(frontend_origins - pod_oauth_origins)}, "
+        f"pod_oauth_only={sorted(pod_oauth_origins - frontend_origins)}"
     )
 
 if frontend_origins != registry_origins:

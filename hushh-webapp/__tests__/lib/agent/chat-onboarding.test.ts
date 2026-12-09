@@ -153,7 +153,7 @@ describe("what to help with first", () => {
     expect(connectors).toContain('purpose: "full" | "send" | "compose" | "modify" = "full"');
     expect(connectors).toContain('createGmailOAuthPopupAttempt(applicationOwnerId, purpose === "send" ? "send" : "read")');
     expect(workspace).toMatch(
-      /if \(provider === "calendar"\) \{[\s\S]*?calendarChatRecoveryRef\.current\(\);[\s\S]*?calendarConnectInPlaceRef\.current\(\);/,
+      /if \(adapter\?\.supportsInlineDirectiveConnect\) \{[\s\S]*?connectorContinueRef\.current\(adapter\.provider\);[\s\S]*?connectorInlineConnectRef\.current\(adapter\.provider\);/,
     );
     expect(workspace).not.toMatch(/if \(provider === "calendar"\) \{[\s\S]*?router\.push\(ROUTES\.CALENDAR\);/);
   });

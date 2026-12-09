@@ -6,6 +6,7 @@ from pathlib import Path
 from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
     HOSTED_WEB_OAUTH_ORIGINS,
 )
+from hushh_mcp.services.pod_google_oauth import HOSTED_WEB_ORIGINS_BY_ENV
 
 
 def test_hosted_web_oauth_origins_match_canonical_registry() -> None:
@@ -14,7 +15,9 @@ def test_hosted_web_oauth_origins_match_canonical_registry() -> None:
         (repo_root / "deploy" / "google-oauth-web-origins.json").read_text(encoding="utf-8")
     )
     registry_origins = set(registry["hosted_web_oauth_origins"])
+    pod_oauth_origins = set().union(*HOSTED_WEB_ORIGINS_BY_ENV.values())
     assert set(HOSTED_WEB_OAUTH_ORIGINS) == registry_origins
+    assert pod_oauth_origins == registry_origins
 
     expected_canonical = {
         f"https://{prefix}{domain}"
