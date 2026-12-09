@@ -5,6 +5,7 @@ export interface StockPriceHistory {
   stale: boolean;
   retrievedAt: string | null;
   source?: string | null;
+  historyBasis?: "current_listing" | "provider_continuity";
   cached?: boolean;
   unavailableReason?: "provider_unavailable" | "unsupported_symbol" | "insufficient_observations" | "request_failed" | null;
 }

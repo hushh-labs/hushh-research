@@ -10,9 +10,9 @@ import { formatDisplayMoney } from "@/lib/kai/market-value-format";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 
 /** Shared, non-smoothed area chart: never manufactures candles or a trend. */
-export function PriceHistoryChart({ data, label, height = 248, currency = "USD", timeZone = "America/New_York", formatValue }: {
+export function PriceHistoryChart({ data, label, height = 248, currency = "USD", timeZone = "America/New_York", formatValue, animate = true }: {
   data: PriceHistoryPoint[]; label: string; height?: number; currency?: string; timeZone?: string;
-  formatValue?: (value: number, compact: boolean) => string;
+  formatValue?: (value: number, compact: boolean) => string; animate?: boolean;
 }) {
   useMarketCurrency();
   const money = (value: number, compact = false) => formatValue?.(value, compact) ??
@@ -54,7 +54,7 @@ export function PriceHistoryChart({ data, label, height = 248, currency = "USD",
         <ReferenceLine y={first.value} stroke="var(--muted-foreground)" strokeDasharray="3 4" strokeOpacity={0.5} />
         <ChartTooltip trigger={CHART_TOOLTIP_TRIGGER} cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 4" }}
           content={<ChartTooltipContent labelFormatter={date => dateLabel(String(date))} formatter={value => money(Number(value))} />} />
-        <Area dataKey="value" type="linear" stroke={color} strokeWidth={2} fill={`url(#${fillId})`} isAnimationActive={CHART_ANIMATION_ACTIVE} animationDuration={350}
+        <Area dataKey="value" type="linear" stroke={color} strokeWidth={2} fill={`url(#${fillId})`} isAnimationActive={animate && CHART_ANIMATION_ACTIVE} animationDuration={350}
           activeDot={{ r: 4, stroke: "var(--background)", strokeWidth: 2 }} />
       </AreaChart>
     </ChartContainer>

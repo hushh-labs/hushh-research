@@ -670,6 +670,183 @@ async def test_stock_history_closed_backfill_cache_fences_and_stale_fallback(mon
 
 
 @pytest.mark.asyncio
+async def test_catalog_miss_verifies_one_daily_chart_and_excludes_predecessor(monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi import HTTPException
+
+    from api.routes.kai import price_history
+    from hushh_mcp.operons.kai import fetchers
+
+    monkeypatch.setattr(
+        price_history,
+        "get_symbol_master_service",
+        lambda: SimpleNamespace(get_ticker_metadata=lambda _symbol: None),
+    )
+    store = _FakeStore()
+    monkeypatch.setattr(market_insights, "market_insights_cache", MarketInsightsCache())
+    monkeypatch.setattr(market_insights, "get_market_cache_store_service", lambda: store)
+    monkeypatch.setattr(fetchers, "_provider_in_cooldown", lambda _: False)
+    monkeypatch.setattr(price_history, "consume_shared_rate_limit_budget", lambda **kwargs: True)
+    sent = []
+    listing = {"currency": "USD", "instrumentType": "EQUITY", "exchangeName": "NGM"}
+
+    async def yahoo_get(self, url, *, params):
+        symbol = url.rsplit("/", 1)[-1]
+        sent.append((symbol, params))
+        chart = {
+            "meta": {"symbol": symbol, "regularMarketPrice": 22, **listing},
+            "timestamp": [1796135400, 1796221800, 1796308200],  # Dec 1, 2, 3 UTC
+            "indicators": {"quote": [{"close": [20, 21, 22]}]},
+        }
+        return httpx.Response(
+            200, json={"chart": {"result": [chart]}}, request=httpx.Request("GET", url)
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", yahoo_get)
+    first, second = await asyncio.gather(
+        *(price_history.get_stock_price_history("owner", "AGXI", "owner") for _ in range(2))
+    )
+    assert sent == [("AGXI", {"range": "1mo", "interval": "1d"})]
+    assert (
+        first["points"]
+        == second["points"]
+        == [{"t": 1796221800, "p": 21}, {"t": 1796308200, "p": 22}]
+    )
+    assert (
+        first["history_basis"] == "current_listing" and first["listing_start_date"] == "2026-12-02"
+    )
+    assert first["listing_start_source"].endswith("ECA2026-889")
+    assert len(store.entries) == 1
+    listing["exchangeName"] = "NYQ"
+    for alias in ("BRK.B", "BRK-B"):
+        result = await price_history.get_stock_price_history("owner", alias, "owner")
+        assert result["symbol"] == alias and len(result["points"]) == 3
+        assert result["history_basis"] == "provider_continuity"
+    assert [symbol for symbol, _ in sent] == ["AGXI", "BRK-B"]
+
+    for symbol, overrides in (
+        ("OTHER", {"exchangeName": "TOR"}),
+        ("FUND", {"instrumentType": "MUTUALFUND"}),
+        ("EURO", {"currency": "EUR"}),
+    ):
+        listing.update(currency="USD", instrumentType="EQUITY", exchangeName="NGM")
+        listing.update(overrides)
+        with pytest.raises(HTTPException) as rejected:
+            await price_history.get_stock_price_history("owner", symbol, "owner")
+        assert rejected.value.status_code == 422
+    assert len(store.entries) == 2
+    # A provider mismatch is discarded at transport; an empty reply cannot prove
+    # that the symbol is unsupported.
+    listing["symbol"] = "OTHER"
+    missing = await price_history.get_stock_price_history("owner", "WRONG", "owner")
+    assert missing["unavailable_reason"] == "provider_unavailable" and not missing["points"]
+    count = len(sent)
+    with pytest.raises(HTTPException) as foreign_suffix:
+        await price_history.get_stock_price_history("owner", "VOD.L", "owner")
+    assert foreign_suffix.value.status_code == 422
+    monkeypatch.setattr(price_history, "consume_shared_rate_limit_budget", lambda **kwargs: False)
+    cached = await price_history.get_stock_price_history("owner", "BRK.B", "owner")
+    assert cached["points"] == result["points"] and len(sent) == count
+    with pytest.raises(HTTPException) as throttled:
+        await price_history.get_stock_price_history("owner", "NEW", "owner")
+    assert throttled.value.status_code == 429 and len(sent) == count
+
+    # The live master uses the SEC legal exchange name for Berkshire Class B.
+    monkeypatch.setattr(
+        price_history,
+        "get_symbol_master_service",
+        lambda: SimpleNamespace(
+            get_ticker_metadata=lambda _: {
+                "ticker": "BRK.B",
+                "exchange": "NEW YORK STOCK EXCHANGE, INC.",
+            }
+        ),
+    )
+    listing.pop("symbol")
+    listing.update(currency="USD", instrumentType="EQUITY", exchangeName="NYQ")
+    result = await price_history.get_stock_price_history("owner", "BRK-B", "owner")
+    assert len(result["points"]) == 3 and sent[-1][0] == "BRK-B"
+
+
+@pytest.mark.asyncio
+async def test_listing_transition_with_one_current_close_stays_insufficient(monkeypatch):
+    from types import SimpleNamespace
+
+    from api.routes.kai import price_history
+
+    monkeypatch.setattr(
+        price_history,
+        "get_symbol_master_service",
+        lambda: SimpleNamespace(get_ticker_metadata=lambda _: {"exchange": "Nasdaq"}),
+    )
+    store = _FakeStore()
+    monkeypatch.setattr(market_insights, "market_insights_cache", MarketInsightsCache())
+    monkeypatch.setattr(market_insights, "get_market_cache_store_service", lambda: store)
+
+    async def observed(symbol, *, require_us_listing):
+        assert symbol == "AGXI" and not require_us_listing
+        return {
+            "points": [{"t": 1796135400, "p": 20}, {"t": 1796221800, "p": 21}],
+            "source": "recorded",
+            "retrieved_at": "2026-12-02T21:30:00Z",
+        }
+
+    monkeypatch.setattr(price_history, "fetch_daily_history", observed)
+    result = await price_history.get_stock_price_history("owner", "AGXI", "owner")
+    assert result["unavailable"] and result["unavailable_reason"] == "insufficient_observations"
+    assert result["points"] == [{"t": 1796221800, "p": 21}]
+    assert result["source"] == "recorded" and result["retrieved_at"] == "2026-12-02T21:30:00Z"
+    assert not store.entries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["empty", "timeout", "missing_exchange"])
+async def test_unverified_history_can_retry_a_provider_failure(monkeypatch, failure):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from api.routes.kai import price_history
+    from hushh_mcp.operons.kai import fetchers
+
+    store = _FakeStore()
+    monkeypatch.setattr(market_insights, "market_insights_cache", MarketInsightsCache())
+    monkeypatch.setattr(market_insights, "get_market_cache_store_service", lambda: store)
+    monkeypatch.setattr(
+        price_history,
+        "get_symbol_master_service",
+        lambda: SimpleNamespace(get_ticker_metadata=lambda _: None),
+    )
+    calls = []
+
+    async def quotes(symbols, *, range_period):
+        calls.append(symbols)
+        if len(calls) == 1:
+            if failure == "empty":
+                return []
+            if failure == "timeout":
+                raise httpx.ReadTimeout("provider timeout")
+        return [
+            {
+                "ticker": "NEW",
+                "currency": "USD",
+                "instrument_type": "EQUITY",
+                "exchange": None if len(calls) == 1 else "NGM",
+                "sparkline_points": [{"t": 1796221800, "p": 15}],
+            }
+        ]
+
+    monkeypatch.setattr(fetchers, "_fetch_yahoo_quotes", quotes)
+    unavailable = await price_history.get_stock_price_history("owner", "NEW", "owner")
+    assert unavailable["unavailable_reason"] == "provider_unavailable"
+    retried = await price_history.get_stock_price_history("owner", "NEW", "owner")
+    assert retried["unavailable_reason"] == "insufficient_observations"
+    assert retried["points"] == [{"t": 1796221800, "p": 15}] and not store.entries
+
+
+@pytest.mark.asyncio
 async def test_india_stock_history_is_owner_checked_and_nse_roster_scoped(monkeypatch):
     from fastapi import HTTPException
 

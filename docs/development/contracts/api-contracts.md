@@ -239,19 +239,28 @@ Provider retrieval time and financial period end remain separate.
 Stock detail reads `GET /api/kai/market/history/{user_id}?symbol=AAPL`
 through the existing Kai catch-all proxy and platform-aware `ApiService`.
 Firebase authentication must match the path owner before any cache/provider
-work. One uppercase symbol (at most 16 characters) and a recognized US exchange
-in the symbol master are required; unsupported listings return 422.
-The response contains `symbol`, `currency: "USD"`, `interval: "1d"`,
-`points: [{t, p}]` (Unix seconds and observed closes), `retrieved_at`, `stale`,
-and `unavailable`. At most 32 observations are returned from the existing
-month history fetcher. This is daily history, independent of the spot quote;
-it does not supply intraday candles or an earnings calendar.
-The shared L1/L2 owner uses `stock_history:v1:{symbol}:1mo`, a two-minute
-fresh window and seven-day stale-on-error window. The fetch closure refuses
-provider work outside the existing regular-session policy, including cold
-misses. A closed cold miss returns an empty unavailable result. The frontend
-preserves retrieval/cache status, aborts a dismissed selection, and offers only
-ranges containing at least two observations. No new provider or scraper is added.
+work. The default US market admits recognized master listings. When the master
+lacks exchange metadata, a bounded US symbol or A/B share class requires an
+exact USD equity on a supported US exchange in the historical provider response.
+A verified rejection returns 422. Missing provider evidence or a timeout yields
+`provider_unavailable` and can be retried. A cold verification that exceeds the
+owner's request budget returns 429. India uses `market=IN` and the NSE roster.
+
+The response contains `symbol`, `currency` (USD or INR), `interval: "1d"`,
+up to 32 `points: [{t, p}]` (Unix seconds and observed closes), `source`,
+`retrieved_at`, `stale`, `cached`, `unavailable`, and `unavailable_reason`.
+Two distinct observations are required for a chart. With a single observed
+close the API returns that point with its provenance and
+`unavailable_reason: "insufficient_observations"`. A provider failure returns
+a previously valid cached chart when available.
+
+`history_basis: "current_listing"` identifies a series bounded by a verified
+listing transition. `listing_start_date` and `listing_start_source` give its
+effective date and public source. Otherwise the basis is `provider_continuity`,
+which may include predecessor trading, and the two listing fields are null.
+On-demand daily backfills may run while the exchange is closed. US caches share
+concurrent reads, fence verified listings and transition dates, and follow the
+exchange calendar for freshness without initiating spot-price polling.
 
 Sector rows now include `change_1w_pct`, `period_start_1d`, `period_start_1w`,
 `period_end` and `basis`. Both periods use observed sector ETF closes; one

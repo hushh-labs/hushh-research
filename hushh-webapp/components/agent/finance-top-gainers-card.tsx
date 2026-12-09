@@ -4,6 +4,7 @@ import { useState } from "react";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
 import { MarketMoverDetailSurface, type MarketMoverSelection } from "@/components/kai/cards/market-mover-detail-surface";
+import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { useAuth } from "@/hooks/use-auth";
 import { CACHE_KEYS } from "@/lib/services/cache-service";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
@@ -33,6 +34,7 @@ function MarketMoversList({ userId, view }: { userId: string; view: MarketView }
     }),
   });
 
+  const historyLoader = useStockHistoryLoader(userId);
   const groups = toMoverGroups(data);
   const { direction, title } = marketViews[view];
   const availableDirection = direction ?? (!groups.gain.length ? "lose" : !groups.lose.length ? "gain" : undefined);
@@ -52,11 +54,11 @@ function MarketMoversList({ userId, view }: { userId: string; view: MarketView }
   const saved = data.stale || data.movers.stale || snapshot?.isFresh === false;
   return (
     <>
-      <OneMarketMovers groups={groups} direction={availableDirection} balanced={!availableDirection}
+      <OneMarketMovers historyLoader={historyLoader} groups={groups} direction={availableDirection} balanced={!availableDirection}
         note={saved ? "Saved prices" : undefined}
         onSelect={row => setSelection({ row, market: "US" })}
       />
-      <MarketMoverDetailSurface selection={selection} userId={userId} onClose={() => setSelection(null)} />
+      <MarketMoverDetailSurface historyLoader={historyLoader} selection={selection} userId={userId} onClose={() => setSelection(null)} />
     </>
   );
 }
