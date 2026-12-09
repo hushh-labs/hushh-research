@@ -15,13 +15,14 @@ import type { TodoItem } from "@/lib/todos/todo-list-model";
 type DraftTask = { id: number; title: string };
 
 /** Shared review form for a manual plan or a proposal supplied by a caller. */
-export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksState = "ready", onRetrySavedTasks, onSave, onCancel }: {
+export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksState = "ready", saveRecovery, onRetrySavedTasks, onSave, onCancel }: {
   initial: GoalPlanInput;
   tasks: readonly TodoItem[];
   editing: boolean;
   saving: boolean;
   error: string | null;
   savedTasksState?: "loading" | "failed" | "ready";
+  saveRecovery?: { checking: boolean; canRetry: boolean; onCheckStatus: () => void };
   onRetrySavedTasks?: () => void;
   onSave: (plan: GoalPlanInput) => void;
   onCancel: () => void;
@@ -31,6 +32,7 @@ export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksS
     title: initial.title,
     outcome: initial.outcome,
     category: editing ? initial.category : initial.category?.trim() || "General",
+    targetDate: initial.targetDate,
     taskIds: initial.taskIds,
   }));
   const [draftTasks, setDraftTasks] = useState<DraftTask[]>(() =>
@@ -88,7 +90,7 @@ export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksS
 
   return (
     <form onSubmit={submit} className="space-y-5 p-4 sm:p-5" aria-label={editing ? "Edit goal" : "New goal"}>
-      <fieldset disabled={saving} className="min-w-0 space-y-4">
+      <fieldset disabled={saving || !!saveRecovery} className="min-w-0 space-y-4">
         <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-2">
             <Label htmlFor={`${id}-title`}>Goal name</Label>
@@ -105,6 +107,11 @@ export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksS
           <Label htmlFor={`${id}-outcome`}>What would success look like?</Label>
           <Textarea id={`${id}-outcome`} required maxLength={4000} rows={3} value={plan.outcome}
             onChange={event => setPlan({ ...plan, outcome: event.target.value })} />
+        </div>
+        <div className="w-full max-w-xs space-y-2">
+          <Label htmlFor={id + "-target-date"}>Target date (optional)</Label>
+          <Input id={id + "-target-date"} type="date" value={plan.targetDate ?? ""}
+            onChange={event => setPlan({ ...plan, targetDate: event.target.value || null })} />
         </div>
         {!editing ? (
           <fieldset className="min-w-0 space-y-2">
@@ -173,9 +180,14 @@ export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksS
       </fieldset>
       {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="none" onClick={onCancel} disabled={saving}>Cancel</Button>
-        <Button type="submit" disabled={saving || !plan.title.trim() || !plan.outcome.trim()}>
-          {saving ? "Saving…" : "Save goal"}
+        <Button type="button" variant="none" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
+          {saveRecovery ? "Close review" : "Cancel"}
+        </Button>
+        {saveRecovery ? <Button type="button" variant="none" onClick={saveRecovery.onCheckStatus}
+          disabled={saveRecovery.checking}>{saveRecovery.checking ? "Checking…" : "Check status"}</Button> : null}
+        <Button type="submit" disabled={saving || !plan.title.trim() || !plan.outcome.trim() ||
+          (saveRecovery && (saveRecovery.checking || !saveRecovery.canRetry))}>
+          {saving ? "Saving…" : saveRecovery ? "Retry save" : "Save goal"}
         </Button>
       </div>
     </form>
