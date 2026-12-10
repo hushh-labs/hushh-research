@@ -1,8 +1,8 @@
 {
   "schema": "hussh-release-version-v1",
-  "version": "26.12.5",
+  "version": "26.12.4",
   "timezone": "UTC",
-  "android_resubmit_slot": 0,
-  "previous_android_version_code": 261200041,
+  "android_resubmit_slot": 1,
+  "previous_android_version_code": 261200030,
   "notes": "Canonical uniform YY.M.N release version and UTC clock across Web, Backend, Private Pods, iOS, and Android."
 }
