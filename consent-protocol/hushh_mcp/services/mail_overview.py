@@ -712,6 +712,11 @@ class OverviewMailReader(GmailMetadataReader):
             "from_name": _label(name, 160)[0] or None,
             "from_address": (address or "").strip().lower() or None,
             "to": _recipient_label(headers.get("to", "")) or None,
+            # Who was copied, read from the Cc header and never guessed.
+            "cc": _recipient_label(headers.get("cc", "")) if cc_addresses else None,
+            # The message is from the owner's own address, whatever Gmail labelled it (a send-as
+            # alias, a copy sent to oneself that arrived in the Inbox).
+            "sender_is_owner": bool(me and (address or "").strip().lower() == me),
             # Whether the owner was written to or only copied, and who else was on it. The addresses
             # only feed the owner's own contact counts; they are never shown or sent to the model.
             "audience": (

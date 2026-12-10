@@ -516,27 +516,46 @@ export function MailFollowupsScreen({
     lastPrepare.current = { task, instruction };
     void run(
       async (signal) => {
-        if (await check(task, signal))
-          return { saved: await tasks.load(session) };
         const next = item.received;
-        if (item.arrived || (next?.filename && !item.reviewed))
-          throw new Error("Review the received document first.");
-        return {
-          draft:
-            usableSavedDraft(item.draft) ??
-            (await mail.draft(
-              box,
-              next?.source ?? item.source,
-              next?.filename
-                ? "Prepare a reply after my review of the received document."
-                : next ? "Draft an acknowledgement of the received reply."
-                : instruction ??
-                  (item.waiting_on === "owner" ? "Reply to this message: " : "Ask for this outstanding item: ") +
-                    item.fulfilment,
-              signal,
-              { onNotes: setDraftNotes, signer: ownerName },
-            )),
-        };
+        const mustReview = Boolean(item.arrived || (next?.filename && !item.reviewed));
+        const kept = usableSavedDraft(item.draft);
+        // The writer starts at once instead of after the mailbox check, so the owner waits for the
+        // slower of the two, not both. It only prepares text and saves nothing; when the check finds
+        // the reply already arrived, the draft is cancelled and thrown away.
+        const writer = new AbortController();
+        const stop = () => writer.abort();
+        signal.addEventListener("abort", stop, { once: true });
+        const drafting =
+          mustReview || kept
+            ? null
+            : mail.draft(
+                box,
+                next?.source ?? item.source,
+                next?.filename
+                  ? "Prepare a reply after my review of the received document."
+                  : next ? "Draft an acknowledgement of the received reply."
+                  : instruction ??
+                    (item.waiting_on === "owner" ? "Reply to this message: " : "Ask for this outstanding item: ") +
+                      item.fulfilment,
+                writer.signal,
+                { onNotes: setDraftNotes, signer: ownerName },
+              );
+        // A cancelled or failed writer is reported only if its answer is the one being waited for.
+        drafting?.catch(() => undefined);
+        try {
+          if (await check(task, signal)) {
+            writer.abort();
+            setDraftNotes({ missing: [], replyAllCc: [], suggestions: [] });
+            return { saved: await tasks.load(session) };
+          }
+        } catch (error) {
+          writer.abort();
+          throw error;
+        } finally {
+          signal.removeEventListener("abort", stop);
+        }
+        if (mustReview) throw new Error("Review the received document first.");
+        return { draft: kept ?? (await drafting!) };
       },
       (result) => {
         if (result.saved) {
