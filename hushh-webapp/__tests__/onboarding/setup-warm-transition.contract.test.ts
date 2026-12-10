@@ -230,10 +230,9 @@ describe("setup warm-transition contract", () => {
 
   it("does not send an unconfirmed Finance source choice to Kai", () => {
     const flow = read("components/kai/kai-flow.tsx");
-    const settlement = flow.slice(
-      flow.indexOf("const finishFinanceSetupIfActive"),
-      flow.indexOf("const {\n    data: financialResource"),
-    );
+    const start = flow.indexOf("const finishFinanceSetupIfActive");
+    const end = flow.indexOf("\n  // Streaming state for real-time progress", start);
+    const settlement = start >= 0 && end > start ? flow.slice(start, end) : "";
 
     expect(settlement).toContain("Finance setup could not be confirmed");
     expect(settlement).toContain("return true;");
