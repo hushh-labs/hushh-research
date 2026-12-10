@@ -72,7 +72,7 @@ const controlLabels: Record<ScheduleControl, { pending: string; success: string 
   reschedule_occurrence: { pending: "Moving the selected run…", success: "Run time updated" },
 };
 
-function runSummary(run: ScheduledRun): string {
+export function runSummary(run: ScheduledRun): string {
   const when = new Date((run.finished_at ?? run.started_at) * 1000).toLocaleString();
   return `${runLabels[run.state] ?? "Unavailable"} · ${when}`;
 }

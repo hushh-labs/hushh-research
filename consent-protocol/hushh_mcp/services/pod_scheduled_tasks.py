@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from uuid import NAMESPACE_URL, uuid5
 
+from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
 from hushh_mcp.services.pod_scheduled_contracts import (
     ExistingSchedule,
     ScheduleAccess,
@@ -28,6 +29,7 @@ from hushh_mcp.services.pod_scheduled_contracts import (
 )
 from hushh_mcp.services.pod_scheduled_journal import KIND as KIND
 from hushh_mcp.services.pod_scheduled_journal import MAX_SCHEDULES, ScheduledTaskJournal
+from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
 from hushh_mcp.services.pod_scheduled_recurrence import (
     EDITABLE_RECURRING_CAPABILITIES,
     apply_occurrence_exception,
@@ -55,7 +57,18 @@ class ScheduledTasks:
         self.delivery, self.admission, self.clock = delivery, admission, clock
         self.check_grant = check_grant
         self.journal = ScheduledTaskJournal(access, log, check_grant, clock)
-        self.runner = ScheduledTaskRunner(self.journal, capabilities, admission, self._offer)
+        self.notices = (
+            ScheduledRunNotices(self.journal, delivery)
+            if isinstance(delivery, SandboxScheduledDelivery)
+            else None
+        )
+        self.runner = ScheduledTaskRunner(
+            self.journal,
+            capabilities,
+            admission,
+            self._offer,
+            notices=self.notices,
+        )
 
     async def check(self) -> None:
         await self.access.check()
@@ -420,5 +433,14 @@ class ScheduledTasks:
             "slots": [asdict(slot) for slot in schedule_occurrence_options(row, int(self.clock()))],
         }
 
-    async def run(self, schedule_id: str, revision: int, occurrence: str) -> dict:
-        return await self.runner.run(schedule_id, revision, occurrence)
+    async def run(
+        self, schedule_id: str, revision: int, occurrence: str, *, notice_only: bool = False
+    ) -> dict:
+        if notice_only:
+            if self.notices:
+                await self.notices.publish(schedule_id, occurrence, after_revision=revision)
+            return await self.get(schedule_id)
+        result = await self.runner.run(schedule_id, revision, occurrence)
+        if self.notices and result["state"] != "paused":
+            await self.notices.publish(schedule_id, occurrence)
+        return result

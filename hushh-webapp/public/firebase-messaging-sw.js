@@ -202,6 +202,14 @@ function isSilentNotification(data) {
 }
 
 function notificationTapTarget(data) {
+  if (data?.type === "scheduled_run_update") {
+    const scheduleId = data.schedule_id;
+    const occurrenceId = data.occurrence_id;
+    return typeof scheduleId === "string" && /^schedule_[a-f0-9]{32}$/.test(scheduleId) &&
+      typeof occurrenceId === "string" && /^[a-f0-9]{32}$/.test(occurrenceId)
+      ? `/one/tasks?scheduled=${scheduleId}&occurrence=${occurrenceId}`
+      : "/one/feed";
+  }
   if (String(data?.type || "").trim().toLowerCase() === "calendar_email_follow_up") {
     const accountId = data?.account_id;
     const requestId = data?.followup_request_id;

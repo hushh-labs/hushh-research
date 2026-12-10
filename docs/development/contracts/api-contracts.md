@@ -473,6 +473,30 @@ and must stay between adjacent runs and within the authorized horizon. An edit
 to a later slot leaves the current queued delivery in place. A change to the
 next slot fences the old delivery before issuing its replacement.
 
+### Dev scheduled-run notices
+
+An admitted primary Dev Sandbox can publish an opaque transition to
+`POST /api/one/pod/schedule-delivery/notice`. The Hub derives the recipient
+from the signed placement and commits the intent in the existing system-push
+outbox. Its receipt acknowledges durable enqueue. Device provider acceptance
+is recorded separately by the system-push worker.
+
+The Pod publishes from sealed history. A lost enqueue response retries the
+same notice. Before an owner-approved continuation can consume its receipt,
+the scheduler arms a repair-only delivery in the qualified Dev queue. That
+wake reads the original occurrence without acquiring a new execution claim.
+Web notifications carry opaque schedule and occurrence IDs and open the
+exact retained occurrence after unlock. Expired results and stale approvals
+are shown as unavailable in Tasks.
+Cold notification repair uses the qualified Dev Cloud Tasks delivery. The
+resident fallback surfaces its run result through Tasks.
+
+Enable the Dev Pod switch `HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED` only
+after the compatible Hub route, outbox migration and web destination have
+been verified. Safe rollback begins by disabling the switch. The outbox
+constraint can be rolled back after its scheduled-run rows have expired and
+the normal retention worker has removed them.
+
 An activated Dev Confidential Sandbox can advertise `files_via_schedule`
 when its schedule worker is configured and the owner has a current action grant.
 This flag applies to reviewed Files schedules. The normal Files background queue

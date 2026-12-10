@@ -31,6 +31,8 @@ _WORKER_DIAGNOSTICS = {
     "SCHEDULE_CHECKPOINT_MEDIA_UNSUPPORTED": "unsupported_media",
     "SCHEDULE_DISPATCH_OUTCOME_UNCERTAIN": "dispatch_uncertain",
     "SCHEDULE_MODEL_CHANGED": "model_changed",
+    "SCHEDULE_NOTICE_AWAITING_SETTLEMENT": "notice_waiting_for_run",
+    "SCHEDULE_NOTICE_PUBLISH_UNAVAILABLE": "notice_publish_unavailable",
     "SCHEDULE_RECOVERY_INVALID": "invalid_recovery",
     "SCHEDULE_REVISION_CONFLICT": "revision_conflict",
     "SCHEDULE_SESSION_REVISION_CONFLICT": "session_conflict",
@@ -274,6 +276,7 @@ class Wake(StrictContract):
     schedule_id: str = Field(pattern=r"^schedule_[a-f0-9]{32}$")
     revision: int = Field(ge=1)
     occurrence_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    notice_only: bool = False
 
 
 class ReviewOccurrence(StrictContract):
@@ -391,8 +394,11 @@ async def task_worker(
             audience=worker_origin(),
             allowed_emails=(caller,),
         )
-        result = await active_scheduled_tasks().run(
-            body.schedule_id, body.revision, body.occurrence_id
+        runtime = active_scheduled_tasks()
+        result = await (
+            runtime.run(body.schedule_id, body.revision, body.occurrence_id, notice_only=True)
+            if body.notice_only
+            else runtime.run(body.schedule_id, body.revision, body.occurrence_id)
         )
         return {"state": result["state"]} if sandbox else result
     except SchedulerIdentityError:

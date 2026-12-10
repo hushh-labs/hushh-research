@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { ScheduledRunActions, ScheduledRunInformation, type useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { ScheduledRunActions, ScheduledRunInformation, runSummary, type useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { ScheduledRunApprovalDialog } from "@/components/scheduled-tasks/scheduled-run-approval-dialog";
 import { CalendarClock, CalendarDays, ChevronLeft, ClipboardList, RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -54,8 +54,9 @@ export function TodoTaskDetail({ task, busy, error, onBack, onToggle, onRemove, 
   </section>;
 }
 
-export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }: {
+export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerToken, onBack }: {
   task: ScheduledTask | undefined;
+  occurrenceId?: string | null;
   model: ReturnType<typeof useScheduledTasksModel>;
   vaultOwnerToken: string | null;
   onBack: () => void;
@@ -68,8 +69,12 @@ export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }:
   }, [busy, onBack]);
   useBackLayer(ROUTES.ONE_TASKS, 2, back);
   const client = model.client;
+  const linkedRun = occurrenceId
+    ? task?.last_run?.id === occurrenceId ? task.last_run : task?.recent_runs?.find(run => run.id === occurrenceId)
+    : null;
   const canReview = task?.capability === ONE_TASK_TEMPLATE && task.state === "needs_review" &&
     task.last_run?.state === "needs_review" && task.review_available &&
+    (!occurrenceId || occurrenceId === task.last_run.id) &&
     resolveAppEnvironment() === "development";
   const renderResult = task?.capability === ONE_TASK_TEMPLATE && client && resolveAppEnvironment() === "development"
     ? (run: ScheduledRun) => run.id && (run.state === "completed" || run.state === "failed") && (
@@ -100,7 +105,15 @@ export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }:
           <>
             <div className={styles.sourceLabels}><span><CalendarClock aria-hidden /> Scheduled run</span></div>
             <div className={styles.divider} />
-            <div className={styles.detailMeta}><ScheduledRunInformation task={task} renderResult={renderResult} /></div>
+            <div className={styles.detailMeta}>
+              {occurrenceId ? linkedRun ? (
+                <>
+                  <p>{runSummary(linkedRun)}</p>
+                  {renderResult?.(linkedRun)}
+                </>
+              ) : <p role="status">This run is no longer available.</p>
+                : <ScheduledRunInformation task={task} renderResult={renderResult} />}
+            </div>
           </>
         ) : (
           <p role="status" className={styles.detailMeta}>
@@ -113,7 +126,7 @@ export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }:
           {canReview && client && vaultOwnerToken && (
             <Button disabled={busy || model.checking} onClick={() => setReviewOpen(true)}>Review action</Button>
           )}
-          <ScheduledRunActions task={task} model={model} />
+          {!occurrenceId && <ScheduledRunActions task={task} model={model} />}
         </footer>
       )}
       {reviewOpen && canReview && task && client && vaultOwnerToken && (

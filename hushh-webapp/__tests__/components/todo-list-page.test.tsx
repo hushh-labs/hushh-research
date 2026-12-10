@@ -233,6 +233,48 @@ describe("TodoListPage row actions", () => {
     }
   });
 
+  it.each([true, false])("opens only the retained occurrence from a run link (retained: %s)", async retained => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+    try {
+      const id = `schedule_${"a".repeat(32)}`;
+      const occurrence = "b".repeat(32);
+      mocks.search = `scheduled=${id}&occurrence=${occurrence}`;
+      vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
+      vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
+        hostingMode: "hussh_pods",
+      } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>);
+      const task: ScheduledTask = {
+        id, title: "Recurring checklist", capability: ONE_TASK_TEMPLATE, revision: 8,
+        state: "needs_review", repeat: "daily", timezone: "UTC",
+        next_run_at: 1_900_000_100, authorization_expires_at: 2_000_000_000,
+        review_available: true, last_run: { id: "c".repeat(32), state: "needs_review", started_at: 1_900_000_100 },
+        recent_runs: retained ? [{ id: occurrence, state: "completed", started_at: 1_900_000_000 }] : [],
+      };
+      vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue({
+        available: true, code: null, authorization_limit_at: 2_000_000_000,
+        templates: [ONE_TASK_TEMPLATE], tasks: [task],
+      });
+      const read = vi.spyOn(PodScheduledTasksClient.prototype, "readRunResult")
+        .mockResolvedValue({ outcome: "completed", summary: "The linked occurrence." });
+      render(<TodoListPage />);
+      const details = await screen.findByRole("region", { name: "Scheduled run details" });
+      await within(details).findByText(task.title);
+      expect(within(details).queryByRole("button", { name: "Review action" })).not.toBeInTheDocument();
+      if (retained) {
+        fireEvent.click(within(details).getByRole("button", { name: "View result" }));
+        expect(await within(details).findByText("The linked occurrence.")).toBeVisible();
+        expect(read).toHaveBeenCalledExactlyOnceWith(task, expect.any(AbortSignal), occurrence);
+      } else {
+        expect(within(details).getByText("This run is no longer available.")).toBeVisible();
+        expect(read).not.toHaveBeenCalled();
+      }
+      await act(async () => { expect(unwindBackLayer("/one/tasks")).toBe(true); });
+      expect(screen.queryByRole("region", { name: "Scheduled run details" })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("shows and confirms only the action parked for this scheduled occurrence", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     try {

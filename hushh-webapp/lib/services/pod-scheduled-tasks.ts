@@ -2,7 +2,7 @@ import { resolveAppEnvironment } from "@/lib/app-env";
 import { ApiService } from "./api-service";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { ROUTES } from "@/lib/navigation/routes";
+import { isScheduledTaskId } from "@/lib/navigation/scheduled-run-link";
 import { readComputerUseJson } from "@/lib/computer-use/direct-transport";
 import { parseMcpCallPreview, parseMcpCallReviewReference, type McpCallApproval, type McpCallPreview } from "@/lib/agent/mcp-call-review";
 import { observeServerDate } from "@/lib/agent/server-clock";
@@ -20,13 +20,7 @@ function isScheduledCapability(value: unknown): boolean {
 export type ScheduleFileSelection = { id: string; name: string } & (
   { revision: number; analysisRevision: number } | { revision?: never; analysisRevision?: never }
 );
-export function isScheduledTaskId(id: unknown): id is string {
-  return typeof id === "string" && /^schedule_[a-f0-9]{32}$/.test(id);
-}
-
-export function scheduledTaskHref(taskId?: string): string {
-  return `${ROUTES.ONE_TASKS}?scheduled=${isScheduledTaskId(taskId) ? taskId : "1"}`;
-}
+export { isScheduledTaskId, scheduledTaskHref } from "@/lib/navigation/scheduled-run-link";
 
 /** Product availability only; the pod still enforces execution authority. */
 export function areScheduledTasksAvailable(): boolean {

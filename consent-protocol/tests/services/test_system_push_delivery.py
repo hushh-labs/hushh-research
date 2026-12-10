@@ -324,6 +324,76 @@ def test_partial_provider_failure_retries_only_unaccepted_installations(push_db,
     assert db.sse[0][1]["notification_profile"] == "one_location_sms_emergency"
 
 
+def test_scheduled_run_notice_uses_one_opaque_web_delivery_for_the_active_pod(push_db, monkeypatch):
+    import hashlib
+    import json
+    import time
+
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+    from hushh_mcp.services.scheduled_run_notice import (
+        ScheduledRunNotice,
+        enqueue_scheduled_run_notice,
+    )
+
+    db = push_db
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    sql(db, (ROOT / "db/migrations/486_scheduled_run_notifications.sql").read_text())
+    sql(
+        db,
+        """CREATE TABLE personal_agent_registry (
+        user_id text, hushh_id text, pod_signing_key_id text, status text,
+        deployment_target text, backend text, backend_metadata jsonb
+    )""",
+    )
+    pod, owner, key = "pod-for-notice-test", "recipient", "live-key"
+    url = f"https://sandbox.example.test/u/{pod}"
+    admission = {
+        "version": 1,
+        "environment": "dev",
+        "ownerId": owner,
+        "ownerHash": "sha256:" + hashlib.sha256(owner.encode()).hexdigest(),
+        "hushhId": pod,
+        "url": url,
+    }
+    sql(
+        db,
+        """INSERT INTO personal_agent_registry
+        VALUES (:owner,:pod,:key,'provisioned','ace','ace',CAST(:metadata AS JSONB))""",
+        {
+            "owner": owner,
+            "pod": pod,
+            "key": key,
+            "metadata": json.dumps(
+                {"tenancy": "hussh-hosted", "url": url, "hostedAceAdmission": admission}
+            ),
+        },
+    )
+    add_devices(db)
+    sql(
+        db,
+        "INSERT INTO user_push_installations(user_id,token,platform) VALUES ('recipient','browser','web')",
+    )
+    notice = ScheduledRunNotice(
+        schedule_id="schedule_" + "a" * 32,
+        occurrence_id="b" * 32,
+        transition_id="c" * 32,
+        transition="finished",
+        settled_at=int(time.time()),
+    )
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_NOTICE_PLACEMENT_REFUSED"):
+        enqueue_scheduled_run_notice(db, notice, user_id=owner, pod_id=pod, key_id="replaced-key")
+    assert sql(db, "SELECT status FROM system_push_outbox") == []
+    enqueue_scheduled_run_notice(db, notice, user_id=owner, pod_id=pod, key_id=key)
+    enqueue_scheduled_run_notice(db, notice, user_id=owner, pod_id=pod, key_id=key)
+    assert pushes.dispatch_system_pushes(db) == 1
+    assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "sent"}]
+    assert [message.token for message in db.sent] == ["browser"]
+    assert db.sent[0].data["occurrence_id"] == notice.occurrence_id
+    assert db.sent[0].data["schedule_id"] == notice.schedule_id
+    assert db.sent[0].data["user_id"] == owner
+    assert "title" not in db.sent[0].data or db.sent[0].data["title"] == "Scheduled run updated"
+
+
 @pytest.mark.parametrize(
     "metadata", [{}, {"share_kind": "sos"}, {"share_kind": " ", "reason": "sos_panic"}]
 )

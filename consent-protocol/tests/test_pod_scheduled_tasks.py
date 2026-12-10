@@ -77,6 +77,21 @@ def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
         "revision": 3,
         "occurrence_id": occurrence,
     }
+    repair = SandboxScheduleOffer(
+        schedule_id=schedule_id,
+        revision=4,
+        occurrence_id=occurrence,
+        due_at=now + 60,
+        notice_only=True,
+    )
+    _, repair_task = sandbox_cloud_task(repair, placement=placement, now=now)
+    assert repair_task["name"].endswith(f"{occurrence}-notice-4")
+    assert json.loads(base64.b64decode(repair_task["httpRequest"]["body"])) == {
+        "schedule_id": schedule_id,
+        "revision": 4,
+        "occurrence_id": occurrence,
+        "notice_only": True,
+    }
     placement.url = edge + "/u/owner-b"
     with pytest.raises(ScheduleRefused, match="SCHEDULE_DELIVERY_REFUSED"):
         sandbox_cloud_task(offer, placement=placement, now=now)
@@ -289,6 +304,94 @@ def schedule_request(**changes):
             "confirmed": True,
             **changes,
         }
+    )
+
+
+@pytest.mark.parametrize("later_runs", [0, 5])
+async def test_lost_notice_ack_replays_the_notice_without_replaying_the_work(
+    scheduled_tasks,
+    monkeypatch,
+    later_runs,
+):
+    from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+    from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
+    from hushh_mcp.services.scheduled_run_notice import NOTICE_PATH
+
+    world = scheduled_tasks
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    monkeypatch.setenv("HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED", "true")
+    task = await world.runtime.create(
+        schedule_request(repeat="daily", authorization_expires_at=100000),
+        grant={"subject_id": "browser", "version": 1},
+    )
+    delivery = world.delivery.offer.await_args.args
+    publisher = ScheduledRunNotices(world.runtime.journal, world.delivery)
+    world.runtime.notices = publisher
+    payloads = []
+
+    def publish(self, path, **kwargs):
+        assert path == NOTICE_PATH
+        payloads.append(kwargs["json"])
+        return SimpleNamespace(status_code=503 if len(payloads) == 1 else 204)
+
+    monkeypatch.setattr(PodHubClient, "post", publish)
+    world.clock[0] = 1101
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def run_once(terms, occurrence, check):
+        entered.set()
+        await release.wait()
+        return "completed"
+
+    world.capability.run.side_effect = run_once
+    claimed = asyncio.create_task(world.runtime.run(*delivery[:3]))
+    await asyncio.wait_for(entered.wait(), 2)
+    try:
+        with pytest.raises(ScheduleRefused, match="SCHEDULE_NOTICE_AWAITING_SETTLEMENT"):
+            await world.runtime.run(*delivery[:3])
+        assert not payloads
+    finally:
+        release.set()
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_NOTICE_PUBLISH_UNAVAILABLE"):
+        await claimed
+    assert (await world.runtime.get(task["id"]))["last_run"]["state"] == "completed"
+    world.runtime.notices = None
+    for _ in range(later_runs):
+        world.clock[0] += 120
+        current = await world.runtime.get(task["id"])
+        await world.runtime.control(task["id"], current["revision"], "run_now", confirmed=True)
+        await world.runtime.run(*world.delivery.offer.await_args.args[:3])
+    if later_runs:
+        [current] = await world.runtime.list()
+        assert all(run["id"] != delivery[2] for run in current["recent_runs"])
+    world.runtime.notices = publisher
+    await world.log.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": "pod", "config": {"session_only_lockdown": True}},
+    )
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_LOCKDOWN_PAUSED"):
+        await world.runtime.run(task["id"], task["revision"], delivery[2], notice_only=True)
+    assert len(payloads) == 1
+    await world.log.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": "pod", "config": {"session_only_lockdown": False}},
+    )
+    await world.runtime.run(task["id"], task["revision"], delivery[2], notice_only=True)
+    assert world.capability.run.await_count == 1 + later_runs
+    assert (
+        payloads
+        == [
+            dict(
+                schedule_id=task["id"],
+                occurrence_id=delivery[2],
+                transition_id=delivery[2],
+                transition="finished",
+                settled_at=1101,
+            )
+        ]
+        * 2
     )
 
 
