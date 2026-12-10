@@ -92,7 +92,7 @@ CONNECTOR_SCOPES: dict[str, dict[str, tuple[tuple[str, ...], ...]]] = {
         "read_calendar_list": ((POD_CALENDAR_LIST_SCOPE,),),
     },
     "drive": {
-        "read": ((_G + "drive.readonly",), (_G + "drive",)),
+        "read": ((_G + "drive",), (_G + "drive.readonly",)),
         "manage": ((_G + "drive",),),
     },
     "contacts": {

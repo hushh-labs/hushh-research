@@ -185,14 +185,30 @@ describe("google native connect", () => {
     expect(apiFetch).not.toHaveBeenCalled();
   });
 
-  it('requests Other Contacts only on an explicit upgrade and carries the intent through phone handoff', async () => {
+  it('requests Other Contacts only when explicitly enabled via env and never emits drive.readonly', async () => {
     const scope = 'https://www.googleapis.com/auth/contacts.other.readonly';
     const request = { client: nativeGoogleClient('ios')!, connector: 'contacts' as const, challenge: 'challenge', state: 'state' };
-    const base = new URL(googleAuthorizationUrl(request));
-    const upgrade = new URL(googleAuthorizationUrl({ ...request, includeOtherContacts: true }));
-    expect(base.searchParams.get('scope')?.split(' ')).not.toContain(scope);
-    expect(upgrade.searchParams.get('scope')?.split(' ')).toContain(scope);
-    expect(upgrade.searchParams.get('include_granted_scopes')).toBe('false');
+    const driveUrl = new URL(googleAuthorizationUrl({ ...request, connector: 'drive' }));
+    expect(driveUrl.searchParams.get('scope')?.split(' ')).toContain('https://www.googleapis.com/auth/drive');
+    expect(driveUrl.searchParams.get('scope')?.split(' ')).not.toContain('https://www.googleapis.com/auth/drive.readonly');
+
+    const prevEnv = process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED;
+    delete process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED;
+    try {
+      const base = new URL(googleAuthorizationUrl(request));
+      const gatedUpgrade = new URL(googleAuthorizationUrl({ ...request, includeOtherContacts: true }));
+      expect(base.searchParams.get('scope')?.split(' ')).not.toContain(scope);
+      expect(gatedUpgrade.searchParams.get('scope')?.split(' ')).not.toContain(scope);
+
+      process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED = 'true';
+      const upgrade = new URL(googleAuthorizationUrl({ ...request, includeOtherContacts: true }));
+      expect(upgrade.searchParams.get('scope')?.split(' ')).toContain(scope);
+      expect(upgrade.searchParams.get('include_granted_scopes')).toBe('false');
+    } finally {
+      if (prevEnv === undefined) delete process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED;
+      else process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED = prevEnv;
+    }
+
     const outcome = await connectGoogleConnector('contacts', { platform: 'web', includeOtherContacts: true });
     expect(outcome).toMatchObject({ ok: false, code: 'PHONE_HANDOFF_REQUIRED' });
     if (outcome.ok || !('handoff' in outcome)) throw new Error('expected handoff');

@@ -583,6 +583,13 @@ async def test_settings_purpose_requests_gmail_settings_basic_and_reports_status
     service = GmailReceiptsService()
     monkeypatch.setattr(service, "is_configured", lambda: True)
     monkeypatch.setattr(service, "_watch_enabled", lambda: False)
+    monkeypatch.delenv("GMAIL_SETTINGS_SCOPE_ENABLED", raising=False)
+    with pytest.raises(GmailApiError) as disabled_exc:
+        service._oauth_scopes_for_purpose("settings")
+    assert disabled_exc.value.status_code == 403
+    assert disabled_exc.value.code == "GMAIL_SETTINGS_SCOPE_DISABLED"
+
+    monkeypatch.setenv("GMAIL_SETTINGS_SCOPE_ENABLED", "true")
     scopes = service._oauth_scopes_for_purpose("settings")
     assert "https://www.googleapis.com/auth/gmail.settings.basic" in scopes
     assert "https://www.googleapis.com/auth/gmail.readonly" in scopes
@@ -605,6 +612,40 @@ async def test_settings_purpose_requests_gmail_settings_basic_and_reports_status
     )
     status = await service.get_status(user_id="user_123")
     assert status["settings_permission_granted"] is True
+
+
+def test_gmail_token_seal_binds_owner_aad_and_reads_legacy_rows(monkeypatch):
+    monkeypatch.setenv("GMAIL_OAUTH_TOKEN_KEY", "a" * 32)
+    service = GmailReceiptsService()
+
+    sealed = service._seal_token("refresh-secret-value", user_id="owner-a", field="refresh")
+    assert (
+        service._unseal_token(
+            sealed["ciphertext"], sealed["iv"], sealed["tag"], user_id="owner-a", field="refresh"
+        )
+        == "refresh-secret-value"
+    )
+    # Negative control: cross-user or cross-field ciphertext swap must fail tag verification.
+    assert (
+        service._unseal_token(
+            sealed["ciphertext"], sealed["iv"], sealed["tag"], user_id="owner-b", field="refresh"
+        )
+        is None
+    )
+    assert (
+        service._unseal_token(
+            sealed["ciphertext"], sealed["iv"], sealed["tag"], user_id="owner-a", field="access"
+        )
+        is None
+    )
+    # Legacy pre-AAD ciphertext remains decryptable until rotated on next refresh.
+    legacy = service._encrypt_token("legacy-refresh-value")
+    assert (
+        service._unseal_token(
+            legacy["ciphertext"], legacy["iv"], legacy["tag"], user_id="owner-a", field="refresh"
+        )
+        == "legacy-refresh-value"
+    )
 
 
 @pytest.mark.asyncio
