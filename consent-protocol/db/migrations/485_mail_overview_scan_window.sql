@@ -35,10 +35,31 @@ ALTER TABLE public.kai_gmail_connections
 
 -- A mailbox connected before this migration was already read over 21 days. It keeps that window and is
 -- never asked.
-UPDATE public.kai_gmail_connections
-   SET overview_scan_window_days = 21,
-       overview_scan_window_account = google_sub,
-       overview_scan_window_chosen_at = NULL
- WHERE overview_scan_window_days IS NULL
-   AND google_sub IS NOT NULL
-   AND char_length(google_sub) BETWEEN 1 AND 256;
+--
+-- An owner whose account deletion is in progress is left alone. Migration 418 makes that owner's
+-- connection row read-only to everything except the provider refresh it tracks (the trigger refuses any
+-- other change with "provider cleanup retains credential custody"), and an account being erased has no
+-- Overview to open, so there is nothing to record for it. Without this the first UAT database that held
+-- such an owner stopped the whole release.
+DO $backfill$
+BEGIN
+  IF to_regprocedure('public.account_provider_cleanup_pending(text)') IS NULL THEN
+    UPDATE public.kai_gmail_connections
+       SET overview_scan_window_days = 21,
+           overview_scan_window_account = google_sub,
+           overview_scan_window_chosen_at = NULL
+     WHERE overview_scan_window_days IS NULL
+       AND google_sub IS NOT NULL
+       AND char_length(google_sub) BETWEEN 1 AND 256;
+  ELSE
+    UPDATE public.kai_gmail_connections
+       SET overview_scan_window_days = 21,
+           overview_scan_window_account = google_sub,
+           overview_scan_window_chosen_at = NULL
+     WHERE overview_scan_window_days IS NULL
+       AND google_sub IS NOT NULL
+       AND char_length(google_sub) BETWEEN 1 AND 256
+       AND NOT public.account_provider_cleanup_pending(user_id);
+  END IF;
+END
+$backfill$;
