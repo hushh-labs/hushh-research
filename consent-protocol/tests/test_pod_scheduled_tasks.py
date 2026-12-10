@@ -11,6 +11,36 @@ import pytest
 from hushh_mcp.one_adk.file_schedule_proposal import propose_file_schedule
 
 
+@pytest.mark.parametrize(
+    ("code", "label"),
+    [("SCHEDULE_CHECKPOINT_LEASE_EXPIRED", "lease_expired"), ("unknown private detail", "other")],
+)
+async def test_worker_refusal_is_identifiable_after_log_redaction(monkeypatch, caplog, code, label):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException, Response
+
+    from api.routes.one import pod_scheduled_tasks as route
+    from hushh_mcp.services import scheduler_identity
+    from hushh_mcp.services.pod_files import jobs
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+    from mcp_modules.log_redaction import SensitiveLogFilter
+
+    monkeypatch.setattr(jobs, "worker_origin", lambda: "https://worker.example.test")
+    monkeypatch.setattr(scheduler_identity, "verify_scheduler_request", lambda **_: None)
+    runtime = SimpleNamespace(run=AsyncMock(side_effect=ScheduleRefused(code)))
+    monkeypatch.setattr(route, "active_scheduled_tasks", lambda: runtime)
+    wake = route.Wake(schedule_id="schedule_" + "a" * 32, revision=1, occurrence_id="b" * 32)
+    with pytest.raises(HTTPException):
+        await route.task_worker(wake, Response(), authorization="synthetic")
+
+    [record] = [
+        r for r in caplog.records if r.name == route.logger.name and "worker_refused" in r.msg
+    ]
+    SensitiveLogFilter().filter(record)
+    assert record.getMessage() == f"pod.schedule_worker_refused reason={label}"
+
+
 def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
     from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
         SandboxScheduleOffer,

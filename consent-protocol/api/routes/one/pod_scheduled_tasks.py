@@ -21,22 +21,22 @@ from hushh_mcp.services.pod_session_authority import ROLE_APP
 
 logger = logging.getLogger(__name__)
 # Only these fixed diagnostics are safe to include in shared Dev worker logs.
-_WORKER_DIAGNOSTICS = frozenset(
-    {
-        "SCHEDULE_AUTHORITY_CHANGED",
-        "SCHEDULE_CHECKPOINT_BINDING_REFUSED",
-        "SCHEDULE_CHECKPOINT_CONTROL_UNSUPPORTED",
-        "SCHEDULE_CHECKPOINT_LEASE_EXPIRED",
-        "SCHEDULE_CHECKPOINT_MEDIA_UNSUPPORTED",
-        "SCHEDULE_DISPATCH_OUTCOME_UNCERTAIN",
-        "SCHEDULE_MODEL_CHANGED",
-        "SCHEDULE_RECOVERY_INVALID",
-        "SCHEDULE_REVISION_CONFLICT",
-        "SCHEDULE_SESSION_REVISION_CONFLICT",
-        "SCHEDULE_TASK_OUTPUT_REFUSED",
-        "SCHEDULE_TASK_TERMINAL_MISSING",
-    }
-)
+# Fixed labels contain no owner information. Full internal codes resemble owner
+# identifiers and are redacted by the Pod's shared logging filter.
+_WORKER_DIAGNOSTICS = {
+    "SCHEDULE_AUTHORITY_CHANGED": "authority_changed",
+    "SCHEDULE_CHECKPOINT_BINDING_REFUSED": "binding_refused",
+    "SCHEDULE_CHECKPOINT_CONTROL_UNSUPPORTED": "unsupported_control",
+    "SCHEDULE_CHECKPOINT_LEASE_EXPIRED": "lease_expired",
+    "SCHEDULE_CHECKPOINT_MEDIA_UNSUPPORTED": "unsupported_media",
+    "SCHEDULE_DISPATCH_OUTCOME_UNCERTAIN": "dispatch_uncertain",
+    "SCHEDULE_MODEL_CHANGED": "model_changed",
+    "SCHEDULE_RECOVERY_INVALID": "invalid_recovery",
+    "SCHEDULE_REVISION_CONFLICT": "revision_conflict",
+    "SCHEDULE_SESSION_REVISION_CONFLICT": "session_conflict",
+    "SCHEDULE_TASK_OUTPUT_REFUSED": "output_refused",
+    "SCHEDULE_TASK_TERMINAL_MISSING": "missing_terminal",
+}
 
 
 def no_store(response: Response):
@@ -352,6 +352,6 @@ async def task_worker(
     except SchedulerIdentityError:
         raise HTTPException(403, detail={"code": "SCHEDULE_WORKER_REFUSED"}) from None
     except ScheduleRefused as exc:
-        reason = exc.code if exc.code in _WORKER_DIAGNOSTICS else "OTHER_REFUSAL"
+        reason = _WORKER_DIAGNOSTICS.get(exc.code, "other")
         logger.warning("pod.schedule_worker_refused reason=%s", reason)
         raise refused(exc) from None
