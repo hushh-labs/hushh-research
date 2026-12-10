@@ -30,7 +30,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any
 
-from hushh_mcp.services import mail_related, mail_repeats
+from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
 from hushh_mcp.services.mail_priority import attention_key, update_key
 from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
 
@@ -98,6 +98,16 @@ def fingerprint(identity: str) -> str:
         for name, value in EMAIL_OVERVIEW_BRIEF_SCHEMA.get("properties", {}).items()
         if name not in ("links", "settled")
     }
+    # `summary` is a finishing line that code can also write from what a saved finding already proved
+    # (see mail_card_copy.finish_card), so adding it must not send every saved conversation back to the
+    # model either.
+    attention = copy.deepcopy(properties.get("attention", {}))
+    item = attention.get("items", {})
+    item.get("properties", {}).pop("summary", None)
+    if "required" in item:
+        item["required"] = [name for name in item["required"] if name != "summary"]
+    if attention:
+        properties["attention"] = attention
     shape = json.dumps(
         {**EMAIL_OVERVIEW_BRIEF_SCHEMA, "properties": properties}, sort_keys=True, default=str
     )
@@ -242,13 +252,16 @@ class MailboxLedger:
         # never rewritten, so a conversation that changes later is still read on its own.
         return (
             [
-                _shown(item)
+                _shown(mail_card_copy.finish_card(item))
                 for item in sorted(
                     mail_repeats.merge_repeats(attention),
                     key=lambda item: attention_key(item, today),
                 )
             ],
-            [_shown(item) for item in sorted(updates, key=update_key)],
+            [
+                _shown(item)
+                for item in mail_repeats.merge_update_repeats(sorted(updates, key=update_key))
+            ],
             unverified,
         )
 

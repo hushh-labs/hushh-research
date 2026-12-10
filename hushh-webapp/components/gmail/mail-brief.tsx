@@ -24,7 +24,8 @@ import type {
   ScanWindowDays,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
-import { cardBadge, cardNotes, firstName, markedPriority } from "@/lib/mail/mail-card-badge";
+import { cardBadge, cardNotes, firstName } from "@/lib/mail/mail-card-badge";
+import { askedLine, whyLines } from "@/lib/mail/mail-why-lines";
 import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
 import {
   mailBriefFailureCopy,
@@ -129,6 +130,8 @@ export function AttentionCard({
       title: item.title,
       reason: [
         several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
+        // Who asked whom, what is owed and why that date, counted from today when this opens.
+        ...(several ? [askedLine(item)] : whyLines(item, new Date())),
         ...cardNotes(item.priority, item.signals),
       ]
         .filter(Boolean)
@@ -158,6 +161,11 @@ export function AttentionCard({
           {item.title}
           <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} />
         </h3>
+        {item.summary ? (
+          <p className={styles.cardSummary} data-testid="attention-summary">
+            {item.summary}
+          </p>
+        ) : null}
         <hr className={styles.rule} />
         {several ? (
           <ul className={styles.obligations} data-testid="attention-obligations" aria-label="Requests in this conversation">
@@ -323,32 +331,45 @@ function UpdateRow({
   onDraftIntent?: (request: DraftRequest) => void;
 }) {
   const Icon = UPDATE_ICON[item.kind];
-  const mark = markedPriority(item.priority);
+  // The same single badge an attention card wears (Urgent, Important, Starred, Marked important, a reaction).
+  const badge = cardBadge(item.priority, item.signals);
   const thank = item.action.kind === "thank" ? item.action : null;
   // The message the update is about, shown as the owner's own mail. The line above already says why.
   const source = item.evidence[0];
+  const reason = [item.line, ...cardNotes(item.priority, item.signals)].join(" ");
   return (
     <li className={styles.row} data-testid="update-row">
       <span className={styles.rowIcon} data-kind={item.kind} aria-hidden="true">
         <Icon className="size-5" />
       </span>
       <div className={styles.rowText}>
-        <h3 className={styles.rowTitle}>{item.title}</h3>
+        <div className={styles.rowHead}>
+          <h3 className={styles.rowTitle}>{item.title}</h3>
+          {badge ? (
+            <button
+              type="button"
+              className={styles.badge}
+              onClick={() => onWhy({ title: item.title, reason, evidence: item.evidence })}
+              aria-label={`${badge.label}. Why this?`}
+              data-testid="update-badge"
+              data-badge={badge.kind}
+            >
+              {badge.label}
+            </button>
+          ) : null}
+        </div>
         <p className={styles.rowLine}>{item.line}</p>
-        <MailOriginTag origin={item.origin} />
-        {mark ? (
-          <p className={styles.priorityNote} data-testid="update-priority" data-level={mark.level}>
-            <span className={styles.priorityDot} aria-hidden="true" />
-            <span>
-              {mark.label} · {mark.why}
-            </span>
+        {item.repeatCount ? (
+          <p className={styles.rowStamp} data-testid="update-repeat">
+            Repeated {item.repeatCount} times
           </p>
         ) : null}
+        <MailOriginTag origin={item.origin} />
         {source ? (
           <button
             type="button"
             className={styles.link}
-            onClick={() => onWhy({ title: item.title, reason: item.line, evidence: [source], openFirst: true })}
+            onClick={() => onWhy({ title: item.title, reason, evidence: [source], openFirst: true })}
             data-testid="update-view-email"
           >
             View email

@@ -66,6 +66,8 @@ export type Obligation = {
   kind: AttentionKind;
   title: string;
   reason: string;
+  /** One line: who asked, what is owed, the stated amount and date. Absent on a finding saved before it existed. */
+  summary?: string;
   due: { date: string; role: DueRole; label: string; revisedFrom?: string } | null;
   term: string | null;
   /** `resolved` only when a later message that really does the thing is quoted in `resolution`. */
@@ -85,11 +87,18 @@ export type Obligation = {
 export type PriorityLevel = "urgent" | "important" | "routine" | "low";
 export type BriefPriority = { level: PriorityLevel; why: string | null };
 
+/** The owner's part in the message that made the card, read from its headers by the product, never guessed. */
+export type AskedRole = "direct" | "cc_only";
+
 export type AttentionItem = {
   id: string;
   kind: AttentionKind;
   title: string;
   reason: string;
+  /** One line: who asked, what is owed, the stated amount and date. Absent on a finding saved before it existed. */
+  summary?: string;
+  /** Whether the owner was written to or only copied. Absent when the headers do not say. */
+  askedRole?: AskedRole;
   /** Absent on a finding saved before levels existed: it counts as routine. */
   priority?: BriefPriority;
   context: string | null;
@@ -129,6 +138,8 @@ export type UpdateItem = {
     | { kind: "thank"; sourceId: string; draft: string | null };
   evidence: BriefEvidence[];
   signals?: BriefSignals;
+  /** How many times the same notice came. Only set when it is more than once. */
+  repeatCount?: number;
   origin?: MailOrigin;
 };
 
@@ -303,6 +314,7 @@ function parseObligation(value: unknown): Obligation {
     status: item.status,
     evidence: parseEvidenceList(item.evidence),
     resolution,
+    ...summaryOf(item),
     ...(closedBy && { closedBy }),
   };
 }
@@ -367,10 +379,22 @@ function parseAttention(value: unknown): AttentionItem {
     action: { kind: action.kind, sourceId, draft },
     evidence,
     obligations,
+    ...summaryOf(item),
+    ...askedRoleOf(item),
     ...priorityOf(item),
     ...signalsOf(item),
     ...repeatOf(item),
   };
+}
+
+/** The finishing line, when the product sent one. A missing or unusable line is left out, never an error. */
+function summaryOf(item: Record<string, unknown>): { summary?: string } {
+  const summary = text(item.summary, 200);
+  return summary ? { summary } : {};
+}
+
+function askedRoleOf(item: Record<string, unknown>): { askedRole?: AskedRole } {
+  return item.asked_role === "direct" || item.asked_role === "cc_only" ? { askedRole: item.asked_role } : {};
 }
 
 /** A count the product sent only when the same ask came more than once. Anything else is left out, never an error. */
@@ -419,6 +443,7 @@ function parseUpdate(value: unknown): UpdateItem {
     evidence: parseEvidenceList(item.evidence),
     ...priorityOf(item),
     ...signalsOf(item),
+    ...repeatOf(item),
   };
 }
 

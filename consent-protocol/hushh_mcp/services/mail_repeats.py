@@ -218,3 +218,38 @@ def _fold(cluster: list[dict[str, Any]]) -> dict[str, Any]:
             pass
     merged["repeat_count"] = sum(_count(card) for card in cluster)
     return merged
+
+
+def merge_update_repeats(updates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The updates with every repeat of one notice folded into one row, in the order of the first.
+
+    A notice that arrives again (a security alert sent twice, five near-identical "access granted"
+    mails) is the same news: same title and same line, said by the same person. The row keeps the
+    oldest one's id, so anything the owner already did to it holds, and the newest one's message, so a
+    thank-you answers the latest. It gains ``repeat_count`` (how many came, at least two). Two updates
+    whose words differ at all stay two rows, and the input is never modified.
+    """
+    groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    order: list[tuple[str, str, str]] = []
+    for index, item in enumerate(updates):
+        title, line = _words(item.get("title")), _words(item.get("line"))
+        key = (_words(item.get("person")), title, line) if title and line else ("", "", str(index))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(item)
+    merged: list[dict[str, Any]] = []
+    for key in order:
+        group = groups[key]
+        if len(group) == 1:
+            merged.append(group[0])
+            continue
+        by_age = sorted(group, key=lambda item: str(item.get("on") or ""))
+        row = dict(by_age[-1])
+        row["id"] = by_age[0]["id"]
+        row["repeat_count"] = sum(_count(item) for item in group)
+        strongest = min(group, key=tier_of)
+        if "priority" in strongest:
+            row["priority"] = strongest["priority"]
+        merged.append(row)
+    return merged

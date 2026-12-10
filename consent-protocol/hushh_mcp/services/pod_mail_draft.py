@@ -35,6 +35,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hushh_mcp.services.mail_card_copy import has_next_step
+
 _logger = logging.getLogger(__name__)
 
 # A reply is written from the whole conversation when it is short, and from its first message, its
@@ -335,7 +337,11 @@ def _drop_sentences_with(text: str, tokens: list[str]) -> str:
 
 
 def reply_parts(
-    answer: dict[str, Any], *, name: str | None = None, known: str = ""
+    answer: dict[str, Any],
+    *,
+    name: str | None = None,
+    known: str = "",
+    answers_a_request: bool = False,
 ) -> dict[str, Any]:
     """The default reply and its suggestions, each a whole reply the owner can edit.
 
@@ -356,6 +362,9 @@ def reply_parts(
     loose = ungrounded(parsed.body, known) if known else []
     if loose:
         problems.append("ungrounded:" + ",".join(loose[:6]))
+    # Only a reply to an open request has to say something: a thank-you to an approval is complete.
+    if answers_a_request and not has_next_step(parsed.body):
+        problems.append("no_next_step")
     seen = {body}
     suggestions: list[dict[str, str]] = []
     for item in parsed.suggestions:
@@ -376,6 +385,26 @@ def reply_parts(
 
 Writer = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
+_NO_NEXT_STEP_NOTE = "The reply only thanks: add the answer, a question or a time before sending."
+_SCHEDULING = re.compile(
+    r"\b(?:demo|meeting|call|appointment|slot|schedule|reschedul\w*|availab\w*|session|interview)\b",
+    re.IGNORECASE,
+)
+_FIXES = {
+    "no_next_step": (
+        "The reply only thanks or acknowledges. Rewrite it so it carries the concrete next step the "
+        "conversation calls for: the answer, the question to ask, a proposal, or a decision, using only "
+        "facts in the thread. If a date or time in the thread has already passed (compare it with `now`), "
+        "do not confirm it as upcoming: ask for a new time or for the other person's availability."
+    ),
+}
+
+
+def _fix_for(problems: list[str]) -> str:
+    base = "Rewrite the whole reply and fix exactly these problems; change nothing else."
+    notes = [text for code, text in _FIXES.items() if code in problems]
+    return " ".join([base, *notes])
+
 
 async def write_reply(prompt: dict[str, Any], write: Writer, *, name: str | None) -> dict[str, Any]:
     """Ask the writer once, check the answer in code, and ask again once if it broke a rule.
@@ -386,26 +415,44 @@ async def write_reply(prompt: dict[str, Any], write: Writer, *, name: str | None
     sentences removed; one that is merely long is kept.
     """
     known = json.dumps(prompt, ensure_ascii=False)
+    # What One already worked out about this email names an open request exactly when there is one to answer.
+    asks = bool(prompt.get("saved_intelligence"))
     answer = await write(prompt)
-    parts = reply_parts(answer, name=name, known=known)
+    parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
     if parts["problems"]:
         again = {
             **prompt,
             "revision": {
                 "problems": parts["problems"],
                 "previous_body": parts["body"][: MAX_REPLY_CHARS * 2],
-                "fix": "Rewrite the whole reply and fix exactly these problems; change nothing else.",
+                "fix": _fix_for(parts["problems"]),
             },
         }
         answer = await write(again)
-        parts = reply_parts(answer, name=name, known=known)
+        parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
     if "placeholder" in parts["problems"]:
         raise ValueError("placeholder")
     if parts["_loose"]:
         cut = _drop_sentences_with(str(answer.get("body") or ""), parts["_loose"])
         if not cut:
             raise ValueError("ungrounded")
-        parts = reply_parts({**answer, "body": cut}, name=name, known=known)
+        parts = reply_parts({**answer, "body": cut}, name=name, known=known, answers_a_request=asks)
+    if "no_next_step" in parts["problems"]:
+        # Asked twice and it still only thanks. The reply is not hidden, but it is not passed off as an
+        # answer either: the owner is told what it lacks, and where the thread is about a time, offered
+        # the one question that always applies.
+        parts["missing"] = [*parts["missing"], _NO_NEXT_STEP_NOTE][:3]
+        if _SCHEDULING.search(known):
+            ask = assemble(
+                str(answer.get("greeting") or ""),
+                "Could you let me know a time that works for you?",
+                sign_off(str(answer.get("closing") or ""), name),
+            )
+            if all(item["body"] != ask for item in parts["suggestions"]):
+                parts["suggestions"] = [
+                    {"label": "Ask for availability", "body": ask},
+                    *parts["suggestions"],
+                ][:3]
     parts.pop("_loose", None)
     parts.pop("problems", None)
     return parts
