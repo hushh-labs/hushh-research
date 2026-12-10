@@ -523,6 +523,84 @@ def test_selected_weekdays_reject_an_unapproved_first_run():
         schedule_request(repeat="weekly", weekdays=[0], timezone="UTC")
 
 
+@pytest.mark.parametrize(
+    ("policy", "repeat", "late_by", "next_offset", "allow_effect"),
+    [
+        ("skip", "daily", 2 * 86400 + 600, 3 * 86400, False),
+        ("run_latest_once", "daily", 2 * 86400 + 600, 2 * 86400, True),
+        ("run_latest_once", "weekly", 2 * 86400, 7 * 86400, False),
+    ],
+)
+async def test_missed_delivery_recovers_only_the_approved_slot(
+    scheduled_tasks, policy, repeat, late_by, next_offset, allow_effect
+):
+    world = scheduled_tasks
+    first = 1100
+    task = await world.runtime.create(
+        schedule_request(repeat=repeat, timezone="UTC", authorization_expires_at=900000),
+        grant={"subject_id": "browser", "version": 1},
+    )
+    original_delivery = world.delivery.offer.await_args.args
+
+    def persist_policy(rows):
+        row = rows[task["id"]]
+        row.update(missed_run_policy=policy, revision=row["revision"] + 1)
+        return row
+
+    await world.runtime.journal.change(persist_policy)
+    world.clock[0] = first + late_by
+    recovered = world.build()
+    result = await recovered.run(*original_delivery[:3])
+    assert result["next_run_at"] == first + next_offset
+    replacement_delivery = world.delivery.offer.await_args.args
+    assert replacement_delivery[2] != original_delivery[2]
+    world.capability.run.assert_not_awaited()
+    await recovered.run(*original_delivery[:3])
+    world.capability.run.assert_not_awaited()
+    if allow_effect:
+        done = await recovered.run(*replacement_delivery[:3])
+        assert done["last_run"]["id"] == replacement_delivery[2]
+        assert done["state"] == "scheduled"
+        assert done["next_run_at"] == first + 3 * 86400
+        await recovered.run(*replacement_delivery[:3])
+        world.capability.run.assert_awaited_once()
+
+
+async def test_recovered_future_exceptions_preserve_preceding_and_following_runs(scheduled_tasks):
+    world = scheduled_tasks
+    day = 86400
+    first = 1100
+    shifted = first + 2 * day + 900
+    task = await world.runtime.create(
+        schedule_request(repeat="daily", timezone="UTC", authorization_expires_at=400000),
+        grant={"subject_id": "browser", "version": 1},
+    )
+    initial_delivery = world.delivery.offer.await_args.args
+
+    def persist_exceptions(rows):
+        row = rows[task["id"]]
+        row.update(
+            occurrence_overrides=[
+                {"original_run_at": first + day, "run_at": None},
+                {"original_run_at": first + 2 * day, "run_at": shifted},
+            ],
+            revision=row["revision"] + 1,
+        )
+        return row
+
+    await world.runtime.journal.change(persist_exceptions)
+    world.clock[0] = first
+    result = await world.build().run(*initial_delivery[:3])
+    assert result["next_run_at"] == shifted
+    assert result["last_run"]["id"] == initial_delivery[2]
+    edited_delivery = world.delivery.offer.await_args.args
+    world.clock[0] = shifted
+    result = await world.build().run(*edited_delivery[:3])
+    assert result["next_run_at"] == first + 3 * day
+    assert result["last_run"]["id"] == edited_delivery[2]
+    assert world.capability.run.await_count == 2
+
+
 async def test_skip_next_fences_previous_delivery_and_preserves_the_series(scheduled_tasks):
     world = scheduled_tasks
     grant = {"subject_id": "browser", "version": 1}
