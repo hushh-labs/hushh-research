@@ -661,6 +661,21 @@ def test_a_suggested_draft_cannot_introduce_a_link_or_a_new_number():
         assert (result["attention"][0]["action"]["draft"] == text) is kept
 
 
+def test_a_suggested_reply_that_only_thanks_is_not_offered_but_the_card_stays():
+    generic = "Thank you for reaching out about the brand assets."
+    _packet, generic_result = _verify(_raw([_follow_up(draft=generic)]), _promise_rows())
+    [card] = generic_result["attention"]
+    # Nothing is better than a reply that answers nothing: the owner asks One to write it from the thread.
+    assert card["action"]["draft"] is None
+    assert card["title"] == "Get the final brand assets"
+    assert generic_result["repaired"]["draft_without_next_step"] == 1
+
+    asks = "Could you send the final brand assets when you can? Thank you."
+    _packet, asked_result = _verify(_raw([_follow_up(draft=asks)]), _promise_rows())
+    assert asked_result["attention"][0]["action"]["draft"] == asks
+    assert "draft_without_next_step" not in asked_result["repaired"]
+
+
 _THREAD = "Hi, I will send the final brand assets by 21 Nov. Thanks, Maya"
 
 
@@ -1128,6 +1143,101 @@ async def test_the_same_mail_is_not_sent_to_the_model_twice_in_a_row():
     await _brief(fake, answer)
     await _brief(fake, answer)
     assert len(calls) == 1
+
+
+class _MovingMailbox(FakeGmail):
+    """A mailbox that also answers Gmail's profile, whose historyId moves when the mailbox changes."""
+
+    def __init__(self, history: str | None = "1001", **kwargs):
+        super().__init__(**kwargs)
+        self.history = history
+
+    def handler(self, request):
+        if request.url.path.endswith("/profile"):
+            self.requests.append(request)
+            if self.history is None:
+                return _response({"error": {"code": 500}}, status=500)
+            return _response({"emailAddress": "owner@example.com", "historyId": self.history})
+        return super().handler(request)
+
+    @property
+    def mailbox_reads(self):
+        """Listings and message fetches: everything except the one small profile request."""
+        return [r for r in self.requests if not r.url.path.endswith("/profile")]
+
+
+def _moving(history: str | None = "1001"):
+    base = _mailbox()
+    return _MovingMailbox(
+        history=history, listing=base.listing, messages=base.messages, missing=base.missing
+    )
+
+
+async def test_an_unchanged_mailbox_is_not_read_again_and_the_model_is_not_asked_again():
+    fake = _moving()
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    first, _ = await _brief(fake, answer)
+    reads_after_first = len(fake.mailbox_reads)
+    assert reads_after_first > 0 and len(calls) == 1
+
+    second, _ = await _brief(fake, answer)
+    # Same historyId, window and mailbox: only the profile was asked, nothing else was read.
+    assert len(fake.mailbox_reads) == reads_after_first
+    assert len(calls) == 1
+    assert second == first
+
+
+async def test_a_mailbox_that_changed_is_read_and_assessed_again():
+    fake = _moving("1001")
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    await _brief(fake, answer)
+    reads = len(fake.mailbox_reads)
+    fake.history = "1002"  # new mail, a send, a label or a delete
+    await _brief(fake, answer)
+    assert len(fake.mailbox_reads) > reads
+    # The text is unchanged, so the digest cache still spares the model call.
+    assert len(calls) == 1
+
+
+async def test_a_different_look_back_is_not_answered_from_another_windows_brief():
+    fake = _moving()
+    windows = _Windows()
+
+    async def answer(prompt):
+        return _raw()
+
+    await _brief(fake, answer, scan_window_days=7, windows=windows)
+    reads = len(fake.mailbox_reads)
+    other = _Windows()
+    other.saved[(OWNER, ACCOUNT)] = 30
+    await _brief(fake, answer, windows=other)
+    assert len(fake.mailbox_reads) > reads
+    assert _queried_days(fake) == ["7d", "30d"]
+
+
+async def test_when_gmail_cannot_say_where_the_mailbox_stands_the_brief_is_built_the_ordinary_way():
+    fake = _moving(history=None)
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    await _brief(fake, answer)
+    reads = len(fake.mailbox_reads)
+    await _brief(fake, answer)
+    assert len(fake.mailbox_reads) > reads  # never skipped on a guess
+    assert len(calls) == 1  # the digest cache still spares the model
 
 
 def _queried_days(fake):

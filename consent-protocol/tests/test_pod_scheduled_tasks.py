@@ -11,6 +11,36 @@ import pytest
 from hushh_mcp.one_adk.file_schedule_proposal import propose_file_schedule
 
 
+@pytest.mark.parametrize(
+    ("code", "label"),
+    [("SCHEDULE_CHECKPOINT_LEASE_EXPIRED", "lease_expired"), ("unknown private detail", "other")],
+)
+async def test_worker_refusal_is_identifiable_after_log_redaction(monkeypatch, caplog, code, label):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException, Response
+
+    from api.routes.one import pod_scheduled_tasks as route
+    from hushh_mcp.services import scheduler_identity
+    from hushh_mcp.services.pod_files import jobs
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+    from mcp_modules.log_redaction import SensitiveLogFilter
+
+    monkeypatch.setattr(jobs, "worker_origin", lambda: "https://worker.example.test")
+    monkeypatch.setattr(scheduler_identity, "verify_scheduler_request", lambda **_: None)
+    runtime = SimpleNamespace(run=AsyncMock(side_effect=ScheduleRefused(code)))
+    monkeypatch.setattr(route, "active_scheduled_tasks", lambda: runtime)
+    wake = route.Wake(schedule_id="schedule_" + "a" * 32, revision=1, occurrence_id="b" * 32)
+    with pytest.raises(HTTPException):
+        await route.task_worker(wake, Response(), authorization="synthetic")
+
+    [record] = [
+        r for r in caplog.records if r.name == route.logger.name and "worker_refused" in r.msg
+    ]
+    SensitiveLogFilter().filter(record)
+    assert record.getMessage() == f"pod.schedule_worker_refused reason={label}"
+
+
 def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
     from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
         SandboxScheduleOffer,
@@ -793,8 +823,9 @@ def test_schedule_delivery_is_model_independent_but_refuses_a_foreign_queue(monk
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("restart", [False, True])
 async def test_resident_schedule_delivery_executes_due_occurrence_and_rehydrates_from_sealed_log(
-    scheduled_tasks, monkeypatch
+    scheduled_tasks, monkeypatch, restart
 ):
     from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
     from hushh_mcp.services.pod_scheduled_tasks import ScheduleAccess, ScheduledTasks
@@ -818,12 +849,16 @@ async def test_resident_schedule_delivery_executes_due_occurrence_and_rehydrates
     )
     delivery.bind_runner(runtime.run)
 
-    created = await runtime.create(
+    # A fresh resident process has the same sealed journal and no surviving timers.
+    creator = world.runtime if restart else runtime
+    created = await creator.create(
         schedule_request(first_run_at=1001),
         grant={"subject_id": "browser", "version": 1},
     )
     assert created["state"] == "scheduled"
     world.clock[0] = 1001
+    if restart:
+        delivery.ensure_rehydrated(runtime)
     for _ in range(200):
         if (await runtime.get(created["id"]))["state"] == "completed":
             break

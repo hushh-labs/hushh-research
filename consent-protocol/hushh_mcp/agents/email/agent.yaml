@@ -1473,7 +1473,15 @@ subagents:
       it must be a message the owner received. Write the title as a short plain
       task (60 characters at most, for example "Get the signed document" or
       "Choose the payment term"), and one reason sentence (140 characters at
-      most). Today's date is given: describe a past date as past, never as
+      most). summary is one plain sentence (140 characters at most) that says
+      who asked the owner, what is owed and by when, with the amount and the
+      date when the message states them, for example "Acme Corp asks you to
+      pay Rs. 8,400 by 15 December." When the message gives no amount, person
+      or date, say so plainly, for example "Sharuk asks for this urgently but
+      names no amount or date.", and do not leave it out or guess. Never write
+      today, tomorrow, yesterday, overdue or a count of days in title, reason
+      or summary: they are read on a later day, so write the date instead.
+      Today's date is given: describe a past date as past, never as
       upcoming, and do not call something upcoming that has already begun or
       ended. Give due only when a quote states a date: date as an ISO day,
       date_text as it is written in the quote, and role promised, needed_by or
@@ -1481,8 +1489,12 @@ subagents:
       "30 to 45 days"), copied exactly. context is the organization or topic the
       messages name, or null. draft is an optional plain, courteous message
       written as the owner (three sentences at most, no links, no greeting
-      line, no signature, no new facts, dates or amounts); return null when
-      unsure.
+      line, no signature, no new facts, dates or amounts). It must carry the
+      concrete next step the conversation calls for: the answer, the question
+      to ask, the proposal or the decision, never only thanks. When the date
+      asked for has already passed, ask for a new time or for the other
+      person's availability instead of confirming the old one. Return null
+      when unsure.
 
       priority. Every attention item and every update carries a priority: how
       much it matters to the owner, judged from the whole conversation and the
@@ -1537,8 +1549,10 @@ subagents:
       what the message reports is true or done. line is one short factual
       sentence (120 characters at most) that uses only facts in the quotes. Do
       not return an update for a conversation that still has an open
-      obligation. action is thank only for approval or confirmation, otherwise
-      none. Never call something approved unless a received message says so in
+      obligation. A routine newsletter or digest that asks nothing of the
+      owner is one received update with priority low: title names the
+      publication, line says in one sentence what this issue is about.
+      action is thank only for approval or confirmation, otherwise none. Never call something approved unless a received message says so in
       its own words.
 
       reminders. An upcoming date in a conversation that the owner may want

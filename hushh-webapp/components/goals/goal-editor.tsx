@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { HelperText } from "@/components/app-ui/typography";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import type { GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { GoalTaskLinks } from "./goal-task-links";
 import { Plus, Trash2 } from "@/components/icons";
 import { MAX_GOAL_STEPS } from "@/lib/goals/goal-model";
@@ -16,8 +17,9 @@ import type { TodoItem } from "@/lib/todos/todo-list-model";
 type DraftTask = { id: number; title: string };
 
 /** Shared review form for a manual plan or a proposal supplied by a caller. */
-export function GoalEditor({ initial, tasks, owner, editing, saving, error, savedTasksState = "ready", saveRecovery, onRetrySavedTasks, onSave, onCancel }: {
+export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving, error, savedTasksState = "ready", saveRecovery, onRetrySavedTasks, onSave, onCancel }: {
   initial: GoalPlanInput;
+  matchReview: GoalTaskReview | null;
   tasks: readonly TodoItem[];
   owner: { userId: string; vaultOwnerToken: string };
   editing: boolean;
@@ -145,7 +147,7 @@ export function GoalEditor({ initial, tasks, owner, editing, saving, error, save
             {!hasRoom ? <HelperText>Up to {MAX_GOAL_STEPS} proposed tasks.</HelperText> : null}
           </fieldset>
         ) : null}
-        <GoalTaskLinks goal={plan} tasks={tasks} linkedIds={plan.taskIds} owner={owner}
+        <GoalTaskLinks goal={plan} tasks={tasks} linkedIds={plan.taskIds} owner={owner} review={matchReview}
           savedTasksState={savedTasksState} disabled={saving || !!saveRecovery} onRetry={onRetrySavedTasks}
           onToggle={(id, linked) => setPlan(previous => ({ ...previous, taskIds: linked
             ? [...previous.taskIds, id] : previous.taskIds.filter(taskId => taskId !== id) }))} />

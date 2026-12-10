@@ -7,6 +7,7 @@ import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { localDay } from "@/lib/mail/mail-reminder-model";
 import { MailReminderPrompt, type DueReminder } from "./mail-reminder-prompt";
+import { primeReminderAudio } from "@/lib/mail/mail-reminder-sound";
 import { ApiService } from "@/lib/services/api-service";
 import { MailFollowupsService as mail } from "@/lib/services/mail-followups-service";
 import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts } from "@/lib/services/private-google-connections";
@@ -365,6 +366,8 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
     live.current = true;
     return () => { live.current = false; };
   }, []);
+  // Audio starts only after a touch of the page: ready it now (the unlock was one) and on every tap or key.
+  useEffect(() => primeReminderAudio(), []);
   const remove = useCallback((key: string) => setDue((rows) => rows.filter((row) => row.key !== key)), [setDue]);
   const open = useCallback((item: DueReminder) => {
     if (!live.current || !isVaultSessionEpochCurrent(epoch)) return;
