@@ -229,8 +229,18 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             )
             if not provider:
                 return []
-            accounts = payload.get("accounts") if isinstance(payload.get("accounts"), list) else ()
-            saved = payload.get("saved") if isinstance(payload.get("saved"), list) else ()
+            raw_accounts = payload.get("accounts")
+            accounts: list[dict[str, Any]] = (
+                [item for item in raw_accounts if isinstance(item, dict)]
+                if isinstance(raw_accounts, list)
+                else []
+            )
+            raw_saved = payload.get("saved")
+            saved: list[dict[str, Any]] = (
+                [item for item in raw_saved if isinstance(item, dict)]
+                if isinstance(raw_saved, list)
+                else []
+            )
             conn_state = (
                 "owner_cloud_required"
                 if status in {"owner_cloud_required", "unsupported_custody"}
@@ -328,7 +338,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "proposal_ready",
             "staged",
         }:
-            draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else payload
+            raw_draft = payload.get("draft")
+            draft: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else payload
             to_val = draft.get("to")
             if isinstance(to_val, list):
                 to_str = ", ".join(str(x) for x in to_val if str(x).strip())
@@ -356,9 +367,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name in _CALENDAR_PROPOSAL_TOOLS and status in {"ok", "proposal_ready", "staged"}:
-            proposal = (
-                payload.get("proposal") if isinstance(payload.get("proposal"), dict) else payload
-            )
+            raw_proposal = payload.get("proposal")
+            proposal: dict[str, Any] = raw_proposal if isinstance(raw_proposal, dict) else payload
             action: Any = (
                 "cancel"
                 if "cancellation" in tool_name
@@ -539,7 +549,7 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                     }
                 )
                 continue
-        if response.name != A2UI_TOOL_NAME:
+        if response.name and response.name != A2UI_TOOL_NAME:
             enriched = _enriched_tool_a2ui_surfaces(response.name, response.response)
             if enriched:
                 parts.append(
