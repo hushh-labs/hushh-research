@@ -8,7 +8,7 @@ import { encryptLocationForRecipient } from "./encryption";
 import { LocationBus } from "./location-bus";
 import { isSmsTriggeredGrant } from "./notifications";
 import { OneLocationService } from "./service";
-import { clearSosIncident, loadSosIncident, mergeSosGrantIds, reconcileSosIncident, saveSosIncident, type SosIncident } from "./sos-incident";
+import { clearSosIncident, loadSosIncident, mergeSosGrantIds, reconcileSosIncident, replaceSosIncident, type SosIncident } from "./sos-incident";
 import { createSosSendIntent, isSosShareReadyRecipient, runSosPanic, SosPanicError, type SosDeliveryOutcome } from "./sos-trigger";
 import type { OneLocationGrant, OneLocationRecipient, PlainLocationPoint } from "./types";
 
@@ -237,7 +237,7 @@ export async function stopChatSos(session: OwnerSession & {
     const stored = loadSosIncident(ownerId);
     if (isCurrent() && (!stored || stored.grantIds.every((id) => reviewed.has(id)))) {
       if (result.unresolved.length) {
-        saveSosIncident({ ownerUserId: ownerId, startedAt: stored?.startedAt ?? new Date().toISOString(), grantIds: result.unresolved });
+        replaceSosIncident({ ownerUserId: ownerId, startedAt: stored?.startedAt ?? new Date().toISOString(), grantIds: result.unresolved });
       } else if (stored) {
         clearSosIncident();
       }

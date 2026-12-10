@@ -59,6 +59,7 @@ import {
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
+  replaceSosIncident,
   saveSosIncident,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
@@ -355,21 +356,13 @@ export function SaveMySoul() {
         if (sameArming) return;
         armedGrantIdsRef.current = grantIds;
         if (grantIds.length) {
-          // The app-wide publisher bridge persists the same record on any
-          // route; the ids decide whether this is the same arming, so the
-          // first `startedAt` is kept.
-          const stored = userId ? loadSosIncident(userId) : null;
-          const next: SosIncident =
-            stored &&
-            stored.grantIds.length === grantIds.length &&
-            grantIds.every((id) => stored.grantIds.includes(id))
-              ? stored
-              : {
-                  grantIds,
-                  startedAt: new Date().toISOString(),
-                  ...(userId ? { ownerUserId: userId } : {}),
-                };
-          saveSosIncident(next);
+          // Merge into any active incident for this owner so a second alert
+          // never drops earlier grants while keeping the same startedAt on replay.
+          const next = saveSosIncident({
+            grantIds,
+            startedAt: new Date().toISOString(),
+            ...(userId ? { ownerUserId: userId } : {}),
+          });
           setIncident(next);
         }
         setVoiceSos({
@@ -588,7 +581,7 @@ export function SaveMySoul() {
           startedAt: incident?.startedAt ?? new Date().toISOString(),
           ...(userId ? { ownerUserId: userId } : {}),
         };
-        saveSosIncident(remaining);
+        replaceSosIncident(remaining);
         setIncident(remaining);
         morphyToast.warning(
           `${outcome.unresolved.length} ${outcome.unresolved.length === 1 ? "share is" : "shares are"} still live. Try again.`,

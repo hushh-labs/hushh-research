@@ -335,7 +335,7 @@ import {
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
-  saveSosIncident,
+  replaceSosIncident,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
 import {
@@ -3909,7 +3909,7 @@ export function OneLocationAgentPageContent({
       : null;
     const reconciled = reconcileSosIncident(current, activeIds, stateLoadedAt);
     if (reconciled !== current) {
-      if (reconciled) saveSosIncident(reconciled);
+      if (reconciled) replaceSosIncident(reconciled);
       else clearSosIncident();
       setSosIncident(reconciled);
     }
@@ -7578,7 +7578,7 @@ export function OneLocationAgentPageContent({
           ownerUserId: owner,
           grantIds: result.unresolved,
         };
-        saveSosIncident(remaining);
+        replaceSosIncident(remaining);
         setSosIncident(remaining);
         toast.error(`${result.revoked.length} shares stopped; ${result.unresolved.length} still need review.`);
       } else {

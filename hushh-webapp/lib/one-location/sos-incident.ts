@@ -89,19 +89,67 @@ export function loadSosIncident(
   return stored.ownerUserId ? null : stored;
 }
 
-export function saveSosIncident(incident: SosIncident): void {
-  if (typeof window === "undefined") return;
+function normalizeIncident(incident: SosIncident): SosIncident {
+  const owner = String(incident.ownerUserId ?? "").trim();
+  return {
+    grantIds: mergeSosGrantIds(null, incident.grantIds),
+    startedAt: incident.startedAt,
+    ...(owner ? { ownerUserId: owner } : {}),
+  };
+}
+
+function sameOwner(a: SosIncident, b: SosIncident): boolean {
+  return (a.ownerUserId ?? "") === (b.ownerUserId ?? "");
+}
+
+function laterIsoTimestamp(first: string, second: string): string {
+  const firstMs = Date.parse(first);
+  const secondMs = Date.parse(second);
+  if (Number.isFinite(firstMs) && Number.isFinite(secondMs)) {
+    return secondMs >= firstMs ? second : first;
+  }
+  return Number.isFinite(secondMs) ? second : first;
+}
+
+/**
+ * Overwrite the stored incident with an exact record. Use this only when
+ * narrowing an active incident after a partial stop or server reconciliation.
+ */
+export function replaceSosIncident(incident: SosIncident): SosIncident {
+  const record = normalizeIncident(incident);
+  if (typeof window === "undefined") return record;
   try {
-    const owner = String(incident.ownerUserId ?? "").trim();
-    const record: SosIncident = {
-      grantIds: incident.grantIds.map((id) => String(id)),
-      startedAt: incident.startedAt,
-      ...(owner ? { ownerUserId: owner } : {}),
-    };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(record));
   } catch {
     /* storage unavailable — banner degrades to session-only, sharing still works */
   }
+  return record;
+}
+
+/**
+ * Persist an SOS incident, merging deduplicated grant ids into any already-live
+ * incident for the same owner so overlapping alerts never orphan earlier grants.
+ */
+export function saveSosIncident(incident: SosIncident): SosIncident {
+  const incoming = normalizeIncident(incident);
+  const existing = readStoredIncident();
+  if (!existing || !sameOwner(existing, incoming)) {
+    return replaceSosIncident(incoming);
+  }
+  const existingIds = new Set(mergeSosGrantIds(null, existing.grantIds));
+  const mergedGrantIds = mergeSosGrantIds(existing, incoming.grantIds);
+  const addedGrant = mergedGrantIds.some((id) => !existingIds.has(id));
+  const merged: SosIncident = {
+    grantIds: mergedGrantIds,
+    // Keep the original timestamp when the same arming replays, but advance it
+    // when new grants join so a snapshot loaded before the second alert cannot
+    // prune the newly added ids.
+    startedAt: addedGrant
+      ? laterIsoTimestamp(existing.startedAt, incoming.startedAt)
+      : existing.startedAt,
+    ...(incoming.ownerUserId ? { ownerUserId: incoming.ownerUserId } : {}),
+  };
+  return replaceSosIncident(merged);
 }
 
 export function clearSosIncident(): void {

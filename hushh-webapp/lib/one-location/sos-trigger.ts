@@ -401,6 +401,6 @@ export async function runSosPanic(
   // Keep every created grant stoppable, including those whose publication
   // failed. Failure for one contact never prevents the remaining attempts.
   const incident = incidentSoFar();
-  saveSosIncident(incident);
-  return { ...incident, delivery };
+  const saved = saveSosIncident(incident) ?? incident;
+  return { ...saved, delivery };
 }
