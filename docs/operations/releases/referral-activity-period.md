@@ -43,9 +43,18 @@ constraint restrict `verified_sources` activation to UAT; production is unchange
    Earlier inert migrations may remain if the per-entry reader migration fails;
    deployment and activation stop. Installation itself never starts a period.
 4. Deploy the qualified app through the existing UAT workflow, using exact
-   protected source and serving-base proof. Verify both serving frontend/backend
-   revisions match the approved SHA and pass the existing UAT semantic checks.
-5. Run the existing bounded UAT operator helper, first without `--apply`:
+   protected source and serving-base proof. Verify both serving frontend and
+   backend Cloud Run revisions (`consent-protocol` and `hushh-webapp`) are
+   `Ready` at the exact same `deploy-sha` and pass the existing UAT semantic
+   checks. Note that `Deploy to UAT` with `scope: auto` can advance only one
+   service (for example, a frontend-only deploy), leaving `consent-protocol`
+   and `hushh-webapp` on different `deploy-sha` labels; align both services to
+   the same qualified `uat` SHA with a `scope: all` UAT deploy before running
+   Step 5.
+5. From an authorized `hushh-pda-uat` operator shell checked out at the exact
+   aligned `<verified-sha>` (with local `CLOUDSDK_AUTH_ACCESS_TOKEN` exported
+   for the verified ADC principal), run the existing bounded UAT operator
+   helper, first without `--apply`:
 
    ```text
    python scripts/ops/configure_referral_uat.py scoring-period --source-sha <verified-sha> --period-id uat-verified-actions-20261208
@@ -53,7 +62,8 @@ constraint restrict `verified_sources` activation to UAT; production is unchange
 
    After reviewing its dry-run output, use the same command with `--apply` under
    the existing authorized operator identity. The user has authorized this UAT
-   reset; the remaining requirements are serving proof and database authority.
+   reset; the remaining requirements are aligned serving proof and database
+   authority.
    The existing UAT drain must be enabled and its target, audience and service
    account must match the serving backend. Dry-run reports its cadence. Apply
    updates only that existing job to run each minute before activating the period;
@@ -104,3 +114,9 @@ reader before-image and use a reviewed forward correction for installed reader
 history. The shared release manifest installs compatible inactive core schema
 before the new binary. UAT-only reader installation/activation never authorizes a
 production reset; production promotion remains pending.
+
+## Current UAT activation checklist
+
+- **Installed on `hushh-pda-uat`:** Migrations `480_one_referral_activity_period.sql`, `481_one_referral_presence.sql`, and `483_one_matrix_referral_period_reader.sql` (including the Dec 1 Matrix `#369` predecessor allowlist) are applied, and all three `metrics_dashboard.referral_*` SQL functions match the pinned `#448` period-aware reader hashes.
+- **Remaining operator step for UAT zero-start + live scores:** Align `consent-protocol` and `hushh-webapp` to the same qualified `uat` SHA using `Deploy to UAT` (`scope: all`), then run Step 5 (`configure_referral_uat.py scoring-period` dry-run followed by `--apply`) under an authorized `hushh-pda-uat` operator identity.
+- **Verification after activation:** Confirm OneApp UAT (`uat.one.hussh.ai`) and Matrix Dashboard (`metrics.hussh.si`, `environment=uat`, click **Refresh**) both start from `0` coins and `0` new-period referrals (Qualified and In progress) and increment by `+10` on verified completed actions.
