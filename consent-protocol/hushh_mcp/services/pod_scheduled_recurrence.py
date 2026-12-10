@@ -36,6 +36,7 @@ def following_slot(row: dict, previous: RecurrenceSlot, after: int) -> Recurrenc
             cutoff,
             anchor_at=row["first_run_at"],
             weekdays=row.get("weekdays"),
+            monthly_rule=row.get("monthly_rule"),
         )
 
     overrides = {

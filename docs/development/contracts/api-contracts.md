@@ -451,6 +451,12 @@ them. The compatible reader is the rollback floor once the first new-format
 row is written. Clearing an exception later still leaves it in journal history.
 The reader preserves existing schedules' behavior when the fields are absent.
 
+The month-end reader accepts an optional sealed `monthly_rule: last_day`
+on a monthly schedule whose first run falls on the last day in its own
+timezone. It advances to the last day of each following month at the
+approved local time. The create endpoint can accept that option only after
+this reader is serving and is available as the rollback target.
+
 For schedules with an explicit missed-run policy, a delivery that is at least
 five minutes late counts as missed. Skip advances to the next eligible slot.
 Run latest once delivers only the newest eligible missed slot within 24 hours.
