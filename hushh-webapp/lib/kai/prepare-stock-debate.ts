@@ -6,6 +6,7 @@ import {
 } from "@/lib/services/kai-profile-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { getFinancialCompatibilityView } from "@/lib/kai/brokerage/financial-sources";
 import type { PortfolioSource } from "@/lib/kai/brokerage/portfolio-sources";
 
 const TICKER_SYMBOL_REGEX = /^[A-Z][A-Z0-9.\-]{0,5}$/;
@@ -50,11 +51,27 @@ function extractDebatePortfolioContext(
   source?: Record<string, unknown> | null
 ): Record<string, unknown> | null {
   const cache = CacheService.getInstance();
-  const cached =
+  const rawCached =
     source ??
     cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
     cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
-  if (!cached || typeof cached !== "object" || Array.isArray(cached)) return null;
+  if (!rawCached || typeof rawCached !== "object" || Array.isArray(rawCached)) return null;
+
+  const isFinancialDomainEnvelope =
+    "sources" in rawCached ||
+    "financial_core_v7" in rawCached ||
+    "connections_v1" in rawCached ||
+    "documents" in rawCached;
+  const resolvedActive = isFinancialDomainEnvelope
+    ? (() => {
+        const compat = getFinancialCompatibilityView(rawCached);
+        return compat.activePortfolio ?? compat.statementPortfolio ?? compat.plaidPortfolio;
+      })()
+    : null;
+  const cached: Record<string, unknown> =
+    resolvedActive && typeof resolvedActive === "object"
+      ? (resolvedActive as unknown as Record<string, unknown>)
+      : rawCached;
 
   const holdingsRaw = Array.isArray(cached.holdings)
     ? cached.holdings
@@ -161,9 +178,22 @@ function extractDebatePortfolioContext(
     net_deposits_ytd: pickFirstNumber(accountSummary, ["net_deposits_ytd"]),
   };
 
+  const resolvedCashBalance =
+    toFiniteNumber(cached.cash_balance) ??
+    toFiniteNumber(accountSummary.cash_balance);
+  const resolvedTotalValue =
+    toFiniteNumber(cached.total_value) ??
+    toFiniteNumber(accountSummary.ending_value);
+  const effectiveCashPositionsCount =
+    cashPositionsCount > 0
+      ? cashPositionsCount
+      : typeof resolvedCashBalance === "number" && resolvedCashBalance > 0
+        ? 1
+        : 0;
+
   return {
     holdings,
-    holdings_count: holdings.length,
+    holdings_count: nonCashHoldings.length + effectiveCashPositionsCount,
     account_summary: Object.keys(accountSummary).length > 0 ? accountSummary : undefined,
     asset_allocation:
       cached.asset_allocation && typeof cached.asset_allocation === "object"
@@ -181,16 +211,16 @@ function extractDebatePortfolioContext(
       cached.quality_report_v2 && typeof cached.quality_report_v2 === "object"
         ? cached.quality_report_v2
         : undefined,
-    total_value: toFiniteNumber(cached.total_value),
-    cash_balance: toFiniteNumber(cached.cash_balance),
+    total_value: resolvedTotalValue,
+    cash_balance: resolvedCashBalance,
     debate_context: {
       portfolio_snapshot: {
-        holdings_count: holdings.length,
+        holdings_count: nonCashHoldings.length + effectiveCashPositionsCount,
         non_cash_holdings_count: nonCashHoldings.length,
         investable_holdings_count: investableHoldings.length,
-        cash_positions_count: cashPositionsCount,
-        total_value: toFiniteNumber(cached.total_value),
-        cash_balance: toFiniteNumber(cached.cash_balance),
+        cash_positions_count: effectiveCashPositionsCount,
+        total_value: resolvedTotalValue,
+        cash_balance: resolvedCashBalance,
       },
       coverage: {
         ticker_coverage_pct: tickerCoveragePct,
