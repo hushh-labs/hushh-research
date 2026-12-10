@@ -43,6 +43,7 @@ class SandboxScheduleOffer(BaseModel):
     revision: int = Field(ge=1, le=2**53 - 1)
     occurrence_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     due_at: int = Field(gt=0, le=253402300799)
+    notice_only: bool = False
 
 
 def sandbox_worker_email() -> str:
@@ -66,6 +67,30 @@ class SandboxScheduledDelivery:
         if not hosted_ace_runtime():
             raise ScheduleRefused("SCHEDULE_CLOUD_DELIVERY_UNQUALIFIED")
         sandbox_worker_email()
+
+    async def offer_notice_repair(
+        self, schedule_id: str, revision: int, occurrence: str, due_at: int
+    ) -> None:
+        from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
+
+        self.require_ready()
+        try:
+            response = await asyncio.to_thread(
+                PodHubClient().post,
+                OFFER_PATH,
+                json={
+                    "schedule_id": schedule_id,
+                    "revision": revision,
+                    "occurrence_id": occurrence,
+                    "due_at": due_at,
+                    "notice_only": True,
+                },
+                allow_redirects=False,
+            )
+        except PodHubUnavailable:
+            raise ScheduleRefused("SCHEDULE_NOTICE_WAKE_UNAVAILABLE") from None
+        if response.status_code != 204:
+            raise ScheduleRefused("SCHEDULE_NOTICE_WAKE_UNAVAILABLE")
 
     async def offer(self, schedule_id: str, revision: int, occurrence_id: str, due_at: int) -> None:
         from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
@@ -126,7 +151,12 @@ def sandbox_cloud_task(offer: SandboxScheduleOffer, *, placement, now: int) -> t
         or placement_env != lane
         or placement.url != f"{base}/u/{quote(placement.hushh_id, safe='')}"
         or offer.due_at > now + 366 * 86400
-        or offer.occurrence_id != occurrence_id(offer.schedule_id, offer.revision, offer.due_at)
+        or (offer.notice_only and (lane != "dev" or offer.due_at > now + 900))
+        or (
+            not offer.notice_only
+            and offer.occurrence_id
+            != occurrence_id(offer.schedule_id, offer.revision, offer.due_at)
+        )
     ):
         raise ScheduleRefused("SCHEDULE_DELIVERY_REFUSED")
 
@@ -137,9 +167,14 @@ def sandbox_cloud_task(offer: SandboxScheduleOffer, *, placement, now: int) -> t
     if dispatch_at < 1:
         raise ScheduleRefused("SCHEDULE_DELIVERY_REFUSED")
     owner_tag = hashlib.sha256(placement.hushh_id.encode()).hexdigest()[:32]
-    body = offer.model_dump(exclude={"due_at"})
+    body = offer.model_dump(exclude={"due_at"}, exclude_defaults=True)
+    task_name = (
+        f"sandbox-{owner_tag}-{offer.occurrence_id}-notice-{offer.revision}"
+        if offer.notice_only
+        else f"sandbox-{owner_tag}-{offer.occurrence_id}-{dispatch_at}"
+    )
     return queue, {
-        "name": f"{queue}/tasks/sandbox-{owner_tag}-{offer.occurrence_id}-{dispatch_at}",
+        "name": f"{queue}/tasks/{task_name}",
         "scheduleTime": datetime.fromtimestamp(dispatch_at, UTC).isoformat(),
         "dispatchDeadline": f"{DISPATCH_DEADLINE_SECONDS}s",
         "httpRequest": {

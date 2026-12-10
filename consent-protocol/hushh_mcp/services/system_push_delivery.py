@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import logging
 import uuid
+from typing import cast
 from urllib.parse import urlencode
 
 from sqlalchemy import text
@@ -21,6 +22,11 @@ from hushh_mcp.services.push_tokens_service import (
     LEGACY_REGISTRY_OWNER_FILTER,
     PUSH_TOKEN_REGISTRY_SQL,
     remove_stale_push_token,
+)
+from hushh_mcp.services.scheduled_run_notice import (
+    NOTICE_KIND,
+    NOTICE_TYPE,
+    scheduled_run_notice_source,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,7 +40,7 @@ _SOURCE_TYPES = {
     "location_sms_contact_added": ("circle_member", "circle_id"),
     "connection_request": ("connection_request", "request_id"),
 }
-SYSTEM_PUSH_NOTIFICATION_TYPES = frozenset(_SOURCE_TYPES)
+SYSTEM_PUSH_NOTIFICATION_TYPES = frozenset(_SOURCE_TYPES) | {NOTICE_TYPE}
 
 
 def durable_push_event_id(user_id: str, notification_type: str, data: dict) -> str | None:
@@ -102,6 +108,9 @@ def durable_push_receipt(user_id: str, notification_type: str, data: dict) -> in
 def _source(conn, event: dict) -> dict | None:
     """Recheck live authority, including the exact request/membership epoch."""
     kind = event["source_kind"]
+    if kind == NOTICE_KIND:
+        # The notice reader is outside mypy's import set.
+        return cast("dict[str, str] | None", scheduled_run_notice_source(conn, event))
     params = {
         "source": event["source_id"],
         "user": event["recipient_user_id"],
@@ -172,6 +181,19 @@ def _source(conn, event: dict) -> dict | None:
 
 
 def _notification(conn, event: dict, source: dict) -> dict:
+    if event["source_kind"] == NOTICE_KIND:
+        schedule_id, occurrence_id = source["schedule_id"], source["occurrence_id"]
+        query = urlencode({"scheduled": schedule_id, "occurrence": occurrence_id})
+        return {
+            "user_id": event["recipient_user_id"],
+            "notification_type": NOTICE_TYPE,
+            "title": "Scheduled run updated",
+            "body": "Open Tasks to see this run.",
+            "request_url": "/one/tasks?" + query,
+            "notification_tag": "scheduled-run:" + occurrence_id,
+            "data": {"schedule_id": schedule_id, "occurrence_id": occurrence_id},
+            "show_alert": True,
+        }
     if event["source_kind"] == "calendar_email_followup":
         request_id = str(source["id"])
         return {
@@ -346,8 +368,9 @@ def _deliver(db, event: dict) -> str:
         ids = (
             conn.execute(
                 # Only the fixed registry query is composed; identity is bound.
-                text(f"SELECT id,source FROM ({PUSH_TOKEN_REGISTRY_SQL}) p WHERE user_id=:user"),  # nosec B608
-                {"user": user},
+                text(f"""SELECT id,source FROM ({PUSH_TOKEN_REGISTRY_SQL}) p WHERE user_id=:user
+                AND (NOT :web_only OR platform='web')"""),  # nosec B608
+                {"user": user, "web_only": event["source_kind"] == NOTICE_KIND},
             )
             .mappings()
             .all()
@@ -361,13 +384,13 @@ def _deliver(db, event: dict) -> str:
             "notification_tag": payload["notification_tag"],
             "notification_presentation": "alert",
         }
-        if event["source_kind"] == "calendar_email_followup":
+        if event["source_kind"] in {"calendar_email_followup", NOTICE_KIND}:
             # Queue NOTIFY in the same transaction as the source/grant locks.
             # PostgreSQL emits it at commit, before a waiting revoke can commit.
             publish_user_state_event_in_transaction(
                 conn, user, {**data, "title": payload["title"], "body": payload["body"]}
             )
-    if event["source_kind"] != "calendar_email_followup":
+    if event["source_kind"] not in {"calendar_email_followup", NOTICE_KIND}:
         # Preserve the established delivery behavior for existing alert types.
         publish_user_state_event_threadsafe(
             user, {**data, "title": payload["title"], "body": payload["body"]}
@@ -422,6 +445,8 @@ def _deliver(db, event: dict) -> str:
                 .first()
             )
             if not row:
+                continue
+            if event["source_kind"] == NOTICE_KIND and row["platform"] != "web":
                 continue
             params = {"event": event["id"], "device": row["device_id"]}
             if conn.execute(

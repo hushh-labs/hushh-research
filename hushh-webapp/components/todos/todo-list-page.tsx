@@ -11,7 +11,8 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ScheduledTasksPanelBody, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
-import { areScheduledTasksAvailable, isScheduledTaskId } from "@/lib/services/pod-scheduled-tasks";
+import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
+import { isScheduledTaskId, isScheduleOccurrenceId } from "@/lib/navigation/scheduled-run-link";
 
 import {
   ChevronDown,
@@ -137,6 +138,7 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
   const [choicesLoaded, setChoicesLoaded] = useState(false);
   const [detail, setDetail] = useState<TodoItem | null>(null);
   const [scheduleDetailId, setScheduleDetailId] = useState<string | null>(null);
+  const [linkedOccurrenceId, setLinkedOccurrenceId] = useState<string | null>(null);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [itemsLoaded, setItemsLoaded] = useState(false);
   const [itemsLoadError, setItemsLoadError] = useState(false);
@@ -164,16 +166,38 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
   const writeReady = Boolean(
     userId && isVaultUnlocked && vaultKey && vaultOwnerToken,
   );
-  const requestedSchedule = useSearchParams()?.get("scheduled");
+  const searchParams = useSearchParams();
+  const requestedSchedule = searchParams?.get("scheduled");
+  const requestedOccurrence = searchParams?.get("occurrence");
   const selectedSchedule = isScheduledTaskId(requestedSchedule) ? requestedSchedule : null;
   const schedulesEnabled = writeReady && areScheduledTasksAvailable();
   const inlineSchedules = schedulesEnabled && !customNativePresentationEnabled();
   const schedules = useScheduledTasksModel(schedulesEnabled ? userId ?? "" : "", ROUTES.ONE_TASKS, inlineSchedules && !detail);
   const scheduleDetailOpen = inlineSchedules && scheduleDetailId !== null;
   const currentSchedule = schedules.status?.tasks.find(task => task.id === scheduleDetailId);
-  const closeScheduleDetail = useCallback(() => setScheduleDetailId(null), []);
+  const closeScheduleDetail = useCallback(() => {
+    setLinkedOccurrenceId(null);
+    setScheduleDetailId(null);
+  }, []);
+  const openScheduleDetail = useCallback((id: string) => {
+    setLinkedOccurrenceId(null);
+    setScheduleDetailId(id);
+  }, []);
   const hasScheduledRuns = Boolean(schedules.status?.tasks.length);
   const seenScheduleLink = useRef<string | null>(null);
+  const seenOccurrenceLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!inlineSchedules || !selectedSchedule || !isScheduleOccurrenceId(requestedOccurrence)) {
+      seenOccurrenceLink.current = null;
+      return;
+    }
+    const key = `${selectedSchedule}:${requestedOccurrence}`;
+    if (seenOccurrenceLink.current === key) return;
+    seenOccurrenceLink.current = key;
+    setDetail(null);
+    setLinkedOccurrenceId(requestedOccurrence);
+    setScheduleDetailId(selectedSchedule);
+  }, [inlineSchedules, requestedOccurrence, selectedSchedule]);
   useEffect(() => {
     if (!requestedSchedule) seenScheduleLink.current = null;
     if (schedulesEnabled && !inlineSchedules && requestedSchedule && (requestedSchedule === "1" || selectedSchedule) &&
@@ -186,6 +210,7 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
     if (writeReady) return;
     setEditorOpen(false);
     setScheduleDetailId(null);
+    setLinkedOccurrenceId(null);
     setDeleteRequest(null);
     deleteTriggerRef.current = null;
   }, [writeReady]);
@@ -505,7 +530,7 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
       </AppPageHeaderRegion>
 
       <AppPageContentRegion className="space-y-6 pb-6">
-        {inlineSchedules ? <ScheduledTasksPanelBody model={schedules} selectedId={selectedSchedule} inTasks inline onOpen={setScheduleDetailId} /> : null}
+        {inlineSchedules ? <ScheduledTasksPanelBody model={schedules} selectedId={selectedSchedule} inTasks inline onOpen={openScheduleDetail} /> : null}
         {!writeReady ? (
           <SurfaceCard>
             <div className="flex items-center gap-3 px-4 py-5">
@@ -668,7 +693,7 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
   );
 
   const webChild = scheduleDetailOpen ? (
-    <TodoScheduledRunDetail task={currentSchedule} model={schedules} vaultOwnerToken={vaultOwnerToken} onBack={closeScheduleDetail} />
+    <TodoScheduledRunDetail task={currentSchedule} occurrenceId={linkedOccurrenceId} model={schedules} vaultOwnerToken={vaultOwnerToken} onBack={closeScheduleDetail} />
   ) : writeReady && currentDetail && currentDetail.status !== "deleted" ? (
     <TodoTaskDetail task={currentDetail} busy={isSaving} onBack={() => setDetail(null)} onToggle={(task, complete) => {
       void toggleTask(task, complete);
