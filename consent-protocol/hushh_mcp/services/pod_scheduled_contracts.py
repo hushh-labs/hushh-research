@@ -69,6 +69,7 @@ class ScheduleRequest(BaseModel):
     timezone: str = Field(min_length=1, max_length=64)
     repeat: ScheduleRepeat = "once"
     weekdays: list[Weekday] | None = Field(default=None, min_length=1, max_length=7)
+    monthly_rule: MonthlyRule | None = None
     missed_run_policy: MissedRunPolicy | None = None
     authorization_expires_at: int = Field(gt=0)
     confirmed: Literal[True]
@@ -78,6 +79,7 @@ class ScheduleRequest(BaseModel):
         try:
             zone = ZoneInfo(self.timezone)
             validate_weekdays(self.repeat, self.weekdays, self.first_run_at, zone)
+            validate_monthly_rule(self.repeat, self.monthly_rule, self.first_run_at, zone)
             encoded = json.dumps(self.parameters, allow_nan=False)
         except (ValueError, TypeError, OverflowError, OSError, ZoneInfoNotFoundError):
             raise ValueError("Invalid schedule terms") from None
