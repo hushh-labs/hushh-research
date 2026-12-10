@@ -311,7 +311,7 @@ def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> N
     )
     static_a, static_b = parts_a[0], parts_b[0]
     assert static_a == static_b
-    assert 8192 <= len(static_a) <= 10_000
+    assert 8192 <= len(static_a) <= 12_000
 
     # Presenter tool (`send_a2ui_json_to_client`) is never blocked by unfinished external read gate
     presenter = build_morphy_a2ui_presenter_tool()

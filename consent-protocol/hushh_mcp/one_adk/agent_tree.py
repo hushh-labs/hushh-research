@@ -750,6 +750,7 @@ def _compose_one_instruction_parts(
     location_review = callable(state_getter) and state_getter(STATE_LOCATION_CHAT_REVIEW) is True
     voice_surface = is_live_audio or (
         callable(state_getter)
+        and not location_review
         and (
             str(state_getter(STATE_EXECUTION_SURFACE) or "").strip().lower()
             in {"voice", "live_voice", "live_audio"}

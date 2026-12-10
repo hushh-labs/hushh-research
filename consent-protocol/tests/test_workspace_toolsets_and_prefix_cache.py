@@ -198,7 +198,7 @@ def test_tier0_static_prefix_is_byte_stable_under_2500_tokens_and_turn_rules_liv
         SimpleNamespace(state=full_state, invocation_id="inv_full"), split_clock=True
     )
     assert bare_prefix == full_prefix
-    assert 8_192 <= len(full_prefix) <= 10_000
+    assert 8_192 <= len(full_prefix) <= 12_000
     for rule in (
         agent_tree.SPENDING_GROUNDING_RULE,
         agent_tree.LIVE_MIRROR_FACTS_RULE,

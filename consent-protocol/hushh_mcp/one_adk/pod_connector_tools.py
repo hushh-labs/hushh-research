@@ -109,6 +109,7 @@ def pod_connector_roster() -> list[Any]:
         propose_gmail_mailbox_change,
         propose_gmail_todo,
     )
+    from hushh_mcp.agents.email.workspace_tools import GMAIL_WORKSPACE_TOOLS
     from hushh_mcp.one_adk.drive_tools import discover_google_drive_tools, read_google_drive
     from hushh_mcp.one_adk.drive_write_tools import (
         comment_on_drive_file,
@@ -118,7 +119,6 @@ def pod_connector_roster() -> list[Any]:
         propose_drive_file_share,
         propose_drive_file_trash,
     )
-    from hushh_mcp.one_adk.workspace_mcp_tools import GMAIL_WORKSPACE_TOOLS
 
     tools: list[Any] = [
         discover_google_drive_tools,
