@@ -703,4 +703,72 @@ describe("Finance revamp regressions", () => {
     fireEvent.click(screen.getByRole("button", { name: /Browse verified advisors/ }));
     expect(onConnectAdvisor).toHaveBeenCalledOnce();
   });
+
+  it("resolves active statement snapshot holdings and cash in prepareStockDebate instead of stale legacy root portfolio arrays", async () => {
+    const userId = "debate-active-snapshot-user";
+    const cache = CacheService.getInstance();
+    const staleHoldings = Array.from({ length: 151 }, (_, idx) => ({
+      symbol: `OLD${idx}`,
+      name: `Stale ${idx}`,
+      quantity: 1,
+      market_value: 10,
+    }));
+    cache.set(CACHE_KEYS.DOMAIN_DATA(userId, "financial"), {
+      pkm_contract_version: "7.0.0",
+      portfolio: { holdings: staleHoldings, total_value: 1510, cash_balance: 0 },
+      sources: {
+        active_source: "statement",
+        statement: {
+          active_snapshot_id: "snap-active",
+          snapshots: [
+            {
+              id: "snap-active",
+              canonical_v2: {
+                total_value: 410018.75,
+                cash_balance: 18450.25,
+                account_summary: { ending_value: 410018.75, cash_balance: 18450.25 },
+                holdings: [
+                  { symbol: "VOO", name: "Vanguard S&P 500 ETF", quantity: 130, price: 554.25, market_value: 72052.5 },
+                  { symbol: "HSY", name: "The Hershey Company", quantity: 100, price: 178.82, market_value: 17882 },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      profile: {
+        schema_version: 3,
+        preferences: {
+          investment_horizon: "long_term",
+          drawdown_response: "stay",
+          volatility_preference: "moderate",
+          risk_score: 3,
+          risk_profile: "balanced",
+        },
+        setup: { completed: true, skipped_preferences: false, version: 3 },
+        updated_at: "2026-12-10T00:00:00Z",
+      },
+    });
+    try {
+      const prepared = await prepareStockDebate({
+        userId,
+        vaultKey: "vault-key",
+        vaultOwnerToken: "owner-token",
+      });
+      const debate = (prepared.context?.debate_context ?? {}) as {
+        portfolio_snapshot?: {
+          holdings_count?: number;
+          non_cash_holdings_count?: number;
+          cash_positions_count?: number;
+          cash_balance?: number;
+        };
+      };
+      expect(debate.portfolio_snapshot?.non_cash_holdings_count).toBe(2);
+      expect(debate.portfolio_snapshot?.cash_positions_count).toBe(1);
+      expect(debate.portfolio_snapshot?.holdings_count).toBe(3);
+      expect(debate.portfolio_snapshot?.cash_balance).toBe(18450.25);
+    } finally {
+      cache.clear();
+    }
+  });
 });
