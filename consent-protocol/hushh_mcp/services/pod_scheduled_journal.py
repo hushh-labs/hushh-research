@@ -221,6 +221,8 @@ class ScheduledTaskJournal:
         }
         if row.get("weekdays") is not None:
             result["weekdays"] = row["weekdays"]
+        if row.get("missed_run_policy") is not None:
+            result["missed_run_policy"] = row["missed_run_policy"]
         result["run_now_pending"] = row.get("regular_run_at") is not None and row["state"] in {
             "pending_delivery",
             "scheduled",

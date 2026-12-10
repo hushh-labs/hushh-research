@@ -103,16 +103,35 @@ def owner(authorization, *, write=False):
     return runtime, claims, caller_check
 
 
+def recurrence_controls_available(runtime, authorization, *, write=False) -> bool:
+    authority, _ = verified_session(
+        authorization, role=ROLE_APP, scope="pod.act" if write else "pod.status"
+    )
+    return authority.environment in {"dev", "development"} and isinstance(
+        runtime.delivery, SandboxScheduledDelivery
+    )
+
+
 @router.get("")
 async def list_tasks(
     response: Response,
     authorization: str | None = Header(default=None),
     result_for: Annotated[str | None, Query(pattern=r"^schedule_[a-f0-9]{32}$")] = None,
     occurrence_id: Annotated[str | None, Query(pattern=r"^[a-f0-9]{32}$")] = None,
+    occurrences_for: Annotated[str | None, Query(pattern=r"^schedule_[a-f0-9]{32}$")] = None,
 ):
     no_store(response)
     try:
         runtime, claims, caller_check = owner(authorization)
+        if occurrences_for is not None:
+            if result_for is not None or occurrence_id is not None:
+                raise HTTPException(422, detail={"code": "SCHEDULE_REQUEST_INVALID"})
+            if not recurrence_controls_available(runtime, authorization):
+                raise ScheduleRefused("SCHEDULE_OCCURRENCE_UNAVAILABLE")
+            verified_session(authorization, role=ROLE_APP, scope="pkm.read")
+            options = await runtime.occurrence_options(occurrences_for)
+            await caller_check()
+            return {"occurrence_options": options}
         if result_for is not None or occurrence_id is not None:
             if result_for is None or occurrence_id is None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_RESULT_REQUEST_INVALID"})
@@ -138,6 +157,9 @@ async def list_tasks(
             code = exc.code
         tasks = await runtime.list()
         await caller_check()
+        recurrence_available = code is None and recurrence_controls_available(
+            runtime, authorization
+        )
         return {
             "available": code is None,
             "code": code,
@@ -145,6 +167,9 @@ async def list_tasks(
             "repeat_modes": ["once", "daily", "weekly", "monthly"] if code is None else [],
             "run_now_available": code is None,
             "reschedule_next_available": code is None,
+            "recurrence_controls_available": recurrence_available,
+            "occurrence_options_available": recurrence_available
+            and "pkm.read" in claims.get("scopes", ()),
             "files_via_schedule": code is None
             and isinstance(runtime.delivery, (SandboxScheduledDelivery, ResidentScheduledDelivery)),
             "authorization_limit_at": authorization_limit_at,
@@ -187,6 +212,10 @@ async def create_task(
     no_store(response)
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
+        if body.missed_run_policy is not None and not recurrence_controls_available(
+            runtime, authorization, write=True
+        ):
+            raise ScheduleRefused("SCHEDULE_OCCURRENCE_UNAVAILABLE")
         result = await runtime.create(
             body,
             grant={"subject_id": claims["subject_id"], "version": claims["version"]},
@@ -201,9 +230,19 @@ async def create_task(
 class Control(StrictContract):
     schedule_id: str = Field(pattern=r"^schedule_[a-f0-9]{32}$")
     revision: int = Field(ge=1)
-    operation: Literal["pause", "resume", "cancel", "skip_next", "run_now", "reschedule_next"]
+    operation: Literal[
+        "pause",
+        "resume",
+        "cancel",
+        "skip_next",
+        "run_now",
+        "reschedule_next",
+        "skip_occurrence",
+        "reschedule_occurrence",
+    ]
     confirmed: bool = False
     run_at: int | None = Field(default=None, gt=0, le=253402300799)
+    original_run_at: int | None = Field(default=None, gt=0, le=253402300799)
 
 
 @router.post("/control")
@@ -213,6 +252,13 @@ async def control_task(
     no_store(response)
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
+        if body.operation in {
+            "skip_occurrence",
+            "reschedule_occurrence",
+        } and not recurrence_controls_available(runtime, authorization, write=True):
+            raise ScheduleRefused("SCHEDULE_OCCURRENCE_UNAVAILABLE")
+        if body.operation in {"skip_occurrence", "reschedule_occurrence"}:
+            verified_session(authorization, role=ROLE_APP, scope="pkm.read")
         result = await runtime.control(
             **body.model_dump(exclude_none=True),
             caller_check=caller_check,

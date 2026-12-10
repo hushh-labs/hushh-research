@@ -537,17 +537,17 @@ async def test_missed_delivery_recovers_only_the_approved_slot(
     world = scheduled_tasks
     first = 1100
     task = await world.runtime.create(
-        schedule_request(repeat=repeat, timezone="UTC", authorization_expires_at=900000),
+        schedule_request(
+            repeat=repeat,
+            timezone="UTC",
+            authorization_expires_at=900000,
+            missed_run_policy=policy,
+        ),
         grant={"subject_id": "browser", "version": 1},
     )
     original_delivery = world.delivery.offer.await_args.args
 
-    def persist_policy(rows):
-        row = rows[task["id"]]
-        row.update(missed_run_policy=policy, revision=row["revision"] + 1)
-        return row
-
-    await world.runtime.journal.change(persist_policy)
+    assert task["missed_run_policy"] == policy
     world.clock[0] = first + late_by
     recovered = world.build()
     result = await recovered.run(*original_delivery[:3])
@@ -567,6 +567,8 @@ async def test_missed_delivery_recovers_only_the_approved_slot(
 
 
 async def test_recovered_future_exceptions_preserve_preceding_and_following_runs(scheduled_tasks):
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
     world = scheduled_tasks
     day = 86400
     first = 1100
@@ -577,18 +579,48 @@ async def test_recovered_future_exceptions_preserve_preceding_and_following_runs
     )
     initial_delivery = world.delivery.offer.await_args.args
 
-    def persist_exceptions(rows):
-        row = rows[task["id"]]
-        row.update(
-            occurrence_overrides=[
-                {"original_run_at": first + day, "run_at": None},
-                {"original_run_at": first + 2 * day, "run_at": shifted},
-            ],
-            revision=row["revision"] + 1,
+    skipped = await world.runtime.control(
+        task["id"],
+        task["revision"],
+        "skip_occurrence",
+        confirmed=True,
+        original_run_at=first + day,
+    )
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_REVISION_CONFLICT"):
+        await world.runtime.control(
+            task["id"],
+            task["revision"],
+            "reschedule_occurrence",
+            confirmed=True,
+            original_run_at=first + 2 * day,
+            run_at=shifted,
         )
-        return row
-
-    await world.runtime.journal.change(persist_exceptions)
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_RESCHEDULE_OUTSIDE_OCCURRENCE"):
+        await world.runtime.control(
+            task["id"],
+            skipped["revision"],
+            "reschedule_occurrence",
+            confirmed=True,
+            original_run_at=first + 2 * day,
+            run_at=first + 3 * day,
+        )
+    edited = await world.runtime.control(
+        task["id"],
+        skipped["revision"],
+        "reschedule_occurrence",
+        confirmed=True,
+        original_run_at=first + 2 * day,
+        run_at=shifted,
+    )
+    assert edited["next_run_at"] == first
+    world.delivery.offer.assert_awaited_once()
+    options = await world.build().occurrence_options(task["id"])
+    assert options["revision"] == edited["revision"]
+    assert options["slots"][:3] == [
+        {"original_at": first, "effective_at": first},
+        {"original_at": first + 2 * day, "effective_at": shifted},
+        {"original_at": first + 3 * day, "effective_at": first + 3 * day},
+    ]
     world.clock[0] = first
     result = await world.build().run(*initial_delivery[:3])
     assert result["next_run_at"] == shifted
@@ -599,6 +631,23 @@ async def test_recovered_future_exceptions_preserve_preceding_and_following_runs
     assert result["next_run_at"] == first + 3 * day
     assert result["last_run"]["id"] == edited_delivery[2]
     assert world.capability.run.await_count == 2
+
+
+async def test_occurrence_options_include_every_authorized_day_across_dst(scheduled_tasks):
+    world = scheduled_tasks
+    first = int(datetime.fromisoformat("2025-03-08T09:00:00-08:00").timestamp())
+    world.clock[0] = first - 120
+    end = world.clock[0] + 366 * 86400
+    world.check_grant.return_value = end
+    task = await world.runtime.create(
+        schedule_request(repeat="daily", first_run_at=first, authorization_expires_at=end),
+        grant={"subject_id": "browser", "version": 1},
+    )
+    options = await world.build().occurrence_options(task["id"])
+    assert len(options["slots"]) == 367
+    assert options["slots"][-1]["effective_at"] == int(
+        datetime.fromisoformat("2026-03-09T09:00:00-07:00").timestamp()
+    )
 
 
 async def test_skip_next_fences_previous_delivery_and_preserves_the_series(scheduled_tasks):

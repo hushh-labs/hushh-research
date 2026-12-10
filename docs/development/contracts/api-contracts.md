@@ -457,6 +457,22 @@ Run latest once delivers only the newest eligible missed slot within 24 hours.
 Both enforce the existing authorization end time and never replay a backlog.
 An explicitly paused series still skips elapsed slots on resume.
 
+Dev Confidential Sandbox advertises `recurrence_controls_available`.
+Recurring Files and private-agent schedules accept `missed_run_policy`
+(`skip` or `run_latest_once`) on creation. The accepted value is returned with
+the schedule and is part of the immutable confirmation. Existing schedules
+without a value retain their original behavior.
+
+`occurrence_options_available` also requires the caller's `pkm.read` scope.
+`GET /api/one/pod/tasks?occurrences_for=<schedule_id>` returns the current
+revision and bounded upcoming slots with original and effective timestamps.
+The owner can confirm `skip_occurrence` or `reschedule_occurrence` via the
+existing control endpoint. Both take `original_run_at` and the reviewed
+revision. A move takes `run_at`, must leave at least one minute of lead time,
+and must stay between adjacent runs and within the authorized horizon. An edit
+to a later slot leaves the current queued delivery in place. A change to the
+next slot fences the old delivery before issuing its replacement.
+
 An activated Dev Confidential Sandbox can advertise `files_via_schedule`
 when its schedule worker is configured and the owner has a current action grant.
 This flag applies to reviewed Files schedules. The normal Files background queue

@@ -36,9 +36,11 @@ export function areScheduledTasksAvailable(): boolean {
 const SCHEDULE_REPEATS = ["once", "daily", "weekly", "monthly"] as const;
 export const SCHEDULE_WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 export type ScheduleRepeat = (typeof SCHEDULE_REPEATS)[number];
+export type MissedRunPolicy = "skip" | "run_latest_once";
 export type ScheduleRecurrence = {
   repeat: Exclude<ScheduleRepeat, "once">;
   weekdays?: number[];
+  missedRunPolicy?: MissedRunPolicy;
   endsAt: number;
 };
 export type ScheduledRun = { id?: string; state: string; started_at: number; finished_at?: number };
@@ -51,7 +53,9 @@ export type ScheduledApprovalReview = {
   preview: McpCallPreview;
 };
 type RecentScheduledRun = ScheduledRun & { id: string };
-export type ScheduleControl = "pause" | "resume" | "cancel" | "skip_next" | "run_now" | "reschedule_next";
+export type ScheduleControl = "pause" | "resume" | "cancel" | "skip_next" | "run_now" |
+  "reschedule_next" | "skip_occurrence" | "reschedule_occurrence";
+export type ScheduleOccurrence = { original_at: number; effective_at: number };
 
 export type ScheduledTask = {
   id: string;
@@ -69,6 +73,7 @@ export type ScheduledTask = {
     | "needs_review";
   repeat: ScheduleRepeat;
   weekdays?: number[];
+  missed_run_policy?: MissedRunPolicy;
   timezone: string;
   next_run_at: number;
   run_now_pending?: boolean;
@@ -84,6 +89,8 @@ export type ScheduledTasksStatus = {
   repeat_modes?: ScheduleRepeat[];
   run_now_available?: boolean;
   reschedule_next_available?: boolean;
+  recurrence_controls_available?: boolean;
+  occurrence_options_available?: boolean;
   files_via_schedule?: boolean;
   tasks: ScheduledTask[];
   authorization_limit_at: number | null;
@@ -130,6 +137,9 @@ function parseTask(value: unknown): ScheduledTask {
       "needs_review",
     ].includes(row.state) ||
     !SCHEDULE_REPEATS.includes(row.repeat) ||
+    (row.missed_run_policy !== undefined && (
+      row.repeat === "once" || !["skip", "run_latest_once"].includes(row.missed_run_policy)
+    )) ||
     (row.weekdays !== undefined && (
       row.repeat !== "weekly" || !Array.isArray(row.weekdays) ||
       row.weekdays.length < 1 || row.weekdays.length > 7 ||
@@ -167,6 +177,7 @@ function parseTask(value: unknown): ScheduledTask {
     state: row.state,
     repeat: row.repeat,
     ...(row.weekdays ? { weekdays: row.weekdays } : {}),
+    ...(row.missed_run_policy ? { missed_run_policy: row.missed_run_policy } : {}),
     timezone: row.timezone,
     next_run_at: row.next_run_at,
     ...(row.run_now_pending !== undefined ? { run_now_pending: row.run_now_pending } : {}),
@@ -308,6 +319,8 @@ export class PodScheduledTasksClient {
       body.templates.some((value) => !isScheduledCapability(value)) ||
       (body.run_now_available !== undefined && typeof body.run_now_available !== "boolean") ||
       (body.reschedule_next_available !== undefined && typeof body.reschedule_next_available !== "boolean") ||
+      (body.recurrence_controls_available !== undefined && typeof body.recurrence_controls_available !== "boolean") ||
+      (body.occurrence_options_available !== undefined && typeof body.occurrence_options_available !== "boolean") ||
       (body.files_via_schedule !== undefined && typeof body.files_via_schedule !== "boolean") ||
       (body.repeat_modes !== undefined && (!Array.isArray(body.repeat_modes) ||
         body.repeat_modes.length > SCHEDULE_REPEATS.length ||
@@ -323,6 +336,10 @@ export class PodScheduledTasksClient {
       ...(body.repeat_modes !== undefined ? { repeat_modes: body.repeat_modes } : {}),
       ...(body.run_now_available !== undefined ? { run_now_available: body.run_now_available } : {}),
       ...(body.reschedule_next_available !== undefined ? { reschedule_next_available: body.reschedule_next_available } : {}),
+      ...(body.recurrence_controls_available !== undefined
+        ? { recurrence_controls_available: body.recurrence_controls_available } : {}),
+      ...(body.occurrence_options_available !== undefined
+        ? { occurrence_options_available: body.occurrence_options_available } : {}),
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
       tasks,
       authorization_limit_at: body.authorization_limit_at,
@@ -334,6 +351,7 @@ export class PodScheduledTasksClient {
     operation: ScheduleControl,
     signal?: AbortSignal,
     runAt?: number,
+    originalRunAt?: number,
   ): Promise<ScheduledTask> {
     const updated = parseTask(
       await this.request(
@@ -345,8 +363,9 @@ export class PodScheduledTasksClient {
             schedule_id: task.id,
             revision: task.revision,
             operation,
-            confirmed: operation === "resume" || operation === "skip_next" || operation === "run_now" || operation === "reschedule_next",
-            ...(operation === "reschedule_next" ? { run_at: runAt } : {}),
+            confirmed: operation !== "pause" && operation !== "cancel",
+            ...(runAt !== undefined ? { run_at: runAt } : {}),
+            ...(originalRunAt !== undefined ? { original_run_at: originalRunAt } : {}),
           }),
         },
         signal,
@@ -359,6 +378,29 @@ export class PodScheduledTasksClient {
     )
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
     return updated;
+  }
+
+  async occurrenceOptions(task: ScheduledTask, signal: AbortSignal): Promise<ScheduleOccurrence[]> {
+    if (!isScheduledTaskId(task.id) || task.repeat === "once")
+      throw new Error("SCHEDULE_OCCURRENCE_REFUSED");
+    const query = new URLSearchParams({ occurrences_for: task.id });
+    const body = await this.request(`tasks?${query}`, { method: "GET" }, signal) as {
+      occurrence_options?: { schedule_id: string; revision: number; slots: ScheduleOccurrence[] };
+    };
+    const options = body?.occurrence_options;
+    if (options?.schedule_id !== task.id || options.revision !== task.revision ||
+        !Array.isArray(options.slots) || options.slots.length > 367) {
+      throw new Error("SCHEDULE_REVISION_CONFLICT");
+    }
+    const slots = options.slots;
+    if (slots.some((slot, index) => !slot ||
+        !Number.isSafeInteger(slot.original_at) || !Number.isSafeInteger(slot.effective_at) ||
+        slot.original_at <= (slots[index - 1]?.original_at ?? 0) ||
+        slot.effective_at <= (slots[index - 1]?.effective_at ?? 0) ||
+        Math.max(slot.original_at, slot.effective_at) >= task.authorization_expires_at)) {
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    }
+    return slots.map(({ original_at, effective_at }) => ({ original_at, effective_at }));
   }
 
   async sendMailFollowup(box: FollowupMailbox, item: MailFollowup, draft: NonNullable<MailFollowup["draft"]>,
@@ -398,6 +440,7 @@ export class PodScheduledTasksClient {
         first_run_at: terms.runAt,
         repeat: terms.recurrence?.repeat ?? "once",
         ...(terms.recurrence?.weekdays ? { weekdays: terms.recurrence.weekdays } : {}),
+        ...(terms.recurrence?.missedRunPolicy ? { missed_run_policy: terms.recurrence.missedRunPolicy } : {}),
         timezone: terms.timezone,
         authorization_expires_at: terms.expiresAt,
         confirmed: true,
@@ -498,6 +541,7 @@ export class PodScheduledTasksClient {
             first_run_at: runAt,
             repeat: recurrence?.repeat ?? "once",
             ...(recurrence?.weekdays ? { weekdays: recurrence.weekdays } : {}),
+            ...(recurrence?.missedRunPolicy ? { missed_run_policy: recurrence.missedRunPolicy } : {}),
             timezone,
             authorization_expires_at: recurrence?.endsAt ?? runAt + 86_400,
             confirmed: true,
