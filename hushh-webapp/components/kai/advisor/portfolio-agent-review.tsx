@@ -281,10 +281,8 @@ export function PortfolioAgentReview({
   const disclosureId = useId();
   const activeModel = input?.model ?? initialModel;
   const [personaOpen, setPersonaOpen] = useState(false);
-  const [recentPreferences, setRecentPreferences] = useState<{ digest: string; value: KaiPreferences } | null>(null);
-  const preferences = recentPreferences && recentPreferences.digest === input?.digest
-    ? recentPreferences.value
-    : input?.preferences;
+  const [savedPreferences, setSavedPreferences] = useState<KaiPreferences | null>(null);
+  const preferences = savedPreferences ?? input?.preferences;
   const missing = input && [
     input.payload.horizon === null ? "withdrawal timing" : null,
     input.payload.loss_capacity === null ? "ability to absorb losses" : null,
@@ -370,8 +368,7 @@ export function PortfolioAgentReview({
                 open={personaOpen}
                 onOpenChange={setPersonaOpen}
                 onSaved={(value) => {
-                  if (input) setRecentPreferences({ digest: input.digest, value });
-                  refresh();
+                  setSavedPreferences(value);
                 }}
               />
             ) : null}

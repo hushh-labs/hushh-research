@@ -222,7 +222,7 @@ export function AdvisorDiscovery({ context, onChoose }: {
       <SegmentedTabs value={tab} options={[
         { value: "all", label: "All" },
         { value: "nearby", label: "Nearby" },
-        { value: "connections", label: "Connections" },
+        { value: "connections", label: "Network" },
       ]} onValueChange={value => browse(value as Tab)} />
       {tab === "all" ? (
         <div className={finance.toolbar}>
@@ -270,7 +270,7 @@ export function AdvisorDiscovery({ context, onChoose }: {
       </div>
       {!loading && !failure && !rows.length && !recommendations.choosing && (recommending || result) ? <p role="status" className="ui-text-helper-text">
         {recommending ? "No advisors offering this service match your search yet. Try another service or clear your search."
-          : tab === "connections" ? "No verified advisors in your connections yet. Try All or Nearby." : "No eligible advisors found."}
+          : tab === "connections" ? "No verified advisors in your network yet. Try All or Nearby." : "No eligible advisors found."}
       </p> : null}
       {recommending && !recommendations.choosing ? <p className="ui-text-helper-text">Matches are based on stated services. Equal matches are tied.</p> : null}
       {tab !== "all" && result?.hasMore && rows.length > 0 ? <ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={busy} onClick={() => void search(result.search, result.page + 1)}>Load more advisors</ShellActionSurface> : null}

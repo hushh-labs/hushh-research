@@ -236,7 +236,7 @@ it("opens directly on All with verified advisors, deduplicates identical profile
   expect(screen.getByTestId("advisor-recommend-banner")).toBeVisible();
   expect(screen.getByRole("button", { name: "Recommend advisor" })).toBeVisible();
   await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
-  fireEvent.click(screen.getByRole("tab", { name: "Connections", exact: true }));
+  fireEvent.click(screen.getByRole("tab", { name: "Network", exact: true }));
   expect(screen.getByRole("button", { name: "Recommend advisor" })).toBeVisible();
 });
 

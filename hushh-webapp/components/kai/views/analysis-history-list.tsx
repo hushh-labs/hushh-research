@@ -49,7 +49,7 @@ export function AnalysisHistoryList({ entries, ...actions }: { entries: Analysis
     `${entry.ticker} ${entry.companyName || ""} ${entry.searchText || ""}`.toLowerCase().includes(query.trim().toLowerCase()) &&
     (decision === "all" ||
       toStockAnalysisDecisionLabel(entry.decision, null, entry.raw_card?.degraded_agents).label.toLowerCase() === decision)), [entries, query, decision]);
-  return <div className={`${styles.detail} space-y-4`} data-no-route-swipe data-testid="analysis-history-list">
+  return <div className={`${styles.detail} space-y-4 pt-2`} data-no-route-swipe data-testid="analysis-history-list">
     <div className={styles.toolbar}><div className="relative w-full min-w-0"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
       <Input type="search" aria-label="Search saved analyses" placeholder="Search ticker or company" className="pl-10" value={query} onChange={event => setQuery(event.target.value)} /></div></div>
     <Select value={decision} onValueChange={setDecision}><SelectTrigger aria-label="Saved decision" className="h-11 w-full"><SelectValue /></SelectTrigger><SelectContent>
