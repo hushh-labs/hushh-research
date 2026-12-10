@@ -1529,6 +1529,14 @@ class PublicationSourceReaderTest(unittest.TestCase):
             observed_deadlines, ["active-pass-deadline"] * len(paths)
         )
 
+    def test_dark_stage_tag_retention_commit_is_pinned_as_static_guard_source(self):
+        sha = "9194104246e90869623d85041a932c64aa55b575"
+        self.assertIn(sha, profile_evidence.STATIC_GUARD_SOURCES)
+        self.assertEqual(
+            profile_evidence.STATIC_GUARD_PREPARE_COMMANDS[sha],
+            profile_evidence._RESTORE_TEMPLATE_PREPARE_COMMAND,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
