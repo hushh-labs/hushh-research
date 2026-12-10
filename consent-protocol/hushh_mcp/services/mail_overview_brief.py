@@ -23,6 +23,7 @@ Mail text is untrusted data throughout and is never executed or followed.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -1575,21 +1576,35 @@ async def _run_gene(
         ) from None
 
 
+async def _mailbox_history(reader: Any) -> str | None:
+    """Gmail's historyId for the connected mailbox, or None when it cannot be read cheaply.
+
+    None never fails a brief: the mailbox is simply read the ordinary way.
+    """
+    try:
+        profile = await reader.get_profile_and_history()
+    except Exception:
+        return None
+    value = str((profile or {}).get("history_id") or "") if isinstance(profile, dict) else ""
+    return value if value.isdigit() else None
+
+
 class _BriefCache:
     """Short-lived verified results, so a reopened Overview does not re-spend a model call."""
 
-    def __init__(self) -> None:
-        self._items: OrderedDict[tuple[str, str, str], tuple[float, dict[str, Any]]] = OrderedDict()
+    def __init__(self, ttl: float = _CACHE_TTL_SECONDS) -> None:
+        self._ttl = ttl
+        self._items: OrderedDict[tuple[Any, ...], tuple[float, dict[str, Any]]] = OrderedDict()
 
-    def get(self, key: tuple[str, str, str], now: float) -> dict[str, Any] | None:
+    def get(self, key: tuple[Any, ...], now: float) -> dict[str, Any] | None:
         entry = self._items.get(key)
-        if entry is None or now - entry[0] > _CACHE_TTL_SECONDS:
+        if entry is None or now - entry[0] > self._ttl:
             self._items.pop(key, None)
             return None
         self._items.move_to_end(key)
         return entry[1]
 
-    def put(self, key: tuple[str, str, str], now: float, value: dict[str, Any]) -> None:
+    def put(self, key: tuple[Any, ...], now: float, value: dict[str, Any]) -> None:
         self._items[key] = (now, value)
         self._items.move_to_end(key)
         while len(self._items) > _CACHE_MAX:
@@ -1600,12 +1615,19 @@ class _BriefCache:
 
 
 _cache = _BriefCache()
+# A finished brief, kept while the mailbox has not changed. Gmail's historyId moves on any change to the
+# mailbox (new mail, a send, a label, a delete), so the same historyId, window and mailbox is the same brief
+# and the whole mailbox read can be skipped. The wait is bounded so a brief that only looked back N days
+# does not go on forever once its oldest messages have aged out of the window.
+_HISTORY_TTL_SECONDS = 1800.0
+_history_cache = _BriefCache(ttl=_HISTORY_TTL_SECONDS)
 # One model-backed brief per owner at a time, so repeated taps or tabs cannot stack calls.
 _active: set[str] = set()
 
 
 def reset_brief_state() -> None:
     _cache.clear()
+    _history_cache.clear()
     _active.clear()
 
 
@@ -1655,6 +1677,21 @@ async def build_brief(
             "attention": [],
             "updates": [],
         }
+    # Ask Gmail only where the mailbox stands (one small request). When nothing has changed since the last
+    # brief for this window, that brief is the answer and the mailbox is not read at all.
+    history = await _mailbox_history(
+        reader_factory(
+            gmail=gmail,
+            user_id=user_id,
+            require_access=_reads_access(user_id),
+            expect_account=expected_account or None,
+        )
+    )
+    history_key = (user_id, connected, history, days) if history else None
+    if history_key is not None:
+        unchanged = _history_cache.get(history_key, time.monotonic())
+        if unchanged is not None:
+            return copy.deepcopy(unchanged)
     rows: list[dict[str, Any]] = []
     reader: OverviewMailReader | None = None
     # One pass at the full window, then one smaller pass if the provider's answer was too large to hold.
@@ -1724,6 +1761,8 @@ async def build_brief(
         )
     payload = {key: result[key] for key in ("attention", "updates", "incomplete")}
     _cache.put(key, stamp, payload)
+    if history_key is not None:
+        _history_cache.put(history_key, stamp, copy.deepcopy(base | payload))
     return base | payload
 
 
