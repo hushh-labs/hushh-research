@@ -2,18 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 /**
- * Native People composer dialogs for initiating hussh-native requests directly
- * inside a People conversation (#10600 Phase 1):
+ * Native People composer dialogs for initiating hussh-native requests and
+ * shares directly inside a People conversation (#10600 Phase 1a):
  * - Scoped answer or document request (`AnswerRequestService.create`)
  * - Scoped information / consent request (`PersonInformationRequestDialog`)
+ * - Live encrypted Location share (`OneLocationService.createGrantWithEnvelope`)
+ * - Plane C governed Wallet card lease (`WalletCardAccessService.share`,
+ *   strictly restricted to cards with `VaultItemGovernance.shareable === true`)
  *
- * Both flows preserve client-generated idempotency keys so retries never create
- * duplicate requests or duplicate opaque reference messages in the thread.
+ * All flows preserve client-generated idempotency keys so retries never create
+ * duplicate backend grants/requests or duplicate opaque thread messages.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
+import {
+  snapshotVaultSessionEpoch,
+  isVaultSessionEpochCurrent,
+} from "@/lib/vault/session-epoch";
 import {
   AnswerRequestService,
   type AnswerFormatPreference,
@@ -25,6 +32,31 @@ import {
 } from "@/lib/services/person-profile-service";
 import { usePersonInformationRequest } from "@/lib/consent/use-person-information-request";
 import { PersonInformationRequestDialog } from "@/components/connections/person-information-request-dialog";
+import { useLocationAccountSettings } from "@/lib/location/account-settings";
+import { coarsenPoint } from "@/lib/location/coarsen";
+import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
+import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
+import { OneLocationService } from "@/lib/one-location/service";
+import type {
+  OneLocationEncryptedEnvelope,
+  OneLocationRecipient,
+} from "@/lib/one-location/types";
+import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
+import { apiErrorCode } from "@/lib/services/api-client";
+import { normalizeVaultGovernance } from "@/lib/pkm/vault-governance";
+import {
+  WalletService,
+  type WalletCardSummary,
+} from "@/lib/services/wallet-service";
+import {
+  CardAccessUnavailableError,
+  WalletCardAccessService,
+} from "@/lib/services/wallet-card-access-service";
+import {
+  CardRecipientKeyUnavailableError,
+  prepareTemporaryCardShares,
+  type CardShareContext,
+} from "@/lib/services/wallet-card-share-service";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/lib/morphy-ux/button";
@@ -38,7 +70,9 @@ import {
 import {
   formatAnswerRequestReference,
   formatInfoRequestReference,
+  formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
+import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
 function defaultDateWindow(): { start: string; end: string } {
   const end = new Date();
@@ -58,10 +92,50 @@ function stableUuid(): string {
   });
 }
 
+function newLocationOperationId(): string {
+  return `loc_share_${stableUuid().replace(/-/g, "")}`;
+}
+
+function tagEnvelopePrecision(
+  envelope: OneLocationEncryptedEnvelope,
+  precision: "precise" | "approximate",
+): OneLocationEncryptedEnvelope {
+  return {
+    ...envelope,
+    publicationContext: "private_foreground",
+    metadata: { ...(envelope.metadata ?? {}), precision },
+  };
+}
+
 const FORMAT_OPTIONS: Array<{ value: AnswerFormatPreference; label: string }> = [
   { value: "either", label: "Answer or doc" },
   { value: "pdf", label: "Document / PDF" },
   { value: "structured", label: "Scoped answer" },
+];
+
+type LocationDurationChoice = "1" | "4" | "24" | "until_stopped";
+
+const LOCATION_DURATION_OPTIONS: Array<{
+  value: LocationDurationChoice;
+  label: string;
+}> = [
+  { value: "1", label: "1 hr" },
+  { value: "4", label: "4 hrs" },
+  { value: "24", label: "24 hrs" },
+  { value: "until_stopped", label: "Until stopped" },
+];
+
+type WalletDurationMinutes = 5 | 10 | 15 | 60 | 120;
+
+const WALLET_DURATION_OPTIONS: Array<{
+  value: string;
+  label: string;
+  minutes: WalletDurationMinutes;
+}> = [
+  { value: "5", label: "5 min", minutes: 5 },
+  { value: "15", label: "15 min", minutes: 15 },
+  { value: "60", label: "1 hr", minutes: 60 },
+  { value: "120", label: "2 hrs", minutes: 120 },
 ];
 
 export function DirectMessageAnswerRequestDialog({
@@ -246,10 +320,24 @@ export function DirectMessageInfoRequestLauncher({
   const [purpose, setPurpose] = useState("");
   const [durationHours, setDurationHours] = useState(24);
   const [price, setPrice] = useState<InformationRequestPrice | null>(null);
-  const messageIdRef = useRef<{ bundleId: string; clientMessageId: string } | null>(null);
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  // Persists `{ fingerprint, bundleId, clientMessageId }` once bundle creation succeeds
+  // so retrying after a message-send failure reuses the same bundle without duplicating it.
+  const pendingSubmissionRef = useRef<{
+    fingerprint: string;
+    bundleId: string;
+    clientMessageId: string;
+  } | null>(null);
 
   useEffect(() => {
-    if (!open || !user || !peerPersonRef) return;
+    if (!open) {
+      pendingSubmissionRef.current = null;
+      setSendError(null);
+      setSendingMessage(false);
+      return;
+    }
+    if (!user || !peerPersonRef) return;
     let active = true;
     setLoadingScopes(true);
     setLoadError(null);
@@ -280,12 +368,15 @@ export function DirectMessageInfoRequestLauncher({
   );
 
   const toggleScope = (scopeRef: string) => {
+    setSendError(null);
     setSelectedScopeRefs((prev) =>
       prev.includes(scopeRef)
         ? prev.filter((item) => item !== scopeRef)
         : [...prev, scopeRef],
     );
   };
+
+  const busy = infoRequest.pending || sendingMessage;
 
   const canSubmit = Boolean(
     isVaultUnlocked &&
@@ -294,47 +385,84 @@ export function DirectMessageInfoRequestLauncher({
       selectedScopes.length <= 50 &&
       purpose.trim().length >= 8 &&
       purpose.trim().length <= 500 &&
-      !infoRequest.pending,
+      !busy,
   );
 
   const handleSubmit = async () => {
-    const submitted = await infoRequest.submitWithReceipt({
-      scopeRefs: selectedScopes.map((s) => s.scopeRef),
-      purpose,
+    if (busy) return;
+    setSendError(null);
+    const scopeRefs = selectedScopes.map((s) => s.scopeRef);
+    const fingerprint = JSON.stringify([
+      peerPersonRef,
+      [...scopeRefs].sort(),
+      purpose.trim(),
       durationHours,
-      priceBinding: price?.binding,
-    });
-    if (!submitted) return;
-    const bundleId = submitted.bundle.bundleId;
-    if (messageIdRef.current?.bundleId !== bundleId) {
-      messageIdRef.current = { bundleId, clientMessageId: stableUuid() };
+      price?.binding ?? null,
+    ]);
+
+    let pending =
+      pendingSubmissionRef.current?.fingerprint === fingerprint
+        ? pendingSubmissionRef.current
+        : null;
+
+    if (!pending) {
+      const submitted = await infoRequest.submitWithReceipt({
+        scopeRefs,
+        purpose,
+        durationHours,
+        priceBinding: price?.binding,
+      });
+      if (!submitted) return;
+      pending = {
+        fingerprint,
+        bundleId: submitted.bundle.bundleId,
+        clientMessageId: stableUuid(),
+      };
+      pendingSubmissionRef.current = pending;
     }
+
+    setSendingMessage(true);
     try {
       await onSendOpaqueMessage(
-        formatInfoRequestReference(bundleId),
-        messageIdRef.current.clientMessageId,
+        formatInfoRequestReference(pending.bundleId),
+        pending.clientMessageId,
       );
-      messageIdRef.current = null;
+      pendingSubmissionRef.current = null;
+      setSendError(null);
       setPurpose("");
       onOpenChange(false);
-    } catch {
-      // Leave dialog open so user can retry safely without creating a second request.
+    } catch (caught) {
+      setSendError(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : "Request created, but posting the chat card failed. Try sending again to retry safely without creating a duplicate request.",
+      );
+    } finally {
+      setSendingMessage(false);
     }
   };
 
   return (
     <PersonInformationRequestDialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
       displayName={peerDisplayName}
       scopes={selectedScopes}
       personRef={peerPersonRef}
       onPriceChange={setPrice}
       purpose={purpose}
       durationHours={durationHours}
-      onPurposeChange={setPurpose}
-      onDurationChange={setDurationHours}
-      requesting={infoRequest.pending}
+      onPurposeChange={(next) => {
+        setPurpose(next);
+        setSendError(null);
+      }}
+      onDurationChange={(next) => {
+        setDurationHours(next);
+        setSendError(null);
+      }}
+      requesting={busy}
       canSubmit={canSubmit}
       onSubmit={() => void handleSubmit()}
       testIdPrefix="dm-info-request"
@@ -353,7 +481,7 @@ export function DirectMessageInfoRequestLauncher({
         </p>
       ) : availableScopes.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {peerDisplayName} has not listed any requestable profile scopes yet. Use &ldquo;Ask or request document&rdquo; instead.
+          {peerDisplayName} has not listed any requestable profile scopes yet. Use &ldquo;Ask or request doc&rdquo; instead.
         </p>
       ) : (
         <div className="space-y-1.5">
@@ -386,6 +514,595 @@ export function DirectMessageInfoRequestLauncher({
           {infoRequest.error}
         </p>
       ) : null}
+      {sendError ? (
+        <p
+          role="alert"
+          data-testid="dm-info-request-send-error"
+          className="text-sm text-destructive"
+        >
+          {sendError}
+        </p>
+      ) : null}
     </PersonInformationRequestDialog>
+  );
+}
+
+/**
+ * In-thread encrypted Location share dialog (#10600 Phase 1a).
+ *
+ * Captures the current position, coarsens it to the owner's persisted
+ * precision setting, encrypts for the connected peer's public key, calls
+ * `OneLocationService.createGrantWithEnvelope`, and posts the live opaque
+ * `[location-share:<grantId>]` card into the active People conversation.
+ */
+export function DirectMessageLocationShareDialog({
+  open,
+  onOpenChange,
+  peerPersonRef,
+  peerDisplayName,
+  onSendOpaqueMessage,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  peerPersonRef: string;
+  peerDisplayName: string;
+  onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
+}) {
+  const { userId } = useAuth();
+  const { vaultOwnerToken, isVaultUnlocked } = useVault();
+  const account = useLocationAccountSettings();
+  const sharedLedger = useDirectMessageSharedLedger();
+
+  const [recipient, setRecipient] = useState<OneLocationRecipient | null>(null);
+  const [loadingRecipient, setLoadingRecipient] = useState(false);
+  const [duration, setDuration] = useState<LocationDurationChoice>("1");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pendingShareRef = useRef<{
+    fingerprint: string;
+    clientOperationId: string;
+    clientMessageId: string;
+    grantId: string | null;
+  } | null>(null);
+
+  const precision: "precise" | "approximate" =
+    account.settings?.precision === "approximate" ? "approximate" : "precise";
+  const sharingOff = account.settings?.sharing_state === "off";
+
+  useEffect(() => {
+    if (!open) {
+      pendingShareRef.current = null;
+      setError(null);
+      setSubmitting(false);
+      return;
+    }
+    if (!vaultOwnerToken || !isVaultUnlocked || !peerPersonRef) {
+      setRecipient(null);
+      return;
+    }
+    let active = true;
+    setLoadingRecipient(true);
+    setError(null);
+    void (async () => {
+      try {
+        let matched: OneLocationRecipient | null = null;
+        for (let page = 1; ; page += 1) {
+          const result = await OneLocationService.listRecipientsPage({
+            vaultOwnerToken,
+            page,
+            limit: 50,
+          });
+          if (!active) return;
+          matched =
+            result.items.find(
+              (item) =>
+                item.publicPersonRef === peerPersonRef &&
+                item.userId !== userId,
+            ) ?? null;
+          if (matched || !result.hasMore) break;
+          if (result.page !== page || !result.items.length) break;
+        }
+        if (active) setRecipient(matched);
+      } catch {
+        if (active) {
+          setRecipient(null);
+          setError("Could not check location encryption readiness right now.");
+        }
+      } finally {
+        if (active) setLoadingRecipient(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isVaultUnlocked, open, peerPersonRef, userId, vaultOwnerToken]);
+
+  const recipientReady = Boolean(
+    recipient &&
+      recipient.canReceiveLocation &&
+      recipient.keyId &&
+      recipient.publicKeyJwk,
+  );
+
+  const canSubmit = Boolean(
+    isVaultUnlocked &&
+      vaultOwnerToken &&
+      userId &&
+      !loadingRecipient &&
+      recipientReady &&
+      !sharingOff &&
+      !submitting,
+  );
+
+  const handleSubmit = async () => {
+    if (!canSubmit || !vaultOwnerToken || !userId || !recipient) return;
+    const fingerprint = `${peerPersonRef}:${recipient.userId}:${recipient.keyId}:${duration}:${precision}`;
+    if (pendingShareRef.current?.fingerprint !== fingerprint) {
+      pendingShareRef.current = {
+        fingerprint,
+        clientOperationId: newLocationOperationId(),
+        clientMessageId: stableUuid(),
+        grantId: null,
+      };
+    }
+    const pending = pendingShareRef.current;
+    setSubmitting(true);
+    setError(null);
+    try {
+      let grantId = pending.grantId;
+      if (!grantId) {
+        const point = await OneLocationService.captureCurrentPosition({
+          fresh: true,
+        });
+        const coarsened = coarsenPoint(point, precision);
+        const envelope = tagEnvelopePrecision(
+          await encryptLocationForRecipient({
+            point: coarsened,
+            recipientPublicKeyJwk: recipient.publicKeyJwk!,
+            recipientKeyId: recipient.keyId!,
+          }),
+          precision,
+        );
+        const durationFields =
+          duration === "until_stopped"
+            ? { durationMode: "until_stopped" as const }
+            : {
+                durationMode: "timed" as const,
+                durationHours: Number(duration),
+              };
+        const created = await OneLocationService.createGrantWithEnvelope({
+          vaultOwnerToken,
+          recipientUserId: recipient.userId,
+          recipientKeyId: recipient.keyId!,
+          ...durationFields,
+          clientOperationId: pending.clientOperationId,
+          confirmedAt: new Date().toISOString(),
+          envelope,
+          shareKind: "share",
+        });
+        grantId = created.grant.id;
+        pending.grantId = grantId;
+        if (sharedLedger) {
+          sharedLedger.location.applyOwnerGrant(created.grant);
+        } else {
+          OneLocationStateResource.invalidate(userId);
+        }
+        dispatchFeedStateChanged("action");
+      }
+
+      await onSendOpaqueMessage(
+        formatLocationShareReference(grantId),
+        pending.clientMessageId,
+      );
+      pendingShareRef.current = null;
+      onOpenChange(false);
+    } catch (caught) {
+      const code = apiErrorCode(caught);
+      if (code === "LOCATION_SHARING_OFF") {
+        setError(
+          "Location sharing is currently turned off in your Location settings.",
+        );
+      } else {
+        setError(
+          caught instanceof Error && caught.message
+            ? caught.message
+            : "Could not share your location right now. Please try again.",
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      modal
+      open={open}
+      onOpenChange={(next) => !submitting && onOpenChange(next)}
+    >
+      <TaskDialogContent className="consent-presentation-surface">
+        <TaskSurfaceHeader>
+          <DialogTitle>Share live location with {peerDisplayName}</DialogTitle>
+          <DialogDescription>
+            Your position is coarsened to your {precision} precision setting, encrypted for {peerDisplayName}&apos;s key, and shared as a live revocable card in this thread.
+          </DialogDescription>
+        </TaskSurfaceHeader>
+        <TaskSurfaceBody>
+          <div className="space-y-3">
+            {!isVaultUnlocked ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Unlock your vault before sharing your live location.
+              </p>
+            ) : sharingOff ? (
+              <p role="alert" className="text-sm text-destructive">
+                Location sharing is turned off for your account. Turn it on in Location settings first.
+              </p>
+            ) : loadingRecipient ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Checking {peerDisplayName}&apos;s encrypted location key…
+              </p>
+            ) : !recipientReady ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {peerDisplayName} needs to unlock Hussh once before receiving an encrypted location share.
+              </p>
+            ) : (
+              <fieldset disabled={submitting} className="space-y-1.5">
+                <legend className="text-sm font-medium">Duration</legend>
+                <SegmentedControl
+                  ariaLabel="Location share duration"
+                  value={duration}
+                  options={LOCATION_DURATION_OPTIONS}
+                  onValueChange={(value) => {
+                    setDuration(value as LocationDurationChoice);
+                    setError(null);
+                  }}
+                  size="sm"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Precision: {precision === "approximate" ? "Approximate area" : "Precise location"}. You can stop sharing anytime from the chat card.
+                </p>
+              </fieldset>
+            )}
+
+            {error ? (
+              <p
+                role="alert"
+                data-testid="dm-location-share-error"
+                className="text-sm text-destructive"
+              >
+                {error}
+              </p>
+            ) : null}
+          </div>
+        </TaskSurfaceBody>
+        <TaskSurfaceFooter>
+          <Button
+            type="button"
+            variant="none"
+            effect="fade"
+            disabled={submitting}
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="blue-gradient"
+            effect="fill"
+            disabled={!canSubmit}
+            onClick={() => void handleSubmit()}
+            data-testid="dm-location-share-submit"
+          >
+            {submitting ? "Sharing…" : "Share location"}
+          </Button>
+        </TaskSurfaceFooter>
+      </TaskDialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * In-thread Plane C governed Wallet card sharing dialog (#10600 Phase 1a).
+ *
+ * Strictly enforces `VaultItemGovernance.shareable === true` (default `false`):
+ * non-shareable cards and raw card secrets are never offered. Issues a
+ * time-bounded, revocable encrypted lease via `WalletCardAccessService.share`,
+ * which atomically posts `[wallet-access:<grantId>]` into the People thread.
+ */
+export function DirectMessageWalletShareDialog({
+  open,
+  onOpenChange,
+  peerPersonRef,
+  peerDisplayName,
+  onShared,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  peerPersonRef: string;
+  peerDisplayName: string;
+  onShared: (grantId: string | null) => void;
+}) {
+  const { user, userId } = useAuth();
+  const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
+
+  const [shareableCards, setShareableCards] = useState<WalletCardSummary[]>([]);
+  const [totalCardCount, setTotalCardCount] = useState(0);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [durationValue, setDurationValue] = useState<string>("15");
+  const [loadingCards, setLoadingCards] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const attemptRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      attemptRef.current = null;
+      setError(null);
+      setSubmitting(false);
+      return;
+    }
+    if (!userId || !vaultKey || !vaultOwnerToken || !isVaultUnlocked) {
+      setShareableCards([]);
+      setTotalCardCount(0);
+      setSelectedCardId(null);
+      return;
+    }
+    let active = true;
+    setLoadingCards(true);
+    setError(null);
+    void (async () => {
+      try {
+        const summaries = await WalletService.listCardSummaries({
+          userId,
+          vaultKey,
+          vaultOwnerToken,
+        });
+        if (!active) return;
+        const eligible = summaries.filter(
+          (card) => normalizeVaultGovernance(card.governance, "card").shareable === true,
+        );
+        setTotalCardCount(summaries.length);
+        setShareableCards(eligible);
+        setSelectedCardId((prev) =>
+          prev && eligible.some((card) => card.cardId === prev)
+            ? prev
+            : (eligible[0]?.cardId ?? null),
+        );
+      } catch {
+        if (active) {
+          setShareableCards([]);
+          setSelectedCardId(null);
+          setError("Could not load your shareable Wallet cards right now.");
+        }
+      } finally {
+        if (active) setLoadingCards(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isVaultUnlocked, open, userId, vaultKey, vaultOwnerToken]);
+
+  const selectedCard = useMemo(
+    () => shareableCards.find((card) => card.cardId === selectedCardId) ?? null,
+    [selectedCardId, shareableCards],
+  );
+
+  const selectedDuration = useMemo(
+    () =>
+      WALLET_DURATION_OPTIONS.find((item) => item.value === durationValue) ??
+      WALLET_DURATION_OPTIONS[1]!,
+    [durationValue],
+  );
+
+  const canSubmit = Boolean(
+    user &&
+      userId &&
+      vaultKey &&
+      vaultOwnerToken &&
+      isVaultUnlocked &&
+      !loadingCards &&
+      selectedCard &&
+      normalizeVaultGovernance(selectedCard.governance, "card").shareable === true &&
+      !submitting,
+  );
+
+  const handleSubmit = async () => {
+    if (!canSubmit || !user || !userId || !vaultKey || !vaultOwnerToken || !selectedCard) {
+      return;
+    }
+    // Fail-closed re-check of Plane C governance posture before creating a lease.
+    if (normalizeVaultGovernance(selectedCard.governance, "card").shareable !== true) {
+      setError("Only cards explicitly marked shareable in your Vault may be shared.");
+      return;
+    }
+
+    const fingerprint = `${peerPersonRef}:${selectedCard.cardId}:${selectedDuration.minutes}`;
+    if (attemptRef.current?.fingerprint !== fingerprint) {
+      attemptRef.current = { fingerprint, requestId: stableUuid() };
+    }
+    const { requestId } = attemptRef.current;
+
+    const epoch = snapshotVaultSessionEpoch();
+    const context: CardShareContext = {
+      userId,
+      vaultKey,
+      vaultOwnerToken,
+      getIdToken: () => user.getIdToken(),
+      isCurrent: () => isVaultSessionEpochCurrent(epoch),
+    };
+
+    setSubmitting(true);
+    setError(null);
+    try {
+      const state = await WalletCardAccessService.state(context, selectedCard.cardId);
+      if (!context.isCurrent()) return;
+      if (!state.eligible) {
+        await WalletService.prepareCardSharing({
+          ...context,
+          cardId: selectedCard.cardId,
+        });
+      }
+      if (!context.isCurrent()) return;
+      const encryptedCards = await prepareTemporaryCardShares(
+        context,
+        selectedCard.cardId,
+        [peerPersonRef],
+      );
+      if (!context.isCurrent()) return;
+      const result = await WalletCardAccessService.share(
+        context,
+        selectedCard.cardId,
+        [peerPersonRef],
+        selectedDuration.minutes,
+        requestId,
+        encryptedCards,
+      );
+      attemptRef.current = null;
+      onShared(result.grants[0]?.id ?? null);
+      onOpenChange(false);
+    } catch (caught) {
+      if (
+        caught instanceof CardRecipientKeyUnavailableError ||
+        caught instanceof CardAccessUnavailableError
+      ) {
+        setError(caught.message);
+      } else {
+        setError(
+          caught instanceof Error && caught.message
+            ? caught.message
+            : "Could not share this Wallet card right now. Please try again.",
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      modal
+      open={open}
+      onOpenChange={(next) => !submitting && onOpenChange(next)}
+    >
+      <TaskDialogContent className="consent-presentation-surface">
+        <TaskSurfaceHeader>
+          <DialogTitle>Share a Wallet card with {peerDisplayName}</DialogTitle>
+          <DialogDescription>
+            Only cards you explicitly marked shareable in Vault governance appear here. Access is end-to-end encrypted, time-bounded, and revocable from this chat card.
+          </DialogDescription>
+        </TaskSurfaceHeader>
+        <TaskSurfaceBody>
+          <div className="space-y-3">
+            {!isVaultUnlocked ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Unlock your vault before sharing a Wallet card.
+              </p>
+            ) : loadingCards ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Loading shareable cards…
+              </p>
+            ) : shareableCards.length === 0 ? (
+              <p
+                role="status"
+                data-testid="dm-wallet-share-empty"
+                className="text-sm text-muted-foreground"
+              >
+                {totalCardCount > 0
+                  ? "None of your saved Wallet cards are marked shareable yet. Cards stay private by default; enable Shareable in your Vault settings first."
+                  : "You have no shareable Wallet cards yet."}
+              </p>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Choose a shareable card
+                  </p>
+                  <div className="space-y-1.5">
+                    {shareableCards.map((card) => {
+                      const active = card.cardId === selectedCardId;
+                      const label =
+                        card.nickname ||
+                        `${card.brand.toUpperCase()} •••• ${card.last4}`;
+                      return (
+                        <button
+                          key={card.cardId}
+                          type="button"
+                          disabled={submitting}
+                          data-testid={`dm-wallet-share-card-${card.cardId}`}
+                          aria-pressed={active}
+                          onClick={() => {
+                            setSelectedCardId(card.cardId);
+                            setError(null);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-sm transition-colors ${
+                            active
+                              ? "border-primary bg-primary/10 text-foreground"
+                              : "border-border bg-card text-foreground hover:bg-muted"
+                          }`}
+                        >
+                          <span className="font-medium">{label}</span>
+                          <span className="text-xs text-muted-foreground">
+                            •••• {card.last4}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <fieldset disabled={submitting} className="space-y-1.5">
+                  <legend className="text-sm font-medium">Access duration</legend>
+                  <SegmentedControl
+                    ariaLabel="Wallet card lease duration"
+                    value={durationValue}
+                    options={WALLET_DURATION_OPTIONS.map(({ value, label }) => ({
+                      value,
+                      label,
+                    }))}
+                    onValueChange={(value) => {
+                      setDurationValue(value);
+                      setError(null);
+                    }}
+                    size="sm"
+                  />
+                </fieldset>
+              </>
+            )}
+
+            {error ? (
+              <p
+                role="alert"
+                data-testid="dm-wallet-share-error"
+                className="text-sm text-destructive"
+              >
+                {error}
+              </p>
+            ) : null}
+          </div>
+        </TaskSurfaceBody>
+        <TaskSurfaceFooter>
+          <Button
+            type="button"
+            variant="none"
+            effect="fade"
+            disabled={submitting}
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="blue-gradient"
+            effect="fill"
+            disabled={!canSubmit}
+            onClick={() => void handleSubmit()}
+            data-testid="dm-wallet-share-submit"
+          >
+            {submitting ? "Sharing…" : "Share card"}
+          </Button>
+        </TaskSurfaceFooter>
+      </TaskDialogContent>
+    </Dialog>
   );
 }

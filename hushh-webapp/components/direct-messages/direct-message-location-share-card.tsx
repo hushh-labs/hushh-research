@@ -2,21 +2,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 /**
- * Live in-thread card for `[location-share:<grantId>]` (#10600 Phase 1).
+ * Live in-thread card for `[location-share:<grantId>]` (#10600 Phase 1a).
  *
- * Resolves live grant state directly from OneLocationService so stopping or
- * revoking a location share updates the conversation card immediately.
+ * Reads live grant state through the thread-scoped `OneLocationStateResource`
+ * provider so multiple location cards in one conversation share a single
+ * cached read instead of issuing per-card fetches or focus listeners.
  */
 
 import Link from "next/link";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/hooks/use-auth";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { OneLocationService } from "@/lib/one-location/service";
+import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import type { OneLocationGrant } from "@/lib/one-location/types";
-import { FEED_STATE_CHANGED_EVENT } from "@/lib/feed/feed-events";
+import {
+  dispatchFeedStateChanged,
+  FEED_STATE_CHANGED_EVENT,
+  feedStateChangeReason,
+} from "@/lib/feed/feed-events";
 import { ROUTES } from "@/lib/navigation/routes";
 import { Button } from "@/lib/morphy-ux/button";
 import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
+import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
 function isGrantActive(grant: OneLocationGrant | null): boolean {
   if (!grant || grant.status !== "active") return false;
@@ -42,59 +50,101 @@ export function DirectMessageLocationShareCard({
   grantId: string;
   senderIsViewer: boolean;
 }) {
+  const { userId } = useAuth();
   const vault = useContext(VaultContext);
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const isVaultUnlocked = Boolean(vault?.isVaultUnlocked);
-  const [grant, setGrant] = useState<OneLocationGrant | null | undefined>(undefined);
+  const sharedLedger = useDirectMessageSharedLedger();
+
+  const [standaloneGrant, setStandaloneGrant] = useState<
+    OneLocationGrant | null | undefined
+  >(undefined);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
   const sequenceRef = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!vaultOwnerToken || !isVaultUnlocked) {
-      setGrant(undefined);
+  const loadStandalone = useCallback(async () => {
+    if (sharedLedger) return;
+    if (!vaultOwnerToken || !isVaultUnlocked || !userId) {
+      setStandaloneGrant(undefined);
       return;
     }
     const seq = ++sequenceRef.current;
-    setError(null);
+    setLocalError(null);
     try {
-      const state = await OneLocationService.getState(vaultOwnerToken);
+      const fresh = OneLocationStateResource.peek(userId);
+      const state =
+        fresh?.data && !fresh.isStale
+          ? fresh.data
+          : await OneLocationStateResource.load(userId, () =>
+              OneLocationService.getState(vaultOwnerToken),
+            );
       if (seq !== sequenceRef.current) return;
       const pool = senderIsViewer ? state.ownerGrants : state.receivedGrants;
-      const matched = pool.find((item) => item.id === grantId) ?? null;
-      setGrant(matched);
+      setStandaloneGrant(pool.find((item) => item.id === grantId) ?? null);
     } catch {
       if (seq === sequenceRef.current) {
-        setError("Location status is temporarily unavailable.");
+        setLocalError("Location status is temporarily unavailable.");
       }
     }
-  }, [grantId, isVaultUnlocked, senderIsViewer, vaultOwnerToken]);
+  }, [grantId, isVaultUnlocked, senderIsViewer, sharedLedger, userId, vaultOwnerToken]);
 
   useEffect(() => {
-    void load();
-    if (typeof window === "undefined") return;
-    const onChanged = () => void load();
+    if (sharedLedger) {
+      if (isVaultUnlocked && vaultOwnerToken) {
+        void sharedLedger.location.ensureLoaded();
+      }
+      return;
+    }
+    void loadStandalone();
+    if (typeof window === "undefined") {
+      return () => {
+        sequenceRef.current += 1;
+      };
+    }
+    const onChanged = (event: Event) => {
+      if (feedStateChangeReason(event) === "read") return;
+      if (userId) OneLocationStateResource.invalidate(userId);
+      void loadStandalone();
+    };
     window.addEventListener(FEED_STATE_CHANGED_EVENT, onChanged);
-    window.addEventListener("focus", onChanged);
     return () => {
       sequenceRef.current += 1;
       window.removeEventListener(FEED_STATE_CHANGED_EVENT, onChanged);
-      window.removeEventListener("focus", onChanged);
     };
-  }, [load]);
+  }, [isVaultUnlocked, loadStandalone, sharedLedger, userId, vaultOwnerToken]);
+
+  const grant = useMemo<OneLocationGrant | null | undefined>(() => {
+    if (!isVaultUnlocked) return undefined;
+    if (!sharedLedger) return standaloneGrant;
+    const state = sharedLedger.location.state;
+    if (!state) {
+      return sharedLedger.location.loaded ? null : undefined;
+    }
+    const pool = senderIsViewer ? state.ownerGrants : state.receivedGrants;
+    return pool.find((item) => item.id === grantId) ?? null;
+  }, [grantId, isVaultUnlocked, senderIsViewer, sharedLedger, standaloneGrant]);
+
+  const error = localError ?? sharedLedger?.location.error ?? null;
 
   const handleStop = async () => {
     if (!vaultOwnerToken || busy) return;
     setBusy(true);
-    setError(null);
+    setLocalError(null);
     try {
       const updated = await OneLocationService.revokeGrant({
         vaultOwnerToken,
         grantId,
       });
-      setGrant(updated);
+      if (sharedLedger) {
+        sharedLedger.location.applyOwnerGrant(updated);
+      } else {
+        if (userId) OneLocationStateResource.mergeOwnerGrant(userId, updated);
+        setStandaloneGrant(updated);
+      }
+      dispatchFeedStateChanged("action");
     } catch {
-      setError("Could not stop sharing right now.");
+      setLocalError("Could not stop sharing right now.");
     } finally {
       setBusy(false);
     }

@@ -128,9 +128,12 @@ import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadat
 import styles from "./direct-messages-page.module.css";
 import quietStyles from "./messages-quiet-action.module.css";
 import { DirectMessageSharedContent, directMessagePlainText } from "./direct-message-shared-content";
+import { DirectMessageSharedLedgerProvider } from "./direct-message-shared-ledger-context";
 import {
   DirectMessageAnswerRequestDialog,
   DirectMessageInfoRequestLauncher,
+  DirectMessageLocationShareDialog,
+  DirectMessageWalletShareDialog,
 } from "./direct-message-share-request-dialogs";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
@@ -491,7 +494,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const hasUnconfirmedSend = unconfirmedDraft !== null;
   const [composerError, setComposerError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [shareDialogMode, setShareDialogMode] = useState<"answer" | "info" | null>(null);
+  const [shareDialogMode, setShareDialogMode] = useState<
+    "answer" | "info" | "location" | "wallet" | null
+  >(null);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [chatDeleteRequest, setChatDeleteRequest] = useState<{ ownerId: string; conversation: DirectMessageConversation } | null>(null);
@@ -1981,6 +1986,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   return (
     <AppPageShell width="expanded" fitContent={false} nativeTest={nativeTest} className={styles.shell}>
+      <DirectMessageSharedLedgerProvider>
       <section
         ref={bindPage}
         className={styles.page}
@@ -2651,13 +2657,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               data-testid="dm-composer-share-location"
-                              onSelect={() => router.push(`${ROUTES.ONE_LOCATION}?action=share`)}
+                              onSelect={() => setShareDialogMode("location")}
                             >
                               <MapPin className="h-4 w-4" aria-hidden="true" /> Share location
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               data-testid="dm-composer-share-wallet"
-                              onSelect={() => router.push(ROUTES.ONE_WALLET)}
+                              onSelect={() => setShareDialogMode("wallet")}
                             >
                               <CreditCard className="h-4 w-4" aria-hidden="true" /> Share Wallet card
                             </DropdownMenuItem>
@@ -2900,6 +2906,37 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           onSendOpaqueMessage={sendOpaqueShareMessage}
         />
       ) : null}
+      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "location" ? (
+        <DirectMessageLocationShareDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setShareDialogMode(null);
+          }}
+          peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
+          peerDisplayName={selectedLabel}
+          onSendOpaqueMessage={sendOpaqueShareMessage}
+        />
+      ) : null}
+      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "wallet" ? (
+        <DirectMessageWalletShareDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setShareDialogMode(null);
+          }}
+          peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
+          peerDisplayName={selectedLabel}
+          onShared={() => {
+            if (!userId) return;
+            dispatchDirectMessagesUpdated({
+              userId,
+              conversationId: thread.conversation?.id ?? null,
+              messageId: null,
+              source: "send",
+            });
+          }}
+        />
+      ) : null}
+      </DirectMessageSharedLedgerProvider>
     </AppPageShell>
   );
 }

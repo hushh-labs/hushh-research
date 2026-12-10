@@ -2,23 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 /**
- * Live in-thread card for `[info-request:<bundleId>]` (#10600 Phase 1).
+ * Live in-thread card for `[info-request:<bundleId>]` (#10600 Phase 1a).
  *
- * The message stores only the opaque bundle ID. This card resolves live
- * authorization state from the authoritative Information Request / Consent
- * Center owner so approvals, declines, cancellations, and revocations reflect
- * immediately everywhere without duplicating shared data.
+ * Consumes the thread/owner-scoped cached ledger provider so multiple cards in
+ * one conversation share a single cached Consent Center read and react to
+ * `CONSENT_STATE_CHANGED_EVENT` without per-card N+1 fetches or focus storms.
  */
 
 import Link from "next/link";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { VaultContext } from "@/lib/vault/vault-context";
 import {
   PersonProfileService,
   type InformationRequestBundle,
 } from "@/lib/services/person-profile-service";
-import { ConsentCenterService } from "@/lib/services/consent-center-service";
+import {
+  ConsentCenterService,
+  type ConsentCenterEntry,
+} from "@/lib/services/consent-center-service";
 import {
   CONSENT_STATE_CHANGED_EVENT,
   dispatchConsentStateChanged,
@@ -27,6 +29,7 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { buildPersonProfileRoute, ROUTES } from "@/lib/navigation/routes";
 import { Button } from "@/lib/morphy-ux/button";
 import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
+import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
 type ResolvedStatus =
   | "pending"
@@ -87,6 +90,53 @@ function statusBadge(status: ResolvedStatus): {
   }
 }
 
+function viewFromOwnerBundle(bundle: InformationRequestBundle): LiveInfoRequestView {
+  const status = summarizeStatuses(
+    bundle.items.map((item) => item.status),
+    bundle.cancelled,
+  );
+  return {
+    purpose: bundle.purpose || null,
+    labels: bundle.items.map((item) => item.label).filter(Boolean),
+    status,
+    canCancel: status === "pending" && !bundle.cancelled,
+    canReview: false,
+  };
+}
+
+function viewFromConsentEntries(
+  entries: ConsentCenterEntry[],
+  bundleId: string,
+  senderIsViewer: boolean,
+): LiveInfoRequestView | null {
+  const matched = entries.filter(
+    (entry) => entry.bundle_id === bundleId || entry.request_id === bundleId,
+  );
+  if (matched.length === 0) return null;
+  const status = summarizeStatuses(
+    matched.map((entry) => entry.status),
+    false,
+  );
+  const labels = matched
+    .flatMap((entry) =>
+      entry.bundle_labels?.length
+        ? entry.bundle_labels
+        : entry.bundle_label
+          ? [entry.bundle_label]
+          : entry.scope_description
+            ? [entry.scope_description]
+            : [],
+    )
+    .filter(Boolean);
+  return {
+    purpose: matched[0]?.reason ?? null,
+    labels: Array.from(new Set(labels)),
+    status,
+    canCancel: false,
+    canReview: !senderIsViewer && status === "pending",
+  };
+}
+
 export function DirectMessageInfoRequestCard({
   bundleId,
   senderIsViewer,
@@ -100,40 +150,47 @@ export function DirectMessageInfoRequestCard({
   const vault = useContext(VaultContext);
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const isVaultUnlocked = Boolean(vault?.isVaultUnlocked);
-  const [view, setView] = useState<LiveInfoRequestView | null>(null);
-  const [loading, setLoading] = useState(false);
+  const sharedLedger = useDirectMessageSharedLedger();
+
+  const [ownerView, setOwnerView] = useState<LiveInfoRequestView | null>(null);
+  const [ownerLoading, setOwnerLoading] = useState(false);
+  const [standaloneView, setStandaloneView] = useState<LiveInfoRequestView | null>(null);
+  const [standaloneLoading, setStandaloneLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
   const sequenceRef = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!user || !userId) return;
+  const useOwnerEndpoint = Boolean(senderIsViewer && vaultOwnerToken && isVaultUnlocked);
+
+  const loadOwnerBundle = useCallback(async () => {
+    if (!useOwnerEndpoint || !vaultOwnerToken) return;
     const seq = ++sequenceRef.current;
-    setLoading(true);
-    setError(null);
+    setOwnerLoading(true);
+    setLocalError(null);
     try {
-      if (senderIsViewer && vaultOwnerToken) {
-        const bundle: InformationRequestBundle =
-          await PersonProfileService.getInformationRequest({
+      const bundle = sharedLedger
+        ? await sharedLedger.consent.getOwnerBundle(bundleId)
+        : await PersonProfileService.getInformationRequest({
             bundleId,
             vaultOwnerToken,
           });
-        if (seq !== sequenceRef.current) return;
-        const status = summarizeStatuses(
-          bundle.items.map((item) => item.status),
-          bundle.cancelled,
-        );
-        setView({
-          purpose: bundle.purpose || null,
-          labels: bundle.items.map((item) => item.label).filter(Boolean),
-          status,
-          canCancel: status === "pending" && !bundle.cancelled,
-          canReview: false,
-        });
-        return;
+      if (seq !== sequenceRef.current) return;
+      setOwnerView(bundle ? viewFromOwnerBundle(bundle) : null);
+    } catch {
+      if (seq === sequenceRef.current) {
+        setLocalError("Live status is temporarily unavailable.");
       }
+    } finally {
+      if (seq === sequenceRef.current) setOwnerLoading(false);
+    }
+  }, [bundleId, sharedLedger, useOwnerEndpoint, vaultOwnerToken]);
 
-      // Recipient (or locked requester): check authoritative Consent Center state.
+  const loadStandaloneConsent = useCallback(async () => {
+    if (sharedLedger || useOwnerEndpoint || !user || !userId) return;
+    const seq = ++sequenceRef.current;
+    setStandaloneLoading(true);
+    setLocalError(null);
+    try {
       const idToken = await user.getIdToken();
       if (seq !== sequenceRef.current) return;
       const [incoming, history] = await Promise.all([
@@ -142,92 +199,119 @@ export function DirectMessageInfoRequestCard({
           userId,
           actor: "investor",
           view: "incoming",
-          force: true,
         }).catch(() => null),
         ConsentCenterService.getCenter({
           idToken,
           userId,
           actor: "investor",
           view: "history",
-          force: true,
         }).catch(() => null),
       ]);
       if (seq !== sequenceRef.current) return;
-
       const allEntries = [
         ...(incoming?.incoming_requests ?? []),
         ...(incoming?.active_grants ?? []),
         ...(history?.history ?? []),
-      ].filter(
-        (entry) =>
-          entry.bundle_id === bundleId || entry.request_id === bundleId,
-      );
-
-      if (allEntries.length > 0) {
-        const statuses = allEntries.map((entry) => entry.status);
-        const status = summarizeStatuses(statuses, false);
-        const labels = allEntries
-          .flatMap((entry) =>
-            entry.bundle_labels?.length
-              ? entry.bundle_labels
-              : entry.bundle_label
-                ? [entry.bundle_label]
-                : entry.scope_description
-                  ? [entry.scope_description]
-                  : [],
-          )
-          .filter(Boolean);
-        setView({
-          purpose: allEntries[0]?.reason ?? null,
-          labels: Array.from(new Set(labels)),
-          status,
-          canCancel: false,
-          canReview: !senderIsViewer && status === "pending",
-        });
-        return;
-      }
-
-      setView(null);
+      ];
+      setStandaloneView(viewFromConsentEntries(allEntries, bundleId, senderIsViewer));
     } catch {
       if (seq === sequenceRef.current) {
-        setError("Live status is temporarily unavailable.");
+        setLocalError("Live status is temporarily unavailable.");
       }
     } finally {
-      if (seq === sequenceRef.current) setLoading(false);
+      if (seq === sequenceRef.current) setStandaloneLoading(false);
     }
-  }, [bundleId, senderIsViewer, user, userId, vaultOwnerToken]);
+  }, [bundleId, senderIsViewer, sharedLedger, useOwnerEndpoint, user, userId]);
 
+  // Owner-sent card: fetch owner bundle once per shared revision.
+  const sharedConsentRevision = sharedLedger?.consent.revision ?? 0;
   useEffect(() => {
-    void load();
-    if (typeof window === "undefined") return;
-    const onChanged = () => void load();
+    if (!useOwnerEndpoint) {
+      setOwnerView(null);
+      return;
+    }
+    void loadOwnerBundle();
+    if (sharedLedger || typeof window === "undefined") {
+      return () => {
+        sequenceRef.current += 1;
+      };
+    }
+    const onChanged = () => void loadOwnerBundle();
     window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
-    window.addEventListener("focus", onChanged);
     return () => {
       sequenceRef.current += 1;
       window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
-      window.removeEventListener("focus", onChanged);
     };
-  }, [load]);
+  }, [loadOwnerBundle, sharedConsentRevision, sharedLedger, useOwnerEndpoint]);
+
+  // Recipient / locked requester card: trigger shared cached Consent Center load.
+  useEffect(() => {
+    if (useOwnerEndpoint) return;
+    if (sharedLedger) {
+      void sharedLedger.consent.ensureLoaded();
+      return;
+    }
+    void loadStandaloneConsent();
+    if (typeof window === "undefined") {
+      return () => {
+        sequenceRef.current += 1;
+      };
+    }
+    const onChanged = () => void loadStandaloneConsent();
+    window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
+    return () => {
+      sequenceRef.current += 1;
+      window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
+    };
+  }, [loadStandaloneConsent, sharedLedger, useOwnerEndpoint]);
+
+  const sharedView = useMemo(
+    () =>
+      sharedLedger && !useOwnerEndpoint
+        ? viewFromConsentEntries(
+            sharedLedger.consent.entries,
+            bundleId,
+            senderIsViewer,
+          )
+        : null,
+    [bundleId, senderIsViewer, sharedLedger, useOwnerEndpoint],
+  );
+
+  const view = useOwnerEndpoint
+    ? ownerView
+    : sharedLedger
+      ? sharedView
+      : standaloneView;
+  const loading = useOwnerEndpoint
+    ? ownerLoading
+    : sharedLedger
+      ? sharedLedger.consent.loading
+      : standaloneLoading;
+  const error =
+    localError ??
+    (!useOwnerEndpoint && sharedLedger ? sharedLedger.consent.error : null);
 
   const handleCancel = async () => {
     if (!vaultOwnerToken || !userId || busy) return;
     setBusy(true);
-    setError(null);
+    setLocalError(null);
     try {
       await PersonProfileService.cancelInformationRequest({
         bundleId,
         vaultOwnerToken,
       });
       CacheSyncService.onConsentMutated(userId);
+      sharedLedger?.consent.invalidateOwnerBundle(bundleId);
       dispatchConsentStateChanged({
         action: "cancel",
         bundleId,
         personRef: peerPersonRef ?? undefined,
       });
-      await load();
+      if (!sharedLedger) {
+        await loadOwnerBundle();
+      }
     } catch {
-      setError("Could not cancel this request right now.");
+      setLocalError("Could not cancel this request right now.");
     } finally {
       setBusy(false);
     }

@@ -229,7 +229,6 @@ import {
 } from "@/components/agent/email-delivery-history-card";
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
 import { bucketOpenEndedTimelineItems } from "@/lib/agent/open-ended-timeline";
-import { bucketPeopleShareTimelineItems } from "@/lib/agent/people-share-timeline";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
   SIDE_PANE_CLOSE_EVENT,
@@ -511,10 +510,6 @@ import {
   OpenEndedOwnerFulfillmentCard,
   useOpenEndedTimelineRequests,
 } from "@/components/agent/open-ended-fulfillment-card";
-import {
-  PeopleShareTimelineCard,
-  usePeopleShareTimeline,
-} from "@/components/agent/people-share-timeline-card";
 import { receiptSetupExperience } from "@/lib/agent/mail-chat-experiences";
 import {
   TURN_DETACHED_STOPPED_TEXT,
@@ -11095,20 +11090,6 @@ export function AgentChatWorkspace({
       ),
     [openEndedTimelineEnabled, openEndedTimelineRequests, visibleMessages],
   );
-  const peopleShareTimelineItems = usePeopleShareTimeline({
-    enabled: openEndedTimelineEnabled,
-    userId: applicationOwnerId,
-    vaultOwnerToken,
-    isVaultUnlocked,
-  });
-  const peopleShareTimeline = useMemo(
-    () =>
-      bucketPeopleShareTimelineItems(
-        openEndedTimelineEnabled ? peopleShareTimelineItems : [],
-        visibleMessages,
-      ),
-    [openEndedTimelineEnabled, peopleShareTimelineItems, visibleMessages],
-  );
   const emailDeliveryTimeline = useMemo(
     () =>
       bucketEmailDeliveryTimelineItems(
@@ -13637,9 +13618,6 @@ export function AgentChatWorkspace({
                   {renderOpenEndedTimelineGroup(
                     openEndedTimeline.itemsBeforeMessage.get(message.id) ?? [],
                   )}
-                  {(peopleShareTimeline.itemsBeforeMessage.get(message.id) ?? []).map((item) => (
-                    <PeopleShareTimelineCard key={item.id} item={item} />
-                  ))}
                   {renderChatOnboarding({ kind: "before", messageId: message.id, visibleMessageIds })}
                   {timeSeparators.has(message.id) ? (
                     <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
@@ -15103,11 +15081,6 @@ export function AgentChatWorkspace({
                 openEndedTimeline.trailingItems,
                 "open-ended-arrival-stack",
               )}
-              {peopleShareTimeline.trailingItems.map((item) => (
-                <ChatTranscriptRowErrorBoundary key={item.id} resetKey={item.id}>
-                  <PeopleShareTimelineCard item={item} />
-                </ChatTranscriptRowErrorBoundary>
-              ))}
               {emailDeliveryTimeline.trailingItems.map((item) => (
                 <EmailDeliveryHistoryCard
                   key={item.id}
