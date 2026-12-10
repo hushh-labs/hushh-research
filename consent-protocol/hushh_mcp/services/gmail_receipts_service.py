@@ -92,9 +92,17 @@ _GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
 # incrementally on first reviewed use, never as part of a read-only connect.
 _GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 # Filters, signatures, send-as display name & vacation responder. Requested
-# incrementally via purpose="settings" on top of existing grants.
+# incrementally via purpose="settings" on top of existing grants, strictly
+# gated off until verified in Google Cloud Console Data Access.
 _GMAIL_SETTINGS_BASIC_SCOPE = "https://www.googleapis.com/auth/gmail.settings.basic"
 GmailConnectPurpose = Literal["read", "send", "compose", "modify", "settings", "full"]
+
+
+def gmail_settings_scope_enabled() -> bool:
+    """Gate undeclared Phase-2 gmail.settings.basic scope until Console verified."""
+    explicit = str(os.getenv("GMAIL_SETTINGS_SCOPE_ENABLED") or "").strip().lower()
+    return explicit in {"1", "true", "yes", "on"}
+
 
 # Bounds for the inbox scan behind "Needs a reply" nudges: how far back to look,
 # how many recent threads to inspect, and how many cards to return.
@@ -1016,6 +1024,12 @@ class GmailReceiptsService:
                 _GMAIL_MODIFY_SCOPE,
             )
         if purpose == "settings":
+            if not gmail_settings_scope_enabled():
+                raise GmailApiError(
+                    "Gmail settings permission is currently unavailable pending Google OAuth scope verification.",
+                    status_code=403,
+                    code="GMAIL_SETTINGS_SCOPE_DISABLED",
+                )
             # Filters, signatures, and vacation responder (incremental add-on).
             return (
                 "openid",
@@ -1039,10 +1053,17 @@ class GmailReceiptsService:
             return ("openid", "email", "profile", _GMAIL_READONLY_SCOPE, _GMAIL_SEND_SCOPE)
         return ("openid", "email", "profile", _GMAIL_READONLY_SCOPE)
 
-    def _encrypt_token(self, token: str) -> dict[str, str]:
+    @staticmethod
+    def _token_aad(user_id: str | None, field: str) -> bytes | None:
+        owner = _clean_text(user_id)
+        if not owner:
+            return None
+        return f"gmail-oauth-token:v1:{owner}:{field}".encode("utf-8")
+
+    def _encrypt_token(self, token: str, *, aad: bytes | None = None) -> dict[str, str]:
         aesgcm = AESGCM(self._token_key())
         nonce = os.urandom(12)
-        encrypted = aesgcm.encrypt(nonce, token.encode("utf-8"), None)
+        encrypted = aesgcm.encrypt(nonce, token.encode("utf-8"), aad)
         cipher = encrypted[:-16]
         tag = encrypted[-16:]
         return {
@@ -1051,23 +1072,54 @@ class GmailReceiptsService:
             "tag": base64.urlsafe_b64encode(tag).decode("utf-8"),
         }
 
-    def _decrypt_token(self, ciphertext: str | None, iv: str | None, tag: str | None) -> str | None:
+    def _decrypt_token(
+        self,
+        ciphertext: str | None,
+        iv: str | None,
+        tag: str | None,
+        *,
+        aad: bytes | None = None,
+    ) -> str | None:
         c = _clean_text(ciphertext)
         i = _clean_text(iv)
         t = _clean_text(tag)
         if not c or not i or not t:
             return None
         aesgcm = AESGCM(self._token_key())
+        raw_iv = base64.urlsafe_b64decode(i.encode("utf-8"))
+        raw_ct = base64.urlsafe_b64decode(c.encode("utf-8")) + base64.urlsafe_b64decode(
+            t.encode("utf-8")
+        )
         try:
-            plaintext = aesgcm.decrypt(
-                base64.urlsafe_b64decode(i.encode("utf-8")),
-                base64.urlsafe_b64decode(c.encode("utf-8"))
-                + base64.urlsafe_b64decode(t.encode("utf-8")),
-                None,
-            )
+            plaintext = aesgcm.decrypt(raw_iv, raw_ct, aad)
         except Exception:
-            return None
+            if aad is None:
+                return None
+            # Legacy pre-AAD rows decrypt cleanly with aad=None; rows encrypted
+            # with a different owner's AAD still fail tag verification here.
+            try:
+                plaintext = aesgcm.decrypt(raw_iv, raw_ct, None)
+            except Exception:
+                return None
         return plaintext.decode("utf-8")
+
+    def _seal_token(self, token: str, *, user_id: str | None, field: str) -> dict[str, str]:
+        if getattr(self._encrypt_token, "__func__", None) is GmailReceiptsService._encrypt_token:
+            return self._encrypt_token(token, aad=self._token_aad(user_id, field))
+        return self._encrypt_token(token)
+
+    def _unseal_token(
+        self,
+        ciphertext: str | None,
+        iv: str | None,
+        tag: str | None,
+        *,
+        user_id: str | None,
+        field: str,
+    ) -> str | None:
+        if getattr(self._decrypt_token, "__func__", None) is GmailReceiptsService._decrypt_token:
+            return self._decrypt_token(ciphertext, iv, tag, aad=self._token_aad(user_id, field))
+        return self._decrypt_token(ciphertext, iv, tag)
 
     async def _http_post_form(
         self, url: str, data: dict[str, Any], headers: dict[str, str] | None = None
@@ -1958,10 +2010,12 @@ class GmailReceiptsService:
                 )
         if not refresh_token and existing:
             refresh_token = (
-                self._decrypt_token(
+                self._unseal_token(
                     existing.get("refresh_token_ciphertext"),
                     existing.get("refresh_token_iv"),
                     existing.get("refresh_token_tag"),
+                    user_id=user_id,
+                    field="refresh",
                 )
                 or ""
             )
@@ -1971,8 +2025,8 @@ class GmailReceiptsService:
                 status_code=400,
             )
 
-        refresh_env = self._encrypt_token(refresh_token)
-        access_env = self._encrypt_token(access_token)
+        refresh_env = self._seal_token(refresh_token, user_id=user_id, field="refresh")
+        access_env = self._seal_token(access_token, user_id=user_id, field="access")
         expires_at = _utcnow() + timedelta(seconds=max(60, expires_in))
         watch_status = "not_configured" if not self._watch_enabled() else "unknown"
         send_enabled = _GMAIL_SEND_SCOPE in {
@@ -2302,10 +2356,12 @@ class GmailReceiptsService:
         """
         if row.get("user_id") != user_id:
             raise GmailApiError("Account cleanup owner changed", status_code=409)
-        refresh = self._decrypt_token(
+        refresh = self._unseal_token(
             row.get("refresh_token_ciphertext"),
             row.get("refresh_token_iv"),
             row.get("refresh_token_tag"),
+            user_id=user_id,
+            field="refresh",
         )
         if not refresh:
             raise GmailApiError("Connection needs cleanup authorization", status_code=409)
@@ -2319,10 +2375,12 @@ class GmailReceiptsService:
             row.get(key)
             for key in ("access_token_ciphertext", "access_token_iv", "access_token_tag")
         ):
-            access = self._decrypt_token(
+            access = self._unseal_token(
                 row.get("access_token_ciphertext"),
                 row.get("access_token_iv"),
                 row.get("access_token_tag"),
+                user_id=user_id,
+                field="access",
             )
             if not access:
                 raise GmailApiError("Connection needs cleanup authorization", status_code=409)
@@ -2344,10 +2402,13 @@ class GmailReceiptsService:
         valid access token. Failures are reported, never raised.
         """
         outcome = {"gmail_watch": "not_active", "gmail_grant": "none"}
-        refresh_token = self._decrypt_token(
+        row_user_id = _clean_text(row.get("user_id"))
+        refresh_token = self._unseal_token(
             row.get("refresh_token_ciphertext"),
             row.get("refresh_token_iv"),
             row.get("refresh_token_tag"),
+            user_id=row_user_id,
+            field="refresh",
         )
         watch_expires_at = _parse_iso(row.get("watch_expiration_at"))
         watch_live = _clean_text(row.get("watch_status")) in {"active", "expiring"} or bool(
@@ -2356,10 +2417,12 @@ class GmailReceiptsService:
         if watch_live:
             outcome["gmail_watch"] = "failed"
             try:
-                access_token = self._decrypt_token(
+                access_token = self._unseal_token(
                     row.get("access_token_ciphertext"),
                     row.get("access_token_iv"),
                     row.get("access_token_tag"),
+                    user_id=row_user_id,
+                    field="access",
                 )
                 expires_at = _parse_iso(row.get("access_token_expires_at"))
                 if not (
@@ -2509,10 +2572,12 @@ class GmailReceiptsService:
             )
         confirmed = False
         if row:
-            refresh_token = self._decrypt_token(
+            refresh_token = self._unseal_token(
                 row.get("refresh_token_ciphertext"),
                 row.get("refresh_token_iv"),
                 row.get("refresh_token_tag"),
+                user_id=user_id,
+                field="refresh",
             )
             if refresh_token:
                 confirmed = await self._revoke_refresh_token(refresh_token)
@@ -2565,10 +2630,12 @@ class GmailReceiptsService:
 
         await self._require_hub_content(user_id, "gmail_provider_credential")
         observed = self._refresh_observation(row)
-        access_token = self._decrypt_token(
+        access_token = self._unseal_token(
             row.get("access_token_ciphertext"),
             row.get("access_token_iv"),
             row.get("access_token_tag"),
+            user_id=user_id,
+            field="access",
         )
         expires_at = _parse_iso(row.get("access_token_expires_at"))
 
@@ -2580,10 +2647,12 @@ class GmailReceiptsService:
         ):
             return access_token, row
 
-        refresh_token = self._decrypt_token(
+        refresh_token = self._unseal_token(
             row.get("refresh_token_ciphertext"),
             row.get("refresh_token_iv"),
             row.get("refresh_token_tag"),
+            user_id=user_id,
+            field="refresh",
         )
         if not refresh_token:
             message = "Stored Gmail refresh token is missing. Reconnect Gmail to continue."
@@ -2637,8 +2706,8 @@ class GmailReceiptsService:
                 code="GMAIL_PROVIDER_UNAVAILABLE",
             )
 
-        access_env = self._encrypt_token(next_access)
-        refresh_env = self._encrypt_token(next_refresh)
+        access_env = self._seal_token(next_access, user_id=user_id, field="access")
+        refresh_env = self._seal_token(next_refresh, user_id=user_id, field="refresh")
         expires_value = _utcnow() + timedelta(seconds=max(60, next_expires))
 
         result = await self._execute_raw_async(

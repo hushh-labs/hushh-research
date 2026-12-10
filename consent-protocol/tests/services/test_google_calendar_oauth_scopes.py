@@ -441,6 +441,7 @@ def _web_attempt_scopes(monkeypatch: pytest.MonkeyPatch, **options) -> tuple[str
 def test_one_consent_requests_calendar_meet_drive_and_mail_without_broader_scopes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("CALENDAR_MEETING_FILE_SCOPES_ENABLED", "true")
     scopes = set(
         _web_attempt_scopes(monkeypatch, include_meeting_files=True, include_mail_access=True)
     )
@@ -471,12 +472,14 @@ def test_mail_scopes_are_requested_only_when_the_start_asks_for_them(
     assert not [scope for scope in _web_attempt_scopes(monkeypatch) if "gmail" in scope]
 
 
+@pytest.mark.parametrize("environment", ["production", "uat"])
 def test_production_omits_meeting_file_scopes_by_default(
     monkeypatch: pytest.MonkeyPatch,
+    environment: str,
 ) -> None:
     from urllib.parse import parse_qs, urlparse
 
-    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ENVIRONMENT", environment)
     monkeypatch.delenv("CALENDAR_MEETING_FILE_SCOPES_ENABLED", raising=False)
     service = GoogleConnectionService(db=_Db())
     monkeypatch.setattr(service, "is_configured", lambda: True)
