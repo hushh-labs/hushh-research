@@ -301,6 +301,8 @@ class ScheduledTaskRunner:
                 row["state"] = "cancelled"
             if row["state"] in {"completed", "cancelled"}:
                 row.pop("regular_run_at", None)
+                row.pop("occurrence_anchor_at", None)
+                row.pop("occurrence_overrides", None)
             row["revision"] += 1
             if row["state"] == "pending_delivery":
                 # A completed occurrence's continuation is retained in history,

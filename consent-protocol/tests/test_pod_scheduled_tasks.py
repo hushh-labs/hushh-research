@@ -786,13 +786,41 @@ async def test_schedule_rejects_horizon_outside_signed_grant_before_persisting(s
 
 
 @pytest.mark.asyncio
-async def test_schedule_cancel_stays_pending_until_active_work_has_settled(scheduled_tasks):
+@pytest.mark.parametrize("moved_recurring_run", [False, True])
+async def test_schedule_cancel_stays_pending_until_active_work_has_settled(
+    scheduled_tasks, moved_recurring_run
+):
     from unittest.mock import AsyncMock
 
     from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
 
     world = scheduled_tasks
-    await world.runtime.create(schedule_request(), grant={"subject_id": "browser", "version": 1})
+    request = (
+        schedule_request(repeat="daily", authorization_expires_at=200000)
+        if moved_recurring_run
+        else schedule_request()
+    )
+    created = await world.runtime.create(request, grant={"subject_id": "browser", "version": 1})
+    if moved_recurring_run:
+        original = created["next_run_at"]
+
+        def move_regular_run(rows):
+            row = rows[created["id"]]
+            row.update(
+                occurrence_anchor_at=original,
+                occurrence_overrides=[{"original_run_at": original, "run_at": original + 600}],
+                next_run_at=original + 600,
+                revision=row["revision"] + 1,
+            )
+            return row
+
+        moved = await world.runtime.journal.change(move_regular_run)
+        await world.runtime.control(
+            created["id"],
+            moved["revision"],
+            "run_now",
+            confirmed=True,
+        )
     delivery = world.delivery.offer.call_args.args
     world.clock[0] = 1101
     entered, finish = asyncio.Event(), asyncio.Event()
