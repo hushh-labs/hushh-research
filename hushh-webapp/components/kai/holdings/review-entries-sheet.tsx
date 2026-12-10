@@ -40,10 +40,15 @@ export function ReviewEntriesSheet({
       title="Manage entries" description={position ? `${position.name} · ${position.symbol}` : "Holding"}
       leading={position ? <SymbolAvatar symbol={position.symbol} name={position.name} isCash={position.isCash}
         logo={position.showCompanyLogo} loading="eager" size="lg" /> : undefined}
-      surfaceClassName={financeStyles.detail} mobilePresentation="sheet" showMobileCloseButton
+      surfaceClassName={financeStyles.detail}
+      bodyClassName="px-0 pb-6"
+      mobilePresentation="sheet" showMobileCloseButton
       desktopMaxWidthClassName="sm:!max-w-[32.5rem]"
-      footer={<div className="flex w-full justify-end">
-        <ShellActionSurface variant="pill" className="min-h-11" onClick={() => onOpenChange(false)}>Done</ShellActionSurface>
+      footer={<div className="flex w-full items-center justify-between gap-3">
+        <p className="ui-text-helper-text text-muted-foreground">
+          Changes stay staged until you save holdings.
+        </p>
+        <ShellActionSurface variant="pill" className="min-h-11 shrink-0" onClick={() => onOpenChange(false)}>Done</ShellActionSurface>
       </div>}>
       <div className="px-5 pb-2">
         <p className={financeStyles.value}>{position ? formatReviewMoney(position.marketValue, position.currency) : "—"}</p>

@@ -2248,34 +2248,50 @@ export function DashboardMasterView({
 
               {isHoldingsEditing ? (
                 <SurfaceInset className="px-4 py-3 text-[12px] leading-5 text-muted-foreground">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-foreground">
-                      Change summary
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.green,
-                      )}
-                    >
-                      Added: {holdingsChangeSummary.added}
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.blue,
-                      )}
-                    >
-                      Edited: {holdingsChangeSummary.edited}
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.orange,
-                      )}
-                    >
-                      Deleted: {holdingsChangeSummary.deleted}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground">
+                        Change summary
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.green,
+                        )}
+                      >
+                        Added: {holdingsChangeSummary.added}
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.blue,
+                        )}
+                      >
+                        Edited: {holdingsChangeSummary.edited}
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.orange,
+                        )}
+                      >
+                        Deleted: {holdingsChangeSummary.deleted}
+                      </span>
+                    </div>
+                    {hasHoldingsChanges ? (
+                      <MorphyButton
+                        variant="blue-gradient"
+                        effect="fade"
+                        size="sm"
+                        onClick={() => void persistHoldingsChanges()}
+                        disabled={isSavingHoldings}
+                        className="h-9 rounded-full bg-black px-3.5 text-xs font-semibold text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90"
+                        data-testid="holdings-top-save-btn"
+                      >
+                        <Icon icon={Save} size="sm" className="mr-1.5" />
+                        {isSavingHoldings ? "Saving..." : "Save changes"}
+                      </MorphyButton>
+                    ) : null}
                   </div>
                 </SurfaceInset>
               ) : null}
@@ -2422,7 +2438,7 @@ export function DashboardMasterView({
                   fullWidth
                   onClick={() => void persistHoldingsChanges()}
                   disabled={isSavingHoldings}
-                  className="bg-black text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90"
+                  className="mb-20 bg-black text-white hover:bg-black/90 md:mb-0 dark:bg-white dark:text-black dark:hover:bg-white/90"
                   data-voice-control-id="save_holdings_changes"
                 >
                   <Icon icon={Save} size="sm" className="mr-2" />
