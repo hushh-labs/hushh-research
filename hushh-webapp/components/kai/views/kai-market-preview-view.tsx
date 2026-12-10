@@ -65,6 +65,12 @@ import { cn } from "@/lib/utils";
 import { useKaiMarketHome } from "@/components/kai/shared/kai-market-home-context";
 import { formatMarketQuoteTime, formatOverviewAsOf } from "@/lib/kai/market-quote-time";
 import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
+import {
+  isMarketSessionOpen,
+  useLiveMarketQuotes,
+  type TickFlashDirection,
+} from "@/lib/kai/use-live-market-quotes";
+import type { PublicStockQuote } from "@/lib/services/public-stock-quote";
 import { toMoverGroups, type OneMarketDisplayRow } from "@/lib/kai/market-mover-rows";
 import { formatMoverVolume, OneMarketMovers, openOneMarketHref, type MoverViewMode } from "@/components/kai/cards/one-market-movers";
 
@@ -139,6 +145,178 @@ const INDIA_INDEX_SPECS = [
   { label: "NIFTY IT", symbol: "^CNXIT", match: (label: string) => label === "nifty it" },
 ];
 
+const US_INDEX_SPECS = [
+  {
+    label: "S&P 500",
+    symbol: "^GSPC",
+    match: (label: string) =>
+      label.includes("s&p") || label.includes("sp 500"),
+  },
+  { label: "NASDAQ Composite", symbol: "^IXIC", match: (label: string) => label.includes("nasdaq") },
+  { label: "Dow Jones", symbol: "^DJI", match: (label: string) => label.includes("dow") },
+  {
+    label: "Russell 2000",
+    symbol: "^RUT",
+    match: (label: string) => label.includes("russell"),
+  },
+];
+
+export function overlayLiveQuotesOntoMarketPayload(
+  payload: KaiHomeInsightsV2 | null,
+  liveQuotes: Record<string, PublicStockQuote>,
+  livePointsBySymbol: Record<string, Array<{ t: number; p: number }>>,
+  region: MarketRegion = "US",
+): KaiHomeInsightsV2 | null {
+  if (!payload || Object.keys(liveQuotes).length === 0) return payload;
+  const specs = region === "IN" ? INDIA_INDEX_SPECS : US_INDEX_SPECS;
+
+  const nextOverview = Array.isArray(payload.market_overview)
+    ? payload.market_overview.map((row) => {
+        const lowerLabel = String(row?.label || "").toLowerCase();
+        if (!row || lowerLabel.includes("market status")) return row;
+        const resolvedSymbol = (
+          row.symbol ||
+          specs.find((spec) => spec.match(lowerLabel))?.symbol ||
+          ""
+        )
+          .trim()
+          .toUpperCase();
+        if (!resolvedSymbol) return row;
+        const quote = liveQuotes[resolvedSymbol];
+        if (!quote || quote.stale) return row;
+
+        const rowPoints = Array.isArray(row.sparkline_points) ? row.sparkline_points : undefined;
+        const basePoints =
+          quote.sparklinePoints && quote.sparklinePoints.length >= (rowPoints?.length ?? 0)
+            ? quote.sparklinePoints
+            : rowPoints;
+        const accPoints = livePointsBySymbol[resolvedSymbol];
+        let mergedPoints: Array<{ t: number; p: number }> | undefined = basePoints
+          ? [...basePoints]
+          : accPoints && accPoints.length >= 2
+            ? [...accPoints]
+            : undefined;
+
+        if (mergedPoints && mergedPoints.length >= 2) {
+          if (accPoints && accPoints.length > 0) {
+            for (const pt of accPoints) {
+              const last = mergedPoints[mergedPoints.length - 1]!;
+              if (pt.t > last.t) {
+                mergedPoints.push(pt);
+              } else if (pt.t === last.t && pt.p !== last.p) {
+                mergedPoints[mergedPoints.length - 1] = pt;
+              }
+            }
+          }
+          const tail = mergedPoints[mergedPoints.length - 1]!;
+          if (tail.p !== quote.price) {
+            const qSec = quote.quotedAt ? Math.floor(Date.parse(quote.quotedAt) / 1000) : tail.t + 1;
+            mergedPoints.push({
+              t: Math.max(tail.t + 1, Number.isFinite(qSec) && qSec > 0 ? qSec : tail.t + 1),
+              p: quote.price,
+            });
+          }
+          mergedPoints = mergedPoints.slice(-260);
+        }
+
+        let mergedSparkline: number[] | undefined;
+        if (mergedPoints && mergedPoints.length >= 2) {
+          mergedSparkline = mergedPoints.map((pt) => pt.p);
+        } else if (quote.sparkline && quote.sparkline.length >= 2) {
+          mergedSparkline =
+            quote.sparkline[quote.sparkline.length - 1] === quote.price
+              ? quote.sparkline
+              : [...quote.sparkline, quote.price];
+          mergedPoints = undefined;
+        } else if (Array.isArray(row.sparkline) && row.sparkline.length >= 2) {
+          mergedSparkline =
+            row.sparkline[row.sparkline.length - 1] === quote.price
+              ? row.sparkline
+              : [...row.sparkline, quote.price];
+          mergedPoints = undefined;
+        }
+
+        return {
+          ...row,
+          symbol: resolvedSymbol,
+          value: quote.price,
+          delta_pct:
+            typeof quote.changePct === "number" && Number.isFinite(quote.changePct)
+              ? quote.changePct
+              : row.delta_pct,
+          as_of: quote.quotedAt || row.as_of,
+          is_delayed: Boolean(quote.delayed),
+          degraded: false,
+          market_state: "open" as const,
+          ...(mergedSparkline ? { sparkline: mergedSparkline } : {}),
+          ...(mergedPoints ? { sparkline_points: mergedPoints } : { sparkline_points: undefined }),
+        };
+      })
+    : payload.market_overview;
+
+  const overlayMoverList = <
+    T extends {
+      symbol?: string | null;
+      price?: number | null;
+      change_pct?: number | null;
+      as_of?: string | null;
+      degraded?: boolean | null;
+      sparkline?: number[] | null;
+    },
+  >(
+    items: T[] | undefined,
+  ): T[] | undefined => {
+    if (!Array.isArray(items)) return items;
+    return items.map((item) => {
+      const rawSym = String(item?.symbol || "").trim().toUpperCase();
+      if (!rawSym) return item;
+      const lookupSym =
+        region === "IN" && !rawSym.endsWith(".NS") && !rawSym.endsWith(".BO")
+          ? `${rawSym}.NS`
+          : rawSym;
+      const quote = liveQuotes[lookupSym] || liveQuotes[rawSym];
+      if (!quote || quote.stale) return item;
+      const baseSpark =
+        quote.sparkline && quote.sparkline.length >= 2
+          ? quote.sparkline
+          : Array.isArray(item.sparkline) && item.sparkline.length >= 2
+            ? item.sparkline
+            : null;
+      const nextSpark = baseSpark
+        ? baseSpark[baseSpark.length - 1] === quote.price
+          ? baseSpark
+          : [...baseSpark, quote.price].slice(-120)
+        : undefined;
+      return {
+        ...item,
+        price: quote.price,
+        change_pct:
+          typeof quote.changePct === "number" && Number.isFinite(quote.changePct)
+            ? quote.changePct
+            : item.change_pct,
+        as_of: quote.quotedAt || item.as_of,
+        degraded: false,
+        ...(nextSpark ? { sparkline: nextSpark } : {}),
+      };
+    });
+  };
+
+  const nextMovers = payload.movers
+    ? {
+        ...payload.movers,
+        gainers: overlayMoverList(payload.movers.gainers) ?? [],
+        losers: overlayMoverList(payload.movers.losers) ?? [],
+        ...(payload.movers.active ? { active: overlayMoverList(payload.movers.active) } : {}),
+      }
+    : payload.movers;
+
+  return {
+    ...payload,
+    market_overview: nextOverview,
+    movers: nextMovers,
+  };
+}
+
 export function toIndexStripItems(
   payload: KaiHomeInsightsV2 | null,
   region: MarketRegion = "US",
@@ -151,29 +329,15 @@ export function toIndexStripItems(
       )
     : [];
 
-  return (region === "IN" ? INDIA_INDEX_SPECS : [
-    {
-      label: "S&P 500",
-      symbol: "^GSPC",
-      match: (label: string) =>
-        label.includes("s&p") || label.includes("sp 500"),
-    },
-    { label: "NASDAQ Composite", symbol: "^IXIC", match: (label: string) => label.includes("nasdaq") },
-    { label: "Dow Jones", symbol: "^DJI", match: (label: string) => label.includes("dow") },
-    {
-      label: "Russell 2000",
-      symbol: "^RUT",
-      match: (label: string) => label.includes("russell"),
-    },
-  ]).map(({ label, symbol, match }) => {
+  return (region === "IN" ? INDIA_INDEX_SPECS : US_INDEX_SPECS).map(({ label, symbol, match }) => {
     const row =
       overviewRows.find((candidate) =>
         (!candidate.symbol || candidate.symbol === symbol) &&
         match(String(candidate.label || "").toLowerCase()),
       ) || null;
     const metric = row && typeof row.value === "number" && Number.isFinite(row.value) && row.value > 0
-      ? toIndexOverviewMetric({ ...row, label }, label)
-      : toIndexOverviewMetric(null, label);
+      ? toIndexOverviewMetric({ ...row, label, symbol: row.symbol || symbol }, label)
+      : { ...toIndexOverviewMetric(null, label), symbol };
     return region === "IN" && metric.detailPanel
       ? { ...metric, detailPanel: { ...metric.detailPanel, summary: "India equity index · points" } }
       : metric;
@@ -216,9 +380,13 @@ function OneMarketSectionHeader({
 export function OneMarketIndexStrip({
   metrics,
   onMetricSelect,
+  isLive = false,
+  flashBySymbol,
 }: {
   metrics: MarketOverviewMetric[];
   onMetricSelect: (metric: MarketOverviewMetric) => void;
+  isLive?: boolean;
+  flashBySymbol?: Record<string, TickFlashDirection>;
 }) {
   if (!metrics.length) return null;
   const firstStatus = metrics[0]?.quoteStatus;
@@ -228,7 +396,9 @@ export function OneMarketIndexStrip({
     <div className={marketBriefingStyles.typography}>
     <p className="mb-2 text-xs leading-[18px] text-muted-foreground">Index levels in points</p>
     <div className={cn(marketBriefingStyles.indexGrid, "grid w-full grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-border/50")}>
-      {metrics.map((metric) => (
+      {metrics.map((metric) => {
+        const flash = metric.symbol ? flashBySymbol?.[metric.symbol] : undefined;
+        return (
         <button key={metric.id || metric.label} type="button"
           onClick={() => onMetricSelect(metric)}
           aria-label={`${[`${metric.label}: ${metric.value}`, metric.delta, metric.quoteStatus].filter(Boolean).join(", ")}. Open details`}
@@ -243,14 +413,24 @@ export function OneMarketIndexStrip({
             </span>
           </span>
           <span className="mt-auto flex min-w-0 flex-col gap-1 pt-2 sm:pt-3">
-            <span className={cn("block text-foreground", marketBriefingStyles.indexValue)}>{metric.value}</span>
+            <span
+              className={cn(
+                "inline-block w-fit rounded px-1 -mx-1 text-foreground transition-colors duration-500",
+                marketBriefingStyles.indexValue,
+                flash === "up" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                flash === "down" && "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+              )}
+            >
+              {metric.value}
+            </span>
             <span className={cn("text-xs font-medium tabular-nums",
               metric.tone === "positive" ? "text-[color:var(--one-up)]" : metric.tone === "negative" ? "text-[color:var(--one-down)]" : "text-muted-foreground")}>{metric.delta}</span>
           </span>
-          <span className="mt-2 block min-w-0"><IndexSparkline tone={metric.tone} series={metric.sparkline} /></span>
+          <span className="mt-2 block min-w-0"><IndexSparkline tone={metric.tone} series={metric.sparkline} isLive={Boolean(isLive && !metric.degraded)} /></span>
           <MaterialRipple variant="none" effect="fade" disableHover className="z-10" />
         </button>
-      ))}
+        );
+      })}
     </div>
     {sharedStatus ? <p className="border-t border-border/50 pt-3 text-xs leading-5 text-muted-foreground">{sharedStatus}</p> : null}
     </div>
@@ -449,6 +629,7 @@ function toIndexOverviewMetric(
     : undefined;
   return {
     id: label.toLowerCase().replace(/\s+/g, "-"),
+    ...(row?.symbol ? { symbol: row.symbol } : {}),
     label,
     value,
     delta,
@@ -648,8 +829,57 @@ export function KaiMarketPreviewView() {
   }, [displayPayload, marketRegion]);
 
   // A retained US view must never stand in for India while India loads, or the reverse.
-  const effectivePayload = displayPayload ?? (retained?.region === marketRegion ? retained.payload : null);
+  const baseEffectivePayload = displayPayload ?? (retained?.region === marketRegion ? retained.payload : null);
   const marketPaneActive = !searchParams?.get("tab") || searchParams.get("tab") === "market";
+  const baseMarketStatus = useMemo(
+    () => marketStatusBadge(baseEffectivePayload),
+    [baseEffectivePayload],
+  );
+  const isSessionLive =
+    !usingLocalPreviewFallback &&
+    Boolean(
+      (baseMarketStatus?.isOpen && !baseMarketStatus.degraded) ||
+        isMarketSessionOpen(marketRegion),
+    );
+  const liveSymbols = useMemo(() => {
+    if (!baseEffectivePayload) return [];
+    const indexSymbols = (inIndia ? INDIA_INDEX_SPECS : US_INDEX_SPECS).map((spec) => spec.symbol);
+    const moverRows = [
+      ...(baseEffectivePayload.movers?.gainers ?? []),
+      ...(baseEffectivePayload.movers?.losers ?? []),
+      ...(baseEffectivePayload.movers?.active ?? []),
+    ];
+    const moverSymbols = moverRows
+      .map((item) => String(item?.symbol || "").trim().toUpperCase())
+      .filter(Boolean)
+      .map((sym) =>
+        inIndia && !sym.endsWith(".NS") && !sym.endsWith(".BO") ? `${sym}.NS` : sym,
+      );
+    return Array.from(new Set([...indexSymbols, ...moverSymbols])).slice(0, 32);
+  }, [baseEffectivePayload, inIndia]);
+  const {
+    quotes: liveQuotes,
+    flashBySymbol,
+    livePointsBySymbol,
+    liveFreshnessLabel,
+  } = useLiveMarketQuotes({
+    symbols: liveSymbols,
+    enabled:
+      isSessionLive &&
+      Boolean(baseEffectivePayload) &&
+      (marketPaneActive || Boolean(selectedOverviewMetricId || selectedMover)),
+    intervalMs: 2500,
+  });
+  const effectivePayload = useMemo(
+    () =>
+      overlayLiveQuotesOntoMarketPayload(
+        baseEffectivePayload,
+        liveQuotes,
+        livePointsBySymbol,
+        marketRegion,
+      ),
+    [baseEffectivePayload, livePointsBySymbol, liveQuotes, marketRegion],
+  );
   const hasPayload = Boolean(effectivePayload);
   const pickRows = useMemo(
     () =>
@@ -946,9 +1176,26 @@ export function KaiMarketPreviewView() {
           <OneMarketSectionHeader title={inIndia ? "India markets" : "US markets"} className={marketBriefingStyles.overviewHeader} actions={
             <div className={cn("flex flex-wrap items-center justify-end gap-x-2 gap-y-1", marketBriefingStyles.overviewActions)}>
               {marketStatus ? (
-                <span data-testid="market-header-status" className={cn("inline-flex min-h-8 items-center gap-2 text-xs text-muted-foreground", marketBriefingStyles.marketStatus)}>
+                <span
+                  data-testid="market-header-status"
+                  title={isSessionLive && liveFreshnessLabel ? liveFreshnessLabel : undefined}
+                  className={cn("inline-flex min-h-8 items-center gap-2 text-xs text-muted-foreground", marketBriefingStyles.marketStatus)}
+                >
                   <span>{marketStatus.label}</span>
-                  <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", marketBriefingStyles.marketStatusDot, marketStatus.isOpen && !marketStatus.degraded ? "bg-[color:var(--one-up)]" : "bg-muted-foreground")} />
+                  {isSessionLive ? (
+                    <span
+                      data-testid="market-header-live-pill"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300"
+                    >
+                      <span aria-hidden="true" className="relative flex size-1.5 shrink-0">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                        <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
+                      </span>
+                      <span>Live</span>
+                    </span>
+                  ) : (
+                    <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", marketBriefingStyles.marketStatusDot, marketStatus.isOpen && !marketStatus.degraded ? "bg-[color:var(--one-up)]" : "bg-muted-foreground")} />
+                  )}
                 </span>
               ) : null}
               <div className={cn("flex items-center gap-2", marketBriefingStyles.overviewControls)}>
@@ -963,6 +1210,8 @@ export function KaiMarketPreviewView() {
           } />
           <OneMarketIndexStrip
             metrics={indexStripItems}
+            isLive={isSessionLive}
+            flashBySymbol={flashBySymbol}
             onMetricSelect={(metric) =>
               setSelectedOverviewMetricId(metric.id || metric.label)
             }
@@ -1038,7 +1287,7 @@ export function KaiMarketPreviewView() {
                 <section className="min-w-0" aria-label="Market movers">
                   <OneMarketSectionHeader title="Market movers" />
                   <SurfaceCard><SurfaceCardContent className={marketBriefingStyles.cardBody}>
-                  <OneMarketMovers historyLoader={historyLoader} groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={selectMover}
+                  <OneMarketMovers historyLoader={historyLoader} flashBySymbol={flashBySymbol} groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={selectMover}
                     controls={{ mode: moverMode, expanded: moversExpanded, setMode: setMoverMode, toggleExpanded: toggleMoversExpanded }}
                     note={[
                       effectivePayload?.movers?.stale ? "Saved prices" : null,
@@ -1070,6 +1319,9 @@ export function KaiMarketPreviewView() {
       <MarketIndexDetailSurface
         open={Boolean(selectedOverviewMetric?.detailPanel)}
         metric={retainedOverviewMetric}
+        isLive={isSessionLive}
+        liveFreshnessLabel={liveFreshnessLabel}
+        flashDirection={retainedOverviewMetric?.symbol ? flashBySymbol[retainedOverviewMetric.symbol] : undefined}
         onOpenChange={(open) => {
           if (!open) setSelectedOverviewMetricId(null);
         }}
