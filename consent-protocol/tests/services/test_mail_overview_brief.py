@@ -1145,6 +1145,101 @@ async def test_the_same_mail_is_not_sent_to_the_model_twice_in_a_row():
     assert len(calls) == 1
 
 
+class _MovingMailbox(FakeGmail):
+    """A mailbox that also answers Gmail's profile, whose historyId moves when the mailbox changes."""
+
+    def __init__(self, history: str | None = "1001", **kwargs):
+        super().__init__(**kwargs)
+        self.history = history
+
+    def handler(self, request):
+        if request.url.path.endswith("/profile"):
+            self.requests.append(request)
+            if self.history is None:
+                return _response({"error": {"code": 500}}, status=500)
+            return _response({"emailAddress": "owner@example.com", "historyId": self.history})
+        return super().handler(request)
+
+    @property
+    def mailbox_reads(self):
+        """Listings and message fetches: everything except the one small profile request."""
+        return [r for r in self.requests if not r.url.path.endswith("/profile")]
+
+
+def _moving(history: str | None = "1001"):
+    base = _mailbox()
+    return _MovingMailbox(
+        history=history, listing=base.listing, messages=base.messages, missing=base.missing
+    )
+
+
+async def test_an_unchanged_mailbox_is_not_read_again_and_the_model_is_not_asked_again():
+    fake = _moving()
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    first, _ = await _brief(fake, answer)
+    reads_after_first = len(fake.mailbox_reads)
+    assert reads_after_first > 0 and len(calls) == 1
+
+    second, _ = await _brief(fake, answer)
+    # Same historyId, window and mailbox: only the profile was asked, nothing else was read.
+    assert len(fake.mailbox_reads) == reads_after_first
+    assert len(calls) == 1
+    assert second == first
+
+
+async def test_a_mailbox_that_changed_is_read_and_assessed_again():
+    fake = _moving("1001")
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    await _brief(fake, answer)
+    reads = len(fake.mailbox_reads)
+    fake.history = "1002"  # new mail, a send, a label or a delete
+    await _brief(fake, answer)
+    assert len(fake.mailbox_reads) > reads
+    # The text is unchanged, so the digest cache still spares the model call.
+    assert len(calls) == 1
+
+
+async def test_a_different_look_back_is_not_answered_from_another_windows_brief():
+    fake = _moving()
+    windows = _Windows()
+
+    async def answer(prompt):
+        return _raw()
+
+    await _brief(fake, answer, scan_window_days=7, windows=windows)
+    reads = len(fake.mailbox_reads)
+    other = _Windows()
+    other.saved[(OWNER, ACCOUNT)] = 30
+    await _brief(fake, answer, windows=other)
+    assert len(fake.mailbox_reads) > reads
+    assert _queried_days(fake) == ["7d", "30d"]
+
+
+async def test_when_gmail_cannot_say_where_the_mailbox_stands_the_brief_is_built_the_ordinary_way():
+    fake = _moving(history=None)
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    await _brief(fake, answer)
+    reads = len(fake.mailbox_reads)
+    await _brief(fake, answer)
+    assert len(fake.mailbox_reads) > reads  # never skipped on a guess
+    assert len(calls) == 1  # the digest cache still spares the model
+
+
 def _queried_days(fake):
     """The look-back each listing asked Gmail for, as `newer_than:Nd`."""
     return [
