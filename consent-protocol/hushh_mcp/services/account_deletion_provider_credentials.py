@@ -166,9 +166,17 @@ def seal_refresh(grant: CleanupGrant, refresh_token: str) -> dict:
         sealed = service._encrypt(refresh_token, aad=aad)
         return {f"refresh_token_{key}": sealed[key] for key in ("ciphertext", "iv", "tag")}
     if grant.source == "kai_gmail_connections":
-        from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
+        from hushh_mcp.services.gmail_receipts_service import (
+            GmailReceiptsService,
+            get_gmail_receipts_service,
+        )
 
-        sealed = get_gmail_receipts_service()._encrypt_token(refresh_token)
+        gmail_service = get_gmail_receipts_service()
+        sealed = (
+            gmail_service._seal_token(refresh_token, user_id=owner, field="refresh")
+            if isinstance(gmail_service, GmailReceiptsService)
+            else gmail_service._encrypt_token(refresh_token)
+        )
         return {
             **{f"refresh_token_{key}": sealed[key] for key in ("ciphertext", "iv", "tag")},
             "token_updated_at": datetime.now(UTC).isoformat(),
@@ -491,10 +499,22 @@ def _open_grant(conn, grant: CleanupGrant) -> None:
             grant, client_id=service._oauth_client_id(), subject=row.get("google_sub")
         ):
             return
-        refresh = service._decrypt_token(
-            row.get("refresh_token_ciphertext"),
-            row.get("refresh_token_iv"),
-            row.get("refresh_token_tag"),
+        from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+
+        refresh = (
+            service._unseal_token(
+                row.get("refresh_token_ciphertext"),
+                row.get("refresh_token_iv"),
+                row.get("refresh_token_tag"),
+                user_id=str(row.get("user_id") or owner),
+                field="refresh",
+            )
+            if isinstance(service, GmailReceiptsService)
+            else service._decrypt_token(
+                row.get("refresh_token_ciphertext"),
+                row.get("refresh_token_iv"),
+                row.get("refresh_token_tag"),
+            )
         )
         _google(
             grant,
