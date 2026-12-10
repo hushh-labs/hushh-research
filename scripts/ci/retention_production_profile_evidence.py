@@ -33,12 +33,17 @@ STATIC_GUARD_SOURCES = (
     # admits publication before restore_state or any provider mutation; qualify
     # only this immutable four-blob source tuple.
     "1c5e37c2b0f649e9858b4b59479b274090bcfd33",
+    # Preserving the active dark-stage tag during retention passes (9194104246)
+    # still admits publication before restore_state or any provider mutation;
+    # qualify only this immutable four-blob source tuple.
+    "9194104246e90869623d85041a932c64aa55b575",
 )
 STATIC_GUARD_PATHS = (*production.SOURCE_PATHS, records.PASS_DIAGNOSTICS)
 _RESTORE_TEMPLATE_PREPARE_COMMAND = production.RESTORE_TEMPLATE_PREPARE_COMMAND
 STATIC_GUARD_PREPARE_COMMANDS = {
     "b1d5470f175876aaf349fb43aaecad99dc923150": _RESTORE_TEMPLATE_PREPARE_COMMAND,
     "1c5e37c2b0f649e9858b4b59479b274090bcfd33": _RESTORE_TEMPLATE_PREPARE_COMMAND,
+    "9194104246e90869623d85041a932c64aa55b575": _RESTORE_TEMPLATE_PREPARE_COMMAND,
 }
 # Reviewed queued repository_dispatch ticks that waited behind a production
 # deployment lock and checked out a forward Main descendant once the lock
