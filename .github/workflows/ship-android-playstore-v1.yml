@@ -25,19 +25,25 @@ name: Ship Android to Google Play Store
           - uat
           - production
       track:
-        description: "Google Play track (internal for stage_dark/uat/production; live production track requires backend_target=production)"
+        description: "Google Play track (internal or internalsharing for stage_dark/uat/production; live production track requires backend_target=production)"
         required: true
         default: internal
         type: choice
         options:
           - production
           - internal
+          - internalsharing
       sha:
         description: "Exact green main SHA to ship (blank defaults to latest origin/main)"
         required: false
         type: string
       dry_run:
         description: "Resolve Play versionCode and build/sign/verify .aab, but do NOT upload"
+        required: false
+        default: false
+        type: boolean
+      changes_not_sent_for_review:
+        description: "Commit Play edit without auto-sending for review (for internal staging while Play Console policy declarations are pending)"
         required: false
         default: false
         type: boolean
@@ -124,7 +130,7 @@ jobs:
             *) echo "Refusing unsupported backend_target '${BACKEND_TARGET}'." >&2; exit 1 ;;
           esac
           case "$TARGET_TRACK" in
-            internal|production) ;;
+            internal|internalsharing|production) ;;
             *) echo "Refusing unsupported Google Play track." >&2; exit 1 ;;
           esac
           if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$BACKEND_TARGET" != "production" ]; then
@@ -869,6 +875,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload .aab to Google Play Console
+        id: play_upload
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run != true }}
         uses: r0adkll/upload-google-play@v1
         with:
@@ -877,11 +884,14 @@ jobs:
           releaseFiles: hushh-webapp/android/app/build/outputs/bundle/release/app-release.aab
           tracks: ${{ env.TARGET_TRACK }}
           status: completed
+          changesNotSentForReview: ${{ inputs.changes_not_sent_for_review }}
 
       - name: Publish job summary
         shell: bash
         env:
           DRY_RUN: ${{ inputs.dry_run }}
+          CHANGES_NOT_SENT: ${{ inputs.changes_not_sent_for_review }}
+          INTERNAL_SHARING_URL: ${{ steps.play_upload.outputs.internalSharingDownloadUrl }}
           VERSION_NAME: ${{ steps.versioning.outputs.version_name }}
           VERSION_CODE: ${{ steps.versioning.outputs.next_version_code }}
           RELEASE_SHA: ${{ steps.resolve.outputs.sha }}
@@ -892,6 +902,7 @@ jobs:
             printf '## Hushh One Android Play Store Ship\n\n'
             printf -- '- **Backend Target**: `%s`\n' "$BACKEND_TARGET"
             printf -- '- **Target Track**: `%s`\n' "$TARGET_TRACK"
+            printf -- '- **Changes Not Sent For Review**: `%s`\n' "${CHANGES_NOT_SENT:-false}"
             printf -- '- **Version Name**: `%s` (Release Clock: `UTC`)\n' "${VERSION_NAME:-unknown}"
             printf -- '- **Version Code**: `%s`\n' "$VERSION_CODE"
             printf -- '- **Package Name**: `%s`\n' "$ANDROID_PACKAGE_NAME"
@@ -899,5 +910,8 @@ jobs:
             printf -- '- **Runtime**: `%s` (`%s`)\n' "$NEXT_PUBLIC_APP_ENV" "$NEXT_PUBLIC_BACKEND_URL"
             printf -- '- **Dry Run**: `%s`\n' "$DRY_RUN"
             printf -- '- **Private UAT AAB**: `%s` (14-day bucket retention; receipt only in Actions)\n' "$PRIVATE_ARTIFACT_OUTCOME"
+            if [ -n "${INTERNAL_SHARING_URL:-}" ]; then
+              printf -- '- **Internal App Sharing URL**: %s\n' "$INTERNAL_SHARING_URL"
+            fi
             printf -- '- **Play Console**: [Google Play Console Releases](https://play.google.com/console)\n'
           } >> "$GITHUB_STEP_SUMMARY"

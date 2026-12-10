@@ -110,13 +110,22 @@ def test_android_release_supports_dark_stage_uat_and_production_fail_closed() ->
     # PyYAML 1.1 treats the unquoted Actions `on` key as a boolean.
     assert set(workflow.get("on", workflow.get(True))) == {"workflow_dispatch"}
     inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"backend_target", "track", "sha", "dry_run", "notes"}
+    assert set(inputs) == {
+        "backend_target",
+        "track",
+        "sha",
+        "dry_run",
+        "changes_not_sent_for_review",
+        "notes",
+    }
     assert inputs["backend_target"]["type"] == "choice"
     assert inputs["backend_target"]["default"] == "stage_dark"
     assert set(inputs["backend_target"]["options"]) == {"stage_dark", "uat", "production"}
     assert inputs["track"]["type"] == "choice"
     assert inputs["track"]["default"] == "internal"
-    assert set(inputs["track"]["options"]) == {"internal", "production"}
+    assert set(inputs["track"]["options"]) == {"internal", "internalsharing", "production"}
+    assert inputs["changes_not_sent_for_review"]["type"] == "boolean"
+    assert inputs["changes_not_sent_for_review"]["default"] is False
     assert workflow["permissions"]["checks"] == "read"
     assert workflow["env"]["PROD_GCP_PROJECT_ID"] == "hushh-pda"
     assert workflow["env"]["GCP_PROJECT_ID"] == "hushh-pda-uat"
@@ -271,6 +280,7 @@ def test_android_release_supports_dark_stage_uat_and_production_fail_closed() ->
     assert "inputs.dry_run != true" in upload["if"]
     assert upload["with"]["tracks"] == "${{ env.TARGET_TRACK }}"
     assert upload["with"]["status"] == "completed"
+    assert upload["with"]["changesNotSentForReview"] == "${{ inputs.changes_not_sent_for_review }}"
     summary = _named(steps, "Publish job summary")
     assert "printf -- '- **Backend Target**: `%s`" in summary["run"]
     assert "printf -- '- **Target Track**: `%s`" in summary["run"]
@@ -562,8 +572,10 @@ def test_android_dispatcher_binds_selected_track_without_confirmation_bypass() -
     assert "backend_target: options.backendTarget" in dispatcher
     assert "--track" in dispatcher
     assert 'track: "internal"' in dispatcher
-    assert '["internal", "production"]' in dispatcher
+    assert '["internal", "internalsharing", "production"]' in dispatcher
     assert "track: options.track" in dispatcher
+    assert "--changes-not-sent-for-review" in dispatcher
+    assert "changes_not_sent_for_review: String(options.changesNotSentForReview)" in dispatcher
     assert "--yes" not in dispatcher
     assert "`release ${options.track}`" in dispatcher
     assert '"dry run"' in dispatcher

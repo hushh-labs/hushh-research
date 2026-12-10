@@ -8,8 +8,11 @@ test("Android dispatcher defaults to stage_dark internal and blocks public uploa
   const defaults = parseArgs([]);
   assert.equal(defaults.track, "internal");
   assert.equal(defaults.backendTarget, "stage_dark");
+  assert.equal(defaults.changesNotSentForReview, false);
   assert.equal(parseArgs(["--backend", "uat"]).backendTarget, "uat");
   assert.equal(parseArgs(["--backend", "production"]).backendTarget, "production");
+  assert.equal(parseArgs(["--track", "internalsharing"]).track, "internalsharing");
+  assert.equal(parseArgs(["--changes-not-sent-for-review"]).changesNotSentForReview, true);
 
   assert.throws(
     () => validateReleaseTarget({ backendTarget: "stage_dark", track: "production", dryRun: false }),
@@ -26,6 +29,9 @@ test("Android dispatcher defaults to stage_dark internal and blocks public uploa
     validateReleaseTarget({ backendTarget: "stage_dark", track: "internal", dryRun: false }),
   );
   assert.doesNotThrow(() =>
+    validateReleaseTarget({ backendTarget: "stage_dark", track: "internalsharing", dryRun: false }),
+  );
+  assert.doesNotThrow(() =>
     validateReleaseTarget({ backendTarget: "uat", track: "internal", dryRun: false }),
   );
   assert.doesNotThrow(() =>
@@ -38,6 +44,8 @@ test("Android dispatcher defaults to stage_dark internal and blocks public uploa
   );
   assert.match(workflow, /default: stage_dark/);
   assert.match(workflow, /default: internal/);
+  assert.match(workflow, /- internalsharing/);
+  assert.match(workflow, /changesNotSentForReview: \$\{\{ inputs\.changes_not_sent_for_review \}\}/);
   assert.match(workflow, /DRY_RUN: \$\{\{ inputs\.dry_run \}\}/);
   assert.match(
     workflow,
