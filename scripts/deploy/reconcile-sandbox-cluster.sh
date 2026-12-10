@@ -821,11 +821,6 @@ done
 
 EDGE_CPU="1"
 EDGE_MEMORY="1Gi"
-EDGE_TIMEOUT=300
-if [[ "${DEPLOY_ENV}" == "dev" ]]; then
-  # The Dev schedule worker receives Cloud Tasks requests with a 1000s deadline.
-  EDGE_TIMEOUT=1000
-fi
 if [[ "${DEPLOY_ENV}" == "production" ]]; then
   EDGE_CPU="2"
   EDGE_MEMORY="2Gi"
@@ -848,7 +843,7 @@ gcloud run deploy "${EDGE_SERVICE}" \
   --cpu="${EDGE_CPU}" \
   --memory="${EDGE_MEMORY}" \
   --cpu-boost \
-  --timeout="${EDGE_TIMEOUT}" \
+  --timeout=300 \
   --concurrency=80 \
   --port=8080 \
   --allow-unauthenticated \
