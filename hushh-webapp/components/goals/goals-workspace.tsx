@@ -27,6 +27,11 @@ type Workspace = Awaited<ReturnType<typeof GoalsPkmService.loadWorkspace>>;
 type Draft = { id: string; goal: Goal | null; initial: GoalPlanInput };
 const EMPTY_PLAN: GoalPlanInput = { title: "", outcome: "", category: null, taskIds: [] };
 const STATUS_LABEL = { active: "Active", completed: "Completed", archived: "Archived" } as const;
+const TARGET_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+
+function targetDateLabel(value: string): string {
+  return "Target " + TARGET_DATE_FORMAT.format(new Date(value + "T12:00:00Z"));
+}
 
 function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
   frame?: React.RefObject<HTMLDivElement | null>;
@@ -207,7 +212,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       {!workspace && !loadError ? <HelperText role="status">Loading your goals…</HelperText> : null}
       {draft ? (
         <SurfaceCard>
-          <GoalEditor key={draft.id} initial={draft.initial} tasks={tasks} editing={Boolean(draft.goal)}
+          <GoalEditor key={draft.id} initial={draft.initial} tasks={tasks} owner={credentials} editing={Boolean(draft.goal)}
             saving={saving} error={error} onSave={savePlan} onCancel={cancelDraft} />
         </SurfaceCard>
       ) : selected ? (
@@ -215,6 +220,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
             <span>{statusLabel(selected)}</span>
             {selected.category ? <span>· {selected.category}</span> : null}
+            {selected.targetDate ? <time dateTime={selected.targetDate}>{targetDateLabel(selected.targetDate)}</time> : null}
           </div>
           <p className="whitespace-pre-wrap break-words">{selected.outcome}</p>
           <div className="space-y-2">
@@ -257,6 +263,8 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                   <span className="text-sm text-muted-foreground">{statusLabel(goal)}</span>
                 </div>
                 <p className="line-clamp-2 text-sm text-muted-foreground">{goal.outcome}</p>
+                {goal.targetDate ? <time className="text-sm text-muted-foreground"
+                  dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
               </SurfaceCard>
             </button>
           </li>
@@ -279,7 +287,8 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const sections: NativeWorkspaceSurfaceSection[] = [];
   if (!rich && selected) {
     sections.push({ key: "outcome", rows: [{ key: "outcome", label: selected.outcome,
-      detail: [statusLabel(selected), selected.category].filter(Boolean).join(" · ") }] });
+      detail: [statusLabel(selected), selected.category, selected.targetDate && targetDateLabel(selected.targetDate)]
+        .filter(Boolean).join(" · ") }] });
     sections.push({ key: "linked", title: selected.taskIds.length
       ? `Linked tasks · ${completedSteps(selected)} of ${selected.taskIds.length} done` : "Linked tasks", rows: selected.taskIds.length
       ? selected.taskIds.map(id => ({ key: `task:${id}`, label: tasksById.get(id)?.title ?? "Unavailable task",
@@ -300,7 +309,9 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       { key: "tasks", label: "Tasks", run: () => router.push(tasksHref) },
       { key: "new", label: "New goal", web: true, run: () => openEditor(null) },
     ] }, { key: "goals", rows: goals.length ? goals.map(goal => ({
-      key: `goal:${goal.id}`, label: goal.title, detail: goal.outcome, trailing: statusLabel(goal), run: () => selectGoal(goal),
+      key: `goal:${goal.id}`, label: goal.title, detail: goal.outcome,
+      trailing: [statusLabel(goal), goal.targetDate && targetDateLabel(goal.targetDate)].filter(Boolean).join(" · "),
+      run: () => selectGoal(goal),
     })) : [{ key: "empty", label: "No goals yet", detail: "Describe an outcome you want to reach, then link the tasks that help you get there." }] });
   }
   return <NativeWorkspaceRoute owner={credentials.userId} workspace="goals" path={ROUTES.ONE_GOALS} active

@@ -1,8 +1,8 @@
 import { parseSSEBlocks } from "../streaming/sse-parser";
 import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
-import { readGoalPlanProposal } from "../goals/goal-plan-proposal";
-import type { GoalPlanInput } from "../services/goals-pkm-service";
+import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
+import { readGoalPlanProposal, type GoalPlanProposal } from "../goals/goal-plan-proposal";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
 const ONE_ROOT = "one";
@@ -32,7 +32,8 @@ export type NativeAdkTurnOutput = {
   serverMessageId?: string;
   activity?: string[];
   locationChatProposal?: MainLocationProposal;
-  goalPlanProposal?: GoalPlanInput;
+  goalPlanProposal?: GoalPlanProposal;
+  fileScheduleProposal?: FileScheduleProposal;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
 };
 
@@ -71,10 +72,15 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let surfaces = output.surfaces;
   let locationChatProposal = output.locationChatProposal;
   let goalPlanProposal = output.goalPlanProposal;
+  let fileScheduleProposal = output.fileScheduleProposal;
   for (const part of projected) {
     const response = object(part?.functionResponse);
     if (output.sessionId && response?.name === "propose_goal_plan") {
       goalPlanProposal ??= readGoalPlanProposal(response.response) ?? undefined;
+      continue;
+    }
+    if (output.sessionId && response?.name === "propose_file_schedule") {
+      fileScheduleProposal ??= readFileScheduleProposal(response.name, response.response) ?? undefined;
       continue;
     }
     if (locationChatReview && output.sessionId && response?.name === "propose_location_action") {
@@ -87,8 +93,8 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     for (const message of messages) surfaces = applyA2uiMessage(surfaces, message);
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
-      goalPlanProposal === output.goalPlanProposal) return output;
-  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal };
+      goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal) return output;
+  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal, fileScheduleProposal };
   if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its
   // provisional chunks instead of appending the same answer twice.

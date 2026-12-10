@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from hushh_mcp.services.one_todo_suggestions import TaskSuggestionRequest, suggest_tasks
+from hushh_mcp.services.one_todo_suggestions import (
+    GoalTaskMatchRequest,
+    TaskSuggestionRequest,
+    suggest_tasks,
+)
 
 TOKEN = secrets.token_urlsafe()
 
@@ -86,6 +90,59 @@ async def test_unapproved_processing_never_dispatches_a_model():
             runner=runner,
         )
     runner.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_goal_matches_use_only_approved_opaque_candidates(monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    monkeypatch.setenv("ONE_TODO_SUGGESTIONS_ENABLED", "false")
+    body = GoalTaskMatchRequest.model_validate(
+        {
+            "allow_model_processing": True,
+            "goal": {"title": "Buy a car", "outcome": "Have a reliable way to commute"},
+            "candidates": [
+                {"ref": "s1", "title": "Compare dealership prices"},
+                {"ref": "s2", "title": "Draft my class presentation"},
+            ],
+        }
+    )
+    runner = AsyncMock(
+        return_value={
+            "items": [
+                {
+                    "source_ref": "s1",
+                    "title": "Compare prices",
+                    "reason": "This helps plan a purchase.",
+                }
+            ]
+        }
+    )
+    access = AsyncMock()
+    options = {
+        "user_id": "owner",
+        "consent_token": TOKEN,
+        "require_access": access,
+        "runner": runner,
+    }
+    result = await suggest_tasks(body, **options)
+    assert [item.source_ref for item in result.items] == ["s1"]
+    assert json.loads(runner.call_args.kwargs["prompt"]) == {
+        "goal": body.goal.model_dump(),
+        "saved_task_candidates": [candidate.model_dump() for candidate in body.candidates],
+    }
+    assert access.await_count == 2
+    runner.reset_mock()
+    with pytest.raises(PermissionError):
+        await suggest_tasks(body.model_copy(update={"allow_model_processing": False}), **options)
+    runner.assert_not_awaited()
+    runner.return_value["items"][0]["source_ref"] = "s3"
+    with pytest.raises(ValueError, match="unoffered task source reference"):
+        await suggest_tasks(body, **options)
+    runner.reset_mock()
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    with pytest.raises(RuntimeError, match="disabled"):
+        await suggest_tasks(body, **options)
+    runner.assert_not_awaited()
 
 
 @pytest.mark.asyncio

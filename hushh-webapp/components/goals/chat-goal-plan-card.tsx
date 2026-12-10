@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChatPlanningPreview, ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { GoalEditor } from "./goal-editor";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
+import { Button } from "@/lib/morphy-ux/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
@@ -15,13 +18,19 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 const NO_SAVED_TASKS: readonly TodoItem[] = [];
 
 export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpenChange, hidden }: {
-  proposal: GoalPlanInput;
+  proposal: GoalPlanProposal;
   credentials: TodoWriteParams;
   onSettled?: (outcome: ChatPlanningOutcome) => void;
   onEditorOpenChange?: (open: boolean) => void;
   hidden?: boolean;
 }) {
+  const { approaches, ...basePlan } = proposal;
   const [open, setOpen] = useState(false);
+  const [selection, setSelection] = useState("");
+  const [draft, setDraft] = useState<GoalPlanInput | null>(null);
+  const [submitted, setSubmitted] = useState<GoalPlanInput | null>(null);
+  const approachPickerId = useId();
+  const chosenApproach = selection === "" ? undefined : approaches?.[Number(selection)];
   useLayoutEffect(() => {
     onEditorOpenChange?.(open);
     return () => onEditorOpenChange?.(false);
@@ -30,6 +39,8 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
   const [tasks, setTasks] = useState<TodoItem[] | null>(null);
   const [tasksFailed, setTasksFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [canRetry, setCanRetry] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftId] = useState(() => crypto.randomUUID());
   const [admission] = useState(() => ({
@@ -55,7 +66,21 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
     return true;
   }
 
-  useBackLayer(ROUTES.HOME, open ? 3 : 0, close);
+  function backToApproaches() {
+    if (inFlight.current || submitted) return;
+    reviewVersion.current += 1;
+    setDraft(null);
+  }
+
+  function back() {
+    if (approaches && draft && !submitted && !inFlight.current) {
+      backToApproaches();
+      return true;
+    }
+    return close();
+  }
+
+  useBackLayer(ROUTES.HOME, open ? 3 : 0, back);
 
   function settle(next: Extract<ChatPlanningOutcome, { kind: "goal" }>) {
     setOutcome(next);
@@ -77,52 +102,148 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
 
   function openReview() {
     if (!currentReview()()) return;
-    setError(null);
     setOpen(true);
+    if (submitted) {
+      if (tasks === null && !tasksFailed) void loadSavedTasks();
+      return;
+    }
+    setError(null);
+    setSelection("");
+    setDraft(approaches ? null : basePlan);
+    if (!approaches) void loadSavedTasks();
+  }
+
+  function reviewApproach() {
+    if (!chosenApproach || !currentReview()()) return;
+    setDraft({ ...basePlan, steps: chosenApproach.steps });
     void loadSavedTasks();
+  }
+
+  function completeSave(goalId: string) {
+    setOpen(false);
+    setTasks(null);
+    settle({ kind: "goal", state: "saved", goalId });
+  }
+
+  async function checkSaveStatus() {
+    const current = currentReview();
+    if (!submitted || inFlight.current || !current()) return;
+    inFlight.current = true;
+    setChecking(true);
+    setCanRetry(false);
+    setError(null);
+    try {
+      const goal = await GoalsPkmService.findByDraft({ ...credentials, draftId });
+      if (!current()) return;
+      if (goal?.status === "deleted") {
+        setError("The saved goal was deleted.");
+      } else if (goal) {
+        completeSave(goal.id);
+      } else {
+        setCanRetry(true);
+        setError("No saved goal was found. Retry this plan to confirm the save.");
+      }
+    } catch {
+      if (current()) setError("Couldn’t check the save. Try checking again.");
+    } finally {
+      inFlight.current = false;
+      if (current()) setChecking(false);
+    }
   }
 
   async function save(plan: GoalPlanInput) {
     const current = currentReview();
-    if (inFlight.current || !current()) return;
+    if (!draft || (submitted && !canRetry) || inFlight.current || !current()) return;
+    // The first request may have persisted even if its response was lost.
+    const submission = submitted ?? { ...plan, category: plan.category?.trim() || null };
     inFlight.current = true;
+    setSubmitted(submission);
     setSaving(true);
+    setCanRetry(false);
     setError(null);
     try {
-      const { goalId, result } = await GoalsPkmService.create(
-        { ...plan, category: plan.category?.trim() || null },
+      const { goalId, result, rejection } = await GoalsPkmService.create(
+        submission,
         { ...credentials, confirmedByUser: true, draftId },
       );
       if (!current()) return;
+      // A pre-write rejection only clears the lock when no earlier write is uncertain.
+      if (!result.success && !submitted && rejection === "task_unavailable") {
+        setSubmitted(null);
+        setError("A linked task is no longer available. Remove its link to save this goal.");
+        void loadSavedTasks();
+        return;
+      }
       if (!result.success) throw new Error("GOAL_SAVE_UNCONFIRMED");
-      setOpen(false);
-      setTasks(null);
-      settle({ kind: "goal", state: "saved", goalId });
+      completeSave(goalId);
     } catch {
-      if (current()) setError("Couldn’t confirm the save. Check your plan and try again.");
+      if (current()) setError("Couldn’t confirm the save. Check its status before retrying.");
     } finally {
       inFlight.current = false;
       if (current()) setSaving(false);
     }
   }
 
-  const stepCount = proposal.steps?.length ?? 0;
+  const stepCount = basePlan.steps?.length ?? 0;
+  const description = submitted ? "Save needs confirmation" : approaches ? "2 approaches" :
+    stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal";
   return (
     <div hidden={hidden && !outcome}>
       {outcome ? <ChatPlanningReceipt outcome={outcome} /> : !hidden ? (
         <ChatPlanningPreview kind="goal" title={proposal.title}
-          description={stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal"}
+          description={description}
           onReview={openReview} onDismiss={() => settle({ kind: "goal", state: "dismissed" })} />
       ) : null}
       <Dialog modal open={open} onOpenChange={value => { if (!value) close(); }}>
-        <DialogContent className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
+          onEscapeKeyDown={event => { event.preventDefault(); back(); }}>
           <DialogHeader className="px-4 pt-4 sm:px-5 sm:pt-5">
-            <DialogTitle>Review goal plan</DialogTitle>
-            <DialogDescription>Edit the plan before saving. These tasks are for you to complete.</DialogDescription>
+            <DialogTitle>{draft ? "Review goal plan" : "Choose an approach"}</DialogTitle>
+            <DialogDescription>{draft
+              ? "Edit the plan before saving. These tasks are for you to complete."
+              : "Choose how you want to work toward this goal."}</DialogDescription>
           </DialogHeader>
-          <GoalEditor initial={proposal} tasks={tasks ?? NO_SAVED_TASKS} editing={false} saving={saving} error={error}
-            savedTasksState={tasks ? "ready" : tasksFailed ? "failed" : "loading"}
-            onRetrySavedTasks={() => void loadSavedTasks()} onCancel={close} onSave={plan => void save(plan)} />
+          {draft ? (
+            <>
+              {approaches && chosenApproach ? (
+                <div className="flex items-center justify-between gap-3 px-4 pt-3 sm:px-5">
+                  <span className="min-w-0 break-words text-sm font-medium">{chosenApproach.label}</span>
+                  {submitted ? null : <Button type="button" variant="none" size="compact"
+                    className="min-h-11 shrink-0" onClick={backToApproaches}>Change approach</Button>}
+                </div>
+              ) : null}
+              <GoalEditor initial={submitted ?? draft} tasks={tasks ?? NO_SAVED_TASKS} owner={credentials}
+                editing={false} saving={saving} error={error}
+                saveRecovery={submitted && !saving ? { checking, canRetry, onCheckStatus: () => void checkSaveStatus() } : undefined}
+                savedTasksState={tasks ? "ready" : tasksFailed ? "failed" : "loading"}
+                onRetrySavedTasks={() => void loadSavedTasks()} onCancel={close} onSave={plan => void save(plan)} />
+            </>
+          ) : approaches ? (
+            <div className="space-y-4 p-4 sm:p-5">
+              <RadioGroup aria-label="Goal approaches" value={selection} onValueChange={setSelection}>
+                {approaches.map((approach, index) => {
+                  const value = String(index);
+                  const id = approachPickerId + "-approach-" + value;
+                  return (
+                    <label key={value} htmlFor={id} data-selected={selection === value}
+                      className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-3 data-[selected=true]:border-primary">
+                      <RadioGroupItem id={id} value={value}
+                        aria-labelledby={id + "-title"} aria-describedby={id + "-tradeoff"} className="mt-0.5" />
+                      <span className="min-w-0 space-y-1.5 break-words text-sm">
+                        <span id={id + "-title"} className="block font-medium">{approach.label}</span>
+                        <span id={id + "-tradeoff"} className="block text-muted-foreground">{approach.tradeoff}</span>
+                        <span className="block text-muted-foreground">First step · {approach.steps[0]}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </RadioGroup>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button type="button" variant="none" onClick={close}>Cancel</Button>
+                <Button type="button" disabled={!chosenApproach} onClick={reviewApproach}>Review selected approach</Button>
+              </div>
+            </div>
+          ) : null}
         </DialogContent>
       </Dialog>
     </div>

@@ -44,8 +44,12 @@ extension CallingCoordinator {
             guard await microphonePermission() else { throw CallingError.unavailable }
             try current(epoch, api)
             let relay = try await api.command("credentials", ["callId": id])
-            try current(epoch, api); try media.open(relay)
-            media.allowVerifiedAudio()
+            try current(epoch, api)
+            guard let uuid = UUID(uuidString: id) else { throw CallingError.invalid }
+            let lease = try media.reserve(callID: uuid)
+            mediaLease = lease
+            try media.open(relay, lease: lease)
+            media.allowVerifiedAudio(lease)
             try await media.remote(description, kind: "offer")
             try current(epoch, api)
             let answer = try await media.description("answer")
@@ -144,6 +148,7 @@ extension CallingCoordinator {
         } catch { if epoch == generation, call != nil { end(error: "Call authorization or relay connectivity was lost.") } }
     }
     private func applyAnswer(_ remote: [String: Any], epoch: Int, client: CallingAPI) async throws {
+        guard let lease = mediaLease else { throw CallingError.cancelled }
         let id = try CallingWire.string(remote, "id")
         let peerId = try CallingWire.string(remote, "calleeDeviceId")
         // Re-read canonical active roster before applying the winning answer.
@@ -161,7 +166,7 @@ extension CallingCoordinator {
         let description = try client.identity.open(envelope: envelope, context: CallingWire.context(call: remote,
                     from: peerId, to: client.identity.deviceId, kind: "answer", sequence: 1))
         try current(epoch, client)
-        media.allowVerifiedAudio()
+        media.allowVerifiedAudio(lease)
         try await media.remote(description, kind: "answer")
         try current(epoch, client)
         answerApplied = true; after = signal["sequence"] as? Int ?? 0

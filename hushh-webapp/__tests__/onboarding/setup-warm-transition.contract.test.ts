@@ -232,7 +232,7 @@ describe("setup warm-transition contract", () => {
     const flow = read("components/kai/kai-flow.tsx");
     const start = flow.indexOf("const finishFinanceSetupIfActive");
     expect(start).toBeGreaterThan(-1);
-    const end = flow.indexOf("\n  );", start);
+    const end = flow.indexOf("\n  // Streaming state for real-time progress", start);
     expect(end).toBeGreaterThan(start);
     const settlement = flow.slice(start, end);
 

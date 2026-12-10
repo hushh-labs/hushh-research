@@ -29,8 +29,8 @@ import {
   useState,
 } from "react";
 import { AuthProvider } from "@/lib/firebase";
-import { reconcileRuntimeEnvironmentBoundary } from "@/lib/runtime/environment-boundary";
 import { useReferralPresence } from "@/lib/referral/use-referral-presence";
+import { reconcileRuntimeEnvironmentBoundary } from "@/lib/runtime/environment-boundary";
 import { ContactInvitationSessionProvider } from "@/components/connections/contact-invitation-session-provider";
 import { AzureReturnBootRecovery } from "@/components/connections/azure-return-boot-recovery";
 
@@ -39,6 +39,7 @@ import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
 import { VaultProvider, useVault } from "@/lib/vault/vault-context";
 import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
+import { DirectCallingProvider } from "@/components/direct-messages/direct-calling-provider";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
@@ -199,6 +200,7 @@ const AppDomainProviders = memo(function AppDomainProviders({
       <PersonaProvider>
         <RiaSurfaceScopeSync />
         <VaultProvider>
+          <DirectCallingProvider>
           {/* Mail's mailbox check lives above every route, as it did before the tab deck:
               the Mail screens, the receipt sync and the header all read it. Without it
               every owner is shown the shared layout. */}
@@ -261,6 +263,7 @@ const AppDomainProviders = memo(function AppDomainProviders({
             </AgentRuntimeStateProvider>
           </OneLocationInteractionSurfaceProvider>
           </PrivateMailSessionProvider>
+          </DirectCallingProvider>
         </VaultProvider>
       </PersonaProvider>
     </CacheProvider>

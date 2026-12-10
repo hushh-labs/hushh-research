@@ -5481,6 +5481,7 @@
       "voice_action_contract_file": "app/one/messages/page.voice-action-contract.json",
       "voice_action_contract_ids": [
         "messages.copy_text",
+        "messages.start_voice_call",
         "route.messages_connections"
       ],
       "api_dependencies": [],
@@ -11710,5 +11711,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "07dbddcdff2a1538a62de774f6a0713f3943c8372e8f51a162e6ab26fe290a22"
+  "content_sha256": "f0dd5d5ac6f4dac069242834c92069e32806b17db0b54f969b3fad8ac518ca70"
 }

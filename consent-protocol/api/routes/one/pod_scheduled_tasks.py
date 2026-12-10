@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from typing import Annotated, Literal
 
@@ -17,6 +18,25 @@ from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
 from hushh_mcp.services.pod_scheduled_runtime import active_scheduled_tasks
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused, ScheduleRequest
 from hushh_mcp.services.pod_session_authority import ROLE_APP
+
+logger = logging.getLogger(__name__)
+# Only these fixed diagnostics are safe to include in shared Dev worker logs.
+_WORKER_DIAGNOSTICS = frozenset(
+    {
+        "SCHEDULE_AUTHORITY_CHANGED",
+        "SCHEDULE_CHECKPOINT_BINDING_REFUSED",
+        "SCHEDULE_CHECKPOINT_CONTROL_UNSUPPORTED",
+        "SCHEDULE_CHECKPOINT_LEASE_EXPIRED",
+        "SCHEDULE_CHECKPOINT_MEDIA_UNSUPPORTED",
+        "SCHEDULE_DISPATCH_OUTCOME_UNCERTAIN",
+        "SCHEDULE_MODEL_CHANGED",
+        "SCHEDULE_RECOVERY_INVALID",
+        "SCHEDULE_REVISION_CONFLICT",
+        "SCHEDULE_SESSION_REVISION_CONFLICT",
+        "SCHEDULE_TASK_OUTPUT_REFUSED",
+        "SCHEDULE_TASK_TERMINAL_MISSING",
+    }
+)
 
 
 def no_store(response: Response):
@@ -124,6 +144,7 @@ async def list_tasks(
             "templates": sorted(runtime.capabilities) if code is None else [],
             "repeat_modes": ["once", "daily", "weekly", "monthly"] if code is None else [],
             "run_now_available": code is None,
+            "reschedule_next_available": code is None,
             "files_via_schedule": code is None
             and isinstance(runtime.delivery, (SandboxScheduledDelivery, ResidentScheduledDelivery)),
             "authorization_limit_at": authorization_limit_at,
@@ -180,8 +201,9 @@ async def create_task(
 class Control(StrictContract):
     schedule_id: str = Field(pattern=r"^schedule_[a-f0-9]{32}$")
     revision: int = Field(ge=1)
-    operation: Literal["pause", "resume", "cancel", "skip_next", "run_now"]
+    operation: Literal["pause", "resume", "cancel", "skip_next", "run_now", "reschedule_next"]
     confirmed: bool = False
+    run_at: int | None = Field(default=None, gt=0, le=253402300799)
 
 
 @router.post("/control")
@@ -192,7 +214,7 @@ async def control_task(
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
         result = await runtime.control(
-            **body.model_dump(),
+            **body.model_dump(exclude_none=True),
             caller_check=caller_check,
             caller_grant={"subject_id": claims["subject_id"], "version": claims["version"]},
         )
@@ -330,4 +352,6 @@ async def task_worker(
     except SchedulerIdentityError:
         raise HTTPException(403, detail={"code": "SCHEDULE_WORKER_REFUSED"}) from None
     except ScheduleRefused as exc:
+        reason = exc.code if exc.code in _WORKER_DIAGNOSTICS else "OTHER_REFUSAL"
+        logger.warning("pod.schedule_worker_refused reason=%s", reason)
         raise refused(exc) from None

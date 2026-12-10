@@ -77,7 +77,7 @@ Default behavior:
 4. Preserve existing architecture, contracts, and conventions unless evidence shows they are wrong.
 5. Ask only when ambiguity affects correctness, safety, access, or product direction.
 6. Treat tests, docs, observability, rollback, and user impact as part of the work when relevant.
-7. Never expose secrets, credentials, private keys, or sensitive internal configuration.
+7. Never expose secrets, credentials, private keys, or sensitive internal configuration. When posting GitHub PR comments, review comments, PR descriptions, or issues through the CLI, always pass content via `--body-file` or a single-quoted heredoc (`<<'EOF'`) and never embed unquoted `$(gcloud ...)` or `$TOKEN` expansions that a local shell can evaluate before publishing.
 8. In human-facing product, documentation, skill, and prompt prose, call One the `private agent` and prefer `information` or a specific noun (for example, records, holdings, or details). Preserve exact code, API, route, schema, protocol, and compatibility identifiers.
 
 Engineering style:

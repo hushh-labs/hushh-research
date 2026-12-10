@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -17,6 +19,7 @@ import {
   MAIL_FOLLOWUP_TEMPLATE,
   ONE_TASK_TEMPLATE,
   PodScheduledTasksClient,
+  PodScheduleError,
   SCHEDULE_WEEKDAYS,
   type ScheduleControl,
   type ScheduledRun,
@@ -24,6 +27,7 @@ import {
   type ScheduledTasksStatus,
 } from "@/lib/services/pod-scheduled-tasks";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { localScheduleInput } from "@/lib/agent/file-schedule-proposal";
 import { ROUTES } from "@/lib/navigation/routes";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { ApiService } from "@/lib/services/api-service";
@@ -62,6 +66,7 @@ const controlLabels: Record<ScheduleControl, { pending: string; success: string 
   cancel: { pending: "Cancelling task…", success: "Task cancelled" },
   skip_next: { pending: "Skipping next run…", success: "Next run skipped" },
   run_now: { pending: "Requesting a run…", success: "Run requested" },
+  reschedule_next: { pending: "Changing the next run…", success: "Next run time updated" },
 };
 
 function runSummary(run: ScheduledRun): string {
@@ -151,6 +156,7 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
   const control = async (
     task: ScheduledTask,
     operation: ScheduleControl,
+    runAt?: number,
   ) => {
     const client = review?.client;
     const signal = work.current?.signal;
@@ -163,9 +169,18 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
     active.current = true;
     setBusy(task.id);
     let settledState: ScheduledTask["state"] | null = null;
-    const request = client.control(task, operation, signal).then((updated) => {
+    const action = runAt === undefined
+      ? client.control(task, operation, signal)
+      : client.control(task, operation, signal, runAt);
+    let refusal = "Could not confirm the change. Refresh scheduled runs to check.";
+    const request = action.then((updated) => {
       settledState = updated.state;
       return updated;
+    }, (error: unknown) => {
+      if (error instanceof PodScheduleError && error.code === "SCHEDULE_RESCHEDULE_OUTSIDE_OCCURRENCE") {
+        refusal = "Choose a time that keeps the next regular run on its schedule.";
+      }
+      throw error;
     });
     const notification = morphyToast.promise(request, {
       loading: controlLabels[operation].pending,
@@ -174,7 +189,9 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
           ? "Stopping current work"
           : controlLabels[operation].success;
       },
-      error: "Could not confirm the change. Refresh scheduled runs to check.",
+      get error() {
+        return refusal;
+      },
       isCurrent: current,
     });
     const retire = () => {
@@ -197,8 +214,10 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
             },
           } : previous,
       );
+      return true;
     } catch {
       // The promise toast owns transient action feedback; retain the last observation.
+      return false;
     } finally {
       signal.removeEventListener("abort", retire);
       active.current = false;
@@ -259,6 +278,17 @@ export function ScheduledRunActions({ task, model }: {
   const { busy, checking, control, status } = model;
   const disabled = checking || Boolean(busy);
   const scheduled = task.state === "scheduled" && !task.run_now_pending;
+  const canReschedule = scheduled && task.repeat !== "once" && status?.reschedule_next_available === true &&
+    (task.capability === FILE_ORGANIZATION_TEMPLATE || task.capability === ONE_TASK_TEMPLATE);
+  const [newRunTime, setNewRunTime] = useState<string | null>(null);
+  const closeReschedule = () => {
+    if (!busy) setNewRunTime(null);
+    return true;
+  };
+  useBackLayer(ROUTES.ONE_TASKS, canReschedule && newRunTime !== null ? 3 : 0, closeReschedule);
+  const newRunAt = Math.floor(Date.parse(newRunTime ?? "") / 1000);
+  const validNewTime = newRunAt >= Date.now() / 1000 + 60 && newRunAt < task.authorization_expires_at &&
+    newRunAt !== task.next_run_at && localScheduleInput(newRunAt * 1000) === newRunTime;
   return (
     <div className="flex max-w-full flex-wrap items-center gap-1 empty:hidden">
       {["scheduled", "pending_delivery"].includes(task.state) && (
@@ -269,6 +299,38 @@ export function ScheduledRunActions({ task, model }: {
       )}
       {scheduled && status?.run_now_available && task.capability !== MAIL_FOLLOWUP_TEMPLATE && (
         <Button variant="ghost" size="compact" disabled={disabled || task.next_run_at < Date.now() / 1000 + 60} onClick={() => void control(task, "run_now")}>Run now</Button>
+      )}
+      {canReschedule && (
+        <Dialog modal open={newRunTime !== null} onOpenChange={(open) => {
+          if (open) setNewRunTime(localScheduleInput(task.next_run_at * 1000));
+          else closeReschedule();
+        }}>
+          <DialogTrigger asChild>
+            <Button variant="ghost" size="compact" disabled={disabled}>Change next run time</Button>
+          </DialogTrigger>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Change next run time</DialogTitle>
+              <DialogDescription>Choose a time for this run within the current recurrence. The series keeps its regular schedule.</DialogDescription>
+            </DialogHeader>
+            <form className="grid gap-4" onSubmit={async (event) => {
+              event.preventDefault();
+              if (!disabled && validNewTime && await control(task, "reschedule_next", newRunAt)) {
+                setNewRunTime(null);
+              }
+            }}>
+              <label className="grid gap-1.5 text-sm">
+                Run at ({Intl.DateTimeFormat().resolvedOptions().timeZone})
+                <Input type="datetime-local" required value={newRunTime ?? ""} disabled={disabled}
+                  onChange={(event) => setNewRunTime(event.target.value)} />
+              </label>
+              <DialogFooter>
+                <Button type="button" variant="ghost" disabled={disabled} onClick={closeReschedule}>Cancel</Button>
+                <Button type="submit" disabled={disabled || !validNewTime}>Confirm new time</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       )}
       {scheduled && task.repeat !== "once" && status?.repeat_modes?.includes("monthly") && (
         <Button variant="ghost" size="compact" disabled={disabled || !status?.available} onClick={() => void control(task, "skip_next")}>Skip next run</Button>

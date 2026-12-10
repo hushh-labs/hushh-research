@@ -18,6 +18,7 @@ from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, occurren
 
 OFFER_PATH = "/api/one/pod/schedule-delivery/offer"
 WORKER_PATH = "/api/one/pod/tasks/worker"
+DISPATCH_DEADLINE_SECONDS = 1000
 WORKER_EMAIL_ENV = "HUSSH_SANDBOX_TASK_WORKER_EMAIL"
 QUEUE_ENV = "HUSSH_SANDBOX_TASK_QUEUE"
 _DEV_PROJECT = "hushh-pda-dev"
@@ -140,7 +141,7 @@ def sandbox_cloud_task(offer: SandboxScheduleOffer, *, placement, now: int) -> t
     return queue, {
         "name": f"{queue}/tasks/sandbox-{owner_tag}-{offer.occurrence_id}-{dispatch_at}",
         "scheduleTime": datetime.fromtimestamp(dispatch_at, UTC).isoformat(),
-        "dispatchDeadline": "1000s",
+        "dispatchDeadline": f"{DISPATCH_DEADLINE_SECONDS}s",
         "httpRequest": {
             "httpMethod": "POST",
             "url": placement.url + WORKER_PATH,
