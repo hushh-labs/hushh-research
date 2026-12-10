@@ -303,7 +303,8 @@ KNOWN_ROOTS = frozenset(
 )
 KNOWN_ROOT_FILES = frozenset(
     {
-        ".gitattributes", ".gitignore", "AGENTS.md", "LICENSE", "LICENSES", "Makefile", "NOTICE", "README.md",
+        ".gitattributes", ".gitignore", ".gitleaks.toml", ".gitleaksignore",
+        "AGENTS.md", "LICENSE", "LICENSES", "Makefile", "NOTICE", "README.md",
         "llms.txt",
         # Recognize removal of retired, tracked documentation generators.
         "hussh-mega-map.gen.py", "hussh-mega-map-v2.gen.py",
