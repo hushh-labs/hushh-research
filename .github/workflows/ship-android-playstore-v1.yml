@@ -1,20 +1,31 @@
 name: Ship Android to Google Play Store
 
 # Manual Google Play release: cut a Hushh One Android App Bundle (.aab) from an
-# exact green `main` SHA, build the Capacitor app against the UAT backend (latest
-# frontend + latest backend, matching UAT) and the shared Firebase authority, sign
-# it with the existing Android Release Upload Keystore, and upload it directly to
-# the internal track (production track is dry-run only). The UAT backend must already be serving the
-# exact release SHA; this workflow never deploys infrastructure.
+# exact green `main` SHA, build the Capacitor app against the selected backend
+# target (`stage_dark` Dark Production, `uat`, or `production`) and matching
+# Firebase authority, sign it with the existing Android Release Upload Keystore,
+# and upload it to the selected Google Play track. The target backend must
+# already be serving the exact release SHA; this workflow never deploys
+# infrastructure. Public `production` track uploads require
+# `backend_target=production`.
 #
-# iOS equivalent: .github/workflows/release-ios-appstore.yml (backend_target=uat).
+# iOS equivalent: .github/workflows/release-ios-appstore.yml
 # Runbook & secret setup: docs/operations/mobile/ship-android-playstore.md
 
 "on":
   workflow_dispatch:
     inputs:
+      backend_target:
+        description: "Backend and Firebase authority (stage_dark targets Dark Production; uat targets UAT; production targets live Production)"
+        required: true
+        default: stage_dark
+        type: choice
+        options:
+          - stage_dark
+          - uat
+          - production
       track:
-        description: "Google Play track (internal for uploads; production permits dry-run only)"
+        description: "Google Play track (internal for stage_dark/uat/production; live production track requires backend_target=production)"
         required: true
         default: internal
         type: choice
@@ -43,12 +54,16 @@ permissions:
   id-token: write
 
 env:
-  # UAT routing, backend provenance, Android signing, Google Play, shared
-  # Firebase, and private artifact material all live in the UAT project.
+  # Production / Dark Production routing, backend provenance, and Firebase
+  # authority live in `hushh-pda`. Existing Android signing keystore, Google
+  # Play service account, UAT routing, and private artifact custody live in
+  # `hushh-pda-uat`.
+  PROD_GCP_PROJECT_ID: hushh-pda
   GCP_PROJECT_ID: hushh-pda-uat
   GCP_REGION: us-central1
   BACKEND_SERVICE: consent-protocol
   ANDROID_PACKAGE_NAME: com.hussh.app
+  BACKEND_TARGET: ${{ inputs.backend_target || 'stage_dark' }}
   TARGET_TRACK: ${{ inputs.track }}
   NODE_OPTIONS: --max-old-space-size=8192
 
@@ -76,12 +91,14 @@ jobs:
       checks: read
       id-token: write
     needs: deployment-security
-    name: Build & upload Android AAB (UAT backend, selected Play track)
+    name: Build & upload Android AAB (${{ inputs.backend_target || 'stage_dark' }}, ${{ inputs.track }})
     runs-on: ubuntu-latest
-    # The `uat` environment carries the UAT workload identity needed to read the
-    # UAT backend revision and secrets. Dispatch authority stays on the stricter
-    # production actor list for both supported upload tracks.
-    environment: uat
+    # Production environment supplies production WIF variables for `hushh-pda`
+    # while inheriting repo-level UAT signing custody (`GCP_SA_KEY_UAT`).
+    # `deployment: false` keeps native ships out of hosted deployment history.
+    environment:
+      name: production
+      deployment: false
     timeout-minutes: 50
 
     steps:
@@ -95,18 +112,23 @@ jobs:
             echo "Deployment requires current-attempt security. Rerun the entire workflow; partial reruns cannot reuse clearance." >&2
             exit 1
           fi
-      - name: Validate target track
+
+      - name: Validate target track and backend target
         shell: bash
         env:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
+          case "$BACKEND_TARGET" in
+            stage_dark|uat|production) ;;
+            *) echo "Refusing unsupported backend_target '${BACKEND_TARGET}'." >&2; exit 1 ;;
+          esac
           case "$TARGET_TRACK" in
             internal|production) ;;
             *) echo "Refusing unsupported Google Play track." >&2; exit 1 ;;
           esac
-          if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ]; then
-            echo "Public Android upload is blocked while this workflow targets UAT. Verify production routing and customer data transition first." >&2
+          if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$BACKEND_TARGET" != "production" ]; then
+            echo "Public Android upload is blocked unless backend_target=production (got backend_target=${BACKEND_TARGET}). Verify production routing and customer data transition first." >&2
             exit 1
           fi
 
@@ -185,26 +207,219 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Validate UAT workload identity configuration
+      - name: Validate production workload identity configuration
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
         shell: bash
         env:
           WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
-          test -n "$WIF_PROVIDER" || { echo "Missing UAT workload identity provider." >&2; exit 1; }
-          test -n "$DEPLOY_SERVICE_ACCOUNT" || { echo "Missing UAT deployment service account." >&2; exit 1; }
+          test -n "$WIF_PROVIDER" || { echo "Missing production workload identity provider." >&2; exit 1; }
+          test -n "$DEPLOY_SERVICE_ACCOUNT" || { echo "Missing production deployment service account." >&2; exit 1; }
 
-      - name: Authenticate to GCP with UAT workload identity
+      - name: Authenticate to Google Cloud (production contract)
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
-          project_id: ${{ env.GCP_PROJECT_ID }}
+          project_id: ${{ env.PROD_GCP_PROJECT_ID }}
           create_credentials_file: true
           export_environment_variables: true
 
-      - name: Set up gcloud CLI
+      - name: Set up gcloud (production contract)
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Assert production project scope
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud config set project "$PROD_GCP_PROJECT_ID"
+          ACTIVE_PROJECT="$(gcloud config get-value project 2>/dev/null)"
+          if [ "$ACTIVE_PROJECT" != "$PROD_GCP_PROJECT_ID" ]; then
+            echo "Refusing release: expected production project '$PROD_GCP_PROJECT_ID' but got '$ACTIVE_PROJECT'." >&2
+            exit 1
+          fi
+
+      - name: Verify matching production backend revision
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            service_json="$RUNNER_TEMP/stage-dark-backend-service.json"
+            gcloud run services describe "$BACKEND_SERVICE" \
+              --project="$PROD_GCP_PROJECT_ID" \
+              --region="$GCP_REGION" \
+              --format=json > "$service_json"
+            stage_rev="$(jq -er '[.status.traffic[] | select(.tag == "stage") | .revisionName] | if length == 1 then .[0] else empty end' "$service_json")"
+            revision_json="$RUNNER_TEMP/stage-dark-backend-revision.json"
+            gcloud run revisions describe "$stage_rev" \
+              --project="$PROD_GCP_PROJECT_ID" \
+              --region="$GCP_REGION" \
+              --format=json > "$revision_json"
+            jq -e 'any(.status.conditions[]?; .type == "Ready" and ((.status | ascii_downcase) == "true"))' "$revision_json" >/dev/null
+            actual_env="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_ENV") | .value' "$revision_json")"
+            actual_source="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_SOURCE") | .value' "$revision_json")"
+            actual_sha="$(jq -er '.spec.containers[0].env[] | select(.name == "HUSHH_DEPLOY_SHA") | .value' "$revision_json")"
+            test "$actual_env" = "production"
+            test "$actual_source" = "deploy-production"
+            if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
+              git fetch --no-tags origin main
+              git merge-base --is-ancestor "$actual_sha" origin/main
+              actual_tree="$(git rev-parse "${actual_sha}^{tree}")"
+              expected_tree="$(git rev-parse "${EXPECTED_SHA}^{tree}")"
+              test "$actual_tree" = "$expected_tree" || {
+                echo "Dark Production stage revision $stage_rev ($actual_sha tree $actual_tree) does not match Android source tree ($EXPECTED_SHA tree $expected_tree)." >&2
+                exit 1
+              }
+            fi
+            bash scripts/ci/cloudrun-http-health.sh "https://stage.api.hussh.ai" "/health" 3 15 5 200
+            echo "Verified Dark Production stage backend revision ${stage_rev} (sha ${actual_sha}) and https://stage.api.hussh.ai/health."
+          else
+            python3 scripts/ci/verify-cloudrun-revision-provenance.py \
+              --project "$PROD_GCP_PROJECT_ID" \
+              --region "$GCP_REGION" \
+              --service "$BACKEND_SERVICE" \
+              --expected-env production \
+              --expected-source deploy-production \
+              --expected-sha "$EXPECTED_SHA" \
+              --report-path "$RUNNER_TEMP/android-prod-backend-provenance.json"
+          fi
+
+      - name: Read production routing contract
+        if: env.BACKEND_TARGET == 'production' || env.BACKEND_TARGET == 'stage_dark'
+        shell: bash
+        run: |
+          set -euo pipefail
+          get() {
+            gcloud secrets versions access latest --secret="$1" --project="${PROD_GCP_PROJECT_ID}" 2>/dev/null || true
+          }
+          require() {
+            local name="$1" val="$2"
+            if [ -z "$val" ]; then
+              echo "Missing required production secret: $name (project ${PROD_GCP_PROJECT_ID})" >&2
+              exit 1
+            fi
+          }
+          put() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_ENV"; }
+
+          if [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            PROD_BACKEND_URL="https://stage.api.hussh.ai"
+            PROD_APP_URL="https://stage.one.hussh.ai"
+          else
+            PROD_BACKEND_URL="$(get BACKEND_URL)";                              require BACKEND_URL "$PROD_BACKEND_URL"
+            PROD_APP_URL="$(get APP_FRONTEND_ORIGIN)"
+            [ -n "$PROD_APP_URL" ] || PROD_APP_URL="https://one.hussh.ai"
+          fi
+          PROD_FB_PROJECT_ID="$(get NEXT_PUBLIC_FIREBASE_PROJECT_ID)";           require NEXT_PUBLIC_FIREBASE_PROJECT_ID "$PROD_FB_PROJECT_ID"
+          [ "$PROD_FB_PROJECT_ID" = "hushh-pda" ] || { echo "Production Firebase authority must preserve existing hushh-pda accounts." >&2; exit 1; }
+          PROD_FB_APP_ID="$(get NEXT_PUBLIC_FIREBASE_APP_ID)";                   require NEXT_PUBLIC_FIREBASE_APP_ID "$PROD_FB_APP_ID"
+          PROD_FB_STORAGE="$(get NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET)";          require NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET "$PROD_FB_STORAGE"
+          PROD_FB_MEASUREMENT="$(get NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
+          PROD_FB_API_KEY="$(get NEXT_PUBLIC_FIREBASE_API_KEY)";                 require NEXT_PUBLIC_FIREBASE_API_KEY "$PROD_FB_API_KEY"
+          PROD_FB_AUTH_DOMAIN="$(get NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN)";          require NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$PROD_FB_AUTH_DOMAIN"
+          PROD_FB_SENDER="$(get NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID)";       require NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID "$PROD_FB_SENDER"
+          PROD_FB_VAPID="$(get NEXT_PUBLIC_FIREBASE_VAPID_KEY)";                  require NEXT_PUBLIC_FIREBASE_VAPID_KEY "$PROD_FB_VAPID"
+          PROD_MAPS_BROWSER_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"
+          PROD_MAPS_ANDROID_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY)"
+
+          for value in "$PROD_FB_API_KEY" "$PROD_FB_VAPID" "$PROD_MAPS_BROWSER_KEY" "$PROD_MAPS_ANDROID_KEY"; do
+            [ -z "$value" ] || echo "::add-mask::$value"
+          done
+
+          case "$PROD_BACKEND_URL" in
+            https://*) ;;
+            *) echo "Refusing release: production BACKEND_URL must use HTTPS." >&2; exit 1 ;;
+          esac
+          PROD_BACKEND_HOST="$(printf '%s' "$PROD_BACKEND_URL" | sed -E 's#^https?://##; s#/.*$##' | tr 'A-Z' 'a-z')"
+          case "$PROD_BACKEND_HOST" in
+            ""|*uat*|*f2gsa4kfsq*|localhost|127.0.0.1|0.0.0.0|10.0.2.2)
+              echo "Refusing release: backend_target=${BACKEND_TARGET} but BACKEND_URL resolves to '${PROD_BACKEND_HOST}'." >&2
+              exit 1
+              ;;
+          esac
+          if [ "${BACKEND_TARGET}" = "production" ]; then
+            case "$PROD_BACKEND_HOST" in
+              stage.*|*---*)
+                echo "Refusing release: backend_target=production cannot target stage host '${PROD_BACKEND_HOST}'." >&2
+                exit 1
+                ;;
+            esac
+          fi
+          case "$PROD_APP_URL" in
+            https://*) ;;
+            *) echo "Refusing release: production APP_FRONTEND_ORIGIN must use HTTPS." >&2; exit 1 ;;
+          esac
+          case "$PROD_APP_URL" in
+            *uat*|*localhost*|*127.0.0.1*)
+              echo "Refusing release: production APP_FRONTEND_ORIGIN points at UAT or localhost." >&2
+              exit 1
+              ;;
+          esac
+
+          # Read the production Android google-services.json under production
+          # WIF authority before switching to UAT custody for keystore/Play.
+          PROD_FIREBASE_JSON_PATH="$RUNNER_TEMP/prod-google-services.json"
+          gcloud secrets versions access latest --secret=ANDROID_GOOGLE_SERVICES_JSON_B64 --project="${PROD_GCP_PROJECT_ID}" \
+            | base64 -d > "$PROD_FIREBASE_JSON_PATH"
+          chmod 600 "$PROD_FIREBASE_JSON_PATH"
+          PROD_FIREBASE_JSON_PATH="$PROD_FIREBASE_JSON_PATH" \
+          EXPECTED_FB_PROJECT_ID="$PROD_FB_PROJECT_ID" \
+          EXPECTED_FB_SENDER="$PROD_FB_SENDER" \
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          payload = json.loads(Path(os.environ["PROD_FIREBASE_JSON_PATH"]).read_text(encoding="utf-8"))
+          if payload.get("project_info", {}).get("project_id") != os.environ["EXPECTED_FB_PROJECT_ID"]:
+              raise SystemExit("Production Android Firebase project does not match hushh-pda.")
+          if payload.get("project_info", {}).get("project_number") != os.environ["EXPECTED_FB_SENDER"]:
+              raise SystemExit("Production Android Firebase sender does not match hushh-pda.")
+          packages = {
+              client.get("client_info", {})
+              .get("android_client_info", {})
+              .get("package_name", "")
+              for client in payload.get("client", [])
+          }
+          if os.environ["ANDROID_PACKAGE_NAME"] not in packages:
+              raise SystemExit("Production Android Firebase config does not contain com.hussh.app.")
+          PY
+
+          put PROD_BACKEND_URL "$PROD_BACKEND_URL"
+          put PROD_APP_URL "$PROD_APP_URL"
+          put PROD_FB_PROJECT_ID "$PROD_FB_PROJECT_ID"
+          put PROD_FB_APP_ID "$PROD_FB_APP_ID"
+          put PROD_FB_STORAGE "$PROD_FB_STORAGE"
+          put PROD_FB_API_KEY "$PROD_FB_API_KEY"
+          put PROD_FB_AUTH_DOMAIN "$PROD_FB_AUTH_DOMAIN"
+          put PROD_FB_SENDER "$PROD_FB_SENDER"
+          put PROD_FB_VAPID "$PROD_FB_VAPID"
+          put PROD_FIREBASE_JSON_PATH "$PROD_FIREBASE_JSON_PATH"
+          [ -n "$PROD_FB_MEASUREMENT" ] && put PROD_FB_MEASUREMENT "$PROD_FB_MEASUREMENT"
+          [ -n "$PROD_MAPS_BROWSER_KEY" ] && put PROD_MAPS_BROWSER_KEY "$PROD_MAPS_BROWSER_KEY"
+          [ -n "$PROD_MAPS_ANDROID_KEY" ] && put PROD_MAPS_ANDROID_KEY "$PROD_MAPS_ANDROID_KEY"
+          echo "Production Android routing contract read (target ${BACKEND_TARGET}, backend host ${PROD_BACKEND_HOST})."
+
+      - name: Authenticate to Google Cloud (UAT)
+        uses: google-github-actions/auth@v3
+        with:
+          # UAT-scoped SA key (repo-level secret, inherited by the production
+          # environment). Production/stage_dark runtime and Firebase values were
+          # already read under production WIF authority above. This identity
+          # supplies signing keystore, Play API, UAT backend verification, and
+          # private AAB bucket custody only.
+          credentials_json: ${{ secrets.GCP_SA_KEY_UAT }}
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Set up gcloud (UAT)
         uses: google-github-actions/setup-gcloud@v3
 
       - name: Assert UAT project scope
@@ -219,6 +434,7 @@ jobs:
           fi
 
       - name: Verify matching UAT backend revision
+        if: env.BACKEND_TARGET == 'uat'
         shell: bash
         env:
           EXPECTED_SHA: ${{ steps.resolve.outputs.sha }}
@@ -233,7 +449,7 @@ jobs:
             --expected-sha "$EXPECTED_SHA" \
             --report-path "$RUNNER_TEMP/android-uat-backend-provenance.json"
 
-      - name: Materialize UAT frontend contract
+      - name: Materialize Android frontend contract
         shell: bash
         run: |
           set -euo pipefail
@@ -249,24 +465,44 @@ jobs:
           }
           put() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_ENV"; }
 
-          BACKEND_URL="$(get BACKEND_URL)";                            require BACKEND_URL "$BACKEND_URL"
-          APP_URL="$(get APP_FRONTEND_ORIGIN)"
-          [ -n "$APP_URL" ] || APP_URL="https://uat.one.hussh.ai"
+          if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            BACKEND_URL="${PROD_BACKEND_URL:?production routing contract was not read}"
+            APP_URL="${PROD_APP_URL:?production routing contract was not read}"
+            FB_API_KEY="${PROD_FB_API_KEY:?production Firebase contract was not read}"
+            FB_AUTH_DOMAIN="${PROD_FB_AUTH_DOMAIN:?production Firebase contract was not read}"
+            FB_PROJECT_ID="${PROD_FB_PROJECT_ID:?production Firebase contract was not read}"
+            FB_STORAGE="${PROD_FB_STORAGE:?production Firebase contract was not read}"
+            FB_SENDER="${PROD_FB_SENDER:?production Firebase contract was not read}"
+            FB_APP_ID="${PROD_FB_APP_ID:?production Firebase contract was not read}"
+            FB_VAPID="${PROD_FB_VAPID:?production Firebase contract was not read}"
+            FB_MEASUREMENT="${PROD_FB_MEASUREMENT:-}"
+            MAPS_BROWSER_KEY="${PROD_MAPS_BROWSER_KEY:-}"
+            MAPS_ANDROID_KEY="${PROD_MAPS_ANDROID_KEY:-}"
+            RUNTIME_PROFILE="prod"
+            APP_ENV="production"
+            PASSKEY_RP_ID="one.hushh.ai"
+          else
+            BACKEND_URL="$(get BACKEND_URL)";                            require BACKEND_URL "$BACKEND_URL"
+            APP_URL="$(get APP_FRONTEND_ORIGIN)"
+            [ -n "$APP_URL" ] || APP_URL="https://uat.one.hussh.ai"
 
-          FB_API_KEY="$(get NEXT_PUBLIC_FIREBASE_API_KEY)";           require NEXT_PUBLIC_FIREBASE_API_KEY "$FB_API_KEY"
-          FB_AUTH_DOMAIN="$(get NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN)";    require NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$FB_AUTH_DOMAIN"
-          FB_PROJECT_ID="$(get NEXT_PUBLIC_FIREBASE_PROJECT_ID)";      require NEXT_PUBLIC_FIREBASE_PROJECT_ID "$FB_PROJECT_ID"
-          FB_STORAGE="$(get NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET)";     require NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET "$FB_STORAGE"
-          FB_SENDER="$(get NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID)"; require NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID "$FB_SENDER"
-          FB_APP_ID="$(get NEXT_PUBLIC_FIREBASE_APP_ID)";              require NEXT_PUBLIC_FIREBASE_APP_ID "$FB_APP_ID"
-          FB_VAPID="$(get NEXT_PUBLIC_FIREBASE_VAPID_KEY)";            require NEXT_PUBLIC_FIREBASE_VAPID_KEY "$FB_VAPID"
-          FB_MEASUREMENT="$(get NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
-          MAPS_BROWSER_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"
-          MAPS_ANDROID_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY)"
+            FB_API_KEY="$(get NEXT_PUBLIC_FIREBASE_API_KEY)";           require NEXT_PUBLIC_FIREBASE_API_KEY "$FB_API_KEY"
+            FB_AUTH_DOMAIN="$(get NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN)";    require NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$FB_AUTH_DOMAIN"
+            FB_PROJECT_ID="$(get NEXT_PUBLIC_FIREBASE_PROJECT_ID)";      require NEXT_PUBLIC_FIREBASE_PROJECT_ID "$FB_PROJECT_ID"
+            FB_STORAGE="$(get NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET)";     require NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET "$FB_STORAGE"
+            FB_SENDER="$(get NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID)"; require NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID "$FB_SENDER"
+            FB_APP_ID="$(get NEXT_PUBLIC_FIREBASE_APP_ID)";              require NEXT_PUBLIC_FIREBASE_APP_ID "$FB_APP_ID"
+            FB_VAPID="$(get NEXT_PUBLIC_FIREBASE_VAPID_KEY)";            require NEXT_PUBLIC_FIREBASE_VAPID_KEY "$FB_VAPID"
+            FB_MEASUREMENT="$(get NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
+            MAPS_BROWSER_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"
+            MAPS_ANDROID_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY)"
+            RUNTIME_PROFILE="uat"
+            APP_ENV="uat"
+            PASSKEY_RP_ID="uat.one.hushh.ai"
+          fi
 
-          # Fail before the heavy web build if the resolved backend is not the UAT
-          # host: this guards against a mis-scoped project, and it can never let a
-          # production, localhost or emulator URL into a UAT-target build.
+          # Fail before the heavy web build if the resolved backend does not
+          # match the selected backend_target: prevents any UAT/prod/local bleed.
           case "$BACKEND_URL" in
             https://*) ;;
             *) echo "Refusing release: BACKEND_URL must use HTTPS." >&2; exit 1 ;;
@@ -277,14 +513,31 @@ jobs:
               echo "Refusing release: BACKEND_URL resolves to local/emulator host '${BACKEND_HOST}'." >&2
               exit 1
               ;;
-            *uat*|*f2gsa4kfsq*)
-              : # expected UAT backend
-              ;;
-            *)
-              echo "Refusing release: BACKEND_URL resolves to '${BACKEND_HOST}', which is not the UAT backend (project ${GCP_PROJECT_ID})." >&2
-              exit 1
-              ;;
           esac
+          if [ "${BACKEND_TARGET}" = "uat" ]; then
+            case "$BACKEND_HOST" in
+              *uat*|*f2gsa4kfsq*) ;;
+              *)
+                echo "Refusing release: BACKEND_URL resolves to '${BACKEND_HOST}', which is not the UAT backend (project ${GCP_PROJECT_ID})." >&2
+                exit 1
+                ;;
+            esac
+          elif [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            case "$BACKEND_HOST" in
+              stage.api.hussh.ai|stage.api.hussh.si) ;;
+              *)
+                echo "Refusing release: backend_target=stage_dark requires stage.api.hussh.ai (got '${BACKEND_HOST}')." >&2
+                exit 1
+                ;;
+            esac
+          else
+            case "$BACKEND_HOST" in
+              *uat*|*f2gsa4kfsq*|stage.*|*---*)
+                echo "Refusing release: backend_target=production cannot target '${BACKEND_HOST}'." >&2
+                exit 1
+                ;;
+            esac
+          fi
           case "$APP_URL" in
             https://*) ;;
             *) echo "Refusing release: APP_FRONTEND_ORIGIN must use HTTPS." >&2; exit 1 ;;
@@ -301,11 +554,11 @@ jobs:
           [ -n "$MAPS_BROWSER_KEY" ] && echo "::add-mask::$MAPS_BROWSER_KEY"
           [ -n "$MAPS_ANDROID_KEY" ] && echo "::add-mask::$MAPS_ANDROID_KEY"
 
-          put APP_RUNTIME_PROFILE "uat"
-          put NEXT_PUBLIC_APP_ENV "uat"
+          put APP_RUNTIME_PROFILE "$RUNTIME_PROFILE"
+          put NEXT_PUBLIC_APP_ENV "$APP_ENV"
           put NEXT_PUBLIC_BACKEND_URL "$BACKEND_URL"
           put NEXT_PUBLIC_APP_URL "$APP_URL"
-          put NEXT_PUBLIC_PASSKEY_RP_ID "uat.one.hushh.ai"
+          put NEXT_PUBLIC_PASSKEY_RP_ID "$PASSKEY_RP_ID"
           put NEXT_PUBLIC_FIREBASE_API_KEY "$FB_API_KEY"
           put NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$FB_AUTH_DOMAIN"
           put NEXT_PUBLIC_FIREBASE_PROJECT_ID "$FB_PROJECT_ID"
@@ -319,7 +572,7 @@ jobs:
           put NEXT_PUBLIC_OBSERVABILITY_ENABLED "true"
           put NEXT_PUBLIC_OBSERVABILITY_DEBUG "false"
           put NEXT_PUBLIC_OBSERVABILITY_SAMPLE_RATE "1"
-          echo "UAT Android frontend contract materialized (backend host ${BACKEND_HOST})."
+          echo "Android frontend contract materialized (target ${BACKEND_TARGET}, profile ${RUNTIME_PROFILE}, backend host ${BACKEND_HOST})."
 
       - name: Fetch Android release secrets from GCP Secret Manager
         id: gcp-secrets
@@ -340,11 +593,15 @@ jobs:
           ANDROID_FIREBASE_B64: ${{ steps.gcp-secrets.outputs.ANDROID_FIREBASE_B64 || secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
         run: |
           set -euo pipefail
-          if [ -z "$ANDROID_FIREBASE_B64" ]; then
-            echo "Missing Android Firebase config; refusing to build." >&2
-            exit 1
+          if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            cp "${PROD_FIREBASE_JSON_PATH:?production Android Firebase contract was not read}" google-services.json
+          else
+            if [ -z "$ANDROID_FIREBASE_B64" ]; then
+              echo "Missing Android Firebase config; refusing to build." >&2
+              exit 1
+            fi
+            printf '%s' "$ANDROID_FIREBASE_B64" | base64 -d > google-services.json
           fi
-          printf '%s' "$ANDROID_FIREBASE_B64" | base64 -d > google-services.json
           python3 - <<'PY'
           import json
           import os
@@ -357,6 +614,12 @@ jobs:
               raise SystemExit(
                   "Android Firebase project does not match the web Firebase identity."
               )
+          actual_sender = payload.get("project_info", {}).get("project_number", "")
+          expected_sender = os.environ.get("NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID", "")
+          if expected_sender and actual_sender != expected_sender:
+              raise SystemExit(
+                  "Android Firebase sender does not match the web Firebase identity."
+              )
           packages = {
               client.get("client_info", {})
               .get("android_client_info", {})
@@ -367,7 +630,7 @@ jobs:
               raise SystemExit("Android Firebase config does not contain com.hussh.app.")
           PY
           chmod 600 google-services.json
-          echo "Android Firebase config matches the web Firebase identity and package."
+          echo "Android Firebase config matches the selected web Firebase identity (${NEXT_PUBLIC_FIREBASE_PROJECT_ID}) and package."
 
       - name: Hydrate Android Release Keystore
         shell: bash
@@ -456,19 +719,22 @@ jobs:
           set -euo pipefail
           cd hushh-webapp
           # A clean Actions checkout must not contain a local profile capable of
-          # overriding the UAT contract supplied through GITHUB_ENV.
+          # overriding the contract supplied through GITHUB_ENV.
           test ! -e .env.native.android.local
           test ! -e .env.native.ios.local
-          test "$(node ./scripts/native/with-android-native-env.mjs --print APP_RUNTIME_PROFILE)" = "uat"
-          test "$(node ./scripts/native/with-android-native-env.mjs --print NEXT_PUBLIC_APP_ENV)" = "uat"
+          if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
+            EXPECTED_PROFILE="prod"
+            EXPECTED_APP_ENV="production"
+          else
+            EXPECTED_PROFILE="uat"
+            EXPECTED_APP_ENV="uat"
+          fi
+          test "$(node ./scripts/native/with-android-native-env.mjs --print APP_RUNTIME_PROFILE)" = "$EXPECTED_PROFILE"
+          test "$(node ./scripts/native/with-android-native-env.mjs --print NEXT_PUBLIC_APP_ENV)" = "$EXPECTED_APP_ENV"
           test "$(node ./scripts/native/with-android-native-env.mjs --print NEXT_PUBLIC_BACKEND_URL)" = "$NEXT_PUBLIC_BACKEND_URL"
           npm run sync:native-firebase-configs -- --platform android
           # Keep the export and Capacitor sync in Android's isolated native
-          # output directory. `cap:build` uses the iOS native wrapper for
-          # iOS runtime-contract attestation, so invoking it here without an
-          # Android environment leaves NEXT_DIST_DIR unset before Next starts.
-          # The Android wrapper is the canonical path used by the performance
-          # lane and ensures both build and sync consume the same export.
+          # output directory so both build and sync consume the exact same export.
           NATIVE_EXPORT=".next-native-android"
           node ./scripts/native/with-android-native-env.mjs \
             npx cross-env CAPACITOR_BUILD=true NEXT_DIST_DIR="$NATIVE_EXPORT" \
@@ -480,7 +746,7 @@ jobs:
             npx cross-env CAPACITOR_PLATFORM=android NEXT_DIST_DIR="$NATIVE_EXPORT" \
             npx cap sync android
 
-      - name: Verify bundled Android UAT runtime
+      - name: Verify bundled Android runtime
         shell: bash
         run: |
           set -euo pipefail
@@ -491,14 +757,30 @@ jobs:
           from pathlib import Path
           from urllib.parse import urlsplit
 
+          target = os.environ.get("BACKEND_TARGET", "uat")
           expected_url = os.environ["NEXT_PUBLIC_BACKEND_URL"].rstrip("/")
           parsed = urlsplit(expected_url)
           expected_origin = f"{parsed.scheme}://{parsed.netloc}"
           host = (parsed.hostname or "").lower()
           if parsed.scheme != "https" or not host or host in {
               "localhost", "127.0.0.1", "0.0.0.0", "10.0.2.2"
-          } or not ("uat" in host or "f2gsa4kfsq" in host):
-              raise SystemExit("Resolved Android backend is not the UAT backend.")
+          }:
+              raise SystemExit("Resolved Android backend is not a valid hosted HTTPS backend.")
+
+          if target == "uat":
+              if not ("uat" in host or "f2gsa4kfsq" in host):
+                  raise SystemExit("Resolved Android backend is not the UAT backend.")
+              expected_app_env = "uat"
+          elif target == "stage_dark":
+              if host not in {"stage.api.hussh.ai", "stage.api.hussh.si"}:
+                  raise SystemExit("Resolved Android backend is not the Dark Production stage backend.")
+              expected_app_env = "production"
+          elif target == "production":
+              if "uat" in host or "f2gsa4kfsq" in host or host.startswith("stage.") or "---" in host:
+                  raise SystemExit("Resolved Android backend is not the live production backend.")
+              expected_app_env = "production"
+          else:
+              raise SystemExit(f"Unsupported backend_target: {target}")
 
           assets = Path("hushh-webapp/android/app/src/main/assets")
           capacitor = json.loads((assets / "capacitor.config.json").read_text(encoding="utf-8"))
@@ -508,7 +790,7 @@ jobs:
               if isinstance(plugin, dict) and "backendUrl" in plugin
           ]
           if not backend_urls or any(value.rstrip("/") != expected_url for value in backend_urls):
-              raise SystemExit("Bundled Capacitor plugin routing is not uniformly UAT.")
+              raise SystemExit("Bundled Capacitor plugin routing does not uniformly match the selected backend.")
 
           contract = json.loads(
               (assets / "public/hushh-native-runtime-contract.json").read_text(encoding="utf-8")
@@ -524,12 +806,12 @@ jobs:
               json.dumps(expected_contract, separators=(",", ":")).encode("utf-8")
           ).hexdigest()
           if contract.get("backend_origin") != expected_origin:
-              raise SystemExit("Bundled runtime contract backend does not match UAT.")
-          if contract.get("app_env") != "uat" or contract.get("dist_dir") != ".next-native-android":
-              raise SystemExit("Bundled runtime contract is not the Android UAT profile.")
+              raise SystemExit("Bundled runtime contract backend does not match selected target.")
+          if contract.get("app_env") != expected_app_env or contract.get("dist_dir") != ".next-native-android":
+              raise SystemExit("Bundled runtime contract does not match the selected Android profile.")
           if contract.get("bundle_attestation") != attestation:
               raise SystemExit("Bundled runtime contract attestation is invalid.")
-          print(f"Verified Android UAT runtime for {host}.")
+          print(f"Verified Android {target} runtime ({expected_app_env}) for {host}.")
           PY
 
       - name: Compile Android App Bundle (.aab)
@@ -608,12 +890,13 @@ jobs:
           set -euo pipefail
           {
             printf '## Hushh One Android Play Store Ship\n\n'
+            printf -- '- **Backend Target**: `%s`\n' "$BACKEND_TARGET"
             printf -- '- **Target Track**: `%s`\n' "$TARGET_TRACK"
             printf -- '- **Version Name**: `%s` (Release Clock: `UTC`)\n' "${VERSION_NAME:-unknown}"
             printf -- '- **Version Code**: `%s`\n' "$VERSION_CODE"
             printf -- '- **Package Name**: `%s`\n' "$ANDROID_PACKAGE_NAME"
             printf -- '- **Source SHA**: `%s`\n' "$RELEASE_SHA"
-            printf -- '- **Runtime**: `uat` (`%s`)\n' "$NEXT_PUBLIC_BACKEND_URL"
+            printf -- '- **Runtime**: `%s` (`%s`)\n' "$NEXT_PUBLIC_APP_ENV" "$NEXT_PUBLIC_BACKEND_URL"
             printf -- '- **Dry Run**: `%s`\n' "$DRY_RUN"
             printf -- '- **Private UAT AAB**: `%s` (14-day bucket retention; receipt only in Actions)\n' "$PRIVATE_ARTIFACT_OUTCOME"
             printf -- '- **Play Console**: [Google Play Console Releases](https://play.google.com/console)\n'
