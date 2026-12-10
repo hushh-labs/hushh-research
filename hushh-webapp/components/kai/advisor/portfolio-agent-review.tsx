@@ -32,7 +32,7 @@ function scoreBand(score: number): {
   if (score >= 60) {
     return {
       label: "Balanced",
-      stroke: "#3b82f6",
+      stroke: "var(--app-accent)",
       badgeClass: "bg-blue-500/12 text-blue-700 dark:text-blue-400",
     };
   }
@@ -81,7 +81,7 @@ function PortfolioScoreGauge({ score }: { score: number }) {
             strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={dashOffset}
-            className="transition-all duration-500"
+            className="transition-[stroke-dashoffset] duration-500"
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -248,7 +248,7 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div
                   className={cn(
-                    "h-full rounded-full transition-all duration-300",
+                    "h-full rounded-full",
                     row.weightPct >= 25
                       ? "bg-rose-500"
                       : row.weightPct >= 15
@@ -280,6 +280,7 @@ export function PortfolioAgentReview({
   const { state, input, review, refresh } = controller;
   const disclosureId = useId();
   const activeModel = input?.model ?? initialModel;
+  const [personaOpen, setPersonaOpen] = useState(false);
   const [recentPreferences, setRecentPreferences] = useState<{ digest: string; value: KaiPreferences } | null>(null);
   const preferences = recentPreferences && recentPreferences.digest === input?.digest
     ? recentPreferences.value
@@ -311,7 +312,18 @@ export function PortfolioAgentReview({
               <details className="ui-text-row-description">
                 <summary className="w-fit cursor-pointer">Why this matters</summary>
                 <p>{review.reason}</p>
-                {review.advisor_reason ? <p>{review.advisor_reason}</p> : null}
+                {review.advisor_reason ? (
+                  <div className="mt-1.5 space-y-1.5">
+                    <p>{review.advisor_reason}</p>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-primary underline-offset-4 hover:underline"
+                      onClick={onConnectAdvisor}
+                    >
+                      Browse verified advisors →
+                    </button>
+                  </div>
+                ) : null}
               </details>
             </>
           ) : state.status === "unselected" ? (
@@ -351,16 +363,37 @@ export function PortfolioAgentReview({
         <SurfaceCard>
           <SurfaceCardContent className="space-y-2 px-4 py-2">
             {preferences ? (
-              <PortfolioPersona context={context} preferences={preferences} onSaved={(value) => {
-                if (input) setRecentPreferences({ digest: input.digest, value });
-              }} />
+              <PortfolioPersona
+                context={context}
+                preferences={preferences}
+                model={activeModel}
+                open={personaOpen}
+                onOpenChange={setPersonaOpen}
+                onSaved={(value) => {
+                  if (input) setRecentPreferences({ digest: input.digest, value });
+                  refresh();
+                }}
+              />
             ) : null}
             {review ? (
               <div className={styles.row}>
                 <h3 className="ui-text-section-label">Portfolio score</h3>
                 {review.score !== null ? (
                   <PortfolioScoreGauge score={review.score} />
-                ) : <p className="ui-text-helper-text">{missing ? `Add ${missing}` : "Unavailable"}</p>}
+                ) : missing && preferences ? (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <p className="ui-text-helper-text">Add {missing}</p>
+                    <ShellActionSurface
+                      variant="pill"
+                      className="min-h-10 ui-text-compact-button-label"
+                      onClick={() => setPersonaOpen(true)}
+                    >
+                      Complete 3-step profile
+                    </ShellActionSurface>
+                  </div>
+                ) : (
+                  <p className="ui-text-helper-text">{missing ? `Add ${missing}` : "Unavailable"}</p>
+                )}
               </div>
             ) : null}
           </SurfaceCardContent>

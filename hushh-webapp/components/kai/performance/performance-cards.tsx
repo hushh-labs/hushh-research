@@ -15,8 +15,10 @@ import type {
 import type { DashboardPosition } from "@/components/kai/views/dashboard-portfolio-model";
 import {
   concentrationSummary,
+  positionsForBand,
   rankMovers,
   winnersLosers,
+  type BandTone,
 } from "@/lib/kai/portfolio-performance";
 import { cn } from "@/lib/utils";
 import { money, signedMoney, signedPercent, tone } from "./performance-strip";
@@ -60,8 +62,17 @@ export function ConcentrationCard({ data, label }: { data: readonly Concentratio
   );
 }
 
-export function WinnersLosersCard({ bands }: { bands: readonly GainLossBandDatum[] }) {
+export function WinnersLosersCard({
+  bands,
+  positions,
+  onOpenHolding,
+}: {
+  bands: readonly GainLossBandDatum[];
+  positions?: readonly DashboardPosition[];
+  onOpenHolding?: (id: string) => void;
+}) {
   useMarketCurrency();
+  const [expandedTone, setExpandedTone] = useState<BandTone | null>(null);
   const summary = winnersLosers(bands);
   if (summary.total === 0) return null;
   return (
@@ -75,12 +86,87 @@ export function WinnersLosersCard({ bands }: { bands: readonly GainLossBandDatum
           ))}
         </div>
         <div className={styles.legend}>
-          {summary.segments.map((segment) => (
-            <div key={segment.tone}>
-              <span><i className={cn(styles.dot, styles[segment.tone])} />{segment.label}</span>
-              <b>{segment.count}</b>
-            </div>
-          ))}
+          {summary.segments.map((segment) => {
+            const matching = positions ? positionsForBand(positions, segment.tone) : [];
+            const expandable = segment.count > 0 && matching.length > 0;
+            const isOpen = expandable && expandedTone === segment.tone;
+            return (
+              <div key={segment.tone} className={styles.legendItem}>
+                {expandable ? (
+                  <button
+                    type="button"
+                    className={styles.legendButton}
+                    aria-expanded={isOpen}
+                    onClick={() =>
+                      setExpandedTone((current) =>
+                        current === segment.tone ? null : segment.tone,
+                      )
+                    }
+                  >
+                    <span><i className={cn(styles.dot, styles[segment.tone])} />{segment.label}</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <b>{segment.count}</b>
+                      <ChevronRight
+                        className={cn(
+                          "size-3.5 text-muted-foreground transition-transform duration-150",
+                          isOpen && "rotate-90",
+                        )}
+                        aria-hidden="true"
+                      />
+                    </span>
+                  </button>
+                ) : (
+                  <div className={styles.legendStatic}>
+                    <span><i className={cn(styles.dot, styles[segment.tone])} />{segment.label}</span>
+                    <b>{segment.count}</b>
+                  </div>
+                )}
+                {isOpen ? (
+                  <div className={styles.bandList} data-testid={`winners-losers-band-${segment.tone}`}>
+                    {matching.map((position) => {
+                      const pct = position.gainLossPct ?? 0;
+                      const gain = position.gainLoss;
+                      return (
+                        <button
+                          key={position.id}
+                          type="button"
+                          className={cn(styles.bandHolding, financeStyles.interactiveRow)}
+                          onClick={() => onOpenHolding?.(position.id)}
+                        >
+                          <SymbolAvatar
+                            symbol={position.displaySymbol}
+                            name={position.name}
+                            size="sm"
+                            className="size-6 rounded-md"
+                          />
+                          <span className="min-w-0 flex-1 text-left">
+                            <span className="block truncate font-medium text-foreground">
+                              {position.displaySymbol}
+                            </span>
+                            {position.name && position.name !== position.displaySymbol ? (
+                              <span className="block truncate text-[11px] text-muted-foreground">
+                                {position.name}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className={cn(styles.end, styles.number, "shrink-0")}>
+                            <span className={cn("block font-semibold", tone(pct))}>
+                              {signedPercent(pct)}
+                            </span>
+                            {typeof gain === "number" && Number.isFinite(gain) ? (
+                              <span className="block text-[11px] text-muted-foreground">
+                                {signedMoney(gain)}
+                              </span>
+                            ) : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       </SurfaceCardContent>
     </SurfaceCard>
@@ -178,7 +264,7 @@ export function PortfolioDetailCards({ concentration, concentrationLabel, bands,
       <div className={styles.grid}>
         <ConcentrationCard data={concentration} label={concentrationLabel} />
         <div className={styles.column}>
-          <WinnersLosersCard bands={bands} />
+          <WinnersLosersCard bands={bands} positions={positions} onOpenHolding={onOpenHolding} />
           <BiggestMoversCard positions={positions} onOpenHolding={onOpenHolding} />
         </div>
       </div>
