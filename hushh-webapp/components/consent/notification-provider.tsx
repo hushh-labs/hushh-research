@@ -2372,6 +2372,7 @@ export function ConsentNotificationProvider({
     isVaultUnlocked,
     showOneLocationWorkflowNotification,
     applicationOwnerId,
+    router,
   ]);
 
   useEmergencySmsDeliveryRecovery({
