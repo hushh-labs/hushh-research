@@ -438,7 +438,7 @@ async def broker_pod_google_access_token(
     raw_scope = str(dcred.get("scope") or " ".join(LIVE_SCOPES))
     scopes_set = {s for s in raw_scope.split() if s.startswith("https://www.googleapis.com/auth/")}
     if not scopes_set:
-        scopes_set.add("https://www.googleapis.com/auth/drive.readonly")
+        scopes_set.add("https://www.googleapis.com/auth/drive")
     scopes = sorted(scopes_set)
     gen = int(drow.get("connection_generation") or 1)
     sub = str(dcred.get("subject") or drow.get("account_subject") or owner_id)

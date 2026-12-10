@@ -108,7 +108,7 @@ _SERVICE_SCOPES: dict[GoogleService, dict[str, tuple[str, ...]]] = {
         ),
     },
     "contacts": {"read": ("https://www.googleapis.com/auth/contacts.readonly",)},
-    "drive": {"read": ("https://www.googleapis.com/auth/drive.readonly",)},
+    "drive": {"read": ("https://www.googleapis.com/auth/drive",)},
 }
 
 

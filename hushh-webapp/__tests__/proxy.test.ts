@@ -119,3 +119,13 @@ it.each(
   expect(response.headers.get("x-middleware-rewrite")).toBeNull();
   expect(incoming.nextUrl.pathname + incoming.nextUrl.search).toBe(path);
 });
+
+it("attaches baseline OWASP security headers on web responses", () => {
+  const response = proxy(request("/welcome"));
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(response.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+  expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+  expect(response.headers.get("strict-transport-security")).toBe(
+    "max-age=31536000; includeSubDomains",
+  );
+});
