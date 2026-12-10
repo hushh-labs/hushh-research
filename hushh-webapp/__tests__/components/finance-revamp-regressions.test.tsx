@@ -5,6 +5,7 @@ import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-vie
 import { DecisionCard } from "@/components/kai/views/decision-card";
 import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
 import { StockDetailContent } from "@/components/kai/cards/stock-detail-content";
+import { PriceHistoryChart } from "@/components/kai/charts/price-history-chart";
 import {
   clearPortfolioReviewMemoryCache,
   readSavedPortfolioReview,
@@ -546,6 +547,42 @@ describe("Finance revamp regressions", () => {
       loadDomainSpy.mockRestore();
       profileSpy.mockRestore();
       cache.clear();
+    }
+  });
+
+  it("keeps stockDetail PriceHistoryChart delta and labels in native USD under India mode while keeping INR native", () => {
+    setMarketCurrencyRegion("IN");
+    setMarketCurrencyRate(88);
+    try {
+      const { unmount } = render(
+        <PriceHistoryChart
+          data={[
+            { date: "2026-11-10", value: 174.3 },
+            { date: "2026-12-09", value: 178.82 },
+          ]}
+          label="Price history"
+          currency="USD"
+          stockDetail
+        />,
+      );
+      expect(screen.getByText(/\+\$4\.52/)).toBeVisible();
+      expect(screen.queryByText(/₹/)).toBeNull();
+      unmount();
+
+      render(
+        <PriceHistoryChart
+          data={[
+            { date: "2026-11-10", value: 390 },
+            { date: "2026-12-09", value: 402.35 },
+          ]}
+          label="Price history"
+          currency="INR"
+          stockDetail
+        />,
+      );
+      expect(screen.getByText(/\+₹12\.35/)).toBeVisible();
+    } finally {
+      resetMarketCurrency();
     }
   });
 });
