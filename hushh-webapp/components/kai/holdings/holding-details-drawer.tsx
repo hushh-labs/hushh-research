@@ -107,11 +107,11 @@ export function HoldingDetailsDrawer({
             <div className={financeStyles.holdingDetails}>
               <dl aria-label="Holding details" className={cn(financeStyles.facts, "px-5 pb-3")}>
                 <DetailRow label="Shares" value={holding ? formatShares(holding.shares) : "—"} />
-                <DetailRow label="Average Price" value={money(holding?.averagePrice ?? null, holding?.currency)} />
+                <DetailRow label="Average price" value={money(holding?.averagePrice ?? null, holding?.currency)} />
                 <DetailRow label={holding?.valuationKind === "statement" ? "Statement price" : "Reported price"} value={money(holding?.currentPrice ?? null, holding?.currency)} />
                 <DetailRow label="Cost basis" value={money(holding?.costBasis ?? null, holding?.currency)} />
                 <DetailRow
-                  label="Portfolio Weight"
+                  label="Portfolio weight"
                   value={holding ? `${holding.portfolioWeightPct.toFixed(2)}%` : "—"}
                 />
                 <DetailRow label="Sector" value={holding?.sector || "Unclassified"} />

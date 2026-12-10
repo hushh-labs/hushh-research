@@ -10,6 +10,7 @@ import { usePathname } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { groupHoldingPositions, prepareHoldingEntryEdit } from "@/lib/kai/holding-positions";
 import { applyStatementHoldingsEdit } from "@/lib/kai/brokerage/statement-holdings-edit";
+import { getStatementPortfolio } from "@/lib/kai/brokerage/financial-sources";
 import {
   Building2,
   Plus,
@@ -497,6 +498,11 @@ export function DashboardMasterView({
     snapshotId: string | null;
     portfolio: PortfolioData;
   } | null>(null);
+  const [committedHoldingsOverride, setCommittedHoldingsOverride] = useState<{
+    snapshotId: string | null;
+    baseRefAtCommit: PortfolioData | null;
+    portfolio: PortfolioData;
+  } | null>(null);
   const [holdingsSearch, setHoldingsSearch] = useState("");
   const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
   const [entriesOpenedFrom, setEntriesOpenedFrom] = useState<"list" | "details" | null>(null);
@@ -523,8 +529,14 @@ export function DashboardMasterView({
     activeControlId: activeVoiceControlId,
     lastInteractedControlId: lastVoiceControlId,
   } = useVoiceSurfaceControlTracking();
-  const statementEditablePortfolio =
+  const rawStatementEditablePortfolio =
     statementPortfolio ?? portfolioData ?? null;
+  const statementEditablePortfolio =
+    committedHoldingsOverride &&
+    committedHoldingsOverride.snapshotId === activeStatementSnapshotId &&
+    rawStatementEditablePortfolio === committedHoldingsOverride.baseRefAtCommit
+      ? committedHoldingsOverride.portfolio
+      : rawStatementEditablePortfolio;
   const canEditStatement =
     activeSource === "statement" && Boolean(statementEditablePortfolio);
   const displayedPortfolio =
@@ -1214,6 +1226,7 @@ export function DashboardMasterView({
 
       const nowIso = new Date().toISOString();
       const riskBucket = deriveRiskBucket(holdingsForSave as ManagedHolding[]);
+      let savedDomainSnapshot: Record<string, unknown> | null = null;
       const result = await PkmWriteCoordinator.saveMergedDomain({
         userId,
         domain: "financial",
@@ -1227,9 +1240,16 @@ export function DashboardMasterView({
         build: (context) => {
           const existingFinancial =
             (context.currentDomainData as Record<string, unknown> | null) ?? {};
+          const nextDomainData = applyStatementHoldingsEdit(
+            existingFinancial,
+            updatedPortfolioData,
+            holdingsEditBaseRef.current || statementEditablePortfolio,
+            holdingsEditSnapshotRef.current,
+            nowIso,
+          );
+          savedDomainSnapshot = nextDomainData;
           return {
-            domainData: applyStatementHoldingsEdit(existingFinancial, updatedPortfolioData,
-              holdingsEditBaseRef.current || statementEditablePortfolio, holdingsEditSnapshotRef.current, nowIso),
+            domainData: nextDomainData,
             mergeDecision: { merge_mode: "replace_domain" },
             summary: {
               intent_source: "kai_dashboard_holdings",
@@ -1250,25 +1270,36 @@ export function DashboardMasterView({
         throw new Error("Failed to save holdings");
       }
 
+      const canonicalSavedPortfolio =
+        (savedDomainSnapshot ? getStatementPortfolio(savedDomainSnapshot) : null) ??
+        updatedPortfolioData;
+      const canonicalHoldings = (canonicalSavedPortfolio.holdings ||
+        holdingsForSave) as PortfolioHolding[];
+
       setCachePortfolioData(
         userId,
-        updatedPortfolioData as CachedPortfolioData,
+        canonicalSavedPortfolio as CachedPortfolioData,
       );
       CacheSyncService.onPortfolioUpserted(
         userId,
-        updatedPortfolioData as CachedPortfolioData,
+        canonicalSavedPortfolio as CachedPortfolioData,
       );
-      holdingsEditBaseRef.current = updatedPortfolioData;
+      holdingsEditBaseRef.current = canonicalSavedPortfolio;
       lastCommittedHoldingsPortfolioRef.current = {
         snapshotId: activeStatementSnapshotId,
-        portfolio: updatedPortfolioData,
+        portfolio: canonicalSavedPortfolio,
       };
+      setCommittedHoldingsOverride({
+        snapshotId: activeStatementSnapshotId,
+        baseRefAtCommit: rawStatementEditablePortfolio,
+        portfolio: canonicalSavedPortfolio,
+      });
       const { managed, baselineBySource } =
-        buildManagedHoldingsFromSource(holdingsForSave);
+        buildManagedHoldingsFromSource(canonicalHoldings);
       baselineBySourceRef.current = baselineBySource;
       setHoldingsDraft(managed);
       setIsHoldingsEditing(false);
-      await reload().catch(() => undefined);
+      await reload({ force: true }).catch(() => undefined);
       toast.success("Holdings updated");
     } catch (error) {
       console.error("[DashboardMasterView] Failed to save holdings:", error);
@@ -1280,6 +1311,7 @@ export function DashboardMasterView({
     activeHoldings,
     activeStatementSnapshotId,
     holdingsDraft,
+    rawStatementEditablePortfolio,
     reload,
     setCachePortfolioData,
     statementEditablePortfolio,

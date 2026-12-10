@@ -35,6 +35,11 @@ import {
 import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import { PortfolioAgentReview } from "@/components/kai/advisor/portfolio-agent-review";
 import type { PortfolioReviewController } from "@/lib/finance-sharing/use-portfolio-review";
+import { CacheProvider, useCache } from "@/lib/cache/cache-context";
+import { applyStatementHoldingsEdit } from "@/lib/kai/brokerage/statement-holdings-edit";
+import { getActiveStatementSnapshotId, getStatementPortfolio } from "@/lib/kai/brokerage/financial-sources";
+import { HoldingGainLoss } from "@/components/kai/holdings/holding-gain-loss";
+import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
 
 describe("Finance revamp regressions", () => {
   it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
@@ -770,5 +775,148 @@ describe("Finance revamp regressions", () => {
     } finally {
       cache.clear();
     }
+  });
+
+  it("preserves multi-snapshot financial domain envelopes in CacheProvider.setPortfolioData so active_snapshot_id never drops to null", () => {
+    const userId = "multi-snapshot-cache-user";
+    const cache = CacheService.getInstance();
+    const multiSnapshotEnvelope = {
+      sources: {
+        active_source: "statement",
+        statement: {
+          active_snapshot_id: "snap-2026-11-30",
+          snapshots: [
+            {
+              id: "snap-2026-11-30",
+              canonical_v2: {
+                total_value: 410018.75,
+                cash_balance: 18450.25,
+                account_summary: { ending_value: 410018.75, cash_balance: 18450.25 },
+                holdings: [{ symbol: "VOO", name: "Vanguard S&P 500 ETF", quantity: 130, price: 554.25, market_value: 72052.5 }],
+              },
+            },
+            {
+              id: "snap-older",
+              canonical_v2: {
+                total_value: 1000,
+                holdings: [{ symbol: "AAPL", name: "Apple Inc.", quantity: 5, price: 200, market_value: 1000 }],
+              },
+            },
+          ],
+        },
+      },
+      profile: {
+        schema_version: 3,
+        preferences: { investment_horizon: "long_term", risk_profile: "balanced", risk_score: 3 },
+      },
+    };
+    cache.set(CACHE_KEYS.DOMAIN_DATA(userId, "financial"), multiSnapshotEnvelope);
+
+    function TriggerBarePortfolioWrite() {
+      const { setPortfolioData } = useCache();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            setPortfolioData(userId, {
+              holdings: [{ symbol: "VOO", name: "Vanguard S&P 500 ETF", quantity: 130, price: 554.25, market_value: 72052.5 }],
+              total_value: 410018.75,
+            })
+          }
+        >
+          Write bare portfolio
+        </button>
+      );
+    }
+
+    try {
+      render(
+        <CacheProvider>
+          <TriggerBarePortfolioWrite />
+        </CacheProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Write bare portfolio" }));
+      const preserved = cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+      expect(getActiveStatementSnapshotId(preserved)).toBe("snap-2026-11-30");
+    } finally {
+      cache.clear();
+    }
+  });
+
+  it("supports back-to-back applyStatementHoldingsEdit saves using canonical getStatementPortfolio baseline without stale-signature errors", () => {
+    const initialFinancial: Record<string, unknown> = {
+      sources: {
+        active_source: "statement",
+        statement: {
+          active_snapshot_id: "snap-active",
+          snapshots: [
+            {
+              id: "snap-active",
+              canonical_v2: {
+                total_value: 29150,
+                cash_balance: 0,
+                account_summary: { ending_value: 29150, equities_value: 29150, cash_balance: 0, change_in_value: 0 },
+                holdings: [
+                  { entry_id: "lot-schd", symbol: "SCHD", name: "Schwab US Dividend Equity ETF", quantity: 150, price: 81, market_value: 12150, cost_basis: 10659, asset_type: "equity" },
+                  { entry_id: "lot-xom", symbol: "XOM", name: "Exxon Mobil Corp.", quantity: 150, price: 113.3333, market_value: 17000, cost_basis: 17623, asset_type: "equity" },
+                ],
+              },
+            },
+            {
+              id: "snap-older",
+              canonical_v2: {
+                total_value: 1000,
+                holdings: [{ entry_id: "lot-aapl", symbol: "AAPL", name: "Apple Inc.", quantity: 5, price: 200, market_value: 1000 }],
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    const baseBeforeSave1 = getStatementPortfolio(initialFinancial)!;
+    const editedSave1 = {
+      ...baseBeforeSave1,
+      holdings: baseBeforeSave1.holdings!.map((h) =>
+        h.symbol === "SCHD" ? { ...h, asset_type: "other", asset_class: "other" } : h,
+      ),
+    };
+    const afterSave1 = applyStatementHoldingsEdit(
+      initialFinancial,
+      editedSave1,
+      baseBeforeSave1,
+      "snap-active",
+      "2026-12-10T12:00:00Z",
+    );
+
+    const canonicalAfterSave1 = getStatementPortfolio(afterSave1)!;
+    const editedSave2 = {
+      ...canonicalAfterSave1,
+      holdings: canonicalAfterSave1.holdings!.map((h) =>
+        h.symbol === "SCHD" ? { ...h, asset_type: "equity", asset_class: "equity" } : h,
+      ),
+    };
+    const afterSave2 = applyStatementHoldingsEdit(
+      afterSave1,
+      editedSave2,
+      canonicalAfterSave1,
+      "snap-active",
+      "2026-12-10T12:01:00Z",
+    );
+    const finalPortfolio = getStatementPortfolio(afterSave2)!;
+    expect(finalPortfolio.holdings?.find((h) => h.symbol === "SCHD")?.asset_type).toBe("equity");
+  });
+
+  it("formats negative holding gain/loss percentages with a typographic minus sign matching dollar losses", () => {
+    const lossHolding = {
+      gainLossValue: -1452,
+      gainLossPct: -7.36,
+      costBasis: 19730,
+      currency: "USD",
+      isCash: false,
+      pendingDelete: false,
+    } as HoldingMobileCardViewModel;
+    render(<HoldingGainLoss holding={lossHolding} showPercentage />);
+    expect(screen.getByText("−$1,452.00 · −7.36%")).toBeInTheDocument();
   });
 });
