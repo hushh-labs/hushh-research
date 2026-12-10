@@ -255,3 +255,32 @@ def finish_card(card: dict[str, Any]) -> dict[str, Any]:
             for item in obligations
         ]
     return out
+
+
+# --- a draft that only thanks has not answered anything --------------------------------------------------
+
+_TIME_OF_DAY = r"\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(?:am|pm)\b"
+_DAY_WORD = (
+    r"\b(?:" + "|".join((*_MONTHS, *(m[:3] for m in _MONTHS))) + r")\b"
+    r"|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next week)\b"
+)
+_ASK_OR_COMMIT = (
+    r"\b(?:propose|suggest|how about|does (?:that|\w+) work|would (?:that|\w+) work|can we|could we"
+    r"|can you|could you|would you|will you|are you (?:free|available)|please (?:send|share|confirm|let|reply|advise|"
+    r"find|check|review|sign)|let (?:me|us) know|attached|attaching|availability|available|reschedul\w*"
+    r"|instead|alternatively|i (?:can|will|shall|'ll|’ll) (?:pay|send|share|confirm|attend|join|make|do|"
+    r"arrange|transfer|submit|sign|review|check)|i (?:have|’ve|'ve) (?:paid|sent|attached|transferred|"
+    r"signed|submitted)|i (?:confirm|accept|decline|agree|approve)|i (?:cannot|can't|can’t|am unable)"
+    r"|unable to|not able to|approved|declined|rejected|confirmed|agreed|accepted|done)\b"
+)
+_NEXT_STEP = re.compile(rf"\?|{_TIME_OF_DAY}|{_DAY_WORD}|{_ASK_OR_COMMIT}", re.IGNORECASE)
+
+
+def has_next_step(body: str) -> bool:
+    """The reply asks something, proposes something, or states a decision, a time or a commitment.
+
+    A reply that only thanks or acknowledges ("Thank you for reaching out about the demo.") answers
+    nothing, and the owner would have to write the answer anyway. This is a cheap, deterministic check
+    for that; it does not judge whether the step is the right one.
+    """
+    return bool(_NEXT_STEP.search(body or ""))

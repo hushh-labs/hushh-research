@@ -895,6 +895,11 @@ def _verify_obligation(
             settled, status = (by, by_quote), "resolved"
 
     draft = _safe_draft(raw.get("draft"), "\n".join(m.text for m in members))
+    # A suggested reply that only thanks answers nothing: no draft is better than a generic one, and the
+    # owner then writes, or asks One to write, the reply with the whole conversation in front of it.
+    draft_empty = bool(draft) and not mail_card_copy.has_next_step(draft or "")
+    if draft_empty:
+        draft = None
     priority, downgraded = clean_priority(
         raw.get("priority"), allowed_numbers=_numbers(thread_text), plain=plain
     )
@@ -936,6 +941,7 @@ def _verify_obligation(
         "summary": summary,
         "_summary_written": not summary_is_models,
         "_reason_repaired": reason_repaired,
+        "_draft_dropped": draft_empty,
         "asked_role": primary.owner_role,
         "priority": priority,
         "_downgraded": downgraded,
@@ -1302,6 +1308,7 @@ def verify_items(
         for flag, name in (
             ("_summary_written", "summary_written_by_code"),
             ("_reason_repaired", "reason_had_relative_day"),
+            ("_draft_dropped", "draft_without_next_step"),
         ):
             if checked.pop(flag, False):
                 repaired[name] = repaired.get(name, 0) + 1
