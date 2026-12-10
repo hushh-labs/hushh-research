@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { confirmArrivedMailFollowup } from "@/components/gmail/mail-followups-session-watch";
@@ -19,16 +19,13 @@ const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   draft: vi.fn(),
   claim: vi.fn(),
-  alert: vi.fn(),
-  dismiss: vi.fn(),
   navigate: vi.fn(),
+  decide: vi.fn(),
+  remind: vi.fn(),
   schedulerStatus: vi.fn(),
   schedulerControl: vi.fn(),
 }));
 
-vi.mock("@/lib/capacitor/native-feedback", () => ({
-  nativeFeedbackToast: { info: mocks.alert, dismiss: mocks.dismiss },
-}));
 vi.mock("@/lib/utils/browser-navigation", () => ({ requestInternalAppNavigation: mocks.navigate }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: mocks.auth }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: mocks.vault }));
@@ -37,7 +34,10 @@ vi.mock("@/lib/services/api-service", () => ({
 }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({
   TODO_LIST_PKM_DOMAIN: "one_todos",
-  TodoListPkmService: { load: mocks.load, updateMail: mocks.update, claimReminder: mocks.claim },
+  TodoListPkmService: {
+    load: mocks.load, updateMail: mocks.update, claimReminder: mocks.claim,
+    decideMailItem: mocks.decide, setPersonalReminder: mocks.remind,
+  },
 }));
 vi.mock("@/lib/services/personal-knowledge-model-service", () => ({
   PersonalKnowledgeModelService: { loadDomainData: vi.fn() },
@@ -150,7 +150,7 @@ it("starts on vault unlock in Chat and writes only the opted-in task from its cu
   expect(saved.filter((item) => item.status === "pending").map((item) => item.id).sort())
     .toEqual(["opted-out", "wrong-grant"]);
   expect(mocks.claim).not.toHaveBeenCalled();
-  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
   expect(mocks.schedulerStatus).not.toHaveBeenCalled();
   expect(mocks.schedulerControl).not.toHaveBeenCalled();
 });
@@ -356,18 +356,17 @@ it("shows the due reminder in Chat only after confirming the winning claim, and 
   mocks.load.mockImplementation(TodoListPkmService.load);
   mocks.claim.mockImplementation(TodoListPkmService.claimReminder);
   mocks.check.mockResolvedValue({ source: null });
-  mocks.alert.mockReturnValue(71);
   const view = render(<MailFollowupsVaultBridge />);
-  await waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
+  const prompt = await screen.findByTestId("reminder-prompt");
   const snapshot = await TodoListPkmService.load(session);
   expect(snapshot.tasks[0]).toMatchObject({ id: task.id, status: "pending", revision: 3,
     personalReminder: { ...reminder, state: "delivered" } });
-  const [message, options] = mocks.alert.mock.calls[0];
-  expect(message).toBe("Task reminder");
-  expect(options.description).toBe(promise.title);
-  expect(options.action.label).toBe("Open Tasks");
-  options.action.onClick();
+  expect(within(prompt).getAllByTestId("reminder-prompt-row")).toHaveLength(1);
+  expect(prompt).toHaveTextContent(promise.title);
+  fireEvent.click(within(prompt).getByTestId("reminder-prompt-open"));
   expect(mocks.navigate).toHaveBeenCalledWith({ href: "/one/tasks", source: "tap" });
+  // Open is an action: the reminder is not waiting any more.
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
   expect(mocks.claim).toHaveBeenCalledOnce();
   expect(mocks.schedulerControl).not.toHaveBeenCalled();
   act(() => {
@@ -375,9 +374,7 @@ it("shows the due reminder in Chat only after confirming the winning claim, and 
     mocks.vault.mockReturnValue({ ...unlocked, isVaultUnlocked: false });
     view.rerender(<MailFollowupsVaultBridge />);
   });
-  expect(mocks.dismiss).toHaveBeenCalledWith(71);
-  options.action.onClick();
-  expect(mocks.navigate).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
 });
 
 it("keeps a due reminder pending on a mail read failure and retries on resume", async () => {
@@ -387,10 +384,10 @@ it("keeps a due reminder pending on a mail read failure and retries on resume", 
   render(<MailFollowupsVaultBridge />);
   await waitFor(() => expect(mocks.check).toHaveBeenCalledOnce());
   expect(mocks.claim).not.toHaveBeenCalled();
-  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
   await act(async () => { window.dispatchEvent(new Event("pageshow")); });
   await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
-  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
 });
 
 it.each(["open", "fulfilled", "future", "revoked"] as const)(
@@ -424,9 +421,8 @@ it("announces a due Overview reminder after the claim is confirmed, and reads no
   const delivered = { ...pending, personalReminder: { ...reminder, state: "delivered" } };
   mocks.load.mockResolvedValueOnce({ tasks: [pending] }).mockResolvedValue({ tasks: [delivered] });
   mocks.claim.mockResolvedValue(true);
-  mocks.alert.mockReturnValue(72);
   render(<MailFollowupsVaultBridge />);
-  await waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
+  const prompt = await screen.findByTestId("reminder-prompt");
   expect(mocks.claim).toHaveBeenCalledOnce();
   // No mailbox, no model, no scheduler: this is the owner's own reminder.
   expect(mocks.claim.mock.calls[0]!.length).toBe(4);
@@ -434,8 +430,7 @@ it("announces a due Overview reminder after the claim is confirmed, and reads no
   expect(mocks.grants).not.toHaveBeenCalled();
   expect(mocks.account).not.toHaveBeenCalled();
   expect(mocks.check).not.toHaveBeenCalled();
-  expect(mocks.alert.mock.calls[0]![0]).toBe("Task reminder");
-  expect(mocks.alert.mock.calls[0]![1].description).toBe("Passport expires");
+  expect(prompt).toHaveTextContent("Passport expires");
 });
 
 it("says nothing when another device already claimed the Overview reminder", async () => {
@@ -443,7 +438,7 @@ it("says nothing when another device already claimed the Overview reminder", asy
   mocks.claim.mockResolvedValue(false);
   render(<MailFollowupsVaultBridge />);
   await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
-  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
 });
 
 it("claims a snooze that ended without announcing it: its card is just back on the Overview", async () => {
@@ -451,7 +446,7 @@ it("claims a snooze that ended without announcing it: its card is just back on t
   mocks.claim.mockResolvedValue(true);
   render(<MailFollowupsVaultBridge />);
   await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
-  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
   expect(mocks.grants).not.toHaveBeenCalled();
 });
 
@@ -466,7 +461,7 @@ it("leaves a reminder that is not due yet alone, and a finished or deleted one",
   await waitFor(() => expect(mocks.load).toHaveBeenCalled());
   await act(async () => { await Promise.resolve(); });
   expect(mocks.claim).not.toHaveBeenCalled();
-  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
 });
 
 it("tells the owner once when several reminders came due while the vault was locked, and never twice for the same one", async () => {
@@ -482,15 +477,14 @@ it("tells the owner once when several reminders came due while the vault was loc
     dispatchLocalPkmDomainChanged({ domain: "one_todos", userId: session.userId, operation: "stored", updatedAt: null, dataVersion: null });
     return true;
   });
-  let toast = 0;
-  mocks.alert.mockImplementation(() => ++toast);
   render(<MailFollowupsVaultBridge />);
-  await waitFor(() => expect(mocks.alert).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getAllByTestId("reminder-prompt-row")).toHaveLength(2));
   expect(mocks.claim).toHaveBeenCalledTimes(2);
-  // The first notice is replaced by one that holds both; one notice is on screen, not two.
-  expect(mocks.dismiss).toHaveBeenCalledWith(1);
-  expect(mocks.alert.mock.calls[1]![0]).toBe("Task reminders");
-  expect(mocks.alert.mock.calls[1]![1].description).toBe("2 reminders: Passport expires, Offer reply due");
+  // One prompt holds both, each once; not two prompts.
+  expect(screen.getAllByTestId("reminder-prompt")).toHaveLength(1);
+  const rows = screen.getAllByTestId("reminder-prompt-row").map((row) => row.textContent);
+  expect(rows[0]).toContain("Passport expires");
+  expect(rows[1]).toContain("Offer reply due");
 });
 
 it("settles a reminder for a day that is already over without announcing it", async () => {
@@ -501,7 +495,7 @@ it("settles a reminder for a day that is already over without announcing it", as
   render(<MailFollowupsVaultBridge />);
   await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
   await act(async () => { await Promise.resolve(); });
-  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
 });
 
 it("looks again every few minutes with nothing to watch, so a reminder set on another device is found", async () => {
@@ -533,5 +527,110 @@ it("wakes for the next reminder when it is due, not at the next tick", async () 
   expect(mocks.claim).not.toHaveBeenCalled();
   await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
   expect(mocks.claim).toHaveBeenCalledOnce();
-  expect(mocks.alert).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("reminder-prompt")).toHaveTextContent("Passport expires");
+});
+
+async function dueOverviewReminder() {
+  const pending = overview("reminder", { date: "2099-01-01", time: null, notes: null });
+  const delivered = { ...pending, personalReminder: { ...reminder, state: "delivered" } };
+  mocks.load.mockResolvedValueOnce({ tasks: [pending] }).mockResolvedValue({ tasks: [delivered] });
+  mocks.claim.mockResolvedValue(true);
+  render(<MailFollowupsVaultBridge />);
+  const prompt = await screen.findByTestId("reminder-prompt");
+  return { prompt, pending, delivered };
+}
+
+it("keeps the reminder on screen, with no timer, until the owner acts, and across the tab being hidden", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"] });
+  const pending = overview("reminder");
+  const delivered = { ...pending, personalReminder: { ...reminder, state: "delivered" } };
+  mocks.load.mockResolvedValueOnce({ tasks: [pending] }).mockResolvedValue({ tasks: [delivered] });
+  mocks.claim.mockResolvedValue(true);
+  await act(async () => {
+    render(<MailFollowupsVaultBridge />);
+    await vi.dynamicImportSettled();
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  expect(screen.getByTestId("reminder-prompt")).toHaveTextContent("Passport expires");
+  // Far longer than any toast lasts.
+  await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+  expect(screen.getByTestId("reminder-prompt")).toBeVisible();
+  // The tab is hidden and shown again while the vault stays unlocked.
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(screen.getByTestId("reminder-prompt")).toBeVisible();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(screen.getByTestId("reminder-prompt")).toBeVisible();
+  expect(mocks.claim).toHaveBeenCalledOnce();
+});
+
+it("Snooze saves a new time for an Overview reminder, offers the Overview's ready times, and does only that", async () => {
+  mocks.decide.mockResolvedValue({ success: true });
+  const { prompt, pending } = await dueOverviewReminder();
+  fireEvent.click(within(prompt).getByTestId("reminder-prompt-snooze"));
+  expect(within(prompt).getByTestId("reminder-prompt-when-tomorrow")).toBeVisible();
+  expect(within(prompt).getByTestId("reminder-prompt-when-later_today")).toBeVisible();
+  expect(within(prompt).getByTestId("reminder-prompt-when-next_week")).toBeVisible();
+  expect(mocks.decide).not.toHaveBeenCalled();
+  fireEvent.click(within(prompt).getByTestId("reminder-prompt-when-tomorrow"));
+  await waitFor(() => expect(mocks.decide).toHaveBeenCalledOnce());
+  const [, input] = mocks.decide.mock.calls[0]!;
+  expect(input).toMatchObject({ meta: pending.mailReminder, title: "Passport expires", status: "pending" });
+  expect(Date.parse(input.remindAt)).toBeGreaterThan(Date.now());
+  expect(new Date(input.remindAt).getHours()).toBe(9);
+  await waitFor(() => expect(screen.queryByTestId("reminder-prompt")).toBeNull());
+  expect(mocks.remind).not.toHaveBeenCalled();
+  expect(mocks.navigate).not.toHaveBeenCalled();
+});
+
+it("Snooze on a tracked follow-up's reminder gives that task a new time", async () => {
+  const pending = { ...task, title: promise.title, personalReminder: reminder };
+  const delivered = { ...pending, personalReminder: { ...reminder, state: "delivered" } };
+  mocks.load.mockResolvedValueOnce({ tasks: [pending] }).mockResolvedValue({ tasks: [delivered] });
+  mocks.claim.mockResolvedValue(true);
+  mocks.check.mockResolvedValue({ source: null });
+  mocks.remind.mockResolvedValue({ success: true });
+  render(<MailFollowupsVaultBridge />);
+  const prompt = await screen.findByTestId("reminder-prompt");
+  fireEvent.click(within(prompt).getByTestId("reminder-prompt-snooze"));
+  fireEvent.click(within(prompt).getByTestId("reminder-prompt-when-next_week"));
+  await waitFor(() => expect(mocks.remind).toHaveBeenCalledOnce());
+  expect(mocks.remind.mock.calls[0]![1]).toMatchObject({ id: task.id });
+  expect(new Date(mocks.remind.mock.calls[0]![2]).getDay()).toBe(1);
+  expect(mocks.decide).not.toHaveBeenCalled();
+});
+
+it("keeps the prompt and says so when a snooze could not be saved", async () => {
+  mocks.decide.mockResolvedValue({ success: false });
+  const { prompt } = await dueOverviewReminder();
+  fireEvent.click(within(prompt).getByTestId("reminder-prompt-snooze"));
+  fireEvent.click(within(prompt).getByTestId("reminder-prompt-when-tomorrow"));
+  expect(await within(prompt).findByRole("alert")).toHaveTextContent("That did not save. Try again.");
+  expect(screen.getByTestId("reminder-prompt")).toBeVisible();
+});
+
+it("Dismiss closes only that reminder, writes nothing, and the reminder never comes back", async () => {
+  const { prompt } = await dueOverviewReminder();
+  fireEvent.click(within(prompt).getByTestId("reminder-prompt-dismiss"));
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
+  expect(mocks.decide).not.toHaveBeenCalled();
+  expect(mocks.remind).not.toHaveBeenCalled();
+  expect(mocks.navigate).not.toHaveBeenCalled();
+  // The tab is shown again and the tasks are read again: it was claimed once, so it is not announced twice.
+  mocks.claim.mockResolvedValue(false);
+  await act(async () => { window.dispatchEvent(new Event("pageshow")); });
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByTestId("reminder-prompt")).toBeNull();
+  expect(mocks.claim).toHaveBeenCalledOnce();
+});
+
+it("takes a reminder off the prompt when the owner already changed it somewhere else", async () => {
+  const { delivered } = await dueOverviewReminder();
+  const changed = { ...delivered, personalReminder: { id: "a-newer-reminder", dueAt: "2099-01-01T10:00:00.000Z", state: "pending" } };
+  mocks.load.mockResolvedValue({ tasks: [changed] });
+  await act(async () => {
+    dispatchLocalPkmDomainChanged({ domain: "one_todos", userId: session.userId, operation: "stored", updatedAt: null, dataVersion: null });
+  });
+  await waitFor(() => expect(screen.queryByTestId("reminder-prompt")).toBeNull());
 });

@@ -215,6 +215,13 @@ class Mailbox:
                     thread_id=box.messages[mid]["thread"],
                     direction="sent" if box.messages[mid]["sent"] else "received",
                     subject="Fixture",
+                    # One person per conversation, so a count of conversations is a count of cards:
+                    # the same person asking the same thing in two conversations is one card. The
+                    # name is built from the thread without containing its id (ids never reach the model).
+                    from_name="Sender "
+                    + box.messages[mid]["thread"].translate(
+                        str.maketrans("0123456789", "abcdefghij")
+                    ),
                     received_at=datetime.fromtimestamp(
                         box.messages[mid]["at"], timezone.utc
                     ).isoformat(),
@@ -1281,7 +1288,7 @@ def _several_requests_answer(settled):
                     "thread": thread,
                     "kind": "reply",
                     "title": title,
-                    "reason": "Maya asked for it.",
+                    "reason": "They asked for it.",
                     "evidence": [{"ref": source["ref"], "quote": quote}],
                     "status": "resolved" if done else "open",
                     "resolution": {"ref": owner[0]["ref"], "quote": "NDA attached"}
@@ -1977,7 +1984,7 @@ def _reverse_order_answer(closing_reference):
                         "thread": thread,
                         "kind": "reply",
                         "title": "Send the signed vendor agreement",
-                        "reason": "Dana asked for it.",
+                        "reason": "They asked for it.",
                         "evidence": [
                             {
                                 "ref": message["ref"],

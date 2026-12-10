@@ -7,6 +7,7 @@ import {
   fetchMailCompleted,
   type MailBrief,
   type MailCompleted,
+  type ScanWindowDays,
 } from "@/lib/mail/mail-brief-client";
 import {
   MailOverviewError,
@@ -59,6 +60,8 @@ export type MailBriefState = {
   brief: BriefPart<MailBrief>;
   completed: BriefPart<MailCompleted>;
   refresh: () => void;
+  /** Answer "how far back should One look?" for this mailbox. Only the first answer counts. */
+  chooseScanWindow: (days: ScanWindowDays) => void;
 };
 
 function cacheKey(userId: string, scope: string): string {
@@ -109,6 +112,9 @@ export function useMailBrief(input: {
   const flight = useRef<{ scope: string; controller: AbortController } | null>(null);
   const latestScope = useRef(scope);
   latestScope.current = scope;
+  // The owner's answer belongs to the mailbox it was given for. It is sent until the hub reports the
+  // window no longer needs one (it saved it), then forgotten.
+  const windowChoice = useRef<{ scope: string; days: ScanWindowDays } | null>(null);
 
   // A different owner, mailbox or account never inherits what the last one showed.
   if (state.scope !== scope) {
@@ -130,6 +136,7 @@ export function useMailBrief(input: {
     const controller = new AbortController();
     flight.current = { scope, controller };
     const token = vaultOwnerToken as string;
+    const answer = windowChoice.current?.scope === scope ? windowChoice.current.days : null;
     const auth = { vaultOwnerToken: token, expectedAccount, signal: controller.signal };
     const current = () => latestScope.current === scope && isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted;
     const begin = <T,>(part: BriefPart<T>): BriefPart<T> => ({
@@ -152,6 +159,9 @@ export function useMailBrief(input: {
             throw new MailOverviewError("account_changed");
           }
           const fetchedAt = Date.now();
+          if (pick === "brief" && windowChoice.current?.scope === scope && !(data as unknown as MailBrief).window?.needed) {
+            windowChoice.current = null;
+          }
           const cacheable = cachedNow();
           if (userId && accountKey) {
             CacheService.getInstance().set<Cached>(
@@ -200,7 +210,7 @@ export function useMailBrief(input: {
       });
 
     void Promise.all([
-      settle("brief", fetchMailBrief(auth)),
+      settle("brief", fetchMailBrief({ ...auth, scanWindowDays: answer })),
       settle("completed", fetchMailCompleted(auth)),
     ]).finally(() => {
       if (flight.current?.controller === controller) flight.current = null;
@@ -234,7 +244,15 @@ export function useMailBrief(input: {
     load();
   }, [load]);
 
-  return { brief: state.brief, completed: state.completed, refresh };
+  const chooseScanWindow = useCallback(
+    (days: ScanWindowDays) => {
+      windowChoice.current = { scope, days };
+      refresh();
+    },
+    [scope, refresh],
+  );
+
+  return { brief: state.brief, completed: state.completed, refresh, chooseScanWindow };
 }
 
 /** Forget what the brief held for one owner (sign-out, disconnect). */

@@ -109,6 +109,8 @@ export type AttentionItem = {
   /** Every obligation of this conversation, open ones first. At least the one this card leads with. */
   obligations: Obligation[];
   signals?: BriefSignals;
+  /** How many times the same ask came (a resend, a forwarded copy, a new conversation). Only set when it is more than once. */
+  repeatCount?: number;
   origin?: MailOrigin;
 };
 
@@ -367,7 +369,14 @@ function parseAttention(value: unknown): AttentionItem {
     obligations,
     ...priorityOf(item),
     ...signalsOf(item),
+    ...repeatOf(item),
   };
+}
+
+/** A count the product sent only when the same ask came more than once. Anything else is left out, never an error. */
+function repeatOf(item: Record<string, unknown>): { repeatCount?: number } {
+  const count = item.repeat_count;
+  return typeof count === "number" && Number.isInteger(count) && count >= 2 && count <= 99 ? { repeatCount: count } : {};
 }
 
 function parseUpdate(value: unknown): UpdateItem {
@@ -614,9 +623,12 @@ export function parseMailCompleted(body: unknown): MailCompleted {
 }
 
 /** What needs the owner and what changed. Reads mail; changes nothing. */
-export async function fetchMailBrief(input: Auth): Promise<MailBrief> {
+export async function fetchMailBrief(input: Auth & { scanWindowDays?: ScanWindowDays | null }): Promise<MailBrief> {
+  // The owner's first answer, sent only until the hub confirms it saved it. The hub keeps the first
+  // answer and ignores any later one, so a repeat is harmless.
+  const choice = input.scanWindowDays && SCAN_WINDOW_CHOICES.includes(input.scanWindowDays) ? { scan_window_days: input.scanWindowDays } : {};
   return parseMailBrief(
-    await overviewPost("/brief", { ...accountField(input) }, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }),
+    await overviewPost("/brief", { ...accountField(input), ...choice }, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }),
   );
 }
 

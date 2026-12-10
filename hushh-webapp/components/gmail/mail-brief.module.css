@@ -250,6 +250,31 @@
   /* A card sits above the page: a hairline edge and a soft, wide shadow, not a flat outline. */
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -20px rgb(16 24 40 / 0.28);
 }
+/* The top row: who it is from, and in the opposite corner the one badge that says how much it matters. */
+.cardTop { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 10px; }
+.cardTop .cardLabel { flex: 1; min-width: 0; }
+.badge {
+  flex: none;
+  max-width: 55%;
+  min-height: 24px;
+  margin-block: -2px;
+  padding: 2px 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--app-neutral-fill);
+  color: var(--app-secondary-label);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.badge:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.badge:active { opacity: 0.7; }
 .cardLabel {
   margin: 0;
   overflow: hidden;
@@ -340,7 +365,7 @@
 .card .rule { margin-top: auto; }
 .card .pill { min-height: 44px; padding-inline: 15px; }
 
-.card .link, .card .pill, .card .moreButton { position: relative; z-index: 1; }
+.card .link, .card .pill, .card .moreButton, .card .badge { position: relative; z-index: 1; }
 /* The draft button and the card's "…" menu share one row, the menu at the far edge. */
 .actionRow { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .moreButton {
@@ -359,15 +384,11 @@
 }
 .moreButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .moreButton:active { opacity: 0.7; }
-/* A mark from the owner's mailbox (a star, an emoji reaction) is a hint, drawn quietly. */
 .priorityDot { width: 6px; height: 6px; flex: none; margin: 7px 5px 0; border-radius: 999px; background: var(--app-warning); }
-.fact[data-level="urgent"] .priorityDot,
 .priorityNote[data-level="urgent"] .priorityDot { background: var(--app-destructive); }
 .priorityNote { display: flex; align-items: flex-start; margin: 2px 0 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
 .priorityNote .priorityDot { margin: 6px 6px 0 0; }
 .priorityNote > span:last-child { min-width: 0; overflow-wrap: anywhere; }
-.signalDot { width: 6px; height: 6px; flex: none; margin: 7px 5px 0; border-radius: 999px; background: var(--app-accent); }
-.fact[data-signal="starred"] > svg { color: #ff9f0a; }
 .pillPrimary { background: var(--app-accent); color: var(--app-accent-fg); }
 .note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
 .note .link { min-height: 32px; font-size: 13px; line-height: 18px; }
