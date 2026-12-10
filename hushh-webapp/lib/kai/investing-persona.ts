@@ -1,5 +1,10 @@
 import { detailedPersonaSignals } from "./detailed-persona";
-import type { KaiPreferences } from "@/lib/services/kai-profile-service";
+import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import type {
+  DrawdownResponse,
+  KaiPreferences,
+  VolatilityPreference,
+} from "@/lib/services/kai-profile-service";
 
 export type LossCapacity = "essentials" | "delay_goal" | "flexible";
 
@@ -11,6 +16,19 @@ export type PersonaPreferences = Pick<
   | "loss_capacity"
   | "detailed_assessment_v1"
 >;
+
+export type PortfolioBehaviorInference = {
+  kind: "careful" | "balanced" | "growth";
+  label: string;
+  headline: string;
+  summary: string;
+  equityPct: number;
+  cashAndFixedIncomePct: number;
+  largestPositionPct: number;
+  holdingsCount: number;
+  suggestedDrawdown: DrawdownResponse;
+  suggestedVolatility: VolatilityPreference;
+};
 
 export function normalizeLossCapacity(value: unknown): LossCapacity | null {
   return value === "essentials" ||
@@ -91,4 +109,109 @@ export function personaPlanningNote(preferences: PersonaPreferences): string {
     return "One may ask when you’ll need the money or what losses you can afford.";
   }
   return "One will consider your withdrawal timing and ability to absorb losses.";
+}
+
+/**
+ * Infers observed risk posture directly from a user's real imported or Plaid-connected
+ * holdings so Finance understands portfolio behavior without forcing a 13-question form.
+ */
+export function inferPortfolioBehaviorPersona(
+  model?: DashboardViewModel | null,
+): PortfolioBehaviorInference | null {
+  if (!model) return null;
+  const totalValue = model.hero.totalValue;
+  const positions = model.canonicalModel.positions.filter(
+    (position) => Number.isFinite(position.marketValue) && position.marketValue > 0,
+  );
+  if (totalValue <= 0 || positions.length === 0) return null;
+
+  const nonCashPositions = positions.filter((position) => !position.isCashEquivalent);
+  const cashValue = Math.max(0, model.canonicalModel.totals.cashValue ?? 0);
+  const equityValue = nonCashPositions
+    .filter((position) => position.assetBucket === "equity")
+    .reduce((sum, position) => sum + position.marketValue, 0);
+  const fixedIncomeValue = nonCashPositions
+    .filter((position) => position.assetBucket === "fixed_income")
+    .reduce((sum, position) => sum + position.marketValue, 0);
+  const largestValue = nonCashPositions.reduce(
+    (max, position) => Math.max(max, position.marketValue),
+    0,
+  );
+
+  const equityPct = Math.min(100, Math.max(0, (equityValue / totalValue) * 100));
+  const cashAndFixedIncomePct = Math.min(
+    100,
+    Math.max(0, ((cashValue + fixedIncomeValue) / totalValue) * 100),
+  );
+  const largestPositionPct = Math.min(100, Math.max(0, (largestValue / totalValue) * 100));
+  const holdingsCount = nonCashPositions.length;
+
+  let kind: "careful" | "balanced" | "growth";
+  let headline: string;
+  let suggestedDrawdown: DrawdownResponse;
+  let suggestedVolatility: VolatilityPreference;
+
+  if (cashAndFixedIncomePct >= 55 || equityPct <= 35) {
+    kind = "careful";
+    headline = "Your holdings lean cautious";
+    suggestedDrawdown = "reduce";
+    suggestedVolatility = "small";
+  } else if (equityPct >= 75 || (equityPct >= 60 && largestPositionPct >= 25)) {
+    kind = "growth";
+    headline = "Your holdings lean growth-oriented";
+    suggestedDrawdown = "buy_more";
+    suggestedVolatility = "large";
+  } else {
+    kind = "balanced";
+    headline = "Your holdings look balanced";
+    suggestedDrawdown = "stay";
+    suggestedVolatility = "moderate";
+  }
+
+  const parts = [
+    `${Math.round(equityPct)}% equities`,
+    `${Math.round(cashAndFixedIncomePct)}% cash & bonds`,
+    `${holdingsCount} ${holdingsCount === 1 ? "holding" : "holdings"}`,
+  ];
+  if (largestPositionPct >= 25) {
+    parts.push(`top holding ${Math.round(largestPositionPct)}%`);
+  }
+
+  return {
+    kind,
+    label: personas[kind].label,
+    headline,
+    summary: parts.join(" · "),
+    equityPct,
+    cashAndFixedIncomePct,
+    largestPositionPct,
+    holdingsCount,
+    suggestedDrawdown,
+    suggestedVolatility,
+  };
+}
+
+/**
+ * Resolves the user's effective persona, falling back to real portfolio behavior
+ * when the user has connected/imported holdings but hasn't filled out risk answers yet.
+ */
+export function getEffectiveInvestingPersona(
+  preferences: PersonaPreferences,
+  model?: DashboardViewModel | null,
+) {
+  const stated = getInvestingPersona(preferences);
+  const inferred = inferPortfolioBehaviorPersona(model);
+  if (stated.kind === "exploring" && inferred) {
+    return {
+      kind: inferred.kind,
+      ...personas[inferred.kind],
+      source: "portfolio" as const,
+      inferred,
+    };
+  }
+  return {
+    ...stated,
+    source: "preferences" as const,
+    inferred,
+  };
 }

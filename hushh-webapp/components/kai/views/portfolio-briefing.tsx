@@ -57,7 +57,7 @@ export function PortfolioBriefing({ review, preferences, model, netDeposits, onO
             </span>
             <span>Portfolio review</span>
           </span>
-          {preferences ? <FinancePersonaBadge preferences={preferences} /> : null}
+          {preferences ? <FinancePersonaBadge preferences={preferences} model={model} /> : null}
         </header>
         {reviewing && <p role="status" className={styles.description}>Reviewing your portfolio…</p>}
         <PortfolioReviewCarousel takeaway={takeaway} model={model} netDeposits={netDeposits} missing={missing} onOpen={onOpen} />

@@ -86,7 +86,7 @@ export function DetailedPersonaForm({
       onSubmit={(event) => void proceed(event)}
       aria-busy={busy}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 ui-text-helper-text">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 pr-10 ui-text-helper-text sm:pr-0">
         <p>
           Question {step + 1} of {total}
           <span className="ml-2 text-muted-foreground">({answeredCount} answered)</span>

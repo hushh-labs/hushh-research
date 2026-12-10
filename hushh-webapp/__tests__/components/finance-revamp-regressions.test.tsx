@@ -28,6 +28,13 @@ import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { KaiProfileService } from "@/lib/services/kai-profile-service";
+import {
+  getEffectiveInvestingPersona,
+  inferPortfolioBehaviorPersona,
+} from "@/lib/kai/investing-persona";
+import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { PortfolioAgentReview } from "@/components/kai/advisor/portfolio-agent-review";
+import type { PortfolioReviewController } from "@/lib/finance-sharing/use-portfolio-review";
 
 describe("Finance revamp regressions", () => {
   it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
@@ -584,5 +591,116 @@ describe("Finance revamp regressions", () => {
     } finally {
       resetMarketCurrency();
     }
+  });
+
+  it("infers real portfolio risk posture directly from holdings without waiting for questionnaires", () => {
+    const growthModel = mapPortfolioToDashboardViewModel({
+      total_value: 100000,
+      account_summary: { cash_balance: 5000 },
+      holdings: [
+        { symbol: "NVDA", name: "NVIDIA", quantity: 100, price: 450, market_value: 45000, asset_type: "Common Stock" },
+        { symbol: "AAPL", name: "Apple", quantity: 250, price: 200, market_value: 50000, asset_type: "Common Stock" },
+        { symbol: "CASH", name: "Cash", quantity: 5000, price: 1, market_value: 5000, is_cash_equivalent: true },
+      ],
+    });
+    const growthInferred = inferPortfolioBehaviorPersona(growthModel);
+    expect(growthInferred?.kind).toBe("growth");
+    expect(growthInferred?.summary).toMatch(/95% equities/);
+
+    const emptyPrefs = {
+      investment_horizon: null,
+      drawdown_response: null,
+      volatility_preference: null,
+      loss_capacity: null,
+      detailed_assessment_v1: null,
+    };
+    const effective = getEffectiveInvestingPersona(emptyPrefs, growthModel);
+    expect(effective.kind).toBe("growth");
+    expect(effective.source).toBe("portfolio");
+
+    const cautiousModel = mapPortfolioToDashboardViewModel({
+      total_value: 100000,
+      account_summary: { cash_balance: 70000 },
+      holdings: [
+        { symbol: "VOO", name: "Vanguard S&P 500", quantity: 60, price: 500, market_value: 30000, asset_type: "ETF" },
+        { symbol: "CASH", name: "Cash", quantity: 70000, price: 1, market_value: 70000, is_cash_equivalent: true },
+      ],
+    });
+    expect(inferPortfolioBehaviorPersona(cautiousModel)?.kind).toBe("careful");
+  });
+
+  it("exposes actionable 3-step profile and advisor CTAs inside PortfolioAgentReview", () => {
+    const model = mapPortfolioToDashboardViewModel({
+      total_value: 100000,
+      holdings: [
+        { symbol: "NVDA", name: "NVIDIA", quantity: 100, price: 600, market_value: 60000, asset_type: "Common Stock" },
+        { symbol: "MSFT", name: "Microsoft", quantity: 100, price: 400, market_value: 40000, asset_type: "Common Stock" },
+      ],
+    });
+    const onConnectAdvisor = vi.fn();
+    const controller = {
+      state: { status: "ready" },
+      input: {
+        digest: "d1",
+        sourceFence: "s1",
+        model,
+        preferences: {
+          investment_horizon: null,
+          investment_horizon_selected_at: null,
+          investment_horizon_anchor_at: null,
+          drawdown_response: null,
+          drawdown_response_selected_at: null,
+          volatility_preference: null,
+          volatility_preference_selected_at: null,
+          loss_capacity: null,
+          detailed_assessment_v1: null,
+          risk_score: null,
+          risk_profile: null,
+          risk_profile_selected_at: null,
+        },
+        payload: {
+          position_count: 2,
+          top_positions: [],
+          allocation: [],
+          history_available: false,
+          persona: "growth",
+          horizon: null,
+          loss_capacity: null,
+          assessable: false,
+        },
+      },
+      review: {
+        score: null,
+        takeaway: "High equity concentration across two stocks.",
+        reason: "Top two names make up 100% of holdings.",
+        next_step: "Consider diversifying across sectors.",
+        advisor_reason: "A human advisor can help plan a tax-aware rebalance.",
+      },
+      refresh: vi.fn(),
+    } as unknown as PortfolioReviewController;
+
+    const context: FinanceShareContext = {
+      userId: "owner-1",
+      vaultKey: "k",
+      vaultOwnerToken: "t",
+      getIdToken: async () => "id",
+      isCurrent: () => true,
+      isSessionCurrent: () => true,
+    };
+
+    render(
+      <PortfolioAgentReview
+        context={context}
+        initialModel={model}
+        controller={controller}
+        onConnectAdvisor={onConnectAdvisor}
+      />,
+    );
+
+    expect(screen.getByText("Growth-oriented · From holdings")).toBeVisible();
+    expect(screen.getByTestId("portfolio-behavior-summary")).toHaveTextContent(/100% equities/);
+    expect(screen.getByRole("button", { name: "Complete 3-step profile" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Browse verified advisors/ }));
+    expect(onConnectAdvisor).toHaveBeenCalledOnce();
   });
 });

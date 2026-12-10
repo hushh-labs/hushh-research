@@ -63,6 +63,25 @@ export function winnersLosers(bands: ReadonlyArray<{ band: string; count: number
   return { segments, down: count("down-big", "down"), flat: count("flat"), up: count("up", "up-big"), total: count("down-big", "down", "flat", "up", "up-big") };
 }
 
+/** Positions belonging to one gain/loss band, sorted by largest move first. */
+export function positionsForBand(
+  positions: readonly DashboardPosition[],
+  tone: BandTone,
+): DashboardPosition[] {
+  return positions
+    .filter((position) => {
+      if (position.isCashEquivalent) return false;
+      const pct = position.gainLossPct;
+      if (typeof pct !== "number" || !Number.isFinite(pct)) return false;
+      if (tone === "down-big") return pct <= -10;
+      if (tone === "down") return pct > -10 && pct <= -2;
+      if (tone === "flat") return pct > -2 && pct <= 2;
+      if (tone === "up") return pct > 2 && pct <= 10;
+      return pct > 10;
+    })
+    .sort((a, b) => Math.abs(b.gainLossPct ?? 0) - Math.abs(a.gainLossPct ?? 0));
+}
+
 /** How much of the portfolio the listed largest holdings make up. */
 export function concentrationSummary(data: ReadonlyArray<{ symbol: string; weightPct: number }>) {
   return { count: data.length, topPct: data.reduce((sum, row) => sum + row.weightPct, 0), largest: data[0] ?? null };
