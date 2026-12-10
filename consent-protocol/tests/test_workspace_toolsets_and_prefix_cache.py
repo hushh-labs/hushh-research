@@ -173,10 +173,17 @@ def test_prune_turn_conditional_tools_drops_open_screen_on_typed_chat():
     assert [d.name for d in request.config.tools[0].function_declarations] == ["get_current_time"]
 
 
-def test_static_policy_rules_hoisted_out_of_dynamic_tail():
-    state = {
+def test_tier0_static_prefix_is_byte_stable_under_2500_tokens_and_turn_rules_live_in_tail():
+    bare_state = {
         "temp:one_execution_surface": "typed_chat",
         "temp:hussh:split_dynamic_context": True,
+        "hussh:user_id": "owner",
+    }
+    full_state = {
+        **bare_state,
+        "temp:one_native_visual_chat": True,
+        "temp:one_location_chat_review": True,
+        "temp:one_location_chat_conversation": True,
         agent_tree.STATE_PKM_CONTEXT: store_request_secret(
             "## Profile\n- Prefers concise answers."
         ),
@@ -184,10 +191,14 @@ def test_static_policy_rules_hoisted_out_of_dynamic_tail():
         STATE_WIKI_CLIENT_READY: True,
         STATE_PLAID_CLIENT_READY: True,
     }
-    ctx = SimpleNamespace(state=state, invocation_id="inv_cache_test")
-    static_prefix, _, dynamic_tail = agent_tree._compose_one_instruction_parts(
-        ctx, split_clock=True
+    bare_prefix, _, _ = agent_tree._compose_one_instruction_parts(
+        SimpleNamespace(state=bare_state, invocation_id="inv_bare"), split_clock=True
     )
+    full_prefix, _, dynamic_tail = agent_tree._compose_one_instruction_parts(
+        SimpleNamespace(state=full_state, invocation_id="inv_full"), split_clock=True
+    )
+    assert bare_prefix == full_prefix
+    assert 8_192 <= len(full_prefix) <= 10_000
     for rule in (
         agent_tree.SPENDING_GROUNDING_RULE,
         agent_tree.LIVE_MIRROR_FACTS_RULE,
@@ -196,8 +207,8 @@ def test_static_policy_rules_hoisted_out_of_dynamic_tail():
         WIKI_RECALL_TOOLS_RULE,
         PLAID_TOOLS_STATIC_RULE,
     ):
-        assert rule in static_prefix
-        assert rule not in dynamic_tail
+        assert rule not in full_prefix
+        assert rule in dynamic_tail
 
 
 async def test_tail_user_note_keeps_system_instruction_immutable(monkeypatch):

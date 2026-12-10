@@ -111,6 +111,10 @@ import {
 } from "@/lib/a2ui/theme";
 import { A2uiInstitutionChip, renderA2uiDisplayPrimitive } from "./a2ui-display-primitives";
 import { renderA2uiInputPrimitive, type A2uiInputContext } from "./a2ui-input-primitives";
+import {
+  isHydratedFinanceSurface,
+  useA2uiVaultFinanceHydration,
+} from "@/lib/a2ui/vault-finance-hydration";
 import { cn } from "@/lib/utils";
 
 const A2uiPortfolioRead = dynamic(() => import("./a2ui-portfolio-read"));
@@ -714,10 +718,10 @@ export function A2uiSurfaceView({
     return unregister;
   }, [hasSecretRefValue, hostOnly, setFieldValue, surfaceId]);
 
-  const inputCtx = useMemo<A2uiInputContext>(
-    () => ({
+  const renderSurfaceBody = (activeSurface: A2uiSurface) => {
+    const inputCtx: A2uiInputContext = {
       surfaceId,
-      surface,
+      surface: activeSurface,
       fieldValues,
       pendingIntent,
       setFieldValue,
@@ -725,44 +729,56 @@ export function A2uiSurfaceView({
       hasSecretRefValue,
       triggerAction,
       triggerFollowUp: onFollowUpPrompt,
-    }),
-    [
-      fieldValues,
-      hasSecretRefValue,
-      onFollowUpPrompt,
-      pendingIntent,
-      setFieldValue,
-      setSecretRefValue,
-      surface,
-      surfaceId,
-      triggerAction,
-    ],
-  );
+    };
+    const rootNode = activeSurface.components.get("root");
+    if (!rootNode) return null;
+    const rootCapability =
+      rootNode.component === "SurfaceCard" && rootNode.capabilityAccent
+        ? rootNode.capabilityAccent
+        : "neutral";
+    return (
+      <div
+        data-a2ui-surface={surfaceId}
+        data-capability-accent={rootCapability}
+        className="min-w-0 space-y-2"
+      >
+        <A2uiSurfaceErrorBoundary surfaceId={surfaceId}>
+          <SurfaceNode
+            surfaceId={surfaceId}
+            surface={activeSurface}
+            id="root"
+            inputCtx={inputCtx}
+            allowFinanceShare={allowFinanceShare}
+            portfolioConversationId={portfolioConversationId}
+            financeActionOfferId={financeActionOfferId}
+            onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
+          />
+        </A2uiSurfaceErrorBoundary>
+      </div>
+    );
+  };
 
-  const rootNode = surface.components.get("root");
-  if (!rootNode) return null;
-  const rootCapability =
-    rootNode.component === "SurfaceCard" && rootNode.capabilityAccent
-      ? rootNode.capabilityAccent
-      : "neutral";
-  return (
-    <div
-      data-a2ui-surface={surfaceId}
-      data-capability-accent={rootCapability}
-      className="min-w-0 space-y-2"
-    >
-      <A2uiSurfaceErrorBoundary surfaceId={surfaceId}>
-        <SurfaceNode
-          surfaceId={surfaceId}
-          surface={surface}
-          id="root"
-          inputCtx={inputCtx}
-          allowFinanceShare={allowFinanceShare}
-          portfolioConversationId={portfolioConversationId}
-          financeActionOfferId={financeActionOfferId}
-          onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
-        />
-      </A2uiSurfaceErrorBoundary>
-    </div>
-  );
+  if (isHydratedFinanceSurface(surface)) {
+    return (
+      <A2uiHydratedFinanceSurface
+        surface={surface}
+        portfolioConversationId={portfolioConversationId}
+        render={renderSurfaceBody}
+      />
+    );
+  }
+  return renderSurfaceBody(surface);
+}
+
+function A2uiHydratedFinanceSurface({
+  surface,
+  portfolioConversationId,
+  render,
+}: {
+  surface: A2uiSurface;
+  portfolioConversationId?: string;
+  render: (hydrated: A2uiSurface) => ReactNode;
+}) {
+  const hydratedSurface = useA2uiVaultFinanceHydration(surface, portfolioConversationId);
+  return <>{render(hydratedSurface)}</>;
 }

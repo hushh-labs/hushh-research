@@ -411,10 +411,16 @@ def durable_external_read_projection(session: Session) -> Session:
             if part.function_call and part.function_call.name == A2UI_TOOL_NAME:
                 part.function_call.args = {}
             if part.function_response and part.function_response.name == A2UI_TOOL_NAME:
+                from hushh_mcp.one_adk.morphy_a2ui_toolset import (
+                    sanitize_a2ui_surfaces_for_history,
+                )
+
                 finance_receipt = native_finance_receipt_kind(part.function_response.response)
+                a2ui_surfaces = sanitize_a2ui_surfaces_for_history(part.function_response.response)
                 part.function_response.response = {
                     "content_redacted": True,
                     **({"financeHistoryReceipt": finance_receipt} if finance_receipt else {}),
+                    **({"a2uiHistorySurfaces": a2ui_surfaces} if a2ui_surfaces else {}),
                 }
             if part.thought and part.text:
                 part.text = None

@@ -1023,6 +1023,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing a file schedule for your review.",
     activity: "Preparing a file schedule",
   },
+  propose_pod_schedule: {
+    label: "Schedules",
+    message: "Preparing a recurring schedule for your review.",
+    activity: "Preparing a recurring schedule",
+  },
   propose_goal_plan: {
     label: "Goal plan",
     message: "Preparing a goal plan for you to review.",
@@ -1920,14 +1925,19 @@ async function streamAgentChatAttempt(input: {
     return { mcpConfigurations };
   };
   const nativeResume = recovered?.transport === "native-adk-v1";
-  const officialNative = process.env.NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT === "1";
-  // A Dev browser may try Finance visuals only against a private runtime that
-  // advertises the installed preview. Ordinary releases still use the SDK gate.
-  const devFinanceVisuals = !officialNative && process.env.NEXT_PUBLIC_APP_ENV === "dev" &&
+  const officialNative =
+    process.env.NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT === "1" ||
+    (process.env.NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT !== "0" && Boolean(handlers.onNativeOutput));
+  // A Dev browser with explicit NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT=0 may still probe
+  // the legacy Finance visual preview; all normal builds activate Native ADK + A2UI
+  // whenever the private pod advertises nativeAdkChatVersion === 1.
+  const devFinanceVisuals = !officialNative &&
+    process.env.NEXT_PUBLIC_APP_ENV === "dev" &&
     input.mainChat === true && Boolean(handlers.onNativeOutput);
   // Candidate rollout: existing placements and unsupported continuation types
   // keep their current transport until their native contracts are available.
   const nativeFreshTurn = (officialNative || devFinanceVisuals) &&
+    Boolean(input.vaultKey && input.vaultOwnerToken) &&
     !recovered && !input.attachments?.length && !input.consentContinuation && !input.financeShare &&
     !input.feedAttention && !input.personSelectionHandle && !input.gmailInformationRequestWorkflowId &&
     !input.driveSearchSelection && !input.pendingEmailDraft && !input.emailMemoryProjection &&
@@ -1950,7 +1960,8 @@ async function streamAgentChatAttempt(input: {
       assertTurnSessionCurrent();
       const approval = recovered?.approval;
       const runId = crypto.randomUUID();
-      const portfolio = visualMode && !recovered && input.vaultKey && input.vaultOwnerToken
+      const portfolio = (Boolean(visualMode) || (input.mainChat === true && Boolean(handlers.onNativeOutput))) &&
+        !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
         : undefined;
       const wireMediaAttachments = input.mediaAttachments?.length
@@ -2933,7 +2944,7 @@ async function streamAgentChatAttempt(input: {
           return;
         }
       }
-      const safeArgs = toolCallName === "propose_file_schedule" || toolCallName === "propose_goal_plan" || toolCallName === "propose_location_action"
+      const safeArgs = toolCallName === "propose_file_schedule" || toolCallName === "propose_pod_schedule" || toolCallName === "propose_goal_plan" || toolCallName === "propose_location_action"
         ? {} : privateToolProgressArgs(toolCallName, toolCallArgs);
       toolArgs.set(event.toolCallId, safeArgs);
       handlers.onToolWaiting?.(
