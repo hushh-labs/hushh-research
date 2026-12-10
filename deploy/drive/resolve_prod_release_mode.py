@@ -15,15 +15,27 @@ PROJECT = "hushh-pda"
 CANDIDATE_SECRET = re.compile(
     r"BACKEND_RUNTIME_CONFIG_JSON_DRIVE_[1-9][0-9]*_[1-9][0-9]*\Z"
 )
-DRIVE_FLAGS = (
+DRIVE_FEATURE_FLAGS = (
     "google_drive_connection",
     "google_drive_live",
     "google_drive_picker",
     "drive_document_indexing",
     "drive_document_sharing",
     "google_drive_chat_reads",
+)
+DRIVE_FLAGS = (
+    *DRIVE_FEATURE_FLAGS,
     "connector_production_all_users",
 )
+
+
+def _valid_live_audience(runtime: dict[str, Any], all_users: str) -> bool:
+    cohort = str(runtime.get("connector_production_owner_cohort") or "").strip()
+    if all_users == "true":
+        return not cohort
+    if all_users == "false":
+        return bool(cohort)
+    return False
 
 
 class DriveReleaseStateError(RuntimeError):
@@ -61,8 +73,10 @@ def _active_state(revision: dict[str, Any], runtime: dict[str, Any]) -> bool:
     flags = {key: str(runtime.get(key) or "false").lower() for key in DRIVE_FLAGS}
     if any(value not in {"true", "false"} for value in flags.values()):
         raise DriveReleaseStateError("Serving backend Drive flags are ambiguous")
+    feature_values = {flags[key] for key in DRIVE_FEATURE_FLAGS}
+    all_users = flags["connector_production_all_users"]
     if drain == "true":
-        if set(flags.values()) == {"false"} and CANDIDATE_SECRET.fullmatch(secret_name):
+        if feature_values == {"false"} and CANDIDATE_SECRET.fullmatch(secret_name):
             resolver = run_path(
                 str(Path(__file__).with_name("resolve_protected_document_release.py"))
             )["resolve"]
@@ -72,13 +86,15 @@ def _active_state(revision: dict[str, Any], runtime: dict[str, Any]) -> bool:
                 raise DriveReleaseStateError("Serving hosted maintenance is inconsistent") from None
             if hosted["configured"]:
                 return False
-        if not CANDIDATE_SECRET.fullmatch(secret_name) or set(flags.values()) != {
-            "true"
-        }:
+        if (
+            not CANDIDATE_SECRET.fullmatch(secret_name)
+            or feature_values != {"true"}
+            or not _valid_live_audience(runtime, all_users)
+        ):
             raise DriveReleaseStateError("Serving live Drive release is incomplete")
         return True
     if (
-        any(value == "true" for value in flags.values())
+        any(value == "true" for value in feature_values)
         or (
             secret_name != "BACKEND_RUNTIME_CONFIG_JSON"
             and not CANDIDATE_SECRET.fullmatch(secret_name)
