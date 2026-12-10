@@ -37,7 +37,7 @@ from typing import Any
 
 from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
-from hushh_mcp.services import mail_related, mail_repeats
+from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
 from hushh_mcp.services.mail_overview import (
@@ -129,7 +129,8 @@ def _plain_clip(value: Any, limit: int) -> str | None:
     if not text or _URLISH.search(text) or _MARKUP.search(text):
         return None
     if len(text) > limit:
-        text = text[: limit - 1].rstrip() + "…"
+        # Never in the middle of a word or a claim: a clipped line is re-verified by the caller.
+        text = mail_card_copy.clip_at_boundary(text, limit)
     return text
 
 
@@ -897,10 +898,45 @@ def _verify_obligation(
     priority, downgraded = clean_priority(
         raw.get("priority"), allowed_numbers=_numbers(thread_text), plain=plain
     )
+    # A sum of money the mail states: from the quotes first, else the one sum the whole message names.
+    amounts = mail_card_copy.stated_amounts(" ".join(quote for _m, quote in evidence))
+    if not amounts:
+        sole = mail_card_copy.sole_amount(f"{primary.subject or ''}\n{primary.text}")
+        amounts = [sole] if sole else []
+    due_day = date.fromisoformat(due_out["date"]) if due_out else None
+    due_label = due_out["label"] if due_out else None
+    # The model's own summary is used only when it is grounded and finished (who asked, the stated sum,
+    # the stated date, no day-relative word); otherwise it is written here from the verified parts.
+    proposed = _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX)
+    if proposed and not (
+        _numbers(proposed) <= (quoted | _numbers(primary.haystack))
+        and _reason_is_supported(proposed, evidence)
+    ):
+        proposed = None
+    summary, summary_is_models = mail_card_copy.finished_summary(
+        proposed,
+        person=primary.person,
+        kind=kind,
+        due=due_day,
+        due_label=due_label,
+        amounts=amounts,
+        term=term,
+    )
+    # "Today", "overdue" and "in 3 days" are true only on the day they were written; the brief is read
+    # later. A reason that says one is replaced by one that states its dates.
+    reason_repaired = mail_card_copy.has_relative_day(reason)
+    if reason_repaired:
+        reason = mail_card_copy.compose_reason(
+            person=primary.person, kind=kind, asked_on=primary.at.date(), due_label=due_label
+        )
     return {
         "kind": kind,
         "title": title,
         "reason": reason,
+        "summary": summary,
+        "_summary_written": not summary_is_models,
+        "_reason_repaired": reason_repaired,
+        "asked_role": primary.owner_role,
         "priority": priority,
         "_downgraded": downgraded,
         "context": context,
@@ -933,6 +969,7 @@ def _obligation_out(item: dict[str, Any], *, owner_user_id: str, account: str) -
         "kind": item["kind"],
         "title": item["title"],
         "reason": item["reason"],
+        "summary": item["summary"],
         "priority": item["priority"],
         "due": item["due"],
         "term": item["term"],
@@ -970,6 +1007,8 @@ def _card(
         "kind": lead["kind"],
         "title": lead["title"],
         "reason": lead["reason"],
+        "summary": lead["summary"],
+        "asked_role": lead["asked_role"],
         "priority": weightiest["priority"],
         "context": lead["context"],
         "person": lead["person"],
@@ -1235,6 +1274,9 @@ def verify_items(
     the caller must not record it as having nothing for the owner.
     """
     rejected: dict[str, int] = {}
+    # What was kept but finished by code (a summary written, a reason that said "today" replaced), by
+    # kind. A repair is not a rejection: nothing was dropped.
+    repaired: dict[str, int] = {}
     # Reason codes by the conversation alias they were about (None: not about one). Codes only.
     reasons: dict[str | None, set[str]] = {}
     incomplete: set[str] = set()
@@ -1257,6 +1299,12 @@ def verify_items(
             continue
         if checked.pop("_downgraded", False):
             rejected["priority_unsupported"] = rejected.get("priority_unsupported", 0) + 1
+        for flag, name in (
+            ("_summary_written", "summary_written_by_code"),
+            ("_reason_repaired", "reason_had_relative_day"),
+        ):
+            if checked.pop(flag, False):
+                repaired[name] = repaired.get(name, 0) + 1
         same = (checked["_thread"], checked["kind"], norm(checked["title"]))
         if same in seen:
             rejected["duplicate_obligation"] = rejected.get("duplicate_obligation", 0) + 1
@@ -1311,7 +1359,15 @@ def verify_items(
         card["_sort"] = (due_day, 0 if marks.get("starred") else 1, recency)
     attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
     open_threads = {card["_thread"] for card in attention}
-    open_days = {(card["_thread"], card["due"]["date"]) for card in attention if card.get("due")}
+    # Every open request of a conversation guards its own day, not only the one the card leads with: a
+    # conversation that asks for two things holds two days, and a reminder for the second is that request,
+    # not a second item (and it would otherwise be shown a day early, as the suggested reminder day).
+    open_days = {
+        (card["_thread"], obligation["due"]["date"])
+        for card in attention
+        for obligation in card["obligations"]
+        if obligation["status"] == "open" and obligation.get("due")
+    }
 
     updates: list[dict[str, Any]] = []
     updated: set[str] = set()
@@ -1438,6 +1494,7 @@ def verify_items(
         "links": links,
         "closings": closings,
         "rejected": rejected,
+        "repaired": repaired,
         "reasons": {key: sorted(codes) for key, codes in reasons.items()},
         "incomplete": sorted(incomplete),
         "flagged": flagged,
@@ -1460,7 +1517,8 @@ def verify_brief(
     """
     checked = verify_items(raw, packet, owner_user_id=owner_user_id, account=account, seal=seal)
     # The same ask in several conversations is one card here, read time only (see mail_repeats).
-    attention, updates = mail_repeats.merge_repeats(checked["attention"]), checked["updates"]
+    attention = mail_repeats.merge_repeats(checked["attention"])
+    updates = mail_repeats.merge_update_repeats(checked["updates"])
     if len(attention) != len(checked["attention"]):
         attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
     for item in attention + updates:
@@ -1471,6 +1529,7 @@ def verify_brief(
         "attention": attention,
         "updates": updates,
         "rejected": checked["rejected"],
+        "repaired": checked["repaired"],
         "incomplete": checked["incomplete"],
     }
 
@@ -1651,6 +1710,10 @@ async def build_brief(
         # Counts by reason only. No quote, subject or address is ever logged.
         _logger.info(
             "one.mail_overview.brief_rejected %s", json.dumps(result["rejected"], sort_keys=True)
+        )
+    if result["repaired"]:
+        _logger.info(
+            "one.mail_overview.brief_repaired %s", json.dumps(result["repaired"], sort_keys=True)
         )
     payload = {key: result[key] for key in ("attention", "updates", "incomplete")}
     _cache.put(key, stamp, payload)
