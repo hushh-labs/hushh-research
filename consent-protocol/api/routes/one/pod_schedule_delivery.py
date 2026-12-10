@@ -7,7 +7,6 @@ from starlette.concurrency import run_in_threadpool
 
 from api.routes.one.pod_identity_auth import verify_pod_request
 from api.routes.one.pod_scheduled_tasks import PrivateScheduleRoute
-from db.db_client import get_db
 from hushh_mcp.services.dev_simulation_guard import deploy_lane
 from hushh_mcp.services.hosted_ace_placement import retained_hosted_ace_placement
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
@@ -74,7 +73,6 @@ async def publish_scheduled_run_notice(
     try:
         await run_in_threadpool(
             enqueue_scheduled_run_notice,
-            get_db(),
             body,
             user_id=row["user_id"],
             pod_id=verified.hushh_id,

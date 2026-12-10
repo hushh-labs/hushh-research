@@ -6,7 +6,7 @@ import json
 import os
 import time
 from datetime import UTC, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +14,9 @@ from sqlalchemy import text
 
 from hushh_mcp.services.hosted_ace_placement import retained_hosted_ace_placement
 from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+if TYPE_CHECKING:
+    from db.db_client import DatabaseClient
 
 NOTICE_PATH = "/api/one/pod/schedule-delivery/notice"
 NOTICE_KIND = "scheduled_run"
@@ -56,12 +59,12 @@ def _current_dev_placement(conn, user_id: str, pod_id: str, key_id: str | None =
 
 
 def enqueue_scheduled_run_notice(
-    db,
     notice: ScheduledRunNotice,
     *,
     user_id: str,
     pod_id: str,
     key_id: str,
+    db: DatabaseClient | None = None,
 ) -> None:
     from hushh_mcp.services.account_deletion_lifecycle_service import (
         AccountDeletionLifecycleService,
@@ -77,6 +80,10 @@ def enqueue_scheduled_run_notice(
         [notice.schedule_id, notice.transition, notice.transition_id, pod_id],
         separators=(",", ":"),
     )
+    if db is None:
+        from db.db_client import get_db
+
+        db = get_db()
     with db.engine.begin() as conn:
         AccountDeletionLifecycleService.lock_user_writes_in_transaction(conn, user_ids=[user_id])
         if not _current_dev_placement(conn, user_id, pod_id, key_id):
@@ -97,7 +104,7 @@ def enqueue_scheduled_run_notice(
         conn.execute(text("SELECT pg_notify('system_push_ready','')"))
 
 
-def scheduled_run_notice_source(conn, event: dict) -> dict | None:
+def scheduled_run_notice_source(conn, event: dict) -> dict[str, str] | None:
     try:
         schedule_id, transition, transition_id, pod_id = json.loads(event["source_revision"])
         notice = ScheduledRunNotice(

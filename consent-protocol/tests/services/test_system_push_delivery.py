@@ -381,10 +381,12 @@ def test_scheduled_run_notice_uses_one_opaque_web_delivery_for_the_active_pod(pu
         settled_at=int(time.time()),
     )
     with pytest.raises(ScheduleRefused, match="SCHEDULE_NOTICE_PLACEMENT_REFUSED"):
-        enqueue_scheduled_run_notice(db, notice, user_id=owner, pod_id=pod, key_id="replaced-key")
+        enqueue_scheduled_run_notice(
+            notice, user_id=owner, pod_id=pod, key_id="replaced-key", db=db
+        )
     assert sql(db, "SELECT status FROM system_push_outbox") == []
-    enqueue_scheduled_run_notice(db, notice, user_id=owner, pod_id=pod, key_id=key)
-    enqueue_scheduled_run_notice(db, notice, user_id=owner, pod_id=pod, key_id=key)
+    enqueue_scheduled_run_notice(notice, user_id=owner, pod_id=pod, key_id=key, db=db)
+    enqueue_scheduled_run_notice(notice, user_id=owner, pod_id=pod, key_id=key, db=db)
     assert pushes.dispatch_system_pushes(db) == 1
     assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "sent"}]
     assert [message.token for message in db.sent] == ["browser"]

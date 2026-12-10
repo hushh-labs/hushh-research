@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import logging
 import uuid
+from typing import cast
 from urllib.parse import urlencode
 
 from sqlalchemy import text
@@ -108,7 +109,8 @@ def _source(conn, event: dict) -> dict | None:
     """Recheck live authority, including the exact request/membership epoch."""
     kind = event["source_kind"]
     if kind == NOTICE_KIND:
-        return scheduled_run_notice_source(conn, event)
+        # The notice reader is outside mypy's import set.
+        return cast("dict[str, str] | None", scheduled_run_notice_source(conn, event))
     params = {
         "source": event["source_id"],
         "user": event["recipient_user_id"],
