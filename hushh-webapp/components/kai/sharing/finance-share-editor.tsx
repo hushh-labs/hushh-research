@@ -1,5 +1,5 @@
 "use client";
-import type { ComponentProps } from "react";
+import { Children, isValidElement, useId, type ComponentProps, type ReactNode } from "react";
 import { OnboardingStepper } from "@/components/app-ui/onboarding-stepper";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import { SectionLabel } from "@/components/app-ui/typography";
@@ -25,24 +25,51 @@ const sectionLabel = {
   note: "Your note",
 };
 
-function DurationSelect({ className, style, ...props }: ComponentProps<"select">) {
+function selectedOptionLabel(children: ReactNode, value: ComponentProps<"select">["value"]): string {
+  const target = value === undefined || value === null ? "" : String(value);
+  let fallback = "";
+  let matched = "";
+  Children.forEach(children, (child) => {
+    if (!isValidElement<{ value?: string | number; children?: ReactNode }>(child)) return;
+    if (child.type !== "option") return;
+    const label =
+      typeof child.props.children === "string" || typeof child.props.children === "number"
+        ? String(child.props.children)
+        : "";
+    if (!fallback && label) fallback = label;
+    const optionValue = child.props.value !== undefined ? String(child.props.value) : label;
+    if (!matched && optionValue === target) {
+      matched = label;
+    }
+  });
+  return matched || fallback;
+}
+
+function DurationSelect({ className, style, children, value, defaultValue, ...props }: ComponentProps<"select">) {
+  const displayLabel = selectedOptionLabel(children, value ?? defaultValue);
   return (
-    <span className={cn("relative block", className)}>
+    <span
+      className={cn(
+        INPUT_CLASSNAME,
+        "relative flex items-center justify-between gap-2 pe-3",
+        "has-[:focus-visible]:border-[color:var(--app-accent)] has-[:focus-visible]:ring-[color:var(--app-focus-ring)] has-[:focus-visible]:ring-[3px]",
+        "has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50",
+        className,
+      )}
+      style={style}
+    >
+      <span aria-hidden="true" className="min-w-0 flex-1 truncate">
+        {displayLabel}
+      </span>
+      <ChevronDown className="pointer-events-none size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <select
         {...props}
-        style={{
-          appearance: "none",
-          WebkitAppearance: "none",
-          MozAppearance: "none",
-          backgroundImage: "none",
-          ...style,
-        }}
-        className={cn(
-          INPUT_CLASSNAME,
-          "appearance-none bg-none pr-9 [-moz-appearance:none] [-webkit-appearance:none]",
-        )}
-      />
-      <ChevronDown className="pointer-events-none absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        value={value}
+        defaultValue={defaultValue}
+        className="absolute inset-0 z-10 h-full w-full cursor-pointer appearance-none border-0 bg-transparent opacity-0 outline-none disabled:cursor-not-allowed"
+      >
+        {children}
+      </select>
     </span>
   );
 }
@@ -84,6 +111,7 @@ export function FinanceShareEditor({
     setCustomUnit,
     expiryAllowed,
   } = flow;
+  const accessEndsId = useId();
   const modeButtons = (
     <div className={styles.mode}>
       <button
@@ -226,9 +254,12 @@ export function FinanceShareEditor({
           </SectionLabel>
           <div className={styles.optionBody}>
             {modeButtons}
-            <label className="mt-5 block text-sm">
-              Access ends
+            <div className="mt-5">
+              <label htmlFor={accessEndsId} className="block text-sm">
+                Access ends
+              </label>
               <DurationSelect
+                id={accessEndsId}
                 className="mt-2"
                 value={durationChoice}
                 onChange={(e) => setDurationChoice(e.target.value)}
@@ -243,7 +274,7 @@ export function FinanceShareEditor({
                   <option value="until_stopped">When I stop sharing</option>
                 ) : null}
               </DurationSelect>
-            </label>
+            </div>
             {durationChoice === "custom" ? (
               <fieldset className="mt-3">
                 <legend className={styles.caption}>Custom duration</legend>
