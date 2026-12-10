@@ -49,6 +49,7 @@ export function parseArgs(argv) {
     track: "internal",
     sha: null,
     dryRun: false,
+    changesNotSentForReview: false,
     notes: "",
     watch: true,
   };
@@ -64,8 +65,8 @@ export function parseArgs(argv) {
         break;
       case "--track":
         options.track = argv[++index] ?? "";
-        if (!["internal", "production"].includes(options.track)) {
-          fail("Track must be internal or production.");
+        if (!["internal", "internalsharing", "production"].includes(options.track)) {
+          fail("Track must be internal, internalsharing, or production.");
         }
         break;
       case "--sha":
@@ -73,6 +74,9 @@ export function parseArgs(argv) {
         break;
       case "--dry-run":
         options.dryRun = true;
+        break;
+      case "--changes-not-sent-for-review":
+        options.changesNotSentForReview = true;
         break;
       case "--notes":
         options.notes = argv[++index] ?? "";
@@ -84,7 +88,7 @@ export function parseArgs(argv) {
       case "-h":
         console.log(
           "Usage: node scripts/release/dispatch-android-playstore.mjs " +
-            "[--backend <stage_dark|uat|production>] [--track <internal|production>] [--sha <green-main-sha>] [--dry-run] [--notes <text>] [--no-watch]",
+            "[--backend <stage_dark|uat|production>] [--track <internal|internalsharing|production>] [--sha <green-main-sha>] [--dry-run] [--changes-not-sent-for-review] [--notes <text>] [--no-watch]",
         );
         process.exit(0);
         break;
@@ -222,6 +226,7 @@ async function main() {
     track: options.track,
     sha,
     dry_run: String(options.dryRun),
+    changes_not_sent_for_review: String(options.changesNotSentForReview),
   };
   if (options.notes) inputs.notes = options.notes;
   const dispatch = run(
