@@ -10034,6 +10034,8 @@ def test_list_eligible_location_recipients_filters_blocked_peers(monkeypatch):
 def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
     service = OneLocationAgentService()
     sqls: list[str] = []
+    events: list[dict[str, object]] = []
+    notifications: list[dict[str, object]] = []
 
     def _fake_many(sql, params=None):
         text = str(sql)
@@ -10043,14 +10045,66 @@ def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
         return []
 
     monkeypatch.setattr(service, "_execute_many", _fake_many)
-    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_identity_row",
+        lambda uid: {
+            "user_id": uid,
+            "display_name": "Bryan" if uid == "owner_1" else "Alka",
+        },
+    )
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **kwargs: notifications.append(kwargs) or True,
+    )
     res = service.stop_emergency_sos(owner_user_id="owner_1")
     assert res["status"] == "sos_stopped"
     assert res["revokedCount"] == 1
     assert res["revokedGrantIds"] == ["g_sos_1"]
     assert res["notifiedRecipients"] == 1
     # Guard boundary: SQL restricts revocation strictly to SOS/emergency grants, never normal live shares.
-    assert any("share_kind', '') = 'sos'" in q and "'emergency_override'" in q for q in sqls)
+    assert any(
+        "share_kind', '') = 'sos'" in q and "'sos_panic'" in q and "'emergency_override'" in q
+        for q in sqls
+    )
+    # Each revoked SOS grant emits location_share_revoked + SMS stop push like revoke_grant.
+    revoked_events = [e for e in events if e.get("event_type") == "location_share_revoked"]
+    assert len(revoked_events) == 1
+    assert revoked_events[0]["grant_id"] == "g_sos_1"
+    assert revoked_events[0]["recipient_user_id"] == "u_alka"
+    assert revoked_events[0]["metadata"]["share_kind"] == "sos"
+    assert revoked_events[0]["required"] is True
+    assert len(notifications) == 1
+    assert notifications[0]["user_id"] == "u_alka"
+    assert notifications[0]["notification_type"] == "location_share_revoked"
+    assert notifications[0]["title"] == "SMS location sharing stopped"
+    assert notifications[0]["data"]["grant_id"] == "g_sos_1"
+    assert notifications[0]["data"]["share_kind"] == "sos"
+
+
+def test_stop_emergency_sos_is_idempotent_when_no_active_sos_grants_exist(monkeypatch):
+    service = OneLocationAgentService()
+    events: list[dict[str, object]] = []
+    notifications: list[dict[str, object]] = []
+
+    monkeypatch.setattr(service, "_execute_many", lambda sql, params=None: [])
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **kwargs: notifications.append(kwargs) or True,
+    )
+    res = service.stop_emergency_sos(owner_user_id="owner_1")
+    assert res == {
+        "status": "sos_stopped",
+        "revokedCount": 0,
+        "revokedGrantIds": [],
+        "notifiedRecipients": 0,
+    }
+    assert [e for e in events if e.get("event_type") == "location_share_revoked"] == []
+    assert notifications == []
 
 
 def test_run_sos_dry_run_test_sends_no_location_and_alerts_no_contacts(monkeypatch):

@@ -48,7 +48,6 @@ import {
   StatusPill,
   TaskFlowHeader,
 } from "@/lib/morphy-ux/ui/surface-primitives";
-import { stopSosShares } from "@/lib/one-location/command-sos";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
@@ -57,7 +56,6 @@ import { OneLocationService } from "@/lib/one-location/service";
 import {
   clearSosIncident,
   loadSosIncident,
-  mergeSosGrantIds,
   reconcileSosIncident,
   saveSosIncident,
   type SosIncident,
@@ -558,42 +556,16 @@ export function SaveMySoul() {
 
   const stop = useCallback(async () => {
     if (!vaultOwnerToken || busy) return;
-    const grantIds = mergeSosGrantIds(
-      incident,
-      activeSosGrants.map((grant) => grant.id),
-    );
-    if (!grantIds.length) {
-      clearSosIncident();
-      setIncident(null);
-      return;
-    }
     setBusy("stop");
     try {
-      const outcome = await stopSosShares({
-        grantIds,
-        revoke: (grantId) =>
-          OneLocationService.revokeGrant({ vaultOwnerToken, grantId }),
-      });
-      if (outcome.unresolved.length === 0) {
-        clearSosIncident();
-        setIncident(null);
-        setVoiceSos(null);
-        setTapDelivery(null);
-        morphyToast.success(
-          "Save My Soul stopped. Your live location is no longer shared.",
-        );
-      } else {
-        const remaining: SosIncident = {
-          grantIds: outcome.unresolved,
-          startedAt: incident?.startedAt ?? new Date().toISOString(),
-          ...(userId ? { ownerUserId: userId } : {}),
-        };
-        saveSosIncident(remaining);
-        setIncident(remaining);
-        morphyToast.warning(
-          `${outcome.unresolved.length} ${outcome.unresolved.length === 1 ? "share is" : "shares are"} still live. Try again.`,
-        );
-      }
+      await OneLocationService.stopEmergencySos(vaultOwnerToken);
+      clearSosIncident();
+      setIncident(null);
+      setVoiceSos(null);
+      setTapDelivery(null);
+      morphyToast.success(
+        "Save My Soul stopped. Your live location is no longer shared.",
+      );
       await load({ invalidate: true });
     } catch (caught) {
       morphyToast.error(
@@ -604,7 +576,7 @@ export function SaveMySoul() {
     } finally {
       if (mountedRef.current) setBusy(null);
     }
-  }, [activeSosGrants, busy, incident, load, userId, vaultOwnerToken]);
+  }, [busy, load, vaultOwnerToken]);
 
   return (
     <section className="space-y-5" data-testid="one-location-sos">

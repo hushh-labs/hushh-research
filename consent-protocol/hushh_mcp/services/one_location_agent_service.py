@@ -13188,37 +13188,82 @@ class OneLocationAgentService:
 
     def stop_emergency_sos(self, *, owner_user_id: str) -> dict[str, Any]:
         """Immediately stop all active SOS and emergency_override shares (LOC-056)."""
-        rows = self._execute_many(
-            """
-            UPDATE one_location_share_grants
-            SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
-            WHERE owner_user_id = :owner_user_id
-              AND status = 'active'
-              AND (
-                COALESCE(metadata->>'share_kind', '') = 'sos'
-                OR COALESCE(metadata->>'reason', '') IN ('sos', 'emergency_override')
-              )
-            RETURNING id, recipient_user_id
-            """,
-            {"owner_user_id": owner_user_id},
-        )
-        stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
-        recipient_ids = sorted(
-            {str(r.get("recipient_user_id") or "") for r in rows if r.get("recipient_user_id")}
-        )
-        try:
-            self._insert_event(
-                owner_user_id=owner_user_id,
-                actor_user_id=owner_user_id,
-                event_type="location_sos_safe_stopped",
-                metadata={
-                    "stopped_grant_count": len(stopped_ids),
-                    "notified_recipient_count": len(recipient_ids),
-                },
-                required=False,
+        with self._event_bound_writer():
+            rows = self._execute_many(
+                """
+                UPDATE one_location_share_grants
+                SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+                WHERE owner_user_id = :owner_user_id
+                  AND status = 'active'
+                  AND (
+                    COALESCE(metadata->>'share_kind', '') = 'sos'
+                    OR COALESCE(metadata->>'reason', '') IN ('sos', 'sos_panic', 'emergency_override')
+                  )
+                RETURNING id, recipient_user_id
+                """,
+                {"owner_user_id": owner_user_id},
             )
-        except Exception:  # noqa: BLE001
-            logger.warning("one_location.sos.safe_stop_audit_failed")
+            stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
+            recipient_ids = sorted(
+                {str(r.get("recipient_user_id") or "") for r in rows if r.get("recipient_user_id")}
+            )
+            owner_label = (
+                _identity_notification_label(self._identity_row(owner_user_id)) if rows else ""
+            )
+            revoked_notifications: list[tuple[str, str, str]] = []
+            for row in rows:
+                grant_id = str(row.get("id") or "")
+                recipient_user_id = str(row.get("recipient_user_id") or "") or None
+                if not grant_id:
+                    continue
+                recipient_label = _identity_notification_label(
+                    self._identity_row(recipient_user_id) if recipient_user_id else None
+                )
+                self._insert_event(
+                    owner_user_id=owner_user_id,
+                    actor_user_id=owner_user_id,
+                    recipient_user_id=recipient_user_id,
+                    grant_id=grant_id,
+                    event_type="location_share_revoked",
+                    metadata={
+                        "reason": "owner_revoke",
+                        "counterpart_label": recipient_label,
+                        "share_kind": "sos",
+                    },
+                    required=True,
+                )
+                if recipient_user_id:
+                    revoked_notifications.append((grant_id, recipient_user_id, recipient_label))
+            try:
+                self._insert_event(
+                    owner_user_id=owner_user_id,
+                    actor_user_id=owner_user_id,
+                    event_type="location_sos_safe_stopped",
+                    metadata={
+                        "stopped_grant_count": len(stopped_ids),
+                        "notified_recipient_count": len(recipient_ids),
+                    },
+                    required=False,
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.sos.safe_stop_audit_failed")
+        for grant_id, recipient_user_id, recipient_label in revoked_notifications:
+            self._send_metadata_notification(
+                user_id=recipient_user_id,
+                notification_type="location_share_revoked",
+                title="SMS location sharing stopped",
+                body=f"{owner_label} stopped sharing their location with you over SMS.",
+                notification_tag=f"one-location-revoked:{grant_id}",
+                request_url=_one_location_url(grantId=grant_id, section="shared"),
+                data={
+                    "grant_id": grant_id,
+                    "owner_user_id": owner_user_id,
+                    "owner_display_label": owner_label,
+                    "recipient_user_id": recipient_user_id,
+                    "recipient_display_label": recipient_label,
+                    "share_kind": "sos",
+                },
+            )
         return {
             "status": "sos_stopped",
             "revokedCount": len(stopped_ids),

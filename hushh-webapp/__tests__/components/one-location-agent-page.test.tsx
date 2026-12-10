@@ -90,6 +90,7 @@ const {
   mockSendSosEmails,
   mockViewEnvelope,
   mockRevokeGrant,
+  mockStopEmergencySos,
   mockShortenGrant,
   mockSetGrantDuration,
   mockRequestAccess,
@@ -162,6 +163,7 @@ const {
   mockSendSosEmails: vi.fn(),
   mockViewEnvelope: vi.fn(),
   mockRevokeGrant: vi.fn(),
+  mockStopEmergencySos: vi.fn(),
   mockShortenGrant: vi.fn(),
   mockSetGrantDuration: vi.fn(),
   mockRequestAccess: vi.fn(),
@@ -477,6 +479,7 @@ vi.mock("@/lib/one-location/service", () => ({
       .mockResolvedValue({ background: "unavailable" }),
     viewEnvelope: mockViewEnvelope,
     revokeGrant: mockRevokeGrant,
+    stopEmergencySos: mockStopEmergencySos,
     shortenGrant: mockShortenGrant,
     setGrantDuration: mockSetGrantDuration,
     requestAccess: mockRequestAccess,
@@ -1120,7 +1123,7 @@ describe("OneLocationAgentPage", () => {
     vi.clearAllMocks();
     // Clear queued one-shot responses before reinstalling these defaults.
     for (const mock of [
-      mockGetState, mockCaptureCurrentPosition, mockCreateGrant, mockRevokeGrant,
+      mockGetState, mockCaptureCurrentPosition, mockCreateGrant, mockRevokeGrant, mockStopEmergencySos,
       mockViewEnvelope, mockReverseGeocode, mockGetCircle, mockListRecipientsPage,
     ]) mock.mockReset();
     // The shared store, holding a fix measured now — what a session with a
@@ -1356,6 +1359,12 @@ describe("OneLocationAgentPage", () => {
       sourcePlatform: "web",
     });
     mockRevokeGrant.mockResolvedValue({});
+    mockStopEmergencySos.mockResolvedValue({
+      status: "sos_stopped",
+      revokedCount: 0,
+      revokedGrantIds: [],
+      notifiedRecipients: 0,
+    });
     mockShortenGrant.mockResolvedValue({});
     mockSetGrantDuration.mockResolvedValue({});
     mockRequestAccess.mockResolvedValue({});
@@ -4972,7 +4981,15 @@ describe("OneLocationAgentPage", () => {
     const smsGrant = { ...baseState.ownerGrants[0]!, id: "grant_email_pending", shareKind: "sos", expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString() };
     let active = false;
     mockCreateGrant.mockImplementation(async () => { active = true; return smsGrant; });
-    mockRevokeGrant.mockImplementation(async () => { active = false; return { ...smsGrant, status: "revoked" }; });
+    mockStopEmergencySos.mockImplementation(async () => {
+      active = false;
+      return {
+        status: "sos_stopped",
+        revokedCount: 1,
+        revokedGrantIds: [smsGrant.id],
+        notifiedRecipients: 1,
+      };
+    });
     mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: active ? [smsGrant] : [] }));
     let finishEmail!: (value: { emailed: number; attempted: number; configured: boolean; withoutEmail: string[] }) => void;
     mockSendSosEmails.mockReturnValueOnce(new Promise((resolve) => { finishEmail = resolve; }));
@@ -4988,7 +5005,7 @@ describe("OneLocationAgentPage", () => {
     expect(stop).toBeEnabled();
     fireEvent.click(stop);
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Stop SMS alert?" })).getByRole("button", { name: "Stop alert" }));
-    await waitFor(() => expect(mockRevokeGrant).toHaveBeenCalled());
+    await waitFor(() => expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull());
     const calls = vi.mocked(toast.success).mock.calls.length;
     await act(async () => finishEmail({ emailed: 1, attempted: 1, configured: true, withoutEmail: [] }));
@@ -5061,7 +5078,15 @@ describe("OneLocationAgentPage", () => {
     const smsGrant = { ...baseState.ownerGrants[0]!, id: "grant_new", shareKind: "sos", expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString() };
     let alertActive = false;
     mockCreateGrant.mockImplementation(async () => { alertActive = true; return smsGrant; });
-    mockRevokeGrant.mockImplementation(async () => { alertActive = false; return { ...smsGrant, status: "revoked" }; });
+    mockStopEmergencySos.mockImplementation(async () => {
+      alertActive = false;
+      return {
+        status: "sos_stopped",
+        revokedCount: 1,
+        revokedGrantIds: [smsGrant.id],
+        notifiedRecipients: 1,
+      };
+    });
     mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: alertActive ? [smsGrant] : [] }));
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
@@ -5082,7 +5107,7 @@ describe("OneLocationAgentPage", () => {
     expect(mockCreateGrant).toHaveBeenCalledTimes(grantsAfter);
     fireEvent.click(screen.getByRole("button", { name: "Stop SMS alert" }));
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Stop SMS alert?" })).getByRole("button", { name: "Stop alert" }));
-    await waitFor(() => expect(mockRevokeGrant).toHaveBeenCalled());
+    await waitFor(() => expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull());
   });
 
