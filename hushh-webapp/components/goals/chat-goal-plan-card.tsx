@@ -6,6 +6,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { GoalEditor } from "./goal-editor";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { resolveAppEnvironment } from "@/lib/app-env";
+import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { Button } from "@/lib/morphy-ux/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -26,6 +28,8 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
 }) {
   const { approaches, ...basePlan } = proposal;
   const [open, setOpen] = useState(false);
+  const [matchReview, setMatchReview] = useState<GoalTaskReview | null>(null);
+  const matchAvailable = resolveAppEnvironment() === "development";
   const [selection, setSelection] = useState("");
   const [draft, setDraft] = useState<GoalPlanInput | null>(null);
   const [submitted, setSubmitted] = useState<GoalPlanInput | null>(null);
@@ -61,6 +65,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
   function close() {
     if (!inFlight.current) {
       reviewVersion.current += 1;
+      setMatchReview(null);
       setOpen(false);
     }
     return true;
@@ -69,6 +74,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
   function backToApproaches() {
     if (inFlight.current || submitted) return;
     reviewVersion.current += 1;
+    setMatchReview(null);
     setDraft(null);
   }
 
@@ -110,17 +116,22 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
     setError(null);
     setSelection("");
     setDraft(approaches ? null : basePlan);
-    if (!approaches) void loadSavedTasks();
+    if (!approaches) {
+      setMatchReview(beginGoalTaskReview(credentials.userId));
+      void loadSavedTasks();
+    }
   }
 
   function reviewApproach() {
     if (!chosenApproach || !currentReview()()) return;
+    setMatchReview(beginGoalTaskReview(credentials.userId));
     setDraft({ ...basePlan, steps: chosenApproach.steps });
     void loadSavedTasks();
   }
 
   function completeSave(goalId: string) {
     setOpen(false);
+    setMatchReview(null);
     setTasks(null);
     settle({ kind: "goal", state: "saved", goalId });
   }
@@ -191,7 +202,8 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
     <div hidden={hidden && !outcome}>
       {outcome ? <ChatPlanningReceipt outcome={outcome} /> : !hidden ? (
         <ChatPlanningPreview kind="goal" title={proposal.title}
-          description={description}
+          description={matchAvailable && !approaches && !submitted ? description + ". " + GOAL_MATCH_DESCRIPTION : description}
+          reviewLabel={matchAvailable && !approaches && !submitted ? "Review with task suggestions" : undefined}
           onReview={openReview} onDismiss={() => settle({ kind: "goal", state: "dismissed" })} />
       ) : null}
       <Dialog modal open={open} onOpenChange={value => { if (!value) close(); }}>
@@ -212,7 +224,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
                     className="min-h-11 shrink-0" onClick={backToApproaches}>Change approach</Button>}
                 </div>
               ) : null}
-              <GoalEditor initial={submitted ?? draft} tasks={tasks ?? NO_SAVED_TASKS} owner={credentials}
+              <GoalEditor matchReview={submitted ? null : matchReview} initial={submitted ?? draft} tasks={tasks ?? NO_SAVED_TASKS} owner={credentials}
                 editing={false} saving={saving} error={error}
                 saveRecovery={submitted && !saving ? { checking, canRetry, onCheckStatus: () => void checkSaveStatus() } : undefined}
                 savedTasksState={tasks ? "ready" : tasksFailed ? "failed" : "loading"}
@@ -238,9 +250,12 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
                   );
                 })}
               </RadioGroup>
+              {matchAvailable ? <p className="text-sm text-muted-foreground">{GOAL_MATCH_DESCRIPTION}</p> : null}
               <div className="flex flex-wrap justify-end gap-2">
                 <Button type="button" variant="none" onClick={close}>Cancel</Button>
-                <Button type="button" disabled={!chosenApproach} onClick={reviewApproach}>Review selected approach</Button>
+                <Button type="button" disabled={!chosenApproach} onClick={reviewApproach}>
+                  {matchAvailable ? "Review approach with suggestions" : "Review selected approach"}
+                </Button>
               </div>
             </div>
           ) : null}

@@ -29,6 +29,7 @@ import {
   OpenEndedActionA2uiView,
   OpenEndedAskA2uiView,
 } from "@/components/agent/open-ended-fulfillment-card";
+import { A2uiSurfaceView, type A2uiSurfaceActionHandler } from "@/components/a2ui/a2ui-surface-view";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
 import { AgentTranscriptRevealContext } from "@/components/agent/agent-transcript-reveal";
 import { humanSharedLabel, type SharedWithMeCardItem } from "@/lib/agent/agui-structured-experiences";
@@ -137,6 +138,7 @@ export function AgentStructuredExperienceView(props: {
   onDownloadDriveNotes?: () => void;
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
+  onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
 }) {
   if (!props.experience || typeof props.experience.type !== "string") {
     return null;
@@ -164,6 +166,7 @@ function AgentStructuredExperienceBody({
   onDownloadDriveNotes,
   driveCompilation,
   onMailQuickAction,
+  onA2uiSurfaceAction,
 }: {
   experience: AgentStructuredExperience;
   conversationId?: string | null;
@@ -177,9 +180,23 @@ function AgentStructuredExperienceBody({
   onDownloadDriveNotes?: () => void;
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
+  onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
 }) {
   const selectPerson = useContext(AgentPersonSelectionContext);
   switch (experience.type) {
+    case "one.a2ui_surface.v1":
+      return (
+        <A2uiSurfaceView
+          surfaceId={experience.surfaceId}
+          surface={experience.surface}
+          allowFinanceShare={Boolean(allowPortfolioUpload)}
+          financeActionOfferId={allowPortfolioUpload ? experience.surfaceId : undefined}
+          onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
+          onSurfaceAction={onA2uiSurfaceAction}
+          onFollowUpPrompt={onMailQuickAction}
+          portfolioConversationId={conversationId ?? undefined}
+        />
+      );
     case "one.native_finance_receipt.v1":
       return <p className="ui-text-row-description">{experience.label}</p>;
     case "one.finance_top_gainers.v1":

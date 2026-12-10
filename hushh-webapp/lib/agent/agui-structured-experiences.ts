@@ -32,6 +32,14 @@ import {
   parseSensitiveCodeRevealExperience,
   type SensitiveCodeRevealExperience,
 } from "./sensitive-code-reveal";
+import { applyA2uiMessage, type A2uiSurface } from "@/lib/a2ui/surface-store";
+
+export const A2UI_SURFACE_EXPERIENCE_TYPE = "one.a2ui_surface.v1" as const;
+export type A2uiSurfaceExperience = {
+  type: typeof A2UI_SURFACE_EXPERIENCE_TYPE;
+  surfaceId: string;
+  surface: A2uiSurface;
+};
 
 export const SENSITIVE_CODE_REVEAL_EXPERIENCE_TYPE = "one.sensitive_code_reveal.v1" as const;
 
@@ -320,7 +328,8 @@ export type AgentStructuredExperience =
   | FinanceCardExperience
   | MailBriefExperience
   | ReceiptSetupExperience
-  | SensitiveCodeRevealExperience;
+  | SensitiveCodeRevealExperience
+  | A2uiSurfaceExperience;
 
 export type AgentStructuredExperienceWithPresentation = AgentStructuredExperience & {
   presentation?: AgentExperiencePresentation;
@@ -842,7 +851,23 @@ function parseTurnLocationPermissionDescriptor(
   };
 }
 
+function parseA2uiSurfaceDescriptor(content: unknown): A2uiSurfaceExperience | null {
+  const rec = asRecord(content);
+  if (!rec || !rec.message) return null;
+  const parsedMap = applyA2uiMessage(new Map(), rec.message);
+  if (parsedMap.size !== 1) return null;
+  const entry = [...parsedMap.entries()][0];
+  if (!entry) return null;
+  const [surfaceId, surface] = entry;
+  return {
+    type: A2UI_SURFACE_EXPERIENCE_TYPE,
+    surfaceId,
+    surface,
+  };
+}
+
 const EXPERIENCE_REGISTRY: Record<string, ExperienceParser> = {
+  [A2UI_SURFACE_EXPERIENCE_TYPE]: parseA2uiSurfaceDescriptor,
   [FINANCE_PORTFOLIO_EXPERIENCE_TYPE]: parseFinancePortfolio,
   [FINANCE_PORTFOLIO_UPLOAD_EXPERIENCE_TYPE]: parseFinancePortfolioUpload,
   [FINANCE_TOP_GAINERS_EXPERIENCE_TYPE]: parseFinanceTopGainers,

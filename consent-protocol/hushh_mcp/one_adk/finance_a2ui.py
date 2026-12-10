@@ -38,6 +38,7 @@ _FIXED_RECEIPTS = {
     "FinanceStockPreview": "analysis",
     "FinancePortfolioUpload": "upload",
     "FinancePlaidConnection": "plaid",
+    "PlaidCashFlow": "plaid",
 }
 _HISTORY_RECEIPTS = frozenset(_FIXED_RECEIPTS.values()).union(
     *(choices for _, choices in _CHOICE_FIELDS.values())

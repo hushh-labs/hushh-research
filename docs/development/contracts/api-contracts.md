@@ -445,6 +445,18 @@ Session-only lockdown pauses a due offline occurrence before its claim. An
 interrupted active claim requires review. The owner can explicitly resume a
 paused schedule after turning off lockdown.
 
+Sequence recurrence changes so every serving worker can read and honor the
+new sealed journal fields before the create and control endpoints can write
+them. The compatible reader is the rollback floor once the first new-format
+row is written. Clearing an exception later still leaves it in journal history.
+The reader preserves existing schedules' behavior when the fields are absent.
+
+For schedules with an explicit missed-run policy, a delivery that is at least
+five minutes late counts as missed. Skip advances to the next eligible slot.
+Run latest once delivers only the newest eligible missed slot within 24 hours.
+Both enforce the existing authorization end time and never replay a backlog.
+An explicitly paused series still skips elapsed slots on resume.
+
 An activated Dev Confidential Sandbox can advertise `files_via_schedule`
 when its schedule worker is configured and the owner has a current action grant.
 This flag applies to reviewed Files schedules. The normal Files background queue

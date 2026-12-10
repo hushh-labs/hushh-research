@@ -1566,6 +1566,7 @@ jobs:
         shell: bash
         env:
           PROD_CURATED_MCP_CONNECTORS: ${{ vars.CURATED_MCP_CONNECTORS_PROD || 'false' }}
+          CONNECTOR_PRODUCTION_OWNER_COHORT: ${{ vars.CONNECTOR_PRODUCTION_OWNER_COHORT_PROD || '' }}
           PRODUCTION_DRIVE_ACTIVE: ${{ steps.drive-mode.outputs.active }}
           CONSENT_CENTER_SUMMARY_V2_ENABLED: ${{ vars.CONSENT_CENTER_SUMMARY_V2_ENABLED || 'true' }}
           HUSSH_TRUSTED_DEVICE_ENABLED: ${{ vars.HUSSH_TRUSTED_DEVICE_ENABLED || 'false' }}
@@ -3997,6 +3998,7 @@ jobs:
           PRODUCTION_DRIVE_CANDIDATE_ONLY: "true"
           PRODUCTION_DRIVE_ACTIVE: ${{ steps.drive-mode.outputs.active }}
           PROD_CURATED_MCP_CONNECTORS: ${{ vars.CURATED_MCP_CONNECTORS_PROD || 'false' }}
+          CONNECTOR_PRODUCTION_OWNER_COHORT: ${{ vars.CONNECTOR_PRODUCTION_OWNER_COHORT_PROD || '' }}
           CONSENT_CENTER_SUMMARY_V2_ENABLED: ${{ vars.CONSENT_CENTER_SUMMARY_V2_ENABLED || 'true' }}
           HUSSH_TRUSTED_DEVICE_ENABLED: ${{ vars.HUSSH_TRUSTED_DEVICE_ENABLED || 'false' }}
           NEARBY_CHECK_IN_COHORT: ${{ inputs.nearby_check_in_cohort }}

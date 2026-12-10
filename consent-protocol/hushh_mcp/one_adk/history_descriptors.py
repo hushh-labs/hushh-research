@@ -15,6 +15,7 @@ from hushh_mcp.one_adk.history_projection import (
     _safe_turn_location_permission_descriptor,
     _safe_workspace_connector_setup_descriptor,
 )
+from hushh_mcp.one_adk.morphy_a2ui_toolset import native_a2ui_history_descriptors
 from hushh_mcp.one_adk.output_privacy import public_text as _event_text
 from hushh_mcp.one_adk.queued_input import QUEUED_INPUT_KIND
 from hushh_mcp.one_adk.shared_with_me_card import (
@@ -631,6 +632,19 @@ def _safe_agent_history_metadata(
         or "event"
     )
     for index, part in enumerate(getattr(getattr(event, "content", None), "parts", None) or []):
+        a2ui_descriptors = (
+            native_a2ui_history_descriptors(part) if getattr(event, "author", None) == "one" else []
+        )
+        if a2ui_descriptors:
+            invocation_identity = _bounded_text(
+                getattr(getattr(part, "function_response", None), "id", None), 128
+            )
+            for s_idx, a2ui_desc in enumerate(a2ui_descriptors):
+                card_id = f"{event_identity}:{invocation_identity or index}:a2ui:{s_idx}"
+                if card_id not in seen:
+                    seen.add(card_id)
+                    descriptors.append({"id": card_id, **a2ui_desc})
+            continue
         descriptor = (
             native_finance_history_descriptor(part)
             if getattr(event, "author", None) == "one"

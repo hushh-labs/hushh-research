@@ -91,10 +91,11 @@ DEFAULT_CLOUD_LANES: dict[str, dict[str, str]] = {
     "production": {"project": "hushh-pda", "region": "us-central1"},
 }
 
-# Historical asymmetric back-sync merges explicitly audited and remediated in train/2026.11.42.
+# Historical asymmetric back-sync merges explicitly audited and remediated via full train convergence.
 REMEDIATED_ASYMMETRIC_MERGES: frozenset[str] = frozenset(
     {
         "e5632061bf0082605c89c8a000a0c262d836fa5d",
+        "02068e8520bb55696aab3965463e99ed5e65eb9c",  # 26.12.4 dev superset of cherry-picked main slice, converged at e45f2316ab
     }
 )
 

@@ -21,10 +21,12 @@ import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-se
 import { TODO_LIST_PKM_DOMAIN, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { resolveAppEnvironment } from "@/lib/app-env";
+import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { GoalEditor } from "./goal-editor";
 
 type Workspace = Awaited<ReturnType<typeof GoalsPkmService.loadWorkspace>>;
-type Draft = { id: string; goal: Goal | null; initial: GoalPlanInput };
+type Draft = { id: string; goal: Goal | null; initial: GoalPlanInput; matchReview: GoalTaskReview | null };
 const EMPTY_PLAN: GoalPlanInput = { title: "", outcome: "", category: null, taskIds: [] };
 const STATUS_LABEL = { active: "Active", completed: "Completed", archived: "Archived" } as const;
 const TARGET_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
@@ -131,9 +133,14 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     return true;
   });
 
+  const matchAvailable = resolveAppEnvironment() === "development" && tasks.length > 0;
+  const newLabel = matchAvailable ? "New goal with suggestions" : "New goal";
+  const editLabel = matchAvailable ? "Edit with task suggestions" : "Edit goal";
+
   function openEditor(goal: Goal | null) {
     setError(null);
-    setDraft({ id: crypto.randomUUID(), goal, initial: goal ?? EMPTY_PLAN });
+    setDraft({ id: crypto.randomUUID(), goal, initial: goal ?? EMPTY_PLAN,
+      matchReview: matchAvailable ? beginGoalTaskReview(credentials.userId) : null });
   }
 
   async function write(operation: () => Promise<boolean>, onSaved: () => void) {
@@ -200,9 +207,10 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       actions={!draft && !selectedId ? (
         <>
           <Link href={tasksHref} className="inline-flex min-h-11 items-center px-3 text-sm font-medium text-primary hover:underline">Tasks</Link>
-          <Button disabled={!workspace || loadError} onClick={() => openEditor(null)}>New goal</Button>
+          <Button disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</Button>
         </>
       ) : null}>
+      {matchAvailable && !draft && !selectedId ? <HelperText as="p">{GOAL_MATCH_DESCRIPTION}</HelperText> : null}
       {loadError ? (
         <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
           <HelperText as="p" role="alert">Your goals couldn’t refresh.</HelperText>
@@ -212,39 +220,55 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       {!workspace && !loadError ? <HelperText role="status">Loading your goals…</HelperText> : null}
       {draft ? (
         <SurfaceCard>
-          <GoalEditor key={draft.id} initial={draft.initial} tasks={tasks} owner={credentials} editing={Boolean(draft.goal)}
+          <GoalEditor key={draft.id} initial={draft.initial} matchReview={draft.matchReview} tasks={tasks} owner={credentials} editing={Boolean(draft.goal)}
             saving={saving} error={error} onSave={savePlan} onCancel={cancelDraft} />
         </SurfaceCard>
       ) : selected ? (
-        <SurfaceCard className="space-y-4 p-4 sm:p-5">
-          <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
-            <span>{statusLabel(selected)}</span>
-            {selected.category ? <span>· {selected.category}</span> : null}
-            {selected.targetDate ? <time dateTime={selected.targetDate}>{targetDateLabel(selected.targetDate)}</time> : null}
-          </div>
-          <p className="whitespace-pre-wrap break-words">{selected.outcome}</p>
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-sm font-medium">Linked tasks</h2>
-              {selected.taskIds.length ? <HelperText>{completedSteps(selected)} of {selected.taskIds.length} done</HelperText> : null}
+        <SurfaceCard>
+          <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
+            <div className="grid gap-3">
+              <p className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">{statusLabel(selected)}</span>
+                {selected.category ? <span className="min-w-0 break-words">{selected.category}</span> : null}
+                {selected.targetDate ? <time className="whitespace-nowrap" dateTime={selected.targetDate}>{targetDateLabel(selected.targetDate)}</time> : null}
+              </div>
             </div>
-            {selected.taskIds.length ? <ul className="space-y-2">{selected.taskIds.map(id => (
-              <li key={id} className="flex flex-wrap justify-between gap-2 text-sm">
-                <span className="min-w-0 break-words">{tasksById.get(id)?.title ?? "Unavailable task"}</span>
-                {tasksById.has(id) ? <span className="text-muted-foreground">{tasksById.get(id)?.status === "done" ? "Done" : "To do"}</span> : null}
-              </li>
-            ))}</ul> : <HelperText>No tasks linked yet.</HelperText>}
-            <Link href={tasksHref} className="inline-flex min-h-11 items-center text-sm text-primary underline-offset-4 hover:underline">
-              Open Tasks
-            </Link>
-          </div>
-          {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
-          <div className="flex flex-wrap gap-2">
-            <Button variant="none" disabled={saving || loadError} onClick={() => openEditor(selected)}>Edit goal</Button>
-            <Button variant="none" disabled={saving || loadError}
-              onClick={() => setStatus(selected, selected.status === "active" ? "completed" : "active")}>
-              {changeStatusLabel}
-            </Button>
+            <section aria-label="Linked tasks" className="border-t border-border pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-x-3">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <h2 className="font-semibold">Linked tasks</h2>
+                  {selected.taskIds.length ? <HelperText>{completedSteps(selected)} of {selected.taskIds.length} done</HelperText> : null}
+                </div>
+                <Link href={tasksHref} className="inline-flex min-h-11 items-center rounded-md px-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2">
+                  Open Tasks
+                </Link>
+              </div>
+              {selected.taskIds.length ? (
+                <ul className="divide-y divide-border">
+                  {selected.taskIds.map(id => {
+                    const task = tasksById.get(id);
+                    return (
+                      <li key={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-sm leading-relaxed">
+                        <span className="min-w-0 break-words">{task?.title ?? "Unavailable task"}</span>
+                        {task ? <span className="whitespace-nowrap text-muted-foreground">{task.status === "done" ? "Done" : "To do"}</span> : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : <HelperText>No tasks linked yet.</HelperText>}
+            </section>
+            {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
+            <div className="grid gap-2 border-t border-border pt-4">
+              {matchAvailable ? <HelperText>{GOAL_MATCH_DESCRIPTION}</HelperText> : null}
+              <div className="flex flex-wrap gap-2">
+                <Button variant="none" disabled={saving || loadError} onClick={() => openEditor(selected)}>{editLabel}</Button>
+                <Button variant="none" disabled={saving || loadError}
+                  onClick={() => setStatus(selected, selected.status === "active" ? "completed" : "active")}>
+                  {changeStatusLabel}
+                </Button>
+              </div>
+            </div>
           </div>
         </SurfaceCard>
       ) : selectedId && (workspace || loadError) ? (
@@ -297,7 +321,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     if (error) sections.push({ key: "error", rows: [{ key: "save-error", label: error }] });
     sections.push({ key: "actions", rows: [
       { key: "tasks", label: "Open Tasks", run: () => router.push(tasksHref) },
-      { key: "edit", label: "Edit goal", enabled: !saving, web: true, run: () => openEditor(selected) },
+      { key: "edit", label: editLabel, detail: matchAvailable ? GOAL_MATCH_DESCRIPTION : undefined, enabled: !saving, web: true, run: () => openEditor(selected) },
       { key: "status", label: changeStatusLabel, enabled: !saving,
         run: () => setStatus(selected, selected.status === "active" ? "completed" : "active") },
     ] });
@@ -307,7 +331,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   } else if (!rich) {
     sections.push({ key: "actions", rows: [
       { key: "tasks", label: "Tasks", run: () => router.push(tasksHref) },
-      { key: "new", label: "New goal", web: true, run: () => openEditor(null) },
+      { key: "new", label: newLabel, detail: matchAvailable ? GOAL_MATCH_DESCRIPTION : undefined, web: true, run: () => openEditor(null) },
     ] }, { key: "goals", rows: goals.length ? goals.map(goal => ({
       key: `goal:${goal.id}`, label: goal.title, detail: goal.outcome,
       trailing: [statusLabel(goal), goal.targetDate && targetDateLabel(goal.targetDate)].filter(Boolean).join(" · "),

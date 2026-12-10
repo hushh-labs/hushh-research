@@ -1,0 +1,462 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hussh
+"""First-party Morphy-One Google A2UI v1.0 presenter tool and history sanitizer.
+
+Replaces fragile external ``a2ui.inference_formats`` / ``a2ui.processor`` imports
+(absent in ``a2ui-agent-sdk==0.2.4``) with a fast, deterministic, catalog-validated
+first-party ADK tool (``send_a2ui_json_to_client``) active across Dev, UAT, Dark
+Production, and Production while keeping Vertex ``ContextCacheConfig`` enabled.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from copy import deepcopy
+from typing import Any, Literal
+from uuid import uuid4
+
+from google.adk.tools import FunctionTool, ToolContext
+
+from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.morphy_a2ui import (
+    ONE_A2UI_CATALOG_ID,
+    build_connector_status_surface,
+    build_finance_portfolio_surface,
+    build_finance_share_surface,
+    build_market_movers_surface,
+    build_plaid_cashflow_surface,
+    build_portfolio_picker_surface,
+    build_portfolio_upload_surface,
+    build_stock_preview_surface,
+    load_morphy_one_a2ui_catalog,
+    validate_surface_message,
+)
+from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+
+A2UI_TOOL_NAME = "send_a2ui_json_to_client"
+A2UI_HISTORY_SURFACE_TYPE = "one.a2ui_surface.v1"
+STATE_NATIVE_VISUAL_CHAT = "temp:one_native_visual_chat"
+_TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
+_SAFE_DATA_MODEL_SCALARS = frozenset(
+    {
+        "surfaceKind",
+        "section",
+        "view",
+        "ticker",
+        "mode",
+        "audience",
+        "provider",
+        "status",
+        "connected",
+        "calendarAction",
+        "proposalId",
+        "draftId",
+        "fileId",
+        "fileName",
+        "mimeType",
+        "byteSize",
+        "threadId",
+        "promoted",
+        "retentionDays",
+        "fileCount",
+        "taskId",
+        "origin",
+        "phase",
+        "requestId",
+    }
+)
+_SAFE_NESTED_PLACEHOLDER_PARENTS = frozenset({"portfolio", "plaid", "market", "stock"})
+_VISUAL_UPDATE_OPS = ("updateComponents", "updateDataModel", "deleteSurface")
+
+SemanticSurfaceComponent = Literal[
+    "SavedPortfolio",
+    "PlaidCashFlow",
+    "MarketSnapshot",
+    "FinanceStockPreview",
+    "FinancePortfolioUpload",
+    "FinancePortfolioPicker",
+    "FinancePlaidConnection",
+    "FinanceShareProposal",
+    "ConnectorStatus",
+]
+
+
+def is_morphy_a2ui_available() -> bool:
+    """Return True when the first-party Morphy-One A2UI v1.0 catalog is loadable."""
+    try:
+        catalog = load_morphy_one_a2ui_catalog()
+    except Exception:  # noqa: BLE001
+        return False
+    return (
+        isinstance(catalog, dict)
+        and catalog.get("catalogId") == ONE_A2UI_CATALOG_ID
+        and isinstance(catalog.get("components"), dict)
+        and bool(catalog["components"])
+    )
+
+
+def is_morphy_a2ui_presenter_tool(tool: Any) -> bool:
+    """Identify the root Morphy-One A2UI presenter tool across ADK wrappers."""
+    name = getattr(tool, "name", None) or getattr(tool, "__name__", None)
+    return name == A2UI_TOOL_NAME
+
+
+def _validate_wire_visual_message(message: Any) -> dict[str, Any] | None:
+    if not isinstance(message, dict) or len(message) != 2 or message.get("version") != "1.0":
+        return None
+    if "createSurface" in message:
+        surface = message["createSurface"]
+        if (
+            not isinstance(surface, dict)
+            or surface.get("catalogId") != ONE_A2UI_CATALOG_ID
+            or surface.get("sendDataModel", False) is not False
+        ):
+            return None
+        try:
+            return validate_surface_message(message)
+        except ValueError:
+            return None
+    for op in _VISUAL_UPDATE_OPS:
+        payload = message.get(op)
+        if (
+            isinstance(payload, dict)
+            and isinstance(payload.get("surfaceId"), str)
+            and payload["surfaceId"].strip()
+        ):
+            return message
+    return None
+
+
+def _compile_semantic_surface(
+    component: str,
+    *,
+    section: str | None = None,
+    view: str | None = None,
+    ticker: str | None = None,
+    mode: str | None = None,
+    audience: str | None = None,
+    provider: str | None = None,
+    status: str | None = None,
+) -> tuple[dict[str, Any], str | None] | None:
+    if component == "SavedPortfolio":
+        chosen_section = (section or "holdings").strip().lower()
+        if chosen_section not in {"holdings", "allocation", "performance", "sources"}:
+            return None
+        return (
+            build_finance_portfolio_surface(section=chosen_section),  # type: ignore[arg-type]
+            chosen_section,
+        )
+    if component == "PlaidCashFlow":
+        return build_plaid_cashflow_surface(connected=True), "plaid"
+    if component == "FinancePlaidConnection":
+        return (
+            build_connector_status_surface(provider="plaid", status=status or "connect_required"),
+            "plaid",
+        )
+    if component == "MarketSnapshot":
+        chosen_view = (view or "movers").strip().lower()
+        if chosen_view not in {"gainers", "losers", "movers"}:
+            return None
+        return (
+            build_market_movers_surface(view=chosen_view),  # type: ignore[arg-type]
+            chosen_view,
+        )
+    if component == "FinanceStockPreview":
+        clean_ticker = (ticker or "").strip().upper()
+        if not _TICKER_RE.fullmatch(clean_ticker):
+            return None
+        return build_stock_preview_surface(ticker=clean_ticker), "analysis"
+    if component == "FinancePortfolioUpload":
+        return build_portfolio_upload_surface(), "upload"
+    if component == "FinancePortfolioPicker":
+        chosen_mode = (mode or "switch").strip().lower()
+        if chosen_mode not in {"switch", "delete"}:
+            return None
+        return (
+            build_portfolio_picker_surface(mode=chosen_mode),  # type: ignore[arg-type]
+            chosen_mode,
+        )
+    if component == "FinanceShareProposal":
+        chosen_audience = (audience or "connection").strip().lower()
+        if chosen_audience not in {"connection", "verified_advisor", "received"}:
+            return None
+        return (
+            build_finance_share_surface(audience=chosen_audience),  # type: ignore[arg-type]
+            chosen_audience,
+        )
+    if component == "ConnectorStatus":
+        chosen_provider = (provider or "").strip().lower()
+        if not chosen_provider:
+            return None
+        try:
+            surface = build_connector_status_surface(
+                provider=chosen_provider,
+                status=status or "connect_required",
+            )
+        except ValueError:
+            return None
+        return surface, None
+    return None
+
+
+def send_a2ui_json_to_client(
+    tool_context: ToolContext,
+    component: str | None = None,
+    section: Literal["holdings", "allocation", "performance", "sources"] | None = None,
+    view: Literal["gainers", "losers", "movers"] | None = None,
+    ticker: str | None = None,
+    mode: Literal["switch", "delete"] | None = None,
+    audience: Literal["connection", "verified_advisor", "received"] | None = None,
+    provider: str | None = None,
+    status: str | None = None,
+    a2ui_json: str | list[dict[str, Any]] | dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Present a catalog-validated Morphy-One Google A2UI v1.0 surface in Chat.
+
+    Prefer passing ``component`` for standard archetypes (``SavedPortfolio``,
+    ``PlaidCashFlow``, ``MarketSnapshot``, ``FinanceStockPreview``,
+    ``FinancePortfolioUpload``, ``FinancePortfolioPicker``, ``FinancePlaidConnection``,
+    ``FinanceShareProposal``, or ``ConnectorStatus``) so the pod compiles the
+    client-hydrated ``@path`` primitive tree deterministically. For custom tables,
+    comparisons, or structured briefs, pass ``a2ui_json`` containing one or more
+    version ``"1.0"`` ``createSurface`` messages referencing ``hussh.ai:morphy-one/v1``.
+    """
+    state = tool_context.state
+    if (
+        tool_context.agent_name != "one"
+        or state.get(STATE_NATIVE_VISUAL_CHAT) is not True
+        or state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
+        or not state.get(STATE_USER_ID)
+        or not state.get("hussh:consent_token")
+    ):
+        return {"status": "unavailable"}
+
+    if isinstance(component, str) and component.strip():
+        compiled = _compile_semantic_surface(
+            component.strip(),
+            section=section,
+            view=view,
+            ticker=ticker,
+            mode=mode,
+            audience=audience,
+            provider=provider,
+            status=status,
+        )
+        if compiled is None:
+            return {"status": "invalid_a2ui_surface"}
+        surface_msg, receipt = compiled
+        result: dict[str, Any] = {
+            "status": "card_offered",
+            "validated_a2ui_json": [surface_msg],
+        }
+        if receipt:
+            result["financeHistoryReceipt"] = receipt
+        return result
+
+    raw_payload = a2ui_json
+    if isinstance(raw_payload, str):
+        try:
+            raw_payload = json.loads(raw_payload)
+        except (TypeError, ValueError):
+            return {"status": "invalid_a2ui_surface"}
+    if isinstance(raw_payload, dict):
+        candidates: list[Any] = [raw_payload]
+    elif isinstance(raw_payload, list):
+        candidates = raw_payload
+    else:
+        return {"status": "invalid_a2ui_surface"}
+
+    if not 0 < len(candidates) <= 12:
+        return {"status": "invalid_a2ui_surface"}
+
+    validated: list[dict[str, Any]] = []
+    for entry in candidates:
+        if isinstance(entry, dict) and "createSurface" in entry:
+            surface_obj = entry.get("createSurface")
+            if isinstance(surface_obj, dict) and not surface_obj.get("surfaceId"):
+                entry = {
+                    **entry,
+                    "createSurface": {**surface_obj, "surfaceId": f"a2ui_{uuid4().hex[:16]}"},
+                }
+        checked = _validate_wire_visual_message(entry)
+        if checked is None:
+            return {"status": "invalid_a2ui_surface"}
+        validated.append(checked)
+
+    return {
+        "status": "card_offered",
+        "validated_a2ui_json": validated,
+    }
+
+
+def build_morphy_a2ui_presenter_tool() -> FunctionTool:
+    """Create the first-party ADK FunctionTool for ``send_a2ui_json_to_client``."""
+    return FunctionTool(send_a2ui_json_to_client)
+
+
+def _scrub_surface_for_encrypted_history(message: Any) -> dict[str, Any] | None:
+    """Sanitize a validated createSurface message for encrypted session storage.
+
+    - Rejects unvalidated messages or single-node legacy finance stubs (which use
+      ``financeHistoryReceipt``).
+    - Redacts ``OtpField`` and ``PasswordField`` nodes so ``secretRef`` handles and
+      one-time codes never persist in durable session logs.
+    - Strips arbitrary ``dataModel`` values, retaining only closed structural enum/id
+      keys and default ``@path`` skeleton placeholders for client re-hydration.
+    """
+    if not isinstance(message, dict) or message.get("version") != "1.0":
+        return None
+    create = message.get("createSurface")
+    if not isinstance(create, dict) or create.get("catalogId") != ONE_A2UI_CATALOG_ID:
+        return None
+    components = create.get("components")
+    if not isinstance(components, list) or len(components) <= 1:
+        return None
+    try:
+        validate_surface_message(message)
+    except ValueError:
+        return None
+
+    clean_components: list[dict[str, Any]] = []
+    for raw_node in components:
+        node = deepcopy(raw_node)
+        comp = node.get("component")
+        if comp in {"OtpField", "PasswordField"}:
+            clean_components.append(
+                {
+                    "id": node["id"],
+                    "component": "StatusBadge",
+                    "label": "Sensitive code expired",
+                    "semanticRole": "neutral",
+                }
+            )
+            continue
+        clean_components.append(node)
+
+    clean_data_model: dict[str, Any] = {}
+    raw_dm = create.get("dataModel")
+    if isinstance(raw_dm, dict):
+        surface_kind = raw_dm.get("surfaceKind")
+        for key, val in raw_dm.items():
+            if key in _SAFE_DATA_MODEL_SCALARS and isinstance(val, (str, int, float, bool)):
+                if isinstance(val, str) and len(val) > 160:
+                    continue
+                clean_data_model[key] = val
+            elif (
+                key in _SAFE_NESTED_PLACEHOLDER_PARENTS
+                and isinstance(surface_kind, str)
+                and isinstance(val, dict)
+            ):
+                # Re-emit only deterministic non-private loading placeholders for @path bindings.
+                if key == "portfolio":
+                    clean_data_model["portfolio"] = {
+                        "asOfLabel": "Hydrated locally from your unlocked vault",
+                        "totalValue": "Loading...",
+                        "totalDelta": "Encrypted vault",
+                        "investedValue": "--",
+                        "cashValue": "--",
+                        "positionCount": "--",
+                        "holdingsRows": [
+                            ["--", "Reading active portfolio from vault", "--", "--", "--"]
+                        ],
+                        "allocationItems": [
+                            {"name": "Portfolio", "value": 100, "displayValue": "100%"}
+                        ],
+                        "performancePoints": [
+                            {"label": "Prior", "value": 100},
+                            {"label": "Current", "value": 100},
+                        ],
+                        "sourceLabel": "Private vault record",
+                        "coverageLabel": "Zero-knowledge client hydration",
+                        "savedCountLabel": "Checked locally in your unlocked vault",
+                    }
+                elif key == "plaid":
+                    clean_data_model["plaid"] = {
+                        "statusSubtitle": "Hydrated locally from your unlocked vault",
+                        "availableCash": "Loading...",
+                        "inflows30d": "--",
+                        "outflows30d": "--",
+                        "accountCount": "--",
+                        "accountsRows": [
+                            ["Plaid", "Reading linked accounts from vault", "--", "--"]
+                        ],
+                    }
+                elif key == "market":
+                    clean_data_model["market"] = {
+                        "sessionLabel": "U.S. equities snapshot",
+                        "topGainer": "Loading...",
+                        "topGainerDelta": "--",
+                        "topLoser": "Loading...",
+                        "topLoserDelta": "--",
+                        "mostActive": "Loading...",
+                        "mostActiveDelta": "--",
+                        "moversRows": [["--", "Fetching market movers", "--", "--"]],
+                        "gainersRows": [["--", "Fetching top gainers", "--", "--"]],
+                        "losersRows": [["--", "Fetching top losers", "--", "--"]],
+                    }
+                elif key == "stock":
+                    clean_data_model["stock"] = {
+                        "price": "Loading...",
+                        "change": "--",
+                        "positionSummary": "Checking vault",
+                        "points": [
+                            {"label": "Prior", "value": 100},
+                            {"label": "Latest", "value": 100},
+                        ],
+                    }
+
+    candidate: dict[str, Any] = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": str(create.get("surfaceId") or f"a2ui_{uuid4().hex[:12]}")[:100],
+            "catalogId": ONE_A2UI_CATALOG_ID,
+            "components": clean_components,
+            **({"dataModel": clean_data_model} if clean_data_model else {}),
+        },
+    }
+    try:
+        return validate_surface_message(candidate)
+    except ValueError:
+        return None
+
+
+def sanitize_a2ui_surfaces_for_history(response: object) -> list[dict[str, Any]]:
+    """Extract and scrub catalog-validated A2UI surfaces safe for encrypted history."""
+    if not isinstance(response, dict):
+        return []
+    if isinstance(response.get("a2uiHistorySurfaces"), list):
+        raw_list = response["a2uiHistorySurfaces"]
+    elif isinstance(response.get("validated_a2ui_json"), list):
+        raw_list = response["validated_a2ui_json"]
+    else:
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw_list[:8]:
+        scrubbed = _scrub_surface_for_encrypted_history(item)
+        if scrubbed is not None:
+            out.append(scrubbed)
+    return out
+
+
+def native_a2ui_history_descriptors(part: Any) -> list[dict[str, Any]]:
+    """Restore scrubbed Morphy-One A2UI v1.0 surfaces as ``one.a2ui_surface.v1`` cards."""
+    response = getattr(part, "function_response", None)
+    if response is None or response.name != A2UI_TOOL_NAME:
+        return []
+    surfaces = sanitize_a2ui_surfaces_for_history(response.response)
+    descriptors: list[dict[str, Any]] = []
+    for msg in surfaces:
+        create = msg.get("createSurface") or {}
+        surface_id = str(create.get("surfaceId") or "surface")[:100]
+        descriptors.append(
+            {
+                "activityType": A2UI_HISTORY_SURFACE_TYPE,
+                "content": {
+                    "type": A2UI_HISTORY_SURFACE_TYPE,
+                    "surfaceId": surface_id,
+                    "message": msg,
+                },
+            }
+        )
+    return descriptors
