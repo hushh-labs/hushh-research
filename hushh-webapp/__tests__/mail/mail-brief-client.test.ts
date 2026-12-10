@@ -325,6 +325,24 @@ describe("marks from the owner's mailbox", () => {
   });
 });
 
+describe("the same ask arriving more than once", () => {
+  it("reads how many times it came, only when it is more than once", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ repeat_count: 3 }), attention({ id: "att_2", repeat_count: 1 }), attention({ id: "att_3" })],
+    });
+    expect(parsed.attention.map((item) => item.repeatCount)).toEqual([3, undefined, undefined]);
+  });
+
+  it("leaves out a count that is not a plain whole number, and shows none rather than an error", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: ["3", 2.5, -4, 500, null, true].map((bad, index) => attention({ id: `att_${index}`, repeat_count: bad })),
+    });
+    expect(parsed.attention.every((item) => item.repeatCount === undefined)).toBe(true);
+  });
+});
+
 describe("how much each item matters", () => {
   it("reads the level the product gave, with its reason", () => {
     const parsed = parseMailBrief({

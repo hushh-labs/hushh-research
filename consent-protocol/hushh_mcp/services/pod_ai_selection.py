@@ -210,7 +210,20 @@ async def read_ai_selection(log: Any, *, hushh_id: str) -> tuple[Optional[AiSele
     """The owner's current selection and the replay floor, straight from the log."""
     if log is None:
         return None, 0
-    return selection_from_records(await log.replay(), hushh_id=hushh_id, strict=True)
+    from hushh_mcp.services.pod_session_authority import active_session_authority
+
+    authority = active_session_authority()
+    if (
+        getattr(authority, "recovery_projection", None) is not None
+        and getattr(getattr(authority, "store", None), "_log", None) is log
+    ):
+        # The projection verifies the current log tail, including changes and clears.
+        from hushh_mcp.services.pod_recovery_projection import replay_owner_records
+
+        records = await replay_owner_records(log)
+    else:
+        records = await log.replay()
+    return selection_from_records(records, hushh_id=hushh_id, strict=True)
 
 
 async def _append_against_snapshot_state(log: Any, *, hushh_id: str, build: Any) -> Any:

@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import plistlib
-import re
 import subprocess
 from pathlib import Path
 
@@ -83,62 +82,95 @@ def _named(steps: list[dict], name: str) -> dict:
 
 @pytest.mark.parametrize(
     ("workflow_name", "environment_name"),
-    [("ship-ios-testflight.yml", "uat"), ("release-ios-appstore.yml", "production")],
+    [
+        ("ship-ios-testflight.yml", "uat"),
+        ("release-ios-appstore.yml", "production"),
+        ("ship-android-playstore-v1.yml", "production"),
+    ],
 )
 def test_native_jobs_read_environment_configuration_without_hosted_deployment_records(
     workflow_name: str, environment_name: str
 ) -> None:
     jobs = _workflow(workflow_name)["jobs"]
     environments = [job["environment"] for job in jobs.values() if "environment" in job]
-    assert len(environments) == (4 if workflow_name == "ship-ios-testflight.yml" else 3)
+    expected_count = {
+        "ship-ios-testflight.yml": 4,
+        "release-ios-appstore.yml": 3,
+        "ship-android-playstore-v1.yml": 1,
+    }[workflow_name]
+    assert len(environments) == expected_count
     assert all(
         environment == {"name": environment_name, "deployment": False}
         for environment in environments
     )
 
 
-def test_android_release_is_green_main_uat_backed_and_fail_closed() -> None:
+def test_android_release_supports_dark_stage_uat_and_production_fail_closed() -> None:
     workflow = _workflow("ship-android-playstore-v1.yml")
     # PyYAML 1.1 treats the unquoted Actions `on` key as a boolean.
     assert set(workflow.get("on", workflow.get(True))) == {"workflow_dispatch"}
     inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"track", "sha", "dry_run", "notes"}
+    assert set(inputs) == {
+        "backend_target",
+        "track",
+        "sha",
+        "dry_run",
+        "changes_not_sent_for_review",
+        "notes",
+    }
+    assert inputs["backend_target"]["type"] == "choice"
+    assert inputs["backend_target"]["default"] == "stage_dark"
+    assert set(inputs["backend_target"]["options"]) == {"stage_dark", "uat", "production"}
     assert inputs["track"]["type"] == "choice"
     assert inputs["track"]["default"] == "internal"
-    assert set(inputs["track"]["options"]) == {"internal", "production"}
+    assert set(inputs["track"]["options"]) == {"internal", "internalsharing", "production"}
+    assert inputs["changes_not_sent_for_review"]["type"] == "boolean"
+    assert inputs["changes_not_sent_for_review"]["default"] is False
     assert workflow["permissions"]["checks"] == "read"
+    assert workflow["env"]["PROD_GCP_PROJECT_ID"] == "hushh-pda"
     assert workflow["env"]["GCP_PROJECT_ID"] == "hushh-pda-uat"
+    assert workflow["env"]["BACKEND_TARGET"] == "${{ inputs.backend_target || 'stage_dark' }}"
     assert workflow["env"]["TARGET_TRACK"] == "${{ inputs.track }}"
-    assert workflow["jobs"]["ship"]["environment"] == "uat"
-    # Negative control: the lane never reads, authenticates to, or names the
-    # production project; the binary is pointed at UAT only.
-    raw = (ROOT / ".github/workflows/ship-android-playstore-v1.yml").read_text(encoding="utf-8")
-    assert "PROD_" not in raw
-    assert not re.search(r"hushh-pda(?!-uat)", raw)
+    assert workflow["jobs"]["ship"]["environment"] == {"name": "production", "deployment": False}
 
     steps = _steps(workflow, "ship")
     assert all("${{" not in step.get("run", "") for step in steps)
     names = [step["name"] for step in steps]
-    assert names[:2] == [SECURITY_STEP, "Validate target track"]
+    assert names[:2] == [SECURITY_STEP, "Validate target track and backend target"]
     assert names.index("Resolve release SHA") < names.index("Check out exact release SHA")
     assert names.index("Check out exact release SHA") < names.index("Assert source SHA")
     assert names.index("Assert source SHA") < names.index(
-        "Authenticate to GCP with UAT workload identity"
+        "Authenticate to Google Cloud (production contract)"
     )
-    assert names.index("Authenticate to GCP with UAT workload identity") < names.index(
+    assert names.index("Authenticate to Google Cloud (production contract)") < names.index(
+        "Verify matching production backend revision"
+    )
+    assert names.index("Verify matching production backend revision") < names.index(
+        "Read production routing contract"
+    )
+    assert names.index("Read production routing contract") < names.index(
+        "Authenticate to Google Cloud (UAT)"
+    )
+    assert names.index("Authenticate to Google Cloud (UAT)") < names.index(
         "Verify matching UAT backend revision"
     )
     assert names.index("Verify matching UAT backend revision") < names.index(
-        "Materialize UAT frontend contract"
+        "Materialize Android frontend contract"
     )
-    assert names.index("Verify matching UAT backend revision") < names.index(
+    assert names.index("Materialize Android frontend contract") < names.index(
         "Build static export & sync Capacitor Android"
     )
-    assert names.index("Verify matching UAT backend revision") < names.index(
+    assert names.index("Build static export & sync Capacitor Android") < names.index(
+        "Verify bundled Android runtime"
+    )
+    assert names.index("Verify bundled Android runtime") < names.index(
+        "Compile Android App Bundle (.aab)"
+    )
+    assert names.index("Compile Android App Bundle (.aab)") < names.index(
+        "Verify signed Android App Bundle"
+    )
+    assert names.index("Verify signed Android App Bundle") < names.index(
         "Preserve signed AAB in private UAT bucket"
-    )
-    assert names.index("Assert source SHA") < names.index(
-        "Build static export & sync Capacitor Android"
     )
 
     resolve = _named(steps, "Resolve release SHA")
@@ -150,30 +182,49 @@ def test_android_release_is_green_main_uat_backed_and_fail_closed() -> None:
 
     actor = _named(steps, "Authorize production dispatch actor")
     assert "--surface production" in actor["run"]
-    uat_auth = _named(steps, "Authenticate to GCP with UAT workload identity")
-    assert uat_auth["with"]["project_id"] == "${{ env.GCP_PROJECT_ID }}"
+
+    prod_auth = _named(steps, "Authenticate to Google Cloud (production contract)")
+    assert "env.BACKEND_TARGET == 'production'" in prod_auth["if"]
+    assert "env.BACKEND_TARGET == 'stage_dark'" in prod_auth["if"]
+    assert prod_auth["with"]["project_id"] == "${{ env.PROD_GCP_PROJECT_ID }}"
     assert (
-        uat_auth["with"]["workload_identity_provider"]
+        prod_auth["with"]["workload_identity_provider"]
         == "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}"
     )
+    prod_backend = _named(steps, "Verify matching production backend revision")
+    assert prod_backend["env"]["EXPECTED_SHA"] == "${{ steps.resolve.outputs.sha }}"
+    assert 'select(.tag == "stage")' in prod_backend["run"]
+    assert ".spec.containers[0].env[]" in prod_backend["run"]
+    assert "https://stage.api.hussh.ai" in prod_backend["run"]
+    assert "verify-cloudrun-revision-provenance.py" in prod_backend["run"]
+    prod_routing = _named(steps, "Read production routing contract")
+    assert 'PROD_BACKEND_URL="https://stage.api.hussh.ai"' in prod_routing["run"]
+    assert 'PROD_APP_URL="https://stage.one.hussh.ai"' in prod_routing["run"]
+    assert "ANDROID_GOOGLE_SERVICES_JSON_B64" in prod_routing["run"]
+    assert "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY" in prod_routing["run"]
+
+    uat_auth = _named(steps, "Authenticate to Google Cloud (UAT)")
+    assert uat_auth["with"]["credentials_json"] == "${{ secrets.GCP_SA_KEY_UAT }}"
     scope = _named(steps, "Assert UAT project scope")
     assert 'gcloud config set project "$GCP_PROJECT_ID"' in scope["run"]
 
     checkout = _named(steps, "Check out exact release SHA")
     assert checkout["with"]["ref"] == "${{ steps.resolve.outputs.sha }}"
     assert "git rev-parse HEAD" in _named(steps, "Assert source SHA")["run"]
-    backend = _named(steps, "Verify matching UAT backend revision")
-    assert backend["env"]["EXPECTED_SHA"] == "${{ steps.resolve.outputs.sha }}"
-    assert "verify-cloudrun-revision-provenance.py" in backend["run"]
-    assert '--project "$GCP_PROJECT_ID"' in backend["run"]
-    assert "--expected-env uat" in backend["run"]
-    assert "--expected-source deploy-uat" in backend["run"]
-    assert '--expected-sha "$EXPECTED_SHA"' in backend["run"]
+    uat_backend = _named(steps, "Verify matching UAT backend revision")
+    assert uat_backend["if"] == "env.BACKEND_TARGET == 'uat'"
+    assert uat_backend["env"]["EXPECTED_SHA"] == "${{ steps.resolve.outputs.sha }}"
+    assert "verify-cloudrun-revision-provenance.py" in uat_backend["run"]
+    assert '--project "$GCP_PROJECT_ID"' in uat_backend["run"]
+    assert "--expected-env uat" in uat_backend["run"]
+    assert "--expected-source deploy-uat" in uat_backend["run"]
+    assert '--expected-sha "$EXPECTED_SHA"' in uat_backend["run"]
 
-    materialize = _named(steps, "Materialize UAT frontend contract")
-    assert 'put APP_RUNTIME_PROFILE "uat"' in materialize["run"]
-    assert 'put NEXT_PUBLIC_APP_ENV "uat"' in materialize["run"]
+    materialize = _named(steps, "Materialize Android frontend contract")
+    assert 'put APP_RUNTIME_PROFILE "$RUNTIME_PROFILE"' in materialize["run"]
+    assert 'put NEXT_PUBLIC_APP_ENV "$APP_ENV"' in materialize["run"]
     firebase = _named(steps, "Hydrate and verify Android Firebase config")
+    assert "PROD_FIREBASE_JSON_PATH" in firebase["run"]
     assert "project_info" in firebase["run"]
     assert "ANDROID_PACKAGE_NAME" in firebase["run"]
 
@@ -194,15 +245,9 @@ def test_android_release_is_green_main_uat_backed_and_fail_closed() -> None:
     assert "--platform android" in build["run"]
     assert "APP_RUNTIME_PROFILE" in build["run"]
     assert "NEXT_PUBLIC_APP_ENV" in build["run"]
-    runtime = _named(steps, "Verify bundled Android UAT runtime")
+    runtime = _named(steps, "Verify bundled Android runtime")
     assert "capacitor.config.json" in runtime["run"]
     assert "hushh-native-runtime-contract.json" in runtime["run"]
-    assert names.index("Verify bundled Android UAT runtime") < names.index(
-        "Compile Android App Bundle (.aab)"
-    )
-    assert names.index("Compile Android App Bundle (.aab)") < names.index(
-        "Verify signed Android App Bundle"
-    )
     signature = _named(steps, "Verify signed Android App Bundle")["run"]
     assert "jarsigner -verify -strict" in signature
     assert '-keystore "$ANDROID_KEYSTORE_PATH"' in signature
@@ -235,14 +280,17 @@ def test_android_release_is_green_main_uat_backed_and_fail_closed() -> None:
     assert "inputs.dry_run != true" in upload["if"]
     assert upload["with"]["tracks"] == "${{ env.TARGET_TRACK }}"
     assert upload["with"]["status"] == "completed"
+    assert upload["with"]["changesNotSentForReview"] == "${{ inputs.changes_not_sent_for_review }}"
     summary = _named(steps, "Publish job summary")
+    assert "printf -- '- **Backend Target**: `%s`" in summary["run"]
     assert "printf -- '- **Target Track**: `%s`" in summary["run"]
     assert "NEXT_PUBLIC_BACKEND_URL" in summary["run"]
     assert "cat <<EOF" not in summary["run"]
 
 
 UAT_BACKEND = "https://consent-protocol-f2gsa4kfsq-uc.a.run.app"
-PRODUCTION_BACKEND = "https://consent-protocol-1006304528804.us-central1.run.app"
+DARK_STAGE_BACKEND = "https://stage.api.hussh.ai"
+PRODUCTION_BACKEND = "https://api.hussh.ai"
 
 
 def _run_step(step: dict, *, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
@@ -257,31 +305,58 @@ def _run_step(step: dict, *, cwd: Path, env: dict[str, str]) -> subprocess.Compl
     )
 
 
-def test_android_release_refuses_unsupported_tracks_before_any_upload(tmp_path: Path) -> None:
+def test_android_release_refuses_unsupported_tracks_and_non_prod_public_uploads(
+    tmp_path: Path,
+) -> None:
     step = _named(
         _steps(_workflow("ship-android-playstore-v1.yml"), "ship"),
-        "Validate target track",
+        "Validate target track and backend target",
     )
     assert step["env"]["DRY_RUN"] == "${{ inputs.dry_run }}"
-    for track, dry_run in (("internal", "false"), ("internal", "true"), ("production", "true")):
-        result = _run_step(step, cwd=tmp_path, env={"TARGET_TRACK": track, "DRY_RUN": dry_run})
-        assert result.returncode == 0, result.stderr
-    for dry_run in ("false", "", "TRUE"):
+    for backend, track, dry_run in (
+        ("stage_dark", "internal", "false"),
+        ("stage_dark", "internal", "true"),
+        ("stage_dark", "production", "true"),
+        ("uat", "internal", "false"),
+        ("uat", "production", "true"),
+        ("production", "internal", "false"),
+        ("production", "production", "false"),
+    ):
         result = _run_step(
-            step, cwd=tmp_path, env={"TARGET_TRACK": "production", "DRY_RUN": dry_run}
+            step,
+            cwd=tmp_path,
+            env={"BACKEND_TARGET": backend, "TARGET_TRACK": track, "DRY_RUN": dry_run},
+        )
+        assert result.returncode == 0, result.stderr
+    for backend in ("stage_dark", "uat"):
+        for dry_run in ("false", "", "TRUE"):
+            result = _run_step(
+                step,
+                cwd=tmp_path,
+                env={"BACKEND_TARGET": backend, "TARGET_TRACK": "production", "DRY_RUN": dry_run},
+            )
+            assert result.returncode != 0
+            assert (
+                "Public Android upload is blocked unless backend_target=production" in result.stderr
+            )
+    for track in ("", "alpha", "beta", "production,internal", "internal; echo unsafe"):
+        result = _run_step(
+            step, cwd=tmp_path, env={"BACKEND_TARGET": "stage_dark", "TARGET_TRACK": track}
         )
         assert result.returncode != 0
-        assert "Public Android upload is blocked" in result.stderr
-    for track in ("", "alpha", "beta", "production,internal", "internal; echo unsafe"):
-        result = _run_step(step, cwd=tmp_path, env={"TARGET_TRACK": track})
-        assert result.returncode != 0
         assert "Refusing unsupported Google Play track" in result.stderr
+    for backend in ("", "dev", "staging", "stage_dark; echo unsafe"):
+        result = _run_step(
+            step, cwd=tmp_path, env={"BACKEND_TARGET": backend, "TARGET_TRACK": "internal"}
+        )
+        assert result.returncode != 0
+        assert "Refusing unsupported backend_target" in result.stderr
 
 
-def test_android_uat_contract_refuses_every_non_uat_backend(tmp_path: Path) -> None:
+def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_path: Path) -> None:
     step = _named(
         _steps(_workflow("ship-android-playstore-v1.yml"), "ship"),
-        "Materialize UAT frontend contract",
+        "Materialize Android frontend contract",
     )
     secrets = tmp_path / "secrets"
     secrets.mkdir()
@@ -304,7 +379,7 @@ def test_android_uat_contract_refuses_every_non_uat_backend(tmp_path: Path) -> N
     )
     gcloud.chmod(0o700)
 
-    def run(backend_url: str, app_origin: str = "https://uat.one.hushh.ai"):
+    def run_uat(backend_url: str, app_origin: str = "https://uat.one.hushh.ai"):
         (secrets / "BACKEND_URL").write_text(backend_url, encoding="utf-8")
         (secrets / "APP_FRONTEND_ORIGIN").write_text(app_origin, encoding="utf-8")
         github_env = tmp_path / "github_env"
@@ -315,38 +390,90 @@ def test_android_uat_contract_refuses_every_non_uat_backend(tmp_path: Path) -> N
             env={
                 "PATH": f"{gcloud.parent}:{os.environ['PATH']}",
                 "FAKE_SECRETS": str(secrets),
+                "BACKEND_TARGET": "uat",
                 "GCP_PROJECT_ID": "hushh-pda-uat",
                 "GITHUB_ENV": str(github_env),
             },
         )
         return result, github_env.read_text(encoding="utf-8")
 
-    accepted, exported = run(UAT_BACKEND)
+    accepted, exported = run_uat(UAT_BACKEND)
     assert accepted.returncode == 0, accepted.stderr
     assert "APP_RUNTIME_PROFILE=uat\n" in exported
     assert "NEXT_PUBLIC_APP_ENV=uat\n" in exported
     assert f"NEXT_PUBLIC_BACKEND_URL={UAT_BACKEND}\n" in exported
     assert "NEXT_PUBLIC_PASSKEY_RP_ID=uat.one.hushh.ai\n" in exported
-    assert "NEXT_PUBLIC_PASSKEY_RP_ID=one.hushh.ai\n" not in exported
 
     for refused in (
         PRODUCTION_BACKEND,
+        DARK_STAGE_BACKEND,
         "https://api.hushh.ai",
         UAT_BACKEND.replace("https:", "http:"),
         "https://localhost:8000",
         "https://10.0.2.2:8000",
     ):
-        result, exported = run(refused)
+        result, exported = run_uat(refused)
         assert result.returncode != 0, refused
         assert "NEXT_PUBLIC_BACKEND_URL" not in exported, refused
-    result, _ = run(UAT_BACKEND, app_origin="http://uat.one.hushh.ai")
+    result, _ = run_uat(UAT_BACKEND, app_origin="http://uat.one.hushh.ai")
     assert result.returncode != 0
 
+    def run_prod_lane(backend_target: str, backend_url: str, app_url: str):
+        github_env = tmp_path / "github_env_prod"
+        github_env.write_text("", encoding="utf-8")
+        result = _run_step(
+            step,
+            cwd=tmp_path,
+            env={
+                "BACKEND_TARGET": backend_target,
+                "GCP_PROJECT_ID": "hushh-pda-uat",
+                "GITHUB_ENV": str(github_env),
+                "PROD_BACKEND_URL": backend_url,
+                "PROD_APP_URL": app_url,
+                "PROD_FB_API_KEY": "prod-key",
+                "PROD_FB_AUTH_DOMAIN": "id.hussh.ai",
+                "PROD_FB_PROJECT_ID": "hushh-pda",
+                "PROD_FB_STORAGE": "hushh-pda.firebasestorage.app",
+                "PROD_FB_SENDER": "1006304528804",
+                "PROD_FB_APP_ID": "1:1006304528804:web:test",
+                "PROD_FB_VAPID": "vapid-test",
+                "PROD_MAPS_BROWSER_KEY": "maps-browser",
+                "PROD_MAPS_ANDROID_KEY": "maps-android",
+            },
+        )
+        return result, github_env.read_text(encoding="utf-8")
 
-def test_android_bundle_verifier_accepts_only_a_uat_bundle(tmp_path: Path) -> None:
+    stage_ok, stage_env = run_prod_lane(
+        "stage_dark", DARK_STAGE_BACKEND, "https://stage.one.hussh.ai"
+    )
+    assert stage_ok.returncode == 0, stage_ok.stderr
+    assert "APP_RUNTIME_PROFILE=prod\n" in stage_env
+    assert "NEXT_PUBLIC_APP_ENV=production\n" in stage_env
+    assert f"NEXT_PUBLIC_BACKEND_URL={DARK_STAGE_BACKEND}\n" in stage_env
+    assert "NEXT_PUBLIC_APP_URL=https://stage.one.hussh.ai\n" in stage_env
+    assert "NEXT_PUBLIC_PASSKEY_RP_ID=one.hushh.ai\n" in stage_env
+    assert "NEXT_PUBLIC_FIREBASE_PROJECT_ID=hushh-pda\n" in stage_env
+    assert "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY=maps-android\n" in stage_env
+
+    # Negative controls: stage_dark refuses live prod or UAT; production refuses stage or UAT.
+    assert (
+        run_prod_lane("stage_dark", PRODUCTION_BACKEND, "https://stage.one.hussh.ai")[0].returncode
+        != 0
+    )
+    assert run_prod_lane("stage_dark", UAT_BACKEND, "https://stage.one.hussh.ai")[0].returncode != 0
+    assert (
+        run_prod_lane("production", DARK_STAGE_BACKEND, "https://one.hussh.ai")[0].returncode != 0
+    )
+    assert run_prod_lane("production", UAT_BACKEND, "https://one.hussh.ai")[0].returncode != 0
+    assert (
+        run_prod_lane("production", PRODUCTION_BACKEND, "https://one.hussh.ai")[0].returncode == 0
+    )
+
+
+def test_android_bundle_verifier_enforces_exact_selected_backend_target(tmp_path: Path) -> None:
     step = _named(
         _steps(_workflow("ship-android-playstore-v1.yml"), "ship"),
-        "Verify bundled Android UAT runtime",
+        "Verify bundled Android runtime",
     )
 
     def bundle(*, origin: str, app_env: str, plugin_url: str) -> None:
@@ -369,25 +496,34 @@ def test_android_bundle_verifier_accepts_only_a_uat_bundle(tmp_path: Path) -> No
             json.dumps(contract), encoding="utf-8"
         )
 
-    def verify(expected_url: str) -> subprocess.CompletedProcess:
-        return _run_step(step, cwd=tmp_path, env={"NEXT_PUBLIC_BACKEND_URL": expected_url})
+    def verify(target: str, expected_url: str) -> subprocess.CompletedProcess:
+        return _run_step(
+            step,
+            cwd=tmp_path,
+            env={"BACKEND_TARGET": target, "NEXT_PUBLIC_BACKEND_URL": expected_url},
+        )
 
     bundle(origin=UAT_BACKEND, app_env="uat", plugin_url=UAT_BACKEND)
-    assert verify(UAT_BACKEND).returncode == 0
+    assert verify("uat", UAT_BACKEND).returncode == 0
+    assert verify("stage_dark", UAT_BACKEND).returncode != 0
 
-    # Each of these must fail; any one passing would let a non-UAT binary be signed.
+    bundle(origin=DARK_STAGE_BACKEND, app_env="production", plugin_url=DARK_STAGE_BACKEND)
+    assert verify("stage_dark", DARK_STAGE_BACKEND).returncode == 0
+    assert verify("uat", DARK_STAGE_BACKEND).returncode != 0
+    assert verify("production", DARK_STAGE_BACKEND).returncode != 0
+
     bundle(origin=PRODUCTION_BACKEND, app_env="production", plugin_url=PRODUCTION_BACKEND)
-    assert verify(PRODUCTION_BACKEND).returncode != 0
+    assert verify("production", PRODUCTION_BACKEND).returncode == 0
+    assert verify("stage_dark", PRODUCTION_BACKEND).returncode != 0
+    assert verify("uat", PRODUCTION_BACKEND).returncode != 0
+
+    # Cross-mismatched plugin/contract/app_env bundles must always fail closed.
+    bundle(origin=DARK_STAGE_BACKEND, app_env="uat", plugin_url=DARK_STAGE_BACKEND)
+    assert verify("stage_dark", DARK_STAGE_BACKEND).returncode != 0
+    bundle(origin=DARK_STAGE_BACKEND, app_env="production", plugin_url=UAT_BACKEND)
+    assert verify("stage_dark", DARK_STAGE_BACKEND).returncode != 0
     bundle(origin=UAT_BACKEND, app_env="production", plugin_url=UAT_BACKEND)
-    assert verify(UAT_BACKEND).returncode != 0
-    bundle(origin=UAT_BACKEND, app_env="uat", plugin_url=PRODUCTION_BACKEND)
-    assert verify(UAT_BACKEND).returncode != 0
-    bundle(origin=PRODUCTION_BACKEND, app_env="uat", plugin_url=UAT_BACKEND)
-    assert verify(UAT_BACKEND).returncode != 0
-    # Internally consistent but pointed at production while claiming `uat`: only
-    # the UAT-host requirement stops this one.
-    bundle(origin=PRODUCTION_BACKEND, app_env="uat", plugin_url=PRODUCTION_BACKEND)
-    assert verify(PRODUCTION_BACKEND).returncode != 0
+    assert verify("uat", UAT_BACKEND).returncode != 0
 
 
 def test_android_dry_run_still_queries_play_for_the_version_floor(tmp_path: Path) -> None:
@@ -430,10 +566,16 @@ def test_android_dispatcher_binds_selected_track_without_confirmation_bypass() -
     dispatcher = (ROOT / "scripts/release/dispatch-android-playstore.mjs").read_text(
         encoding="utf-8"
     )
+    assert "--backend" in dispatcher
+    assert 'backendTarget: "stage_dark"' in dispatcher
+    assert '["stage_dark", "uat", "production"]' in dispatcher
+    assert "backend_target: options.backendTarget" in dispatcher
     assert "--track" in dispatcher
     assert 'track: "internal"' in dispatcher
-    assert '["internal", "production"]' in dispatcher
+    assert '["internal", "internalsharing", "production"]' in dispatcher
     assert "track: options.track" in dispatcher
+    assert "--changes-not-sent-for-review" in dispatcher
+    assert "changes_not_sent_for_review: String(options.changesNotSentForReview)" in dispatcher
     assert "--yes" not in dispatcher
     assert "`release ${options.track}`" in dispatcher
     assert '"dry run"' in dispatcher

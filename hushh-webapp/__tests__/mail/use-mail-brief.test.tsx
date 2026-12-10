@@ -245,3 +245,60 @@ describe("one mailbox at a time", () => {
     expect(result.current.brief.data?.attention.map((item) => item.title)).toEqual(["Reply to Morgan"]);
   });
 });
+
+describe("how far back to look", () => {
+  const asking = (): MailBrief => ({
+    ...briefOf("acct-1", []),
+    coverage: { messages: 0, windowDays: 21, mayBePartial: false },
+    window: { days: null, needed: true },
+  });
+  const answered = (days: number): MailBrief => ({ ...briefOf(), window: { days, needed: false } });
+  const sent = () => client.fetchMailBrief.mock.calls.map((call) => call[0].scanWindowDays ?? null);
+
+  it("asks nothing of the hub until the owner answers, then sends the answer once and forgets it when saved", async () => {
+    client.fetchMailBrief.mockResolvedValueOnce(asking());
+    const { result } = mount();
+    await settle();
+    expect(result.current.brief.data?.window?.needed).toBe(true);
+    expect(sent()).toEqual([null]);
+
+    client.fetchMailBrief.mockResolvedValueOnce(answered(30));
+    await act(async () => result.current.chooseScanWindow(30));
+    await settle();
+    expect(sent()).toEqual([null, 30]);
+    expect(result.current.brief.data?.window).toEqual({ days: 30, needed: false });
+
+    // The hub saved it, so the next read does not send it again.
+    await act(async () => result.current.refresh());
+    await settle();
+    expect(sent()).toEqual([null, 30, null]);
+  });
+
+  it("keeps sending the answer while the hub still says it is needed, so a dropped request loses nothing", async () => {
+    client.fetchMailBrief.mockResolvedValueOnce(asking());
+    const { result } = mount();
+    await settle();
+    client.fetchMailBrief.mockRejectedValueOnce(new MailOverviewError("unavailable"));
+    await act(async () => result.current.chooseScanWindow(7));
+    await settle();
+    client.fetchMailBrief.mockResolvedValueOnce(answered(7));
+    await act(async () => result.current.refresh());
+    await settle();
+    expect(sent()).toEqual([null, 7, 7]);
+  });
+
+  it("never carries one mailbox's answer to another", async () => {
+    client.fetchMailBrief.mockResolvedValueOnce(asking());
+    const { result, rerender } = mount();
+    await settle();
+    client.fetchMailBrief.mockRejectedValueOnce(new MailOverviewError("unavailable"));
+    await act(async () => result.current.chooseScanWindow(90));
+    await settle();
+
+    client.fetchMailBrief.mockResolvedValue(briefOf("acct-2"));
+    client.fetchMailCompleted.mockResolvedValue(completedOf("acct-2"));
+    rerender({ accountKey: "acct-2", expectedAccount: "acct-2" });
+    await settle();
+    expect(sent().at(-1)).toBeNull();
+  });
+});

@@ -95,6 +95,7 @@ export function OneVoiceControl({
   const { user } = useAuth();
   const inputId = useId();
   const stackRef = useRef<HTMLDivElement | null>(null);
+  const suppressLaunchClickRef = useRef(false);
   const dock = useAgentDockSurface();
   const voiceExtrasVisible = !dock?.composerVisible && !dock?.suppressed;
 
@@ -175,7 +176,22 @@ export function OneVoiceControl({
   }, [focusPendingCard]);
 
   const start = useCallback(
-    (source: string) => {
+    (source: string, pointerId?: number) => {
+      if (typeof pointerId === "number" && typeof window !== "undefined") {
+        suppressLaunchClickRef.current = true;
+        const clear = (ev: PointerEvent) => {
+          if (ev.pointerId === pointerId) {
+            window.removeEventListener("pointerup", clear, true);
+            window.removeEventListener("pointercancel", clear, true);
+            // Release after any synthetic click dispatched on the same tap finishes.
+            window.setTimeout(() => {
+              suppressLaunchClickRef.current = false;
+            }, 0);
+          }
+        };
+        window.addEventListener("pointerup", clear, true);
+        window.addEventListener("pointercancel", clear, true);
+      }
       void session.start({ source }).catch(() => undefined);
     },
     [session],
@@ -400,7 +416,19 @@ export function OneVoiceControl({
             </div>
           </form>
         ) : active ? (
-          <div className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center px-[7px]">
+          <div
+            className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center px-[7px]"
+            onPointerDownCapture={() => {
+              suppressLaunchClickRef.current = false;
+            }}
+            onClickCapture={(event) => {
+              if (suppressLaunchClickRef.current) {
+                suppressLaunchClickRef.current = false;
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            }}
+          >
             <VoiceStatePill
               phase={state.phase}
               speaking={state.speaking}
@@ -450,7 +478,7 @@ export function OneVoiceControl({
               aria-label="Talk to One"
               disabled={!session.enabled}
               onPointerDown={(event) => {
-                if (event.button === 0 && (event.isPrimary || !event.pointerType)) start("agent_bar");
+                if (event.button === 0 && (event.isPrimary || !event.pointerType)) start("agent_bar", event.pointerId);
               }}
               onClick={(event) => {
                 // Pointer starts on press, never again on the following click.

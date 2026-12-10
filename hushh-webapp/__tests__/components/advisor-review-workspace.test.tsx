@@ -216,6 +216,30 @@ it("loads All continuously, deduplicates rows, and ignores a late response after
   vi.unstubAllGlobals();
 });
 
+it("opens directly on All with verified advisors, deduplicates identical profiles, and exposes Recommend advisor on every tab", async () => {
+  const dupA = {
+    ...suggested,
+    userId: "u1",
+    personRef: "66666666-6666-4666-8666-666666666666",
+    name: "Andrew Garrett Kirkland",
+    crd: "",
+    bio: "Official IAPD records list Andrew Garrett Kirkland",
+  };
+  const dupB = {
+    ...dupA,
+    userId: "u2",
+    personRef: "77777777-7777-4777-8777-777777777777",
+  };
+  mocks.request.mockResolvedValue({ items: [dupA, dupB], hasMore: false, directory: null });
+  render(<AdvisorDiscovery context={context} onChoose={vi.fn()} />);
+  expect(screen.getByRole("tab", { name: "All", exact: true })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByTestId("advisor-recommend-banner")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Recommend advisor" })).toBeVisible();
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+  fireEvent.click(screen.getByRole("tab", { name: "Connections", exact: true }));
+  expect(screen.getByRole("button", { name: "Recommend advisor" })).toBeVisible();
+});
+
 it("filters recommendations on the server before the five-result limit and keeps empty results honest", async () => {
   mocks.profile.mockResolvedValue({ preferences: { ...preferences, advisor_service: "portfolio_management" } });
   mocks.request.mockImplementation(async (_ctx, _path, _method, body) => ({

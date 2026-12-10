@@ -312,6 +312,37 @@ class ConnectedBrowserExecutor:
             self._broker.bind_credential_check(None)
             self._broker.bind_credential_authority(None)
 
+    async def verify_payment_card_targets(self, request) -> dict:
+        result = await self._call("payment_card_verify", request=request.model_dump(mode="json"))
+        if result.get("verified") is not True or set(result) != {"verified", "target"}:
+            raise BrowserRefused("BROWSER_PAYMENT_CARD_TARGET_REFUSED")
+        return result["target"]
+
+    async def prepare_payment_card_lease(self, request, *, binding=None) -> dict:
+        result = await self._call("payment_card_prepare", request=request.model_dump(mode="json"))
+        if set(result) != {"id", "public_key", "expires_at"}:
+            raise BrowserRefused("BROWSER_PAYMENT_CARD_EXECUTOR_UNAVAILABLE")
+        return result
+
+    async def fill_payment_card(self, request, lease, *, scope, check) -> dict:
+        if not isinstance(lease.envelope, dict):
+            raise BrowserRefused("BROWSER_PAYMENT_CARD_TRANSIENT_REQUIRED")
+        await check()
+        self._scope = scope
+        self._broker.bind_credential_check(check)
+        try:
+            return await self._call(
+                "payment_card_fill",
+                request=request.model_dump(mode="json"),
+                envelope=lease.envelope,
+                target=lease.expected_target,
+                scope=scope.model_dump(mode="json"),
+                timeout=scope.remaining(),
+            )
+        finally:
+            self._scope = None
+            self._broker.bind_credential_check(None)
+
     async def import_session(
         self, state: RememberedState, approved_origins: frozenset[str]
     ) -> None:
@@ -427,6 +458,10 @@ class ConnectedBrowserWorker:
                     fields = {"operation", "request", "envelope", "scope", "target"}
                 elif payload.get("operation") in {"credential_verify", "credential_prepare"}:
                     fields = {"operation", "request"}
+                elif payload.get("operation") == "payment_card_fill":
+                    fields = {"operation", "request", "envelope", "scope", "target"}
+                elif payload.get("operation") in {"payment_card_verify", "payment_card_prepare"}:
+                    fields = {"operation", "request"}
                 _bound(payload, self._binding, fields)
                 return await self._dispatch(executor, payload)
             except Exception as exc:
@@ -503,6 +538,22 @@ class ConnectedBrowserWorker:
 
                 request = CredentialUseRequest.model_validate_json(json.dumps(payload["request"]))
                 target = await executor.verify_credential_targets(request)
+                return {"verified": True, "target": target}
+            case "payment_card_fill":
+                from .credential_bridge import worker_fill_payment_card
+
+                return await worker_fill_payment_card(executor, payload, keys=self._lease_keys)
+            case "payment_card_prepare":
+                from .credential_contracts import PaymentCardUseRequest
+
+                request = PaymentCardUseRequest.model_validate(payload["request"])
+                await executor.verify_payment_card_targets(request)
+                return self._lease_keys.prepare(request)
+            case "payment_card_verify":
+                from .credential_contracts import PaymentCardUseRequest
+
+                request = PaymentCardUseRequest.model_validate_json(json.dumps(payload["request"]))
+                target = await executor.verify_payment_card_targets(request)
                 return {"verified": True, "target": target}
             case "session_import":
                 origins = _origins(payload["origins"])

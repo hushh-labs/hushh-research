@@ -185,6 +185,7 @@ def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     cards: list[dict[str, Any]] = []
     for ordinal, item in enumerate(items[:15], 1):
+        account_email = str(item.get("account_email") or "").strip()[:120]
         cards.append(
             {
                 "ordinal": ordinal,
@@ -195,6 +196,7 @@ def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "unread": bool(item.get("unread", False)),
                 "has_body": "body" in item,
                 "attachments": list(item.get("attachments") or [])[:4],
+                **({"account_email": account_email} if account_email else {}),
             }
         )
     return cards
@@ -313,7 +315,83 @@ class _AdditionalHubGmailAccount(GmailReceiptsService):
         return token, row
 
 
+def _make_additional_gmail_service(user_id: str, acct: dict[str, Any]) -> GmailReceiptsService:
+    """Build the appropriate Gmail reader service for an additional connected account."""
+    pod_cred = acct.get("_pod_credential")
+    if pod_cred is not None:
+        from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+        return PodGmailConnection(user_id, local_grant=pod_cred)
+    if acct.get("_pod_brokered") is True:
+        from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+        return PodGmailConnection(user_id, account_id=str(acct.get("account_id") or ""))
+    return _AdditionalHubGmailAccount(
+        account_id=str(acct["account_id"]),
+        account_email=str(acct.get("google_email") or "").strip(),
+        scope_csv=str(acct.get("scope_csv") or ""),
+    )
+
+
 async def _additional_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
+    # Inside an owner-cloud / hosted-ACE pod, enumerate all connected non-default
+    # Gmail grants directly from the pod's own credential store (and brokered accounts).
+    try:
+        from hushh_mcp.services import pod_connector_credentials as pod_store
+        from hushh_mcp.services.pod_gmail_local import (
+            PodGmailConnection,
+            _brokered_gmail_accounts,
+            _satisfies,
+        )
+        from hushh_mcp.services.pod_mail_accounts import public_account_id
+
+        primary_svc = get_gmail_receipts_service()
+        pod_creds = pod_store.mail_account_credentials()
+        if isinstance(primary_svc, PodGmailConnection) or pod_creds:
+            out: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for cred in pod_creds:
+                if (
+                    not cred.account_id
+                    or cred.status != pod_store.STATUS_CONNECTED
+                    or not _satisfies(cred, "read")
+                ):
+                    continue
+                pub_id = public_account_id(cred)
+                if not pub_id or pub_id in seen_ids:
+                    continue
+                seen_ids.add(pub_id)
+                out.append(
+                    {
+                        "account_id": pub_id,
+                        "google_email": cred.account_email or "",
+                        "connected": True,
+                        "gmail_read_enabled": True,
+                        "scope_csv": " ".join(cred.granted_scopes),
+                        "_pod_credential": cred,
+                    }
+                )
+            for item in _brokered_gmail_accounts():
+                acct_id = str(item.get("accountId") or item.get("account_id") or "").strip()
+                if not acct_id or acct_id == "default" or acct_id in seen_ids:
+                    continue
+                seen_ids.add(acct_id)
+                out.append(
+                    {
+                        "account_id": acct_id,
+                        "google_email": str(
+                            item.get("accountEmail") or item.get("google_email") or ""
+                        ).strip(),
+                        "connected": True,
+                        "gmail_read_enabled": True,
+                        "scope_csv": "",
+                        "_pod_brokered": True,
+                    }
+                )
+            return out
+    except Exception:  # noqa: BLE001 - fall back to hub discovery outside pod runtime
+        pass
+
     try:
         from hushh_mcp.services.google_connection_service import get_google_connection_service
 
@@ -322,7 +400,7 @@ async def _additional_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
         )
     except Exception:  # noqa: BLE001
         return []
-    out: list[dict[str, Any]] = []
+    out = []
     for item in status.get("accounts", []):
         if (
             isinstance(item, dict)
@@ -619,11 +697,7 @@ async def gmail_search_mail(
             acct_id = str(acct["account_id"])
             acct_email = str(acct.get("google_email") or "").strip()
             acct_reader = GmailMetadataReader(
-                gmail=_AdditionalHubGmailAccount(
-                    account_id=acct_id,
-                    account_email=acct_email,
-                    scope_csv=str(acct.get("scope_csv") or ""),
-                ),
+                gmail=_make_additional_gmail_service(user_id, acct),
                 user_id=user_id,
                 require_access=_make_require_access(tool_context, user_id),
                 timezone_name=tz_name,
@@ -836,11 +910,7 @@ async def gmail_read_thread(
                 if meta is None:
                     return _error_payload("reconnect_required", tool_context)
                 acct_email_tag = str(meta.get("google_email") or "").strip() or None
-                svc = _AdditionalHubGmailAccount(
-                    account_id=acct_key,
-                    account_email=acct_email_tag or "",
-                    scope_csv=str(meta.get("scope_csv") or ""),
-                )
+                svc = _make_additional_gmail_service(user_id, meta)
                 expect_acct = None
             reader = GmailMetadataReader(
                 gmail=svc,
@@ -1194,11 +1264,7 @@ async def gmail_scan_receipts(
             acct_id = str(acct["account_id"])
             acct_email = str(acct.get("google_email") or "").strip()
             acct_reader = GmailMetadataReader(
-                gmail=_AdditionalHubGmailAccount(
-                    account_id=acct_id,
-                    account_email=acct_email,
-                    scope_csv=str(acct.get("scope_csv") or ""),
-                ),
+                gmail=_make_additional_gmail_service(user_id, acct),
                 user_id=user_id,
                 require_access=_make_require_access(tool_context, user_id),
                 timezone_name=tz_name,

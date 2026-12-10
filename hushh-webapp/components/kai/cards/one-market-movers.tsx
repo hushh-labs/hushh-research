@@ -24,8 +24,10 @@ export function openOneMarketHref(href: string) {
 
 function formatOneMarketPercent(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "N/A";
-  const sign = value >= 0 ? "+" : "";
-  return `${sign}${value.toFixed(2)}%`;
+  const normalized = Math.abs(value) < 0.005 ? 0 : value;
+  if (normalized === 0) return "0.00%";
+  const sign = normalized > 0 ? "+" : "";
+  return `${sign}${normalized.toFixed(2)}%`;
 }
 
 function formatMoverPrice(value: number | null | undefined, linkable: boolean): string | null {
@@ -270,11 +272,17 @@ export function OneMarketMovers({
 
                 const priceLabel = formatMoverPrice(row.price, linkable);
                 const volumeLabel = formatMoverVolume(row.volume);
-                const isPositive = typeof row.changePct === "number" ? row.changePct >= 0 : key === "gain";
+                const normalizedChangePct =
+                  typeof row.changePct === "number" && Number.isFinite(row.changePct)
+                    ? Math.abs(row.changePct) < 0.005
+                      ? 0
+                      : row.changePct
+                    : null;
+                const isPositive = normalizedChangePct !== null ? normalizedChangePct >= 0 : key === "gain";
                 const changeBadgeTone =
-                  typeof row.changePct !== "number"
+                  normalizedChangePct === null || normalizedChangePct === 0
                     ? "text-muted-foreground"
-                    : row.changePct >= 0
+                    : normalizedChangePct > 0
                       ? "text-[color:var(--one-up)]"
                       : "text-[color:var(--one-down)]";
 
@@ -357,7 +365,7 @@ export function OneMarketMovers({
                     }
                     className={cn(
                       financeStyles.interactiveRow,
-                      "relative isolate flex min-h-12 min-w-0 w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+                      "relative isolate flex min-h-[3.75rem] min-w-0 w-full flex-col items-stretch gap-1 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
                     )}
                   >
                     {body}
@@ -368,7 +376,7 @@ export function OneMarketMovers({
                     key={rank}
                     data-market-mover-rank={rank}
                     aria-describedby={id + "-" + key}
-                    className="relative isolate flex min-h-12 min-w-0 w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2 text-left"
+                    className="relative isolate flex min-h-[3.75rem] min-w-0 w-full flex-col items-stretch gap-1 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2.5 text-left"
                   >
                     {body}
                   </div>

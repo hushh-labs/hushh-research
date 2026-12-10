@@ -2248,34 +2248,50 @@ export function DashboardMasterView({
 
               {isHoldingsEditing ? (
                 <SurfaceInset className="px-4 py-3 text-[12px] leading-5 text-muted-foreground">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-foreground">
-                      Change summary
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.green,
-                      )}
-                    >
-                      Added: {holdingsChangeSummary.added}
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.blue,
-                      )}
-                    >
-                      Edited: {holdingsChangeSummary.edited}
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.orange,
-                      )}
-                    >
-                      Deleted: {holdingsChangeSummary.deleted}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground">
+                        Change summary
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.green,
+                        )}
+                      >
+                        Added: {holdingsChangeSummary.added}
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.blue,
+                        )}
+                      >
+                        Edited: {holdingsChangeSummary.edited}
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.orange,
+                        )}
+                      >
+                        Deleted: {holdingsChangeSummary.deleted}
+                      </span>
+                    </div>
+                    {hasHoldingsChanges ? (
+                      <MorphyButton
+                        variant="blue-gradient"
+                        effect="fade"
+                        size="sm"
+                        onClick={() => void persistHoldingsChanges()}
+                        disabled={isSavingHoldings}
+                        className="h-9 rounded-full bg-black px-3.5 text-xs font-semibold text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90"
+                        data-testid="holdings-top-save-btn"
+                      >
+                        <Icon icon={Save} size="sm" className="mr-1.5" />
+                        {isSavingHoldings ? "Saving..." : "Save changes"}
+                      </MorphyButton>
+                    ) : null}
                   </div>
                 </SurfaceInset>
               ) : null}
@@ -2291,63 +2307,72 @@ export function DashboardMasterView({
                 />
               </div>
 
-              <SettingsGroup
-                embedded
-                separatorInset
-                className="md:hidden"
-                testId="portfolio-holdings-mobile-list"
-              >
-                {mobileHoldingRows.map((holding) => {
-                  const view = toHoldingViewModel(holding, holdingsTableDenominator);
-                  return (
-                    <SettingsRow
-                      key={holding.client_id}
-                      leading={
-                        <SymbolAvatar
-                          symbol={holding.symbol}
-                          name={holding.name}
-                          isCash={holding.is_cash_equivalent === true}
-                          size="sm"
-                        />
-                      }
-                      title={holding.symbol || "Holding"}
-                      description={`${holding.name || "Unnamed security"}${holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : ""}`}
-                      trailing={
-                        showManageEntries ? (
-                          <ShellActionSurface
-                            variant="icon"
-                            className="size-11 border-transparent bg-transparent shadow-none"
-                            aria-label={`Manage entries for ${holding.symbol || "holding"}`}
-                            aria-haspopup="dialog"
-                            onClick={() => openHoldingEntries(holding.client_id)}
-                          >
-                            <MoreHorizontal className="size-4" aria-hidden="true" />
-                          </ShellActionSurface>
-                        ) : (
-                          <span className="text-right">
-                            <span className="block text-sm font-medium tabular-nums text-foreground">
-                              {formatCurrency(view.marketValue, view.currency)}
+              {mobileHoldingRows.length > 0 ? (
+                <SettingsGroup
+                  embedded
+                  separatorInset
+                  className="md:hidden"
+                  testId="portfolio-holdings-mobile-list"
+                >
+                  {mobileHoldingRows.map((holding) => {
+                    const view = toHoldingViewModel(holding, holdingsTableDenominator);
+                    return (
+                      <SettingsRow
+                        key={holding.client_id}
+                        leading={
+                          <SymbolAvatar
+                            symbol={holding.symbol}
+                            name={holding.name}
+                            isCash={holding.is_cash_equivalent === true}
+                            size="sm"
+                          />
+                        }
+                        title={holding.symbol || "Holding"}
+                        description={`${holding.name || "Unnamed security"}${holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : ""}`}
+                        trailing={
+                          showManageEntries ? (
+                            <ShellActionSurface
+                              variant="icon"
+                              className="size-11 border-transparent bg-transparent shadow-none"
+                              aria-label={`Manage entries for ${holding.symbol || "holding"}`}
+                              aria-haspopup="dialog"
+                              onClick={() => openHoldingEntries(holding.client_id)}
+                            >
+                              <MoreHorizontal className="size-4" aria-hidden="true" />
+                            </ShellActionSurface>
+                          ) : (
+                            <span className="text-right">
+                              <span className="block text-sm font-medium tabular-nums text-foreground">
+                                {formatCurrency(view.marketValue, view.currency)}
+                              </span>
+                              <span className="block text-[11px] tabular-nums text-muted-foreground">
+                                {formatPercent(view.portfolioWeightPct)}
+                              </span>
+                              {!view.isCash && <HoldingGainLoss holding={view} className="block text-[12px] font-medium leading-4 tabular-nums" />}
                             </span>
-                            <span className="block text-[11px] tabular-nums text-muted-foreground">
-                              {formatPercent(view.portfolioWeightPct)}
-                            </span>
-                            {!view.isCash && <HoldingGainLoss holding={view} className="block text-[12px] font-medium leading-4 tabular-nums" />}
-                          </span>
-                        )
-                      }
-                      trailingInteractive={showManageEntries}
-                      onClick={() => setSelectedHoldingId(holding.client_id)}
-                      ariaLabel={`View details for ${holding.symbol || "holding"}`}
-                      className={cn(
-                        financeStyles.mobileHoldingRow,
-                        selectedHoldingId === holding.client_id && [financeStyles.interactiveRow, financeStyles.selectedRow],
-                        holding.pending_delete &&
-                          "bg-rose-500/5 opacity-60",
-                      )}
-                    />
-                  );
-                })}
-              </SettingsGroup>
+                          )
+                        }
+                        trailingInteractive={showManageEntries}
+                        onClick={() => setSelectedHoldingId(holding.client_id)}
+                        ariaLabel={`View details for ${holding.symbol || "holding"}`}
+                        className={cn(
+                          financeStyles.mobileHoldingRow,
+                          selectedHoldingId === holding.client_id && [financeStyles.interactiveRow, financeStyles.selectedRow],
+                          holding.pending_delete &&
+                            "bg-rose-500/5 opacity-60",
+                        )}
+                      />
+                    );
+                  })}
+                </SettingsGroup>
+              ) : (
+                <div
+                  className="md:hidden rounded-[var(--app-card-radius-standard)] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] px-4 py-8 text-center text-sm text-muted-foreground"
+                  data-testid="portfolio-holdings-mobile-empty"
+                >
+                  No results found
+                </div>
+              )}
 
               <HoldingDetailsDrawer
                 open={Boolean(selectedHolding) && !isModalOpen && !entriesOpenedFrom}
@@ -2413,7 +2438,7 @@ export function DashboardMasterView({
                   fullWidth
                   onClick={() => void persistHoldingsChanges()}
                   disabled={isSavingHoldings}
-                  className="bg-black text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90"
+                  className="mb-20 bg-black text-white hover:bg-black/90 md:mb-0 dark:bg-white dark:text-black dark:hover:bg-white/90"
                   data-voice-control-id="save_holdings_changes"
                 >
                   <Icon icon={Save} size="sm" className="mr-2" />

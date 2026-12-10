@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from typing import Annotated, Literal
 
@@ -17,6 +18,25 @@ from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
 from hushh_mcp.services.pod_scheduled_runtime import active_scheduled_tasks
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused, ScheduleRequest
 from hushh_mcp.services.pod_session_authority import ROLE_APP
+
+logger = logging.getLogger(__name__)
+# Only these fixed diagnostics are safe to include in shared Dev worker logs.
+_WORKER_DIAGNOSTICS = frozenset(
+    {
+        "SCHEDULE_AUTHORITY_CHANGED",
+        "SCHEDULE_CHECKPOINT_BINDING_REFUSED",
+        "SCHEDULE_CHECKPOINT_CONTROL_UNSUPPORTED",
+        "SCHEDULE_CHECKPOINT_LEASE_EXPIRED",
+        "SCHEDULE_CHECKPOINT_MEDIA_UNSUPPORTED",
+        "SCHEDULE_DISPATCH_OUTCOME_UNCERTAIN",
+        "SCHEDULE_MODEL_CHANGED",
+        "SCHEDULE_RECOVERY_INVALID",
+        "SCHEDULE_REVISION_CONFLICT",
+        "SCHEDULE_SESSION_REVISION_CONFLICT",
+        "SCHEDULE_TASK_OUTPUT_REFUSED",
+        "SCHEDULE_TASK_TERMINAL_MISSING",
+    }
+)
 
 
 def no_store(response: Response):
@@ -332,4 +352,6 @@ async def task_worker(
     except SchedulerIdentityError:
         raise HTTPException(403, detail={"code": "SCHEDULE_WORKER_REFUSED"}) from None
     except ScheduleRefused as exc:
+        reason = exc.code if exc.code in _WORKER_DIAGNOSTICS else "OTHER_REFUSAL"
+        logger.warning("pod.schedule_worker_refused reason=%s", reason)
         raise refused(exc) from None

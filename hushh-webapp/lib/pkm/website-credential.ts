@@ -1,3 +1,9 @@
+import {
+  normalizeVaultGovernance,
+  serializeVaultGovernance,
+  type VaultItemGovernance,
+} from "./vault-governance";
+
 /** Shared encrypted `secrets.items` website-login format. Legacy Search Console
  * records keep their existing `value` and `credential` fields; no second store. */
 export const WEBSITE_SECRET_ID = /^sec_[a-f0-9]{16}$/;
@@ -19,8 +25,8 @@ export type WebsiteCredentialItemV1 = Record<string, unknown> & {
   legacy_credential_id?: string;
 };
 export type WebsiteLoginInput = { label: string; boundOrigins: string[]; username: string; password: string;
-  totpSecret?: string; notes?: string; staySignedInEnabled: boolean };
-export type WebsiteLoginSummary = { id: string; label: string; boundOrigins: string[]; revision: number; updatedAt: string; staySignedInEnabled: boolean };
+  totpSecret?: string; notes?: string; staySignedInEnabled: boolean; governance?: Partial<VaultItemGovernance> };
+export type WebsiteLoginSummary = { id: string; label: string; username?: string; boundOrigins: string[]; revision: number; updatedAt: string; staySignedInEnabled: boolean; governance?: VaultItemGovernance };
 export class WebsiteCredentialError extends Error {
   constructor(readonly code: string) { super(code); this.name = "WebsiteCredentialError"; }
 }
@@ -76,7 +82,16 @@ export function parseWebsiteCredentialItem(id: string, value: unknown): WebsiteC
   } catch { return null; }
 }
 export function websiteCredentialSummary(id: string, item: WebsiteCredentialItemV1): WebsiteLoginSummary {
-  return { id, label: item.label, boundOrigins: item.bound_origins, revision: item.revision, updatedAt: item.updated_at, staySignedInEnabled: item.stay_signed_in_enabled };
+  return {
+    id,
+    label: item.label,
+    username: item.credential.username,
+    boundOrigins: item.bound_origins,
+    revision: item.revision,
+    updatedAt: item.updated_at,
+    staySignedInEnabled: item.stay_signed_in_enabled,
+    governance: normalizeVaultGovernance(item.governance, "login"),
+  };
 }
 
 export function buildWebsiteCredentialItem(input: WebsiteLoginInput, existing?: WebsiteCredentialItemV1, now = new Date().toISOString()): WebsiteCredentialItemV1 {
@@ -84,10 +99,13 @@ export function buildWebsiteCredentialItem(input: WebsiteLoginInput, existing?: 
   const origin = checked.boundOrigins[0]!;
   let url = origin;
   try { if (existing?.credential.url && new URL(existing.credential.url).origin === origin) url = existing.credential.url; } catch { /* Preserve the selected origin when old URL metadata is malformed. */ }
+  const gov = normalizeVaultGovernance(input.governance ?? existing?.governance, "login");
   const item: WebsiteCredentialItemV1 = { ...existing, schema_version: 1, label: checked.label, kind: "credential", pattern_id: "website_credential", file_to: "none", offer_noun: null,
     value: checked.password, created_at: existing?.created_at || now, updated_at: now,
     credential: { ...existing?.credential, title: checked.label, origin, domain: new URL(origin).hostname, url, username: checked.username },
-    bound_origins: checked.boundOrigins, stay_signed_in_enabled: checked.staySignedInEnabled, revision: (existing?.revision ?? 0) + 1 };
+    bound_origins: checked.boundOrigins, stay_signed_in_enabled: checked.staySignedInEnabled,
+    governance: serializeVaultGovernance(gov),
+    revision: (existing?.revision ?? 0) + 1 };
   if (checked.notes) item.credential.notes = checked.notes; else delete item.credential.notes;
   if (checked.totpSecret) item.totp_secret = checked.totpSecret; else delete item.totp_secret;
   return item;

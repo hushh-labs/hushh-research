@@ -114,7 +114,9 @@ class _Segment:
         from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
 
         head = build_scheduled_one_agent(
-            model=model, consent_bundle_lookup=PodConsentReadPort(self.owner).lookup
+            model=model,
+            consent_bundle_lookup=PodConsentReadPort(self.owner).lookup,
+            require_function_call=resolved.binding.provider == "gemini",
         )
         memory = resolve_pod_memory_service()
         return await stack.enter_async_context(

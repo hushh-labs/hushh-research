@@ -2,11 +2,39 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-view";
+import { DecisionCard } from "@/components/kai/views/decision-card";
 import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
+import { StockDetailContent } from "@/components/kai/cards/stock-detail-content";
+import { PriceHistoryChart } from "@/components/kai/charts/price-history-chart";
+import {
+  clearPortfolioReviewMemoryCache,
+  readSavedPortfolioReview,
+  savePortfolioReviewOnDevice,
+} from "@/lib/finance-sharing/portfolio-review-cache";
+import {
+  resetMarketCurrency,
+  setMarketCurrencyRate,
+  setMarketCurrencyRegion,
+} from "@/lib/kai/market-currency-store";
 import { toMoverGroups } from "@/lib/kai/market-mover-rows";
-import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
+import type { KaiHomeInsightsV2, KaiHomeRenaissanceItem } from "@/lib/services/api-service";
+import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
+import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache-service";
 import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
 import type { AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { prepareStockDebate } from "@/lib/kai/prepare-stock-debate";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
+import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { KaiProfileService } from "@/lib/services/kai-profile-service";
+import {
+  getEffectiveInvestingPersona,
+  inferPortfolioBehaviorPersona,
+} from "@/lib/kai/investing-persona";
+import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { PortfolioAgentReview } from "@/components/kai/advisor/portfolio-agent-review";
+import type { PortfolioReviewController } from "@/lib/finance-sharing/use-portfolio-review";
 
 describe("Finance revamp regressions", () => {
   it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
@@ -248,5 +276,431 @@ describe("Finance revamp regressions", () => {
     fireEvent.click(screen.getByRole("button", { name: /Show more movers/i }));
     fireEvent.click(screen.getByText("NSE8"));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ symbol: "NSE8" }));
+  });
+
+  it("preserves native USD currency on Stock Analysis even when Market currency mode is India (INR)", () => {
+    setMarketCurrencyRegion("owner-1", "IN");
+    setMarketCurrencyRate({ rate: 92.5, asOf: "2026-12-08", stale: false });
+    try {
+      const entry: AnalysisHistoryEntry = {
+        ticker: "HSY",
+        timestamp: "2026-12-08T18:00:00Z",
+        decision: "hold",
+        confidence: 0.72,
+        consensus_reached: true,
+        agent_votes: { fundamental: "hold", sentiment: "neutral", valuation: "fair" },
+        final_statement: "Hold HSY while margins stabilize.",
+        raw_card: {
+          market_snapshot: {
+            last_price: 181.89,
+            currency: "USD",
+            market_cap: 36_890_000_000,
+            pe_ratio: 26.5,
+          },
+          price_targets: { conservative: 154, base_case: 180.81, optimistic: 228 },
+          price_target_consensus: {
+            analyst_count: 21,
+            base_case_basis: "mean",
+            source: "Yahoo Finance",
+            currency: "USD",
+          },
+          key_metrics: { fundamental: { fcf_billions: 1.82 } },
+        },
+      };
+      const { container } = render(<AnalysisSummaryView entry={entry} embedded showHeader />);
+      expect(screen.getByText("$181.89")).toBeVisible();
+      expect(screen.getByText("Mean $180.81")).toBeVisible();
+      expect(screen.getByText("$36.9B")).toBeVisible();
+      expect(container.textContent).not.toContain("₹");
+    } finally {
+      resetMarketCurrency();
+    }
+  });
+
+  it("normalizes near-zero negative percent in OneMarketMovers without rendering -0.00%", () => {
+    const groups = {
+      gain: [],
+      lose: [],
+      active: [
+        {
+          symbol: "GRAB",
+          companyName: "Grab Holdings Limited",
+          price: 4.5,
+          changePct: -0.001,
+          volume: 42_000_000,
+          sparkline: [4.5, 4.5],
+          degraded: false,
+          asOf: "2026-12-08T16:00:00Z",
+        },
+      ],
+    };
+    const { container } = render(<OneMarketMovers groups={groups} showControls />);
+    fireEvent.click(screen.getByRole("tab", { name: "Most Active" }));
+    expect(screen.getByText("0.00%")).toBeVisible();
+    expect(container.textContent).not.toContain("-0.00%");
+  });
+
+  it("hides near-zero P/B ratio like BRK-B as Unavailable while preserving 0.00× Debt / equity", () => {
+    const brkRow: KaiHomeRenaissanceItem = {
+      symbol: "BRK-B",
+      quote_symbol: "BRK-B",
+      company_name: "Berkshire Hathaway Inc.",
+      sector: "Financials",
+      tier: "ACE",
+      tier_rank: 1,
+      conviction_weight: 0.9,
+      recommendation_bias: "BUY",
+      investment_thesis: "Fortress balance sheet.",
+      fcf_billions: 25.0,
+      price: 578.0,
+      change_pct: 0.4,
+      volume: 3_000_000,
+      market_cap: 1_050_000_000_000,
+      company_facts: {
+        symbol: "BRK-B",
+        currency: "USD",
+        market_cap: 1_050_000_000_000,
+        pe_ratio: 21.4,
+        pb_ratio: 0.0005,
+        debt_to_equity: 0.0,
+        summary: "Diversified holding company.",
+      },
+      source_tags: ["renaissance"],
+      degraded: false,
+      alias_repaired: false,
+      as_of: "2026-12-08T16:00:00Z",
+    };
+    render(<StockDetailContent row={brkRow} />);
+    const pbTerm = screen.getByText("P/B");
+    expect(pbTerm.nextElementSibling?.textContent).toBe("Unavailable");
+    const peTerm = screen.getByText("P/E (TTM)");
+    expect(peTerm.nextElementSibling?.textContent).toBe("21.40×");
+    const deTerm = screen.getByText("Debt / equity");
+    expect(deTerm.nextElementSibling?.textContent).toBe("0.00×");
+  });
+
+  it("replaces committee boilerplate in DecisionCard Verdict Rationale with synthesis thesis", () => {
+    render(
+      <DecisionCard
+        result={{
+          ticker: "HSY",
+          decision: "hold",
+          confidence: 0.72,
+          consensus_reached: true,
+          final_statement:
+            "After 2 rounds of analysis, the committee has reached a unanimous decision to HOLD with 50% confidence.",
+          raw_card: {
+            debate_digest:
+              "After 2 rounds of analysis, the committee has reached a unanimous decision to HOLD with 50% confidence.",
+            llm_synthesis: {
+              thesis: "Strong cash flow supports holding while cocoa margins recover.",
+            },
+          },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Rationale & fundamentals" }));
+    expect(
+      screen.getByText("Strong cash flow supports holding while cocoa margins recover."),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/After 2 rounds of analysis, the committee has reached/i),
+    ).toBeNull();
+  });
+
+  it("serves saved portfolio review from in-memory session cache on warm reopen and invalidates on epoch change", async () => {
+    clearPortfolioReviewMemoryCache();
+    const writeSpy = vi
+      .spyOn(SecureResourceCacheService, "writeRequired")
+      .mockResolvedValue(undefined);
+    const readSpy = vi.spyOn(SecureResourceCacheService, "read").mockResolvedValue(null);
+    const context: FinanceShareContext = {
+      userId: "owner-cache-test",
+      vaultKey: "vault-key",
+      vaultOwnerToken: "owner-token",
+      getIdToken: async () => "id-token",
+      isCurrent: () => true,
+      isSessionCurrent: () => true,
+    };
+    const saved = {
+      digest: "digest-1",
+      review: {
+        score: 78,
+        takeaway: "Balanced core holdings.",
+        reason: "Broad equity allocation fits your horizon.",
+        next_step: "Review top weight quarterly.",
+        advisor_reason: null,
+      },
+    };
+    try {
+      await savePortfolioReviewOnDevice(context, saved, 1);
+      const warm = await readSavedPortfolioReview(context);
+      expect(warm).toEqual(saved);
+      expect(readSpy).not.toHaveBeenCalled();
+
+      advanceVaultSessionEpoch();
+      const afterEpoch = await readSavedPortfolioReview(context);
+      expect(afterEpoch).toBeNull();
+      expect(readSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      writeSpy.mockRestore();
+      readSpy.mockRestore();
+      clearPortfolioReviewMemoryCache();
+    }
+  });
+
+  it("keeps StockDetailContent spot price and market cap in native USD under India currency mode while preserving INR listings", () => {
+    setMarketCurrencyRegion("IN");
+    setMarketCurrencyRate(88);
+    try {
+      const usRow = {
+        symbol: "HSY",
+        quote_symbol: "HSY",
+        company_name: "The Hershey Company",
+        price: 186.5,
+        change_pct: 1.45,
+        market_cap: 38_000_000_000,
+        fcf_billions: 1.82,
+        tier: "Tier 1",
+        degraded: false,
+      } as unknown as KaiHomeRenaissanceItem;
+
+      const { unmount } = render(
+        <StockDetailContent
+          row={usRow}
+          market="US"
+          quoteCurrency="USD"
+          facts={{
+            symbol: "HSY",
+            market_cap: 38_000_000_000,
+            currency: "USD",
+            pe_ratio: 19.4,
+            pb_ratio: 8.2,
+            debt_to_equity: 1.1,
+            source: "Yahoo Finance",
+          }}
+        />,
+      );
+      expect(screen.getByText("$186.50")).toBeVisible();
+      expect(screen.getByText(/^\$38(?:\.00)?B$/)).toBeVisible();
+      expect(screen.queryByText(/₹/)).toBeNull();
+      unmount();
+
+      const inRow = {
+        symbol: "RELIANCE",
+        quote_symbol: "RELIANCE.NS",
+        company_name: "Reliance Industries",
+        price: 1412.5,
+        change_pct: 0.75,
+        market_cap: 120_000_000,
+        degraded: false,
+      } as unknown as KaiHomeRenaissanceItem;
+
+      render(
+        <StockDetailContent
+          row={inRow}
+          market="IN"
+          quoteCurrency="INR"
+          marketMover
+          facts={{
+            symbol: "RELIANCE.NS",
+            market_cap: 120_000_000,
+            currency: "INR",
+            pe_ratio: 24.5,
+            source: "Yahoo Finance",
+          }}
+        />,
+      );
+      expect(screen.getByText("₹1,412.50")).toBeVisible();
+      expect(screen.getByText(/^₹12(?:\.0+)?\s*Cr$/)).toBeVisible();
+    } finally {
+      resetMarketCurrency();
+    }
+  });
+
+  it("reuses in-memory financial domain during prepareStockDebate without triggering remote PKM loads", async () => {
+    const userId = "debate-cache-user";
+    const cache = CacheService.getInstance();
+    cache.set(CACHE_KEYS.DOMAIN_DATA(userId, "financial"), {
+      profile: {
+        schema_version: 3,
+        preferences: {
+          investment_horizon: "long_term",
+          drawdown_response: "stay",
+          volatility_preference: "moderate",
+          risk_score: 3,
+          risk_profile: "balanced",
+        },
+        setup: { completed: true, skipped_preferences: false, version: 3 },
+        updated_at: "2026-12-08T00:00:00Z",
+      },
+      portfolio: { holdings: [] },
+    });
+    const staleFirstSpy = vi.spyOn(PkmDomainResourceService, "getStaleFirst");
+    const loadDomainSpy = vi.spyOn(PersonalKnowledgeModelService, "loadDomainData");
+    const profileSpy = vi.spyOn(KaiProfileService, "getProfile");
+    try {
+      const prepared = await prepareStockDebate({
+        userId,
+        vaultKey: "vault-key",
+        vaultOwnerToken: "owner-token",
+      });
+      expect(prepared.effectiveRiskProfile).toBe("balanced");
+      expect(staleFirstSpy).not.toHaveBeenCalled();
+      expect(loadDomainSpy).not.toHaveBeenCalled();
+      expect(profileSpy).not.toHaveBeenCalled();
+    } finally {
+      staleFirstSpy.mockRestore();
+      loadDomainSpy.mockRestore();
+      profileSpy.mockRestore();
+      cache.clear();
+    }
+  });
+
+  it("keeps stockDetail PriceHistoryChart delta and labels in native USD under India mode while keeping INR native", () => {
+    setMarketCurrencyRegion("IN");
+    setMarketCurrencyRate(88);
+    try {
+      const { unmount } = render(
+        <PriceHistoryChart
+          data={[
+            { date: "2026-11-10", value: 174.3 },
+            { date: "2026-12-09", value: 178.82 },
+          ]}
+          label="Price history"
+          currency="USD"
+          stockDetail
+        />,
+      );
+      expect(screen.getByText(/\+\$4\.52/)).toBeVisible();
+      expect(screen.queryByText(/₹/)).toBeNull();
+      unmount();
+
+      render(
+        <PriceHistoryChart
+          data={[
+            { date: "2026-11-10", value: 390 },
+            { date: "2026-12-09", value: 402.35 },
+          ]}
+          label="Price history"
+          currency="INR"
+          stockDetail
+        />,
+      );
+      expect(screen.getByText(/\+₹12\.35/)).toBeVisible();
+    } finally {
+      resetMarketCurrency();
+    }
+  });
+
+  it("infers real portfolio risk posture directly from holdings without waiting for questionnaires", () => {
+    const growthModel = mapPortfolioToDashboardViewModel({
+      total_value: 100000,
+      account_summary: { cash_balance: 5000 },
+      holdings: [
+        { symbol: "NVDA", name: "NVIDIA", quantity: 100, price: 450, market_value: 45000, asset_type: "Common Stock" },
+        { symbol: "AAPL", name: "Apple", quantity: 250, price: 200, market_value: 50000, asset_type: "Common Stock" },
+        { symbol: "CASH", name: "Cash", quantity: 5000, price: 1, market_value: 5000, is_cash_equivalent: true },
+      ],
+    });
+    const growthInferred = inferPortfolioBehaviorPersona(growthModel);
+    expect(growthInferred?.kind).toBe("growth");
+    expect(growthInferred?.summary).toMatch(/95% equities/);
+
+    const emptyPrefs = {
+      investment_horizon: null,
+      drawdown_response: null,
+      volatility_preference: null,
+      loss_capacity: null,
+      detailed_assessment_v1: null,
+    };
+    const effective = getEffectiveInvestingPersona(emptyPrefs, growthModel);
+    expect(effective.kind).toBe("growth");
+    expect(effective.source).toBe("portfolio");
+
+    const cautiousModel = mapPortfolioToDashboardViewModel({
+      total_value: 100000,
+      account_summary: { cash_balance: 70000 },
+      holdings: [
+        { symbol: "VOO", name: "Vanguard S&P 500", quantity: 60, price: 500, market_value: 30000, asset_type: "ETF" },
+        { symbol: "CASH", name: "Cash", quantity: 70000, price: 1, market_value: 70000, is_cash_equivalent: true },
+      ],
+    });
+    expect(inferPortfolioBehaviorPersona(cautiousModel)?.kind).toBe("careful");
+  });
+
+  it("exposes actionable 3-step profile and advisor CTAs inside PortfolioAgentReview", () => {
+    const model = mapPortfolioToDashboardViewModel({
+      total_value: 100000,
+      holdings: [
+        { symbol: "NVDA", name: "NVIDIA", quantity: 100, price: 600, market_value: 60000, asset_type: "Common Stock" },
+        { symbol: "MSFT", name: "Microsoft", quantity: 100, price: 400, market_value: 40000, asset_type: "Common Stock" },
+      ],
+    });
+    const onConnectAdvisor = vi.fn();
+    const controller = {
+      state: { status: "ready" },
+      input: {
+        digest: "d1",
+        sourceFence: "s1",
+        model,
+        preferences: {
+          investment_horizon: null,
+          investment_horizon_selected_at: null,
+          investment_horizon_anchor_at: null,
+          drawdown_response: null,
+          drawdown_response_selected_at: null,
+          volatility_preference: null,
+          volatility_preference_selected_at: null,
+          loss_capacity: null,
+          detailed_assessment_v1: null,
+          risk_score: null,
+          risk_profile: null,
+          risk_profile_selected_at: null,
+        },
+        payload: {
+          position_count: 2,
+          top_positions: [],
+          allocation: [],
+          history_available: false,
+          persona: "growth",
+          horizon: null,
+          loss_capacity: null,
+          assessable: false,
+        },
+      },
+      review: {
+        score: null,
+        takeaway: "High equity concentration across two stocks.",
+        reason: "Top two names make up 100% of holdings.",
+        next_step: "Consider diversifying across sectors.",
+        advisor_reason: "A human advisor can help plan a tax-aware rebalance.",
+      },
+      refresh: vi.fn(),
+    } as unknown as PortfolioReviewController;
+
+    const context: FinanceShareContext = {
+      userId: "owner-1",
+      vaultKey: "k",
+      vaultOwnerToken: "t",
+      getIdToken: async () => "id",
+      isCurrent: () => true,
+      isSessionCurrent: () => true,
+    };
+
+    render(
+      <PortfolioAgentReview
+        context={context}
+        initialModel={model}
+        controller={controller}
+        onConnectAdvisor={onConnectAdvisor}
+      />,
+    );
+
+    expect(screen.getByText("Growth-oriented · From holdings")).toBeVisible();
+    expect(screen.getByTestId("portfolio-behavior-summary")).toHaveTextContent(/100% equities/);
+    expect(screen.getByRole("button", { name: "Complete 3-step profile" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Browse verified advisors/ }));
+    expect(onConnectAdvisor).toHaveBeenCalledOnce();
   });
 });

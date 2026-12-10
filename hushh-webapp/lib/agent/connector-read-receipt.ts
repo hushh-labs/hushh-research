@@ -33,6 +33,7 @@ export type LiveMailSource = {
   unread: boolean;
   hasBody: boolean;
   attachments: string[];
+  accountEmail?: string;
 };
 
 export type ConnectorReadExperience = {
@@ -290,6 +291,10 @@ export function parseLiveMailSources(value: unknown): LiveMailSource[] | undefin
         .filter(Boolean)
         .slice(0, 4)
       : [];
+    const accountEmail =
+      typeof item.account_email === "string" && item.account_email.trim().length > 0
+        ? item.account_email.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 120)
+        : undefined;
     parsed.push({
       ordinal,
       sourceRef,
@@ -299,6 +304,7 @@ export function parseLiveMailSources(value: unknown): LiveMailSource[] | undefin
       unread: item.unread === true,
       hasBody: item.has_body === true,
       attachments,
+      ...(accountEmail ? { accountEmail } : {}),
     });
   }
   return parsed.length > 0 ? parsed : undefined;

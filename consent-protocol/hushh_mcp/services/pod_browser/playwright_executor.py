@@ -928,6 +928,74 @@ class PlaywrightExecutor:
                 await element.dispose()
             await targets.navigation_cleanup.close()
 
+    async def verify_payment_card_targets(self, request) -> dict:
+        from .origin import public_origin
+
+        page = self._page
+        if page is None or page.is_closed() or not (self._chromium_sandbox or self._outer_isolated):
+            raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")
+        if public_origin(page.url) != request.origin:
+            raise BrowserRefused("BROWSER_PAYMENT_CARD_ORIGIN_MISMATCH")
+        points = {
+            "cardholder_name": request.targets.cardholder_name,
+            "pan": request.targets.pan,
+            "expiry_month": request.targets.expiry_month,
+            "expiry_year": request.targets.expiry_year,
+            **({"cvv": request.targets.cvv} if request.targets.cvv else {}),
+        }
+        for name, pt in points.items():
+            ok = await page.evaluate(
+                """([x, y]) => {
+                    const el = document.elementFromPoint(x, y);
+                    if (!el) return false;
+                    const tag = (el.tagName || '').toLowerCase();
+                    if (tag === 'select' || tag === 'textarea') return true;
+                    if (tag === 'input') {
+                        const type = (el.getAttribute('type') || 'text').toLowerCase();
+                        return !['submit', 'button', 'reset', 'image', 'hidden'].includes(type);
+                    }
+                    return false;
+                }""",
+                [pt.x, pt.y],
+            )
+            if not ok:
+                raise BrowserRefused(f"BROWSER_PAYMENT_CARD_TARGET_INVALID:{name}")
+        return {"origin": request.origin, "fields": sorted(points)}
+
+    async def fill_payment_card(self, request, lease, *, scope, check) -> dict:
+        """Fill verified checkout card inputs directly and return WITHOUT submitting."""
+        page = self._page
+        if page is None or page.is_closed() or not (self._chromium_sandbox or self._outer_isolated):
+            raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")
+        self._scope = scope
+        try:
+            await check()
+            await self.verify_payment_card_targets(request)
+            field_entries = [
+                ("cardholder_name", request.targets.cardholder_name, lease.cardholder_name),
+                ("pan", request.targets.pan, lease.pan),
+                ("expiry_month", request.targets.expiry_month, lease.expiry_month),
+                ("expiry_year", request.targets.expiry_year, lease.expiry_year),
+            ]
+            if request.targets.cvv is not None and lease.cvv is not None:
+                field_entries.append(("cvv", request.targets.cvv, lease.cvv))
+            for _name, pt, raw_val in field_entries:
+                await check()
+                await page.mouse.click(pt.x, pt.y)
+                await page.keyboard.press("Meta+A")
+                await page.keyboard.press("Control+A")
+                await page.keyboard.insert_text(raw_val.decode("utf-8"))
+            return {"filled": True, "submitted": False, "cleared": True}
+        except asyncio.CancelledError:
+            raise
+        except BrowserRefused:
+            raise
+        except Exception:
+            raise BrowserRefused("BROWSER_PAYMENT_CARD_ENTRY_FAILED") from None
+        finally:
+            lease.clear()
+            self._scope = None
+
     async def export_session(self, approved_origins: frozenset[str]) -> RememberedState:
         import time
 

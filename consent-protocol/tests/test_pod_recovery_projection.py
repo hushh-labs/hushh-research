@@ -1,6 +1,8 @@
 """Restart acceleration must preserve the log's authority and erasure boundary."""
 
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -43,6 +45,26 @@ async def test_restart_reads_only_tail_and_preserves_revocations(tmp_path, monke
     await log.fence_for_erasure(owner_id=OWNER, attempt_id="erase")
     with pytest.raises(PodLogFenced):
         await first.replay(log)
+
+
+async def test_scheduled_model_reads_verified_selection_tail(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_ai_selection, pod_session_authority
+
+    log = log_at(tmp_path)
+    projection = OwnerRecoveryProjection(owner=OWNER)
+    authority = SimpleNamespace(
+        store=SimpleNamespace(_log=log), recovery_projection=projection, require_held=AsyncMock()
+    )
+    monkeypatch.setattr(pod_session_authority, "_ACTIVE", authority)
+    kind = pod_ai_selection.POD_AI_SELECTION_RECORD_KIND
+    await log.append(kind, {"hushh_id": OWNER, "issuedAtMs": 10, "cleared": True})
+    await projection.replay(log)
+    monkeypatch.setattr(log, "replay", AsyncMock(side_effect=AssertionError("full owner replay")))
+
+    assert await pod_ai_selection.read_ai_selection(log, hushh_id=OWNER) == (None, 10)
+    await log.append(kind, {"hushh_id": OWNER, "issuedAtMs": 20, "provider": "broken"})
+    with pytest.raises(pod_ai_selection.AiSelectionUnavailable):
+        await pod_ai_selection.read_ai_selection(log, hushh_id=OWNER)
 
 
 @pytest.mark.parametrize("changed", ["key", "owner", "location", "cursor", "oversize"])

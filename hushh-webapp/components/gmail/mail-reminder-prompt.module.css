@@ -1,0 +1,89 @@
+/* A reminder that is due: a prompt at the top of the screen that stays until the owner acts on it. */
+.shell {
+  position: fixed;
+  z-index: 1200;
+  top: calc(var(--top-inset, 0px) + 8px);
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  padding-inline: 12px;
+  /* Only the card takes taps; the page around it stays usable. */
+  pointer-events: none;
+}
+.card {
+  display: flex;
+  width: min(560px, 100%);
+  max-height: calc(100dvh - var(--top-inset, 0px) - 24px);
+  flex-direction: column;
+  overflow-y: auto;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 22px;
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.08), 0 18px 40px -16px rgb(16 24 40 / 0.4);
+  pointer-events: auto;
+}
+.row { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
+.row + .row { border-top: 1px solid var(--app-separator); }
+.head { display: flex; min-width: 0; align-items: flex-start; gap: 12px; }
+.bell {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--app-accent-tint);
+  color: var(--app-accent);
+}
+.text { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.kicker { margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 600; }
+.title { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.button {
+  display: inline-flex;
+  min-height: 44px;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--app-accent-tint);
+  color: var(--app-accent);
+  font: inherit;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.button:active { opacity: 0.7; }
+.button:disabled { opacity: 0.55; }
+.button[data-quiet="true"] { background: var(--app-neutral-fill); color: var(--app-secondary-label); }
+.choices { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-radius: 14px; background: var(--app-neutral-fill); }
+.choices > li + li { border-top: 1px solid var(--app-separator); }
+.choice {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+.choice:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; border-radius: 14px; }
+.choice:active { opacity: 0.7; }
+.choice:disabled { opacity: 0.55; }
+.choiceNote { color: var(--app-secondary-label); font-size: 14px; font-weight: 400; }
+.problem { margin: 0; color: var(--app-destructive); font-size: 13px; line-height: 18px; }

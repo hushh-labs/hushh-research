@@ -61,7 +61,8 @@ import { MailFollowups } from "@/components/gmail/mail-followups";
 import { MailHeader } from "@/components/gmail/mail-header";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import briefStyles from "@/components/gmail/mail-brief.module.css";
-import { MailOverviewError, prepareMailReply } from "@/lib/mail/mail-overview-client";
+import { MailOverviewError } from "@/lib/mail/mail-overview-client";
+import { prepareReply, prepareReplyAhead } from "@/lib/mail/prepared-reply";
 import { mailReplyFailureCopy } from "@/lib/mail/mail-overview-copy";
 import { useMailBrief } from "@/lib/mail/use-mail-brief";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
@@ -1539,7 +1540,7 @@ function MailPageContent({
     setDraftBusy(request.key);
     setDraftFailure(null);
     try {
-      const { reply } = await prepareMailReply({ vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId: request.sourceId });
+      const { reply } = await prepareReply({ ownerKey: userId ?? "", vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId: request.sourceId });
       handleReplyToMail(reply, request.sourceId, request.draft);
     } catch (raw) {
       const error = raw instanceof MailOverviewError ? raw : new MailOverviewError("unknown", { cause: raw });
@@ -1548,7 +1549,12 @@ function MailPageContent({
       draftInFlight.current = false;
       setDraftBusy(null);
     }
-  }, [gmail.status?.google_sub, handleReplyToMail, vaultOwnerToken]);
+  }, [gmail.status?.google_sub, handleReplyToMail, userId, vaultOwnerToken]);
+  // The owner reaching for a Draft button gets its reply reference ready before the click lands.
+  const prepareDraftAhead = useCallback((request: DraftRequest) => {
+    if (!vaultOwnerToken || !userId) return;
+    prepareReplyAhead({ ownerKey: userId, vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId: request.sourceId });
+  }, [gmail.status?.google_sub, userId, vaultOwnerToken]);
 
   const openReceiptFinding = useCallback((id: string) => {
     setReceiptsView("all");
@@ -2425,11 +2431,17 @@ function MailPageContent({
     draftFailure,
     onWhy: setWhyTarget,
     onDraft: (request: DraftRequest) => void startDraft(request),
+    onDraftIntent: prepareDraftAhead,
     onOpenReceipt: openReceiptFinding,
     onOpenFollowups: () => setWorkspace("followups"),
     onRetry: mailBrief.refresh,
     onReconnect: () => void handleConnectGmail(),
     onUnlock: () => setShowVaultUnlock(true),
+    // How far back to look is asked once per mailbox, here as on the private path.
+    scanWindow: {
+      onChoose: mailBrief.chooseScanWindow,
+      updating: mailBrief.brief.status === "loading" || mailBrief.brief.refreshing,
+    },
   };
   // The KYC screen: the existing request-and-review flow, unchanged. The panel
   // is keyed by owner and vault state so another person's drafts never carry over.
@@ -2668,9 +2680,11 @@ function MailPageContent({
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
                         onDraft={briefProps.onDraft}
+                        onDraftIntent={briefProps.onDraftIntent}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
+                        scanWindow={briefProps.scanWindow}
                       />} /> :
                         <MailFollowups
                         brief={mailBrief.brief}
@@ -2679,9 +2693,11 @@ function MailPageContent({
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
                         onDraft={briefProps.onDraft}
+                        onDraftIntent={briefProps.onDraftIntent}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
+                        scanWindow={briefProps.scanWindow}
                       />
                     ) : null}
                   </>

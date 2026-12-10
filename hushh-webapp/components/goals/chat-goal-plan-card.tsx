@@ -212,7 +212,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
                     className="min-h-11 shrink-0" onClick={backToApproaches}>Change approach</Button>}
                 </div>
               ) : null}
-              <GoalEditor initial={submitted ?? draft} tasks={tasks ?? NO_SAVED_TASKS}
+              <GoalEditor initial={submitted ?? draft} tasks={tasks ?? NO_SAVED_TASKS} owner={credentials}
                 editing={false} saving={saving} error={error}
                 saveRecovery={submitted && !saving ? { checking, canRetry, onCheckStatus: () => void checkSaveStatus() } : undefined}
                 savedTasksState={tasks ? "ready" : tasksFailed ? "failed" : "loading"}

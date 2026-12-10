@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from hushh_mcp.runtime_settings import one_todo_suggestions_enabled
+from hushh_mcp.runtime_settings import _clean_env, one_todo_suggestions_enabled
 
 CapabilityId = Literal[
     "messages", "finance", "wallet", "location", "ria", "gmail", "calendar", "pkm", "consent"
@@ -40,6 +40,34 @@ class TaskSuggestionRequest(BaseModel):
         if value is not None and len(value) != len(set(value)):
             raise ValueError("duplicate selected capability")
         return value
+
+
+class GoalLinkTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=240)
+    outcome: str = Field(min_length=1, max_length=4000)
+
+
+class SavedTaskCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    ref: str = Field(pattern=r"^s[0-9]{1,4}$")
+    title: str = Field(min_length=1, max_length=240)
+
+
+class GoalTaskMatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    allow_model_processing: StrictBool
+    goal: GoalLinkTarget
+    candidates: list[SavedTaskCandidate] = Field(min_length=1, max_length=100)
+
+
+TaskSuggestionInput = TaskSuggestionRequest | GoalTaskMatchRequest
+
+
+def task_suggestion_input_enabled(request: TaskSuggestionInput) -> bool:
+    if isinstance(request, GoalTaskMatchRequest):
+        return _clean_env("HUSHH_DEPLOY_ENV").lower() in {"dev", "development"}
+    return one_todo_suggestions_enabled()
 
 
 class TaskSuggestion(BaseModel):
@@ -77,37 +105,45 @@ async def run_todo_gene(
 
 
 async def suggest_tasks(
-    request: TaskSuggestionRequest,
+    request: TaskSuggestionInput,
     *,
     user_id: str,
     consent_token: str,
     require_access: Callable[[], Awaitable[None]],
     runner: Callable[..., Awaitable[object]] = run_todo_gene,
 ) -> TaskSuggestions:
-    if not one_todo_suggestions_enabled():
+    if not task_suggestion_input_enabled(request):
         raise RuntimeError("Task suggestions are disabled")
     if not request.allow_model_processing:
         raise PermissionError("Task summary processing was not approved")
-    refs = {source.ref for source in request.sources}
-    if len(refs) != len(request.sources):
+    offered = request.candidates if isinstance(request, GoalTaskMatchRequest) else request.sources
+    if len({source.ref for source in offered}) != len(offered):
         raise ValueError("duplicate task source reference")
-    sources = [
-        source
-        for source in request.sources
-        if (
-            request.selected_capabilities is None
-            or source.capability in request.selected_capabilities
-        )
-        and not source.already_pending
-    ]
+    sources: list[SavedTaskCandidate] | list[TaskSource]
+    payload: dict[str, object]
+    if isinstance(request, GoalTaskMatchRequest):
+        sources = request.candidates
+        payload = {
+            "goal": request.goal.model_dump(),
+            "saved_task_candidates": [source.model_dump() for source in sources],
+        }
+    else:
+        sources = [
+            source
+            for source in request.sources
+            if (
+                request.selected_capabilities is None
+                or source.capability in request.selected_capabilities
+            )
+            and not source.already_pending
+        ]
+        payload = {"owner_supplied_summaries": [source.model_dump() for source in sources]}
     refs = {source.ref for source in sources}
     await require_access()
     if sources:
         response = TaskSuggestions.model_validate(
             await runner(
-                prompt=json.dumps(
-                    {"owner_supplied_summaries": [source.model_dump() for source in sources]}
-                ),
+                prompt=json.dumps(payload),
                 user_id=user_id,
                 consent_token=consent_token,
             )
@@ -118,6 +154,6 @@ async def suggest_tasks(
     if len(set(selected)) != len(selected) or any(ref not in refs for ref in selected):
         raise ValueError("unoffered task source reference")
     await require_access()
-    if not one_todo_suggestions_enabled():
+    if not task_suggestion_input_enabled(request):
         raise RuntimeError("Task suggestions are disabled")
     return response
