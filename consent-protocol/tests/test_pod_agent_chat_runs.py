@@ -82,34 +82,24 @@ def test_receipt_tools_have_an_explicit_authenticated_protocol_advertisement():
     assert "pkm.add" in payload["admittedActionIds"]
 
 
-@pytest.mark.parametrize("missing_module", ["a2ui.inference_formats", "a2ui.processor"])
-def test_native_capability_is_not_advertised_without_visual_processor(monkeypatch, missing_module):
-    import builtins
-    from types import SimpleNamespace
+def test_native_capability_is_not_advertised_without_visual_processor(monkeypatch):
+    from hushh_mcp.one_adk import morphy_a2ui_toolset
 
-    original_import = builtins.__import__
-    checked_missing_module = False
+    checked_missing_catalog = False
 
-    def unavailable_processor(name, *args, **kwargs):
-        nonlocal checked_missing_module
-        if name == missing_module:
-            checked_missing_module = True
-            raise ImportError("visual runtime dependency unavailable")
-        if name == "a2ui.adk":
-            return SimpleNamespace(SendA2uiToClientToolset=object)
-        if name == "a2ui.inference_formats":
-            return SimpleNamespace(DirectJsonFormatFactory=object)
-        if name == "a2ui.processor":
-            return SimpleNamespace(A2uiRequestProcessor=object, CatalogConfig=object)
-        return original_import(name, *args, **kwargs)
+    def unavailable_catalog():
+        nonlocal checked_missing_catalog
+        checked_missing_catalog = True
+        return False
 
-    monkeypatch.setattr(builtins, "__import__", unavailable_processor)
+    monkeypatch.setattr(morphy_a2ui_toolset, "is_morphy_a2ui_available", unavailable_catalog)
     client = _client()
     client.app.dependency_overrides[pod_agent_chat.context] = lambda: _owner()
     response = client.get("/api/one/pod/agent-chat/capabilities")
     assert response.status_code == 200
-    assert checked_missing_module
+    assert checked_missing_catalog
     assert "nativeAdkChatVersion" not in response.json()
+    assert "nativeA2uiVersion" not in response.json()
 
 
 def test_native_cloud_request_only_passes_server_admitted_state(monkeypatch):
@@ -175,7 +165,8 @@ def test_native_cloud_request_only_passes_server_admitted_state(monkeypatch):
     assert "hussh:thread_title" not in turns[-1][1].state
 
 
-def test_dev_finance_visual_mode_is_separate_from_official_capability(monkeypatch):
+def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monkeypatch):
+    from hushh_mcp.one_adk import morphy_a2ui_toolset
     from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
 
     owner = _owner()
@@ -197,15 +188,18 @@ def test_dev_finance_visual_mode_is_separate_from_official_capability(monkeypatc
         "runId": "run",
         "message": "Show my allocation",
     }
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
-    assert "nativeFinanceVisualVersion" not in client.get(f"{path}/capabilities").json()
-    assert client.post(path, json=turn).status_code == 409
-    assert received == []
+    for env in ("uat", "stage_dark", "production", "dev"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
+        caps = client.get(f"{path}/capabilities").json()
+        assert caps["nativeAdkChatVersion"] == 1
+        assert caps["nativeA2uiVersion"] == 1
+        assert caps["nativeA2uiCatalogId"] == "hussh.ai:morphy-one/v1"
+        assert caps["nativeFinanceVisualVersion"] == 2
+        assert client.post(path, json=turn).status_code == 200
+    assert received == [True, True, True, True]
 
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
-    assert client.get(f"{path}/capabilities").json()["nativeFinanceVisualVersion"] == 2
-    assert client.post(path, json=turn).status_code == 200
-    assert received == [True]
+    monkeypatch.setattr(morphy_a2ui_toolset, "is_morphy_a2ui_available", lambda: False)
+    assert client.post(path, json=turn).status_code == 409
 
 
 def test_queue_joins_only_the_session_owners_running_turn(registry):

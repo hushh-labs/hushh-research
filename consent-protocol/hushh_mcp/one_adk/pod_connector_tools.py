@@ -104,10 +104,12 @@ def pod_connector_roster() -> list[Any]:
     """One's connector tools in an owner-cloud pod or activated Personal Sandbox."""
     if not _workspace_connector_pod_runtime():
         return []
+    from hushh_mcp.agents.email.chat_tools import GMAIL_CHAT_TOOLS
     from hushh_mcp.agents.email.mailbox_tools import (
         propose_gmail_mailbox_change,
         propose_gmail_todo,
     )
+    from hushh_mcp.agents.email.workspace_tools import GMAIL_WORKSPACE_TOOLS
     from hushh_mcp.one_adk.drive_tools import discover_google_drive_tools, read_google_drive
     from hushh_mcp.one_adk.drive_write_tools import (
         comment_on_drive_file,
@@ -127,6 +129,8 @@ def pod_connector_roster() -> list[Any]:
         comment_on_drive_file,
         propose_drive_file_share,
         propose_drive_file_trash,
+        *GMAIL_CHAT_TOOLS,
+        *GMAIL_WORKSPACE_TOOLS,
         propose_gmail_mailbox_change,
         propose_gmail_todo,
     ]

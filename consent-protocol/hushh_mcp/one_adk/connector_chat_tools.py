@@ -20,11 +20,20 @@ from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.workspace_mcp_tools import WORKSPACE_CHAT_ADMISSION_STATE
 from hushh_mcp.runtime_settings import pod_mode
 
-ConnectorProvider = Literal["plaid", "stripe", "drive", "gmail", "calendar", "custom"]
+ConnectorProvider = Literal[
+    "plaid",
+    "stripe",
+    "drive",
+    "gmail",
+    "calendar",
+    "contacts",
+    "location",
+    "custom",
+]
 ConnectorOperation = Literal["connect", "add_account", "refresh", "status"]
 
 _VALID_PROVIDERS: frozenset[str] = frozenset(
-    {"plaid", "stripe", "drive", "gmail", "calendar", "custom"}
+    {"plaid", "stripe", "drive", "gmail", "calendar", "contacts", "location", "custom"}
 )
 _VALID_OPERATIONS: frozenset[str] = frozenset({"connect", "add_account", "refresh", "status"})
 
@@ -41,7 +50,7 @@ async def _admit_connector_owner(tool_context: ToolContext, provider: str) -> st
         resolved_pod_owner = await pod_tool_owner(tool_context, provider)
         if resolved_pod_owner:
             return resolved_pod_owner
-        if provider in {"plaid", "stripe", "custom"}:
+        if provider in {"plaid", "stripe", "custom", "location", "contacts"}:
             from hushh_mcp.one_adk.request_secrets import _PREFIX as REQUEST_SECRET_PREFIX
             from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
             from hushh_mcp.services.pod_session_authority import LOCAL_TOKEN_PREFIX
@@ -192,6 +201,80 @@ async def manage_connector(
             "message": message,
         }
 
+    if normalized_provider == "location":
+        from hushh_mcp.one_adk.turn_location import STATE_TURN_LOCATION
+
+        state = getattr(tool_context, "state", None)
+        turn_loc = state.get(STATE_TURN_LOCATION) if state is not None else None
+        loc_status = (
+            str(turn_loc.get("status") or "").strip().lower()
+            if isinstance(turn_loc, dict)
+            else "not_provided"
+        )
+        connected = loc_status in {"ok", "granted", "available"}
+        return {
+            "status": "manage_available" if connected else "needs_location_permission",
+            "provider": "location",
+            "operation": normalized_op,
+            "connected": connected,
+            "permission": "granted" if connected else (loc_status or "not_provided"),
+            "message": (
+                "Device location is enabled for this session."
+                if connected
+                else "Enable device location in the card here so One can answer local or live-location requests."
+            ),
+        }
+
+    if normalized_provider == "contacts":
+        from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
+
+        if not owner_cloud_agent():
+            return {
+                "status": "owner_cloud_required",
+                "connection": "owner_cloud_required",
+                "connected": False,
+                "provider": "contacts",
+                "operation": normalized_op,
+                "message": (
+                    "Google Contacts runs exclusively inside Deploy to Your Own Cloud pods "
+                    "so directory records remain inside your cloud project."
+                ),
+            }
+        import asyncio
+
+        from hushh_mcp.services import pod_connector_credentials as credentials
+
+        try:
+            cred = await asyncio.to_thread(credentials.active_connector_credential, "contacts")
+        except credentials.ConnectorCredentialsUnavailable:
+            return {
+                "status": "unavailable",
+                "reason": "credential_store_unavailable",
+                "provider": "contacts",
+                "operation": normalized_op,
+                "message": "Could not inspect Google Contacts connection status right now.",
+            }
+        connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
+        needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
+        return {
+            "status": (
+                "manage_available"
+                if connected
+                else ("reconnect_required" if needs_reauth else "connect_required")
+            ),
+            "connection": "connected"
+            if connected
+            else ("needs_reauth" if needs_reauth else "disconnected"),
+            "connected": connected,
+            "provider": "contacts",
+            "operation": normalized_op,
+            "message": (
+                "Google Contacts is connected in your owner-cloud pod."
+                if connected
+                else "Connect Google Contacts in the card here to resolve directory recipients."
+            ),
+        }
+
     if normalized_provider in {"drive", "gmail", "calendar"}:
         from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
         from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime, private_pod_runtime
@@ -229,15 +312,31 @@ async def manage_connector(
                     "operation": normalized_op,
                     "message": f"Could not inspect {label} connection status in this Sandbox right now.",
                 }
-            if cred is None and normalized_provider == "gmail":
+            accounts_roster: list[dict[str, Any]] = []
+            if normalized_provider == "gmail":
                 try:
                     mail_creds = credentials.mail_account_credentials()
-                    cred = next(
-                        (c for c in mail_creds if c.status == credentials.STATUS_CONNECTED),
-                        mail_creds[0] if mail_creds else None,
-                    )
+                    for idx, m_cred in enumerate(mail_creds):
+                        acct_email = (
+                            getattr(m_cred, "email", None)
+                            or getattr(m_cred, "account_email", None)
+                            or getattr(m_cred, "account_id", None)
+                            or f"Mailbox {idx + 1}"
+                        )
+                        accounts_roster.append(
+                            {
+                                "email": str(acct_email)[:80],
+                                "status": str(getattr(m_cred, "status", "connected")),
+                                "primary": idx == 0,
+                            }
+                        )
+                    if cred is None:
+                        cred = next(
+                            (c for c in mail_creds if c.status == credentials.STATUS_CONNECTED),
+                            mail_creds[0] if mail_creds else None,
+                        )
                 except credentials.ConnectorCredentialsUnavailable:
-                    cred = None
+                    cred = cred
             connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
             needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
             status = (
@@ -249,9 +348,9 @@ async def manage_connector(
                 f"{label} is connected in this Sandbox."
                 if connected
                 else (
-                    f"{label} needs reconnection. Use the card below to refresh access."
+                    f"{label} needs reconnection. Use the card here to refresh access."
                     if needs_reauth
-                    else f"{label} is not connected yet. Use the card below to link your account."
+                    else f"{label} is not connected yet. Use the card here to link your account."
                 )
             )
             return {
@@ -262,6 +361,7 @@ async def manage_connector(
                 "connected": connected,
                 "provider": normalized_provider,
                 "operation": normalized_op,
+                **({"accounts": accounts_roster} if accounts_roster else {}),
                 "message": message,
             }
         from hushh_mcp.one_adk.workspace_mcp_tools import discover_workspace_tools

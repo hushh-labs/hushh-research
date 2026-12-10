@@ -513,6 +513,7 @@ def _receipt_handback_tool(tool: Any, context: Any) -> bool:
 
 
 def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
+    from hushh_mcp.one_adk.morphy_a2ui_toolset import is_morphy_a2ui_presenter_tool
     from hushh_mcp.one_adk.scheduled_one_agent import (
         admitted_scheduled_surface,
         scheduled_finish_tool,
@@ -521,7 +522,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
 
     if scheduled_finish_tool(tool, tool_context):
         return None
-    if is_one_skill_tool(tool):
+    if is_one_skill_tool(tool) or is_morphy_a2ui_presenter_tool(tool):
         invocation = getattr(tool_context, "invocation_id", None)
         if invocation and tool_context.state.get(STATE_PROBE_UNTRUSTED) == invocation:
             return {

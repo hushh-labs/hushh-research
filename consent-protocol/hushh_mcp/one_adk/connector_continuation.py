@@ -21,7 +21,7 @@ from typing import Any
 STATE_CONNECTOR_CONTINUATION = "temp:hussh:connector_continuation"
 HIDDEN_CONTINUATION_STATE_PREFIX = "hussh:hidden_turn:"
 VALID_CONNECTOR_CONTINUATION_PROVIDERS: frozenset[str] = frozenset(
-    {"gmail", "calendar", "drive", "plaid", "stripe", "location", "custom"}
+    {"gmail", "calendar", "drive", "contacts", "plaid", "stripe", "location", "custom"}
 )
 _MAX_HIDDEN_TURN_MARKERS = 64
 

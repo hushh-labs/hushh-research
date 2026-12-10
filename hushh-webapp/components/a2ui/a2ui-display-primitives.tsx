@@ -63,9 +63,11 @@ import { cn } from "@/lib/utils";
 
 const A2uiCharts = dynamic(() => import("./a2ui-charts").then((m) => m.A2uiTimeSeriesChart), {
   ssr: false,
+  loading: () => <Skeleton className="h-[180px] w-full rounded-[12px]" />,
 });
 const A2uiBars = dynamic(() => import("./a2ui-charts").then((m) => m.A2uiBarChart), {
   ssr: false,
+  loading: () => <Skeleton className="h-[180px] w-full rounded-[12px]" />,
 });
 
 const ALLOCATION_FILLS = [

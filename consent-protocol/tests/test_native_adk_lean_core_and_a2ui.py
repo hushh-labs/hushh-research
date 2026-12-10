@@ -1,0 +1,343 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hussh
+"""End-to-end regression suite for the Lean Core Native ADK + Morphy-One A2UI v1.0 harness."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from google.genai import types
+
+from api.routes.one.pod_agent_chat import capabilities
+from hushh_mcp.one_adk.agent_tree import _compose_one_instruction_parts
+from hushh_mcp.one_adk.connector_chat_tools import _VALID_PROVIDERS as ALL_CONNECTORS
+from hushh_mcp.one_adk.external_read_boundary import before_external_read_tool
+from hushh_mcp.one_adk.morphy_a2ui import (
+    ONE_A2UI_CATALOG_ID,
+    build_calendar_proposal_surface,
+    build_calendar_schedule_surface,
+    build_compact_activity_receipt_surface,
+    build_connector_status_surface,
+    build_drive_share_review_surface,
+    build_finance_portfolio_surface,
+    build_finance_share_surface,
+    build_goal_plan_surface,
+    build_location_proposal_surface,
+    build_mail_brief_surface,
+    build_mail_draft_review_surface,
+    build_market_movers_surface,
+    build_plaid_cashflow_surface,
+    build_portfolio_picker_surface,
+    build_portfolio_upload_surface,
+    build_schedule_proposal_surface,
+    build_sensitive_code_surface,
+    build_stock_preview_surface,
+    validate_surface_message,
+)
+from hushh_mcp.one_adk.morphy_a2ui_toolset import (
+    build_morphy_a2ui_presenter_tool,
+    is_morphy_a2ui_available,
+    is_morphy_a2ui_presenter_tool,
+    native_a2ui_history_descriptors,
+    sanitize_a2ui_surfaces_for_history,
+    send_a2ui_json_to_client,
+)
+from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+from hushh_mcp.one_adk.skill_toolset import EXPECTED_ONE_SKILL_NAMES, load_one_domain_skills
+from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+from hushh_mcp.one_adk.workspace_toolsets import GmailToolset
+
+
+def _dummy_tool_context(state: dict | None = None):
+    base_state = {
+        "temp:one_native_visual_chat": True,
+        "temp:one_execution_surface": "typed_chat",
+        STATE_USER_ID: "owner_123",
+        "hussh:consent_token": "tok_test",
+    }
+    if state:
+        base_state.update(state)
+    return SimpleNamespace(agent_name="one", state=base_state)
+
+
+@pytest.mark.asyncio
+async def test_first_party_morphy_a2ui_and_native_chat_active_across_all_environments(
+    monkeypatch,
+) -> None:
+    for env_name in ("development", "uat", "production"):
+        monkeypatch.setenv("ENVIRONMENT", env_name)
+        assert is_morphy_a2ui_available() is True
+        owner = SimpleNamespace(authority=SimpleNamespace(environment=env_name))
+        caps = await capabilities(owner)
+        assert caps["nativeAdkChatVersion"] == 1
+        assert caps["nativeA2uiVersion"] == 1
+        assert caps["nativeA2uiCatalogId"] == ONE_A2UI_CATALOG_ID
+        assert caps["nativeFinanceVisualVersion"] == 2
+
+
+def test_all_14_morphy_one_a2ui_builders_pass_strict_catalog_validation() -> None:
+    sample_otp_handle = f"gmail_otp_ref_{123}"
+    surfaces = [
+        *[
+            build_connector_status_surface(
+                provider=provider,
+                status="connected" if provider != "contacts" else "owner_cloud_required",
+                accounts=[{"email": "owner@hussh.si", "primary": True}]
+                if provider == "gmail"
+                else (),
+            )
+            for provider in ALL_CONNECTORS
+        ],
+        build_finance_portfolio_surface(section="holdings"),
+        build_plaid_cashflow_surface(connected=True, institution_count=2, account_count=4),
+        build_market_movers_surface(view="movers"),
+        build_stock_preview_surface(ticker="NVDA", company_name="NVIDIA Corp"),
+        build_portfolio_upload_surface(),
+        build_portfolio_picker_surface(mode="switch"),
+        build_finance_share_surface(audience="verified_advisor"),
+        build_mail_brief_surface(
+            items=[
+                {
+                    "sender": "Manish Sainani",
+                    "subject": "Abu Dhabi GTM",
+                    "summary": "Confirm posting cadence by tomorrow.",
+                    "priority": "Needs you",
+                }
+            ],
+            account_labels=["kushal@hushh.ai", "kushaltrivedi1711@gmail.com"],
+            follow_up_chips=[
+                {"label": "Draft reply", "prompt": "Draft a concise reply to Manish."}
+            ],
+        ),
+        build_mail_draft_review_surface(
+            to_Summary="manish@hushh.ai",
+            subject="Re: Abu Dhabi GTM",
+            body_preview="Confirmed on the posting rhythm.",
+            account_email="kushal@hushh.ai",
+            mode="reply",
+            draft_id="draft_01",
+        ),
+        build_sensitive_code_surface(secret_ref=sample_otp_handle),
+        build_calendar_proposal_surface(
+            action="create",
+            title="Architecture Sync",
+            date_label="Thu, Dec 10",
+            time_window="10:00 AM - 10:30 AM PST",
+            attendees_summary="Kushal, Manish",
+            conflict_summary="No overlapping events",
+            proposal_id="cal_prop_1",
+        ),
+        build_calendar_schedule_surface(
+            events=[
+                {
+                    "time": "10:00 AM",
+                    "title": "Architecture Sync",
+                    "duration": "30m",
+                    "status": "Confirmed",
+                }
+            ],
+            free_window_summary="2h 30m open after 1:00 PM",
+        ),
+        build_drive_share_review_surface(
+            file_name="Q4-Architecture-Review.pdf",
+            recipient_label="Trusted circle",
+        ),
+        build_goal_plan_surface(
+            title="Launch Morphy-One A2UI v1.0",
+            target_date="2026-12-15",
+            approaches=[
+                {"id": "lean", "label": "Lean ADK Core", "detail": "2.5k Tier-0 + 13 L2 skills"}
+            ],
+            milestones=["Lock Private Pod custody", "Validate all 8 connectors"],
+        ),
+        build_schedule_proposal_surface(
+            title="Morning Mail & Calendar Brief",
+            cadence_label="Weekdays at 8:00 AM",
+            instruction_summary="Summarize urgent unread mail and today's meetings.",
+        ),
+        build_location_proposal_surface(
+            action_label="Share temporary ETA",
+            recipients=["Trusted circle"],
+            duration_label="30 minutes",
+        ),
+        build_compact_activity_receipt_surface(
+            label="Checked 2 Gmail accounts",
+            capability_accent="mail",
+        ),
+    ]
+    assert set(ALL_CONNECTORS) == {
+        "gmail",
+        "calendar",
+        "drive",
+        "contacts",
+        "plaid",
+        "stripe",
+        "location",
+        "custom",
+    }
+    for envelope in surfaces:
+        validated = validate_surface_message(envelope)
+        assert validated["version"] == "1.0"
+        assert validated["createSurface"]["catalogId"] == ONE_A2UI_CATALOG_ID
+
+
+def test_send_a2ui_json_to_client_validates_and_sanitizes_history() -> None:
+    tool = build_morphy_a2ui_presenter_tool()
+    assert is_morphy_a2ui_presenter_tool(tool) is True
+
+    ctx = _dummy_tool_context()
+    res = send_a2ui_json_to_client(ctx, component="SavedPortfolio", section="allocation")
+    assert res["status"] == "card_offered"
+    assert len(res["validated_a2ui_json"]) == 1
+
+    stock_res = send_a2ui_json_to_client(ctx, component="FinanceStockPreview", ticker="NVDA")
+    assert stock_res["status"] == "card_offered"
+
+    bad_res = send_a2ui_json_to_client(
+        ctx,
+        a2ui_json='{"version":"1.0","createSurface":{"surfaceId":"bad","catalogId":"evil/v1","components":[]}}',
+    )
+    assert bad_res["status"] == "invalid_a2ui_surface"
+
+    # History sanitizer replaces OtpField with expired StatusBadge and strips untrusted dataModel keys
+    ephemeral_handle = f"ephemeral_otp_handle_{999}"
+    otp_surface = build_sensitive_code_surface(secret_ref=ephemeral_handle)
+    otp_surface["createSurface"]["dataModel"]["rawSecretLeak"] = "SHOULD_NOT_PERSIST"
+    scrubbed = sanitize_a2ui_surfaces_for_history({"validated_a2ui_json": [otp_surface]})
+    assert len(scrubbed) == 1
+    dm = scrubbed[0]["createSurface"]["dataModel"]
+    assert "rawSecretLeak" not in dm
+    assert not any(
+        c.get("component") == "OtpField" for c in scrubbed[0]["createSurface"]["components"]
+    )
+    assert any(
+        c.get("component") == "StatusBadge" and c.get("label") == "Sensitive code expired"
+        for c in scrubbed[0]["createSurface"]["components"]
+    )
+
+    part = types.Part.from_function_response(
+        name="send_a2ui_json_to_client",
+        response={"status": "card_offered", "validated_a2ui_json": [res["validated_a2ui_json"][0]]},
+    )
+    descriptors = native_a2ui_history_descriptors(part)
+    assert any(d.get("activityType") == "one.a2ui_surface.v1" for d in descriptors)
+
+
+def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions() -> None:
+    cases = [
+        (
+            "manage_connector",
+            {"provider": "contacts", "status": "owner_cloud_required"},
+            "connector_status",
+        ),
+        (
+            "read_plaid_mirror",
+            {"status": "ok", "connected": True, "institution_count": 2, "account_count": 3},
+            "plaid_cashflow",
+        ),
+        (
+            "propose_calendar_event",
+            {
+                "status": "proposal_ready",
+                "summary": "Founder Review",
+                "date": "Fri, Dec 11",
+                "time_window": "2:00 PM - 2:30 PM",
+            },
+            "calendar_proposal",
+        ),
+        (
+            "propose_pod_schedule",
+            propose_pod_schedule(
+                title="Weekly Portfolio Digest",
+                instruction="Compile weekly portfolio movers.",
+                repeat="weekly",
+                run_at="2026-12-14T07:30:00-08:00",
+                timezone_name="America/Los_Angeles",
+            ),
+            "schedule_proposal",
+        ),
+        (
+            "propose_drive_file_share",
+            {
+                "status": "proposal_ready",
+                "file_name": "Series-A-Deck.pdf",
+                "person_name": "Manish Sainani",
+            },
+            "drive_share_review",
+        ),
+    ]
+    for tool_name, payload, expected_kind in cases:
+        event = SimpleNamespace(
+            id="evt_1",
+            invocation_id="inv_1",
+            author="one",
+            partial=False,
+            content=types.Content(
+                role="user",
+                parts=[types.Part.from_function_response(name=tool_name, response=payload)],
+            ),
+        )
+        raw_bytes = encode_native_chat_output(event)
+        assert raw_bytes.startswith(b"data: "), f"Expected SSE data frame for {tool_name}"
+        decoded = json.loads(raw_bytes.decode("utf-8").split("data: ", 1)[1].strip())
+        fn_resp = decoded["content"]["parts"][0]["functionResponse"]
+        assert fn_resp["name"] == "send_a2ui_json_to_client"
+        surface = fn_resp["response"]["validated_a2ui_json"][0]["createSurface"]
+        assert surface["catalogId"] == ONE_A2UI_CATALOG_ID
+        assert surface["dataModel"]["surfaceKind"] == expected_kind
+
+
+def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 13
+    skills = load_one_domain_skills()
+    assert len(skills) == 13
+    for skill in skills:
+        for text in (skill.frontmatter.description, skill.instructions):
+            assert "\u2014" not in text, f"Em dash found in skill {skill.frontmatter.name}"
+            assert "\u2013" not in text, f"En dash found in skill {skill.frontmatter.name}"
+
+    parts_a = _compose_one_instruction_parts({"surface": "typed_chat"}, split_clock=True)
+    parts_b = _compose_one_instruction_parts(
+        {
+            "surface": "typed_chat",
+            "visual_response_mode": True,
+            "pkm_plaid_summary": "2 institutions connected",
+            "owner_core_files": {"soul.md": "Crisp executive synthesis."},
+        },
+        split_clock=True,
+    )
+    static_a, static_b = parts_a[0], parts_b[0]
+    assert static_a == static_b
+    assert 8192 <= len(static_a) <= 12_000
+
+    # Presenter tool (`send_a2ui_json_to_client`) is never blocked by unfinished external read gate
+    presenter = build_morphy_a2ui_presenter_tool()
+    gate_ctx = _dummy_tool_context(
+        {
+            "temp:one_execution_surface": "typed_chat",
+            "temp:one_external_read_started": True,
+            "temp:one_external_read_continuation": False,
+        }
+    )
+    assert before_external_read_tool(presenter, {"component": "SavedPortfolio"}, gate_ctx) is None
+
+
+@pytest.mark.asyncio
+async def test_workspace_connector_toolset_fails_closed_outside_private_pod(monkeypatch) -> None:
+    monkeypatch.delenv("HUSHH_POD_MODE", raising=False)
+
+    def list_gmail_messages() -> str:
+        return "ok"
+
+    toolset = GmailToolset([list_gmail_messages])
+    non_pod_live_ctx = SimpleNamespace(
+        state={
+            "temp:one_execution_surface": "typed_chat",
+            "temp:hussh:workspace_chat_admission": False,
+        }
+    )
+    tools = await toolset.get_tools(readonly_context=non_pod_live_ctx)
+    assert tools == []
