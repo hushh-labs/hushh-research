@@ -23,13 +23,16 @@ export async function todoSuggestionsAvailable(vaultOwnerToken: string, signal: 
 
 export const MAX_GOAL_TASK_CANDIDATES = 100;
 
+export type GoalTaskMatch = { taskId: string; reason: string };
+
 export async function findRelevantGoalTasks(input: {
   vaultOwnerToken: string;
+  allowModelProcessing: true;
   goal: { title: string; outcome: string };
   tasks: readonly { id: string; title: string }[];
   signal: AbortSignal;
   isCurrent: () => boolean;
-}): Promise<string[]> {
+}): Promise<GoalTaskMatch[]> {
   const candidates = input.tasks.map(({ id, title }) => ({ id, title: title.trim().slice(0, 240) }))
     .filter(task => task.title).slice(0, MAX_GOAL_TASK_CANDIDATES);
   const offered = new Map(candidates.map((task, index) => [`s${index + 1}`, task]));
@@ -38,18 +41,18 @@ export async function findRelevantGoalTasks(input: {
     method: "POST", cache: "no-store", signal: input.signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      allow_model_processing: true,
+      allow_model_processing: input.allowModelProcessing,
       goal: input.goal,
       candidates: [...offered].map(([ref, task]) => ({ ref, title: task.title })),
     }),
   }, input.isCurrent);
   if (!input.isCurrent()) throw new DOMException("Session changed", "AbortError");
   const selected = new Set<string>();
-  return taskSuggestionSchema.parse(payload).items.map(({ source_ref }) => {
+  return taskSuggestionSchema.parse(payload).items.map(({ source_ref, reason }) => {
     const task = offered.get(source_ref);
     if (!task || selected.has(source_ref)) throw new Error("Task matches could not be verified.");
     selected.add(source_ref);
-    return task.id;
+    return { taskId: task.id, reason };
   });
 }
 

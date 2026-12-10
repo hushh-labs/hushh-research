@@ -296,6 +296,7 @@ _ACTIVITY_TOOLS = frozenset(
         "create_folder",
         "organize_file",
         "propose_file_schedule",
+        "propose_pod_schedule",
         "propose_goal_plan",
         LOCATION_CHAT_TOOL_NAME,
         "open_gmail_email_draft",

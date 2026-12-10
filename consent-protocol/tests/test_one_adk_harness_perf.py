@@ -775,7 +775,7 @@ def test_native_output_only_projects_visible_one_parts_and_read_only_surfaces():
     assert encode_native_chat_output(event.model_copy(update={"author": "finance"})) == b""
 
 
-def test_native_mail_brief_only_displays_cited_findings_in_dev(monkeypatch):
+def test_native_mail_brief_only_displays_cited_findings_across_environments(monkeypatch):
     result = {
         "status": "ok",
         "is_complete": True,
@@ -808,14 +808,39 @@ def test_native_mail_brief_only_displays_cited_findings_in_dev(monkeypatch):
             parts=[genai_types.Part.from_function_response(name="ask_email_agent", response=result)]
         ),
     )
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
-    frame = encode_native_chat_output(event)
-    surface = json.loads(frame[6:])["content"]["parts"][0]["functionResponse"]["response"]
-    card = surface["validated_a2ui_json"][0]["createSurface"]
-    assert card["catalogId"] == "hussh.ai:morphy-one/v1"
-    assert card["components"][1]["rows"] == [["Review contract", "active"]]
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
-    assert encode_native_chat_output(event) == b""
+    for env in ("dev", "uat", "stage_dark", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
+        frame = encode_native_chat_output(event)
+        surface = json.loads(frame[6:])["content"]["parts"][0]["functionResponse"]["response"]
+        card = surface["validated_a2ui_json"][0]["createSurface"]
+        assert card["catalogId"] == "hussh.ai:morphy-one/v1"
+        assert card["components"][1]["rows"] == [["Review contract", "active"]]
+
+    uncited_only = {
+        **result,
+        "mail_brief": {
+            **result["mail_brief"],
+            "items": [
+                {
+                    "source_ref": "mail:uncited",
+                    "subject": "Uncited finding",
+                    "category": "action_items",
+                    "state": "active",
+                }
+            ],
+        },
+    }
+    uncited_event = Event(
+        author="one",
+        content=genai_types.Content(
+            parts=[
+                genai_types.Part.from_function_response(
+                    name="ask_email_agent", response=uncited_only
+                )
+            ]
+        ),
+    )
+    assert encode_native_chat_output(uncited_event) == b""
 
 
 def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn():

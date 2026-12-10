@@ -39,10 +39,11 @@ const reviewActions = {
   files: { label: "Choose file", dismiss: "Dismiss" },
 } as const;
 
-export function ChatPlanningPreview({ kind, title, description, onReview, onDismiss }: {
+export function ChatPlanningPreview({ kind, title, description, reviewLabel, onReview, onDismiss }: {
   kind: keyof typeof reviewActions;
   title: string;
   description: string;
+  reviewLabel?: string;
   onReview: () => void;
   onDismiss: () => void;
 }) {
@@ -58,13 +59,13 @@ export function ChatPlanningPreview({ kind, title, description, onReview, onDism
           { id: "root", component: "SurfaceCard", title, subtitle: description,
             children: ["actions"] },
           { id: "actions", component: "ActionRow", actions: [
-            { intent: "review", label: action.label, variant: "primary", requiresConfirmation: true },
+            { intent: "review", label: reviewLabel ?? action.label, variant: "primary", requiresConfirmation: true },
             { intent: "dismiss", label: action.dismiss, variant: "ghost" },
           ] },
         ],
       },
     }).get(surfaceId);
-  }, [description, kind, surfaceId, title]);
+  }, [description, kind, reviewLabel, surfaceId, title]);
 
   if (!surface) return null;
   return <A2uiSurfaceView surfaceId={surfaceId} surface={surface} hostOnly

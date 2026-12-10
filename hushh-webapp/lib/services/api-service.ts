@@ -5789,10 +5789,10 @@ export class ApiService {
     };
   }
 
-  static async getKaiStockPriceHistory(userId: string, symbol: string, signal?: AbortSignal, market: "US" | "IN" = "US"): Promise<import("@/lib/kai/price-history").StockPriceHistory> {
+  static async getKaiStockPriceHistory(userId: string, symbol: string, signal?: AbortSignal, market: "US" | "IN" = "US", period: "1d" | "1mo" = "1mo"): Promise<import("@/lib/kai/price-history").StockPriceHistory> {
     const authToken = await this.getFirebaseToken();
     if (!authToken) throw new Error("Missing authentication for price history");
-    return readKaiStockHistory(userId, symbol, authToken, apiFetch, signal, market);
+    return readKaiStockHistory(userId, symbol, authToken, apiFetch, signal, market, period);
   }
 
   static async getKaiMarketBaselineInsights(data: {

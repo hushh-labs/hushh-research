@@ -371,10 +371,13 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   the current goal and can abstain.
 - Output: the existing `TaskSuggestions` schema. The editor uses the ordered
   `source_ref` values to display the original saved-task records.
-- The editor starts automatic matching only after the owner explicitly opts in
-  to use open goals and up to 100 saved task titles. Approval stays in browser
-  memory and expires when owner or vault credentials change. Turning matching
-  off cancels pending work. Validators still bound inputs, reject duplicate or
+- Opening a Goals editor or Chat plan review with task suggestions requests
+  matching for that editor. The action explains the scope before it opens.
+  Once the goal title, outcome and saved tasks are available, the agent
+  assesses up to 100 unlinked titles. Its reasons accompany the original
+  titles. The owner selects which links to save. Closing the editor or
+  changing owner or vault credentials discards pending results.
+  Validators bound inputs, reject duplicate or
   unoffered refs, require explicit approval on each request, and revalidate the
   current owner before returning. The additive request is Dev-only. Shared and
   owner-direct private placement use their existing admission. The request reads no stored source,

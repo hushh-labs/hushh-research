@@ -6,7 +6,7 @@ Location commands use the restricted semantic Location package and the shared ac
 
 ## Purpose
 
-One is the only direct private-agent head. It owns the relationship layer, the user-facing voice/chat handoff, and the authority to route intent. Specialists sit below One and execute bounded work through local `AgentTool`, process-local dispatch, or scoped A2A as appropriate to each boundary, along with generated action contracts, tools, operons, services, consent tokens, and encrypted information boundaries.
+One is the only direct private-agent head. One chat executes exclusively inside the owner's Private Pod (`Confidential Sandbox` or `Deploy to Your Own Cloud`) over the Native ADK (`native-adk-v1`) stream and first-party catalog-validated Morphy-One Google A2UI v1.0 (`hussh.ai:morphy-one/v1`) across all environments; the control plane coordinates only identity, consent, and pod routing rather than serving a Shared Hub chat runtime. One owns the relationship layer, the user-facing voice/chat handoff, and the authority to route intent. Specialists sit below One and execute bounded work through local `AgentTool`, process-local dispatch, or scoped A2A as appropriate to each boundary, along with generated action contracts, tools, operons, services, consent tokens, and encrypted information boundaries.
 
 This page is current-state implementation truth. It does not rename runtime identifiers, remove Kai compatibility paths, or claim external-agent zero-knowledge parity where checked-in code still uses first-party compatibility tokens.
 

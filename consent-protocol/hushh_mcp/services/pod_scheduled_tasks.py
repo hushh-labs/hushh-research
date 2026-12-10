@@ -27,6 +27,11 @@ from hushh_mcp.services.pod_scheduled_contracts import (
 )
 from hushh_mcp.services.pod_scheduled_journal import KIND as KIND
 from hushh_mcp.services.pod_scheduled_journal import MAX_SCHEDULES, ScheduledTaskJournal
+from hushh_mcp.services.pod_scheduled_recurrence import (
+    following_slot,
+    scheduled_slot,
+    set_scheduled_slot,
+)
 from hushh_mcp.services.pod_scheduled_runner import ScheduledTaskRunner
 
 
@@ -244,6 +249,7 @@ class ScheduledTasks:
                     row["state"] != "scheduled"
                     or row["repeat"] == "once"
                     or row.get("regular_run_at") is not None
+                    or row.get("occurrence_overrides")
                     or row.get("checkpoint") is not None
                     or row["capability"]
                     not in {"agent_files.organize_file.v1", "agent_one.execute_task.v1"}
@@ -287,18 +293,15 @@ class ScheduledTasks:
                     raise ScheduleRefused("SCHEDULE_SKIP_REFUSED")
                 if row["incarnation"] != self.access.incarnation:
                     raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
-                following = next_run_after(
-                    row["next_run_at"],
-                    row["repeat"],
-                    row["timezone"],
-                    int(self.clock()),
-                    anchor_at=row["first_run_at"],
-                    weekdays=row.get("weekdays"),
-                )
+                following = following_slot(row, scheduled_slot(row), int(self.clock()))
                 row["revision"] += 1
                 row["delivery_revision"] = row["revision"]
-                if following is not None and following < row["authorization_expires_at"]:
-                    row.update(next_run_at=following, state="pending_delivery")
+                if (
+                    following is not None
+                    and following.effective_at < row["authorization_expires_at"]
+                ):
+                    set_scheduled_slot(row, following)
+                    row["state"] = "pending_delivery"
                 else:
                     row["state"] = "completed"
                 return row
@@ -314,23 +317,18 @@ class ScheduledTasks:
                 if last_run and last_run["state"] in {"running", "outcome_uncertain"}:
                     raise ScheduleRefused("SCHEDULE_OUTCOME_UNCERTAIN")
                 earliest = int(self.clock()) + 60
-                next_run = row.pop("regular_run_at", None) or row["next_run_at"]
-                if next_run < earliest:
-                    next_run = (
-                        earliest
-                        if row["repeat"] == "once"
-                        else next_run_after(
-                            next_run,
-                            row["repeat"],
-                            row["timezone"],
-                            earliest - 1,
-                            anchor_at=row["first_run_at"],
-                            weekdays=row.get("weekdays"),
-                        )
-                    )
-                if next_run is None or next_run >= row["authorization_expires_at"]:
+                slot = scheduled_slot(row)
+                row.pop("regular_run_at", None)
+                if slot.effective_at < earliest and row["repeat"] == "once":
+                    row["next_run_at"] = earliest
+                else:
+                    if slot.effective_at < earliest:
+                        slot = following_slot(row, slot, earliest - 1)
+                    if slot is None:
+                        raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
+                    set_scheduled_slot(row, slot)
+                if row["next_run_at"] >= row["authorization_expires_at"]:
                     raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
-                row["next_run_at"] = next_run
             if operation == "pause" and row["state"] in {"scheduled", "pending_delivery"}:
                 row["next_run_at"] = row.pop("regular_run_at", None) or row["next_run_at"]
             row["state"] = (

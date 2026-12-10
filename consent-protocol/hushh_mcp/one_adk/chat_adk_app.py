@@ -15,12 +15,14 @@ from google.adk.tools import FunctionTool
 from google.genai import types as genai_types
 
 from hushh_mcp.one_adk.finance_a2ui import (
-    dev_finance_presentation_enabled,
-    send_a2ui_json_to_client,
+    send_a2ui_json_to_client as send_legacy_finance_a2ui_to_client,
+)
+from hushh_mcp.one_adk.morphy_a2ui_toolset import (
+    build_morphy_a2ui_presenter_tool,
+    is_morphy_a2ui_available,
 )
 from hushh_mcp.one_adk.multimodal_attachments import PodMultimodalAttachmentPlugin
 from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
-from hushh_mcp.services.generated_contracts import generated_contract_path
 
 
 def _adk_events_compaction_config(summarizer: Any | None = None) -> Any | None:
@@ -116,18 +118,20 @@ def build_native_visual_chat_app(
     plugins: list[BasePlugin] | None = None,
     finance_only: bool = False,
 ) -> App:
-    """Attach the visual presenter to a fresh, top-level private agent."""
+    """Attach the first-party Morphy-One A2UI v1.0 presenter to a top-level private agent."""
     if root_agent.name != "one" or root_agent.parent_agent is not None:
         raise ValueError("Only the top-level private agent can compose A2UI surfaces.")
 
+    if not is_morphy_a2ui_available():
+        raise ValueError("Morphy-One A2UI v1.0 catalog is unavailable.")
+
     if finance_only:
-        if not dev_finance_presentation_enabled():
-            raise ValueError("The Finance presenter is available only in Dev.")
-        presenter = FunctionTool(send_a2ui_json_to_client)
-        if any(getattr(tool, "name", None) == presenter.name for tool in root_agent.tools):
-            raise ValueError("The visual tool is already attached.")
+        presenter = FunctionTool(send_legacy_finance_a2ui_to_client)
     else:
-        presenter = _official_visual_presenter(root_agent)
+        presenter = build_morphy_a2ui_presenter_tool()
+
+    if any(getattr(tool, "name", None) == presenter.name for tool in root_agent.tools):
+        raise ValueError("The visual tool is already attached.")
 
     legacy_finance_cards = {
         "show_portfolio_card",
@@ -139,26 +143,22 @@ def build_native_visual_chat_app(
         tool
         for tool in root_agent.tools
         if getattr(tool, "__name__", None) not in legacy_finance_cards
+        and getattr(tool, "name", None) not in legacy_finance_cards
     ]
     root_agent.tools.append(presenter)
     return build_chat_adk_app(
-        root_agent, app_name=app_name, plugins=plugins, allow_context_cache=not finance_only
+        root_agent,
+        app_name=app_name,
+        plugins=plugins,
+        allow_context_cache=not finance_only,
     )
 
 
-def _official_visual_presenter(root_agent: LlmAgent):
-    from a2ui.adk import SendA2uiToClientToolset
-    from a2ui.inference_formats import DirectJsonFormatFactory
-    from a2ui.processor import A2uiRequestProcessor, CatalogConfig
-
-    if any(isinstance(tool, SendA2uiToClientToolset) for tool in root_agent.tools):
+def _official_visual_presenter(root_agent: LlmAgent) -> FunctionTool:
+    """Compatibility helper returning the first-party Morphy-One A2UI presenter."""
+    if not is_morphy_a2ui_available():
+        raise ImportError("Morphy-One A2UI v1.0 catalog is unavailable.")
+    presenter = build_morphy_a2ui_presenter_tool()
+    if any(getattr(tool, "name", None) == presenter.name for tool in root_agent.tools):
         raise ValueError("The visual tool is already attached.")
-    catalog = CatalogConfig.from_path(
-        str(generated_contract_path("a2ui", "morphy-one.v1.catalog.json"))
-    ).catalog
-    # Renderer state and credentials stay outside the processor.
-    processor = A2uiRequestProcessor([catalog], format_factory=DirectJsonFormatFactory())
-    return SendA2uiToClientToolset(
-        a2ui_enabled=lambda context: context.agent_name == root_agent.name,
-        a2ui_processor=processor,
-    )
+    return presenter

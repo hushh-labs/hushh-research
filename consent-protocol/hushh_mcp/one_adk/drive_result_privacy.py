@@ -165,6 +165,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "create_folder",
         "organize_file",
         "propose_file_schedule",
+        "propose_pod_schedule",
     }:
         return "memory"
     if tool_name in {

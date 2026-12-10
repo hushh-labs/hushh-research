@@ -2,9 +2,11 @@
 
 import math
 import re
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from api.middleware import require_firebase_auth, verify_user_id_match
@@ -13,11 +15,15 @@ from hushh_mcp.market_data.history import (
     LISTING_TRANSITIONS,
     UnsupportedHistoryListing,
     fetch_daily_history,
+    require_us_equity_listing,
 )
+from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.ports import MarketDataUnavailable
+from hushh_mcp.market_data.yahoo_chart import add_chart_history, yahoo_listing_symbol
 from hushh_mcp.services.market_provider_telemetry import (
     degraded_provider_resources,
     finish_provider_call_counts,
+    record_provider_request,
     start_provider_call_counts,
 )
 from hushh_mcp.services.symbol_master_service import get_symbol_master_service
@@ -33,14 +39,81 @@ class _IncompleteHistory(MarketDataUnavailable):
         self.value = value
 
 
+async def _fetch_intraday_session_history(
+    symbol: str, *, require_us_listing: bool = False
+) -> dict[str, Any]:
+    provider_ticker = yahoo_listing_symbol(symbol)
+    timeout = httpx.Timeout(connect=4.0, read=6.0, write=8.0, pool=4.0)
+    headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
+    async with market_http_client(
+        profile="yahoo_chart",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
+    ) as client:
+        res = await client.get(
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(provider_ticker)}",
+            params={"range": "1d", "interval": "2m"},
+        )
+        if res.status_code == 404:
+            if require_us_listing:
+                raise UnsupportedHistoryListing("unsupported_us_listing")
+            raise MarketDataUnavailable("insufficient_observations")
+        res.raise_for_status()
+        payload = res.json() or {}
+        results = (payload.get("chart") or {}).get("result") or []
+        if not results:
+            if require_us_listing:
+                raise UnsupportedHistoryListing("unsupported_us_listing")
+            raise MarketDataUnavailable("insufficient_observations")
+        chart = results[0]
+        meta = chart.get("meta") or {}
+        if require_us_listing:
+            require_us_equity_listing(
+                {
+                    "ticker": str(meta.get("symbol") or "").strip().upper(),
+                    "currency": str(meta.get("currency") or "").strip().upper(),
+                    "instrument_type": str(meta.get("instrumentType") or "").strip().upper(),
+                    "exchange": str(meta.get("exchangeName") or "").strip().upper(),
+                },
+                provider_ticker,
+            )
+        holder: dict[str, Any] = {}
+        add_chart_history(holder, chart, "1d")
+        points: list[dict[str, float]] = list(holder.get("sparkline_points") or [])
+        spot_price = meta.get("regularMarketPrice")
+        spot_time = meta.get("regularMarketTime")
+        if (
+            isinstance(spot_price, (int, float))
+            and not isinstance(spot_price, bool)
+            and math.isfinite(spot_price)
+            and spot_price > 0
+            and isinstance(spot_time, (int, float))
+            and not isinstance(spot_time, bool)
+            and math.isfinite(spot_time)
+            and (not points or float(spot_time) >= points[-1]["t"])
+        ):
+            if points and float(spot_time) == points[-1]["t"]:
+                points[-1] = {"t": float(spot_time), "p": float(spot_price)}
+            else:
+                points.append({"t": float(spot_time), "p": float(spot_price)})
+        return {
+            "points": points,
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "source": "Yahoo Chart (Intraday)",
+        }
+
+
 @router.get("/market/history/{user_id}")
 async def get_stock_price_history(
     user_id: Annotated[str, Path(min_length=1, max_length=128)],
     symbol: Annotated[str, Query(pattern=r"^[A-Z][A-Z0-9.&-]{0,15}$")],
     firebase_uid: str = Depends(require_firebase_auth),
     market: Literal["US", "IN"] = "US",
+    period: Annotated[Literal["1d", "1mo"], Query()] = "1mo",
 ) -> dict[str, Any]:
-    """Observed month of daily closes; never synthesize intraday observations."""
+    """Observed daily closes or real 1d intraday bars; never synthesize observations."""
     verify_user_id_match(firebase_uid, user_id)
     from hushh_mcp.market_data.india_market import NSE_LARGE_CAPS
 
@@ -92,7 +165,12 @@ async def get_stock_price_history(
             raise HTTPException(status_code=429, detail="Too many stock history requests.")
         token = start_provider_call_counts()
         try:
-            if market == "IN":
+            if period == "1d":
+                history = await _fetch_intraday_session_history(
+                    f"{symbol}.NS" if market == "IN" else provider_symbol,
+                    require_us_listing=verify_listing,
+                )
+            elif market == "IN":
                 from hushh_mcp.operons.kai.fetchers import _fetch_yahoo_quotes
 
                 rows = await _fetch_yahoo_quotes([symbol + ".NS"], range_period="1mo")
@@ -110,6 +188,7 @@ async def get_stock_price_history(
                 raise RuntimeError("Provider history is cached after a failed refresh")
         finally:
             finish_provider_call_counts(token)
+        max_points = 240 if period == "1d" else 32
         points = [
             {"t": float(point["t"]), "p": float(point["p"])}
             for point in history.get("points", [])
@@ -121,7 +200,7 @@ async def get_stock_price_history(
                 for key in ("t", "p")
             )
             and point["t"] >= start
-        ][-32:]
+        ][-max_points:]
         snapshot = {
             "points": points,
             "retrieved_at": history.get("retrieved_at"),
@@ -137,13 +216,18 @@ async def get_stock_price_history(
     cache_version = "verified" if verify_listing else "v1"
     if transition:
         cache_version += ":" + transition[0]
+    cache_key = (
+        f"quotes:{cache_prefix}:{cache_version}:{provider_symbol}:1d"
+        if period == "1d"
+        else f"{cache_prefix}:{cache_version}:{provider_symbol}:1mo"
+    )
     try:
         value, stale, _, _, cached = await _get_or_refresh_public_module(
-            key=f"{cache_prefix}:{cache_version}:{provider_symbol}:1mo",
-            fresh_ttl_seconds=120,
-            stale_ttl_seconds=7 * 24 * 60 * 60,
+            key=cache_key,
+            fresh_ttl_seconds=5 if period == "1d" else 120,
+            stale_ttl_seconds=24 * 60 * 60 if period == "1d" else 7 * 24 * 60 * 60,
             fetcher=load,
-            warm_source="stock_history",
+            warm_source="stock_history_intraday" if period == "1d" else "stock_history",
             serve_stale_while_revalidate=False,
         )
     except UnsupportedHistoryListing as exc:
@@ -163,7 +247,7 @@ async def get_stock_price_history(
     return {
         "symbol": symbol,
         "currency": "INR" if market == "IN" else "USD",
-        "interval": "1d",
+        "interval": "2m" if period == "1d" else "1d",
         "points": value["points"],
         "retrieved_at": value["retrieved_at"],
         "stale": stale,
