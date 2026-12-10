@@ -6,10 +6,10 @@ import { StockDetailContent, type StockHistoryLoader } from "@/components/kai/ca
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { toMoverQuoteRow, type OneMarketDisplayRow } from "@/lib/kai/market-mover-rows";
 import { useKaiCompanyNews } from "@/lib/kai/use-kai-company-news";
-import { useMoverCompanyFacts } from "@/lib/kai/use-mover-company-facts";
 import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { loadPublicStockQuote } from "@/lib/services/public-stock-quote";
 import { useVault } from "@/lib/vault/vault-context";
+import { useMoverCompanyFacts } from "@/lib/kai/use-mover-company-facts";
 
 export type MarketMoverSelection = { row: OneMarketDisplayRow; market: "US" | "IN" };
 
