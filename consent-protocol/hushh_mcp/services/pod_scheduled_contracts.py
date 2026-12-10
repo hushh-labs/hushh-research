@@ -34,6 +34,7 @@ class ScheduleRefused(RuntimeError):
 
 
 ScheduleRepeat = Literal["once", "daily", "weekly", "monthly"]
+MissedRunPolicy = Literal["skip", "run_latest_once"]
 Weekday = Annotated[int, Field(strict=True, ge=0, le=6)]
 
 
@@ -220,6 +221,12 @@ class _RunReceipt(BaseModel):
         return self
 
 
+class _OccurrenceOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    original_run_at: int = Field(gt=0, le=253402300799)
+    run_at: int | None = Field(gt=0, le=253402300799)
+
+
 class _ScheduleRecord(BaseModel):
     """Validate recovered state before it can select an effect or delivery."""
 
@@ -238,6 +245,9 @@ class _ScheduleRecord(BaseModel):
     first_run_at: int = Field(gt=0)
     next_run_at: int = Field(gt=0)
     regular_run_at: int | None = Field(default=None, gt=0)
+    occurrence_anchor_at: int | None = Field(default=None, gt=0, le=253402300799)
+    occurrence_overrides: list[_OccurrenceOverride] | None = Field(default=None, max_length=32)
+    missed_run_policy: MissedRunPolicy | None = None
     authorization_expires_at: int = Field(gt=0)
     request_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     revision: int = Field(ge=1)
@@ -287,6 +297,30 @@ class _ScheduleRecord(BaseModel):
             self.next_run_at < self.regular_run_at < self.authorization_expires_at
         ):
             raise ValueError("Invalid recovered on-demand run")
+        overrides = self.occurrence_overrides or []
+        originals = [override.original_run_at for override in overrides]
+        effective = self.regular_run_at or self.next_run_at
+        original = self.occurrence_anchor_at or effective
+        head = next(
+            (override for override in overrides if override.original_run_at == original), None
+        )
+        has_recurrence_options = bool(
+            overrides or self.occurrence_anchor_at or self.missed_run_policy
+        )
+        if (
+            originals != sorted(set(originals))
+            or (self.repeat == "once" and has_recurrence_options)
+            or any(
+                not self.first_run_at <= override.original_run_at < self.authorization_expires_at
+                or (
+                    override.run_at is not None and override.run_at >= self.authorization_expires_at
+                )
+                for override in overrides
+            )
+            or (self.occurrence_anchor_at is not None and head is None)
+            or (head is not None and head.run_at != effective)
+        ):
+            raise ValueError("Invalid recovered recurrence exceptions")
         if (
             self.last_run is not None
             and self.last_run.deadline_at is not None
