@@ -37,6 +37,7 @@ export interface MarketOverviewDetailPanel {
 
 export interface MarketOverviewMetric {
   id?: string;
+  symbol?: string;
   label: string;
   value: string;
   delta: string;

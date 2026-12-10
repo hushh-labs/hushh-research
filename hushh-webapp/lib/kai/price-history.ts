@@ -9,9 +9,9 @@ export interface StockPriceHistory {
   cached?: boolean;
   unavailableReason?: "provider_unavailable" | "unsupported_symbol" | "insufficient_observations" | "request_failed" | null;
 }
-export type PriceRange = "1w" | "1m" | "3m" | "1y" | "all";
+export type PriceRange = "1d" | "1w" | "1m" | "3m" | "1y" | "all";
 export const PRICE_RANGE_LABELS: Record<PriceRange, string> = {
-  "1w": "1W", "1m": "1M", "3m": "3M", "1y": "1Y", all: "All",
+  "1d": "1D", "1w": "1W", "1m": "1M", "3m": "3M", "1y": "1Y", all: "All",
 };
 
 export function normalizePriceHistory(points: PriceHistoryPoint[]): PriceHistoryPoint[] {
@@ -32,7 +32,7 @@ export function priceHistoryRanges(points: PriceHistoryPoint[]): PriceRange[] {
 }
 
 export function slicePriceHistory(points: PriceHistoryPoint[], range: PriceRange): PriceHistoryPoint[] {
-  if (range === "all") return points;
+  if (range === "all" || range === "1d") return points;
   const days = { "1w": 7, "1m": 30, "3m": 90, "1y": 365 }[range];
   const cutoff = Date.parse(points.at(-1)?.date ?? "") - days * 86_400_000;
   return points.filter(point => Date.parse(point.date) >= cutoff);
