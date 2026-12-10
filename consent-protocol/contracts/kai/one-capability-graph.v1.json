@@ -62864,12 +62864,14 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:messages.start_voice_call"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "78c9076f56f80061",
     "migrated": [],
     "removed": []
   },
