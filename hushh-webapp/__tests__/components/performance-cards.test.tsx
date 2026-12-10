@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BiggestMoversCard, IncomeFeesCard } from "@/components/kai/performance/performance-cards";
+import { BiggestMoversCard, IncomeFeesCard, WinnersLosersCard } from "@/components/kai/performance/performance-cards";
 import { PerformanceStrip } from "@/components/kai/performance/performance-strip";
 import type { DashboardSummaryMetrics } from "@/components/kai/views/dashboard-data-mapper";
 import type { DashboardPosition } from "@/components/kai/views/dashboard-portfolio-model";
@@ -56,12 +56,39 @@ describe("empty values are left out, never printed as Unavailable", () => {
     expect(strip.queryByText(/Unavailable/)).toBeNull();
   });
 
-  it("shows only the income and fee tiles the statement reports", () => {
-    const metrics = { totalIncomePeriod: 120, totalIncomeYtd: null, totalFees: 15, investmentGainLoss: null, netDepositsPeriod: null, netDepositsYtd: null } as DashboardSummaryMetrics;
+  it("shows only the income and fee tiles the statement reports and keeps zero values neutral", () => {
+    const metrics = { totalIncomePeriod: 120, totalIncomeYtd: null, totalFees: 0, investmentGainLoss: null, netDepositsPeriod: 0, netDepositsYtd: null } as DashboardSummaryMetrics;
     render(<IncomeFeesCard metrics={metrics} />);
     expect(screen.getByText("Income")).toBeTruthy();
-    expect(screen.getByText("Fees").nextElementSibling?.textContent).toBe("−$15");
+    expect(screen.getByText("Fees").nextElementSibling?.textContent).toBe("$0");
+    expect(screen.getByText("Net deposits").nextElementSibling?.textContent).toBe("$0");
     expect(screen.queryByText("Income this year")).toBeNull();
-    expect(screen.queryByText("Net deposits")).toBeNull();
+  });
+
+  it("formats nonzero fees as negative", () => {
+    const metrics = { totalIncomePeriod: 120, totalIncomeYtd: null, totalFees: 15, investmentGainLoss: null, netDepositsPeriod: null, netDepositsYtd: null } as DashboardSummaryMetrics;
+    render(<IncomeFeesCard metrics={metrics} />);
+    expect(screen.getByText("Fees").nextElementSibling?.textContent).toBe("−$15");
+  });
+});
+
+describe("WinnersLosersCard", () => {
+  it("expands a non-empty gain/loss band to reveal matching holdings and opens the tapped holding", () => {
+    const open = vi.fn();
+    const bands = [
+      { band: "< -10%", count: 3 },
+      { band: "-10% to -2%", count: 1 },
+      { band: "-2% to +2%", count: 0 },
+      { band: "+2% to +10%", count: 0 },
+      { band: "> +10%", count: 4 },
+    ];
+    render(<WinnersLosersCard bands={bands} positions={positions} onOpenHolding={open} />);
+    const downBig = screen.getByRole("button", { name: /Down over 10%/ });
+    expect(downBig).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(downBig);
+    expect(downBig).toHaveAttribute("aria-expanded", "true");
+    const list = within(screen.getByTestId("winners-losers-band-down-big"));
+    fireEvent.click(list.getByRole("button", { name: /L1/ }));
+    expect(open).toHaveBeenCalledWith("L1");
   });
 });

@@ -72,6 +72,20 @@
   color: var(--app-accent);
   background: var(--app-accent-tint);
 }
+.recommendBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--app-accent-border);
+  border-radius: var(--app-radius-md);
+  background: var(--app-accent-surface);
+}
+.recommendBanner[data-active="true"] {
+  background: color-mix(in srgb, var(--app-accent) 10%, var(--card));
+}
 /* Foundation headings are important rules in the base layer. Keep Finance's
    section roles in that same layer so the approved schema wins in portals. */
 @layer base {

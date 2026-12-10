@@ -31,7 +31,7 @@ export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, on
 }) {
   useMarketCurrency();
   const orderedEntries = sortEntriesFifo(entries);
-  return <section aria-label="Your entries" className="px-5 pb-5">
+  return <section aria-label="Your entries" className="px-5 pb-8">
     <div className="flex min-h-11 items-center justify-between gap-3">
       <h3 className="text-sm font-medium">Your entries <span className="text-muted-foreground">({orderedEntries.length})</span></h3>
       {editable && onAdd ? <ShellActionSurface variant="pill" className="h-11 text-sm sm:text-sm" onClick={onAdd}>Add entry</ShellActionSurface> : null}
