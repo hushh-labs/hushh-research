@@ -39,13 +39,21 @@ const CALENDAR_LIST_SCOPE = `${G}calendar.calendarlist.readonly`;
 export const GOOGLE_CONNECTOR_SCOPES: Record<GoogleConnector, string[]> = {
   gmail: [...IDENTITY, `${G}gmail.modify`],
   calendar: [...IDENTITY, `${G}calendar.events`, `${G}calendar.freebusy`],
-  drive: [...IDENTITY, `${G}drive.readonly`],
+  drive: [...IDENTITY, `${G}drive`],
   contacts: [...IDENTITY, `${G}contacts.readonly`],
 };
 
+function otherContactsScopeEnabled(): boolean {
+  return (
+    String(process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED || "")
+      .trim()
+      .toLowerCase() === "true"
+  );
+}
+
 function connectorScopes(connector: GoogleConnector, includeOtherContacts?: boolean, includeCalendarList?: boolean): string[] {
   const scopes = GOOGLE_CONNECTOR_SCOPES[connector];
-  if (connector === 'contacts' && includeOtherContacts) return [...scopes, OTHER_CONTACTS_SCOPE];
+  if (connector === 'contacts' && includeOtherContacts && otherContactsScopeEnabled()) return [...scopes, OTHER_CONTACTS_SCOPE];
   if (connector === 'calendar' && includeCalendarList) return [...scopes, CALENDAR_LIST_SCOPE];
   return scopes;
 }
