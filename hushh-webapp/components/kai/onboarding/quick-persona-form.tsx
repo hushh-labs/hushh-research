@@ -149,10 +149,10 @@ export function QuickPersonaForm({
     >
       {inferred ? (
         <div
-          className="rounded-2xl border border-border/80 bg-muted/45 px-3.5 py-3 text-left"
+          className="mt-1 rounded-2xl border border-border/80 bg-muted/45 px-3.5 py-3 pr-9 text-left sm:pr-3.5"
           data-testid="portfolio-inferred-persona-banner"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-foreground">
               Observed from your portfolio
             </span>

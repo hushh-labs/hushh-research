@@ -196,10 +196,34 @@ export function usePortfolioReview(context: FinanceShareContext | null, source?:
         if (!isCurrent()) return;
         dispatched = true;
         publish({ status: "reviewing", input });
-        const review = await advisorRequest<PortfolioReviewResponse>(
-          requestContext, "/portfolio-analysis", "POST",
-          { ...input.payload, allow_model_processing: true }, abort.signal,
-        );
+        const runAnalysis = () =>
+          advisorRequest<PortfolioReviewResponse>(
+            requestContext, "/portfolio-analysis", "POST",
+            { ...input.payload, allow_model_processing: true }, abort.signal,
+          );
+        let review: PortfolioReviewResponse;
+        try {
+          review = await runAnalysis();
+        } catch (firstError) {
+          const transient =
+            firstError instanceof AdvisorReviewError &&
+            firstError.status >= 502 &&
+            firstError.status <= 504;
+          if (!transient || !isCurrent()) throw firstError;
+          await new Promise<void>((resolve, reject) => {
+            const timer = window.setTimeout(resolve, 750);
+            abort.signal.addEventListener(
+              "abort",
+              () => {
+                window.clearTimeout(timer);
+                reject(firstError);
+              },
+              { once: true },
+            );
+          });
+          if (!isCurrent()) return;
+          review = await runAnalysis();
+        }
         if (!isCurrent()) return;
         if (generation !== undefined) {
           void savePortfolioReviewOnDevice(requestContext, { digest: input.digest, review }, generation);
