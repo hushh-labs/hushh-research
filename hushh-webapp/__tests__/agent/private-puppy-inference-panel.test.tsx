@@ -19,9 +19,13 @@ vi.mock("@/lib/vault/vault-context", () => ({
 vi.mock("@/lib/hermes/use-puppy-link", () => ({
   usePuppyLink: () => mocks.link,
 }));
-vi.mock("@/lib/services/puppy-one-service", () => ({
-  refreshPuppyLink: mocks.refreshPuppyLink,
-}));
+vi.mock("@/lib/services/puppy-one-service", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/services/puppy-one-service")>();
+  return {
+    ...original,
+    refreshPuppyLink: mocks.refreshPuppyLink,
+  };
+});
 vi.mock("@/lib/services/api-service", () => ({
   PUPPY_TURN_DEADLINE_MS: 205_000,
   PUPPY_INFERENCE_DEADLINE_MS: 170_000,
@@ -460,5 +464,50 @@ describe("private Puppy relay", () => {
     await act(async () => { control.token?.(" there"); await new Promise((resolve) => setTimeout(resolve, 40)); });
     expect(top).toBe(1_000);
     await act(async () => { control.finish?.(); });
+  });
+
+  it("shows a guided 3-step pairing flow and disables the composer when no Mac is linked", async () => {
+    mocks.link = { state: "unlinked", device: null as unknown as { id: string } };
+    mocks.refreshPuppyLink.mockResolvedValueOnce({ state: "unlinked", device: null });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(<PrivatePuppyInferencePanel />);
+
+    expect(screen.getByTestId("puppy-pairing-guide")).toBeInTheDocument();
+    expect(screen.getByText("Connect Puppy on your Mac")).toBeInTheDocument();
+    expect(screen.queryByTestId("puppy-greeting")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Get Puppy on GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/hushh-labs/hussh-one-hermes",
+    );
+    expect(screen.getByRole("link", { name: "Trusted devices" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("profile_detail=trusted-devices"),
+    );
+    expect(screen.getByText(/never silently fall back to cloud AI/i)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("/hussh-one connect"));
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await waitFor(() => expect(mocks.refreshPuppyLink).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/No paired Mac found yet/i)).toBeInTheDocument();
+  });
+
+  it("shows reconnect steps without a fresh install link when the device was revoked", () => {
+    mocks.link = { state: "revoked", device: null as unknown as { id: string } };
+    render(<PrivatePuppyInferencePanel />);
+
+    expect(screen.getByTestId("puppy-pairing-guide")).toBeInTheDocument();
+    expect(screen.getByText("Reconnect Puppy on your Mac")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Get Puppy on GitHub" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Trusted devices" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
   });
 });

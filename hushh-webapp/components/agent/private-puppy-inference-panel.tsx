@@ -1,13 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Laptop } from "@/components/icons";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Check, Copy, Laptop, Loader2 } from "@/components/icons";
+import { Button } from "@/components/ui/button";
+import { useCopyConfirmation } from "@/components/agent/chat-markdown-link";
 import { PuppyComposer, PuppyControlRibbon } from "@/components/agent/puppy-chat-controls";
 
 import { useAuth } from "@/lib/firebase";
 import { useVault } from "@/lib/vault/vault-context";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
+import {
+  buildProfilePaneHref,
+  openProfilePane,
+  type ProfilePaneLocation,
+} from "@/lib/navigation/profile-pane";
 import { ApiService } from "@/lib/services/api-service";
+import { PUPPY_ONE_INSTALL_URL, refreshPuppyLink } from "@/lib/services/puppy-one-service";
 import { PodMemoryConsentRow } from "@/components/agent/pod-memory-consent-row";
 import { PuppyChatMessage } from "@/components/agent/puppy-chat-message";
 import { PuppyRemoteModelPicker, type PuppyMachineState } from "@/components/agent/puppy-remote-model-picker";
@@ -19,6 +28,11 @@ import { cn } from "@/lib/utils";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
 
 const SUGGESTIONS = ["What do you remember about me?", "Help me plan my day", "Draft a short thank-you note"];
+const CONNECT_COMMAND = "/hussh-one connect";
+const TRUSTED_DEVICES: ProfilePaneLocation = {
+  panel: "security",
+  detail: "trusted-devices",
+};
 
 /** Revocations the pod has not received yet, read from the owner-pod store. */
 function usePendingRevocations(uid: string | null, linkKey: string) {
@@ -85,6 +99,167 @@ function lastQuestionId(turns: PuppyChatTurn[]): string | null {
   return turns.findLast((turn) => turn.role === "user")?.id ?? null;
 }
 
+function PuppyPairingGuide({ state }: { state: "unlinked" | "revoked" }) {
+  const pathname = usePathname() || "/";
+  const searchParams = useSearchParams();
+  const trustedDevicesHref = buildProfilePaneHref(pathname, searchParams, TRUSTED_DEVICES);
+  const { copied, copy: handleCopyCommand } = useCopyConfirmation(CONNECT_COMMAND);
+  const [checking, setChecking] = useState(false);
+  const [checkNote, setCheckNote] = useState("");
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const openTrustedDevices = useCallback(
+    (event: MouseEvent<HTMLAnchorElement>) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openProfilePane(pathname, searchParams, TRUSTED_DEVICES, {
+        returnsToOrigin: true,
+      });
+    },
+    [pathname, searchParams],
+  );
+
+  const handleCheckConnection = useCallback(async () => {
+    setChecking(true);
+    setCheckNote("");
+    try {
+      const next = await refreshPuppyLink();
+      if (!mountedRef.current) return;
+      if (!next || next.state === "unlinked" || next.state === "revoked") {
+        setCheckNote("No paired Mac found yet. Finish /hussh-one connect on your Mac, then check again.");
+      } else if (next.state === "unavailable") {
+        setCheckNote("Couldn't check your Puppy link right now. Try again in a moment.");
+      }
+    } catch {
+      if (mountedRef.current) {
+        setCheckNote("Couldn't check your Puppy link right now. Try again in a moment.");
+      }
+    } finally {
+      if (mountedRef.current) setChecking(false);
+    }
+  }, []);
+
+  const isRevoked = state === "revoked";
+
+  return (
+    <div
+      className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-4 px-4 py-8"
+      data-testid="puppy-pairing-guide"
+    >
+      <div className="flex flex-col items-center gap-2 text-center">
+        <Laptop className="size-8 text-[color:var(--app-accent)]" aria-hidden />
+        <p className="text-base font-semibold">
+          {isRevoked ? "Reconnect Puppy on your Mac" : "Connect Puppy on your Mac"}
+        </p>
+        <p className="text-sm leading-6 text-muted-foreground">
+          {isRevoked
+            ? "This computer was unlinked from your account. Pair it again to resume local replies."
+            : "Pair a trusted Mac to run local models through your private pod."}
+        </p>
+      </div>
+
+      <ol className="w-full space-y-2.5 rounded-2xl border border-border/60 bg-foreground/[0.02] p-4 text-left text-xs leading-5 text-muted-foreground">
+        <li className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold text-foreground">
+            1
+          </span>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <p className="text-foreground">
+              {isRevoked
+                ? "On that Mac, run the pairing command to link it again:"
+                : "Install Puppy on your Mac, then run the pairing command:"}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="rounded-md bg-foreground/[0.06] px-2 py-1 font-mono text-[11px] text-foreground">
+                {CONNECT_COMMAND}
+              </code>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => void handleCopyCommand()}
+              >
+                {copied ? <Check className="mr-1 size-3.5" aria-hidden /> : <Copy className="mr-1 size-3.5" aria-hidden />}
+                {copied ? "Copied" : "Copy command"}
+              </Button>
+              {!isRevoked ? (
+                <a
+                  href={PUPPY_ONE_INSTALL_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+                >
+                  Get Puppy on GitHub
+                </a>
+              ) : null}
+            </div>
+          </div>
+        </li>
+        <li className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold text-foreground">
+            2
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-foreground">
+              Open{" "}
+              <a
+                href={trustedDevicesHref}
+                onClick={openTrustedDevices}
+                className="font-medium underline underline-offset-2 hover:opacity-80"
+              >
+                Trusted devices
+              </a>
+              , confirm your Mac checked in, and turn on Enable Puppy.
+            </p>
+          </div>
+        </li>
+        <li className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold text-foreground">
+            3
+          </span>
+          <p className="min-w-0 flex-1 text-foreground">
+            Check connection below. Replies run only on your paired Mac&apos;s local model and never silently fall back to cloud AI.
+          </p>
+        </li>
+      </ol>
+
+      <div className="flex flex-col items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={checking}
+          onClick={() => void handleCheckConnection()}
+        >
+          {checking ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden /> : null}
+          {checking ? "Checking…" : "Check connection"}
+        </Button>
+        {checkNote ? (
+          <p className="text-center text-xs text-muted-foreground" role="status">
+            {checkNote}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function PuppyGreeting({ machine, onPick }: { machine: string; onPick: (prompt: string) => void }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-8 text-center" data-testid="puppy-greeting">
@@ -146,6 +321,9 @@ export function PrivatePuppyInferencePanel({
   const [menuCloses, setMenuCloses] = useState(0);
   const memoryWord = usePodMemoryConsentWord(hushhId, menuCloses);
 
+  const pairingState = link?.state === "unlinked" || link?.state === "revoked" ? link.state : null;
+  const composerLocked = composerDisabled || !active || pairingState !== null;
+
   return (
     // One's chat tokens (bubble greys) apply here too, also on /one/puppy,
     // which sits outside the workspace that normally scopes them.
@@ -177,7 +355,13 @@ export function PrivatePuppyInferencePanel({
         />
       </PuppyControlRibbon>
       <div ref={scroller} onScroll={onScroll} data-testid="puppy-transcript" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 py-4">
-        {turns.length === 0 ? <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerDisabled) void send(prompt); }} /> : null}
+        {turns.length === 0 ? (
+          pairingState ? (
+            <PuppyPairingGuide state={pairingState} />
+          ) : (
+            <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerDisabled) void send(prompt); }} />
+          )
+        ) : null}
         <div className="flex flex-col gap-4">
           {turns.map((turn, index) => (
             <PuppyChatMessage
@@ -198,7 +382,7 @@ export function PrivatePuppyInferencePanel({
         ) : null}
       </div>
       <AgentDockPortal enabled={sharedDock} active={active} visible>
-        <PuppyComposer embedded={sharedDock} active={active} disabled={composerDisabled || !active} busy={busy} stopping={stage === "stopping"} onSend={(message) => void send(message)} onStop={stop} />
+        <PuppyComposer embedded={sharedDock} active={active} disabled={composerLocked} busy={busy} stopping={stage === "stopping"} onSend={(message) => void send(message)} onStop={stop} />
       </AgentDockPortal>
     </div>
   );
