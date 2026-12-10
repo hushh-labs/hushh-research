@@ -236,7 +236,7 @@ describe("Needs your attention", () => {
     fireEvent.click(screen.getByRole("button", { name: "Why this?" }));
     expect(onWhy).toHaveBeenCalledWith({
       title: "Task a",
-      reason: "They promised it and it has not arrived.",
+      reason: expect.stringContaining("They promised it and it has not arrived."),
       evidence: item.evidence,
     });
   });
@@ -282,7 +282,9 @@ describe("one card for a conversation with several requests", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([severalRequests()])), onWhy })} />);
     fireEvent.click(screen.getByTestId("why-this"));
     const target = onWhy.mock.calls[0]![0];
-    expect(target.reason).toBe("2 of 3 requests in this conversation still need you.");
+    expect(target.reason).toContain("2 of 3 requests in this conversation still need you.");
+    // Each request keeps its own date in its row, so the card says only who asked.
+    expect(target.reason).not.toContain("Owed:");
     expect(target.evidence).toHaveLength(2); // only the open ones
   });
 
@@ -580,13 +582,91 @@ describe("what matters most", () => {
     });
   });
 
-  it("marks an important update with its reason and none that is routine", () => {
-    const important = update({ id: "upd_i", priority: { level: "important", why: "The meeting time changed." } });
-    const routine = update({ id: "upd_r", title: "Order shipped" });
-    render(<MailBriefSections {...props({ brief: part(briefOf([], [important, routine])) })} />);
-    const notes = screen.getAllByTestId("update-priority");
-    expect(notes).toHaveLength(1);
-    expect(notes[0]).toHaveTextContent("Important · The meeting time changed.");
+  describe("Recent updates wear the same one badge as an attention card", () => {
+    const important = { level: "important", why: "The meeting time changed." } as const;
+
+    it("shows one pill on an important update and none on a routine one", () => {
+      const marked = update({ id: "upd_i", priority: important });
+      const routine = update({ id: "upd_r", title: "Order shipped" });
+      render(<MailBriefSections {...props({ brief: part(briefOf([], [marked, routine])) })} />);
+      const pills = screen.getAllByTestId("update-badge");
+      expect(pills).toHaveLength(1);
+      expect(pills[0]).toHaveTextContent("Important");
+      expect(pills[0]?.className).toMatch(/badge/);
+      // The pill replaces the old inline "Important · reason" text: the fact is said once.
+      expect(screen.queryByTestId("update-priority")).toBeNull();
+    });
+
+    it("keeps the same precedence as a card: Urgent, Important, Starred, then Reacted, one pill only", () => {
+      const reaction = { by: "Maya Rao", emoji: "👍" };
+      const rows = [
+        update({ id: "u1", priority: { level: "urgent", why: "Rent is due." }, signals: { starred: true } }),
+        update({ id: "u2", priority: important, signals: { important: true } }),
+        update({ id: "u3", signals: { starred: true, important: true } }),
+        update({ id: "u4", signals: { important: true } }),
+        update({ id: "u5", signals: { reaction } }),
+      ];
+      render(<MailBriefSections {...props({ brief: part(briefOf([], rows)) })} />);
+      const pills = screen.getAllByTestId("update-badge");
+      expect(pills.map(pill => pill.getAttribute("data-badge"))).toEqual([
+        "urgent",
+        "important",
+        "starred",
+        "marked_important",
+        "reaction",
+      ]);
+      expect(screen.getAllByTestId("update-row")).toHaveLength(5);
+    });
+
+    it("opens Why this? from the pill with the line and every fact behind the badge", () => {
+      const onWhy = vi.fn();
+      const row = update({ id: "u_w", line: "The meeting moved to 10:30.", priority: important, signals: { starred: true } });
+      render(<MailBriefSections {...props({ brief: part(briefOf([], [row])), onWhy })} />);
+      fireEvent.click(screen.getByTestId("update-badge"));
+      const target = onWhy.mock.calls[0]![0];
+      expect(target.reason).toContain("The meeting moved to 10:30.");
+      expect(target.reason).toContain("Important: The meeting time changed.");
+      expect(target.reason).toContain("You starred this conversation.");
+    });
+
+    it("says how many times the same notice came", () => {
+      render(<MailBriefSections {...props({ brief: part(briefOf([], [update({ id: "u_r", repeatCount: 5 })])) })} />);
+      expect(screen.getByTestId("update-repeat")).toHaveTextContent("Repeated 5 times");
+    });
+  });
+
+  describe("an attention card is finished", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("shows its one-line summary under the title", () => {
+      const item = attention("s", { summary: "Asked by Acme Billing · Rs. 8,400 · Due 15 December" });
+      render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
+      expect(screen.getByTestId("attention-summary")).toHaveTextContent("Asked by Acme Billing · Rs. 8,400 · Due 15 December");
+    });
+
+    it("draws nothing for a card whose finding was saved before summaries existed", () => {
+      render(<MailBriefSections {...props({ brief: part(briefOf([attention("old")])) })} />);
+      expect(screen.queryByTestId("attention-summary")).toBeNull();
+    });
+
+    it("opens Why this? with who asked whom, what is owed, and the date counted from today", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 10, 12, 0, 0));
+      const onWhy = vi.fn();
+      const item = attention("w", {
+        kind: "reply",
+        person: "Maya Rao",
+        askedRole: "direct",
+        title: "Confirm Atlas demo time",
+        due: { date: "2026-12-09", role: "needed_by", label: "Needed by 9 December" },
+      });
+      render(<MailBriefSections {...props({ brief: part(briefOf([item])), onWhy })} />);
+      fireEvent.click(screen.getByTestId("why-this"));
+      const reason = onWhy.mock.calls[0]![0].reason as string;
+      expect(reason).toContain("Maya Rao asked you directly.");
+      expect(reason).toContain("Owed: Confirm Atlas demo time.");
+      expect(reason).toContain("Needed by 9 December. That was yesterday.");
+    });
   });
 
   it("draws each kind of update differently: a tick, a change, a document", () => {
