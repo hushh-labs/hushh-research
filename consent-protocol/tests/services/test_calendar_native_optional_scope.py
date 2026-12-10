@@ -59,6 +59,7 @@ def test_optional_native_calendar_list_access_leaves_initial_base_consent_unchan
 
 
 def test_meeting_file_scopes_are_explicit_and_native_start_echoes_request(monkeypatch) -> None:
+    monkeypatch.setenv("CALENDAR_MEETING_FILE_SCOPES_ENABLED", "true")
     service = GoogleConnectionService(db=_Db())
     monkeypatch.setattr(service, "is_configured", lambda: True)
     monkeypatch.setattr(service, "_client_id", lambda: "synthetic-client")
