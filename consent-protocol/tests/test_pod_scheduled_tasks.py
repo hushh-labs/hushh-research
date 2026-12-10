@@ -570,14 +570,30 @@ def test_schedule_calendar_coalesces_dst_and_missed_runs():
 
 
 @pytest.mark.parametrize(
-    ("repeat", "first", "weekdays", "following"),
+    ("repeat", "first", "weekdays", "following", "timezone", "monthly_rule"),
     [
-        ("weekly", "1970-01-02T09:00:00+00:00", [0, 4], "1970-01-05T09:00:00+00:00"),
-        ("monthly", "1970-01-31T09:00:00+00:00", None, "1970-03-31T09:00:00+00:00"),
+        ("weekly", "1970-01-02T09:00:00+00:00", [0, 4], "1970-01-05T09:00:00+00:00", "UTC", None),
+        ("monthly", "1970-01-31T09:00:00+00:00", None, "1970-03-31T09:00:00+00:00", "UTC", None),
+        (
+            "monthly",
+            "2027-01-31T09:00:00+00:00",
+            None,
+            "2027-02-28T09:00:00+00:00",
+            "UTC",
+            "last_day",
+        ),
+        (
+            "monthly",
+            "2028-01-31T23:15:00-08:00",
+            None,
+            "2028-02-29T23:15:00-08:00",
+            "America/Los_Angeles",
+            "last_day",
+        ),
     ],
 )
 async def test_recurring_schedule_retains_its_calendar_after_recovery(
-    scheduled_tasks, repeat, first, weekdays, following
+    scheduled_tasks, repeat, first, weekdays, following, timezone, monthly_rule
 ):
     from datetime import datetime
 
@@ -585,14 +601,22 @@ async def test_recurring_schedule_retains_its_calendar_after_recovery(
     following_at = int(datetime.fromisoformat(following).timestamp())
     world = scheduled_tasks
     world.clock[0] = first_at - 3600
+    world.check_grant.return_value = following_at + 3600
     request = schedule_request(
         repeat=repeat,
         weekdays=weekdays,
-        timezone="UTC",
+        timezone=timezone,
         first_run_at=first_at,
         authorization_expires_at=following_at + 3600,
     )
     task = await world.runtime.create(request, grant={"subject_id": "browser", "version": 1})
+    if monthly_rule:
+        # Exercise a future writer's sealed row before the create API accepts this rule.
+        def with_monthly_rule(rows):
+            row = rows[task["id"]]
+            return {**row, "revision": row["revision"] + 1, "monthly_rule": monthly_rule}
+
+        await world.runtime.journal.change(with_monthly_rule)
     delivery = world.delivery.offer.await_args.args
     world.clock[0] = first_at
     result = await world.build().run(*delivery[:3])

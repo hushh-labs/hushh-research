@@ -315,6 +315,7 @@ class ScheduledTasks:
                         due,
                         anchor_at=row["first_run_at"],
                         weekdays=row.get("weekdays"),
+                        monthly_rule=row.get("monthly_rule"),
                     )
 
                 # Both old and new readers calculate the successor from next_run_at.
