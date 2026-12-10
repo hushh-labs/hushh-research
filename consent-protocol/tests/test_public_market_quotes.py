@@ -579,3 +579,69 @@ async def test_closed_quote_replays_observed_bar_with_postgres_cache_age(
     assert row["change_pct"] == 5
     assert row["as_of"] == row["quoted_at"] == observed.isoformat()
     assert row["is_stale"] is True
+
+
+@pytest.mark.asyncio
+async def test_live_quote_mode_uses_fast_key_and_forwards_index_sparklines(
+    monkeypatch, isolated_cache
+):
+    live_key = market_quotes.quotes_cache_key(["^GSPC", "AAPL"], live=True)
+    batch_key = market_quotes.quotes_cache_key(["^GSPC", "AAPL"], live=False)
+    assert live_key != batch_key
+    assert live_key.startswith(market_insights.MARKET_PRICE_SENSITIVE_PREFIXES)
+
+    async def fake_batch(symbols, user_id, consent_token):
+        return {
+            "^GSPC": {
+                "price": 7082.5,
+                "change_percent": -2.41,
+                "sparkline": [7250.0, 7082.5],
+                "sparkline_points": [
+                    {"t": 1791000000, "p": 7250.0},
+                    {"t": 1791000300, "p": 7082.5},
+                ],
+            },
+            "AAPL": {"price": 344.25, "change_percent": -2.27},
+        }
+
+    monkeypatch.setattr(market_quotes, "fetch_market_data_batch", fake_batch)
+    result = await market_quotes.public_market_quotes(symbols="^GSPC,AAPL", live=True)
+    assert result["success"] is True
+    assert result["quotes"][0]["symbol"] == "^GSPC"
+    assert result["quotes"][0]["sparkline"] == [7250.0, 7082.5]
+    assert len(result["quotes"][0]["sparkline_points"]) == 2
+    assert "sparkline" not in result["quotes"][1]
+
+
+@pytest.mark.asyncio
+async def test_intraday_1d_stock_history_uses_fast_quote_aware_cache_and_2m_interval(
+    monkeypatch, isolated_cache
+):
+    from api.routes.kai import price_history
+
+    async def fake_intraday(symbol: str, *, require_us_listing: bool = False):
+        assert symbol == "AAPL"
+        return {
+            "points": [
+                {"t": 1791000000.0, "p": 345.10},
+                {"t": 1791000120.0, "p": 344.80},
+                {"t": 1791000240.0, "p": 344.25},
+            ],
+            "retrieved_at": "2026-10-22T15:04:00+00:00",
+            "source": "Yahoo Chart (Intraday)",
+        }
+
+    monkeypatch.setattr(price_history, "_fetch_intraday_session_history", fake_intraday)
+    res = await price_history.get_stock_price_history(
+        user_id="user_123",
+        symbol="AAPL",
+        firebase_uid="user_123",
+        market="US",
+        period="1d",
+    )
+    assert res["symbol"] == "AAPL"
+    assert res["currency"] == "USD"
+    assert res["interval"] == "2m"
+    assert res["source"] == "Yahoo Chart (Intraday)"
+    assert len(res["points"]) == 3
+    assert res["points"][-1]["p"] == 344.25

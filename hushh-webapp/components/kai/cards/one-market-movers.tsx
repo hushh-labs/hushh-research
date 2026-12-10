@@ -9,6 +9,7 @@ import marketBriefingStyles from "@/components/kai/shared/market-briefing.module
 import type { OneMarketDisplayRow, OneMarketMoverTab } from "@/lib/kai/market-mover-rows";
 import { formatMarketQuoteTime, formatOverviewAsOf } from "@/lib/kai/market-quote-time";
 import { historyRowIntent, useVisibleHistoryPreview, type StockHistoryLoader } from "@/lib/kai/stock-history-resource";
+import type { TickFlashDirection } from "@/lib/kai/use-live-market-quotes";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { buildKaiMarketRoute } from "@/lib/navigation/routes";
 import { openExternalUrl, requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
@@ -106,8 +107,10 @@ export function OneMarketMovers({
   showControls = false,
   controls,
   historyLoader,
+  flashBySymbol,
 }: {
   historyLoader?: StockHistoryLoader;
+  flashBySymbol?: Record<string, TickFlashDirection>;
   groups: Record<OneMarketMoverTab, OneMarketDisplayRow[]>;
   /** False for markets whose stocks have no analysis screen (India). */
   linkable?: boolean;
@@ -271,6 +274,9 @@ export function OneMarketMovers({
                   );
 
                 const priceLabel = formatMoverPrice(row.price, linkable);
+                const flash =
+                  flashBySymbol?.[row.symbol] ||
+                  flashBySymbol?.[`${row.symbol}.NS`];
                 const volumeLabel = formatMoverVolume(row.volume);
                 const normalizedChangePct =
                   typeof row.changePct === "number" && Number.isFinite(row.changePct)
@@ -296,7 +302,13 @@ export function OneMarketMovers({
                         <MiniMoverSparkline series={row.sparkline} positive={isPositive} />
                         <span className="flex flex-col items-end leading-tight">
                           {priceLabel ? (
-                            <span className="text-xs font-medium tabular-nums text-foreground">
+                            <span
+                              className={cn(
+                                "rounded px-1 -mx-1 text-xs font-medium tabular-nums text-foreground transition-colors duration-500",
+                                flash === "up" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                                flash === "down" && "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                              )}
+                            >
                               {priceLabel}
                             </span>
                           ) : null}

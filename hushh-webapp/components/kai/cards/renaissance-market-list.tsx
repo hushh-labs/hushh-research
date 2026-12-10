@@ -23,6 +23,7 @@ import type {
 } from "@/lib/services/api-service";
 import { cn } from "@/lib/utils";
 import { formatCurrency, formatCompactNumber } from "@/lib/kai/market-value-format";
+import { isMarketSessionOpen, useLiveMarketQuotes } from "@/lib/kai/use-live-market-quotes";
 import type { StockQuoteLoader } from "@/lib/services/public-stock-quote";
 
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
@@ -196,7 +197,38 @@ export function RiaPicksList({
     () => filteredRows.slice(0, visibleCount),
     [filteredRows, visibleCount],
   );
-  const visibleSymbolsKey = currentPageRows.map((row) => row.quote_symbol || row.symbol).join(",");
+  const visibleSymbols = useMemo(
+    () => currentPageRows.map((row) => row.quote_symbol || row.symbol).filter(Boolean),
+    [currentPageRows],
+  );
+  const visibleSymbolsKey = visibleSymbols.join(",");
+  const { quotes: liveQuotes, flashBySymbol } = useLiveMarketQuotes({
+    symbols: visibleSymbols,
+    enabled: Boolean(loadQuote?.live) && isMarketSessionOpen("US") && !selectedRow,
+    intervalMs: 3000,
+  });
+  const liveRowsBySymbol = useMemo(() => {
+    if (Object.keys(liveQuotes).length === 0) return null;
+    const map: Record<string, KaiHomeRenaissanceItem> = {};
+    for (const row of rows) {
+      const key = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
+      const live = key ? liveQuotes[key] : undefined;
+      if (live && !live.stale) {
+        map[key] = {
+          ...row,
+          price: live.price,
+          change_pct:
+            typeof live.changePct === "number" && Number.isFinite(live.changePct)
+              ? live.changePct
+              : row.change_pct,
+          as_of: live.quotedAt || row.as_of,
+          quoted_at: live.quotedAt || row.quoted_at,
+          degraded: false,
+        };
+      }
+    }
+    return map;
+  }, [liveQuotes, rows]);
   useEffect(() => {
     if (!loadCompanyFacts || !visibleSymbolsKey) return;
     let cancelled = false;
@@ -227,7 +259,10 @@ export function RiaPicksList({
             className={cn(styles.stockRows, "touch-pan-y")}
             data-no-route-swipe
           >
-            {currentPageRows.map((row, index) => {
+            {currentPageRows.map((baseRow, index) => {
+              const symKey = String(baseRow.quote_symbol || baseRow.symbol || "").trim().toUpperCase();
+              const row = (symKey && liveRowsBySymbol?.[symKey]) || baseRow;
+              const flash = symKey ? flashBySymbol[symKey] : undefined;
               const changePct =
                 typeof row.change_pct === "number" &&
                 Number.isFinite(row.change_pct)
@@ -277,7 +312,13 @@ export function RiaPicksList({
                       isMobile ? "min-w-[5.25rem]" : "",
                     )}
                   >
-                    <p className="text-sm font-semibold tabular-nums text-foreground">
+                    <p
+                      className={cn(
+                        "inline-block rounded px-1 -mx-1 text-sm font-semibold tabular-nums text-foreground transition-colors duration-500",
+                        flash === "up" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                        flash === "down" && "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                      )}
+                    >
                       {formatCurrency(row.price)}
                     </p>
                     <p
