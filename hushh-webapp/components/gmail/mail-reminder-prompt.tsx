@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Bell } from "@/components/icons";
+import { reminderSoundOn, setReminderSoundOn, silenceReminderAlarms, syncReminderAlarms } from "@/lib/mail/mail-reminder-sound";
 import { whenLabel, snoozeOptions } from "./mail-brief-menu";
 import styles from "./mail-reminder-prompt.module.css";
 
@@ -31,6 +32,15 @@ export function MailReminderPrompt({
   const [choosing, setChoosing] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<{ key: string; message: string } | null>(null);
+  // The owner's own setting on this device, read before anything can ring so a muted owner never hears one tone.
+  const [sound, setSound] = useState(reminderSoundOn);
+  // One alarm for each reminder waiting, and none for one that was opened, snoozed or dismissed.
+  const keys = items.map((item) => item.key).join("\u0000");
+  useEffect(() => {
+    syncReminderAlarms(keys ? keys.split("\u0000") : [], sound);
+  }, [keys, sound]);
+  // Gone from the screen (the vault locked, or the prompt left) means quiet.
+  useEffect(() => silenceReminderAlarms, []);
   if (!items.length) return null;
   const now = new Date();
   const snooze = async (item: DueReminder, when: Date) => {
@@ -48,6 +58,19 @@ export function MailReminderPrompt({
   return (
     <div className={styles.shell}>
       <section className={styles.card} aria-label="Reminders due" aria-live="assertive" data-testid="reminder-prompt">
+        <button
+          type="button"
+          className={styles.sound}
+          aria-pressed={sound}
+          aria-label={sound ? "Mute reminder sound" : "Turn reminder sound on"}
+          onClick={() => {
+            setReminderSoundOn(!sound);
+            setSound(!sound);
+          }}
+          data-testid="reminder-prompt-sound"
+        >
+          {sound ? "Sound on" : "Sound off"}
+        </button>
         {items.map((item) => (
           <div key={item.key} className={styles.row} data-testid="reminder-prompt-row">
             <div className={styles.head}>

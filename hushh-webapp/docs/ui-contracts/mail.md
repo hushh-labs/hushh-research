@@ -1682,3 +1682,16 @@ On the private mailbox the **Follow-ups** board holds only the conversations the
 started a reply to, while **Overview** lists everything the brief found. When the two counts differ the
 board says so in one line (**Overview lists 26 that need you. This board shows only the conversations you
 track or have started a reply to.**) instead of showing "0 need you" under an Overview that says 26.
+
+### Reminder sound
+
+A reminder that comes due stays on screen as the persistent prompt at the top, and while it waits it also
+rings: the Location tone, repeated every two and a half seconds, at most twelve times, one alarm for each
+reminder and never one for each re-render. The sound stops the moment that reminder is opened, snoozed or
+dismissed, and when the vault locks. The prompt has one setting, **Sound on** / **Sound off**, kept on
+this device; the sound is on until the owner mutes it. Browsers only allow audio after a touch of the page,
+so audio is readied when the vault unlocks and on every tap or key press; a reminder that comes due before
+that still shows its prompt, and rings on the next beat after the owner's next tap. The sound is added to
+the prompt and never replaces it. Outside the app (a closed tab, a locked vault) nothing rings: that needs a
+push, which needs a written decision on what a push may reveal while the vault is locked.
+
