@@ -146,7 +146,7 @@ def test_source_completion_reaches_matrix_through_drain_despite_recovery_budget(
                 lifecycle._sent_mail(db, "owner", "provider-confirmed-send")
             else:
                 assert published["snapshotId"] == snapshot_id
-    optional_publication.assert_not_called()
+    assert optional_publication.call_count == 2
     with db.connect() as connection:
         assert (
             connection.execute(text("SELECT COUNT(*) FROM one_referral_activity_receipts")).scalar()

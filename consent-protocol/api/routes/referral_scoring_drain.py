@@ -45,6 +45,7 @@ _PRODUCTION_SCHEDULER_PROJECT_ID = "hushh-pda"
 _PRODUCTION_SCHEDULER_SERVICE_ACCOUNT = "referral-scoring-sched@hushh-pda.iam.gserviceaccount.com"
 _PRODUCTION_SCHEDULER_AUDIENCES = frozenset({"https://api.hushh.ai"})
 _DRAIN_DEADLINE_SECONDS = 45
+_PUBLICATION_RESERVE_SECONDS = 12
 _MAX_JOBS_PER_DRAIN = 20
 
 
@@ -185,7 +186,7 @@ async def drain_referral_scoring(
 ) -> dict[str, Any]:
     """Claim and process due scoring jobs for a bounded slice of real time."""
     response.headers.update(NO_STORE)
-    deadline = time.monotonic() + _DRAIN_DEADLINE_SECONDS
+    work_deadline = time.monotonic() + _DRAIN_DEADLINE_SECONDS - _PUBLICATION_RESERVE_SECONDS
     outcomes: dict[str, int] = {"completed": 0, "skipped": 0, "failed": 0}
     try:
         # Source completions award atomically without a scoring job. Publish
@@ -193,16 +194,21 @@ async def drain_referral_scoring(
         # transaction lock and unchanged-snapshot reuse. Optional recovery or
         # reward work must never consume the budget before this publication.
         await run_in_threadpool(publish_leaderboard_snapshot)
-        await run_in_threadpool(reconcile_pending_activity, _MAX_JOBS_PER_DRAIN, deadline)
-        jobs = await run_in_threadpool(claim_due_scoring_jobs, _MAX_JOBS_PER_DRAIN)
+        await run_in_threadpool(reconcile_pending_activity, _MAX_JOBS_PER_DRAIN, work_deadline)
+        jobs = (
+            await run_in_threadpool(claim_due_scoring_jobs, _MAX_JOBS_PER_DRAIN)
+            if time.monotonic() < work_deadline
+            else []
+        )
         for job in jobs:
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= work_deadline:
                 break
             result = await run_in_threadpool(process_one_job, job)
             status_key = result.get("status", "failed")
             outcomes[status_key] = outcomes.get(status_key, 0) + 1
-        if deadline - time.monotonic() > 12:
-            await run_in_threadpool(publish_dashboard_state)
+        # Busy drains must still publish completed work. Leave time for the
+        # existing publisher instead of silently reporting a stale snapshot.
+        await run_in_threadpool(publish_dashboard_state)
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
