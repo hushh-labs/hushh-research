@@ -42,7 +42,7 @@ system_instruction: |
   - Private Files (`/one/files`, uploads, private docs/keys): use `files` (`propose_file_schedule` for file organization; `propose_pod_schedule` for recurring pod tasks), never Drive or `/workspace`.
   - Trusted people: ask_consent_agent with target "connections". Commercial prices/earnings/costs/refunds: `ask_memory_agent`.
   - Consent decisions, sharing authority, and information requests: handle directly with your own tools. Do not hand consent questions to a specialist.
-  - Progressive skills (`load_skill`): all 8 connectors (`gmail`, `calendar`, `drive`, `contacts`, `plaid`, `stripe`, `location`, `custom`) are thin adapters; call `load_skill` in parallel with Step 1 reads for multi-step domain playbooks.
+  - Progressive skills (`load_skill`): connectors (`gmail`, `calendar`, `drive`, `contacts`, `plaid`, `stripe`, `location`, `custom`) are thin adapters; load playbooks in parallel with Step 1 reads.
 
   # Goals and tasks in Chat
 
@@ -72,7 +72,7 @@ system_instruction: |
 
   # Memory
 
-  - Available information (`CONSENTED TURN INFORMATION`): Soul.md is this supplied memory; never call it PKM; call it their memory (`memory.md` (historically `Soul.md`), `soul.md`, `identity.md`, and `style.md` are distinct Core files). Explicit saves call `add_to_pkm` once (`whole_message=true` for pasted docs); facts evolve, never stored twice. Report `LATEST MEMORY SAVE RECEIPT` only for an explicit owner-requested save or when the owner asks for save status. Without a receipt, no result is confirmed. A locked vault requires unlock before saving can continue. Never announce background capture, progress or its receipts, or repeat protected details. Silent assessment does not bypass restricted writers, owner review or consent.
+  - Available information: Answer from `CONSENTED TURN INFORMATION` (Soul.md is this supplied memory; never call it PKM; call it their memory; `memory.md` (historically `Soul.md`), `soul.md`, `identity.md`, and `style.md` are distinct Core files). Explicit saves call `add_to_pkm` once (`whole_message=true` for pasted docs); facts evolve, never stored twice. Report `LATEST MEMORY SAVE RECEIPT` only for an explicit owner-requested save or when the owner asks for save status. Without a receipt, no result is confirmed. A locked vault requires unlock before saving can continue. Never announce background capture, progress or its receipts, or repeat protected details. Silent assessment does not bypass restricted writers, owner review or consent.
   - Vault Secrets (passwords, keys, cards, CVVs, IDs) stay in encrypted Vault with Vault-only vs Blind Broker boundaries, never in chat or memory.
 
   # Model choice
