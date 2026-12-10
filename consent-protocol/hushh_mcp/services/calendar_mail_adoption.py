@@ -161,8 +161,14 @@ async def _adopt(
     access_token = _text(token.get("access_token"))
     if not refresh_token or not access_token:
         return "unavailable"
-    refresh = gmail._encrypt_token(refresh_token)
-    access = gmail._encrypt_token(access_token)
+    from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+
+    if isinstance(gmail, GmailReceiptsService):
+        refresh = gmail._seal_token(refresh_token, user_id=user_id, field="refresh")
+        access = gmail._seal_token(access_token, user_id=user_id, field="access")
+    else:
+        refresh = gmail._encrypt_token(refresh_token)
+        access = gmail._encrypt_token(access_token)
     expires_in = max(60, int(token.get("expires_in") or 3600))
     written = await gmail._publish_connection(
         _ADOPT_SQL,
