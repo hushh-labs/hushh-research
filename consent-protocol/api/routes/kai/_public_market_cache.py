@@ -83,6 +83,23 @@ class PublicModuleCache:
         if hit is not None:
             return hit
 
+        # Enable true stale-while-revalidate during regular market hours for
+        # assembled/composite views (home, movers, sectors, macro, news, sparklines)
+        # once they have already been refreshed in the current trading session.
+        # Keep raw spot-quote/index/pick bundles synchronous on TTL expiry so
+        # callers explicitly requesting live quote refreshes never receive expired
+        # spot prices, and always rebuild synchronously across the 09:30 ET open.
+        existing_for_swr = self.cache.peek(key)
+        is_raw_quote_key = key.startswith(("quotes:", "picks:", "indices:"))
+        in_current_session = fresh_after_ts is None or (
+            existing_for_swr is not None and existing_for_swr.fetched_at >= fresh_after_ts
+        )
+        allow_swr = (
+            serve_stale_while_revalidate
+            and in_current_session
+            and (fresh_after_ts is None or not is_raw_quote_key)
+        )
+
         result = await self.cache.get_or_refresh(
             key,
             fresh_ttl_seconds=fresh_ttl_seconds,
@@ -90,9 +107,7 @@ class PublicModuleCache:
             fetcher=lambda: self.refresh(
                 key, price_module, fetcher, store, fresh_ttl_seconds, stale_ttl_seconds
             ),
-            # The client keeps the old view while awaiting this request. Return the
-            # refreshed prices during the session; retain stale-on-error fallback.
-            serve_stale_while_revalidate=serve_stale_while_revalidate and fresh_after_ts is None,
+            serve_stale_while_revalidate=allow_swr,
             fresh_after_ts=fresh_after_ts,
             should_refresh=lambda value: self.has_recoverable_degradation(key, value),
         )
@@ -134,12 +149,27 @@ class PublicModuleCache:
         )
         if not applies_to_key:
             return False
-        if isinstance(provider_status, dict) and any(
-            str(value or "partial") != "ok" for value in provider_status.values()
-        ):
-            return True
-        if key.startswith("home:"):
-            for row_key in ("pick_rows", "watchlist", "spotlights"):
+        is_home_key = key.startswith("home:")
+        if isinstance(provider_status, dict):
+            if not is_home_key:
+                if any(str(value or "partial") != "ok" for value in provider_status.values()):
+                    return True
+            else:
+                # Optional sub-modules (sparklines, analyst recommendations, single-pick
+                # gaps, or partial news) must not invalidate a healthy Market Home cache
+                # on every request and cause perpetual rebuild storms. Only retry when
+                # core index quotes failed.
+                core_index_keys = ("quote:^GSPC", "quote:^IXIC", "quote:^DJI", "quote:^RUT")
+                if any(
+                    str(provider_status.get(idx_key) or "ok") == "failed"
+                    for idx_key in core_index_keys
+                    if idx_key in provider_status
+                ):
+                    return True
+        if is_home_key:
+            # Only treat home as degraded when watchlist or spotlight cards lack
+            # usable prices; a single unquoted pick among ~150 symbols is normal.
+            for row_key in ("watchlist", "spotlights"):
                 rows = payload.get(row_key)
                 if not isinstance(rows, list):
                     continue
@@ -247,19 +277,25 @@ class PublicModuleCache:
         if self.cache.is_provider_in_cooldown(retry_key):
             raise MarketDataUnavailable("shared_market_refresh_cooldown")
         retry_seconds = MOVERS_REFRESH_SECONDS if key.startswith("movers:") else fresh_ttl_seconds
-        self.cache.mark_provider_cooldown(retry_key, retry_seconds)
         if store is None:
+            self.cache.mark_provider_cooldown(retry_key, retry_seconds)
             return await publish()
 
         # Coordinate request and scheduled refreshes across replicas. A failed
         # provider attempt consumes the window as well, so retries stay bounded.
+        # Mark local cooldown only after acquiring the advisory lock (or observing
+        # an active shared cooldown), so lock contention never self-blocks a replica
+        # from reading the fresh entry published by the peer holding the lock.
         result: Any = None
 
         async def refresh_if_due() -> None:
             nonlocal result
             attempt = await store.get_entry(retry_key)
             if attempt and attempt.is_fresh(self.clock()):
+                remaining = max(1, int(attempt.fresh_until_ts - self.clock()))
+                self.cache.mark_provider_cooldown(retry_key, min(retry_seconds, remaining))
                 raise MarketDataUnavailable("shared_market_refresh_cooldown")
+            self.cache.mark_provider_cooldown(retry_key, retry_seconds)
             await store.set_entry(
                 cache_key=retry_key,
                 payload={"attempted": True},

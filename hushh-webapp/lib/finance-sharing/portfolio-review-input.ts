@@ -1,6 +1,6 @@
 import { topPortfolioWeights } from "@/components/kai/views/portfolio-analysis-facts";
 import { readSavedFinance } from "@/lib/finance-sharing/saved-source";
-import { getInvestingPersona, portfolioPlanningSignals } from "@/lib/kai/investing-persona";
+import { getEffectiveInvestingPersona, portfolioPlanningSignals } from "@/lib/kai/investing-persona";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import { financeDigest, type FinanceSource } from "./contract";
 
@@ -12,7 +12,7 @@ export async function readPortfolioReviewInput(
     context,
     source,
     true,
-    { requireActiveSource: true },
+    { requireActiveSource: true, ownerPortfolioReview: true },
   );
   const preferences = profile.preferences;
   const { horizon, lossCapacity } = portfolioPlanningSignals(preferences);
@@ -34,7 +34,7 @@ export async function readPortfolioReviewInput(
     top_positions: top.map((row) => ({ ...row, name: row.name.slice(0, 60) })),
     allocation,
     history_available: model.quality.historyReady,
-    persona: getInvestingPersona(preferences).kind,
+    persona: getEffectiveInvestingPersona(preferences, model).kind,
     horizon,
     loss_capacity: lossCapacity,
     assessable:

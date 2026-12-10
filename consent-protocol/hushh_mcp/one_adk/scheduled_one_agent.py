@@ -10,19 +10,35 @@ from hushh_mcp.services.pod_scheduled_authority import scheduled_tool_context
 from hushh_mcp.services.pod_scheduled_checkpoint import ScheduledOneResult
 
 
-def build_scheduled_one_agent(*, model: Any, consent_bundle_lookup=None) -> LlmAgent:
+def build_scheduled_one_agent(
+    *, model: Any, consent_bundle_lookup=None, require_function_call: bool = False
+) -> LlmAgent:
     # Keep import-time registration and route composition independent of this
     # optional task execution head. The ordinary constructor owns every tool,
     # instruction and callback; task mode omits unbound client-only receipt tools.
     from hushh_mcp.one_adk.agent_tree import build_one_text_agent
 
-    return build_one_text_agent(
+    head = build_one_text_agent(
         model=model,
         allow_private_mcp=True,
         execution_mode="task",
         output_schema=ScheduledOneResult,
         consent_bundle_lookup=consent_bundle_lookup,
     )
+    if require_function_call:
+        # Task-mode prose ends the Gemini turn without an ADK result. Keep every
+        # admitted tool available, including the native, schema-validated finish.
+        from google.genai import types
+
+        config = head.generate_content_config or types.GenerateContentConfig()
+        if config.tool_config is None:
+            config.tool_config = types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(
+                    mode=types.FunctionCallingConfigMode.ANY
+                )
+            )
+        head.generate_content_config = config
+    return head
 
 
 def admitted_scheduled_surface(context: Any) -> bool:

@@ -1137,9 +1137,13 @@ def create_sandbox_edge_gateway_app(
                 )
             return Response(status_code=204, headers=_cors_headers(request))
 
-        from hushh_mcp.services.pod_sandbox_scheduled_delivery import WORKER_PATH
+        from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+            DISPATCH_DEADLINE_SECONDS,
+            WORKER_PATH,
+        )
 
-        if clean_sub.rstrip("/") == WORKER_PATH.lstrip("/"):
+        scheduled_worker = clean_sub.rstrip("/") == WORKER_PATH.lstrip("/")
+        if scheduled_worker:
             from hushh_mcp.services.scheduler_identity import (
                 SchedulerIdentityError,
                 verify_scheduler_request,
@@ -1216,6 +1220,13 @@ def create_sandbox_edge_gateway_app(
                     content=body if body else None,
                     headers=req_headers,
                 )
+                if scheduled_worker:
+                    # A verified Cloud Tasks wake can outlive the interactive read timeout.
+                    # Keep normal connect, write, pool and owner-request limits in place.
+                    built.extensions["timeout"] = {
+                        **built.extensions["timeout"],
+                        "read": float(DISPATCH_DEADLINE_SECONDS),
+                    }
                 upstream = await client.send(built, stream=True)
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 lease.active_http_count = max(0, lease.active_http_count - 1)

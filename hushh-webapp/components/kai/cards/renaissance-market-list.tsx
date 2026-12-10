@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NativeFinanceLayer, useNativeFinancePaneActive } from "@/components/kai/native-finance-workspace";
 import type { NativeWorkspaceSurfaceSection, NativeWorkspaceSurfaceRow } from "@/lib/capacitor/native-workspace-surface";
 import { KaiControlSurface } from "@/components/app-ui/kai-control-surface";
+import { historyRowIntent, useVisibleHistoryPreview } from "@/lib/kai/stock-history-resource";
 import { StockDetailContent, type StockHistoryLoader } from "@/components/kai/cards/stock-detail-content";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { StockListToolbar } from "@/components/kai/cards/stock-list-toolbar";
@@ -32,9 +33,11 @@ const ALL_FILTER = "all";
 const PICKS_BATCH_SIZE = 24;
 
 function rowSearchText(row: KaiHomeRenaissanceItem): string {
+  const symbolAliases = [row.symbol, row.quote_symbol]
+    .filter((value): value is string => Boolean(value))
+    .flatMap((value) => [value, value.replace(/\./g, "-"), value.replace(/-/g, ".")]);
   return [
-    row.symbol,
-    row.quote_symbol,
+    ...symbolAliases,
     row.company_name,
     row.sector,
     row.tier,
@@ -207,6 +210,7 @@ export function RiaPicksList({
   }, [loadCompanyFacts, visibleSymbolsKey, rows]);
   const selectedFacts = selectedRow ? factsBySymbol[selectedRow.quote_symbol || selectedRow.symbol] || selectedRow.company_facts : undefined;
 
+  const visibleHistory = useVisibleHistoryPreview(loadHistory);
   const content = (
     <div className={cn(styles.detail, "space-y-4")}>
       <StockListToolbar query={query} setQuery={setQuery} tier={tierFilter} setTier={setTierFilter}
@@ -223,7 +227,7 @@ export function RiaPicksList({
             className={cn(styles.stockRows, "touch-pan-y")}
             data-no-route-swipe
           >
-            {currentPageRows.map((row) => {
+            {currentPageRows.map((row, index) => {
               const changePct =
                 typeof row.change_pct === "number" &&
                 Number.isFinite(row.change_pct)
@@ -237,6 +241,9 @@ export function RiaPicksList({
                 <button
                   key={`${row.symbol}-${row.tier || "tierless"}`}
                   type="button"
+                  ref={index === 0 ? visibleHistory : undefined}
+                  data-history-symbol={row.quote_symbol || row.symbol}
+                  {...historyRowIntent(loadHistory, row.quote_symbol || row.symbol)}
                   data-testid="market-pick-row"
                   data-finance-selected={selected || undefined}
                   aria-haspopup="dialog"

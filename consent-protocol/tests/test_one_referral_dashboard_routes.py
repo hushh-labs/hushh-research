@@ -21,7 +21,8 @@ spec.loader.exec_module(routes)
 
 
 @pytest.fixture
-def app():
+def app(monkeypatch):
+    monkeypatch.setattr(routes, "get_scoring_period_policy", lambda: None)
     application = FastAPI()
     application.include_router(routes.router)
     return application
@@ -196,3 +197,95 @@ def test_activity_rejects_client_awards_and_derives_its_owner(app, monkeypatch):
         == 200
     )
     write.assert_called_once_with("verified-owner", message)
+
+
+def test_presence_requires_auth_and_rejects_client_owners_durations_and_awards(app, monkeypatch):
+    from hushh_mcp.services import one_referral_presence_service as presence
+
+    write = Mock(return_value={"status": "not_referred", "credited_seconds": 0})
+    monkeypatch.setattr(presence, "record_presence", write)
+    client = TestClient(app)
+    payload = {
+        "client_session_id": "11111111-1111-1111-1111-111111111111",
+        "sequence": 0,
+        "foreground": True,
+        "recent_interaction": False,
+    }
+    assert client.post("/api/one/referrals/presence", json=payload).status_code == 401
+    app.dependency_overrides[routes.require_firebase_auth] = lambda: "verified-owner"
+    for extra in (
+        {"user_id": "other"},
+        {"duration": 900},
+        {"points": 10},
+        {"sequence": True},
+        {"sequence": -1},
+        {"foreground": "true"},
+        {"recent_interaction": 1},
+    ):
+        assert (
+            client.post("/api/one/referrals/presence", json={**payload, **extra}).status_code == 422
+        )
+    write.assert_not_called()
+    response = client.post("/api/one/referrals/presence?user_id=other", json=payload)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert write.call_args.args == ("verified-owner",)
+    assert write.call_args.kwargs["sequence"] == 0
+
+
+@pytest.mark.parametrize("evidence", ["qualified_by_presence", "verified_completed_actions"])
+def test_presence_reconciles_qualified_evidence_after_recording(app, monkeypatch, evidence):
+    from hushh_mcp.services import one_referral_presence_service as presence
+    from hushh_mcp.services import one_referral_service as service
+
+    calls = []
+
+    def record(uid, **_):
+        calls.append(("record", uid))
+        return {"status": "ready", evidence: True}
+
+    def qualify(uid):
+        calls.append(("qualify", uid))
+        return {"status": "updated", "relationship_status": "qualified"}
+
+    monkeypatch.setattr(presence, "record_presence", record)
+    monkeypatch.setattr(service, "sync_referral_qualification_from_onboarding", qualify)
+    app.dependency_overrides[routes.require_firebase_auth] = lambda: "verified-owner"
+    response = TestClient(app).post(
+        "/api/one/referrals/presence",
+        json={
+            "client_session_id": "11111111-1111-1111-1111-111111111111",
+            "sequence": 1,
+            "foreground": True,
+            "recent_interaction": True,
+        },
+    )
+    assert response.status_code == 200
+    assert calls == [("record", "verified-owner"), ("qualify", "verified-owner")]
+
+
+def test_active_period_rules_replace_legacy_amounts_without_rewriting_settings(app, monkeypatch):
+    settings = SimpleNamespace(
+        version=5,
+        points={"agent_usage_points": 10, "pkm_daily_points": 15},
+        streak_rules={"run_length_days": 3, "bonus_points": 15},
+        weekly_schedule={},
+        feature_active=False,
+        flash_windows=[{"total_points": 200}],
+    )
+    period = {
+        "period_id": "fresh",
+        "starts_at": "2026-12-08T00:00:00+00:00",
+        "points_per_completion": 10,
+        "required_active_seconds": 900,
+        "qualification_rule": "completed_activity_or_active_time",
+    }
+    monkeypatch.setattr(routes, "get_active_program_settings", lambda: settings)
+    monkeypatch.setattr(routes, "get_scoring_period_policy", lambda: period)
+    app.dependency_overrides[routes.require_firebase_auth] = lambda: "verified-owner"
+    result = TestClient(app).get("/api/one/referrals/policy").json()
+    assert result["scoring_period"] == period
+    assert set(result["points"].values()) == {0}
+    assert result["streak_rules"]["bonus_points"] == 0
+    assert result["flash_bonus_enabled"] is False
+    assert settings.points["pkm_daily_points"] == 15

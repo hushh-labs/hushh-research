@@ -394,7 +394,7 @@ import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { areGoalsAvailable } from "@/lib/goals/availability";
-import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
+import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
 import { calendarSlotInstruction, calendarSlotProposalError, calendarSlotStarts, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
@@ -1880,7 +1880,7 @@ export function AgentChatWorkspace({
     proposal: FileScheduleProposal; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalPlanReview, setGoalPlanReview] = useState<{
-    proposal: GoalPlanInput; assistantId: string; ownerId: string; epoch: number;
+    proposal: GoalPlanProposal; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
@@ -2778,6 +2778,9 @@ export function AgentChatWorkspace({
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
     if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking")
       return rotatingWakeStatus;
+    // The label and the artwork describe the same moment: once the answer is
+    // being written, "Thinking" would contradict the typing pose beside it.
+    if (isStreaming && hasResponseOutput) return "Writing";
     if (isChatLoading) return "Thinking";
     if (isStreaming) return "Streaming";
     if (chatWake.livePresence === "gone") return "Not responding";
@@ -2789,6 +2792,7 @@ export function AgentChatWorkspace({
     chatWake.isWaking,
     chatWake.isWarmingUp,
     chatWake.livePresence,
+    hasResponseOutput,
     isChatLoading,
     isQueueWarmingWait,
     isTurnWaking,
@@ -7673,6 +7677,11 @@ export function AgentChatWorkspace({
     let turnStopped = false;
     let settledTurnCacheAndNotice = false;
     let locationEnableIssued = false;
+    const receiveFileScheduleProposal = (proposal: FileScheduleProposal) => {
+      if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
+        !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
+      setFileScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
+    };
     const receiveLocationProposal = (proposal: NonNullable<AgentMessage["locationChatProposal"]>) => {
       if (!locationChatReviewEnabled || turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive() ||
           !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== userId) return;
@@ -8285,6 +8294,7 @@ export function AgentChatWorkspace({
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
           },
           onLocationProposal: receiveLocationProposal,
+          onFileScheduleProposal: receiveFileScheduleProposal,
           onToolResult: (toolEvent) => {
             if (streamAbortController.signal.aborted) return;
             setActiveToolCalls(current => current.filter(item => item.id !== toolEvent.callId));
@@ -8372,10 +8382,7 @@ export function AgentChatWorkspace({
             }
             if (toolEvent.raw?.toolName === "propose_file_schedule") {
               const proposal = readFileScheduleProposal(toolEvent.raw.toolName, toolEvent.raw.result);
-              if (proposal && applicationOwnerId && isCanonicalChatRoute && !isPuppySurface &&
-                isVaultSessionEpochCurrent(vaultSessionEpoch) && workspaceOwnerIdRef.current === applicationOwnerId) {
-                setFileScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
-              }
+              if (proposal) receiveFileScheduleProposal(proposal);
               return;
             }
             if (toolEvent.raw?.toolName === "propose_style_settings") {
@@ -9659,25 +9666,42 @@ export function AgentChatWorkspace({
 
   /** The turn ended: resolve what it held, exactly once, before anything else is sent. */
   const settleLiveTurn = async (queue: LiveTurnQueue | null, isCurrent: () => boolean) => {
-    if (isCurrent()) {
-      stopActiveTurnRef.current = null;
-      setStoppableTurn(false);
+    let keepSettlementBlocked = false;
+    try {
+      if (isCurrent()) {
+        stopActiveTurnRef.current = null;
+        setStoppableTurn(false);
+      }
+      if (!queue || !isCurrent()) return;
+      queue.stopAccepting();
+      await queuedOfferChainRef.current;
+      if (!isCurrent()) return;
+      const { joined, waiting, unresolved } = await queue.settle();
+      if (!isCurrent()) return;
+      landJoinedPrompts(joined);
+      if (waiting.length) setQueuedPlacement(waiting, "waiting");
+      if (unresolved?.length) {
+        keepSettlementBlocked = true;
+        setQueuedDeliveryUnconfirmed(true);
+        return;
+      }
+      setQueuedDeliveryUnconfirmed(false);
+    } catch {
+      // Never leave the queue gate permanently locked after a failed settle.
+      if (isCurrent()) setQueuedDeliveryUnconfirmed(false);
+    } finally {
+      if (!keepSettlementBlocked) {
+        queuedSettlementGateRef.current?.release();
+        queuedSettlementGateRef.current = null;
+        if (
+          isCurrent() &&
+          operationQueueRef.current.snapshot().some((operation) => Boolean(operation.prompt))
+        ) {
+          syncQueuedPrompts();
+          void drainOperationQueue();
+        }
+      }
     }
-    if (!queue || !isCurrent()) return;
-    queue.stopAccepting();
-    await queuedOfferChainRef.current;
-    if (!isCurrent()) return;
-    const { joined, waiting, unresolved } = await queue.settle();
-    if (!isCurrent()) return;
-    landJoinedPrompts(joined);
-    if (waiting.length) setQueuedPlacement(waiting, "waiting");
-    if (unresolved?.length) {
-      setQueuedDeliveryUnconfirmed(true);
-      return;
-    }
-    setQueuedDeliveryUnconfirmed(false);
-    queuedSettlementGateRef.current?.release();
-    queuedSettlementGateRef.current = null;
   };
 
   const recheckQueuedDelivery = async () => {

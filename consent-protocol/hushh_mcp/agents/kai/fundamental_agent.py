@@ -13,6 +13,7 @@ Key Responsibilities:
 Future: Attention Marketplace integration for premium data sources.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -90,55 +91,118 @@ class FundamentalAgent(HushhAgent):
         """
         logger.info(f"[Fundamental] Orchestrating analysis for {ticker}")
 
-        # Step 1: Fetch SEC filings (operon validates consent internally)
+        # Step 1: Fetch SEC filings and market context concurrently
+        from hushh_mcp.operons.kai import fetchers as kai_fetchers
         from hushh_mcp.operons.kai.fetchers import (
             RealtimeDataUnavailable,
+            fetch_market_company_facts,
             fetch_market_data,
             fetch_sec_filings,
         )
+        from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
 
         sec_filings = None
         sec_unavailable_reason: str | None = None
-        try:
-            sec_filings = await fetch_sec_filings(
-                ticker=ticker, user_id=user_id, consent_token=consent_token
-            )
-            # We also need market data for context
-            market_data = await fetch_market_data(
-                ticker=ticker, user_id=user_id, consent_token=consent_token
-            )
-        except PermissionError as e:
-            logger.error(f"[Fundamental] External data access denied: {e}")
-            raise
-        except RealtimeDataUnavailable as e:
+        market_data: dict[str, Any] = {}
+
+        async def _load_market_context() -> dict[str, Any]:
+            try:
+                quote = await fetch_market_data(
+                    ticker=ticker, user_id=user_id, consent_token=consent_token
+                )
+                return dict(quote) if isinstance(quote, dict) else {}
+            except (MarketPriceRefreshPaused, RealtimeDataUnavailable) as market_error:
+                logger.warning(
+                    "[Fundamental] Proceeding with SEC filings for %s without live quote: %s",
+                    ticker,
+                    market_error,
+                )
+                return {
+                    "ticker": ticker.upper(),
+                    "market_state": "closed"
+                    if isinstance(market_error, MarketPriceRefreshPaused)
+                    else "unavailable",
+                    "is_stale": True,
+                    "source": "SEC EDGAR (quote unavailable off-hours)",
+                    "fallback_reason": (
+                        "US markets are currently closed and no cached close price is available"
+                        if isinstance(market_error, MarketPriceRefreshPaused)
+                        else getattr(market_error, "detail", str(market_error))
+                    ),
+                }
+
+        sec_outcome, market_outcome = await asyncio.gather(
+            fetch_sec_filings(ticker=ticker, user_id=user_id, consent_token=consent_token),
+            _load_market_context(),
+            return_exceptions=True,
+        )
+
+        if isinstance(sec_outcome, PermissionError):
+            logger.error(f"[Fundamental] External data access denied: {sec_outcome}")
+            raise sec_outcome
+        if isinstance(sec_outcome, RealtimeDataUnavailable):
             logger.warning(
                 "[Fundamental] Realtime dependency unavailable for %s: source=%s detail=%s",
                 ticker,
-                e.source,
-                e.detail,
+                sec_outcome.source,
+                sec_outcome.detail,
             )
-            raise
-        except ValueError as e:
-            sec_unavailable_reason = str(e)
+            raise sec_outcome
+        if isinstance(sec_outcome, ValueError):
+            sec_unavailable_reason = str(sec_outcome)
             logger.warning(
                 "[Fundamental] SEC filing data unavailable for %s; using market-structure fallback: %s",
                 ticker,
                 sec_unavailable_reason,
             )
+        elif isinstance(sec_outcome, BaseException):
+            raise sec_outcome
+        else:
+            sec_filings = sec_outcome
+
+        if isinstance(market_outcome, dict):
+            market_data = market_outcome
+        elif isinstance(market_outcome, PermissionError):
+            raise market_outcome
+
+        # Enrich price-only quotes (which lack market_cap/P/E/P/B) with cached company facts.
+        is_live_market_fetcher = (
+            getattr(kai_fetchers.fetch_market_data, "__module__", "") == kai_fetchers.__name__
+            and getattr(kai_fetchers.fetch_market_company_facts, "__module__", "")
+            == kai_fetchers.__name__
+        )
+        needs_facts = not (
+            isinstance(market_data.get("market_cap"), (int, float))
+            and (market_data.get("market_cap") or 0) > 0
+            and isinstance(market_data.get("pe_ratio"), (int, float))
+            and (market_data.get("pe_ratio") or 0) > 0
+        )
+        if needs_facts and is_live_market_fetcher and self.processing_mode == "hybrid":
             try:
-                market_data = await fetch_market_data(
-                    ticker=ticker, user_id=user_id, consent_token=consent_token
+                facts = await fetch_market_company_facts(ticker)
+                if isinstance(facts, dict):
+                    for field in (
+                        "company_name",
+                        "sector",
+                        "industry",
+                        "market_cap",
+                        "pe_ratio",
+                        "forward_pe",
+                        "pb_ratio",
+                        "ps_ratio",
+                        "ev_ebitda",
+                        "52w_low",
+                        "52w_high",
+                        "dividend_yield",
+                        "debt_to_equity",
+                    ):
+                        val = facts.get(field)
+                        if val is not None and (market_data.get(field) in (None, 0, "", "Unknown")):
+                            market_data[field] = val
+            except Exception as facts_err:
+                logger.debug(
+                    "[Fundamental] Company facts enrichment skipped for %s: %s", ticker, facts_err
                 )
-            except RealtimeDataUnavailable as market_error:
-                logger.warning(
-                    "[Fundamental] Market snapshot also unavailable for %s fallback: %s",
-                    ticker,
-                    market_error.detail,
-                )
-                market_data = {
-                    "source": "Market data fallback unavailable",
-                    "fallback_reason": market_error.detail,
-                }
 
         # Step 2: Gemini Deep Analysis (HYBRID v2)
         from hushh_mcp.operons.kai.calculators import calculate_quant_metrics

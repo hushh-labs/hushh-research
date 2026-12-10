@@ -42,8 +42,9 @@ export const APP_SHELL_FRAME_STYLE: CSSProperties = {
   maxWidth: "90rem",
 };
 
-export const APP_MEASURE_STYLES: Record<"reading" | "standard" | "expanded", CSSProperties> = {
+export const APP_MEASURE_STYLES: Record<"reading" | "agent" | "standard" | "expanded", CSSProperties> = {
   reading: { maxWidth: "54rem" },
+  agent: { maxWidth: "var(--app-shell-agent)" },
   standard: { maxWidth: "90rem" },
   expanded: { maxWidth: "96rem" },
 } as const;

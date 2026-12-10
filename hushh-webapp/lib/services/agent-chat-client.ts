@@ -81,8 +81,8 @@ import {
   type AgentStructuredExperience,
 } from "@/lib/agent/agui-structured-experiences";
 import { ownerStyleRequestField, type OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
-import { readGoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
-import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
+import type { FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
+import { readGoalPlanProposal, type GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { ownerAiRunErrorMessage } from "@/lib/agent/owner-ai-turn-errors";
 import {
   WIKI_TOOL_DECLARATIONS,
@@ -287,7 +287,8 @@ export type AgentSource = {
 export type AgentChatStreamHandlers = {
   /** Complete projection of one live native turn. Keep surface payloads out of history. */
   onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
-  onGoalPlanProposal?: (proposal: GoalPlanInput) => void;
+  onGoalPlanProposal?: (proposal: GoalPlanProposal) => void;
+  onFileScheduleProposal?: (proposal: FileScheduleProposal) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */

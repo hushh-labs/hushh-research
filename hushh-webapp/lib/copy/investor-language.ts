@@ -18,7 +18,7 @@ export type InvestorLoadingStage =
   | "ANALYSIS"
   | "VAULT";
 
-export type DecisionDisplayLabel = "BUY" | "HOLD" | "WATCH" | "REDUCE" | "REVIEW";
+export type DecisionDisplayLabel = "BUY" | "HOLD" | "SELL" | "WATCH" | "REDUCE" | "REVIEW";
 
 export interface InvestorDecisionDisplay {
   label: DecisionDisplayLabel;
@@ -177,32 +177,37 @@ export function toInvestorDecisionLabel(
     return {
       label: "BUY",
       tone: "positive",
-      guidance: "Build or add to position based on your plan.",
+      guidance:
+        ownsPosition === true
+          ? "Add selectively on dips if position sizing still fits your plan."
+          : "Clear buy setup — consider opening a position within your risk plan.",
     };
   }
   if (normalized === "reduce" || normalized === "sell") {
+    const reduce = normalized === "reduce";
+    const action = reduce ? "reducing the position" : "exiting the position";
+    const entryGuidance = "Review the risks before opening a position.";
     return {
-      label: "REDUCE",
+      label: reduce ? "REDUCE" : "SELL",
       tone: "negative",
-      guidance: ownsPosition === true
-        ? "Trim exposure to align with your risk limits."
-        : ownsPosition === false
-          ? "Review the risks before opening a position."
-          : "If you hold this stock, review your exposure and risk limits.",
+      guidance:
+        ownsPosition === true
+          ? "The analysis favors " + action + ". Review the evidence and your risk limits."
+          : ownsPosition === false
+            ? entryGuidance
+            : "If you own shares, the analysis favors " + action + ". Otherwise, review the risks before buying.",
     };
   }
-  if (normalized === "hold") {
-    if (ownsPosition === true) {
-      return {
-        label: "HOLD",
-        tone: "neutral",
-        guidance: "Maintain position and monitor key updates.",
-      };
-    }
+  if (normalized === "hold" || normalized === "watch") {
     return {
-      label: "WATCH",
+      label: "HOLD",
       tone: "neutral",
-      guidance: "Track the name and wait for a clearer entry setup.",
+      guidance:
+        ownsPosition === true
+          ? "Maintain your current position and monitor the upgrade/downgrade triggers below."
+          : ownsPosition === false
+            ? "Hold off on buying — keep on your watchlist until valuation or momentum improves."
+            : "Hold if you already own shares; wait for a clearer entry before buying new shares.",
     };
   }
   return {
@@ -210,6 +215,24 @@ export function toInvestorDecisionLabel(
     tone: "neutral",
     guidance: "Review the full analysis before taking action.",
   };
+}
+
+export function toStockAnalysisDecisionLabel(
+  decision: string | null | undefined,
+  ownsPosition: boolean | null,
+  degradedAgents: unknown,
+): InvestorDecisionDisplay & { recommendationUnavailable: boolean } {
+  const recommendationUnavailable = Array.isArray(degradedAgents) &&
+    ["fundamental", "sentiment", "valuation"].every(agent => degradedAgents.includes(agent));
+  if (recommendationUnavailable) {
+    return {
+      label: "REVIEW",
+      tone: "neutral",
+      guidance: "The analysis could not produce a reliable recommendation for this run.",
+      recommendationUnavailable,
+    };
+  }
+  return { ...toInvestorDecisionLabel(decision, ownsPosition), recommendationUnavailable };
 }
 
 const STREAM_TECHNICAL_SUBSTITUTIONS: Array<{ pattern: RegExp; replacement: string }> = [

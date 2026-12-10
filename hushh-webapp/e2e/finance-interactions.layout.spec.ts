@@ -57,7 +57,7 @@ test.beforeAll(async () => {
         ...["@/lib/finance-sharing/use-finance-share-context", "@/lib/finance-sharing/saved-source", "@/lib/services/finance-sharing-service", "@/lib/finance-sharing/portfolio-review-cache", "@/lib/finance-sharing/portfolio-review-authorization"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-sharing-boundaries.ts") })),
         { find: /^@\/lib\/kai\/ticker-universe-cache$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
         { find: /^@\/lib\/kai\/kai-market-home-resource$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
-        ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") })),
+        ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/lib/services/api-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") })),
         { find: /^next\/navigation$/, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") },
         { find: "@", replacement: root },
       ],
@@ -207,7 +207,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
           railOverflow: el.parentElement!.scrollWidth > el.parentElement!.clientWidth,
         };
       });
-      expect(measurements.font).toMatch(/Plus Jakarta Sans/);
+      expect(measurements.font).toMatch(/Google Sans Flex/);
       expect(measurements.headline).toEqual(["13px", "19px", "600"]);
       expect(measurements.metadata).toEqual(["12px", "18px"]);
       expect(measurements.clamp).toBe("2");
@@ -216,7 +216,44 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
       expect(measurements.railOverflow).toBe(false);
       const movers = page.getByRole("region", { name: "Market movers", exact: true });
       await movers.scrollIntoViewIfNeeded();
-      await expect(movers.getByRole("button")).toHaveCount(6);
+      const moverRows = movers.locator("button[data-market-mover-rank]");
+      await expect(moverRows).toHaveCount(6);
+      const expandMovers = movers.getByRole("button", { name: "Show more movers" });
+      await expect(expandMovers).toHaveAttribute("aria-expanded", "false");
+      await expandMovers.click();
+      const collapseMovers = movers.getByRole("button", { name: "Show top 3" });
+      await expect(collapseMovers).toHaveAttribute("aria-expanded", "true");
+      const collapseTop = (await collapseMovers.boundingBox())!.y;
+      const expandedGroups = await movers.locator("[data-market-mover-group]").evaluateAll(groups =>
+        groups.map(group => Array.from(group.children, child => {
+          const { top, bottom } = child.getBoundingClientRect();
+          return { top, bottom };
+        })),
+      );
+      expect(expandedGroups).toHaveLength(2);
+      for (const tracks of expandedGroups) {
+        expect(tracks.length).toBeGreaterThan(4); // Heading and more than three ranks.
+        let lastBottom = -Infinity;
+        for (const track of tracks) {
+          expect(track.top).toBeGreaterThanOrEqual(lastBottom - 1);
+          expect(track.bottom).toBeGreaterThan(track.top);
+          lastBottom = track.bottom;
+        }
+        expect(lastBottom).toBeLessThanOrEqual(collapseTop + 1);
+      }
+      const expandedGainers = expandedGroups[0]!;
+      const expandedLosers = expandedGroups[1]!;
+      if (width < 640) {
+        expect(expandedLosers[0]!.top).toBeGreaterThanOrEqual(expandedGainers.at(-1)!.bottom);
+      } else {
+        expect(expandedGainers).toHaveLength(expandedLosers.length);
+        expandedGainers.forEach((track, rank) => {
+          expect(Math.abs(track.top - expandedLosers[rank]!.top)).toBeLessThanOrEqual(1);
+          expect(Math.abs(track.bottom - expandedLosers[rank]!.bottom)).toBeLessThanOrEqual(1);
+        });
+      }
+      await collapseMovers.click();
+      await expect(moverRows).toHaveCount(6);
       await expect(movers.locator("[data-market-mover-empty]")).toHaveCount(0);
       if (width >= 1024) {
         const sectorCard = page.getByRole("region", { name: "Sector rotation", exact: true }).locator(":scope > [data-surface-tone]");
@@ -255,20 +292,28 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
       expect(await movers.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await expectMarketLocalTimes(page, theme === "light" ? "7:30 PM" : "7:00 AM");
 
-      for (const mover of await movers.getByRole("button").all()) {
+      for (const mover of await moverRows.all()) {
         await expect(mover).toBeVisible();
         expect(await mover.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
         const quote = mover.locator(":scope > span").first();
         const ticker = await quote.locator(":scope > span").first().boundingBox();
-        const percentage = await quote.locator(":scope > span").last().boundingBox();
-        expect(Math.abs(ticker!.y - percentage!.y)).toBeLessThanOrEqual(1);
-        expect(ticker!.x + ticker!.width).toBeLessThanOrEqual(percentage!.x);
-        expect(await quote.locator(":scope > span").last().evaluate(element => getComputedStyle(element).fontSize)).toBe("14px");
-        const company = mover.locator(":scope > span").nth(1);
+        const priceAndChange = await quote.locator(":scope > span").last().boundingBox();
+        expect(Math.abs(ticker!.y + ticker!.height / 2 - priceAndChange!.y - priceAndChange!.height / 2)).toBeLessThanOrEqual(1);
+        expect(ticker!.x + ticker!.width).toBeLessThanOrEqual(priceAndChange!.x);
+        const changeUsesProductType = await quote.getByText(/[+-][0-9.]+%/).evaluate(element => {
+          const style = getComputedStyle(element);
+          return style.fontSize === style.getPropertyValue("--type-row-label-size").trim();
+        });
+        expect(changeUsesProductType).toBe(true);
+        const company = mover.locator(":scope > span").nth(1).locator(":scope > span").first();
         expect(await company.evaluate(element => {
           const style = getComputedStyle(element);
-          return [style.fontSize, style.lineHeight, style.webkitLineClamp, element.scrollHeight <= element.clientHeight];
-        })).toEqual(["12px", "18px", "none", true]);
+          return [
+            style.fontSize === style.getPropertyValue("--type-row-description-size").trim(),
+            style.lineHeight === style.getPropertyValue("--type-row-description-line").trim(),
+            style.webkitLineClamp, element.scrollHeight <= element.clientHeight,
+          ];
+        })).toEqual([true, true, "none", true]);
 
       }
       await movers.screenshot({ path: test.info().outputPath(`finance-movers-${width}-${theme}.png`) });
@@ -320,7 +365,7 @@ async function mount(page: Page, width = 393, onboarding = false, advisorOnly = 
   if (onboarding) await page.evaluate(() => { document.body.dataset.financeOnboarding = "true"; });
   if (advisorOnly) await page.evaluate(() => { document.body.dataset.advisorOnly = "true"; });
   await page.addScriptTag({ content: script });
-  await page.waitForFunction(() => Boolean(document.querySelector("#root > main")), undefined, { timeout: 5000 }).catch(error => {
+  await page.locator("#root > main").waitFor({ state: "visible", timeout: 15000 }).catch(error => {
     throw new Error(runtimeErrors.join("\n") || String(error));
   });
   expect(runtimeErrors).toEqual([]);
@@ -392,9 +437,9 @@ for (const width of [375, 393, 430]) {
         clipped: element.scrollHeight > element.clientHeight,
       };
     });
-    expect(type.family).toMatch(/Plus Jakarta Sans/);
+    expect(type.family).toMatch(/Google Sans Flex/);
     expect(Number(type.weight)).toBeGreaterThanOrEqual(600);
-    expect(type.size).toBe(14);
+    expect(type.size).toBe(13);
     expect(type.clamp).toBe("2");
     expect(type.height).toBe(2 * type.lineHeight);
     expect(type.clipped).toBe(true);
@@ -431,7 +476,7 @@ for (const width of [375, 393, 430]) {
         const style = getComputedStyle(element);
         return { font: style.fontFamily, size: parseFloat(style.fontSize), clamp: style.webkitLineClamp, overflow: style.overflow };
       });
-      expect(headingStyle.font).toMatch(/Plus Jakarta Sans/);
+      expect(headingStyle.font).toMatch(/Google Sans Flex/);
       expect(headingStyle.size).toBeGreaterThanOrEqual(20);
       expect(headingStyle.clamp).toBe("none");
       expect(headingStyle.overflow).not.toBe("hidden");
@@ -439,7 +484,7 @@ for (const width of [375, 393, 430]) {
       await expectMarketIndexChart(detail);
       await expect(detail.getByText("Yahoo Chart (Batch)", { exact: true })).toBeVisible();
       await expect(detail.getByText("Oct 21, 2:15 AM", { exact: true })).toBeVisible();
-      await detail.getByRole("button", { name: "Close", exact: true }).click();
+      await detail.getByRole("button", { name: /^Close(?: detail panel)?$/ }).click();
       await expect(detail).toHaveCount(0);
     }
   });

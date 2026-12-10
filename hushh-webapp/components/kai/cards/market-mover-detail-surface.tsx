@@ -6,27 +6,27 @@ import { StockDetailContent, type StockHistoryLoader } from "@/components/kai/ca
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { toMoverQuoteRow, type OneMarketDisplayRow } from "@/lib/kai/market-mover-rows";
 import { useKaiCompanyNews } from "@/lib/kai/use-kai-company-news";
-import { ApiService } from "@/lib/services/api-service";
+import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { loadPublicStockQuote } from "@/lib/services/public-stock-quote";
 import { useVault } from "@/lib/vault/vault-context";
+import { useMoverCompanyFacts } from "@/lib/kai/use-mover-company-facts";
 
 export type MarketMoverSelection = { row: OneMarketDisplayRow; market: "US" | "IN" };
 
-export function MarketMoverDetailSurface({ selection, userId, onClose, footer }: {
+export function MarketMoverDetailSurface({ selection, userId, onClose, footer, historyLoader }: {
   selection: MarketMoverSelection | null;
   userId: string | null | undefined;
   onClose: () => void;
   footer?: ReactNode;
+  historyLoader?: StockHistoryLoader;
 }) {
   const { vaultOwnerToken } = useVault();
   const market = selection?.market ?? "US";
+  const { facts, loading } = useMoverCompanyFacts(userId, market, selection?.row.symbol);
   const loadData = useKaiCompanyNews(userId, vaultOwnerToken);
   const loadCompanyNews = useCallback((symbol: string, signal: AbortSignal) =>
     loadData(symbol, signal, market), [loadData, market]);
-  const loadHistory = useCallback<StockHistoryLoader>((symbol, signal) => {
-    if (!userId) return Promise.reject(new Error("Sign in to read price history"));
-    return ApiService.getKaiStockPriceHistory(userId, symbol, signal, market);
-  }, [userId, market]);
+  const localHistory = useStockHistoryLoader(historyLoader ? undefined : userId, market);
 
   return (
     <KaiControlSurface
@@ -40,11 +40,14 @@ export function MarketMoverDetailSurface({ selection, userId, onClose, footer }:
     >
       {selection ? (
         <StockDetailContent
-          key={market + ":" + selection.row.symbol}
+          key={JSON.stringify([userId, market, selection.row.symbol])}
           market={market}
           marketMover
+          facts={facts}
+          factsLoading={loading}
+          quoteCurrency={selection.row.currency}
           row={toMoverQuoteRow(selection.row)}
-          loadHistory={loadHistory}
+          loadHistory={historyLoader ?? localHistory}
           loadQuote={market === "US" ? loadPublicStockQuote : undefined}
           loadCompanyNews={loadCompanyNews}
         />

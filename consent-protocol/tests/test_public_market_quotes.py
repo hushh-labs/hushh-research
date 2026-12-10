@@ -207,6 +207,42 @@ async def test_batch_uses_the_chart_endpoint_and_not_the_401_quote_endpoint(monk
 
 
 @pytest.mark.asyncio
+async def test_brk_class_quotes_reach_the_public_route_under_each_requested_symbol(
+    monkeypatch, isolated_cache, regular_session_clock
+):
+    requested = ["BRK.B", "BRK-B", "BRK.A", "2222.SR", "RELIANCE.NS", "VOD.L", "BAD"]
+    seen = []
+
+    def handler(request):
+        symbol = request.url.path.rsplit("/", 1)[-1]
+        seen.append(symbol)
+        if symbol in ("BRK.B", "BRK.A"):
+            return httpx.Response(404)
+        # A successful response for a different instrument must never supply BAD's price.
+        meta_symbol = "OTHER" if symbol == "BAD" else symbol
+        return httpx.Response(200, json=_chart(meta_symbol, 10.0, 8.0))
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_client(handler))
+    monkeypatch.setattr(fetchers, "_get_cached_market_data", lambda key: None)
+    cached_symbols = []
+    monkeypatch.setattr(
+        fetchers,
+        "_set_cached_market_data",
+        lambda key, quote, ttl, timestamp: cached_symbols.append(quote["ticker"]),
+    )
+    monkeypatch.setattr(
+        market_quotes, "fetch_market_data_batch", fetchers._legacy_fetch_market_data_batch
+    )
+    result = await market_quotes.public_market_quotes(symbols=",".join(requested))
+
+    assert [row["symbol"] for row in result["quotes"]] == requested[:-1]
+    assert sorted(seen) == sorted(["BRK-B", "BRK-A", "2222.SR", "RELIANCE.NS", "VOD.L", "BAD"])
+    assert cached_symbols == requested[:-1]
+    assert [row["price"] for row in result["quotes"]] == [10.0] * 6
+    assert (await fetchers._fetch_yahoo_quote_fast("BRK.B"))["ticker"] == "BRK.B"
+
+
+@pytest.mark.asyncio
 async def test_one_bad_symbol_does_not_blank_the_batch(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         if "BAD" in str(request.url):
@@ -466,3 +502,80 @@ async def test_company_facts_dont_inherit_price_cache_placeholders(monkeypatch):
     assert facts["debt_to_equity"] == 0.42
     assert facts["financial_period_end"] == "2026-06-27"
     assert facts["summary"] == "A public company description."
+
+
+@pytest.mark.asyncio
+async def test_listing_profile_without_price_keeps_native_currency_and_reported_facts(monkeypatch):
+    from types import SimpleNamespace
+
+    import yfinance
+
+    info = {
+        "symbol": "ETERNAL.NS",
+        "currency": "INR",
+        "financialCurrency": "USD",
+        "marketCap": 1_250_000_000,
+        "longBusinessSummary": "Provider company profile.",
+    }
+    monkeypatch.setattr(yfinance, "Ticker", lambda *args, **kwargs: SimpleNamespace(info=info))
+    facts = await fetchers.fetch_market_company_facts("ETERNAL.NS")
+    assert facts["currency"] == "INR"
+    assert facts["market_cap"] == 1_250_000_000
+    assert facts["summary"] == "Provider company profile."
+    assert facts["debt_to_equity"] is None
+    assert facts["financial_period_end"] is None
+    with pytest.raises(RuntimeError, match="yfinance_invalid_quote"):
+        await fetchers._fetch_yfinance_quote("ETERNAL.NS")
+    with pytest.raises(RuntimeError, match="yfinance_symbol_mismatch"):
+        await fetchers.fetch_market_company_facts("SBILIFE.NS")
+
+
+@pytest.mark.asyncio
+async def test_closed_quote_replays_observed_bar_with_postgres_cache_age(
+    monkeypatch, isolated_cache
+):
+    from hushh_mcp.services import market_provider_cache, market_refresh_policy
+    from tests.helpers.market_public_cache import _FakeEntry, _FakeStore
+
+    now = datetime.fromisoformat("2026-07-18T14:00:00+00:00")
+    observed = datetime.fromisoformat("2026-07-17T20:00:00+00:00")
+    stored = datetime.fromisoformat("2026-07-17T22:00:00+00:00")
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(market_quotes, "datetime", FrozenDateTime)
+    monkeypatch.setattr(market_refresh_policy, "datetime", FrozenDateTime)
+    monkeypatch.setattr(market_insights, "time", now.timestamp)
+    monkeypatch.setattr(fetchers.time, "time", now.timestamp)
+    monkeypatch.setattr(market_provider_cache, "market_insights_cache", MarketInsightsCache())
+    store = _FakeStore()
+    store.entries["stock_history:v1:ADBE:1mo"] = _FakeEntry(
+        {
+            "retrieved_at": "2026-07-17T21:00:00+00:00",
+            "points": [
+                {"t": 1e20, "p": 999},
+                {"t": observed.timestamp(), "p": 105},
+                {"t": observed.timestamp() - 86400, "p": 100},
+            ],
+        },
+        stored.timestamp(),
+        stored.timestamp(),
+        now.timestamp() + 86400,
+    )
+    monkeypatch.setattr(market_quotes, "get_market_cache_store_service", lambda: store)
+    monkeypatch.setattr(market_insights, "get_market_cache_store_service", lambda: store)
+
+    async def no_live_request(*args):
+        pytest.fail("A closed market must use the saved quote")
+
+    monkeypatch.setattr(market_quotes, "fetch_market_data_batch", no_live_request)
+    result = await market_quotes.public_market_quotes(symbols="ADBE")
+    assert result["cache"] == {"tier": "postgres", "hit": True, "age_seconds": 57600}
+    row = result["quotes"][0]
+    assert row["price"] == 105
+    assert row["change_pct"] == 5
+    assert row["as_of"] == row["quoted_at"] == observed.isoformat()
+    assert row["is_stale"] is True

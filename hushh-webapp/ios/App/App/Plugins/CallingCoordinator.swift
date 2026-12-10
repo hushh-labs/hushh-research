@@ -8,7 +8,7 @@ import UIKit
 @MainActor
 final class CallingCoordinator {
     static let shared = CallingCoordinator()
-    let system = CallingSystem()
+    let system: CallingSystem
     let media = CallingMedia()
     let ownerSession = CallingOwnerSession()
     var api: CallingAPI? { ownerSession.client }
@@ -31,14 +31,28 @@ final class CallingCoordinator {
     private var starting = false
     var answering = false
     var connectedReported = false
+    var mediaLease: CallingMediaLease?
     var shuttingDown = false
     private var ignoredIncoming: [UUID] = []
     static let terminal: Set<String> = ["declined", "cancelled", "ended", "expired"]
 
+    init(system: CallingSystem? = nil) {
+        self.system = system ?? CallingSystem()
+        self.system.activate = { [weak self] in self?.media.audioActivated($0) }
+        self.system.deactivate = { [weak self] in self?.media.audioDeactivated($0) }
+        self.system.resetAudio = { [weak self] in self?.providerReset() }
+    }
+
+    private func providerReset() {
+        let interrupted = call != nil || starting || answering
+        media.audioReset()
+        // A transaction may still be awaiting CallKit and not yet be reported.
+        // Retire the coordinator episode regardless of the provider's ID set.
+        end(error: interrupted ? "Phone audio was reset. Try calling again." : nil)
+    }
+
     func launch() {
         guard authListener == nil else { return }
-        system.activate = { [weak self] in self?.media.audioActivated($0) }
-        system.deactivate = { [weak self] in self?.media.audioDeactivated($0) }
         system.mute = { [weak self] id, value in
             guard let self, self.call?["id"] as? String == id.uuidString.lowercased(), !self.shuttingDown else { return }
             self.setMuted(value)
@@ -63,7 +77,7 @@ final class CallingCoordinator {
                 } catch {
                     action.fail()
                     if self.call?["id"] as? String == id.uuidString.lowercased() {
-                        self.end(error: "Open Messages to verify the device before calling.")
+                        self.end(error: "Open One to verify the device before calling.")
                     }
                 }
             }
@@ -73,7 +87,7 @@ final class CallingCoordinator {
         }
         system.prepareAudio = { [weak self] id in
             guard let self, self.call?["id"] as? String == id.uuidString.lowercased() else { throw CallingError.cancelled }
-            try self.media.reserve()
+            self.mediaLease = try self.media.reserve(callID: id)
         }
         system.token = { [weak self] token in
             self?.pushToken = token
@@ -190,7 +204,10 @@ final class CallingCoordinator {
             devices = try await api.directory(CallingWire.string(created, "conversationId"))
             try current(epoch, api)
             let relay = try await api.command("credentials", ["callId": id])
-            try current(epoch, api); try media.open(relay)
+            try current(epoch, api)
+            let lease = try media.reserve(callID: UUID(uuidString: id)!)
+            mediaLease = lease
+            try media.open(relay, lease: lease)
             try await system.outgoing(UUID(uuidString: id)!)
             try current(epoch, api)
             let description = try await media.description("offer")
@@ -203,7 +220,10 @@ final class CallingCoordinator {
             try current(epoch, api); publish(); monitor()
         } catch { if epoch == generation { end(error: "The call could not connect.") }; throw error }
     }
-    func setMuted(_ value: Bool) { muted = value; media.mute(value); publish() }
+    func setMuted(_ value: Bool) {
+        guard let lease = mediaLease else { return }
+        muted = value; media.mute(value, lease: lease); publish()
+    }
     func confirm(fingerprint: String, accepted: Bool) throws {
         guard fingerprint == verification, let api, UIApplication.shared.applicationState == .active else { throw CallingError.invalid }
         try api.check()
@@ -221,7 +241,7 @@ final class CallingCoordinator {
         leaseWatchdog?.cancel(); leaseWatchdog = nil
         verificationContinuation?.resume(throwing: CallingError.cancelled)
         verificationContinuation = nil; verification = nil
-        media.stop(); call = nil; devices = []; after = 0; answerApplied = false
+        media.stop(); mediaLease = nil; call = nil; devices = []; after = 0; answerApplied = false
         muted = false; mediaConnected = false; connectedReported = false
         if let id = previous?["id"] as? String, let uuid = UUID(uuidString: id) { system.finish(uuid) }
         publish(error: error)

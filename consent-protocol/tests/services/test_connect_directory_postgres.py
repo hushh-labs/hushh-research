@@ -225,7 +225,7 @@ CREATE TABLE marketplace_public_profiles (
   user_id TEXT PRIMARY KEY, display_name TEXT, is_discoverable BOOLEAN
 );
 CREATE TABLE ria_profiles (
-  user_id TEXT PRIMARY KEY, display_name TEXT, verification_status TEXT
+  user_id TEXT PRIMARY KEY, display_name TEXT, verification_status TEXT, finra_crd TEXT
 );
 CREATE TABLE connections (
   user_a_id TEXT NOT NULL,

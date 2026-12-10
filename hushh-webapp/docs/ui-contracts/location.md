@@ -24,6 +24,13 @@ legacy Activity/trips block and standalone places-history components must not
 be counted as additional current tabs merely because their code or tests exist.
 Reachability and retained compatibility surfaces are identified below.
 
+Location's web workspace and query-based task screens use the shared `agent`
+measure. The top shell consumes that same measure, so the tab rail and body
+share their left and right edges at desktop and phone widths. Links uses the
+shared row-title and row-description typography roles in draft and live states;
+supporting text wraps on narrow screens. Tabbed top chrome has no fade extension
+below its reserved boundary, keeping the first content block clear of the blur.
+
 Exact app-authored literals are quoted. `{values}` mean values supplied by the
 current person, recipient, server, provider, locale, clock or model. OS permission
 prompts, native share targets, Google map/provider responses and generated agent

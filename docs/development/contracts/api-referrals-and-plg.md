@@ -16,6 +16,35 @@ flowchart LR
   plg --> ledger
 ```
 
+## Referral activity periods and presence
+
+Migration 480 installs an inactive scoring-period foundation; 481 adds bounded
+presence. Installation never resets visible totals. A separately activated period
+uses one append-only database ledger for One and the compatible Matrix projection.
+Each authoritative completed action earns 10 once; signup remains In progress.
+Qualification requires existing identity/setup/risk checks and either one verified
+completed action or 900 server-bounded active seconds after signup and setup.
+Historical earned claims remain available. See the [rollout contract](../../operations/releases/referral-activity-period.md)
+and [private-runtime authority boundary](../../architecture/one/referral-private-completions.md).
+
+`POST /api/one/referrals/presence` uses the authenticated Firebase owner, the existing
+One catch-all proxy on web, and the platform-aware referral service on native.
+Its strict body is `{client_session_id: UUID, sequence: nonnegative integer,
+foreground: boolean, recent_interaction: boolean}`. No UID, duration, point amount
+or completion assertion is accepted. The first beat earns zero. Server time bounds
+subsequent credit to 30 seconds per report, a 90-second reporting gap and 60-second
+interaction freshness. The server unions device intervals, rejects sequence replay
+and clips eligibility to the immutable period, signup, setup and qualification
+deadline. Presence earns no points. Background/resume rotates the client session;
+idle, offline and hidden intervals cannot be backfilled.
+
+Responses are private/no-store and include status, credited/required seconds,
+readiness and server time. A ready referral reconciles qualification only after the
+presence transaction commits. The database-backed maintenance path recovers lost
+responses and provider completions without relying on an open dashboard. The owner
+summary exposes capped active minutes; rules expose `scoring_period` only when active.
+No frontend loading screen or locally computed score is introduced.
+
 ## One PLG pilot task evidence
 
 The server caller and isolated Firestore consumer are maintained in the

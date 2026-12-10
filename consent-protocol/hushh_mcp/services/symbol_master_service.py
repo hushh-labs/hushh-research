@@ -43,6 +43,20 @@ class SymbolMasterService:
                 out.append(ch)
         return "".join(out)[:12]
 
+    def _lookup_ticker_cache(self, normalized: str) -> dict[str, Any] | None:
+        meta = ticker_cache.get_by_ticker(normalized)
+        if meta:
+            return meta
+        if "." in normalized:
+            meta = ticker_cache.get_by_ticker(normalized.replace(".", "-"))
+            if meta:
+                return meta
+        elif "-" in normalized:
+            meta = ticker_cache.get_by_ticker(normalized.replace("-", "."))
+            if meta:
+                return meta
+        return None
+
     def get_ticker_metadata(self, symbol: str) -> dict[str, Any] | None:
         normalized = self.normalize(symbol)
         if not normalized:
@@ -52,7 +66,7 @@ class SymbolMasterService:
                 ticker_cache.load_from_db()
             except Exception:
                 return None
-        return ticker_cache.get_by_ticker(normalized)
+        return self._lookup_ticker_cache(normalized)
 
     def is_trade_action_symbol(self, symbol: str) -> bool:
         return self.normalize(symbol) in _TRADE_ACTION_SYMBOLS
@@ -114,7 +128,7 @@ class SymbolMasterService:
                 # Cache miss should not break request path.
                 pass
 
-        meta = ticker_cache.get_by_ticker(normalized)
+        meta = self._lookup_ticker_cache(normalized)
         if meta:
             tradable = bool(meta.get("tradable", True))
             return SymbolClassification(

@@ -1040,11 +1040,13 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
             "pointer-events-none relative flex w-full flex-col",
           )}
           style={
-            topShellBreadcrumb?.width === "profile"
-              ? APP_MEASURE_STYLES.reading
-              : topShellBreadcrumb?.width === "mutuals"
-                ? { maxWidth: "70rem" }
-                : { ...APP_SHELL_FRAME_STYLE, maxWidth: "80rem" }
+            topShellBreadcrumb?.width === "agent"
+              ? APP_MEASURE_STYLES.agent
+              : topShellBreadcrumb?.width === "profile"
+                ? APP_MEASURE_STYLES.reading
+                : topShellBreadcrumb?.width === "mutuals"
+                  ? { maxWidth: "70rem" }
+                  : { ...APP_SHELL_FRAME_STYLE, maxWidth: "80rem" }
           }
         >
           <div

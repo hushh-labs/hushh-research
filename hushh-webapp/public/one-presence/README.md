@@ -31,16 +31,29 @@ WebP portraits and 256px typing textures. Profile preserves the 1254px portraits
 and 314px typing textures. Rive's backing buffers follow device pixel ratio
 up to 320px for compact and 768px for profile.
 
-The latest state replaces any pending pose. The outgoing pixels stay visible
-while the new portrait decodes or the first animation frame paints. After
-150 ms the incoming pose can use its embedded still, and the active surfaces
-crossfade over 180 ms. Reduced motion and inactive surfaces switch directly
-to the latest still. The native canvas takes over only after its first
-nontransparent frame paints, including after a resize. Async portraits wait
-for decode even on a warm cache. The embedded still also covers failed posters.
+Every pose is a long-lived layer, so a change of pose is a crossfade between
+animations that are already running. Compact warms the other three poses one
+at a time in idle time after the visible pose paints and parks each on its first
+frame. The incoming pose is shown the moment it is ready, the outgoing pose
+keeps moving until its 180 ms fade ends, and nothing is fetched, instantiated
+or probed at the switch. A pose that is not ready yet waits at most 150 ms for
+its decoded portrait while the outgoing pose keeps moving, and its embedded
+still covers it after that. The latest state always wins, and a pose stays at
+least 320 ms once shown so quick back-and-forth activity never flickers.
+Profile keeps only the visible pose and the one being requested because its
+artwork is large. Reduced motion and inactive surfaces hold a single still
+pose and switch directly to the latest still. The native canvas takes over only
+after its first nontransparent frame paints, including after a resize. Async
+portraits wait for decode even on a warm cache. The embedded still also covers
+failed posters.
+
+The chat header status line reads from the same activity: once the answer is
+being written it says Writing, matching the typing pose, instead of Thinking.
 
 Playback starts only on visible surfaces when the app is active and reduced
-motion is off. It pauses offscreen or in the background. A 4.5-second deadline
+motion is off. It pauses offscreen or in the background. Compact artwork never
+pauses for page scrolling because it costs almost nothing to keep moving; the
+large profile artwork steps aside while its sheet scrolls. A 4.5-second deadline
 covers module, WASM, file, decode and first paint for each attempt. A failed
 attempt releases its runtime and retries once while playback is allowed.
 WASM is shared and self-hosted as `rive.wasm`, matching

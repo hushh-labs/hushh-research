@@ -28,8 +28,9 @@ from defusedxml import ElementTree as DefusedET
 
 from hushh_mcp.consent.token import validate_token
 from hushh_mcp.constants import ConsentScope
+from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.runtime import get_market_runtime
-from hushh_mcp.market_data.yahoo_chart import add_chart_history
+from hushh_mcp.market_data.yahoo_chart import add_chart_history, yahoo_listing_symbol
 from hushh_mcp.observability.market_provider_calls import record_provider_url
 from hushh_mcp.services.fmp_call_budget import is_budget_critical, record_fmp_call
 from hushh_mcp.services.market_refresh_policy import (
@@ -298,6 +299,12 @@ def _parse_google_news_rss(xml_text: str, ticker: str) -> List[Dict[str, Any]]:
         if not title or not link:
             continue
 
+        # Strip redundant trailing " - Publisher" suffix that Google News appends.
+        if source_name and source_name != "Google News":
+            suffix = f" - {source_name}"
+            if title.endswith(suffix) and len(title) > len(suffix) + 8:
+                title = title[: -len(suffix)].strip()
+
         items.append(
             {
                 "title": title,
@@ -312,6 +319,92 @@ def _parse_google_news_rss(xml_text: str, ticker: str) -> List[Dict[str, Any]]:
             }
         )
     return items
+
+
+async def fetch_yahoo_finance_news(query: str, *, news_count: int = 15) -> List[Dict[str, Any]]:
+    """Fetch public market/ticker headlines with publisher metadata and thumbnails from Yahoo Finance."""
+    cleaned_query = str(query or "").strip()
+    if not cleaned_query:
+        return []
+    if _provider_in_cooldown("yahoo_news:global"):
+        return []
+
+    timeout = httpx.Timeout(connect=3.5, read=6.0, write=6.0, pool=3.5)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; Hushh-Research/1.0)",
+        "Accept": "application/json",
+    }
+    params = {
+        "q": cleaned_query,
+        "quotesCount": "0",
+        "newsCount": str(max(1, min(int(news_count), 30))),
+        "enableFuzzyQuery": "false",
+    }
+    try:
+        async with market_http_client(
+            profile="yahoo_news",
+            timeout=timeout,
+            headers=headers,
+            client_cls=httpx.AsyncClient,
+        ) as client:
+            res = await client.get(
+                "https://query1.finance.yahoo.com/v1/finance/search",
+                params=params,
+            )
+            if res.status_code == 429 or res.status_code >= 500:
+                _mark_provider_cooldown("yahoo_news:global", res.status_code)
+            res.raise_for_status()
+            payload = res.json() or {}
+    except Exception as exc:
+        logger.debug("[Yahoo News] Fetch skipped for %s: %s", cleaned_query, exc)
+        return []
+
+    articles: list[Dict[str, Any]] = []
+    if not isinstance(payload, dict) or not isinstance(payload.get("news"), list):
+        return []
+    for row in payload["news"]:
+        if not isinstance(row, dict):
+            continue
+        title = str(row.get("title") or "").strip()
+        url = str(row.get("link") or "").strip()
+        if not title or not url:
+            continue
+        image_url: str | None = None
+        thumbnail = row.get("thumbnail")
+        if isinstance(thumbnail, dict):
+            resolutions = thumbnail.get("resolutions") or []
+            if isinstance(resolutions, list) and resolutions:
+                # Prefer a medium-width crisp thumbnail (<= 640px) when available.
+                preferred = sorted(
+                    (
+                        item
+                        for item in resolutions
+                        if isinstance(item, dict) and str(item.get("url") or "").startswith("http")
+                    ),
+                    key=lambda item: abs(int(item.get("width") or 400) - 420),
+                )
+                if preferred:
+                    image_url = str(preferred[0]["url"]).strip()
+        related = [
+            str(sym).strip().upper()
+            for sym in (row.get("relatedTickers") or [])
+            if isinstance(sym, str) and str(sym).strip()
+        ]
+        publisher = str(row.get("publisher") or "Yahoo Finance").strip() or "Yahoo Finance"
+        published_at = _quote_time_iso(row.get("providerPublishTime"))
+        articles.append(
+            {
+                "title": title,
+                "description": None,
+                "url": url,
+                "publishedAt": published_at,
+                "source": {"name": publisher},
+                "provider": "yahoo_finance",
+                "image_url": image_url,
+                "related_tickers": related[:6],
+            }
+        )
+    return articles
 
 
 def _newsapi_key() -> str:
@@ -342,8 +435,11 @@ async def _fetch_newsapi_articles(ticker: str, days_back: int) -> List[Dict[str,
         "apiKey": api_key,
     }
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout
+    async with market_http_client(
+        profile="newsapi",
+        timeout=timeout,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         res = await client.get("https://newsapi.org/v2/everything", params=params)
         res.raise_for_status()
@@ -374,8 +470,12 @@ async def _fetch_google_news_rss(ticker: str, days_back: int) -> List[Dict[str, 
     url = f"https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="google_news_rss",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         res = await client.get(url)
         res.raise_for_status()
@@ -407,8 +507,12 @@ async def _fetch_finnhub_quote(ticker: str) -> Dict[str, Any]:
     symbol = ticker.upper().strip()
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="finnhub",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         quote_res = await client.get(
             "https://finnhub.io/api/v1/quote", params={"symbol": symbol, "token": api_key}
@@ -457,12 +561,18 @@ async def _fetch_pmp_quote(ticker: str) -> Dict[str, Any]:
         raise RuntimeError("PMP_API_KEY/FMP_API_KEY not configured")
     if _provider_in_cooldown("pmp:global"):
         raise RuntimeError("pmp_provider_cooldown")
+    if is_budget_critical():
+        raise RuntimeError("pmp_daily_budget_critical")
 
     symbol = ticker.upper().strip()
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="pmp_fmp",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         try:
             quote_res = await client.get(
@@ -530,8 +640,12 @@ async def _fetch_finnhub_company_news(ticker: str, days_back: int) -> List[Dict[
     start_date = (datetime.utcnow() - timedelta(days=max(1, days_back))).date().isoformat()
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="finnhub",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         res = await client.get(
             "https://finnhub.io/api/v1/company-news",
@@ -574,8 +688,12 @@ async def _fetch_pmp_news(ticker: str) -> List[Dict[str, Any]]:
 
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="pmp_fmp",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         res = await client.get(
             "https://financialmodelingprep.com/stable/news/stock",
@@ -598,13 +716,19 @@ async def _fetch_pmp_news(ticker: str) -> List[Dict[str, Any]]:
             url = str((row or {}).get("url") or "").strip()
             if not title or not url:
                 continue
+            publisher_name = (
+                str((row or {}).get("publisher") or (row or {}).get("site") or "").strip()
+                or "Financial Modeling Prep"
+            )
             articles.append(
                 {
                     "title": title,
-                    "description": str((row or {}).get("description") or "").strip(),
+                    "description": str(
+                        (row or {}).get("text") or (row or {}).get("description") or ""
+                    ).strip(),
                     "url": url,
                     "publishedAt": (row or {}).get("publishedDate"),
-                    "source": {"name": "PMP/FMP"},
+                    "source": {"name": publisher_name},
                     "provider": "pmp_fmp",
                     "image_url": (row or {}).get("image"),
                 }
@@ -619,8 +743,12 @@ async def _fetch_finnhub_peers(ticker: str) -> List[str]:
 
     timeout = httpx.Timeout(connect=4.0, read=6.0, write=6.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="finnhub",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         res = await client.get(
             "https://finnhub.io/api/v1/stock/peers",
@@ -636,7 +764,9 @@ async def _fetch_finnhub_peers(ticker: str) -> List[str]:
         return peers
 
 
-async def _fetch_yfinance_quote(ticker: str, *, timeout_seconds: float = 3.5) -> Dict[str, Any]:
+async def _fetch_yfinance_quote(
+    ticker: str, *, timeout_seconds: float = 3.5, require_price: bool = True
+) -> Dict[str, Any]:
     try:
         import yfinance as yf
     except ImportError as exc:
@@ -657,6 +787,11 @@ async def _fetch_yfinance_quote(ticker: str, *, timeout_seconds: float = 3.5) ->
 
     if not info:
         raise RuntimeError("yfinance_empty_payload")
+    reported_symbol = str(info.get("symbol") or "").strip().upper()
+    if reported_symbol and yahoo_listing_symbol(reported_symbol) != yahoo_listing_symbol(
+        ticker.upper()
+    ):
+        raise RuntimeError("yfinance_symbol_mismatch")
 
     payload = {
         "ticker": ticker.upper(),
@@ -685,6 +820,12 @@ async def _fetch_yfinance_quote(ticker: str, *, timeout_seconds: float = 3.5) ->
         "sector": info.get("sector", "Unknown"),
         "industry": info.get("industry", "Unknown"),
         "business_summary": info.get("longBusinessSummary"),
+        "target_low_price": info.get("targetLowPrice"),
+        "target_mean_price": info.get("targetMeanPrice"),
+        "target_median_price": info.get("targetMedianPrice"),
+        "target_high_price": info.get("targetHighPrice"),
+        "analyst_count": info.get("numberOfAnalystOpinions"),
+        "recommendation_key": info.get("recommendationKey"),
         # Yahoo reports debt/equity as a percentage. The Market contract uses a multiple.
         "debt_to_equity": (
             float(info["debtToEquity"]) / 100
@@ -703,7 +844,7 @@ async def _fetch_yfinance_quote(ticker: str, *, timeout_seconds: float = 3.5) ->
         "ttl_seconds": 60,
         "is_stale": False,
     }
-    if not payload["price"] or payload["price"] <= 0:
+    if require_price and (not payload["price"] or payload["price"] <= 0):
         raise RuntimeError("yfinance_invalid_quote")
     return payload
 
@@ -712,8 +853,12 @@ async def _fetch_yahoo_recommendation_peers(ticker: str) -> List[str]:
     url = f"https://query1.finance.yahoo.com/v6/finance/recommendationsbysymbol/{ticker.upper()}"
     timeout = httpx.Timeout(connect=4.0, read=6.0, write=6.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="yahoo_peers",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         res = await client.get(url)
         res.raise_for_status()
@@ -735,8 +880,12 @@ async def _fetch_yahoo_search_peers(ticker: str) -> List[str]:
     timeout = httpx.Timeout(connect=4.0, read=6.0, write=6.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
     params = {"q": ticker.upper(), "quotesCount": 8, "newsCount": 0}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="yahoo_peers",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         res = await client.get(url, params=params)
         res.raise_for_status()
@@ -816,6 +965,8 @@ def _parse_yahoo_chart_meta(meta: Dict[str, Any]) -> Dict[str, Any] | None:
     return {
         "ticker": symbol,
         "instrument_type": meta.get("instrumentType"),
+        "currency": meta.get("currency"),
+        "exchange": meta.get("exchangeName"),
         "price": float(price),
         "change_percent": change_percent,
         "volume": meta.get("regularMarketVolume"),
@@ -854,12 +1005,19 @@ async def _fetch_yahoo_quotes(
     if not symbols:
         return []
 
+    # Yahoo uses dashes for US A/B share classes. Exchange suffixes such as
+    # .L and .NS are part of the provider symbol and must retain their dots.
+    provider_symbols = {symbol: yahoo_listing_symbol(symbol) for symbol in symbols}
     timeout = httpx.Timeout(connect=4.0, read=_YAHOO_FAST_TIMEOUT_SECONDS, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
     semaphore = asyncio.Semaphore(_YAHOO_CHART_CONCURRENCY)
 
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout, headers=headers
+    async with market_http_client(
+        profile="yahoo_chart",
+        timeout=timeout,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
 
         async def fetch_one(symbol: str) -> Dict[str, Any] | None:
@@ -889,54 +1047,183 @@ async def _fetch_yahoo_quotes(
                     return None
                 chart = results[0]
                 row = _parse_yahoo_chart_meta(chart.get("meta") or {})
-                if row and (symbol.startswith("^") or range_period != "1d"):
+                if not row or row["ticker"] != symbol:
+                    return None
+                if symbol.startswith("^") or range_period != "1d":
                     add_chart_history(row, chart, range_period)
                 return row
 
         settled = await asyncio.gather(
-            *(fetch_one(symbol) for symbol in symbols), return_exceptions=True
+            *(fetch_one(symbol) for symbol in dict.fromkeys(provider_symbols.values())),
+            return_exceptions=True,
         )
 
-    parsed: list[Dict[str, Any]] = []
+    parsed: dict[str, Dict[str, Any]] = {}
     provider_error: BaseException | None = None
     for outcome in settled:
         if isinstance(outcome, BaseException):
             provider_error = provider_error or outcome
             continue
         if outcome:
-            parsed.append(outcome)
+            parsed[outcome["ticker"]] = outcome
 
     # Only raise when the provider said so and nothing at all came back; a partial batch is a
     # better answer than an exception the caller turns into an empty strip.
     if provider_error is not None and not parsed:
         raise provider_error
-    return parsed
+    # Cache and return prices under the caller's symbol, even if both spellings
+    # shared one provider observation.
+    return [
+        {**parsed[provider_symbol], "ticker": symbol}
+        for symbol, provider_symbol in provider_symbols.items()
+        if provider_symbol in parsed
+    ]
 
 
 async def _legacy_fetch_market_company_facts(symbol: str) -> Dict[str, Any]:
     """Public company facts, independent of the price-only quote cache."""
-    quote = await _fetch_yfinance_quote(symbol, timeout_seconds=8.0)
+    quote = await _fetch_yfinance_quote(symbol, timeout_seconds=8.0, require_price=False)
 
-    def finite(field: str, *, positive: bool = False) -> float | None:
+    def finite(
+        field: str, *, positive: bool = False, min_value: float | None = None
+    ) -> float | None:
         value = quote.get(field)
-        if not isinstance(value, (int, float)) or not math.isfinite(value):
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+        ):
             return None
         if positive and value <= 0:
+            return None
+        if min_value is not None and value < min_value:
             return None
         return float(value)
 
     return {
         "symbol": symbol,
+        "currency": quote.get("currency") or None,
+        "company_name": str(quote.get("company_name") or "").strip() or None,
+        "sector": str(quote.get("sector") or "").strip() or None,
+        "industry": str(quote.get("industry") or "").strip() or None,
         "market_cap": finite("market_cap", positive=True),
-        "pe_ratio": finite("pe_ratio", positive=True),
-        "pb_ratio": finite("pb_ratio", positive=True),
+        "pe_ratio": finite("pe_ratio", positive=True, min_value=0.01),
+        "forward_pe": finite("forward_pe", positive=True, min_value=0.01),
+        "pb_ratio": finite("pb_ratio", positive=True, min_value=0.01),
+        "ps_ratio": finite("ps_ratio", positive=True, min_value=0.01),
+        "ev_ebitda": finite("ev_ebitda", positive=True, min_value=0.01),
+        "enterprise_value": finite("enterprise_value", positive=True),
+        "52w_low": finite("52w_low", positive=True),
+        "52w_high": finite("52w_high", positive=True),
+        "dividend_yield": finite("dividend_yield"),
         "debt_to_equity": finite("debt_to_equity"),
+        "target_low_price": finite("target_low_price", positive=True),
+        "target_mean_price": finite("target_mean_price", positive=True),
+        "target_median_price": finite("target_median_price", positive=True),
+        "target_high_price": finite("target_high_price", positive=True),
+        "analyst_count": (
+            int(quote["analyst_count"])
+            if isinstance(quote.get("analyst_count"), (int, float))
+            and not isinstance(quote.get("analyst_count"), bool)
+            and quote["analyst_count"] > 0
+            else None
+        ),
+        "recommendation_key": str(quote.get("recommendation_key") or "").strip() or None,
         "summary": str(quote.get("business_summary") or "").strip() or None,
         "financial_period_end": quote.get("financial_period_end"),
         "ratio_basis": "P/E trailing twelve months; P/B latest reported book value; total debt/equity multiple",
         "source": "Yahoo Finance",
         "retrieved_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+async def _legacy_fetch_price_target_consensus(symbol: str) -> Dict[str, Any]:
+    """Fetch observed Wall Street analyst price-target consensus (never fabricated)."""
+    normalized = str(symbol or "").strip().upper()
+    if not normalized or normalized.startswith("^"):
+        return {"status": "unavailable", "reason": "consensus_not_applicable"}
+
+    def _positive(value: Any) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        parsed = float(value)
+        return round(parsed, 2) if math.isfinite(parsed) and parsed > 0 else None
+
+    # 1. Primary keyless source: Yahoo Finance analyst consensus via company facts.
+    try:
+        facts = await _legacy_fetch_market_company_facts(normalized)
+        mean_target = _positive(facts.get("target_mean_price"))
+        base_case = mean_target or _positive(facts.get("target_median_price"))
+        conservative = _positive(facts.get("target_low_price"))
+        optimistic = _positive(facts.get("target_high_price"))
+        if base_case is not None:
+            payload: Dict[str, Any] = {
+                "status": "available",
+                "base_case": base_case,
+                "base_case_basis": "mean" if mean_target is not None else "median",
+                "source": "Yahoo Finance Analyst Consensus",
+                "retrieved_at": facts.get("retrieved_at"),
+            }
+            if conservative is not None:
+                payload["conservative"] = conservative
+            if optimistic is not None:
+                payload["optimistic"] = optimistic
+            if facts.get("analyst_count"):
+                payload["analyst_count"] = int(facts["analyst_count"])
+            if facts.get("recommendation_key"):
+                payload["recommendation_key"] = facts["recommendation_key"]
+            return payload
+    except Exception as exc:
+        logger.debug("[Price Targets] Yahoo consensus unavailable for %s: %s", normalized, exc)
+
+    # 2. Secondary paid fallback: FMP price-target consensus (only if budget healthy).
+    api_key = _pmp_api_key()
+    if api_key and not _provider_in_cooldown("pmp:global") and not is_budget_critical():
+        timeout = httpx.Timeout(connect=3.5, read=6.0, write=6.0, pool=3.5)
+        try:
+            async with market_http_client(
+                profile="pmp_fmp",
+                timeout=timeout,
+                headers={"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"},
+                client_cls=httpx.AsyncClient,
+            ) as client:
+                res = await client.get(
+                    "https://financialmodelingprep.com/stable/price-target-consensus",
+                    params={"symbol": normalized, "apikey": api_key},
+                )
+                record_fmp_call(
+                    endpoint="/stable/price-target-consensus", status_code=res.status_code
+                )
+                if not res.is_success:
+                    _mark_provider_cooldown("pmp:global", res.status_code)
+                else:
+                    rows = (res.json() if res.content else []) or []
+                    row = (
+                        rows[0]
+                        if isinstance(rows, list) and rows and isinstance(rows[0], dict)
+                        else {}
+                    )
+                    mean_target = _positive(row.get("targetConsensus"))
+                    base_case = mean_target or _positive(row.get("targetMedian"))
+                    conservative = _positive(row.get("targetLow"))
+                    optimistic = _positive(row.get("targetHigh"))
+                    if base_case is not None:
+                        payload = {
+                            "status": "available",
+                            "base_case": base_case,
+                            "base_case_basis": "mean" if mean_target is not None else "median",
+                            "source": "FMP Analyst Consensus",
+                            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        if conservative is not None:
+                            payload["conservative"] = conservative
+                        if optimistic is not None:
+                            payload["optimistic"] = optimistic
+                        return payload
+        except Exception as exc:
+            logger.debug("[Price Targets] FMP consensus unavailable for %s: %s", normalized, exc)
+
+    return {"status": "unavailable", "reason": "no_analyst_consensus_available"}
 
 
 async def _legacy_fetch_market_session_history(
@@ -1067,8 +1354,12 @@ async def fetch_sec_filings(
     cached_public_information = get_market_runtime().public_information
 
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)", "Accept": "application/json"}
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, headers=headers
+    async with market_http_client(
+        profile="sec_edgar",
+        timeout=25.0,
+        headers=headers,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
 
         async def read_json(url: str) -> dict[str, Any]:
@@ -1556,16 +1847,44 @@ async def fetch_peer_data(
     )
     errors: list[str] = []
     quotes: list[Dict[str, Any]] = []
-    for peer_symbol in peer_universe:
+    normalized_peers = [
+        str(sym).strip().upper() for sym in (peer_universe or []) if str(sym).strip()
+    ]
+    batch_quotes: Dict[str, Dict[str, Any]] = {}
+    if normalized_peers:
         try:
-            quote = await fetch_market_data(peer_symbol, user_id, consent_token)
-            if quote and str(quote.get("instrument_type") or "").upper() in {
-                "EQUITY",
-                "COMMON_STOCK",
-            }:
-                quotes.append(quote)
+            batch_quotes = await fetch_market_data_batch(normalized_peers, user_id, consent_token)
         except Exception as exc:
-            errors.append(_provider_error(f"peer_quote:{peer_symbol}", exc))
+            errors.append(_provider_error("peer_batch", exc))
+            batch_quotes = {}
+
+    missing_peers = [sym for sym in normalized_peers if sym not in batch_quotes]
+    fallback_quotes: Dict[str, Dict[str, Any]] = {}
+    if missing_peers:
+        peer_sem = asyncio.Semaphore(4)
+
+        async def _fetch_missing_peer(peer_symbol: str) -> tuple[str, Dict[str, Any] | None]:
+            async with peer_sem:
+                try:
+                    data = await fetch_market_data(peer_symbol, user_id, consent_token)
+                    return peer_symbol, data
+                except Exception as exc:
+                    errors.append(_provider_error(f"peer_quote:{peer_symbol}", exc))
+                    return peer_symbol, None
+
+        for peer_symbol, data in await asyncio.gather(
+            *(_fetch_missing_peer(sym) for sym in missing_peers)
+        ):
+            if data:
+                fallback_quotes[peer_symbol] = data
+
+    for peer_symbol in normalized_peers:
+        quote = batch_quotes.get(peer_symbol) or fallback_quotes.get(peer_symbol)
+        if quote and str(quote.get("instrument_type") or "").upper() in {
+            "EQUITY",
+            "COMMON_STOCK",
+        }:
+            quotes.append(quote)
 
     if not quotes:
         _emit_realtime_telemetry(

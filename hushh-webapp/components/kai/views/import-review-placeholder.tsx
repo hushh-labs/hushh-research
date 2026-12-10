@@ -57,7 +57,7 @@ export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows
   const remaining = sourceRows.length === 0 ? 4 : typeof total === "number" ? Math.max(0, Math.min(2, total - sourceRows.length)) : 2;
   for (let index = 0; index < remaining; index++) data.push({ id: `pending-${index}` });
   return <div aria-busy="true" className="space-y-4">
-    <PortfolioReviewSummary loading totalValue={0} unrealizedGainLoss={0} holdingCount={0} riskBucket="" cashBalance={0} preview={extraction ? {
+    <PortfolioReviewSummary loading holdingCount={0} riskBucket="" preview={extraction ? {
       totalValue: facts?.total_value ?? summary?.ending_value, cashBalance: facts?.cash_balance,
       positionsFound: extraction.foundCount, currency,
     } : undefined} />

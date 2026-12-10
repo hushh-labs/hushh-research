@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupsScreen, type MailDraftRequest } from "@/components/gmail/mail-followups-screen";
+import { checkMailFollowup } from "@/components/gmail/mail-followups-session-watch";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 import { SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
@@ -324,6 +325,24 @@ it("opens a completed text reply directly and drafts against the received messag
   fireEvent.click(screen.getByRole("button", {name: "Draft reply"}));
   await screen.findByLabelText("Message");
   expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
+});
+
+it("shows a long link in the opened email as one short blue link that opens the whole address", async () => {
+  const tracking = "Ab1/".repeat(110);
+  const address = `https://pehchaan-dr.hdfc.bank.in:443/kycengine/ekyc?jid=${tracking}=`;
+  const { mail, rerenderWith } = mount(services(), null);
+  mail.open.mockResolvedValueOnce({ subject: "KYC pending", sender: "HDFC Bank", body: `Click on the link below to proceed:\n\n${address}\n\nWarm regards,`, files: [], body_truncated: false });
+  const received = { source: sid("received-kit"), filename: null };
+  const task = { id: KEY, title: finding.title, status: "done", sourceAgent: "gmail", revision: 2, mailFollowup: { ...finding, received } };
+  rerenderWith(Promise.resolve({ tasks: [task] }));
+  fireEvent.click(await screen.findByRole("button", { name: "View reply" }));
+  const link = await screen.findByRole("link");
+  expect(link).toHaveTextContent("pehchaan-dr.hdfc.bank.in/kycengine/ekyc");
+  expect(link).toHaveAttribute("href", new URL(address).href);
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(link.textContent!.length).toBeLessThanOrEqual(40);
+  expect(screen.queryByText(new RegExp(tracking.slice(0, 16)))).toBeNull();
 });
 
 describe("a draft for an email that is already tracked, or about to be", () => {
@@ -865,5 +884,61 @@ describe("files on a reply", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(2));
     expect(mail.reconcileSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("the mailbox check and the draft for a task run together", () => {
+  const owed = { id: KEY, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+  const check = vi.mocked(checkMailFollowup);
+  async function open() {
+    const view = mount(services(), null);
+    view.rerenderWith(Promise.resolve({ tasks: [owed] }));
+    fireEvent.click(await screen.findByRole("button", { name: "Draft reply" }));
+    expect(await screen.findByLabelText("What would you like to say?")).toBeInTheDocument();
+    return view;
+  }
+  const pending = <T,>() => {
+    let settle!: (value: T) => void;
+    const promise = new Promise<T>((resolve) => (settle = resolve));
+    return { promise, settle };
+  };
+
+  it("asks the writer at once instead of after the mailbox check, and shows the draft when nothing arrived", async () => {
+    const { mail } = await open();
+    const slow = pending<boolean>();
+    check.mockReturnValueOnce(slow.promise as never);
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+
+    // The check has not answered, and the writer is already working.
+    await waitFor(() => expect(mail.draft).toHaveBeenCalledTimes(1));
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Message")).toBeNull();
+
+    slow.settle(false);
+    expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
+  });
+
+  it("throws the draft away and says the reply arrived when the check finds it", async () => {
+    const { mail } = await open();
+    const slow = pending<boolean>();
+    check.mockReturnValueOnce(slow.promise as never);
+    todos.load.mockResolvedValue({ tasks: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+    await waitFor(() => expect(mail.draft).toHaveBeenCalledTimes(1));
+    const writerSignal = mail.draft.mock.calls[0]![3] as unknown as AbortSignal;
+
+    slow.settle(true);
+    expect(await screen.findByText("The requested reply arrived.")).toBeVisible();
+    expect(writerSignal.aborted).toBe(true);
+    expect(screen.queryByLabelText("Message")).toBeNull();
+  });
+
+  it("cancels the writer when the check itself fails, and shows that failure", async () => {
+    const { mail } = await open();
+    check.mockRejectedValueOnce(new Error("Mailbox temporarily unavailable."));
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+    await waitFor(() => expect(mail.draft).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Mailbox temporarily unavailable.")).toBeVisible();
+    expect((mail.draft.mock.calls[0]![3] as unknown as AbortSignal).aborted).toBe(true);
   });
 });

@@ -56,6 +56,7 @@ class MarketDataRequest:
     days_back: int = 7
     exchange: str = "US"
     allow_slow_fallbacks: bool = True
+    require_us_listing: bool = False
 
 
 class MarketDataProvider(Protocol):

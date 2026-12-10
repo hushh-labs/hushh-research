@@ -8,6 +8,8 @@ MIN_MOVERS = 3
 MOVERS_COVERAGE_VERSION = 1
 MOVERS_REFRESH_SECONDS = 300
 MOVER_OBSERVATION_WINDOW = timedelta(minutes=20)
+MAX_US_MOVER_CHANGE_PCT = 250.0
+MIN_US_MOVER_CHANGE_PCT = -95.0
 
 
 def number(value: Any) -> float | None:
@@ -44,6 +46,9 @@ def select_movers(rows: Any, bucket: str, limit: int = 8) -> list[dict]:
         if change is None or (bucket == "gainers" and change <= 0):
             continue
         if bucket == "losers" and change >= 0:
+            continue
+        # Reject unadjusted reverse-split / corrupt quote outliers (e.g. +2157%).
+        if change > MAX_US_MOVER_CHANGE_PCT or change < MIN_US_MOVER_CHANGE_PCT:
             continue
         if row.get("isEtf") or row.get("isFund"):
             continue

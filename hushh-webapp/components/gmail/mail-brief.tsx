@@ -7,25 +7,24 @@ import {
   CheckCircle2,
   ChevronRight,
   FileText,
+  Layers,
   Loader2,
   MoreHorizontal,
   PenLine,
-  Star,
   TrendingUp,
   Workflow,
 } from "@/components/icons";
-import type { ReactNode } from "react";
+import type { PointerEvent, ReactNode } from "react";
 
 import type {
   AttentionItem,
   BriefEvidence,
-  BriefPriority,
-  BriefSignals,
   MailBrief,
   Obligation,
   ScanWindowDays,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
+import { cardBadge, cardNotes, firstName, markedPriority } from "@/lib/mail/mail-card-badge";
 import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
 import {
   mailBriefFailureCopy,
@@ -57,29 +56,6 @@ function initials(name: string): string {
   return (letters || "?").toUpperCase();
 }
 
-function firstName(name: string): string {
-  const head = (name.split(/[,<]/)[0] ?? "").trim().split(/\s+/)[0] ?? "";
-  return head || "them";
-}
-
-/** What the owner's own mailbox says about the conversation, as short lines. Only ever a hint. */
-function signalLines(signals: BriefSignals | undefined): { key: string; star: boolean; text: string }[] {
-  if (!signals) return [];
-  const lines: { key: string; star: boolean; text: string }[] = [];
-  if (signals.starred) lines.push({ key: "starred", star: true, text: "Starred" });
-  else if (signals.important) lines.push({ key: "important", star: false, text: "Marked important" });
-  if (signals.reaction) lines.push({ key: "reaction", star: false, text: `${firstName(signals.reaction.by)} reacted ${signals.reaction.emoji}` });
-  return lines;
-}
-
-/** Only what the product justified is marked: urgent and important, each with the reason it gave. */
-function markedPriority(priority: BriefPriority | undefined): { level: "urgent" | "important"; label: string; why: string } | null {
-  if (!priority || !priority.why) return null;
-  if (priority.level === "urgent") return { level: "urgent", label: "Urgent", why: priority.why };
-  if (priority.level === "important") return { level: "important", label: "Important", why: priority.why };
-  return null;
-}
-
 const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Draft follow-up" } as const;
 
 /** The proof behind some obligations, each message and quote once. A settled one adds what settled it. */
@@ -93,6 +69,21 @@ function obligationEvidence(obligations: Obligation[]): BriefEvidence[] {
     });
 }
 
+/**
+ * Hint handlers for a draft button: the owner is about to press it. A mouse hovering, the keyboard
+ * focusing it and a finger going down all say so before the click lands.
+ */
+function draftIntent(hint: ((request: DraftRequest) => void) | undefined, request: DraftRequest) {
+  if (!hint) return {};
+  return {
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse") hint(request);
+    },
+    onPointerDown: () => hint(request),
+    onFocus: () => hint(request),
+  };
+}
+
 export function AttentionCard({
   scope,
   item,
@@ -102,6 +93,7 @@ export function AttentionCard({
   failure,
   onWhy,
   onDraft,
+  onDraftIntent,
   onMore,
 }: {
   /** Which surface this card is on, so the same item on two retained panes never shares an id. */
@@ -113,6 +105,8 @@ export function AttentionCard({
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  /** The owner is reaching for the draft button (hover, focus, the start of a tap). Only a hint. */
+  onDraftIntent?: (request: DraftRequest) => void;
   /** Opens the card's "…" menu. Surfaces that offer none leave it out and the card is unchanged. */
   onMore?: (item: AttentionItem) => void;
 }) {
@@ -128,13 +122,14 @@ export function AttentionCard({
     const source = item.evidence.find(row => row.sourceId === item.action.sourceId);
     onWhy(source ? { title: item.title, evidence: [source], openFirst: true } : { title: item.title, evidence: item.evidence });
   };
-  const mark = markedPriority(item.priority);
+  // One badge in the top corner states the strongest thing about the card; "Why this?" has all of it.
+  const badge = cardBadge(item.priority, item.signals);
   const why = () =>
     onWhy({
       title: item.title,
       reason: [
         several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
-        mark ? `${mark.label}: ${mark.why}` : null,
+        ...cardNotes(item.priority, item.signals),
       ]
         .filter(Boolean)
         .join(" "),
@@ -143,7 +138,21 @@ export function AttentionCard({
   return (
     <li className={styles.cardItem}>
       <article className={styles.card} aria-labelledby={titleId} data-testid="attention-card">
-        <p className={styles.cardLabel}>{label}</p>
+        <div className={styles.cardTop}>
+          <p className={styles.cardLabel}>{label}</p>
+          {badge ? (
+            <button
+              type="button"
+              className={styles.badge}
+              onClick={why}
+              aria-label={`${badge.label}. Why this?`}
+              data-testid="attention-badge"
+              data-badge={badge.kind}
+            >
+              {badge.label}
+            </button>
+          ) : null}
+        </div>
         <MailOriginTag origin={item.origin} />
         <h3 id={titleId} className={styles.cardTitle}>
           {item.title}
@@ -199,18 +208,12 @@ export function AttentionCard({
                 <span>{item.term}</span>
               </span>
             ) : null}
-            {mark ? (
-              <span className={styles.fact} data-testid="attention-priority" data-level={mark.level}>
-                <span className={styles.priorityDot} aria-hidden="true" />
-                <span>{mark.label}</span>
+            {item.repeatCount ? (
+              <span className={styles.fact} data-testid="attention-repeat">
+                <Layers aria-hidden="true" className="size-4 shrink-0" />
+                <span>Repeated {item.repeatCount} times</span>
               </span>
             ) : null}
-            {signalLines(item.signals).map(line => (
-              <span key={line.key} className={styles.fact} data-testid="attention-signal" data-signal={line.key}>
-                {line.star ? <Star aria-hidden="true" className="size-4 shrink-0" weight="fill" /> : <span className={styles.signalDot} aria-hidden="true" />}
-                <span>{line.text}</span>
-              </span>
-            ))}
           </div>
           <div className={styles.metaFoot}>
             <div className={styles.people} aria-hidden="true" data-testid="attention-people">
@@ -232,6 +235,7 @@ export function AttentionCard({
             onClick={() =>
               onDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })
             }
+            {...draftIntent(onDraftIntent, { key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })}
             data-testid="attention-action"
           >
             {busy ? (
@@ -309,12 +313,14 @@ function UpdateRow({
   failure,
   onWhy,
   onDraft,
+  onDraftIntent,
 }: {
   item: UpdateItem;
   busy: boolean;
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  onDraftIntent?: (request: DraftRequest) => void;
 }) {
   const Icon = UPDATE_ICON[item.kind];
   const mark = markedPriority(item.priority);
@@ -362,6 +368,7 @@ function UpdateRow({
             disabled={busy}
             aria-busy={busy}
             onClick={() => onDraft({ key: item.id, sourceId: thank.sourceId, draft: thank.draft })}
+            {...draftIntent(onDraftIntent, { key: item.id, sourceId: thank.sourceId, draft: thank.draft })}
             data-testid="update-action"
           >
             {busy ? (
@@ -418,6 +425,8 @@ export type MailBriefSectionsProps = {
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  /** The owner is reaching for a draft button; the shared path uses it to have the reply ready. */
+  onDraftIntent?: (request: DraftRequest) => void;
   onOpenReceipt: (findingId: string) => void;
   onOpenFollowups: () => void;
   onRetry: () => void;
@@ -531,6 +540,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                 failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                 onWhy={props.onWhy}
                 onDraft={props.onDraft}
+                onDraftIntent={props.onDraftIntent}
                 {...(props.cardActions ? { onMore: setMenuCard } : {})}
               />
             ))}
@@ -580,6 +590,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                   failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                   onWhy={props.onWhy}
                   onDraft={props.onDraft}
+                onDraftIntent={props.onDraftIntent}
                 />
               ))}
               {receiptUpdates.slice(0, Math.max(0, updatesVisible - updates.length)).map((update) => (

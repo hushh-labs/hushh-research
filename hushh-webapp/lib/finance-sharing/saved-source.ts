@@ -4,18 +4,45 @@ import { getStatementSnapshots } from "@/lib/kai/brokerage/financial-sources";
 import { resolveFinancePortfolio } from "@/lib/kai/brokerage/resolve-portfolio-source";
 import { loadFinancialForVault } from "@/lib/kai/plaid-vault/vault-sync";
 import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { financeDigest, type FinanceSource } from "./contract";
-import { assertAdvisorSourceIntegrity } from "./advisor-source-integrity";
+import { assertSavedSourceIntegrity } from "./advisor-source-integrity";
 import { requireFinanceSession, type FinanceShareContext } from "@/lib/services/finance-sharing-service";
 
 export { resolveFinancePortfolio };
 
+function tryPeekOwnerFinancial(
+  userId: string,
+  source: FinanceSource,
+  requireActiveSource: boolean,
+): Record<string, unknown> | null {
+  const peeked =
+    PkmDomainResourceService.peek({ userId, domain: "financial" })?.data?.data ??
+    KaiFinancialResourceService.peek(userId)?.data?.financialDomain ??
+    null;
+  if (!peeked || typeof peeked !== "object" || Object.keys(peeked).length === 0) return null;
+  if (requireActiveSource) {
+    const active = KaiFinancialResourceService.activeSavedSource(userId, peeked);
+    if (!active || active.kind !== source.kind || active.snapshotId !== source.snapshotId) {
+      return null;
+    }
+  }
+  const resolvedSource: FinanceSource =
+    String(peeked.pkm_contract_version || "").startsWith("7.") && !source.representation
+      ? { ...source, representation: "current-v7" }
+      : source;
+  return resolveFinancePortfolio(peeked, resolvedSource) ? peeked : null;
+}
+
 export async function readSavedFinance(
   context: FinanceShareContext, source: FinanceSource, allowCashOnly = false,
-  options?: { requireActiveSource: boolean },
+  options?: { requireActiveSource: boolean; ownerPortfolioReview?: boolean },
 ) {
   requireFinanceSession(context);
-  const financial = await loadFinancialForVault(context);
+  const financial =
+    (options?.ownerPortfolioReview
+      ? tryPeekOwnerFinancial(context.userId, source, Boolean(options.requireActiveSource))
+      : null) ?? (await loadFinancialForVault(context));
   requireFinanceSession(context);
   if (!financial) throw new Error("This portfolio source is no longer available.");
   if (options?.requireActiveSource) {
@@ -28,7 +55,7 @@ export async function readSavedFinance(
     ? { ...source, representation: "current-v7" } : source;
   const portfolio = resolveFinancePortfolio(financial, resolvedSource);
   if (!portfolio) throw new Error("Open the approved portfolio source to refresh this share.");
-  if (allowCashOnly) assertAdvisorSourceIntegrity(financial, resolvedSource, portfolio);
+  if (allowCashOnly) assertSavedSourceIntegrity(financial, resolvedSource, portfolio, options?.ownerPortfolioReview ? "owner-review" : "advisor");
   const cash = portfolio.account_summary?.cash_balance ?? portfolio.cash_balance;
   const cashOnly = !portfolio.holdings?.length && allowCashOnly && typeof cash === "number" && Number.isFinite(cash) && cash >= 0;
   if (!portfolio.holdings?.length && !cashOnly) throw new Error("This source has no shareable positions or reported cash balance.");

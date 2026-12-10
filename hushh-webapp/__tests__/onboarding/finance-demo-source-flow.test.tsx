@@ -260,7 +260,7 @@ it("does not show completion or mutate the journey when the owner retires during
   expect(screen.queryByRole("heading", { name: "You're all set" })).toBeNull();
 });
 
-it("opens a single 13-question assessment directly and updates the saved badge", async () => {
+it("opens a 3-question quick profile with portfolio inference and updates the saved badge", async () => {
   const starter = {
     investment_horizon: "long_term",
     drawdown_response: "reduce",
@@ -290,17 +290,12 @@ it("opens a single 13-question assessment directly and updates the saved badge",
   expect(screen.getByText("Careful")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Refine persona" }));
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
-  expect(screen.getByRole("progressbar", { name: "Assessment answers" })).toHaveAttribute("aria-valuenow", "0");
-  expect(screen.queryByRole("button", { name: "Open detailed assessment" })).toBeNull();
-  for (let index = 0; index < 13; index++) {
-    expect(screen.getByText(`Question ${index + 1} of 13`)).toBeVisible();
-    fireEvent.click(within(screen.getByRole("group")).getAllByRole("button")[index < 8 ? 2 : 0]);
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: index === 12 ? "Save assessment" : "Continue",
-      }),
-    );
-  }
+  expect(screen.getByText("3 of 3 answered")).toBeVisible();
+  expect(screen.queryByText(/Question 1 of 13/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Less than 3 years" }));
+  fireEvent.click(screen.getByRole("button", { name: /Invest more at lower prices/ }));
+  fireEvent.click(screen.getByRole("button", { name: "I’d need to sell some to cover bills" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
   expect(
     await screen.findByRole("heading", { name: "Your investing persona" }),
   ).toBeVisible();
@@ -310,7 +305,11 @@ it("opens a single 13-question assessment directly and updates the saved badge",
   expect(state.savePreferences).toHaveBeenCalledWith(
     expect.objectContaining({
       updates: {
-        detailed_assessment_v1: [...Array(8).fill(2), ...Array(5).fill(0)],
+        investment_horizon: "short_term",
+        drawdown_response: "buy_more",
+        volatility_preference: "large",
+        loss_capacity: "essentials",
+        detailed_assessment_v1: null,
       },
     }),
   );
@@ -318,10 +317,10 @@ it("opens a single 13-question assessment directly and updates the saved badge",
   fireEvent.click(screen.getByRole("button", { name: "Back to analysis" }));
   expect(screen.getByText("Growth-oriented")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Refine persona" }));
-  expect(within(screen.getByRole("group")).getAllByRole("button")[2]).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(within(screen.getByRole("group")).getAllByRole("button")[2]);
-  expect(within(screen.getByRole("group")).getAllByRole("button")[2]).toHaveAttribute("aria-pressed", "false");
-  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /Invest more at lower prices/ })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: /Invest more at lower prices/ }));
+  expect(screen.getByRole("button", { name: /Invest more at lower prices/ })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "Save profile" })).toBeEnabled();
 });
 
 it("saves a toggled-off or unanswered assessment as unknown", async () => {

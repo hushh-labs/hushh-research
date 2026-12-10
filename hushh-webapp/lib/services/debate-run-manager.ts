@@ -851,7 +851,29 @@ class DebateRunManager {
     }
 
     if (!response.ok) {
-      throw new Error(`Failed to start analyze run: HTTP ${response.status}`);
+      let detail = "";
+      try {
+        const body = await response.json();
+        detail =
+          typeof body?.detail === "string"
+            ? body.detail
+            : typeof body?.detail?.message === "string"
+              ? body.detail.message
+              : typeof body?.message === "string"
+                ? body.message
+                : "";
+      } catch {
+        // Non-JSON response body
+      }
+      if (response.status === 422 || response.status === 404) {
+        throw new Error(
+          detail ||
+            `"${ticker}" is not a recognized stock symbol. Check the ticker and try again.`,
+        );
+      }
+      throw new Error(
+        detail || `Unable to start stock analysis right now (status ${response.status}). Please try again.`,
+      );
     }
 
     return this.attachStartedRunStream(response, controller, {

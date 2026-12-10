@@ -828,7 +828,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         ) {
           return {
             backHref: `${ROUTES.ONE_LOCATION}?action=${resolveSmsContactsBackAction(smsContactsSource)}`,
-            width: "profile",
+            width: "agent",
             align: "center",
             items: [
               fromProfile
@@ -869,7 +869,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
                 ? buildNearbyCheckInResumeHref(nearbyReturnToken)
                 : ROUTES.ONE_LOCATION_CHECK_IN
               : hubBackHref),
-          width: "profile",
+          width: "agent",
           align: "center",
           items: [
             fromProfile
@@ -883,7 +883,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
 
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [{ label: "Location" }],
       };

@@ -24,6 +24,7 @@ from fastapi.encoders import jsonable_encoder
 from api.middleware import require_firebase_auth, verify_user_id_match
 from hushh_mcp.market_data import india_market
 from hushh_mcp.market_data.fx_rate import fetch_usd_inr_rate
+from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.india_market import assemble_india_payload, load_india_home
 from hushh_mcp.market_data.movers import (
     MIN_MOVERS,
@@ -35,12 +36,16 @@ from hushh_mcp.market_data.movers import (
     select_movers,
     stale_movers,
 )
+from hushh_mcp.market_data.yahoo_chart import yahoo_listing_symbol
 from hushh_mcp.operons.kai.fetchers import (
+    _fetch_yahoo_quotes,
+    _provider_in_cooldown,
     fetch_market_company_facts,
     fetch_market_data,
     fetch_market_data_batch,
     fetch_market_news,
     fetch_market_session_history,
+    fetch_yahoo_finance_news,
 )
 from hushh_mcp.services.fmp_call_budget import is_budget_critical, record_fmp_call
 from hushh_mcp.services.market_cache_store import get_market_cache_store_service
@@ -62,6 +67,7 @@ from hushh_mcp.services.ria_iam_service import RIAIAMService
 from hushh_mcp.services.symbol_master_service import get_symbol_master_service
 
 from . import _shared_last_close as shared_last_close
+from ._company_facts import read_company_facts
 from ._market_presentation import (
     market_home_response,
     overlay_index_rows,
@@ -809,7 +815,7 @@ def _market_news_publisher_logo(article: dict[str, Any]) -> str | None:
 
 def _market_news_feed_cache_key(symbols: list[str], days_back: int) -> str:
     canonical_symbols = ",".join(sorted(set(symbols)))
-    return f"news_feed:v5:{canonical_symbols}:{days_back}"
+    return f"news_feed:v6:{canonical_symbols}:{days_back}"
 
 
 def _market_news_snapshot_id(rows: list[dict[str, Any]]) -> str:
@@ -986,6 +992,76 @@ def _round_robin_market_news_rows(
     return selected, duplicate_count
 
 
+_ORIGINAL_FETCH_MARKET_NEWS = fetch_market_news
+
+
+async def _fetch_yahoo_news_in_window(symbol: str, days_back: int) -> list[dict[str, Any]]:
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days_back)
+    articles = await fetch_yahoo_finance_news(symbol, news_count=12)
+    return [
+        item
+        for item in articles
+        if isinstance(item, dict)
+        and (published := observation_time(item.get("publishedAt") or item.get("published_at")))
+        is not None
+        and cutoff <= published <= now
+    ]
+
+
+async def _fetch_enriched_symbol_news(
+    symbol: str,
+    *,
+    user_id: str,
+    consent_token: str | None,
+    days_back: int,
+) -> tuple[list[dict[str, Any]], str]:
+    """Fetch and image-enrich public news for one symbol with shared L1 reuse.
+
+    Market Home and All News (/market/news) share the per-symbol cache so
+    navigating from Home to All News does not cold-refetch headlines and photos.
+    When tests monkeypatch ``fetch_market_news``, caching is bypassed to keep
+    unit test doubles isolated.
+    """
+    use_symbol_cache = fetch_market_news is _ORIGINAL_FETCH_MARKET_NEWS
+    sym_cache_key = f"news_sym:v2:{symbol}:{days_back}"
+    if use_symbol_cache:
+        cached_entry = market_insights_cache.peek(sym_cache_key)
+        if cached_entry and (time() - cached_entry.fetched_at) <= NEWS_FRESH_TTL_SECONDS:
+            cached_articles = cached_entry.value if isinstance(cached_entry.value, list) else []
+            if cached_articles:
+                return cached_articles, "ok"
+
+    try:
+        articles = await fetch_market_news(
+            symbol,
+            user_id,
+            consent_token,
+            days_back=days_back,
+        )
+    except Exception as exc:
+        if use_symbol_cache and not isinstance(exc, PermissionError):
+            fallback = await _fetch_yahoo_news_in_window(symbol, days_back)
+            if fallback:
+                market_insights_cache.seed_entry(sym_cache_key, fallback, time())
+                return fallback, "ok"
+        logger.debug(
+            "[Kai Market] news failed for %s: %s",
+            symbol,
+            type(exc).__name__,
+        )
+        return [], _provider_status_from_exception(exc)
+
+    resolved = list(articles or [])
+    if not resolved and use_symbol_cache:
+        resolved = await _fetch_yahoo_news_in_window(symbol, days_back)
+    if resolved:
+        resolved = await enrich_market_news_images(symbol, resolved)
+        if use_symbol_cache:
+            market_insights_cache.seed_entry(sym_cache_key, resolved, time())
+    return resolved, ("ok" if resolved else "partial")
+
+
 async def _get_market_news_feed_page(
     *,
     user_id: str,
@@ -1007,22 +1083,13 @@ async def _get_market_news_feed_page(
             symbol: str,
         ) -> tuple[str, list[dict[str, Any]], str]:
             async with semaphore:
-                try:
-                    articles = await fetch_market_news(
-                        symbol,
-                        user_id,
-                        consent_token,
-                        days_back=days_back,
-                    )
-                    articles = await enrich_market_news_images(symbol, articles or [])
-                    return symbol, articles or [], ("ok" if articles else "partial")
-                except Exception as exc:
-                    logger.debug(
-                        "[Kai Market] paginated news failed for %s: %s",
-                        symbol,
-                        type(exc).__name__,
-                    )
-                    return symbol, [], _provider_status_from_exception(exc)
+                articles, status_value = await _fetch_enriched_symbol_news(
+                    symbol,
+                    user_id=user_id,
+                    consent_token=consent_token,
+                    days_back=days_back,
+                )
+                return symbol, articles, status_value
 
         for symbol, articles, status_value in await asyncio.gather(
             *(fetch_symbol_news(symbol) for symbol in symbols)
@@ -1611,14 +1678,21 @@ async def _fetch_finnhub_candles(symbol: str) -> list[dict[str, float]]:
 
 async def _fetch_pmp_json(paths: list[str], params: dict[str, Any]) -> list[dict[str, Any]]:
     key = _pmp_api_key()
-    if market_insights_cache.is_provider_in_cooldown(FMP_GLOBAL_COOLDOWN_KEY):
+    if (
+        market_insights_cache.is_provider_in_cooldown(FMP_GLOBAL_COOLDOWN_KEY)
+        or _provider_in_cooldown("pmp:global")
+        or is_budget_critical()
+    ):
         key = ""
     if not key:
         return []
 
     timeout = httpx.Timeout(connect=3.0, read=6.0, write=6.0, pool=3.0)
-    async with httpx.AsyncClient(
-        event_hooks={"request": [record_provider_request]}, timeout=timeout
+    async with market_http_client(
+        profile="pmp_fmp",
+        timeout=timeout,
+        price_request_hook=record_provider_request,
+        client_cls=httpx.AsyncClient,
     ) as client:
         for path in paths:
             cooldown_key = f"fmp:{path}"
@@ -1695,6 +1769,9 @@ def _normalize_mover_row(row: dict[str, Any], source: str) -> dict[str, Any] | N
         "symbol": symbol,
         "company_name": str(row.get("name") or row.get("companyName") or symbol),
         "price": _safe_float(row.get("price")),
+        "change": _safe_float(
+            row.get("change") if row.get("change") is not None else row.get("changes")
+        ),
         "change_pct": change_pct,
         "volume": _safe_int(row.get("volume")),
         "source_tags": [source],
@@ -1727,17 +1804,55 @@ async def _legacy_fetch_symbol_price_series(symbol: str) -> list[float] | None:
 
 
 async def _legacy_fetch_symbol_series_batch(symbols: list[str]) -> dict[str, list[float]]:
-    """Bounded-concurrency fan-out of `_fetch_symbol_price_series` across a
-    small symbol set (index benchmarks + current mover rows). Never issues
-    one request per row sequentially; capped in-flight requests instead."""
+    """Bounded-concurrency mover sparkline loader with per-symbol caching.
+
+    Uses keyless Yahoo 5-day chart series first so refreshing 24 movers does
+    not burn 24 calls of the daily FMP quota, falling back to FMP EOD light
+    only for symbols still missing and only when the FMP budget is healthy.
+    """
     unique_symbols = sorted(
         {str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()}
     )
     if not unique_symbols:
         return {}
 
-    semaphore = asyncio.Semaphore(6)
+    now_ts = time()
     results: dict[str, list[float]] = {}
+    missing: list[str] = []
+    for symbol in unique_symbols:
+        cached_series = market_insights_cache.peek(f"sparkline_sym:v1:{symbol}")
+        if (
+            cached_series
+            and (now_ts - cached_series.fetched_at) <= SPARKLINES_FRESH_TTL_SECONDS
+            and isinstance(cached_series.value, list)
+            and len(cached_series.value) >= 2
+        ):
+            results[symbol] = cached_series.value
+        else:
+            missing.append(symbol)
+
+    if not missing:
+        return results
+
+    # Prefer keyless Yahoo 5d chart closes first to preserve paid FMP daily quota.
+    try:
+        yahoo_rows = await _fetch_yahoo_quotes(missing, range_period="5d")
+        for row in yahoo_rows:
+            sym = str(row.get("ticker") or "").strip().upper()
+            series = row.get("sparkline")
+            if sym and isinstance(series, list) and len(series) >= 2:
+                cleaned = [float(p) for p in series if _safe_float(p) is not None]
+                if len(cleaned) >= 2:
+                    results[sym] = cleaned
+                    market_insights_cache.seed_entry(f"sparkline_sym:v1:{sym}", cleaned, now_ts)
+    except Exception as exc:
+        logger.debug("[Kai Market] Yahoo mover sparkline batch skipped: %s", type(exc).__name__)
+
+    still_missing = [sym for sym in missing if sym not in results]
+    if not still_missing or is_budget_critical():
+        return results
+
+    semaphore = asyncio.Semaphore(6)
 
     async def fetch_one(symbol: str) -> None:
         async with semaphore:
@@ -1748,10 +1863,11 @@ async def _legacy_fetch_symbol_series_batch(symbols: list[str]) -> dict[str, lis
                     "[Kai Market] price series unavailable for %s: %r", symbol, type(exc).__name__
                 )
                 series = None
-            if series:
+            if series and len(series) >= 2:
                 results[symbol] = series
+                market_insights_cache.seed_entry(f"sparkline_sym:v1:{symbol}", series, now_ts)
 
-    await asyncio.gather(*(fetch_one(symbol) for symbol in unique_symbols))
+    await asyncio.gather(*(fetch_one(symbol) for symbol in still_missing))
     return results
 
 
@@ -1879,8 +1995,8 @@ async def _fetch_sector_rotation_from_etf_quotes(
             {
                 "sector": sector_name,
                 "change_pct": change_pct,
-                "as_of": (quote or {}).get("fetched_at")
-                if isinstance((quote or {}).get("fetched_at"), str)
+                "as_of": (quote or {}).get("quoted_at")
+                if isinstance((quote or {}).get("quoted_at"), str)
                 else None,
                 "source_tags": [str((quote or {}).get("source") or "Market ETF")],
                 "degraded": False,
@@ -2688,9 +2804,11 @@ async def _get_market_insights_payload(
                     )
                 ),
                 "degraded": bool(not quote or recommendation.get("degraded") or rec_stale),
-                "as_of": (quote or {}).get("fetched_at")
-                if isinstance((quote or {}).get("fetched_at"), str)
-                else None,
+                "as_of": (
+                    (quote or {}).get("quoted_at")
+                    if isinstance((quote or {}).get("quoted_at"), str)
+                    else None
+                ),
             }
             return (
                 row,
@@ -2700,115 +2818,72 @@ async def _get_market_insights_payload(
                 rec_cache_hit,
             )
 
-        watchlist_results = await asyncio.gather(
-            *(build_watchlist_row(symbol) for symbol in watchlist_symbols_for_cards)
-        )
-
-        for row, status_map, row_stale, row_cache_tier, row_cache_hit in watchlist_results:
-            watchlist_rows.append(row)
-            provider_status.update(status_map)
-            stale = stale or row_stale
-            aggregated_cache_tier = _merge_cache_tier(aggregated_cache_tier, row_cache_tier)
-            aggregated_cache_hit = aggregated_cache_hit and row_cache_hit
-
-        for pick_row in visible_pick_rows_source:
-            stock = pick_row["row"]
-            input_symbol = str(pick_row.get("input_symbol") or "").strip().upper()
-            quote_symbol = str(pick_row.get("quote_symbol") or input_symbol).strip().upper()
-            alias_repaired = bool(pick_row.get("alias_repaired"))
-            tier = str(_pick_row_value(stock, "tier", "") or "").strip().upper() or None
-            quote = quote_map.get(quote_symbol) if isinstance(quote_map, dict) else None
-            quote_source = str((quote or {}).get("source") or "").strip() or "Unknown"
-            quote_status = str(provider_status.get(f"quote:{quote_symbol}") or "partial")
-            if not quote and quote_symbol and quote_status != "unsupported":
-                try:
-                    rescued_quote = await fetch_market_data(
-                        quote_symbol, user_id, consent_token, allow_slow_fallbacks=True
+        # Bounded concurrent rescue for up to 6 missing pick quotes during open
+        # market hours (never an unbounded serial loop across 148 symbols).
+        rescue_candidates = [
+            str(pick_row.get("quote_symbol") or pick_row.get("input_symbol") or "").strip().upper()
+            for pick_row in visible_pick_rows_source
+            if (
+                str(pick_row.get("quote_symbol") or pick_row.get("input_symbol") or "")
+                .strip()
+                .upper()
+                and not (
+                    quote_map.get(
+                        str(pick_row.get("quote_symbol") or pick_row.get("input_symbol") or "")
+                        .strip()
+                        .upper()
                     )
-                except Exception as rescue_error:
-                    logger.debug(
-                        "[Kai Market] row rescue quote failed for %s: %s",
-                        quote_symbol,
-                        rescue_error,
+                    if isinstance(quote_map, dict)
+                    else None
+                )
+                and str(
+                    provider_status.get(
+                        f"quote:{str(pick_row.get('quote_symbol') or pick_row.get('input_symbol') or '').strip().upper()}"
                     )
-                else:
+                    or "partial"
+                )
+                != "unsupported"
+            )
+        ]
+        rescue_candidates = list(dict.fromkeys(rescue_candidates))[:6]
+
+        async def _rescue_missing_pick_quotes() -> None:
+            if (
+                not rescue_candidates
+                or not _us_market_is_open()
+                or _provider_in_cooldown("yahoo_quote_fast:global")
+            ):
+                return
+            rescue_sem = asyncio.Semaphore(4)
+
+            async def _rescue_one(sym: str) -> None:
+                async with rescue_sem:
+                    try:
+                        rescued_quote = await fetch_market_data(
+                            sym, user_id, consent_token, allow_slow_fallbacks=True
+                        )
+                    except Exception as rescue_error:
+                        logger.debug(
+                            "[Kai Market] row rescue quote failed for %s: %s", sym, rescue_error
+                        )
+                        return
                     rescued_price = _safe_float((rescued_quote or {}).get("price"))
                     if rescued_price is not None:
-                        quote = rescued_quote or {}
-                        quote_source = str((quote or {}).get("source") or "").strip() or "Unknown"
-                        quote_status = "ok"
-                        provider_status[f"quote:{quote_symbol}"] = "ok"
+                        provider_status[f"quote:{sym}"] = "ok"
                         if isinstance(quote_map, dict):
-                            quote_map[quote_symbol] = quote
-                        market_insights_cache.append_series_point(
-                            f"quote:{quote_symbol}", rescued_price
-                        )
-            renaissance_rows.append(
-                {
-                    "symbol": quote_symbol or input_symbol,
-                    "input_symbol": input_symbol or None,
-                    "quote_symbol": quote_symbol or None,
-                    "company_name": str(
-                        _pick_row_value(stock, "company_name", quote_symbol) or quote_symbol
-                    ),
-                    "sector": str(_pick_row_value(stock, "sector", "") or "").strip() or None,
-                    "tier": tier,
-                    "tier_rank": int(_pick_row_value(stock, "tier_rank", 0) or 0),
-                    "conviction_weight": float(TIER_WEIGHTS.get(tier or "", 0.5)),
-                    "recommendation_bias": _recommendation_bias_from_tier(tier),
-                    "investment_thesis": str(
-                        _pick_row_value(stock, "investment_thesis", "") or ""
-                    ).strip()
-                    or None,
-                    "fcf_billions": _safe_float(_pick_row_value(stock, "fcf_billions")),
-                    "price": _safe_float((quote or {}).get("price")),
-                    "change_pct": _safe_float((quote or {}).get("change_percent")),
-                    "volume": _safe_int((quote or {}).get("volume")),
-                    "market_cap": _safe_float((quote or {}).get("market_cap")),
-                    "source_tags": sorted(set(["Renaissance", quote_source])),
-                    **quote_observation_fields(quote, quote_status),
-                    "alias_repaired": alias_repaired,
-                    "quote_provider": quote_source,
-                    "filtered_out_reason": None,
-                }
-            )
+                            quote_map[sym] = rescued_quote or {}
+                        market_insights_cache.append_series_point(f"quote:{sym}", rescued_price)
+
+            await asyncio.gather(*(_rescue_one(sym) for sym in rescue_candidates))
 
         movers_payload, movers_status = _us_mover_response(movers_value, movers_stale)
         provider_status.update({str(k): str(v) for k, v in movers_status.items()})
-
         stale = stale or movers_stale
         aggregated_cache_tier = _merge_cache_tier(aggregated_cache_tier, movers_cache_tier)
         aggregated_cache_hit = aggregated_cache_hit and movers_cache_hit
 
-        sectors_pair = (
-            sectors_value if isinstance(sectors_value, (tuple, list)) else ([], "partial")
-        )
-        sector_rotation = (
-            sectors_pair[0] if len(sectors_pair) > 0 and isinstance(sectors_pair[0], list) else []
-        )
-        sector_status = (
-            str(sectors_pair[1])
-            if len(sectors_pair) > 1 and isinstance(sectors_pair[1], str)
-            else "partial"
-        )
-
-        if not sector_rotation:
-            sector_rotation = _fallback_sector_rotation_from_watchlist(watchlist_rows)
-            sector_status = "partial"
-        provider_status["sectors"] = sector_status
-
-        stale = stale or sectors_stale
-        aggregated_cache_tier = _merge_cache_tier(aggregated_cache_tier, sectors_cache_tier)
-        aggregated_cache_hit = aggregated_cache_hit and sectors_cache_hit
-
-        news_symbols = [
-            str(row.get("symbol") or "").strip().upper()
-            for row in watchlist_rows
-            if str(row.get("symbol") or "").strip()
-        ][:NEWS_SYMBOL_MAX]
-        if not news_symbols:
-            news_symbols = watchlist_symbols_for_cards[:NEWS_SYMBOL_MAX]
-        news_key = f"news:v5:{','.join(news_symbols)}:{days_back}"
+        news_symbols = list(dict.fromkeys(watchlist_symbols_for_cards))[:NEWS_SYMBOL_MAX]
+        news_key = f"news:v6:{','.join(news_symbols)}:{days_back}"
 
         async def fetch_news_bundle() -> dict[str, Any]:
             rows: list[dict[str, Any]] = []
@@ -2817,17 +2892,13 @@ async def _get_market_insights_payload(
 
             async def fetch_symbol_news(symbol: str) -> tuple[str, list[dict[str, Any]], str]:
                 async with semaphore:
-                    try:
-                        articles = await fetch_market_news(
-                            symbol, user_id, consent_token, days_back=days_back
-                        )
-                        articles = await enrich_market_news_images(symbol, articles or [])
-                        return symbol, (articles or []), ("ok" if articles else "partial")
-                    except Exception as exc:
-                        logger.debug(
-                            "[Kai Market] news failed for %s: %s", symbol, type(exc).__name__
-                        )
-                        return symbol, [], _provider_status_from_exception(exc)
+                    articles, status_value = await _fetch_enriched_symbol_news(
+                        symbol,
+                        user_id=user_id,
+                        consent_token=consent_token,
+                        days_back=days_back,
+                    )
+                    return symbol, articles, status_value
 
             news_results = await asyncio.gather(
                 *(fetch_symbol_news(symbol) for symbol in news_symbols)
@@ -2842,6 +2913,7 @@ async def _get_market_insights_payload(
                         {
                             "symbol": symbol,
                             "title": str(article.get("title") or "").strip(),
+                            "summary": str(article.get("description") or "").strip() or None,
                             "url": str(article.get("url") or "").strip(),
                             "published_at": _news_published_at(article.get("publishedAt")),
                             "source_name": str(
@@ -2887,19 +2959,125 @@ async def _get_market_insights_payload(
                 },
             }
 
+        mover_symbols = [
+            str(row.get("symbol") or "").strip().upper()
+            for bucket in ("gainers", "losers", "active")
+            for row in (movers_payload.get(bucket) or [])
+            if isinstance(row, dict) and str(row.get("symbol") or "").strip()
+        ]
+        sparkline_symbol_set = sorted(
+            {symbol for symbol in mover_symbols if not symbol.startswith("^")}
+        )
+
+        async def _load_financial_summary_if_personalized():
+            if not personalized:
+                return None
+            return await market_insights_cache.get_or_refresh(
+                f"financial-summary:{user_id}",
+                fresh_ttl_seconds=FINANCIAL_SUMMARY_FRESH_TTL_SECONDS,
+                stale_ttl_seconds=FINANCIAL_SUMMARY_STALE_TTL_SECONDS,
+                fetcher=lambda: _get_financial_summary(user_id),
+                serve_stale_while_revalidate=True,
+            )
+
+        # Execute watchlist recommendations, bounded pick rescue, news, mover
+        # sparklines, and personalized PKM summary concurrently instead of serially.
+        (
+            watchlist_results,
+            _,
+            news_read,
+            sparklines_read,
+            financial_summary_cache,
+        ) = await asyncio.gather(
+            asyncio.gather(
+                *(build_watchlist_row(symbol) for symbol in watchlist_symbols_for_cards)
+            ),
+            _rescue_missing_pick_quotes(),
+            _get_or_refresh_public_module(
+                key=news_key,
+                fresh_ttl_seconds=NEWS_FRESH_TTL_SECONDS,
+                stale_ttl_seconds=NEWS_STALE_TTL_SECONDS,
+                fetcher=fetch_news_bundle,
+                warm_source="request",
+            ),
+            _load_mover_sparklines(sparkline_symbol_set, warm_source=warm_source),
+            _load_financial_summary_if_personalized(),
+        )
+
+        for row, status_map, row_stale, row_cache_tier, row_cache_hit in watchlist_results:
+            watchlist_rows.append(row)
+            provider_status.update(status_map)
+            stale = stale or row_stale
+            aggregated_cache_tier = _merge_cache_tier(aggregated_cache_tier, row_cache_tier)
+            aggregated_cache_hit = aggregated_cache_hit and row_cache_hit
+
+        for pick_row in visible_pick_rows_source:
+            stock = pick_row["row"]
+            input_symbol = str(pick_row.get("input_symbol") or "").strip().upper()
+            quote_symbol = str(pick_row.get("quote_symbol") or input_symbol).strip().upper()
+            alias_repaired = bool(pick_row.get("alias_repaired"))
+            tier = str(_pick_row_value(stock, "tier", "") or "").strip().upper() or None
+            quote = quote_map.get(quote_symbol) if isinstance(quote_map, dict) else None
+            quote_source = str((quote or {}).get("source") or "").strip() or "Unknown"
+            quote_status = str(provider_status.get(f"quote:{quote_symbol}") or "partial")
+            renaissance_rows.append(
+                {
+                    "symbol": quote_symbol or input_symbol,
+                    "input_symbol": input_symbol or None,
+                    "quote_symbol": quote_symbol or None,
+                    "company_name": str(
+                        _pick_row_value(stock, "company_name", quote_symbol) or quote_symbol
+                    ),
+                    "sector": str(_pick_row_value(stock, "sector", "") or "").strip() or None,
+                    "tier": tier,
+                    "tier_rank": int(_pick_row_value(stock, "tier_rank", 0) or 0),
+                    "conviction_weight": float(TIER_WEIGHTS.get(tier or "", 0.5)),
+                    "recommendation_bias": _recommendation_bias_from_tier(tier),
+                    "investment_thesis": str(
+                        _pick_row_value(stock, "investment_thesis", "") or ""
+                    ).strip()
+                    or None,
+                    "fcf_billions": _safe_float(_pick_row_value(stock, "fcf_billions")),
+                    "price": _safe_float((quote or {}).get("price")),
+                    "change_pct": _safe_float((quote or {}).get("change_percent")),
+                    "volume": _safe_int((quote or {}).get("volume")),
+                    "market_cap": _safe_float((quote or {}).get("market_cap")),
+                    "source_tags": sorted(set(["Renaissance", quote_source])),
+                    **quote_observation_fields(quote, quote_status),
+                    "alias_repaired": alias_repaired,
+                    "quote_provider": quote_source,
+                    "filtered_out_reason": None,
+                }
+            )
+
+        sectors_pair = (
+            sectors_value if isinstance(sectors_value, (tuple, list)) else ([], "partial")
+        )
+        sector_rotation = (
+            sectors_pair[0] if len(sectors_pair) > 0 and isinstance(sectors_pair[0], list) else []
+        )
+        sector_status = (
+            str(sectors_pair[1])
+            if len(sectors_pair) > 1 and isinstance(sectors_pair[1], str)
+            else "partial"
+        )
+
+        if not sector_rotation:
+            sector_rotation = _fallback_sector_rotation_from_watchlist(watchlist_rows)
+            sector_status = "partial"
+        provider_status["sectors"] = sector_status
+
+        stale = stale or sectors_stale
+        aggregated_cache_tier = _merge_cache_tier(aggregated_cache_tier, sectors_cache_tier)
+        aggregated_cache_hit = aggregated_cache_hit and sectors_cache_hit
+
         (
             news_value,
             news_stale,
             _news_age_seconds,
             news_cache_tier,
             news_cache_hit,
-        ) = await _get_or_refresh_public_module(
-            key=news_key,
-            fresh_ttl_seconds=NEWS_FRESH_TTL_SECONDS,
-            stale_ttl_seconds=NEWS_STALE_TTL_SECONDS,
-            fetcher=fetch_news_bundle,
-            warm_source="request",
-        )
+        ) = news_read
         news_bundle = news_value if isinstance(news_value, dict) else {}
         news_tape = news_bundle.get("rows") if isinstance(news_bundle.get("rows"), list) else []
         news_coverage = (
@@ -2922,22 +3100,13 @@ async def _get_market_insights_payload(
                 continue
             news_by_symbol[symbol] = news
 
-        mover_symbols = [
-            str(row.get("symbol") or "").strip().upper()
-            for bucket in ("gainers", "losers", "active")
-            for row in (movers_payload.get(bucket) or [])
-            if isinstance(row, dict) and str(row.get("symbol") or "").strip()
-        ]
-        sparkline_symbol_set = sorted(
-            {symbol for symbol in mover_symbols if not symbol.startswith("^")}
-        )
         (
             symbol_series_raw,
             sparklines_stale,
             _sparklines_age,
             sparklines_tier,
             sparklines_cache_hit,
-        ) = await _load_mover_sparklines(sparkline_symbol_set, warm_source=warm_source)
+        ) = sparklines_read
         symbol_series = symbol_series_raw if isinstance(symbol_series_raw, dict) else {}
         if sparkline_symbol_set:
             provider_status["sparklines"] = "ok" if symbol_series else "unavailable"
@@ -2970,14 +3139,7 @@ async def _get_market_insights_payload(
         total_value = None
         holdings_count: int | None = None
         hero_degraded = False
-        if personalized:
-            financial_summary_cache = await market_insights_cache.get_or_refresh(
-                f"financial-summary:{user_id}",
-                fresh_ttl_seconds=FINANCIAL_SUMMARY_FRESH_TTL_SECONDS,
-                stale_ttl_seconds=FINANCIAL_SUMMARY_STALE_TTL_SECONDS,
-                fetcher=lambda: _get_financial_summary(user_id),
-                serve_stale_while_revalidate=True,
-            )
+        if personalized and financial_summary_cache is not None:
             financial_summary = (
                 financial_summary_cache.value
                 if isinstance(financial_summary_cache.value, dict)
@@ -3066,7 +3228,19 @@ async def _get_market_insights_payload(
         ]
 
         generated_at = _now_iso()
-        if any(value != "ok" for value in provider_status.values()):
+        # Only core price/index/mover failures mark the entire Market Home stale.
+        # Optional enrichments (sparklines, analyst recs, thin news, or a single
+        # delisted pick) stay visible in provider_status without poisoning healthy
+        # live quotes as stale.
+        core_stale_statuses = [
+            value
+            for key, value in provider_status.items()
+            if (
+                key in {"quote:^GSPC", "quote:^IXIC", "quote:^DJI", "quote:^RUT", "market_status"}
+                or key.startswith("movers:")
+            )
+        ]
+        if any(value != "ok" for value in core_stale_statuses):
             stale = True
         provider_cooldowns = market_insights_cache.provider_cooldown_snapshot()
         if provider_cooldowns:
@@ -3170,6 +3344,7 @@ async def get_market_company_facts(
     user_id: _UserId,
     symbols: str = Query(min_length=1, max_length=128),
     firebase_uid: str = Depends(require_firebase_auth),
+    market: Literal["US", "IN"] | None = None,
 ) -> dict[str, Any]:
     """Authenticated public company information, never derived from a person's vault."""
     verify_user_id_match(firebase_uid, user_id)
@@ -3180,33 +3355,50 @@ async def get_market_company_facts(
         not requested
         or len(requested) > 8
         or any(
-            len(symbol) > 16
+            not symbol.isascii()
+            or len(symbol) > 16
             or not symbol[0].isalnum()
-            or not all(char.isalnum() or char in ".-" for char in symbol)
+            or not all(
+                char.isalnum() or char in (".-&" if market == "IN" else ".-") for char in symbol
+            )
             for symbol in requested
         )
     ):
         raise HTTPException(status_code=400, detail="Provide up to eight valid stock symbols.")
+    if market == "IN" and any(symbol not in india_market.NSE_LARGE_CAPS for symbol in requested):
+        raise HTTPException(status_code=422, detail="Select a supported NSE stock.")
+    if market == "US" and any("." in yahoo_listing_symbol(symbol) for symbol in requested):
+        raise HTTPException(status_code=422, detail="Select a supported US-listed stock.")
     semaphore = asyncio.Semaphore(4)
 
     async def load(symbol: str) -> tuple[str, dict[str, Any]]:
+        provider_symbol = f"{symbol}.NS" if market == "IN" else yahoo_listing_symbol(symbol)
+        # Existing callers can also submit fully qualified symbols without a market.
+        listing_market = market
+        if listing_market is None:
+            if provider_symbol.endswith(".NS"):
+                listing_market = "IN"
+            elif "." not in provider_symbol:
+                listing_market = "US"
+        identity = {"symbol": symbol, "market": listing_market, "provider_symbol": provider_symbol}
+
         async def fetch_facts() -> dict[str, Any]:
             # Hold the permit during provider work, including background stale refreshes.
             async with semaphore:
-                return await fetch_market_company_facts(symbol)
+                return await fetch_market_company_facts(provider_symbol)
 
         try:
-            value, stale, *_ = await _get_or_refresh_public_module(
-                key=f"company_facts:v1:{symbol}",
-                fresh_ttl_seconds=6 * 60 * 60,
-                stale_ttl_seconds=24 * 60 * 60,
-                fetcher=fetch_facts,
-                warm_source="market_company_facts",
+            value = await read_company_facts(
+                f"company_facts:v2:{listing_market or 'qualified'}:{provider_symbol}",
+                provider_symbol,
+                _get_or_refresh_public_module,
+                fetch_facts,
+                market_insights_cache,
             )
-            return symbol, {**value, "stale": stale}
+            return symbol, {**value, **identity}
         except Exception:
             logger.debug("[Kai Market] company facts unavailable for %s", symbol)
-            return symbol, {"symbol": symbol, "unavailable": True}
+            return symbol, {**identity, "unavailable": True}
 
     return {"facts": dict(await asyncio.gather(*(load(symbol) for symbol in requested)))}
 

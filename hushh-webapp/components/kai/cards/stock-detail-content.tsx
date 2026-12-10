@@ -12,22 +12,21 @@ import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { StockQuoteHeader } from "./stock-quote-header";
 import type { StockQuoteLoader } from "@/lib/services/public-stock-quote";
 
-import { formatDisplayMoney } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatMoney } from "@/lib/kai/market-value-format";
 export type { StockHistoryLoader } from "@/components/kai/charts/stock-history-panel";
-const money = (value: number | null | undefined, compact = false) => typeof value === "number" && Number.isFinite(value)
-  ? formatDisplayMoney(value, { notation: compact ? "compact" : "standard", maximumFractionDigits: 2 }) : "Unavailable";
 const ratio = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)}×` : "Unavailable";
+const positiveRatio = (value: number | null | undefined) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0.005 ? `${value.toFixed(2)}×` : "Unavailable";
 const asOf = (value: string | null | undefined) => value && Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Unavailable";
 
 /** The shared sheet owns focus/dismissal; this body owns only the selected quote. */
-export function StockDetailContent({ row, facts, loadHistory, loadQuote, news = [], loadCompanyNews, market = "US", marketMover = false }: {
+export function StockDetailContent({ row, facts = row.company_facts, factsLoading = false, quoteCurrency, loadHistory, loadQuote, news = [], loadCompanyNews, market = "US", marketMover = false }: {
   row: KaiHomeRenaissanceItem; facts?: KaiMarketCompanyFacts; loadHistory?: StockHistoryLoader; loadQuote?: StockQuoteLoader; news?: KaiHomeNewsItem[];
+  factsLoading?: boolean; quoteCurrency?: string | null;
   loadCompanyNews?: (symbol: string, signal: AbortSignal) => Promise<KaiHomeNewsItem[]>;
   market?: "US" | "IN"; marketMover?: boolean;
 }) {
-  useMarketCurrency();
   const symbol = row.quote_symbol || row.symbol;
   const [loadedNews, setLoadedNews] = useState<KaiHomeNewsItem[] | null>(null);
   const [newsLoading, setNewsLoading] = useState(false);
@@ -43,11 +42,22 @@ export function StockDetailContent({ row, facts, loadHistory, loadQuote, news = 
     return () => controller.abort();
   }, [symbol, loadCompanyNews]);
   const companyNews = (loadedNews ?? news).filter(item => [row.symbol, row.quote_symbol].some(ticker => ticker && ticker.toUpperCase() === item.symbol.trim().toUpperCase()) && /^https?:\/\//i.test(item.url)).slice(0, 15);
+  const cap = facts?.market_cap ?? row.market_cap;
+  const capCurrency = facts?.market_cap != null ? facts.currency : quoteCurrency;
+  const capUnit = capCurrency ?? (marketMover ? null : "USD");
+  const capDisplay = Number.isFinite(cap) && capUnit && /^[A-Z]{3}$/i.test(capUnit)
+    ? formatMoney(
+        cap,
+        { region: capUnit.toUpperCase() === "INR" ? "IN" : "US", rate: null },
+        { source: capUnit, notation: "compact", maximumFractionDigits: 2 },
+      )
+    : "Unavailable";
+  const waitingForFacts = factsLoading && !facts;
   const financialFacts = [
-    ["Market cap", money(facts?.market_cap ?? row.market_cap, true)],
+    ["Market cap", capDisplay],
     ...(!marketMover ? [["List tier", row.tier || "Unavailable"]] : []),
-    ["P/E (TTM)", ratio(facts?.pe_ratio)],
-    ["P/B", ratio(facts?.pb_ratio)],
+    ["P/E (TTM)", positiveRatio(facts?.pe_ratio)],
+    ["P/B", positiveRatio(facts?.pb_ratio)],
     ["Debt / equity", ratio(facts?.debt_to_equity)],
     ...(!marketMover ? [["List free cash flow", typeof row.fcf_billions === "number" ? `$${row.fcf_billions.toFixed(1)}B` : "Unavailable"]] : []),
     ["Financial period end", facts?.financial_period_end || "Unavailable"],
@@ -55,12 +65,13 @@ export function StockDetailContent({ row, facts, loadHistory, loadQuote, news = 
   return <div className={cn(styles.detail, "space-y-6")}>
     <StockQuoteHeader row={row} loadQuote={loadQuote} currency={market === "IN" ? "INR" : "USD"} />
     <StockHistoryPanel symbol={symbol} loadHistory={loadHistory} market={market} />
-    <section aria-label="Company facts">
+    <section aria-label="Company facts" aria-busy={waitingForFacts}>
       <SectionLabel role="heading" aria-level={3}>Company facts</SectionLabel>
-      <dl className={styles.facts}>{financialFacts.map(([label, value]) => <div key={label} className={styles.fact}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      <p className="mt-3 text-xs leading-[18px] text-muted-foreground">{facts?.source || "Financial source unavailable"}{facts?.retrieved_at ? ` · Retrieved ${asOf(facts.retrieved_at)}` : ""}{facts?.stale ? " · Cached" : ""}{facts?.ratio_basis ? ` · ${facts.ratio_basis}` : ""}</p>
+      {waitingForFacts && <p role="status" className={styles.description}>Loading company facts…</p>}
+      <dl className={styles.facts}>{financialFacts.filter(([, value]) => !waitingForFacts || value !== "Unavailable").map(([label, value]) => <div key={label} className={styles.fact}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {!waitingForFacts && <p className="mt-3 text-xs leading-[18px] text-muted-foreground">{facts?.source || "Financial source unavailable"}{facts?.retrieved_at ? ` · Retrieved ${asOf(facts.retrieved_at)}` : ""}{facts?.stale ? " · Cached" : ""}{facts?.ratio_basis ? ` · ${facts.ratio_basis}` : ""}</p>}
     </section>
-    <RenaissanceVerdictCard row={{ ...row, company_facts: facts }} />
+    <RenaissanceVerdictCard row={{ ...row, company_facts: facts }} loading={waitingForFacts} />
     <section aria-label="Company news" className="space-y-3">
       <SectionLabel role="heading" aria-level={3}>Company news</SectionLabel>
       {companyNews.length ? <div className="divide-y divide-border">{companyNews.map((item, index) => <button key={item.url} type="button"

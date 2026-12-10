@@ -5,6 +5,7 @@ import {
   normalizeStoredPortfolio,
 } from "@/lib/utils/portfolio-normalize";
 import { groupHoldingPositions, prepareHoldingEntryEdit } from "@/lib/kai/holding-positions";
+import { resolveEquitySector } from "@/lib/kai/sector-classification";
 import type { Holding } from "@/components/kai/types/portfolio";
 
 describe("entry-preserving position projection", () => {
@@ -324,5 +325,17 @@ describe("portfolio normalizer - negative currency boundaries", () => {
     expect(Number.isFinite(consolidated[0].cost_basis)).toBe(true);
     expect(consolidated[0].market_value).toBeCloseTo(-5400.22, 8);
     expect(consolidated[0].cost_basis).toBeCloseTo(-0.0001, 8);
+  });
+});
+
+describe("sector classification fallback (P2-05)", () => {
+  it("resolves curated GICS sectors and broad ETFs instead of collapsing into Other Equity or Financials", () => {
+    expect(resolveEquitySector({ symbol: "VTI", name: "Vanguard Total Stock Market ETF", holdingSector: "Financials" })).toBe("Broad Market ETF");
+    expect(resolveEquitySector({ symbol: "AAPL", name: "Apple Inc." })).toBe("Technology");
+    expect(resolveEquitySector({ symbol: "JNJ", name: "Johnson & Johnson" })).toBe("Health Care");
+    expect(resolveEquitySector({ symbol: "DIS", name: "Walt Disney Co" })).toBe("Communication Services");
+    expect(resolveEquitySector({ symbol: "BRK.B", name: "Berkshire Hathaway" })).toBe("Financials");
+    expect(resolveEquitySector({ symbol: "TCS.NS", name: "Tata Consultancy Services" })).toBe("Technology");
+    expect(resolveEquitySector({ symbol: "CUSTOM", name: "Custom", holdingSector: "Industrials" })).toBe("Industrials");
   });
 });

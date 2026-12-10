@@ -24,6 +24,20 @@ def test_fair_value_requires_provider_price_and_consensus_instead_of_defaulting_
     assert gap == 10
 
 
+@pytest.mark.parametrize(
+    ("targets", "target_currency"),
+    [({"conservative": 80, "optimistic": 110}, "USD"), ({"base_case": 110}, "EUR")],
+)
+def test_fair_value_needs_central_target_in_quote_currency(targets, target_currency):
+    assert stream_routes._derive_fair_value(
+        price_targets=targets,
+        valuation_metrics={},
+        valuation_recommendation="fair",
+        provider_snapshot={"last_price": 100, "currency": "USD"},
+        price_target_consensus={"currency": target_currency},
+    ) == ("Unavailable", None, None)
+
+
 def test_company_strength_does_not_turn_zero_confidence_into_half_confidence():
     result = stream_routes._derive_company_strength_score(
         fundamental_confidence=0,
@@ -111,3 +125,35 @@ async def test_agent_thinking_flushes_buffered_tokens_after_upstream_complete(
     frames = await _collect_agent_thinking_frames()
 
     assert _payload_texts(frames) == ["alpha", " beta"]
+
+
+def test_fallback_recommendation_preserves_zero_confidence_and_decimal_evidence():
+    from api.routes.kai.stream import _build_short_recommendation
+
+    result = _build_short_recommendation(
+        "hold",
+        0,
+        "Operating free cash flow was $1.82B, with a $210.50 target. More evidence follows.",
+        ["valuation"],
+    )
+    assert "HOLD (0% confidence)" in result
+    assert "$1.82B, with a $210.50 target." in result
+    assert "More evidence follows" not in result
+
+
+def test_decision_uses_complete_holdings_and_preserves_structured_evidence():
+    from api.routes.kai.stream import _clean_debate_highlights, _user_owns_symbol
+
+    holdings = [{"symbol": f"OTHER{i}", "quantity": 1} for i in range(30)]
+    context = {"holdings_count": 31, "holdings_summary": holdings}
+    assert _user_owns_symbol(context, "BRK-B") is None
+    context["holdings"] = holdings + [{"symbol": "BRK.B", "quantity": 1}]
+    assert _user_owns_symbol(context, "BRK-B") is True
+    assert _user_owns_symbol(context, "HSY") is False
+    highlight = {
+        "agent": "valuation",
+        "content": "Mean target was $210.50",
+        "source": "Yahoo Finance",
+        "confidence": 0,
+    }
+    assert _clean_debate_highlights([highlight]) == [highlight]

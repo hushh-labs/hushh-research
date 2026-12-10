@@ -143,7 +143,7 @@ export function FinanceShareFlow(props: FinanceShareFlowProps) {
                   variant="pill"
                   wrapperClassName={`${styles.forward} hidden sm:block`}
                   disabled={busy}
-                  onClick={() => setManage(true)}
+                  onClick={() => (initialShare ? onOpenChange(false) : setManage(true))}
                 >
                   Manage sharing
                 </ShellActionSurface>
@@ -152,7 +152,7 @@ export function FinanceShareFlow(props: FinanceShareFlowProps) {
               <>
                 <ShellActionSurface
                   variant="pill"
-                  onClick={() => setManage(true)}
+                  onClick={() => (initialShare ? onOpenChange(false) : setManage(true))}
                 >
                   Manage sharing
                 </ShellActionSurface>
@@ -227,11 +227,16 @@ export function FinanceShareFlow(props: FinanceShareFlowProps) {
           </p>
         ) : null}
       </KaiControlSurface>
-      <FinanceSharingManager
-        open={open && manage}
-        onOpenChange={setManage}
-        preferredSource={source}
-      />
+      {!initialShare ? (
+        <FinanceSharingManager
+          open={open && manage}
+          onOpenChange={(value) => {
+            setManage(value);
+            if (!value && step === "sent") onOpenChange(false);
+          }}
+          preferredSource={source}
+        />
+      ) : null}
     </>
   );
 }

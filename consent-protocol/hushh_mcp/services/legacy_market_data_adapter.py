@@ -34,10 +34,26 @@ class LegacyMarketDataAdapter:
         if request.operation == "session_history":
             return await fetchers._legacy_fetch_market_session_history(list(request.symbols))
         if request.operation == "daily_history":
-            from hushh_mcp.market_data.history import daily_history_snapshot
+            from hushh_mcp.market_data.history import (
+                daily_history_snapshot,
+                require_us_equity_listing,
+            )
 
-            history = await fetchers._legacy_fetch_market_session_history([symbol])
-            return daily_history_snapshot(history.get(symbol, []), source="Yahoo Chart (Batch)")
+            rows = await fetchers._fetch_yahoo_quotes([symbol], range_period="1mo")
+            row = rows[0] if rows else {}
+            listing = {
+                key: row.get(key) for key in ("ticker", "currency", "instrument_type", "exchange")
+            }
+            if request.require_us_listing:
+                require_us_equity_listing(listing, symbol)
+            return {
+                **daily_history_snapshot(
+                    row.get("sparkline_points") or [],
+                    source="Yahoo Chart (Batch)",
+                    allow_single=True,
+                ),
+                "listing": listing,
+            }
         if request.operation == "news":
             return await fetchers._legacy_fetch_market_news(
                 symbol, "market-public", None, request.days_back
@@ -45,7 +61,7 @@ class LegacyMarketDataAdapter:
         if request.operation == "peers":
             return await fetchers._legacy_fetch_peer_symbols(symbol)
         if request.operation == "price_targets":
-            return {"status": "unavailable", "reason": "legacy_consensus_not_supported"}
+            return await fetchers._legacy_fetch_price_target_consensus(symbol)
         raise MarketDataUnavailable(f"legacy_capability_unavailable:{request.operation}")
 
 

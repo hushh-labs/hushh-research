@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 479,
-  "expected_schema_head": 479,
+  "expected_migration_version": 485,
+  "expected_schema_head": 485,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -184,8 +184,17 @@
     "notify_document_request_feed_changed",
     "notify_feed_changed",
     "notify_pkm_answer_changed",
+    "one_referral_award_completion",
     "one_referral_bind_network",
+    "one_referral_calendar_completion",
+    "one_referral_mail_completion",
+    "one_referral_period_immutable",
+    "one_referral_pkm_completion",
+    "one_referral_presence_guard",
+    "one_referral_presence_ready_at",
+    "one_referral_presence_seconds",
     "one_referral_rebuild_network",
+    "one_referral_receipt_guard",
     "one_referral_record_completed_reply",
     "one_referral_record_confirmed_memory_reward",
     "operator_mail_grants_qualified",
@@ -2825,6 +2834,13 @@
       "updated_at",
       "user_id"
     ],
+    "one_agent_engagement_sessions": [
+      "presence_foreground",
+      "presence_last_interaction_at",
+      "presence_period_id",
+      "presence_relationship_id",
+      "presence_sequence"
+    ],
     "one_agent_message_feedback": [
       "app_name",
       "conversation_ref",
@@ -3381,6 +3397,12 @@
       "timezone",
       "user_id"
     ],
+    "one_referral_activity_receipts": [
+      "completion_id",
+      "period_id",
+      "score_event_id",
+      "user_id"
+    ],
     "one_referral_circle_contributions": [
       "relationship_id",
       "round_id",
@@ -3399,10 +3421,19 @@
       "round_id",
       "team_key"
     ],
+    "one_referral_completions": [
+      "completed_at",
+      "id",
+      "recorded_at",
+      "source_key",
+      "source_kind",
+      "user_id"
+    ],
     "one_referral_events": [
       "scored_at"
     ],
     "one_referral_leaderboard_snapshots": [
+      "period_id",
       "source_event_id"
     ],
     "one_referral_milestone_entitlements": [
@@ -3423,6 +3454,18 @@
     "one_referral_policies": [
       "required_product_event"
     ],
+    "one_referral_presence_progress": [
+      "covered_intervals",
+      "credited_active_seconds",
+      "period_id",
+      "ready_at",
+      "relationship_id",
+      "updated_at",
+      "user_id"
+    ],
+    "one_referral_relationships": [
+      "scoring_period_id"
+    ],
     "one_referral_reward_rounds": [
       "started_at"
     ],
@@ -3432,6 +3475,17 @@
     "one_referral_scoring_jobs": [
       "circle_selection_id",
       "job_id"
+    ],
+    "one_referral_scoring_periods": [
+      "completion_floor",
+      "coverage_scope",
+      "deployment_sha",
+      "environment",
+      "period_id",
+      "points_per_completion",
+      "required_active_seconds",
+      "score_floor",
+      "starts_at"
     ],
     "one_referral_streak_state": [
       "current_streak",

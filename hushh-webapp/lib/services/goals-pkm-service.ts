@@ -118,6 +118,13 @@ function editGoal(
   });
 }
 
+function goalIdForDraft(draftId: string) {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(draftId)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return "goal_" + draftId;
+}
+
 /** Owner-confirmed planning only. Scheduling uses its own qualified authority. */
 export const GoalsPkmService = {
   async load(params: TodoWriteParams): Promise<{ goals: Goal[] }> {
@@ -129,28 +136,40 @@ export const GoalsPkmService = {
     return { goals: readGoals(domain), tasks: readTodoListState(domain).tasks };
   },
 
+  async findByDraft(params: TodoWriteParams & { draftId: string }): Promise<Goal | null> {
+    const goalId = goalIdForDraft(params.draftId);
+    const { userId, vaultKey, vaultOwnerToken } = params;
+    const { data } = await PersonalKnowledgeModelService.loadDomainSnapshot({
+      userId, vaultKey, vaultOwnerToken, domain: TODO_LIST_PKM_DOMAIN, force: true,
+    });
+    return readGoals(data).find(goal => goal.id === goalId) ?? null;
+  },
+
   async create(input: GoalInput & { taskIds?: string[]; steps?: string[] }, params: GoalWriteParams & { draftId?: string }) {
     const fields = goalInput(input);
     const taskIds = copyTaskIds(input.taskIds ?? []);
     const draftId = params.draftId ?? crypto.randomUUID();
-    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(draftId)) {
-      throw new GoalContractError("invalid_goal");
-    }
-    const goalId = `goal_${draftId}`;
+    const goalId = goalIdForDraft(draftId);
     const steps = goalStepTitles(input.steps ?? []).map((title, index) => ({
       id: `todo_goal_${draftId}_${index + 1}`,
       title,
     }));
+    let linkRejected = false;
     const result = await writeGoals(params, `create:${goalId}`, (goals, domain, now) => {
       // A replay must preserve the first accepted plan, even after a later edit or deletion.
       if (goals.some((goal) => goal.id === goalId)) return goals;
-      validateLinks(domain, taskIds);
+      try {
+        validateLinks(domain, taskIds);
+      } catch (error) {
+        linkRejected = error instanceof GoalContractError && error.code === "task_unavailable";
+        throw error;
+      }
       return [...goals, {
         ...fields, id: goalId, status: "active", taskIds: [...taskIds, ...steps.map(step => step.id)], revision: 1,
         createdAt: now, updatedAt: now, completedAt: null, deletedAt: null,
       }];
     }, steps);
-    return { goalId, result };
+    return { goalId, result, ...(linkRejected ? { rejection: "task_unavailable" as const } : {}) };
   },
 
   update(params: GoalEditParams & { update: GoalInput }) {

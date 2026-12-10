@@ -1,13 +1,75 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
+import { localCompanyMark } from "@/lib/kai/company-mark";
 
-const localCompanyMarks = new Map([
-  ["IBM", "/brand/email-domains/ibm.png"],
-  ["ET", "/brand/holdings/energy-transfer.png"],
+const DARK_BACKING_LOGO_SYMBOLS = new Set([
+  "DIS",
+  "HSY",
+  "SONY",
+  "UBER",
+  "NKE",
+  "UA",
+  "UAA",
+  "PYPL",
+  "SBUX",
+  "ADBE",
+  "NFLX",
+  "MCD",
+  "BA",
+  "IBM",
 ]);
+
+
+type ArtworkState = "pending" | "loaded" | "fallback";
+type SettledArtwork = { state: "loaded" | "fallback"; expires: number };
+type ActiveArtwork = { result?: SettledArtwork; listeners: Set<() => void> };
+const recentArtwork = new Map<string, SettledArtwork>();
+const activeArtwork = new Map<string, ActiveArtwork>();
+const MAX_RECENT_MARKS = 256;
+
+function rememberArtwork(url: string, result: SettledArtwork) {
+  recentArtwork.delete(url);
+  recentArtwork.set(url, result);
+  const oldest = recentArtwork.keys().next().value;
+  if (recentArtwork.size > MAX_RECENT_MARKS && oldest) recentArtwork.delete(oldest);
+}
+
+function settleArtwork(url: string, loaded: boolean) {
+  const result: SettledArtwork = { state: loaded ? "loaded" : "fallback", expires: loaded ? Infinity : Date.now() + 60_000 };
+  const active = activeArtwork.get(url);
+  if (!active) return rememberArtwork(url, result);
+  if (active.result?.state === result.state) return;
+  active.result = result;
+  active.listeners.forEach(notify => notify());
+}
+
+// Native lazy images share the browser's in-flight request and decoded bitmap.
+// Keep only their outcome while mounted, plus a bounded history for reopened sheets.
+function useArtworkState(url: string | null): ArtworkState {
+  const subscribe = useCallback((notify: () => void) => {
+    if (!url) return () => {};
+    const active = activeArtwork.get(url) ?? { result: recentArtwork.get(url), listeners: new Set<() => void>() };
+    recentArtwork.delete(url);
+    activeArtwork.set(url, active);
+    active.listeners.add(notify);
+    if (active.result && active.result.expires <= Date.now()) {
+      active.result = undefined;
+      active.listeners.forEach(update => update());
+    }
+    return () => {
+      active.listeners.delete(notify);
+      if (active.listeners.size) return;
+      activeArtwork.delete(url);
+      if (active.result) rememberArtwork(url, active.result);
+    };
+  }, [url]);
+  const initial = (): ArtworkState => url ? "pending" : "fallback";
+  const snapshot = (): ArtworkState => url ? (activeArtwork.get(url)?.result ?? recentArtwork.get(url))?.state ?? "pending" : "fallback";
+  return useSyncExternalStore(subscribe, snapshot, initial);
+}
 
 function hashText(value: string): number {
   let hash = 0;
@@ -87,6 +149,7 @@ export function SymbolAvatar({
   size = "md",
   className,
   logo = true,
+  loading = "lazy",
 }: {
   symbol: string;
   name?: string | null;
@@ -96,61 +159,50 @@ export function SymbolAvatar({
   /** False for symbols the US logo lookup does not cover, so a bare NSE ticker can never
    * pick up a different US company's logo. */
   logo?: boolean;
+  loading?: "lazy" | "eager";
 }) {
-  const logoUrl = logo ? getCompanyLogoUrl({ symbol, name, isCash }) : null;
-  const secondary = logo && !isCash ? localCompanyMarks.get(symbol.trim().toUpperCase()) : undefined;
+  const normalizedSymbol = String(symbol || "").trim().toUpperCase();
+  const localMark = !isCash && localCompanyMark(normalizedSymbol);
+  const lookupSymbol = /^(BRK|BF)\.[AB]$/.test(normalizedSymbol) ? normalizedSymbol.replace(".", "-") : normalizedSymbol;
+  const source = logo ? localMark || getCompanyLogoUrl({ symbol: lookupSymbol, name, isCash }) : null;
+  const state = useArtworkState(source);
   const markerGlyph = getMarkerGlyph(symbol, isCash);
-  return <SymbolArtwork key={JSON.stringify([logoUrl, secondary])} primary={logoUrl}
-    secondary={secondary} glyph={markerGlyph} iconStyle={getIconStyle(symbol || name || "holding", isCash)}
-    size={size} className={className} />;
-}
-
-function SymbolArtwork({ primary, secondary, glyph, iconStyle, size, className }: {
-  primary: string | null;
-  secondary?: string;
-  glyph: string;
-  iconStyle: CSSProperties;
-  size: keyof typeof SIZE_CLASSES;
-  className?: string;
-}) {
-  const [loaded, setLoaded] = useState<string | null>(null);
-  const [failed, setFailed] = useState<string[]>([]);
-  const source = primary && !failed.includes(primary) ? primary
-    : secondary && !failed.includes(secondary) ? secondary : null;
-  const showLogo = source !== null && loaded === source;
   const sizeClasses = SIZE_CLASSES[size];
 
   return (
     <span
       data-symbol-avatar="true"
+      data-symbol-artwork={state}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
-        showLogo
-          ? "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+        state !== "fallback"
+          ? !localMark && DARK_BACKING_LOGO_SYMBOLS.has(normalizedSymbol)
+            ? "border-slate-700/60 bg-slate-900"
+            : "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
           : "text-white/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
         sizeClasses.shell,
         sizeClasses.text,
-        !showLogo
+        state === "fallback"
           ? "font-bold uppercase tracking-wide"
           : undefined,
         className,
       )}
-      style={showLogo ? undefined : iconStyle}
+      style={state === "fallback" ? getIconStyle(symbol || name || "holding", isCash) : undefined}
       aria-hidden="true"
     >
-      {!showLogo && <span>{glyph}</span>}
-      {source ? (
+      {state === "fallback" && <span>{markerGlyph}</span>}
+      {source && state !== "fallback" ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           key={source}
           src={source}
           alt=""
-          className={cn("absolute object-contain", sizeClasses.image, !showLogo && "opacity-0")}
-          loading="lazy"
+          className={cn("absolute object-contain", sizeClasses.image)}
+          loading={loading}
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={() => setLoaded(source)}
-          onError={() => setFailed(previous => [...previous, source])}
+          onLoad={event => settleArtwork(source, event.currentTarget.naturalWidth > 0)}
+          onError={() => settleArtwork(source, false)}
         />
       ) : null}
     </span>

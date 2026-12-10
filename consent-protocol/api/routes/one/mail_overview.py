@@ -9,10 +9,10 @@ contract lives in ``hushh_mcp.services.mail_overview``.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.services import mail_overview, mail_overview_brief
 from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
@@ -30,6 +30,19 @@ _ExpectedAccount = Field(default=None, min_length=1, max_length=256)
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_account: str | None = _ExpectedAccount
+
+
+class BriefRequest(_Request):
+    # How far back the owner chose to look. Absent means the default window.
+    scan_window_days: Literal[1, 7, 30, 90] | None = None
+
+    @field_validator("scan_window_days", mode="before")
+    @classmethod
+    def _a_whole_number(cls, value: Any) -> Any:
+        # `true` and "7" are not a choice, whatever they would coerce to.
+        if value is not None and type(value) is not int:
+            raise ValueError("scan_window_days must be a whole number")
+        return value
 
 
 class RecentRequest(_Request):
@@ -64,7 +77,7 @@ def _no_store(response: Response) -> None:
 
 @router.post("/brief")
 async def brief(
-    payload: _Request,
+    payload: BriefRequest,
     response: Response,
     token_data: dict[str, Any] = Depends(hub_content_owner),
 ) -> dict[str, Any]:
@@ -76,6 +89,7 @@ async def brief(
             user_id=_owner(token_data),
             consent_token=str(token_data.get("token") or ""),
             expected_account=payload.expected_account,
+            scan_window_days=payload.scan_window_days,
         )
         return result
     except MailOverviewError as exc:

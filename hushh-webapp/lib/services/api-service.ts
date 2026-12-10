@@ -1157,6 +1157,10 @@ export type KaiUsdInrRate = {
 
 export interface KaiMarketCompanyFacts {
   symbol: string;
+  market?: "US" | "IN";
+  provider_symbol?: string;
+  currency?: string | null;
+  partial?: boolean;
   market_cap?: number | null;
   pe_ratio?: number | null;
   pb_ratio?: number | null;
@@ -1211,6 +1215,7 @@ export interface KaiHomePickSource {
 
 export interface KaiStockPreviewQuote {
   price: number | null;
+  currency?: string | null;
   change_pct: number | null;
   as_of: string | null;
   company_name: string;
@@ -1267,6 +1272,8 @@ export interface KaiStockPreviewResponse {
 
 export interface KaiHomeMover {
   symbol: string;
+  market_cap?: number | null;
+  currency?: string | null;
   company_name: string;
   price: number | null;
   change_pct: number | null;
@@ -5751,6 +5758,7 @@ export class ApiService {
   static async getKaiMarketCompanyFacts(data: {
     userId: string;
     symbols: string[];
+    market?: "US" | "IN";
     signal?: AbortSignal;
   }): Promise<Record<string, KaiMarketCompanyFacts>> {
     const authToken = await this.getFirebaseToken();
