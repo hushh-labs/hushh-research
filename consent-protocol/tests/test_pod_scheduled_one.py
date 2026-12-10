@@ -163,7 +163,23 @@ async def test_recurring_agent_occurrences_keep_their_exact_owner_results(
         )
         for summary in summaries
     ]
-    model = _ScriptedModel(replies)
+
+    class RehearsalModel(_ScriptedModel):
+        async def generate_content_async(self, llm_request, stream=False):
+            # Gemini may answer this informational task in plain prose under AUTO.
+            config = llm_request.config.tool_config
+            if not config or config.function_calling_config.mode != "ANY":
+                yield LlmResponse(
+                    content=types.Content(
+                        role="model", parts=[types.Part(text="Cello, sheet music.")]
+                    )
+                )
+                return
+            assert not config.function_calling_config.allowed_function_names
+            async for response in super().generate_content_async(llm_request, stream=stream):
+                yield response
+
+    model = RehearsalModel(replies)
     monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
     created, _ = await _create(world, repeat="daily", first_run_at=first_at)
     runtime = world.task.runtime
