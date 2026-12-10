@@ -661,6 +661,21 @@ def test_a_suggested_draft_cannot_introduce_a_link_or_a_new_number():
         assert (result["attention"][0]["action"]["draft"] == text) is kept
 
 
+def test_a_suggested_reply_that_only_thanks_is_not_offered_but_the_card_stays():
+    generic = "Thank you for reaching out about the brand assets."
+    _packet, generic_result = _verify(_raw([_follow_up(draft=generic)]), _promise_rows())
+    [card] = generic_result["attention"]
+    # Nothing is better than a reply that answers nothing: the owner asks One to write it from the thread.
+    assert card["action"]["draft"] is None
+    assert card["title"] == "Get the final brand assets"
+    assert generic_result["repaired"]["draft_without_next_step"] == 1
+
+    asks = "Could you send the final brand assets when you can? Thank you."
+    _packet, asked_result = _verify(_raw([_follow_up(draft=asks)]), _promise_rows())
+    assert asked_result["attention"][0]["action"]["draft"] == asks
+    assert "draft_without_next_step" not in asked_result["repaired"]
+
+
 _THREAD = "Hi, I will send the final brand assets by 21 Nov. Thanks, Maya"
 
 
