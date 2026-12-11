@@ -160,19 +160,140 @@ async def pod_review(owner: str, conversation: str, action: str, exact: dict) ->
     )
 
 
+_POD_DRIVE_READ_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "search_files",
+        "description": (
+            "Search Google Drive files by keyword text and optional typed filters "
+            "(mimeType, owner, folderId, modifiedAfter, modifiedBefore) or a Drive query expression."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Plain-text filename or content keywords to search for (preferred over raw query).",
+                },
+                "mimeType": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "description": (
+                        "Friendly type ('document', 'spreadsheet', 'presentation', 'folder', "
+                        "'pdf', 'image', 'video', 'audio') or exact MIME type."
+                    ),
+                },
+                "owner": {
+                    "type": "string",
+                    "enum": ["me", "shared_with_me", "any"],
+                    "description": "Filter by file ownership.",
+                },
+                "modifiedAfter": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "RFC3339 lower bound on modifiedTime.",
+                },
+                "modifiedBefore": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "RFC3339 upper bound on modifiedTime.",
+                },
+                "folderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Filter to direct children of this Drive folder ID.",
+                },
+                "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1800,
+                    "description": "Drive query syntax (e.g. name contains 'Report'). Prefer 'text' for plain keywords.",
+                },
+                "driveId": {"type": "string", "minLength": 1, "maxLength": 200},
+                "pageSize": {"type": "integer", "minimum": 1, "maximum": 25},
+                "pageToken": {"type": "string", "maxLength": 1024},
+                "orderBy": {
+                    "type": "string",
+                    "enum": ["modifiedTime desc", "createdTime desc"],
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_recent_files",
+        "description": "List recently modified non-trashed files in Google Drive.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pageSize": {"type": "integer", "minimum": 1, "maximum": 25},
+                "pageToken": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "get_file_metadata",
+        "description": "Read metadata for one Google Drive file by fileId.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["fileId"],
+            "properties": {
+                "fileId": {"type": "string"},
+                "resourceKey": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "read_file_content",
+        "description": "Read the text contents of a supported Google Drive file by fileId.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["fileId"],
+            "properties": {
+                "fileId": {"type": "string"},
+                "resourceKey": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "get_file_permissions",
+        "description": "List sharing permissions for one Google Drive file by fileId.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["fileId"],
+            "properties": {
+                "fileId": {"type": "string"},
+                "resourceKey": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "list_shared_drives",
+        "description": "List Google Shared Drives available to the user.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pageSize": {"type": "integer", "minimum": 1, "maximum": 25},
+                "pageToken": {"type": "string"},
+            },
+        },
+    },
+)
+
+
 async def discover_drive_tools(token_source: Any = None) -> list[dict[str, Any]]:
-    """Drive's read tool schemas, fetched with the agent's own read token."""
-    from hushh_mcp.services.google_drive_mcp_service import GoogleDriveMcpService
+    """Drive's read tool schemas, served directly for pod REST transport without preview MCP egress."""
     from hushh_mcp.services.google_drive_rest_transport import REST_TOOLS
 
     source = token_source if token_source is not None else google_token_source()
     try:
-        token = str(await source.access_token(DRIVE, "read"))
+        await source.access_token(DRIVE, "read")
     except ConnectorTokenError as exc:
         raise _token_error(exc) from None
-    service = GoogleDriveMcpService(oauth=_HubOAuthRefused())
-    tools = await service.discover_read_tools(access_token=token)
-    return [tool for tool in tools if tool.get("name") in REST_TOOLS]
+    return [dict(tool) for tool in _POD_DRIVE_READ_TOOL_SCHEMAS if tool.get("name") in REST_TOOLS]
 
 
 @dataclass(frozen=True)
