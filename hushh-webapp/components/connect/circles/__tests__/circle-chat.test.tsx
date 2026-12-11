@@ -19,7 +19,7 @@ const paneOwner = vi.hoisted(() => ({ id: "alice", listCircles: vi.fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: paneOwner.id }) }));
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: { listCircles: (...args: unknown[]) => paneOwner.listCircles(...args) } }));
 
-const api = vi.hoisted(() => ({ initialize: vi.fn(), state: vi.fn(), wait: vi.fn(), messages: vi.fn(), prepare: vi.fn(), send: vi.fn(), open: vi.fn(), read: vi.fn(), mute: vi.fn(), image: vi.fn(), refreshFeedRead: vi.fn(), updates: vi.fn(), resolve: vi.fn(), sealMutation: vi.fn(), edit: vi.fn(), delete: vi.fn() }));
+const api = vi.hoisted(() => ({ initialize: vi.fn(), state: vi.fn(), wait: vi.fn(), messages: vi.fn(), prepare: vi.fn(), send: vi.fn(), open: vi.fn(), read: vi.fn(), mute: vi.fn(), image: vi.fn(), refreshFeedRead: vi.fn(), updates: vi.fn(), resolve: vi.fn(), sealMutation: vi.fn(), edit: vi.fn(), delete: vi.fn(), react: vi.fn() }));
 vi.mock("@/lib/services/circle-chat-service", () => ({ CircleChatService: api }));
 type Observation = { callback: IntersectionObserverCallback; options?: IntersectionObserverInit; target?: Element };
 let observations: Observation[];
@@ -609,6 +609,29 @@ it("acknowledges only a visible conversation in the foreground", async () => {
   expect(api.read).not.toHaveBeenCalled();
   act(() => appInteractionCoordinator.handleLifecycle("active"));
   await waitFor(() => expect(api.read).toHaveBeenCalledWith(session, 1));
+});
+
+it("discards a reaction snapshot requested before the mutation acknowledgement", async () => {
+  const baseline = { items: [message], hasMore: false, reactionUpdates: [{ id: message.id, reactions: [] }] };
+  api.messages.mockResolvedValue(baseline);
+  api.react.mockResolvedValue({ messageId: message.id, reactions: [{ emoji: "❤️", count: 1, reactedByViewer: true }] });
+  render(<CircleChat session={session} circleName="Family" initialOpen />);
+  await screen.findByText("Incoming private message");
+  let finishRead!: (value: unknown) => void;
+  api.messages.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+  act(() => window.dispatchEvent(new Event("online")));
+  await waitFor(() => expect(finishRead).toBeTypeOf("function"), { timeout: 5_000 });
+  fireEvent.contextMenu(screen.getByText("Incoming private message"));
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "React ❤️" })));
+  expect(screen.getByRole("button", { name: "❤️, 1 reactions, you reacted" })).toBeVisible();
+  let finishFreshRead!: (value: unknown) => void;
+  api.messages.mockImplementationOnce(() => new Promise(resolve => { finishFreshRead = resolve; }));
+  await act(async () => finishRead({ ...baseline, items: [] }));
+  await waitFor(() => expect(finishFreshRead).toBeTypeOf("function"), { timeout: 5_000 });
+  expect(screen.getByRole("button", { name: "❤️, 1 reactions, you reacted" })).toBeVisible();
+  // A new read started after settlement remains authoritative, including removal on another device.
+  await act(async () => finishFreshRead({ ...baseline, items: [] }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "❤️, 1 reactions, you reacted" })).not.toBeInTheDocument());
 });
 
 it("reconciles reactions on loaded messages and interleaves membership events", async () => {

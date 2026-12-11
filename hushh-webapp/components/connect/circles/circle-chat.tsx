@@ -286,6 +286,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const messagesRef = useRef(messages); messagesRef.current = messages;
   const running = useRef(false);
   const refreshPending = useRef(false);
+  const reactionReadRevision = useRef(0);
   const sendLock = useRef(false);
   const atBottomRef = useRef(true);
   const readingPosition = useRef(0);
@@ -391,7 +392,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     setReply((current) => current && (versions.current.get(current.id)?.hidden || versions.current.get(current.id)?.deletedForEveryoneAt) ? null : current);
     setActionRequest((current) => current && (versions.current.get(current.message.id)?.hidden || current.action !== "me" && versions.current.get(current.message.id)?.deletedForEveryoneAt) ? null : current);
   }, []);
-  const append = useCallback((items: OpenMessage[], receipts: CircleChatReceipt[] = [], reactionUpdates: CircleChatPage["reactionUpdates"] = [], generation?: number) => {
+  const append = useCallback((items: OpenMessage[], receipts: CircleChatReceipt[] = [], reactionUpdates: CircleChatPage["reactionUpdates"] = [], generation?: number, reactionRevision?: number) => {
     if (!active.current || generation !== undefined && generation !== historyGeneration.current || (!items.length && !receipts.length && !reactionUpdates?.length)) return;
     const existing = new Map(messagesRef.current.map((item) => [item.id, item]));
     for (const item of items) {
@@ -419,7 +420,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     }
     const merged = [...existing.values()].sort((a, b) => a.sequence - b.sequence);
     const byId = new Map(receipts.map((receipt) => [receipt.id, receipt]));
-    const reactionsById = new Map(reactionUpdates?.map((update) => [update.id, update.reactions]));
+    const reactionsById = new Map((reactionRevision === undefined || reactionRevision === reactionReadRevision.current
+      ? reactionUpdates : [])?.map((update) => [update.id, update.reactions]));
     for (let i = 0; i < merged.length; i++) {
       const item = merged[i]!;
       const receipt = byId.get(item.id);
@@ -443,6 +445,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       if (active.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
     });
   }, [session.userId, accepts, clearOutgoingComposition]);
+  const reactionSettled = useCallback((messageId: string, reactions?: NonNullable<OpenMessage["reactions"]>) => {
+    if (!active.current || !messagesRef.current.some(item => item.id === messageId && !item.deletedForEveryoneAt)) return;
+    // Reads started before the mutation settled cannot replace its newer result.
+    ++reactionReadRevision.current;
+    if (reactions) append([], [], [{ id: messageId, reactions }]);
+    dispatchCircleChatChanged(session.userId, session.circleId);
+  }, [append, session.userId, session.circleId]);
   const reconcile = useCallback(async (signal?: AbortSignal) => {
     const selected = [replyRef.current, actionRef.current?.message].filter((item): item is OpenMessage => Boolean(item));
     const loaded = new Map([...selected.map((item) => [item.id, item] as const), ...messagesRef.current.map((item) => [item.id, item] as const), ...targetsRef.current]);
@@ -499,6 +508,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         } : {};
         const bootstrapped = initialPageRef.current;
         initialPageRef.current = undefined;
+        let reactionRevision = reactionReadRevision.current;
         let page = bootstrapped ?? await CircleChatService.messages(session, incremental ? { after: last.current, ...receiptRange() } : {}, abort.signal);
         if (!active.current || generation !== historyGeneration.current) continue;
         await reconcile(abort.signal);
@@ -511,17 +521,18 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         // Keep the older scroll window stable while still reconciling live
         // reactions and receipts for the messages visible in that window.
         const holdOlderWindow = anchored.current || !atBottomRef.current && messagesRef.current.length >= 300;
-        append(holdOlderWindow ? [] : await decrypt(page.items), page.receipts, page.reactionUpdates, generation);
+        append(holdOlderWindow ? [] : await decrypt(page.items), page.receipts, page.reactionUpdates, generation, reactionRevision);
         await replyTargetsReady;
         if (generation !== historyGeneration.current) continue;
         if (!holdOlderWindow && active.current && page.items.length) last.current = Math.max(last.current, ...page.items.map((item) => item.sequence));
         // Repair a reconnect gap in bounded pages, without skipping any sequence.
         for (let i = 0; !holdOlderWindow && incremental && page.hasMore && last.current && i < 4 && active.current; i++) {
+          reactionRevision = reactionReadRevision.current;
           page = await CircleChatService.messages(session, { after: last.current, ...receiptRange() }, abort.signal);
           if (generation !== historyGeneration.current) break;
           mergeMembershipEvents(page.events);
           await cacheTargets(page.replyTargets);
-          append(await decrypt(page.items), page.receipts, page.reactionUpdates, generation);
+          append(await decrypt(page.items), page.receipts, page.reactionUpdates, generation, reactionRevision);
           if (generation !== historyGeneration.current) break;
           if (active.current && page.items.length) last.current = Math.max(last.current, ...page.items.map((item) => item.sequence));
         }
@@ -630,7 +641,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       const refreshed = new Map([...targetsRef.current, ...messagesRef.current.map((item) => [item.id, item] as const)]);
       messagesRef.current = opened.map((item) => {
         const current = refreshed.get(item.id);
-        return current && (current.revision ?? 0) > (item.revision ?? 0) ? current : item;
+        return current && (current.revision ?? 0) > (item.revision ?? 0) ? current
+          : { ...item, reactions: item.deletedForEveryoneAt ? [] : current?.reactions ?? item.reactions };
       }).filter(accepts);
       setMessages(messagesRef.current); setHasOlder(page.hasMore);
       mergeMembershipEvents(page.events); last.current = messagesRef.current.at(-1)?.sequence ?? 0;
@@ -821,6 +833,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         .map((item) => item.kind === "event" ? <CircleMembershipEventPill key={`event:${item.id}`} events={item.events} /> : <CircleChatMessage key={`message:${item.id}`}
           message={item.message} previous={item.previous} session={session} visible={visible} layoutBlocked={readingBlocked} scrollRoot={transcript} messagesLane={chatLane}
           onReply={handleReply}
+          onReactionSettled={reactionSettled}
           replyDisabled={replyDisabled}
           onAction={handleAction}
           replyTarget={"replyToMessageId" in item.message && item.message.replyToMessageId ? messageById.get(item.message.replyToMessageId) ?? replyTargets.get(item.message.replyToMessageId) : undefined}
