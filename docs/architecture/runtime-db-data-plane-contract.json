@@ -836,6 +836,8 @@
         "one_referral_leaderboard_snapshot_entries",
         "one_referral_leaderboard_snapshots",
         "one_referral_milestone_entitlements",
+        "one_referral_mail_witness_optins",
+        "one_referral_mail_witness_operations",
         "one_referral_network_circles",
         "one_referral_network_members",
         "one_referral_policies",

@@ -1,6 +1,8 @@
 # Private-runtime referral completion authority
 
-Status: coverage is unavailable; private-runtime reports cannot mint points.
+Status: general coverage is unavailable. An off-by-default UAT Mail witness
+candidate requires separate installation and account-specific qualification.
+Private-runtime reports alone cannot mint points.
 
 The new scoring period needs evidence that the product action completed. A
 signature establishes which private runtime sent a report, not that it sent an
@@ -62,3 +64,63 @@ awards only confirmed shared email sends, Calendar changes and canonical PKM sav
 The coverage catalog keeps other product operations and private runtimes blocked;
 web and native copy list this scope explicitly. This does not admit private-runtime
 assertions, and the database restricts this scope to UAT. Production remains pending.
+
+## Account-specific UAT Mail witness candidate
+
+Immediate plain sends reviewed in the app may use the existing isolated Sentinel
+executor after the owner explicitly approves temporary processing of the outgoing
+message and its short-lived Google access token. Neither reaches the hub. Drafts,
+scheduled sends, thread replies, attachments, Calendar and PKM are outside this
+candidate. Other owners retain the existing private send route.
+
+The bounded pilot additionally requires the sender subject and email to match the
+owner's independently authenticated Firebase Google sign-in identity. A different
+Google mailbox cannot silently become eligible from a pod-provided sender label.
+
+The enrolled app signs the normalized reviewed draft commitment, sender account
+hash, credential identifier, proposal, active binding and one-shot operation.
+Sentinel authenticates the owner sandbox's IP-bound surrogate and exact qualified
+lease, asks the hub to claim the operation, independently checks Google identity,
+rechecks surrogate revocation and calls only Google's fixed `messages.send`
+endpoint. Only a successful send response creates an Ed25519-signed receipt under
+a domain-separated key held outside the owner pod. A SENT resource or pod success
+still grants no completion authority.
+
+The hub independently reads the current Edge lease during preparation, claim
+and receipt admission. A purpose-separated HMAC using the existing control-plane
+identity master authorizes only that read; it grants no Edge administrative writes.
+A missing or replaced lease refuses the witness path.
+
+Migration 488 stores only consent and operation metadata. Claim and completion
+lock the canonical registry and device authority, recheck consent, binding,
+placement and erasure, and serialize on a durable operation row. Canonical Gmail
+account/message hashes deduplicate physical sends across the shared and witness
+adapters. The existing period policy calculates points; this path never chooses
+an award or changes coin balances. Accepted receipts and their original completion
+times are immutable.
+
+The owner pod checkpoints the signed packet in its sealed log before terminal
+acknowledgement. The existing heartbeat retries only packet delivery. A lost or
+ambiguous provider response never authorizes another send. A crash between Google's
+acceptance and receipt creation can remain uncertain; mailbox readback cannot
+repair that proof gap, and no manual award is substituted.
+
+Activation requires green source checks and independently verified hub, web,
+owner-pod and Sentinel images. Keep `SENTINEL_PRIVATE_MAIL_UAT_ENABLED` disabled
+until then. Install only the consenting owner's UAT opt-in, pinned to the observed
+lease, registry placement epoch, Sentinel public key and
+`hussh-sentinel-vertex@hushh-pda-uat.iam.gserviceaccount.com`. Opt-ins expire within
+30 minutes and new leases fail closed. This bounded test requires unchanged-lease
+observation; revoke the opt-in before replacement or stop the test immediately if
+the qualified lease changes. Never silently repin or extend the approval.
+
+Mail disconnect first withdraws the independent witness authority centrally. If
+withdrawal cannot be confirmed, the app leaves private custody intact and reports
+the failure. Already admitted dispatches remain unresolved until the independent
+outcome drains; withdrawal never promises that an in-flight email was cancelled.
+Signed outcomes can drain after withdrawal without awarding points. An ambiguous
+dispatch remains unknown and blocks disconnect until independently reconciled;
+never reset its reservation to retry a send.
+A later connect does not restore witness consent. Production and
+all-runtimes activation remain disabled. Source tests are not deployment or live
+delivery evidence; qualify a new owner-reviewed send before marking E2E complete.

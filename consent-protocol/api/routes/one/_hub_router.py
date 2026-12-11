@@ -80,6 +80,7 @@ from .pod_relay import router as pod_relay_router
 from .pod_schedule_delivery import router as pod_schedule_delivery_router
 from .pod_specialist import router as pod_specialist_router
 from .pod_wake import router as pod_wake_router
+from .private_mail_witness import router as private_mail_witness_router
 from .profile_discovery import router as profile_discovery_router
 from .profile_research import router as profile_research_router
 from .puppy_relay import router as puppy_relay_router
@@ -194,6 +195,7 @@ router.include_router(puppy_relay_router)
 # allowlist in pod_server.py keeps it off the pod surface.
 router.include_router(pod_specialist_router)
 router.include_router(referrals_router)
+router.include_router(private_mail_witness_router)
 router.include_router(runtime_router)
 # Hub-only: the owner's standby "sync now" (STANDBY-SYNC.md), same prefix as runtime.
 router.include_router(runtime_standby_router)

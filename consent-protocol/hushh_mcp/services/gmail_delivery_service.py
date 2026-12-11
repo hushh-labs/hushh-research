@@ -1008,8 +1008,8 @@ class GmailDeliveryService:
                     """
                     INSERT INTO gmail_owner_send_actions (
                         action_id, user_id, envelope_hmac, idempotency_hmac,
-                        recipient_count, state, expires_at
-                    ) VALUES ($1, $2, $3, $4, $5, 'prepared', $6)
+                        recipient_count, state, expires_at, referral_account_subject
+                    ) VALUES ($1, $2, $3, $4, $5, 'prepared', $6, $7)
                     """,
                     action_id,
                     user_id,
@@ -1017,6 +1017,7 @@ class GmailDeliveryService:
                     idempotency_hmac,
                     draft.recipient_count,
                     expires_at,
+                    sender_identity["google_sub"],
                 )
         result: dict[str, Any] = {
             "action_id": action_id,

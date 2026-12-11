@@ -149,17 +149,34 @@ export async function privateGoogleStatus(connector: GoogleConnector, signal?: A
 }
 
 export async function disconnectPrivateGoogle(connector: GoogleConnector): Promise<void> {
+  if (connector === 'gmail') {
+    // Withdraw the separate witness authority before disconnecting private custody.
+    const { AuthService } = await import('./auth-service');
+    const owner = AuthService.getCurrentUser();
+    if (!owner) throw new Error('Sign in to disconnect Mail.');
+    const token = await owner.getIdToken();
+    if (AuthService.getCurrentUser()?.uid !== owner.uid) throw new Error('Your account changed.');
+    const cancelled = await ApiService.apiFetch('/api/one/referrals/private-mail/cancel-pending', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!cancelled.ok && cancelled.status !== 404) throw new Error('Mail access could not be withdrawn. Try again.');
+    if (cancelled.ok) {
+      const status = await cancelled.json() as { cancelled?: boolean; pending_sends?: number };
+      if (status.cancelled !== true || status.pending_sends !== 0) throw new Error('A message is still sending. Check Sent Mail, then disconnect.');
+    }
+    if (AuthService.getCurrentUser()?.uid !== owner.uid) throw new Error('Your account changed.');
+  }
   const response = await ApiService.ownerPodRequest(`connectors/${connector}`, { method: 'DELETE' });
   if (!response.ok) throw new Error('Your private agent could not disconnect Google.');
   if (connector === 'gmail') notifyMailGrantsChanged();
 }
 
-export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1): Promise<Record<string, unknown>> {
+export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, mailWitness?: { intent: Record<string, unknown>; signature: string }): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
   if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) throw new Error('This action belongs to a different agent. Ask your private agent again.');
   const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
     method: 'POST',
-    ...(kind === 'calendar' && reviewContract === 1 ? {
+    ...(mailWitness && kind === 'gmail_mailbox' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mail_witness: mailWitness }) } : kind === 'calendar' && reviewContract === 1 ? {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ review_contract: 1 }),
     } : {}),

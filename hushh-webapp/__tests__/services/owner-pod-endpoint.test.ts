@@ -26,6 +26,23 @@ describe("owner pod endpoint", () => {
     await ownerPod.forgetOwnerPodState(USER);
   });
 
+  it("signs only the exact reviewed UAT Mail operation with this installation's key", async () => {
+    world.endpoint = endpointBody({ environment: "uat" });
+    await ownerPod.refreshEndpointFromHub(USER, world.transport());
+    await ownerPod.currentPodConnection(USER, world.transport());
+    const reviewed = { proposalId: "gmod_abcdefghijklmnop", requestDigest: "d".repeat(64), accountHash: "a".repeat(64), credentialId: "credential" };
+    const intent = { kind: "ace_mail_send_confirmation_v1", purpose: "owner-confirmed-gmail-send", environment: "uat", owner_id: USER,
+      operation_id: crypto.randomUUID(), proposal_id: reviewed.proposalId, device_id: await ownerPod.mailWitnessDeviceId(USER),
+      hushh_id: "ha1_owner", pod_key_id: "podk_1", service_uid: "ace-pool-ha1_owner", binding_version: world.bindingVersion,
+      lease_id: "lease_current", placement_epoch: 2, account_hash: reviewed.accountHash, credential_id: reviewed.credentialId,
+      request_digest: reviewed.requestDigest, nonce: "n".repeat(43), expires_at: Math.floor(Date.now()/1000)+90, witness_key_id: "b".repeat(64) };
+    const proof = await ownerPod.signMailWitnessIntent(USER, intent, reviewed, () => undefined);
+    expect(verifyDer(world.appPublicKey, ownerPod.canonicalJson(intent), proof.signature)).toBe(true);
+    for (const change of [{ request_digest: "x".repeat(64) }, { owner_id: "other" }, { pod_key_id: "old" }, { purpose: "pod-session-admission" }, { extra: "unreviewed" }]) {
+      await expect(ownerPod.signMailWitnessIntent(USER, { ...intent, ...change }, reviewed, () => undefined)).rejects.toThrow("MAIL_WITNESS_REVIEW_CHANGED");
+    }
+  });
+
   it.each([undefined, "hussh_hosted"])("requires signed managed placement for gcp: %s", async marker => {
     world.deploymentTarget = "gcp";
     world.hostingMode = marker;

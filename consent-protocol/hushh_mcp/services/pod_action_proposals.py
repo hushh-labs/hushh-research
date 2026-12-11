@@ -47,7 +47,7 @@ _ATTEMPTS = 3
 class EmailSendStatus(TypedDict):
     proposalId: str
     kind: Literal["gmail_mailbox"]
-    state: Literal["prepared", "sent", "expired", "outcome_unknown"]
+    state: Literal["prepared", "sent", "failed", "expired", "outcome_unknown"]
 
 
 class ProposalStoreUnavailable(RuntimeError):
@@ -108,6 +108,10 @@ class PodActionProposalStore:
                     state[proposal_id] = {"proposal": payload, "status": STATUS_PENDING}
             elif proposal_id in state:
                 state[proposal_id]["status"] = str(payload.get("status") or "")
+                if isinstance(payload.get("mail_witness_receipt"), dict):
+                    state[proposal_id]["mail_witness_receipt"] = payload["mail_witness_receipt"]
+                if payload.get("mail_witness_ack") is True:
+                    state[proposal_id]["mail_witness_ack"] = True
                 if isinstance(payload.get("calendar_reply"), dict):
                     state[proposal_id]["calendar_reply"] = payload["calendar_reply"]
                 if payload.get("status") == "executed" and isinstance(
@@ -159,7 +163,7 @@ class PodActionProposalStore:
         ):
             return None
         observed = held["status"]
-        outcome: Literal["prepared", "sent", "expired", "outcome_unknown"]
+        outcome: Literal["prepared", "sent", "failed", "expired", "outcome_unknown"]
         if observed == STATUS_PENDING:
             outcome = (
                 "expired"
@@ -168,6 +172,8 @@ class PodActionProposalStore:
             )
         elif observed == "executed":
             outcome = "sent"
+        elif (held.get("mail_witness_receipt") or {}).get("state") == "not_sent":
+            outcome = "failed"
         else:
             # Executing may have lost its response; failed includes uncertain dispatch.
             outcome = "outcome_unknown"
@@ -259,7 +265,12 @@ class PodActionProposalStore:
         return None
 
     async def settle(
-        self, *, proposal_id: str, status: str, calendar_event_id: str | None = None
+        self,
+        *,
+        proposal_id: str,
+        status: str,
+        calendar_event_id: str | None = None,
+        mail_witness_receipt: dict | None = None,
     ) -> None:
         """Record ``executed`` or ``failed``. Best effort: a claimed proposal never reruns."""
         if status not in TERMINAL:
@@ -268,9 +279,28 @@ class PodActionProposalStore:
             settlement = self._settled(proposal_id, status)
             if status == "executed" and calendar_event_id:
                 settlement["calendar_event_id"] = calendar_event_id
+            if mail_witness_receipt is not None:
+                settlement["mail_witness_receipt"] = mail_witness_receipt
             await self._log().append(SETTLED_KIND, settlement)
         except Exception as exc:  # noqa: BLE001 - the action's outcome already stands
             logger.warning("pod_action_proposals.settle_failed reason=%s", type(exc).__name__)
+            if mail_witness_receipt is not None:
+                # A send already happened. Never acknowledge a durable receipt
+                # or permit redispatch when its recovery checkpoint failed.
+                raise ProposalStoreUnavailable("Mail receipt checkpoint unavailable") from None
+
+    async def pending_mail_witness_receipts(self) -> list[tuple[str, dict]]:
+        state, _ = await self._snapshot(self._log())
+        return [
+            (key, held["mail_witness_receipt"])
+            for key, held in state.items()
+            if held.get("mail_witness_receipt") and not held.get("mail_witness_ack")
+        ][:5]
+
+    async def ack_mail_witness_receipt(self, *, proposal_id: str) -> None:
+        value = self._settled(proposal_id, "executed")
+        value["mail_witness_ack"] = True
+        await self._log().append(SETTLED_KIND, value)
 
     async def recent_calendar_booking(self, *, owner_id: str, conversation_id: str) -> dict | None:
         if not owner_id or not conversation_id:

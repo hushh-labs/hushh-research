@@ -88,7 +88,7 @@ export class FakeWorld {
     const binding = {
       ...(this.hostingMode === undefined ? {} : { hosting_mode: this.hostingMode }),
       kind: "pod_binding_v1", hushh_id: "ha1_owner", user_id: USER,
-      environment: "dev", url: activeUrl, pod_key_id: "podk_1",
+      environment: String(this.endpoint.environment), url: activeUrl, pod_key_id: "podk_1",
       subject_id: "tdv_app_1", subject_kind: "app", subject_public_key: this.appPublicKey,
       platform: "web", role: "app", scopes: ["pkm.read"], deployment_target: this.deploymentTarget,
       version: this.bindingVersion || 1, issued_at_ms: this.now + this.bindingIssuedOffsetMs, expires_at_ms: this.now + this.bindingExpiresOffsetMs,

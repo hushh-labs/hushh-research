@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 487,
-  "expected_schema_head": 487,
+  "expected_migration_version": 488,
+  "expected_schema_head": 488,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -190,7 +190,9 @@
     "one_referral_award_completion",
     "one_referral_bind_network",
     "one_referral_calendar_completion",
+    "one_referral_gmail_effect_key",
     "one_referral_mail_completion",
+    "one_referral_mail_witness_immutable",
     "one_referral_period_immutable",
     "one_referral_pkm_completion",
     "one_referral_presence_guard",
@@ -2559,6 +2561,7 @@
       "payload_sealed",
       "recipient_count",
       "recipient_display",
+      "referral_account_subject",
       "safe_error_code",
       "send_at",
       "sending_at",
@@ -3939,6 +3942,33 @@
     "one_referral_leaderboard_snapshots": [
       "source_event_id",
       "period_id"
+    ],
+    "one_referral_mail_witness_operations": [
+      "completed_at",
+      "created_at",
+      "dispatched_at",
+      "effect_key",
+      "expires_at",
+      "intent",
+      "message_id",
+      "operation_id",
+      "proposal_id",
+      "state",
+      "user_id",
+      "witness_email"
+    ],
+    "one_referral_mail_witness_optins": [
+      "enabled",
+      "environment",
+      "expires_at",
+      "granted_at",
+      "lease_id",
+      "placement_epoch",
+      "revoked_at",
+      "user_id",
+      "witness_email",
+      "witness_key_id",
+      "witness_public_key"
     ],
     "one_referral_milestone_entitlements": [
       "claimed_at"

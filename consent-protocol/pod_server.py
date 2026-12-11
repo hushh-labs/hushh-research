@@ -789,6 +789,12 @@ async def _heartbeat_once(client: Any) -> bool:
         logger.warning("pod.heartbeat_rejected status=%s", status)
         return False
     _APPLIED_TOMBSTONES.clear()
+    try:
+        from hushh_mcp.services.pod_mail_witness import courier
+
+        await courier()
+    except Exception as exc:  # noqa: BLE001 - receipt retries must not break heartbeat
+        logger.info("pod.mail_receipt_pending reason=%s", type(exc).__name__)
     # The courier leg: owner-signed revocations the hub held while this pod was
     # unreachable. Verified here against this pod's own trust record, never taken
     # on the hub's word; see pod_session_authority.apply_pending_tombstones.
