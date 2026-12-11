@@ -101,17 +101,32 @@ describe("the Overview", () => {
 });
 
 describe("opening the email behind a card", () => {
+  // A short email is its own summary; only a long one asks for a summary and shows it first.
+  const longOpened = { ...opened, body: `The shelving estimate is ready.\n\n${"The estimate covers the panels, the brackets and the fitting. ".repeat(20)}` };
   const open = () => panel.props!.onWhy({ title: "Estimate for shelving", evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }], openFirst: true });
 
-  it("shows the email and the summary beside it", async () => {
+  it("shows a short email in full with no summary asked for", async () => {
     mount();
     await screen.findByTestId("brief-stub");
     act(open);
     expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
+    expect(screen.queryByTestId("brief-summary")).toBeNull();
+    expect(service.summary).not.toHaveBeenCalled();
+  });
+
+  it("leads a long email with its summary, and the whole mail is one tap away", async () => {
+    service.open.mockResolvedValue(longOpened);
+    service.summary.mockResolvedValue({ ...longOpened, summary: "Sharukhan sent the shelving estimate." });
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(open);
     expect(await screen.findByTestId("brief-summary")).toHaveTextContent("Sharukhan sent the shelving estimate.");
+    fireEvent.click(await screen.findByTestId("brief-show-full"));
+    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
   });
 
   it("still shows the email when the summary fails", async () => {
+    service.open.mockResolvedValue(longOpened);
     service.summary.mockRejectedValue(new Error("model unavailable"));
     mount();
     await screen.findByTestId("brief-stub");
@@ -122,14 +137,16 @@ describe("opening the email behind a card", () => {
   });
 
   it("opens the same email again without reading it again", async () => {
+    service.open.mockResolvedValue(longOpened);
+    service.summary.mockResolvedValue({ ...longOpened, summary: "Sharukhan sent the shelving estimate." });
     mount();
     await screen.findByTestId("brief-stub");
     act(open);
-    expect(await screen.findByTestId("brief-message-body")).toBeVisible();
+    expect(await screen.findByTestId("brief-summary")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name: /close/i }));
-    await waitFor(() => expect(screen.queryByTestId("brief-message-body")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("brief-summary")).toBeNull());
     act(open);
-    expect(await screen.findByTestId("brief-message-body")).toBeVisible();
+    expect(await screen.findByTestId("brief-summary")).toBeVisible();
     expect(service.open).toHaveBeenCalledTimes(1);
     expect(service.summary).toHaveBeenCalledTimes(1);
   });

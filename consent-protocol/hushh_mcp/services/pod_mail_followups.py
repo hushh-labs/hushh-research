@@ -1095,7 +1095,7 @@ async def assess_mail(
                                 "sentence on what changed or what is needed. Add a bullet only for a "
                                 "request, blocker or date that sentence does not already say, and never "
                                 "restate the sentence as a bullet or label it Blocker or Next step. A "
-                                "single request is just the sentence. Retain names, owners, exact dates, "
+                                "single request is just the sentence, and never more than two bullets. Retain names, owners, exact dates, "
                                 "amounts, attachments, technical terms and conditions when relevant. "
                                 "Skip greetings and repeated headers."
                             ),
@@ -1127,6 +1127,11 @@ async def assess_mail(
             **{k: row.get(k) for k in ("subject", "sender", "body", "body_truncated")},
             **summary,
             "files": [f["filename"] for f in row.get("attachment_details", [])],
+            # Name and size (bytes, or None when Gmail did not say), so the screen can list them.
+            "file_details": [
+                {"name": f["filename"], "size": f.get("size_bytes")}
+                for f in row.get("attachment_details", [])
+            ],
         }
     if operation == "envelope":
         from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message

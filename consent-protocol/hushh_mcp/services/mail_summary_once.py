@@ -25,6 +25,8 @@ _STOP = frozenset(
 )
 # A bullet is a repeat when this much of what it says is already said.
 _REPEAT_SHARE = 0.6
+# A summary is two or three short lines: the lead and at most this many bullets.
+_MAX_BULLETS = 2
 
 
 def _stem(word: str) -> str:
@@ -85,6 +87,7 @@ def say_once(text: str) -> str:
         kept.append(body[:1].upper() + body[1:])
         said |= mine
     out = " ".join(lead)
+    kept = kept[:_MAX_BULLETS]
     if kept:
         out += "\n" + "\n".join(f"- {item}" for item in kept)
     return out
