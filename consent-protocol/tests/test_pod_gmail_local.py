@@ -382,12 +382,17 @@ async def test_labels_drafts_service_requests_manage_token_for_pod_writes(agent)
 
 
 async def test_pod_gmail_modify_grant_enables_send_grant_identity(agent):
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+
     _log, tokens, _google = agent
     store.set_active_connector_credentials(
         {
             "gmail": h.credential(
                 "gmail",
-                ("https://www.googleapis.com/auth/gmail.modify",),
+                (
+                    "https://www.googleapis.com/auth/gmail.readonly",
+                    "https://www.googleapis.com/auth/gmail.modify",
+                ),
             )
         }
     )
@@ -396,3 +401,34 @@ async def test_pod_gmail_modify_grant_enables_send_grant_identity(agent):
     identity = await conn.send_grant_identity(user_id=h.OWNER_UID)
     assert identity["account_label"] == "owner@example.com"
     assert identity["grant_generation"] >= 1
+
+    # Combined readonly + modify grant must mint manage-level tokens for send and compose,
+    # never narrow to gmail.readonly.
+    send_tok = await conn.get_send_access_token(user_id=h.OWNER_UID, expected_sender=identity)
+    assert send_tok == "ya29.gmail.manage"
+    assert tokens.asks[-1][:2] == ("gmail", "manage")
+
+    compose_identity = await conn.compose_grant_identity(user_id=h.OWNER_UID)
+    compose_tok = await conn.get_compose_access_token(
+        user_id=h.OWNER_UID, expected_sender=compose_identity
+    )
+    assert compose_tok == "ya29.gmail.manage"
+    assert tokens.asks[-1][:2] == ("gmail", "manage")
+
+    # Negative control: readonly-only grant is refused before requesting a manage token.
+    asks_before = len(tokens.asks)
+    store.set_active_connector_credentials(
+        {
+            "gmail": h.credential(
+                "gmail",
+                ("https://www.googleapis.com/auth/gmail.readonly",),
+            )
+        }
+    )
+    with pytest.raises(GmailApiError) as send_err:
+        await conn.get_send_access_token(user_id=h.OWNER_UID)
+    assert send_err.value.code == "GMAIL_SEND_PERMISSION_REQUIRED"
+    with pytest.raises(GmailApiError) as compose_err:
+        await conn.get_compose_access_token(user_id=h.OWNER_UID)
+    assert compose_err.value.code == "GMAIL_COMPOSE_PERMISSION_REQUIRED"
+    assert len(tokens.asks) == asks_before

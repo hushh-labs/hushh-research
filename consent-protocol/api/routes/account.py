@@ -556,7 +556,7 @@ async def drain_account_deletion_cleanup(
         ) from None
     if report.paused_reason is not None:
         await report_paused_drain(report.paused_reason)
-    elif len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
+    if len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
         try:
             from hushh_mcp.services.subagent_discovery_email_service import (
                 drain_due_subagent_emails,
