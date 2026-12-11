@@ -34,6 +34,7 @@ class ScheduleRefused(RuntimeError):
 
 
 ScheduleRepeat = Literal["once", "daily", "weekly", "monthly"]
+MonthlyRule = Literal["last_day"]
 MissedRunPolicy = Literal["skip", "run_latest_once"]
 Weekday = Annotated[int, Field(strict=True, ge=0, le=6)]
 
@@ -48,6 +49,16 @@ def validate_weekdays(
         raise ValueError("Invalid schedule weekdays")
 
 
+def validate_monthly_rule(
+    repeat: ScheduleRepeat, rule: MonthlyRule | None, first_run_at: int, zone: ZoneInfo
+) -> None:
+    if rule is None:
+        return
+    first = datetime.fromtimestamp(first_run_at, UTC).astimezone(zone)
+    if repeat != "monthly" or first.day != monthrange(first.year, first.month)[1]:
+        raise ValueError("Invalid month-end schedule")
+
+
 class ScheduleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
     request_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{8,128}$")
@@ -58,6 +69,7 @@ class ScheduleRequest(BaseModel):
     timezone: str = Field(min_length=1, max_length=64)
     repeat: ScheduleRepeat = "once"
     weekdays: list[Weekday] | None = Field(default=None, min_length=1, max_length=7)
+    missed_run_policy: MissedRunPolicy | None = None
     authorization_expires_at: int = Field(gt=0)
     confirmed: Literal[True]
 
@@ -69,7 +81,11 @@ class ScheduleRequest(BaseModel):
             encoded = json.dumps(self.parameters, allow_nan=False)
         except (ValueError, TypeError, OverflowError, OSError, ZoneInfoNotFoundError):
             raise ValueError("Invalid schedule terms") from None
-        if len(encoded.encode()) > 4096 or self.first_run_at >= self.authorization_expires_at:
+        if (
+            len(encoded.encode()) > 4096
+            or self.first_run_at >= self.authorization_expires_at
+            or (self.repeat == "once" and self.missed_run_policy is not None)
+        ):
             raise ValueError("Invalid schedule terms")
         return self
 
@@ -146,11 +162,14 @@ def capability_scopes(capability: ScheduledCapability) -> list[str]:
     return list(scopes)
 
 
-def next_monthly_date(local: datetime, day: int) -> datetime:
+def next_monthly_date(local: datetime, day: int | None) -> datetime:
     year, month = local.year, local.month
     while True:
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-        if day <= monthrange(year, month)[1]:
+        last_day = monthrange(year, month)[1]
+        if day is None:
+            return local.replace(year=year, month=month, day=last_day)
+        if day <= last_day:
             return local.replace(year=year, month=month, day=day)
 
 
@@ -162,6 +181,7 @@ def next_run_after(
     *,
     anchor_at: int | None = None,
     weekdays: list[int] | None = None,
+    monthly_rule: MonthlyRule | None = None,
 ) -> int | None:
     if repeat == "once":
         return None
@@ -171,7 +191,7 @@ def next_run_after(
     # Coalesce missed occurrences; never catch up by issuing a burst of effects.
     for _ in range(367):
         if repeat == "monthly":
-            local = next_monthly_date(local, anchor.day)
+            local = next_monthly_date(local, None if monthly_rule == "last_day" else anchor.day)
         elif weekdays:
             local += timedelta(days=min((day - local.weekday()) % 7 or 7 for day in weekdays))
         else:
@@ -241,6 +261,7 @@ class _ScheduleRecord(BaseModel):
     grant: dict = Field(repr=False)
     repeat: ScheduleRepeat
     weekdays: list[Weekday] | None = Field(default=None, min_length=1, max_length=7)
+    monthly_rule: MonthlyRule | None = None
     timezone: str = Field(min_length=1, max_length=64)
     first_run_at: int = Field(gt=0)
     next_run_at: int = Field(gt=0)
@@ -270,8 +291,9 @@ class _ScheduleRecord(BaseModel):
         zone = ZoneInfo(self.timezone)
         try:
             validate_weekdays(self.repeat, self.weekdays, self.first_run_at, zone)
+            validate_monthly_rule(self.repeat, self.monthly_rule, self.first_run_at, zone)
         except (OverflowError, OSError):
-            raise ValueError("Invalid schedule weekdays") from None
+            raise ValueError("Invalid recovered schedule date") from None
         if self.checkpoint is not None:
             validate_schedule_checkpoint(self.model_dump(), self.checkpoint)
         scopes = self.grant.get("scopes")
