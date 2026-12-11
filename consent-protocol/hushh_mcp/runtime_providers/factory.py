@@ -23,7 +23,11 @@ from google.auth.credentials import Credentials
 from google.genai.types import HttpOptions, HttpOptionsDict, HttpRetryOptions
 
 from .gemini_config import resolve_fleet_model_name
-from .local_credentials import local_cli_credentials
+from .local_credentials import (
+    LOCAL_VERTEX_IMPERSONATE_SA_ENV,
+    local_cli_credentials,
+    local_dev_impersonated_credentials,
+)
 from .registry import ProviderId, normalize_provider
 from .vertex_failover import VertexRegionalClient
 
@@ -151,6 +155,15 @@ class ManagedGeminiRuntimeBinding:
             )
         return locations
 
+    def _resolve_local_credentials(
+        self, credentials: Credentials | None = None
+    ) -> Credentials | None:
+        return (
+            credentials
+            or local_cli_credentials()
+            or local_dev_impersonated_credentials(self.project)
+        )
+
     def build_direct_client(
         self,
         *,
@@ -167,7 +180,7 @@ class ManagedGeminiRuntimeBinding:
         """
         from google import genai
 
-        credentials = credentials or local_cli_credentials()
+        credentials = self._resolve_local_credentials(credentials)
         client_factory = (
             functools.partial(genai.Client, credentials=credentials)
             if credentials
@@ -234,7 +247,7 @@ class ManagedGeminiRuntimeBinding:
                 f"Vertex location {clean_location!r} is not supported for Live model "
                 f"{clean_model!r}"
             )
-        credentials = local_cli_credentials()
+        credentials = self._resolve_local_credentials()
         client_kwargs: dict[str, Any] = {
             "vertexai": True,
             "project": self.project,
@@ -282,7 +295,7 @@ class ManagedGeminiRuntimeBinding:
                 model=clean_model,
                 client_kwargs={"vertexai": False, "api_key": key, **transport_options},
             )
-        credentials = credentials or local_cli_credentials()
+        credentials = self._resolve_local_credentials(credentials)
         return Gemini(
             model=clean_model,
             client_kwargs={
@@ -313,8 +326,13 @@ class ManagedGeminiRuntimeBinding:
         locations = self.locations_for_model(clean_model)
         if len(locations) < 2:
             return self.build_adk_model(clean_model)
-        credentials = local_cli_credentials()
-        key = (self.project, locations, _clean_env("HUSHH_LOCAL_GCLOUD_ACCOUNT"))
+        credentials = self._resolve_local_credentials()
+        key = (
+            self.project,
+            locations,
+            _clean_env("HUSHH_LOCAL_GCLOUD_ACCOUNT"),
+            _clean_env(LOCAL_VERTEX_IMPERSONATE_SA_ENV),
+        )
         with _REGIONAL_ADK_CLIENTS_LOCK:
             client = _REGIONAL_ADK_CLIENTS.get(key)
             if client is None:
@@ -338,7 +356,7 @@ class ManagedGeminiRuntimeBinding:
         return _regional_gemini_type()(model=clean_model, regional_client=client)
 
 
-_REGIONAL_ADK_CLIENTS: dict[tuple[str, tuple[str, ...], str], VertexRegionalClient] = {}
+_REGIONAL_ADK_CLIENTS: dict[tuple[str, tuple[str, ...], str, str], VertexRegionalClient] = {}
 _REGIONAL_ADK_CLIENTS_LOCK = threading.Lock()
 
 
