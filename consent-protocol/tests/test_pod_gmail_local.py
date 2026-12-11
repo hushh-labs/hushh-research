@@ -379,3 +379,20 @@ async def test_labels_drafts_service_requests_manage_token_for_pod_writes(agent)
     assert tokens.asks[-1][:2] == ("gmail", "manage")
     await svc._token_for_scope(user_id=h.OWNER_UID, required_scope=_GMAIL_READONLY_SCOPE)
     assert tokens.asks[-1][:2] == ("gmail", "read")
+
+
+async def test_pod_gmail_modify_grant_enables_send_grant_identity(agent):
+    _log, tokens, _google = agent
+    store.set_active_connector_credentials(
+        {
+            "gmail": h.credential(
+                "gmail",
+                ("https://www.googleapis.com/auth/gmail.modify",),
+            )
+        }
+    )
+    conn = PodGmailConnection(h.OWNER_UID, token_source=tokens)
+    conn._email = "owner@example.com"
+    identity = await conn.send_grant_identity(user_id=h.OWNER_UID)
+    assert identity["account_label"] == "owner@example.com"
+    assert identity["grant_generation"] >= 1

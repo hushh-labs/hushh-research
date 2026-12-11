@@ -125,3 +125,14 @@ def test_the_roster_carries_the_connector_tools_only_in_an_owner_cloud_agent(age
         "propose_gmail_mailbox_change",
         "search_my_contacts",
     } <= names
+
+
+async def test_pod_discover_drive_tools_returns_rest_schemas_without_preview_mcp_egress(agent):
+    from hushh_mcp.services.google_drive_rest_transport import REST_TOOLS
+    from hushh_mcp.services.pod_drive import discover_drive_tools
+
+    _log, tokens, google = agent
+    tools = await discover_drive_tools(token_source=tokens)
+    assert {tool["name"] for tool in tools} == set(REST_TOOLS)
+    assert tokens.asks == [("drive", "read")]
+    assert google.requests == []

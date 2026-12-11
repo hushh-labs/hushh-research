@@ -160,19 +160,91 @@ async def pod_review(owner: str, conversation: str, action: str, exact: dict) ->
     )
 
 
+_POD_DRIVE_READ_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "search_files",
+        "description": "Search Google Drive files by name or content query.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search text or Drive query."},
+                "pageSize": {"type": "integer", "minimum": 1, "maximum": 25},
+                "pageToken": {"type": "string"},
+                "orderBy": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "list_recent_files",
+        "description": "List recently modified non-trashed files in Google Drive.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pageSize": {"type": "integer", "minimum": 1, "maximum": 25},
+                "pageToken": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "get_file_metadata",
+        "description": "Read metadata for one Google Drive file by fileId.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["fileId"],
+            "properties": {
+                "fileId": {"type": "string"},
+                "resourceKey": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "read_file_content",
+        "description": "Read the text contents of a supported Google Drive file by fileId.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["fileId"],
+            "properties": {
+                "fileId": {"type": "string"},
+                "resourceKey": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "get_file_permissions",
+        "description": "List sharing permissions for one Google Drive file by fileId.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["fileId"],
+            "properties": {
+                "fileId": {"type": "string"},
+                "resourceKey": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "list_shared_drives",
+        "description": "List Google Shared Drives available to the user.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pageSize": {"type": "integer", "minimum": 1, "maximum": 25},
+                "pageToken": {"type": "string"},
+            },
+        },
+    },
+)
+
+
 async def discover_drive_tools(token_source: Any = None) -> list[dict[str, Any]]:
-    """Drive's read tool schemas, fetched with the agent's own read token."""
-    from hushh_mcp.services.google_drive_mcp_service import GoogleDriveMcpService
+    """Drive's read tool schemas, served directly for pod REST transport without preview MCP egress."""
     from hushh_mcp.services.google_drive_rest_transport import REST_TOOLS
 
     source = token_source if token_source is not None else google_token_source()
     try:
-        token = str(await source.access_token(DRIVE, "read"))
+        await source.access_token(DRIVE, "read")
     except ConnectorTokenError as exc:
         raise _token_error(exc) from None
-    service = GoogleDriveMcpService(oauth=_HubOAuthRefused())
-    tools = await service.discover_read_tools(access_token=token)
-    return [tool for tool in tools if tool.get("name") in REST_TOOLS]
+    return [dict(tool) for tool in _POD_DRIVE_READ_TOOL_SCHEMAS if tool.get("name") in REST_TOOLS]
 
 
 @dataclass(frozen=True)
