@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("adapter", ["sync", "async"])
+@pytest.mark.parametrize("projection_db", ["canonical_location"], indirect=True)
 def test_request_card_borrows_creation_transaction_and_deduplicates(
     projection_db, monkeypatch, adapter
 ):
@@ -103,6 +104,7 @@ def test_request_card_borrows_creation_transaction_and_deduplicates(
     assert history["items"][0]["content"] == f"[info-request:{resource}]"
 
 
+@pytest.mark.parametrize("projection_db", ["canonical_location"], indirect=True)
 def test_people_request_card_suppresses_only_its_authoritative_recipient(
     projection_db, monkeypatch
 ):
@@ -758,7 +760,7 @@ def test_voice_bytes_reply_and_attachment_authority_round_trip(projection_db, mo
 
 
 @pytest.fixture
-def projection_db():
+def projection_db(request):
     source = os.getenv("ONE_COMMAND_TEST_DATABASE_URL")
     if not source:
         pytest.skip("An isolated PostgreSQL server is required.")
@@ -806,7 +808,8 @@ def projection_db():
 
         # Use the canonical Location relations, so a mirror cannot pass by
         # inventing a matching fake grant table in its own test.
-        apply_migrations(["061_one_location_agent.sql"])
+        if getattr(request, "param", None) == "canonical_location":
+            apply_migrations(["061_one_location_agent.sql"])
         with engine.begin() as connection:
             add_followup_fence_relations(connection)
 
