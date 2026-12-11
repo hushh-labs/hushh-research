@@ -39,7 +39,7 @@ def card_notification_authority(
             "requester_user_id",
             "subject_user_id",
         ),
-        "location-share": ("one_location_grants", "id", "owner_user_id", "recipient_user_id"),
+        "location-share": ("one_location_share_grants", "id", "owner_user_id", "recipient_user_id"),
         "location-request": (
             "one_location_access_requests",
             "id",

@@ -134,11 +134,8 @@ def test_people_request_card_suppresses_only_its_authoritative_recipient(
     with projection_db.engine.begin() as connection:
         connection.execute(
             text(
-                "CREATE TABLE one_location_grants(id UUID PRIMARY KEY,owner_user_id TEXT,recipient_user_id TEXT)"
-            )
-        )
-        connection.execute(
-            text("INSERT INTO one_location_grants VALUES(CAST(:id AS UUID),'alice','bob')"),
+                "INSERT INTO one_location_share_grants(id,owner_user_id,recipient_user_id,recipient_key_id,duration_hours,expires_at) VALUES(CAST(:id AS UUID),'alice','bob','fixture-key',1,now()+interval '1 hour')"
+            ),
             {"id": resource},
         )
         share = mirror_people_card(
@@ -146,6 +143,19 @@ def test_people_request_card_suppresses_only_its_authoritative_recipient(
             sender="alice",
             recipient="bob",
             kind="location-share",
+            resource_id=resource,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO one_location_access_requests(id,owner_user_id,requester_user_id) VALUES(CAST(:id AS UUID),'bob','alice')"
+            ),
+            {"id": resource},
+        )
+        location_request = mirror_people_card(
+            connection,
+            sender="alice",
+            recipient="bob",
+            kind="location-request",
             resource_id=resource,
         )
         statuses = {
@@ -156,6 +166,7 @@ def test_people_request_card_suppresses_only_its_authoritative_recipient(
         }
     assert statuses[request["message"]["id"]] == "suppressed"
     assert statuses[share] == "suppressed"
+    assert statuses[location_request] == "suppressed"
     for message in (ordinary["message"]["id"],):
         assert statuses[message] == "pending"
     service.block_user("bob", blocked_user_id="alice")
@@ -793,6 +804,9 @@ def projection_db():
         def apply_migrations(filenames):
             return apply_fixture_migrations(engine, filenames)
 
+        # Use the canonical Location relations, so a mirror cannot pass by
+        # inventing a matching fake grant table in its own test.
+        apply_migrations(["061_one_location_agent.sql"])
         with engine.begin() as connection:
             add_followup_fence_relations(connection)
 
