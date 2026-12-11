@@ -844,6 +844,13 @@ def _verify_obligation(
     reason = _plain_clip(raw.get("reason"), _REASON_MAX)
     if not title or not reason:
         raise Reject("copy")
+    # A title is read days after it was written: "tomorrow" and "overdue" are cut out of it, the same
+    # way a reason that says one is rewritten below.
+    title_repaired = mail_card_copy.has_relative_day(title)
+    if title_repaired:
+        title = mail_card_copy.without_relative_day(title)
+        if not title:
+            raise Reject("copy")
     quoted = _numbers(" ".join(quote for _m, quote in evidence))
     if not (_numbers(title) | _numbers(reason)) <= quoted:
         raise Reject("number_not_in_quote")
@@ -901,6 +908,10 @@ def _verify_obligation(
     draft_empty = bool(draft) and not mail_card_copy.has_next_step(draft or "")
     if draft_empty:
         draft = None
+    # Nobody reads a reply sent to a no-reply or notification address, so no reply is suggested for one.
+    draft_to_machine = bool(draft) and mail_card_copy.is_automated_sender(primary.from_address)
+    if draft_to_machine:
+        draft = None
     priority, downgraded = clean_priority(
         raw.get("priority"), allowed_numbers=_numbers(thread_text), plain=plain
     )
@@ -942,7 +953,9 @@ def _verify_obligation(
         "summary": summary,
         "_summary_written": not summary_is_models,
         "_reason_repaired": reason_repaired,
+        "_title_repaired": title_repaired,
         "_draft_dropped": draft_empty,
+        "_draft_to_machine": draft_to_machine,
         "asked_role": primary.owner_role,
         "priority": priority,
         "_downgraded": downgraded,
@@ -1103,7 +1116,11 @@ def _verify_update(
         allowed_numbers=_numbers("\n".join(m.haystack for m in members)),
         plain=plain,
     )
-    wants_thank = raw.get("action") == "thank" and kind in {"approval", "confirmation"}
+    wants_thank = (
+        raw.get("action") == "thank"
+        and kind in {"approval", "confirmation"}
+        and not mail_card_copy.is_automated_sender(after.from_address)
+    )
     action: dict[str, Any] = {"kind": "none", "source_id": None, "draft": None}
     if wants_thank:
         action = {
@@ -1309,7 +1326,9 @@ def verify_items(
         for flag, name in (
             ("_summary_written", "summary_written_by_code"),
             ("_reason_repaired", "reason_had_relative_day"),
+            ("_title_repaired", "title_had_relative_day"),
             ("_draft_dropped", "draft_without_next_step"),
+            ("_draft_to_machine", "draft_for_no_reply_sender"),
         ):
             if checked.pop(flag, False):
                 repaired[name] = repaired.get(name, 0) + 1

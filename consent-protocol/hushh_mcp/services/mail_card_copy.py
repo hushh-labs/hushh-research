@@ -78,6 +78,41 @@ def has_relative_day(text: str) -> bool:
     return bool(_RELATIVE_DAY.search(text or ""))
 
 
+# What a sentence leaves hanging once its day word is cut out ("Pay the invoice by" after "tomorrow").
+_DANGLING_TAIL = re.compile(
+    r"(?:\s+(?:by|on|before|until|till|for|due|at|is|are|was|were))+\s*$", re.IGNORECASE
+)
+
+
+def without_relative_day(text: str) -> str:
+    """The text with every day-relative word taken out and nothing left hanging, or "" when none is left.
+
+    A title is read days after it was written, so "Pay the Acme invoice tomorrow" cannot stay as it is.
+    The words around it are kept: "Pay the Acme invoice". A title that was only the day word is empty.
+    """
+    cut = _RELATIVE_DAY.sub(" ", text or "")
+    cut = " ".join(cut.split())
+    cut = _DANGLING_TAIL.sub("", cut)
+    cut = cut.strip(" \t-–—:;,.")
+    if len(cut) < 3:
+        return ""
+    return cut[:1].upper() + cut[1:]
+
+
+# A sender that is a machine, by the name before the @. A reply to it goes nowhere or into a bin.
+_AUTOMATED_LOCAL = re.compile(
+    r"^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|noreply|mailer[-_.]?daemon|postmaster|bounces?"
+    r"|notifications?|auto[-_.]?(?:mailer|reply|notify)|automated)(?:[-_.+][\w.+-]*)?$",
+    re.IGNORECASE,
+)
+
+
+def is_automated_sender(address: str | None) -> bool:
+    """True for a no-reply, notification or mailer address: nobody reads a reply sent back to it."""
+    local = str(address or "").strip().split("@", 1)[0]
+    return bool(local) and bool(_AUTOMATED_LOCAL.match(local))
+
+
 def _figure_key(amount: str) -> str:
     match = _DIGITS.search(amount.replace(",", ""))
     return match.group(0) if match else ""
