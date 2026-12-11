@@ -107,7 +107,7 @@ export type KnownPromise = {
 const DRAFT_MEMORY_MS = 10 * 60_000;
 const DRAFT_MEMORY_MAX = 24;
 const draftMemory = (() => {
-  const held = new Map<string, { at: number; source: string; value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean }; notes: DraftNotes } }>();
+  const held = new Map<string, { at: number; source: string; value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean }; notes: DraftNotes } }>();
   return {
     recall(key: string) {
       const entry = held.get(key);
@@ -115,7 +115,7 @@ const draftMemory = (() => {
       if (Date.now() - entry.at > DRAFT_MEMORY_MS) { held.delete(key); return undefined; }
       return { draft: { ...entry.value.draft }, notes: { ...entry.value.notes } };
     },
-    remember(key: string, source: string, value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean }; notes: DraftNotes }) {
+    remember(key: string, source: string, value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean }; notes: DraftNotes }) {
       held.delete(key);
       held.set(key, { at: Date.now(), source, value });
       while (held.size > DRAFT_MEMORY_MAX) held.delete(held.keys().next().value as string);
@@ -243,6 +243,7 @@ function mailFollowupsClient() {
           connection: box.connection,
           source: input.source,
           ...(draft.replyAll ? { reply_all: true } : {}),
+          ...(draft.handOver ? { hand_over: true } : {}),
         },
       }),
     }).catch(() => { throw new SendRefused(NOT_SENT); });
@@ -445,6 +446,7 @@ function mailFollowupsClient() {
         body: z.string().max(12000),
         cc: z.array(z.string().email()).max(20).optional(),
         reply_all_cc: z.array(z.string().email()).max(20).optional(),
+        hand_over: z.boolean().optional(),
         suggestions: z.array(z.object({ label: z.string().min(1).max(40), body: z.string().min(1).max(12000) })).max(3).optional(),
         missing: z.array(z.string().max(240)).max(3).optional(),
       });
@@ -465,6 +467,9 @@ function mailFollowupsClient() {
         subject: result.subject,
         body: result.body,
         ...(extra.replyAll ? { cc: result.cc ?? [], replyAll: true } : {}),
+        // The pod found that the owner is taking over: the reply goes to the person waiting, with the
+        // people already on the email, and is sent the same way.
+        ...(result.hand_over ? { cc: result.cc ?? [], handOver: true } : {}),
       };
       draftMemory.remember(memoKey, source, { draft: written, notes });
       return written;
