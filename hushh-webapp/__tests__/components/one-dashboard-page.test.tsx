@@ -59,18 +59,28 @@ describe("Scheduled tasks placement", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     render(<OneDashboardPage userId="owner" />);
     expect(screen.queryByRole("button", { name: "Scheduled tasks" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Open KYC" })).toBeNull();
     expect(schedule.hosting).not.toHaveBeenCalled();
     expect(schedule.status).not.toHaveBeenCalled();
   });
-  it("shows KYC and hides Goals and Scheduled tasks on UAT", () => {
+  it("hides both Goals and the retired Scheduled tasks button beside the view toggle on UAT", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
     render(<OneDashboardPage userId="owner" />);
     expect(screen.queryByRole("link", { name: "Open Goals" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Scheduled tasks" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Location" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open KYC" })).toHaveAttribute("href", "/one/identity-verification");
     expect(schedule.status).not.toHaveBeenCalled();
+  });
+  it("shows the KYC route on UAT", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    render(<OneDashboardPage userId="owner" />);
+    expect(screen.getByRole("link", { name: "Open KYC" })).toHaveAttribute(
+      "href", ROUTES.ONE_IDENTITY_VERIFICATION,
+    );
+  });
+  it("hides the KYC route in production", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    render(<OneDashboardPage userId="owner" />);
+    expect(screen.queryByRole("link", { name: "Open KYC" })).toBeNull();
   });
   it("uses Goals as the dashboard entry on Dev without opening the legacy schedule panel", () => {
     render(<OneDashboardPage userId="owner" />);
