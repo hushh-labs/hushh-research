@@ -560,12 +560,13 @@ export function SaveMySoul() {
     try {
       await OneLocationService.stopEmergencySos(vaultOwnerToken);
       clearSosIncident();
-      setIncident(null);
-      setVoiceSos(null);
-      setTapDelivery(null);
       morphyToast.success(
         "Save My Soul stopped. Your live location is no longer shared.",
       );
+      if (!mountedRef.current) return;
+      setIncident(null);
+      setVoiceSos(null);
+      setTapDelivery(null);
       await load({ invalidate: true });
     } catch (caught) {
       morphyToast.error(

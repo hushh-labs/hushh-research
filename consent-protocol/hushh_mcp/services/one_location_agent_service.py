@@ -13211,14 +13211,20 @@ class OneLocationAgentService:
                 _identity_notification_label(self._identity_row(owner_user_id)) if rows else ""
             )
             revoked_notifications: list[tuple[str, str, str]] = []
+            recipient_labels: dict[str, str] = {}
             for row in rows:
                 grant_id = str(row.get("id") or "")
                 recipient_user_id = str(row.get("recipient_user_id") or "") or None
                 if not grant_id:
                     continue
-                recipient_label = _identity_notification_label(
-                    self._identity_row(recipient_user_id) if recipient_user_id else None
-                )
+                if recipient_user_id:
+                    if recipient_user_id not in recipient_labels:
+                        recipient_labels[recipient_user_id] = _identity_notification_label(
+                            self._identity_row(recipient_user_id)
+                        )
+                    recipient_label = recipient_labels[recipient_user_id]
+                else:
+                    recipient_label = _identity_notification_label(None)
                 self._insert_event(
                     owner_user_id=owner_user_id,
                     actor_user_id=owner_user_id,
