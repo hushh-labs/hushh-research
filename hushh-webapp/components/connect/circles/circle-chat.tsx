@@ -662,14 +662,29 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     sendLock.current = true; setSending(true); setError(null);
     let sealed = pending;
     let local = outgoingRef.current;
-    // Keep every outbound message visible while sealing/sending. Text-only
-    // messages need the same retryable local state as image messages; only
-    // the image preview itself needs a local File.
-    if (text.trim() || file?.type.startsWith("image/")) {
+    // Keep every outbound message visible while sealing/sending — including
+    // captionless video/document uploads — so transcript reconciliation can
+    // clear pending/unconfirmed lock state if an uncertain POST committed.
+    const attachmentKind = file
+      ? file.type.startsWith("image/")
+        ? ("photo" as const)
+        : file.type.startsWith("video/")
+          ? ("video" as const)
+          : ("document" as const)
+      : undefined;
+    if (text.trim() || file) {
       local = local ? { ...local, delivery: "sending" } : {
         id: crypto.randomUUID(), clientMessageId: "", senderUserId: session.userId, senderName: "You",
-        createdAt: new Date().toISOString(), content: { text: text.trim(), ...(file?.type.startsWith("image/") ? { attachment: { kind: "photo" as const, type: file.type, name: file.name.slice(0, 160) } } : {}) },
-        failed: false, ...(file?.type.startsWith("image/") ? { localImage: file } : {}), delivery: "sending",
+        createdAt: new Date().toISOString(),
+        content: {
+          text: text.trim(),
+          ...(file && attachmentKind
+            ? { attachment: { kind: attachmentKind, type: file.type, name: file.name.slice(0, 160) } }
+            : {}),
+        },
+        failed: false,
+        ...(attachmentKind === "photo" && file ? { localImage: file } : {}),
+        delivery: "sending",
       };
       local.clientMessageId ||= local.id;
       outgoingRef.current = local; setOutgoing(local);
