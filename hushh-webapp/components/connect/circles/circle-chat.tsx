@@ -257,8 +257,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const [validFile, setValidFile] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<SealedChatMessage | null>(null);
+  const pendingRef = useRef<SealedChatMessage | null>(null);
   const [outgoing, setOutgoing] = useState<OutgoingChatMessage | null>(null);
   const outgoingRef = useRef<OutgoingChatMessage | null>(null);
+  const updatePending = useCallback((next: SealedChatMessage | null) => {
+    pendingRef.current = next;
+    setPending(next);
+  }, []);
   const sendAttempt = useRef<{ id: string | null; confirmed: boolean } | null>(null);
   const thumbnailRef = useRef<{ file: File; thumbnail?: ChatImageThumbnail } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -315,12 +320,25 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   useChatAlertVisibility(visible && !loading && !readingBlocked && !blockingLayer && !actionRequest && viewers.size === 0
     ? `circle-chat:${session.circleId}` : null, transcript);
 
+  const clearOutgoingComposition = useCallback(() => {
+    outgoingRef.current = null;
+    setOutgoing(null);
+    updatePending(null);
+    setText("");
+    setReply(null);
+    setFile(null);
+    setValidFile(null);
+    thumbnailRef.current = null;
+    setPickerDismissSignal((value) => value + 1);
+    clearFileInputs();
+  }, [clearFileInputs, updatePending]);
+
   const retireDraft = persistedDraft.retire;
   const fail = useCallback((err: unknown) => {
     if (!active.current) return;
-    if (unavailable(err)) { void retireDraft().catch(() => undefined); active.current = false; clearFileInputs(); setMessages([]); messagesRef.current = []; targetsRef.current.clear(); setReplyTargets(new Map()); setReply(null); setActionRequest(null); outgoingRef.current = null; thumbnailRef.current = null; setOutgoing(null); setText(""); setFile(null); setValidFile(null); setPending(null); onRevokedRef.current(); }
+    if (unavailable(err)) { void retireDraft().catch(() => undefined); active.current = false; clearFileInputs(); setMessages([]); messagesRef.current = []; targetsRef.current.clear(); setReplyTargets(new Map()); setReply(null); setActionRequest(null); outgoingRef.current = null; thumbnailRef.current = null; setOutgoing(null); setText(""); setFile(null); setValidFile(null); updatePending(null); onRevokedRef.current(); }
     else setError(errorText(err));
-  }, [retireDraft, clearFileInputs]);
+  }, [retireDraft, clearFileInputs, updatePending]);
   const decrypt = useCallback(async (items: ChatMessage[]) => Promise.all(items.map(async (message) => {
     if (message.deletedForEveryoneAt) { decryptFailures.current.delete(message.sequence); return { ...message, content: null, failed: false, hasImage: false, reactions: [] }; }
     const current = () => {
@@ -384,16 +402,19 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       // A delayed POST can arrive after a newer receipt refresh. Transcript
       // receipt pages remain authoritative, including recipient erasure.
       const local = outgoingRef.current;
+      const pendingMessage = pendingRef.current;
       const attempt = sendAttempt.current;
       if (attempt?.id && item.senderUserId === session.userId && attempt.id === item.clientMessageId) attempt.confirmed = true;
-      const matchesOutgoing = local && item.senderUserId === session.userId && item.clientMessageId === local.clientMessageId;
+      const matchesOutgoing = Boolean(
+        item.senderUserId === session.userId &&
+          ((local && item.clientMessageId === local.clientMessageId) ||
+            (pendingMessage && item.clientMessageId === pendingMessage.clientMessageId)),
+      );
       existing.set(item.id, { ...previous, ...item, receipt: previous?.receipt ?? item.receipt,
         reactions: item.deletedForEveryoneAt ? [] : previous?.reactions ?? item.reactions,
-        localImage: item.deletedForEveryoneAt ? undefined : previous?.localImage ?? (matchesOutgoing ? local.localImage : undefined) });
+        localImage: item.deletedForEveryoneAt ? undefined : previous?.localImage ?? (matchesOutgoing ? local?.localImage : undefined) });
       if (matchesOutgoing) {
-        outgoingRef.current = null; setOutgoing(null); setPending(null); setText(""); setReply(null); setFile(null); setValidFile(null); thumbnailRef.current = null;
-        setPickerDismissSignal((value) => value + 1);
-        clearFileInputs();
+        clearOutgoingComposition();
       }
     }
     const merged = [...existing.values()].sort((a, b) => a.sequence - b.sequence);
@@ -421,7 +442,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     if (items.length && atBottomRef.current) requestAnimationFrame(() => {
       if (active.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
     });
-  }, [session.userId, accepts, clearFileInputs]);
+  }, [session.userId, accepts, clearOutgoingComposition]);
   const reconcile = useCallback(async (signal?: AbortSignal) => {
     const selected = [replyRef.current, actionRef.current?.message].filter((item): item is OpenMessage => Boolean(item));
     const loaded = new Map([...selected.map((item) => [item.id, item] as const), ...messagesRef.current.map((item) => [item.id, item] as const), ...targetsRef.current]);
@@ -702,7 +723,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         local = { ...local, id: sealed.clientMessageId, clientMessageId: sealed.clientMessageId };
         outgoingRef.current = local; setOutgoing(local);
       }
-      setPending(sealed);
+      updatePending(sealed);
       const retiredDraft = await persistedDraft.retire();
       if (!active.current || !persistedDraft.isCurrent()) { persistedDraft.preserve(text, retiredDraft ?? undefined); return; }
       const sent = await CircleChatService.send(session, sealed);
@@ -711,9 +732,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       atBottomRef.current = true;
       setAtBottom(true);
       append(await decrypt([sent]));
-      setPending(null); setText(""); setReply(null); setFile(null); setValidFile(null); thumbnailRef.current = null;
-      outgoingRef.current = null; setOutgoing(null); setPickerDismissSignal((value) => value + 1);
-      clearFileInputs();
+      clearOutgoingComposition();
     } catch (err) {
       if (!active.current) return;
       // The transcript can confirm delivery before an uncertain POST settles.
@@ -723,7 +742,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       if (["CIRCLE_CHAT_ROSTER_CHANGED", "CIRCLE_CHAT_RETRY_CONFLICT"].includes(apiErrorCode(err) ?? "")
           || err instanceof ApiError && [413, 422].includes(err.status) || !sealed) {
         if (!unavailable(err)) persistedDraft.preserve(text);
-        setPending(null); outgoingRef.current = null; setOutgoing(null);
+        updatePending(null); outgoingRef.current = null; setOutgoing(null);
       } else if (active.current && local) {
         const uncertain: OutgoingChatMessage = { ...local, delivery: "unconfirmed" };
         outgoingRef.current = uncertain; setOutgoing(uncertain);
