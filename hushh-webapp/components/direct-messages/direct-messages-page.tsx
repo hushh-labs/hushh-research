@@ -1566,13 +1566,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setSettledReadScopes(handoffScopes);
       router.replace(href, { scroll: false });
     } catch (error) {
-      const definiteRefusal = error instanceof DirectMessagesServiceRequestError && [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status);
+      const preflightRefusal =
+        !attempt.unconfirmed ||
+        (error instanceof DirectMessagesServiceRequestError && error.preflight);
+      const definiteRefusal =
+        preflightRefusal ||
+        (error instanceof DirectMessagesServiceRequestError &&
+          [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status));
       if (error instanceof MessageDraftSessionExpiredError && generation === selectionGeneration.current
           && ownerRef.current === userId && selectionRef.current === routeSelection) {
         setComposerError(error.message); return;
       }
       if (!isCurrent()) {
-        if (!definiteRefusal) persistedDraft.preserve(content, retiredDraft ?? undefined);
+        if (preflightRefusal && sendAttempts.current.get(draftScope) === attempt) {
+          sendAttempts.current.delete(draftScope);
+        }
+        if (!definiteRefusal || preflightRefusal) {
+          persistedDraft.preserve(content, retiredDraft ?? undefined);
+        }
         return;
       }
       if (definiteRefusal && sendAttempts.current.get(draftScope) === attempt) sendAttempts.current.delete(draftScope);
@@ -1581,13 +1592,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setUnconfirmedDraft(definiteRefusal ? null : content);
       setDraft(content);
       setComposerError(
-        reply
-          ? "Couldn’t send this reply. Your message is ready to try again."
-          : "Couldn’t send this message. Your draft is ready to try again.",
+        error instanceof DirectMessagesServiceRequestError && error.preflight && error.message.trim()
+          ? error.message
+          : reply
+            ? "Couldn’t send this reply. Your message is ready to try again."
+            : "Couldn’t send this message. Your draft is ready to try again.",
       );
-      // A 403/409 is authoritative: redraw the thread as read-only instead of
-      // leaving a stale connected composer visible.
-      void loadThread({ preserveMessages: true });
+      if (!preflightRefusal) {
+        // A 403/409 is authoritative: redraw the thread as read-only instead of
+        // leaving a stale connected composer visible.
+        void loadThread({ preserveMessages: true });
+      }
     } finally {
       if (sendingSelections.current.get(draftScope) === sendLease) {
         sendingSelections.current.delete(draftScope);
