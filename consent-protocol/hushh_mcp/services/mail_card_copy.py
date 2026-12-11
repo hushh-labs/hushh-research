@@ -78,6 +78,41 @@ def has_relative_day(text: str) -> bool:
     return bool(_RELATIVE_DAY.search(text or ""))
 
 
+# What a sentence leaves hanging once its day word is cut out ("Pay the invoice by" after "tomorrow").
+_DANGLING_TAIL = re.compile(
+    r"(?:\s+(?:by|on|before|until|till|for|due|at|is|are|was|were))+\s*$", re.IGNORECASE
+)
+
+
+def without_relative_day(text: str) -> str:
+    """The text with every day-relative word taken out and nothing left hanging, or "" when none is left.
+
+    A title is read days after it was written, so "Pay the Acme invoice tomorrow" cannot stay as it is.
+    The words around it are kept: "Pay the Acme invoice". A title that was only the day word is empty.
+    """
+    cut = _RELATIVE_DAY.sub(" ", text or "")
+    cut = " ".join(cut.split())
+    cut = _DANGLING_TAIL.sub("", cut)
+    cut = cut.strip(" \t-–—:;,.")
+    if len(cut) < 3:
+        return ""
+    return cut[:1].upper() + cut[1:]
+
+
+# A sender that is a machine, by the name before the @. A reply to it goes nowhere or into a bin.
+_AUTOMATED_LOCAL = re.compile(
+    r"^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|noreply|mailer[-_.]?daemon|postmaster|bounces?"
+    r"|notifications?|auto[-_.]?(?:mailer|reply|notify)|automated)(?:[-_.+][\w.+-]*)?$",
+    re.IGNORECASE,
+)
+
+
+def is_automated_sender(address: str | None) -> bool:
+    """True for a no-reply, notification or mailer address: nobody reads a reply sent back to it."""
+    local = str(address or "").strip().split("@", 1)[0]
+    return bool(local) and bool(_AUTOMATED_LOCAL.match(local))
+
+
 def _figure_key(amount: str) -> str:
     match = _DIGITS.search(amount.replace(",", ""))
     return match.group(0) if match else ""
@@ -127,19 +162,23 @@ def compose_summary(
 ) -> str:
     """The line when the model's own is missing or unfinished: only facts the mail proved.
 
-    "Asked by Acme Corp · Rs. 8,400 · Due 15 December". When the mail states no amount and no date it
-    says so, which is itself the truth the owner needs ("no amount or date was given").
+    "Asked by Acme Corp for Rs. 8,400, due 15 December." It is one finished sentence, never a row of
+    fragments. When the mail states no amount and no date it says so, which is itself the truth the owner
+    needs ("no amount or date was given").
     """
     who = " ".join(person.split())[:40] or "Someone"
     lead = f"{'Promised' if kind == 'follow_up' else 'Asked'} by {who}"
-    facts = [*amounts]
+    if amounts:
+        lead += " for " + " and ".join(amounts)
+    when: list[str] = []
     if term:
-        facts.append(term)
+        when.append(term)
     if due_label:
-        facts.append(due_label)
-    if not facts:
-        facts.append("No amount or date stated")
-    return clip_at_boundary(" · ".join([lead, *facts]), SUMMARY_MAX)
+        label = " ".join(due_label.split())
+        when.append(label[:1].lower() + label[1:])
+    if not amounts and not when:
+        return clip_at_boundary(f"{lead}, with no amount or date stated.", SUMMARY_MAX)
+    return clip_at_boundary(", ".join([lead, *when]) + ".", SUMMARY_MAX)
 
 
 def compose_reason(*, person: str, kind: str, asked_on: date, due_label: str | None) -> str:

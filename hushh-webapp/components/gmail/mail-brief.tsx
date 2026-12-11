@@ -85,6 +85,18 @@ function draftIntent(hint: ((request: DraftRequest) => void) | undefined, reques
   };
 }
 
+/** Same hint for opening a card's email: the pointer arrives, the key focus lands, a finger goes down. */
+function openIntent(hint: ((sourceId: string) => void) | undefined, sourceId: string) {
+  if (!hint) return {};
+  return {
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse") hint(sourceId);
+    },
+    onPointerDown: () => hint(sourceId),
+    onFocus: () => hint(sourceId),
+  };
+}
+
 export function AttentionCard({
   scope,
   item,
@@ -95,6 +107,7 @@ export function AttentionCard({
   onWhy,
   onDraft,
   onDraftIntent,
+  onOpenIntent,
   onMore,
 }: {
   /** Which surface this card is on, so the same item on two retained panes never shares an id. */
@@ -108,6 +121,8 @@ export function AttentionCard({
   onDraft: (request: DraftRequest) => void;
   /** The owner is reaching for the draft button (hover, focus, the start of a tap). Only a hint. */
   onDraftIntent?: (request: DraftRequest) => void;
+  /** The owner is reaching for the card's email. Only a hint, so it can be read ahead. */
+  onOpenIntent?: (sourceId: string) => void;
   /** Opens the card's "…" menu. Surfaces that offer none leave it out and the card is unchanged. */
   onMore?: (item: AttentionItem) => void;
 }) {
@@ -159,7 +174,7 @@ export function AttentionCard({
         <MailOriginTag origin={item.origin} />
         <h3 id={titleId} className={styles.cardTitle}>
           {item.title}
-          <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} />
+          <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} {...openIntent(onOpenIntent, item.action.sourceId)} />
         </h3>
         {item.summary ? (
           <p className={styles.cardSummary} data-testid="attention-summary">
@@ -448,6 +463,8 @@ export type MailBriefSectionsProps = {
   onDraft: (request: DraftRequest) => void;
   /** The owner is reaching for a draft button; the shared path uses it to have the reply ready. */
   onDraftIntent?: (request: DraftRequest) => void;
+  /** The owner is reaching for a card's email; the private path reads it ahead. */
+  onOpenIntent?: (sourceId: string) => void;
   onOpenReceipt: (findingId: string) => void;
   onOpenFollowups: () => void;
   onRetry: () => void;
@@ -562,6 +579,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                 onWhy={props.onWhy}
                 onDraft={props.onDraft}
                 onDraftIntent={props.onDraftIntent}
+                onOpenIntent={props.onOpenIntent}
                 {...(props.cardActions ? { onMore: setMenuCard } : {})}
               />
             ))}
