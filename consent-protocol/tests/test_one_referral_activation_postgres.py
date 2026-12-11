@@ -14,7 +14,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from hushh_mcp.operons.referral_scoring.mail_witness import (
     MailWitnessRefused,
@@ -392,7 +392,10 @@ def witness(referral_database, monkeypatch):
     return db, value, signature
 
 
-def test_concurrent_claims_and_receipt_replays_never_duplicate_send_or_completion(witness):
+@pytest.mark.parametrize("message_id", ["message_123", "m" * 256])
+def test_concurrent_claims_and_receipt_replays_never_duplicate_send_or_completion(
+    witness, message_id
+):
     db, value, signature = witness
 
     def claim():
@@ -410,8 +413,8 @@ def test_concurrent_claims_and_receipt_replays_never_duplicate_send_or_completio
             value,
             WITNESS,
             state="accepted",
-            message_id="message_123",
-            effect_key=effect_key(SUBJECT, "message_123"),
+            message_id=message_id,
+            effect_key=effect_key(SUBJECT, message_id),
             completed_at=completed,
         )
 
@@ -451,6 +454,21 @@ def test_concurrent_claims_and_receipt_replays_never_duplicate_send_or_completio
             c.execute(text("SELECT count(*) FROM one_referral_mail_witness_optins")).scalar_one()
             == 0
         )
+
+
+@pytest.mark.parametrize(
+    "message_id",
+    ["", "m" * 257, "message/invalid", "message\ninvalid", "message\n", "m\u00e9ssage"],
+)
+def test_database_refuses_invalid_provider_message_ids(witness, message_id):
+    db, value, signature = witness
+    store.claim(value, WITNESS, signature)
+    with pytest.raises(IntegrityError):
+        with db.begin() as c:
+            c.execute(
+                text("UPDATE one_referral_mail_witness_operations SET message_id=:message_id"),
+                {"message_id": message_id},
+            )
 
 
 @pytest.mark.parametrize("revocation", ["device", "binding", "placement", "optin", "expired"])

@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS one_referral_mail_witness_operations (
   expires_at TIMESTAMPTZ NOT NULL,
   dispatched_at TIMESTAMPTZ,
   completed_at TIMESTAMPTZ,
-  message_id TEXT CHECK (message_id IS NULL OR message_id ~ '^[A-Za-z0-9_-]{1,256}$'),
+  message_id TEXT CHECK (message_id IS NULL OR (length(message_id) BETWEEN 1 AND 256 AND message_id !~ '[^A-Za-z0-9_-]')),
   effect_key TEXT CHECK (effect_key IS NULL OR effect_key ~ '^gmail-effect:[a-f0-9]{64}:[a-f0-9]{64}$'),
   witness_email TEXT,
   UNIQUE(user_id,proposal_id),
