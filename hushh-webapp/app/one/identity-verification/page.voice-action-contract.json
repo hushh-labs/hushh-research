@@ -1,0 +1,117 @@
+{
+  "schema_version": "kai.local_action_contract.v1",
+  "surface_id": "identity_verification",
+  "surface_title": "Identity verification",
+  "orchestration": {
+    "trust_boundary": "consent",
+    "delegation_policy": "one_action_gate"
+  },
+  "docs_references": ["app/one/identity-verification/identity-verification-page-client.tsx"],
+  "defaults": {
+    "reachability": {
+      "active_personas": ["investor", "ria"]
+    }
+  },
+  "actions": [
+    {
+      "action_id": "identity_verification.open",
+      "label": "Open KYC",
+      "meaning": "Opens optional U.S. identity verification from the signed-in One roster when the KYC tile is available.",
+      "aliases": [],
+      "search_keywords": [],
+      "reachability": {
+        "routes": ["/one"],
+        "screens": ["one_agents"],
+        "hidden_navigable": false,
+        "navigation_prerequisites": ["The KYC tile is visible in the enabled build."]
+      },
+      "guard_ids": ["auth_signed_in", "manual_user_execution"],
+      "risk_level": "low",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Opening the KYC tile is an owner gesture gated by roster availability.",
+        "intended_handler": "OneAgentRosterBody"
+      },
+      "control_ids": ["open_identity_verification_from_roster"],
+      "state_exposure": [],
+      "docs_references": ["components/dashboard/one-agent-roster.tsx"],
+      "speaker_persona": "one"
+    },
+    {
+      "action_id": "identity_verification.continue",
+      "label": "Continue to Stripe",
+      "meaning": "Starts or resumes Stripe-hosted verification after the owner chooses to continue.",
+      "aliases": [],
+      "search_keywords": [],
+      "reachability": {
+        "routes": ["/one/identity-verification"],
+        "screens": ["identity_verification"],
+        "hidden_navigable": false,
+        "navigation_prerequisites": ["The owner is signed in and the Stripe button is visible."]
+      },
+      "guard_ids": ["auth_signed_in", "manual_user_execution"],
+      "risk_level": "high",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Only the visible owner-operated button may open Stripe.",
+        "intended_handler": "continueToStripe"
+      },
+      "control_ids": ["identity_verification_continue"],
+      "state_exposure": [],
+      "docs_references": ["app/one/identity-verification/identity-verification-page-client.tsx"],
+      "speaker_persona": "one"
+    },
+    {
+      "action_id": "identity_verification.check_status",
+      "label": "Check status",
+      "meaning": "Refreshes the signed-in owner's identity verification status.",
+      "aliases": [],
+      "search_keywords": [],
+      "reachability": {
+        "routes": ["/one/identity-verification"],
+        "screens": ["identity_verification"],
+        "hidden_navigable": false,
+        "navigation_prerequisites": ["The Check status button is visible."]
+      },
+      "guard_ids": ["auth_signed_in", "manual_user_execution"],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The screen requests a fresh authenticated status read when the owner taps Check status.",
+        "intended_handler": "checkStatus"
+      },
+      "control_ids": ["identity_verification_check_status"],
+      "state_exposure": [],
+      "docs_references": ["app/one/identity-verification/identity-verification-page-client.tsx"],
+      "speaker_persona": "one"
+    },
+    {
+      "action_id": "identity_verification.leave",
+      "label": "Back to One",
+      "meaning": "Leaves optional identity verification for the One roster without advancing the check.",
+      "aliases": [],
+      "search_keywords": [],
+      "reachability": {
+        "routes": ["/one/identity-verification"],
+        "screens": ["identity_verification"],
+        "hidden_navigable": false,
+        "navigation_prerequisites": []
+      },
+      "guard_ids": ["auth_signed_in"],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one"
+      },
+      "control_ids": ["identity_verification_leave"],
+      "state_exposure": [],
+      "docs_references": ["app/one/identity-verification/identity-verification-page-client.tsx"],
+      "speaker_persona": "one"
+    }
+  ]
+}

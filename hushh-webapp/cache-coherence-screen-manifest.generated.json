@@ -10,16 +10,16 @@
     "cache_reference": "../docs/development/contracts/cache-coherence.md"
   },
   "summary": {
-    "total_screens": 168,
-    "physical_page_count": 167,
-    "route_contract_count": 168,
-    "surface_map_count": 168,
+    "total_screens": 169,
+    "physical_page_count": 168,
+    "route_contract_count": 169,
+    "surface_map_count": 169,
     "class_counts": {
       "public/auth-split": 1,
       "redirect/alias": 50,
       "vault-backed": 68,
       "hidden flow": 23,
-      "auth/pre-vault": 5,
+      "auth/pre-vault": 6,
       "RIA/provider": 8,
       "realtime/SSE": 3,
       "PKM-secure": 9,
@@ -2191,6 +2191,53 @@
       },
       "findings": [
         "no local cache primitive detected in page/contract source"
+      ]
+    },
+    {
+      "route": "/one/identity-verification",
+      "page_file": "app/one/identity-verification/page.tsx",
+      "route_contract_mode": "standard",
+      "screen_class": "auth/pre-vault",
+      "cache_policy": "memory-only",
+      "cache_keys": [
+        "IDENTITY_VERIFICATION"
+      ],
+      "resource_classes": [
+        "user_metadata"
+      ],
+      "sensitivity_class": "user-metadata",
+      "ttl_class": "60 seconds in owner-session memory; private/no-store HTTP",
+      "warm_source": "Owner- and auth-generation-scoped memory snapshot from the status endpoint",
+      "refresh_trigger": "Forced read on entry, Stripe return and explicit retry; bounded polling for pending verification",
+      "mutation_invalidator": "CacheService owner purge and auth-generation fences",
+      "best_available_ux_path": [
+        "fresh memory",
+        "cold loader"
+      ],
+      "readiness_kpis": [
+        "route_readiness_completed",
+        "cache_resource_resolved",
+        "route_refresh_completed"
+      ],
+      "realtime_policy": "not realtime",
+      "reviewer_fixture": "/one/identity-verification",
+      "surface_map_present": true,
+      "route_contract_present": true,
+      "evidence": {
+        "cache_service": true,
+        "use_stale_resource": false,
+        "device_cache": false,
+        "secure_cache": false,
+        "cache_sync": false,
+        "resource_wrapper": false,
+        "direct_fetch": false,
+        "api_service": false,
+        "hushh_loader": false,
+        "sse_or_streaming": false,
+        "native_beacon": false
+      },
+      "findings": [
+        "review native route beacon coverage"
       ]
     },
     {
@@ -7561,5 +7608,5 @@
       ]
     }
   ],
-  "content_sha256": "6431d54f164870de2d5945ffc1f49d238f4e19ad127ee96ceca8d022b67cb1c6"
+  "content_sha256": "14ef6ef1d2ca2f95e430722b97a2f317d1215b821e4e9bc83a7b4760815550ab"
 }

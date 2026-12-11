@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 486,
-  "expected_schema_head": 486,
+  "expected_migration_version": 487,
+  "expected_schema_head": 487,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -547,6 +547,11 @@
       "public_person_ref",
       "public_profile_status",
       "role_label",
+      "stripe_identity_error_code",
+      "stripe_identity_mode",
+      "stripe_identity_session_id",
+      "stripe_identity_status",
+      "stripe_identity_verified_at",
       "updated_at",
       "user_id"
     ],

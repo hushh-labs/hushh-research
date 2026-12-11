@@ -40,6 +40,7 @@ from .gmail_delivery import router as gmail_delivery_router
 from .gmail_information_requests import router as gmail_information_requests_router
 from .google import router as google_router
 from .hosted_memory_pilot import router as hosted_memory_pilot_router
+from .identity_verification import router as identity_verification_router
 from .information_chat import router as information_chat_router
 from .information_exchange import router as information_exchange_router
 from .information_requests import router as information_requests_router
@@ -146,6 +147,7 @@ router.include_router(location_chat_router)
 router.include_router(location_chat_plans_router)
 router.include_router(location_settings_router)
 router.include_router(lifecycle_reminders_router)
+router.include_router(identity_verification_router)
 router.include_router(information_chat_router)
 router.include_router(information_requests_router)
 router.include_router(insurance_agents_router)

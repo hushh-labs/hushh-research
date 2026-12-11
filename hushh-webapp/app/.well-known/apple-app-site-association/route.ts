@@ -44,6 +44,7 @@ export const SUBAGENT_DEEP_LINK_PATHS = [
   "/one/todos",
   "/one/goals",
   "/one/kyc",
+  "/one/identity-verification",
   "/one/connected-systems",
   "/one/marketplace",
   "/one/setup/*",

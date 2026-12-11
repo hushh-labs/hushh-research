@@ -3644,6 +3644,66 @@
       "thread_and_consent_contract": null
     },
     {
+      "route": "/one/identity-verification",
+      "page_file": "app/one/identity-verification/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "app/one/identity-verification/identity-verification-page-client.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageHeaderRegion",
+          "AppPageContentRegion",
+          "PageHeader",
+          "SurfaceStack"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.identity_verification",
+          "purpose": "Explain optional U.S. identity verification and show the signed-in owner's verification status.",
+          "screen": "identity_verification",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain that the identity verification screen is available in enabled builds for signed-in owners.",
+            "cancelled": "Respect the owner's choice to leave the verification screen.",
+            "failed": "Point to the visible status or retry control and keep provider input on Stripe.",
+            "timeout": "The owner can check status again or return later.",
+            "callback_error": "Check the signed-in owner's status using the visible status control.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Only a verified result from the authenticated status endpoint confirms identity verification.",
+          "next_route": "/one",
+          "return_policy": "external_callback",
+          "out_of_scope_behavior": "Keep government ID, selfie and Social Security number collection on Stripe. Do not request these in One."
+        }
+      },
+      "native": null,
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": "app/one/identity-verification/page.voice-action-contract.json",
+      "voice_action_contract_ids": [
+        "identity_verification.check_status",
+        "identity_verification.continue",
+        "identity_verification.leave",
+        "identity_verification.open"
+      ],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
       "route": "/one/kai",
       "page_file": "app/one/kai/page.tsx",
       "physical_page_exists": true,
@@ -11711,5 +11771,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "f0dd5d5ac6f4dac069242834c92069e32806b17db0b54f969b3fad8ac518ca70"
+  "content_sha256": "563a06ee8fe84f70d69d70a6e2d78a9df521f4c8940905dde628af2354c8891e"
 }
