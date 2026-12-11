@@ -1,6 +1,6 @@
 manifest_version: 2
 id: agent_identity_verification
-name: KYC
+name: Identity Verification
 version: 1.0.0
 status: experimental
 description: US profile identity verification with Stripe-hosted government ID, selfie, and SSN checks.

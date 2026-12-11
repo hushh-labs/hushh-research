@@ -2771,7 +2771,7 @@
       "manifest_path": "consent-protocol/hushh_mcp/agents/identity_verification/agent.yaml",
       "manifest_version": 2,
       "model": "gemini-4-hydrogen",
-      "name": "KYC",
+      "name": "Identity Verification",
       "native_requirements": [],
       "one_exposure": null,
       "optional_scopes": [],
