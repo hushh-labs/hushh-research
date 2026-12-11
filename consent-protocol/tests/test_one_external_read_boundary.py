@@ -1511,6 +1511,35 @@ async def test_receipt_questions_run_the_real_one_email_path_and_never_read_gmai
         await runner.close()
 
 
+def test_dev_goal_draft_is_the_only_goal_tool_admitted_after_connector_read(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_PROBE_UNTRUSTED
+    from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+
+    context = SimpleNamespace(
+        invocation_id="read",
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            STATE_EXTERNAL_READ: "read",
+            STATE_EXTERNAL_READ_CONTINUATION: "read",
+        },
+    )
+    exact = FunctionTool(propose_goal_plan)
+
+    def same_name():
+        raise AssertionError("Never executed")
+
+    same_name.__name__ = "propose_goal_plan"
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    assert before_external_read_tool(exact, {}, context) is None
+    assert before_external_read_tool(FunctionTool(same_name), {}, context)["status"] == "blocked"
+    context.state[STATE_PROBE_UNTRUSTED] = "read"
+    assert before_external_read_tool(exact, {}, context)["status"] == "blocked"
+    context.state.pop(STATE_PROBE_UNTRUSTED)
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert before_external_read_tool(exact, {}, context)["status"] == "blocked"
+
+
 def test_calendar_invitation_continuation_admits_only_exact_client_review_tool():
     from hushh_mcp.agents.calendar.tools import open_calendar_invitation
 

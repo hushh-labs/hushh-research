@@ -75,7 +75,7 @@ import type { LocationConversationScope } from "@/lib/agent/main-chat-location-c
 
 export type AgentMessage = {
   compactActivityReceipts?: CompactActivityReceipt[];
-  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[] };
+  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[]; question?: string };
   locationChatProposal?: MainLocationProposal;
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
