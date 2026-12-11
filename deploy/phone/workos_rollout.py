@@ -38,6 +38,7 @@ SOURCE_ANCHOR = "134c748d842655bd21fd47fc8e65a6146c93198a"
 # Before the first membership/profile-token source existed (05:04:46 UTC).
 HISTORY_START = "2026-10-26T05:00:00Z"
 LIMIT = 500
+AUDIT_DOCUMENT_MAX_BYTES = 16 * 1024 * 1024
 TARGETS = {
     "hushh-pda-dev": ("hushh-pda-dev:us-central1:hushh-dev-pg", "postgres"),
     "hushh-pda-uat": ("hushh-pda-uat:us-central1:hushh-uat-pg", "postgres"),
@@ -118,10 +119,7 @@ def _capable(
             or (
                 project == "hushh-pda"
                 and sha
-                in (
-                    published_production_tag_shas(ROOT)
-                    | published_emergency_branch_shas(ROOT)
-                )
+                in (published_production_tag_shas(ROOT) | published_emergency_branch_shas(ROOT))
             )
         )
     ):
@@ -149,9 +147,7 @@ def revision_inventory(
     project=None,
     emergency_sha: str | None = None,
 ) -> dict[str, dict]:
-    check = check or (
-        lambda sha: _capable(sha, restoration_sha, emergency_sha, project)
-    )
+    check = check or (lambda sha: _capable(sha, restoration_sha, emergency_sha, project))
     if not isinstance(rows, list) or not rows or len(rows) >= LIMIT:
         raise ValueError("workos_revision_inventory_incomplete")
     result = {}
@@ -161,9 +157,7 @@ def revision_inventory(
         labels = metadata.get("labels") or {}
         if (
             not isinstance(name, str)
-            or not re.fullmatch(
-                rf"{re.escape(service)}-[a-z0-9-]{{1,{62 - len(service)}}}", name
-            )
+            or not re.fullmatch(rf"{re.escape(service)}-[a-z0-9-]{{1,{62 - len(service)}}}", name)
             or name in result
             or labels.get("serving.knative.dev/service") != service
         ):
@@ -188,17 +182,13 @@ def revision_inventory(
         sha = _source(labels, check)
         containers = spec.get("containers") or []
         if container_name:
-            containers = [
-                row for row in containers if row.get("name") == container_name
-            ]
+            containers = [row for row in containers if row.get("name") == container_name]
         if len(containers) != 1:
             raise ValueError("workos_revision_container_unknown")
         entries = containers[0].get("env") or []
         flags = [item for item in entries if item.get("name") == flag]
         closed = (
-            len(flags) == 1
-            and flags[0].get("value") == "false"
-            and "valueFrom" not in flags[0]
+            len(flags) == 1 and flags[0].get("value") == "false" and "valueFrom" not in flags[0]
         )
         capable = check(sha)
         if capable and not closed:
@@ -227,8 +217,7 @@ def _audit_templates(
         svc = request.get("service")
         tmpl = svc.get("template") if isinstance(svc, dict) else None
         if (
-            request.get("@type")
-            != "type.googleapis.com/google.cloud.run.v2.UpdateServiceRequest"
+            request.get("@type") != "type.googleapis.com/google.cloud.run.v2.UpdateServiceRequest"
             or not set(request).issubset({"@type", "service", "updateMask"})
             or not isinstance(svc, dict)
             or not isinstance(tmpl, dict)
@@ -261,10 +250,7 @@ def _audit_templates(
     methods = (
         METHODS
         if kind == "Service"
-        else {
-            method.replace("Services", "Jobs").replace("Service", "Job")
-            for method in METHODS
-        }
+        else {method.replace("Services", "Jobs").replace("Service", "Job") for method in METHODS}
     )
     if kind not in {"Service", "Job"} or (
         payload.get("methodName") not in methods and not is_v2_system_completion
@@ -277,8 +263,7 @@ def _audit_templates(
         kind == "Service"
         and project in TARGETS
         and payload.get("methodName") == "google.cloud.run.v1.Services.CreateService"
-        and request.get("@type")
-        == "type.googleapis.com/google.cloud.run.v1.CreateServiceRequest"
+        and request.get("@type") == "type.googleapis.com/google.cloud.run.v1.CreateServiceRequest"
         and request["parent"] == f"namespaces/{project}"
         and isinstance(service, dict)
         and service.get("metadata", {}).get("namespace") in (None, project)
@@ -290,9 +275,7 @@ def _audit_templates(
         or not isinstance((service.get("spec") or {}).get("template"), dict)
     ):
         raise ValueError("workos_audit_request_shape_unknown")
-    if isinstance(service, dict) and isinstance(
-        (service.get("spec") or {}).get("template"), dict
-    ):
+    if isinstance(service, dict) and isinstance((service.get("spec") or {}).get("template"), dict):
         found.append((service["spec"]["template"], None, False))
     if isinstance(response.get("spec"), dict) and isinstance(
         response["spec"].get("template"), dict
@@ -315,20 +298,14 @@ def _audit_templates(
     return found
 
 
-def _completion_closed(
-    template: dict, flag="WORKOS_SSO_ENABLED", container_name=None
-) -> bool:
+def _completion_closed(template: dict, flag="WORKOS_SSO_ENABLED", container_name=None) -> bool:
     containers = (template.get("spec") or {}).get("containers") or []
     if container_name:
         containers = [row for row in containers if row.get("name") == container_name]
     if len(containers) != 1:
         raise ValueError("workos_audit_container_unknown")
     flags = [row for row in containers[0].get("env", []) if row.get("name") == flag]
-    return (
-        len(flags) == 1
-        and flags[0].get("value") == "false"
-        and "valueFrom" not in flags[0]
-    )
+    return len(flags) == 1 and flags[0].get("value") == "false" and "valueFrom" not in flags[0]
 
 
 def _record_service_completions(
@@ -345,6 +322,7 @@ def _record_service_completions(
     bridge_scope: bool,
     bridge_name: str | None,
     nonce_revisions: dict[str, tuple[str, str]] | None = None,
+    generation_completions: dict[int, tuple[str, str, bool, datetime]] | None = None,
 ) -> dict:
     if not service_completions:
         return {}
@@ -372,9 +350,13 @@ def _record_service_completions(
         skip_names=frozenset({bridge_name}) if bridge_name else frozenset(),
     )
     for event in validated:
-        for template, completed_name, completion in _audit_templates(
-            event, project=project
-        ):
+        gen = (
+            ((event.get("protoPayload") or {}).get("response") or {})
+            .get("metadata", {})
+            .get("generation")
+        )
+        comp_stamp = _instant(event["timestamp"])
+        for template, completed_name, completion in _audit_templates(event, project=project):
             if not completion:
                 continue
             metadata = template.get("metadata") or {}
@@ -390,6 +372,13 @@ def _record_service_completions(
                         raise ValueError("workos_audit_revision_ambiguous")
                     nonce_revisions[nonce] = (name, sha)
             closed = _completion_closed(template, flag, container_name)
+            if (
+                generation_completions is not None
+                and type(gen) is int
+                and isinstance(name, str)
+                and name
+            ):
+                generation_completions[gen] = (name, sha, closed, comp_stamp)
             if name in preserved and closed:
                 stamps.pop(name, None)
                 continue
@@ -398,6 +387,37 @@ def _record_service_completions(
                 raise ValueError("workos_audit_completion_changed")
             completions[name] = observation
     return stamps
+
+
+def _is_bracketed_v1_metadata_noop(
+    event: dict,
+    name: str,
+    sha: str,
+    stamp: datetime,
+    generation_completions: dict[int, tuple[str, str, bool, datetime]],
+) -> bool:
+    """Prove a v1 ReplaceService request mutated only service metadata without advancing spec.generation."""
+    payload = event.get("protoPayload") or {}
+    if payload.get("methodName") != "google.cloud.run.v1.Services.ReplaceService":
+        return False
+    svc = (payload.get("request") or {}).get("service")
+    if not isinstance(svc, dict):
+        return False
+    req_gen = (svc.get("metadata") or {}).get("generation")
+    if type(req_gen) is not int:
+        return False
+    current = generation_completions.get(req_gen)
+    successor = generation_completions.get(req_gen + 1)
+    if current is None or successor is None:
+        return False
+    cur_name, cur_sha, cur_closed, cur_stamp = current
+    _next_name, _next_sha, _next_closed, next_stamp = successor
+    return (
+        cur_name == name
+        and cur_sha == sha
+        and cur_closed is True
+        and cur_stamp <= stamp < next_stamp
+    )
 
 
 def review_history(
@@ -420,9 +440,7 @@ def review_history(
     service_completions=(),
     emergency_sha: str | None = None,
 ) -> int:
-    check = check or (
-        lambda sha: _capable(sha, restoration_sha, emergency_sha, project)
-    )
+    check = check or (lambda sha: _capable(sha, restoration_sha, emergency_sha, project))
     if not isinstance(events, list) or len(events) >= LIMIT:
         raise ValueError("workos_audit_history_incomplete")
     if historical_observation is not None or operational_observation is not None:
@@ -458,10 +476,7 @@ def review_history(
     bridge_scope = scope(project, service, flag, closed_key, container_name)
     bridge_name, bridge_events, displaced = None, set(), []
     if bridge_scope and not require_retained:
-        if (
-            not isinstance(bridge_completions, (list, tuple))
-            or len(bridge_completions) >= 8
-        ):
+        if not isinstance(bridge_completions, (list, tuple)) or len(bridge_completions) >= 8:
             raise ValueError("workos_recorded_bridge_audit_unqualified")
         bridge_name = contract()["REVISION"]
         marker_completions = []
@@ -480,6 +495,7 @@ def review_history(
         )
     templates, completions, request_stamps = [], {}, {}
     nonce_revisions: dict[str, tuple[str, str]] = {}
+    generation_completions: dict[int, tuple[str, str, bool, datetime]] = {}
     service_stamps = (
         _record_service_completions(
             service_completions,
@@ -494,6 +510,7 @@ def review_history(
             bridge_scope=bridge_scope,
             bridge_name=bridge_name,
             nonce_revisions=nonce_revisions,
+            generation_completions=generation_completions,
         )
         if not require_retained
         else {}
@@ -519,16 +536,19 @@ def review_history(
                         raise ValueError("workos_audit_revision_source_changed")
                     completed_name = mapped[0]
             name = revision_name(metadata, completed_name, service)
-            if not in_displaced and not completion:
+            if (
+                not in_displaced
+                and not completion
+                and not _is_bracketed_v1_metadata_noop(
+                    event, name, sha, stamp, generation_completions
+                )
+            ):
                 request_stamps[name] = max(request_stamps.get(name, stamp), stamp)
             carried = historical_observation is not None and covers(
                 historical_observation, name, sha, stamp, metadata
             )
             if operational_observation is not None:
-                carried = (
-                    covers(operational_observation, name, sha, stamp, metadata)
-                    or carried
-                )
+                carried = covers(operational_observation, name, sha, stamp, metadata) or carried
             templates.append((name, sha, carried))
             if completion:
                 observation = (sha, _completion_closed(template, flag, container_name))
@@ -557,7 +577,11 @@ def review_history(
 
 
 def _document(command: list[str]) -> object:
-    return json.loads(run(command, timeout=120))
+    try:
+        raw = run(command, timeout=120, max_bytes=AUDIT_DOCUMENT_MAX_BYTES)
+    except TypeError:
+        raw = run(command, timeout=120)
+    return json.loads(raw)
 
 
 def _revisions(
@@ -661,15 +685,11 @@ def qualify(
 ) -> dict:
     if project not in TARGETS:
         raise ValueError("workos_rollout_project_invalid")
-    if emergency_receipt is not None and (
-        project != "hushh-pda" or restoration_sha is not None
-    ):
+    if emergency_receipt is not None and (project != "hushh-pda" or restoration_sha is not None):
         raise ValueError("workos_emergency_scope_invalid")
     emergency_sha = validate_emergency_receipt(emergency_receipt, root=ROOT)
     if project == "hushh-pda" and restoration_sha is None:
-        authority = run_path(
-            str(ROOT / "deploy/account-deletion/compatibility_restoration.py")
-        )
+        authority = run_path(str(ROOT / "deploy/account-deletion/compatibility_restoration.py"))
         restoration_sha = authority["qualify_recorded_source"]()["sourceSha"]
     if restoration_sha is not None:
         if project != "hushh-pda":
@@ -763,7 +783,8 @@ def qualify(
     if retired or autonamed_nonces:
         service_completions = []
         seen_completion_ids: set[str] = set()
-        for index in range(0, len(retired), 8):
+        completion_targets = sorted(set(retired) | (set(before) - excluded)) if retired else []
+        for index in range(0, len(completion_targets), 8):
             batch = _document(
                 [
                     "gcloud",
@@ -774,7 +795,7 @@ def qualify(
                         SERVICE,
                         HISTORY_START,
                         until,
-                        retired[index : index + 8],
+                        completion_targets[index : index + 8],
                     ),
                     f"--project={project}",
                     "--limit=64",
@@ -861,9 +882,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", choices=tuple(TARGETS), required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument(
-        "--restoration-sha", help="Exact reviewed production recovery source only"
-    )
+    parser.add_argument("--restoration-sha", help="Exact reviewed production recovery source only")
     parser.add_argument(
         "--emergency-receipt",
         type=Path,
@@ -883,13 +902,10 @@ def main() -> int:
         # Never print subprocess output, SQL errors, credentials or cloud bodies.
         code = (
             str(exc)
-            if isinstance(exc, ValueError)
-            and re.fullmatch(r"workos_[a-z0-9_]+", str(exc))
+            if isinstance(exc, ValueError) and re.fullmatch(r"workos_[a-z0-9_]+", str(exc))
             else "unavailable"
         )
-        print(
-            f"WorkOS closed-rollout qualification refused: {type(exc).__name__}/{code}"
-        )
+        print(f"WorkOS closed-rollout qualification refused: {type(exc).__name__}/{code}")
         return 1
     print("WorkOS closed-rollout qualification passed; activation remains unqualified.")
     return 0
