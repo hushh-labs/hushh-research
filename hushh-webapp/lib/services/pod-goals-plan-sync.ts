@@ -13,6 +13,7 @@ import { readGoals, type Goal } from "@/lib/goals/goal-model";
 import { ApiService } from "@/lib/services/api-service";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import { readTodoListState, type TodoItem } from "@/lib/services/todo-list-pkm-service";
+import { normalizeTodoDate } from "@/lib/todos/todo-list-model";
 
 const MAX_PROJECTED_GOALS = 32;
 const MAX_PROJECTED_TASKS = 64;
@@ -170,6 +171,164 @@ export function syncGoalsPlanToPodCustodyBestEffort(input: {
   domainData: Record<string, unknown> | null | undefined;
 }): void {
   void syncGoalsPlanToPodCustody(input).catch(() => undefined);
+}
+
+export interface PodGoalsPlanReadbackResult {
+  isPrivatePod: boolean;
+  available: boolean;
+  sessionOnlyLockdown: boolean;
+  goals: Goal[];
+  tasks: TodoItem[];
+}
+
+function unprojectGoal(raw: unknown, fallbackTimestamp: string): Goal | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === "string" ? item.id.trim() : "";
+  const title = typeof item.title === "string" ? item.title.trim().slice(0, 240) : "";
+  if (!id || !title) return null;
+  const rawStatus = typeof item.status === "string" ? item.status : "active";
+  const status: Goal["status"] =
+    rawStatus === "completed"
+      ? "completed"
+      : rawStatus === "paused" || rawStatus === "cancelled"
+        ? "archived"
+        : "active";
+  const updatedAt =
+    typeof item.updated_at === "string" && item.updated_at.trim()
+      ? item.updated_at.trim().slice(0, 64)
+      : fallbackTimestamp;
+  const targetDate =
+    typeof item.target_date === "string" && item.target_date.trim()
+      ? normalizeTodoDate(item.target_date.trim().slice(0, 10))
+      : null;
+  const taskIds = Array.isArray(item.task_ids)
+    ? item.task_ids
+        .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+        .slice(0, MAX_TASK_LINKS_PER_GOAL)
+    : [];
+  return {
+    id,
+    title,
+    outcome: typeof item.outcome === "string" ? item.outcome.trim().slice(0, 1000) : "",
+    category: null,
+    targetDate,
+    status,
+    taskIds,
+    revision: Math.max(1, Math.trunc(Number(item.revision) || 1)),
+    createdAt: updatedAt,
+    updatedAt,
+    completedAt: status === "completed" ? updatedAt : null,
+    deletedAt: null,
+  };
+}
+
+function unprojectTask(raw: unknown, fallbackTimestamp: string): TodoItem | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === "string" ? item.id.trim() : "";
+  const title = typeof item.title === "string" ? item.title.trim().slice(0, 240) : "";
+  if (!id || !title) return null;
+  const status: TodoItem["status"] = item.status === "done" ? "done" : "pending";
+  const dueRaw = typeof item.due_at === "string" ? item.due_at.trim() : "";
+  const date = dueRaw ? normalizeTodoDate(dueRaw.slice(0, 10)) : null;
+  const timeMatch = dueRaw ? dueRaw.match(/T(\d{2}:\d{2})/) : null;
+  const time = date && timeMatch ? timeMatch[1] ?? null : null;
+  const updatedAt =
+    typeof item.updated_at === "string" && item.updated_at.trim()
+      ? item.updated_at.trim().slice(0, 64)
+      : fallbackTimestamp;
+  return {
+    id,
+    title,
+    type: "manual",
+    date,
+    time,
+    status,
+    sourceAgent: null,
+    sourceId: null,
+    link: null,
+    notes: null,
+    createdAt: updatedAt,
+    updatedAt,
+    completedAt: status === "done" ? updatedAt : null,
+    deletedAt: null,
+    revision: Math.max(1, Math.trunc(Number(item.revision) || 1)),
+  };
+}
+
+export async function readGoalsPlanFromPodCustody(input: {
+  userId: string;
+  signal?: AbortSignal;
+}): Promise<PodGoalsPlanReadbackResult> {
+  const empty: PodGoalsPlanReadbackResult = {
+    isPrivatePod: false,
+    available: false,
+    sessionOnlyLockdown: false,
+    goals: [],
+    tasks: [],
+  };
+  const cleanUser = (input.userId || "").trim();
+  if (!cleanUser || typeof ApiService.ownerPodRequest !== "function") {
+    return empty;
+  }
+  const isPrivatePod = await ownerContentIsPrivate().catch(() => false);
+  if (!isPrivatePod || input.signal?.aborted) {
+    return empty;
+  }
+  const response = await ApiService.ownerPodRequest(
+    "goals-plan",
+    {
+      method: "GET",
+      cache: "no-store",
+      signal: input.signal ?? AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
+    },
+    false,
+  );
+  if (!response.ok) {
+    return { ...empty, isPrivatePod: true };
+  }
+  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object") {
+    return { ...empty, isPrivatePod: true };
+  }
+  const sessionOnlyLockdown = body.sessionOnlyLockdown === true;
+  const recordedAtMs =
+    typeof body.recordedAtMs === "number" && Number.isFinite(body.recordedAtMs)
+      ? body.recordedAtMs
+      : null;
+  if (sessionOnlyLockdown || recordedAtMs === null) {
+    return {
+      isPrivatePod: true,
+      available: false,
+      sessionOnlyLockdown,
+      goals: [],
+      tasks: [],
+    };
+  }
+  const fallbackTimestamp =
+    typeof body.sourceUpdatedAt === "string" && body.sourceUpdatedAt.trim()
+      ? body.sourceUpdatedAt.trim().slice(0, 64)
+      : new Date(recordedAtMs).toISOString();
+  const goals = Array.isArray(body.goals)
+    ? body.goals
+        .map((entry) => unprojectGoal(entry, fallbackTimestamp))
+        .filter((entry): entry is Goal => entry !== null)
+        .slice(0, MAX_PROJECTED_GOALS)
+    : [];
+  const tasks = Array.isArray(body.tasks)
+    ? body.tasks
+        .map((entry) => unprojectTask(entry, fallbackTimestamp))
+        .filter((entry): entry is TodoItem => entry !== null)
+        .slice(0, MAX_PROJECTED_TASKS)
+    : [];
+  return {
+    isPrivatePod: true,
+    available: true,
+    sessionOnlyLockdown: false,
+    goals,
+    tasks,
+  };
 }
 
 export function resetPodGoalsPlanSyncCacheForTests(): void {

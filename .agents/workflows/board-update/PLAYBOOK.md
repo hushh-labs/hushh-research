@@ -4,7 +4,7 @@ Use this workflow pack when the task matches `board-update`.
 
 ## Goal
 
-Summarize, create, or update Hussh Engineering Core or Hussh Action Items board items with consistent project metadata.
+Summarize, create, or update Hussh Action Items (Project 79) board items, or inspect historical Hussh Engineering Core (Project 73) records, with consistent project metadata.
 
 ## Steps
 

@@ -65,6 +65,23 @@ def test_the_owner_copied_on_a_hand_over_is_the_colleague_who_takes_it_over():
     assert found.sender_away and found.scheduling and found.owner_is == "cc"
 
 
+def test_the_writer_is_told_to_introduce_the_owner_say_who_asked_and_propose_one_next_step():
+    found = roles.resolve_hand_over([row("12-09", ANOUSHKA, FRIEDA, LEAVE, cc=JHUMMA)], OWNER)
+    rule = found.facts()["rule"].lower()
+    for part in (
+        "introduce yourself",
+        "asked you to pick this up",
+        "first person",
+        "concrete next step",
+    ):
+        assert part in rule
+    # the unclear reading stays the one short acknowledgement and never gets the taking-over shape
+    unclear = roles.resolve_hand_over(
+        [row("12-09", ANOUSHKA, FRIEDA, LEAVE, cc=f"{JHUMMA}, Mike <mike@studio.test>")], OWNER
+    )
+    assert "introduce yourself" not in unclear.facts()["rule"].lower()
+
+
 def test_a_sentence_that_names_the_owner_makes_the_reading_clear_whoever_else_is_copied():
     body = "Hi Frieda, I have to cancel because I am unwell. Jhumma will follow up with you to schedule a new call."
     mike = "Mike <mike@studio.test>"

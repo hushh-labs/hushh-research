@@ -6,7 +6,7 @@
 > [!IMPORTANT]
 > **Audience Rule:** This guide opens in plain language so anyone on the team can see how Hussh plans, versions, stages, and ships releases across Web, Backend, Private Pods, iOS, and Android. Exact coding-agent contracts and CLI commands sit in the collapsible section at the bottom.
 
-Hussh ships more than a hundred pull requests each week across Web, Backend, Private Sovereign Pods, PostgreSQL, iOS, and Android. To move fast without breaking live owners or losing track of what is running where, every surface shares **one human-readable `YY.M.N` version** anchored in `config/release-version.json` (standardized at **`26.12.1`** for December 2026 and rolling cleanly to **`27.1.1`** in January on the **`UTC`** clock), **one enforced developer intake funnel (`dev` -> Release Train -> `uat` -> `main`)**, **one active planning board ([Hussh Action Items, Project 79](https://github.com/orgs/hushh-labs/projects/79))**, **one immutable release bundle per cut**, and **always-on live visibility** on both GitHub and [`metrics.hussh.si/releases`](https://metrics.hussh.si/releases).
+Hussh ships more than a hundred pull requests each week across Web, Backend, Private Sovereign Pods, PostgreSQL, iOS, and Android. To move fast without breaking live owners or losing track of what is running where, every surface shares **one human-readable `YY.M.N` version** anchored in `config/release-version.json` (starting at **`26.12.1`** in December 2026, for example `26.12.5`, and rolling cleanly to **`27.1.1`** in January on the **`UTC`** clock), **one enforced developer intake funnel (`dev` -> Release Train -> `uat` -> `main`)**, **one active planning board ([Hussh Action Items, Project 79](https://github.com/orgs/hushh-labs/projects/79))**, **one immutable release bundle per cut**, and **always-on live visibility** on both GitHub and [`metrics.hussh.si/releases`](https://metrics.hussh.si/releases).
 
 ## End-to-End Release Flow
 
@@ -103,7 +103,7 @@ stateDiagram-v2
 ### 5. Two Places to Check What Is Live in Five Seconds
 
 1. **GitHub:** One **Pinned Hussh Release Control Center Issue** and **Official GitHub Releases** (`Pre-Release` at UAT cut, `Latest Release` upon Production rollout) show live versions, Cloud Run revisions, sandbox warm-pool posture, and Project 79 milestone completion in **`UTC`**.
-2. **Hussh Matrix Metrics (`metrics.hussh.si/releases`):** Staff sign in via `id.hussh.si` to view the live **Release status** screen right alongside crash-free sessions, Cloud Monitoring reliability, and adoption cohorts.
+2. **Hussh Matrix Metrics (`metrics.hussh.si/releases`):** Staff sign in via `id.hussh.ai` to view the live **Release status** screen right alongside crash-free sessions, Cloud Monitoring reliability, and adoption cohorts.
 
 ## Related Guides
 

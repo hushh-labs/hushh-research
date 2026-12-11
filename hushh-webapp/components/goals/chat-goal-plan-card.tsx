@@ -205,7 +205,7 @@ export function ChatGoalPlanCard({
   }
 
   const stepCount = basePlan.steps?.length ?? 0;
-  const description = submitted ? "Save needs confirmation" : approaches ? "2 approaches" :
+  const description = submitted ? "Save needs confirmation" : approaches ? `${approaches.length} approaches` :
     stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal";
   const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || open);
   const canSaveInline = !clarification && (!approaches || Boolean(chosenApproach));

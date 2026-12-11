@@ -123,13 +123,13 @@ export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerTo
       </div>
       {task && (
         <footer className={styles.detailFooter}>
-          {canReview && client && vaultOwnerToken && (
+          {canReview && client && (
             <Button disabled={busy || model.checking} onClick={() => setReviewOpen(true)}>Review action</Button>
           )}
           {!occurrenceId && <ScheduledRunActions task={task} model={model} />}
         </footer>
       )}
-      {reviewOpen && canReview && task && client && vaultOwnerToken && (
+      {reviewOpen && canReview && task && client && (
         <ScheduledRunApprovalDialog
           key={`${task.id}:${task.revision}`}
           task={task}

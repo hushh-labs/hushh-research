@@ -13,6 +13,7 @@ from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
 GOAL_PLAN_TOOL = "propose_goal_plan"
 SAVED_GOALS_TOOL = "review_saved_goal_workspace"
+MAX_CONVERSATIONAL_APPROACHES = 5
 
 
 class GoalPlanApproach(TypedDict):
@@ -63,9 +64,12 @@ def goal_conversation_instruction(state_get: Callable[..., object] | None) -> st
         "them. If a missing answer would materially improve the plan, provide one clarification "
         "with a single question and two to five short replies the person could send in their "
         "own voice. If several viable approaches differ in a way the person cares about, "
-        "make choosing an approach the first clarification. Briefly explain the difference "
-        "in your reply and offer each distinct approach as an answer. Offer only approaches "
-        "that fit known constraints. If a path is already chosen, use it. Include only tasks "
+        "make choosing an approach the first decision. If the options are concrete, pass "
+        "two to five distinct approaches with tasks and trade-offs in propose_goal_plan, "
+        "including viable options the owner named. Use clarification answers when a decision "
+        "is needed before the paths can be planned. Present options through the tool result "
+        "so they are clickable. Offer only approaches that fit known constraints. "
+        "If a path is already chosen, use it. Include only tasks "
         "that apply to the draft at this point. Put the question in "
         "clarification, not in steps or duplicate assistant text. Write a short reply explaining "
         "what you found or what changed. Treat a typed answer and a tapped reply alike. "
@@ -116,11 +120,11 @@ def propose_goal_plan(
     explicitly requested there. Never recommend specific lenders, rates,
     securities, tax positions, or medical or legal actions.
 
-    In the standard review flow, offer one checklist by default. When two approaches are both workable
-    with the confirmed information and differ in a meaningful trade-off,
-    pass exactly two approaches for the same goal and target date, with an
-    empty steps list. Give each a short label, one sentence explaining its
-    trade-off, and one to eight concrete tasks. Let the person choose in review.
+    Offer one checklist by default. For distinct viable approaches to the same
+    goal and target date, pass them with an empty steps list. The standard
+    review accepts two approaches. Conversational Dev Chat accepts two to five.
+    Give each a short label, a trade-off, and one to eight concrete tasks.
+    Use this result for the choice so the person can choose in Chat.
 
     Pass target_date as YYYY-MM-DD, or use target_after_count and
     target_after_unit (days, weeks, months, or years) for an exact offset from
@@ -155,12 +159,18 @@ def propose_goal_plan(
             resolved_date = None
     except (OverflowError, ValueError):
         return {"status": "invalid_proposal"}
-    if clarification is not None and (
-        tool_context is None or not goal_conversation_enabled(tool_context.state.get)
-    ):
+    conversational = tool_context is not None and goal_conversation_enabled(tool_context.state.get)
+    if clarification is not None and not conversational:
         return {"status": "invalid_proposal"}
     return _build_goal_plan(
-        title, outcome, steps, category, resolved_date, approaches, clarification
+        title,
+        outcome,
+        steps,
+        category,
+        resolved_date,
+        approaches,
+        clarification,
+        max_approaches=MAX_CONVERSATIONAL_APPROACHES if conversational else 2,
     )
 
 
@@ -208,8 +218,8 @@ def _valid_steps(steps: object) -> TypeGuard[list[str]]:
     )
 
 
-def _reviewed_approaches(value: object) -> list[GoalPlanApproach] | None:
-    if not isinstance(value, list) or len(value) != 2:
+def _reviewed_approaches(value: object, *, limit: int) -> list[GoalPlanApproach] | None:
+    if not isinstance(value, list) or not 2 <= len(value) <= limit:
         return None
     result: list[GoalPlanApproach] = []
     for item in value:
@@ -234,10 +244,9 @@ def _reviewed_approaches(value: object) -> list[GoalPlanApproach] | None:
                 "steps": [step.strip() for step in steps],
             }
         )
-    first, second = result
-    if first["label"].casefold() == second["label"].casefold() or {
-        step.casefold() for step in first["steps"]
-    } == {step.casefold() for step in second["steps"]}:
+    labels = {option["label"].casefold() for option in result}
+    plans = {frozenset(step.casefold() for step in option["steps"]) for option in result}
+    if len(labels) != len(result) or len(plans) != len(result):
         return None
     return result
 
@@ -250,6 +259,8 @@ def _build_goal_plan(
     target_date: object = None,
     approaches: object = None,
     clarification: object = None,
+    *,
+    max_approaches: int = 2,
 ) -> dict:
     if (
         not isinstance(title, str)
@@ -272,10 +283,10 @@ def _build_goal_plan(
             return {"status": "invalid_proposal"}
     paths = None
     if approaches is not None:
-        paths = _reviewed_approaches(approaches)
+        paths = _reviewed_approaches(approaches, limit=max_approaches)
         if paths is None or (normalized_steps and normalized_steps != paths[0]["steps"]):
             return {"status": "invalid_proposal"}
-        # Current clients show both paths. Older clients still receive one complete checklist.
+        # The primary checklist remains available to single-plan callers.
         normalized_steps = paths[0]["steps"]
     return {
         "status": "proposal_ready",
@@ -414,5 +425,8 @@ def goal_plan_proposal_from_result(result: object, *, workspace: bool = False) -
         payload.get("target_date"),
         payload.get("approaches"),
         payload.get("clarification"),
+        max_approaches=MAX_CONVERSATIONAL_APPROACHES
+        if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+        else 2,
     )
     return proposal if proposal["status"] == "proposal_ready" else None

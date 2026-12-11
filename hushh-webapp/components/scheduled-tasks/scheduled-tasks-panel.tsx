@@ -248,7 +248,7 @@ function OwnerScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <ScheduledTasksPanelBody model={useScheduledTasksModel(ownerId)} />;
 }
 
-function scheduledStateLabel(task: ScheduledTask) {
+export function scheduledStateLabel(task: ScheduledTask) {
   return task.run_now_pending ? "Run requested" : scheduledTaskLabels[task.state];
 }
 

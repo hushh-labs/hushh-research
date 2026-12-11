@@ -6,9 +6,11 @@ import GoalsPage from "@/app/one/goals/page";
 import { GoalsWorkspace } from "@/components/goals/goals-workspace";
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
-import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
+import { ApiService } from "@/lib/services/api-service";
+import { AuthService } from "@/lib/services/auth-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -335,6 +337,26 @@ describe("Goals workspace", () => {
     );
   });
 
+  it("keeps a third reviewed approach selectable directly in Chat", () => {
+    const approaches = [
+      { label: "Buy gradually", tradeoff: "Spread out purchases.", steps: ["Prioritize purchases"] },
+      { label: "Upgrade comfort first", tradeoff: "Spend more on seating.", steps: ["Try chairs"] },
+      { label: "Reuse what I own", tradeoff: "Keep initial costs low.", steps: ["Inventory available gear"] },
+    ];
+    const proposal = readGoalPlanProposal({ status: "proposal_ready", type: "goals.plan",
+      title: "Set up a home office", outcome: "A comfortable place for focused work",
+      category: "Home", steps: approaches[0].steps, approaches });
+    expect(proposal?.approaches).toHaveLength(3);
+    render(<ChatGoalPlanCard conversational proposal={proposal!}
+      credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+    expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
+    expect(screen.getByRole("button", { name: approaches[2].label })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
+    expect(screen.queryByText(approaches[0].steps[0])).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeEnabled();
+  });
+
   it.each([false, true])("reconciles a chosen approach after an uncertain save (saved: %s)", async (alreadySaved) => {
     const primary = {
       label: "Save toward buying outright", tradeoff: "More saving before purchase.",
@@ -518,5 +540,78 @@ describe("Goals workspace", () => {
     expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
     expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).not.toBeChecked();
+  });
+
+  it("hydrates read-only projected goals and linked step progress from Private Pod Agent-Custody on cold open before vault unlock", async () => {
+    mocks.unlocked = false;
+    publishValidatedAuthSessionPrincipal({
+      ownerId: mocks.owner,
+      firebaseUid: mocks.owner,
+      accountGeneration: 1,
+    });
+    const authSpy = vi
+      .spyOn(AuthService, "getCurrentUser")
+      .mockReturnValue({ uid: mocks.owner } as ReturnType<typeof AuthService.getCurrentUser>);
+    const statusSpy = vi
+      .spyOn(ApiService, "getPersonalAgentStatus")
+      .mockResolvedValue({ hostingMode: "hussh_pods" } as Awaited<
+        ReturnType<typeof ApiService.getPersonalAgentStatus>
+      >);
+    const podSpy = vi
+      .spyOn(ApiService, "ownerPodRequest")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            goals: [
+              {
+                id: "goal-cold-1",
+                title: "Ship autonomous pod readiness",
+                outcome: "Cold opens read agent-custody state without foreground unlock.",
+                status: "active",
+                target_date: "2028-02-29",
+                task_ids: ["task-cold-1"],
+                revision: 2,
+                updated_at: "2026-12-11T10:00:00.000Z",
+              },
+            ],
+            tasks: [
+              {
+                id: "task-cold-1",
+                title: "Verify cold open readback",
+                status: "done",
+                due_at: null,
+                revision: 1,
+                updated_at: "2026-12-11T10:00:00.000Z",
+              },
+            ],
+            sourceUpdatedAt: "2026-12-11T10:00:00.000Z",
+            recordedAtMs: 1_765_447_200_000,
+            sessionOnlyLockdown: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    try {
+      render(<GoalsWorkspace />);
+      const card = await screen.findByRole("button", {
+        name: /Ship autonomous pod readiness/,
+      });
+      expect(
+        screen.getByText(
+          "Synced from your private agent. Unlock your vault to add or edit goals.",
+        ),
+      ).toBeVisible();
+      expect(mocks.loadWorkspace).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "New goal" })).toBeDisabled();
+
+      fireEvent.click(card);
+      expect(await screen.findByText("1 of 1 done")).toBeVisible();
+      expect(screen.getByText("Verify cold open readback")).toBeVisible();
+      expect(screen.getByText("Done")).toBeVisible();
+    } finally {
+      authSpy.mockRestore();
+      statusSpy.mockRestore();
+      podSpy.mockRestore();
+    }
   });
 });

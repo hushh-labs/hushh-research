@@ -1077,8 +1077,31 @@ def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
         "answers": ["I own support coverage.", " I own support coverage. "],
     }
     assert project({**draft, "clarification": invalid_question}) == b""
+    approaches = [
+        {"label": "Write", "tradeoff": "Prepare alone first.", "steps": ["Draft recommendation"]},
+        {"label": "Interview", "tradeoff": "Gather firsthand input.", "steps": ["Talk to support"]},
+        {
+            "label": "Pilot",
+            "tradeoff": "Collect evidence before deciding.",
+            "steps": ["Run a pilot"],
+        },
+    ]
+    choice = propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context)
+    assert choice["approaches"] == approaches
+    assert (
+        json.loads(project(choice)[6:])["content"]["parts"][0]["functionResponse"]["response"]
+        == choice
+    )
+    assert (
+        project({**choice, "approaches": [*approaches, {**approaches[-1], "label": "Repeat"}]})
+        == b""
+    )
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+    assert project(choice) == b""
     assert not goal_conversation_instruction(state.get)
     assert propose_goal_plan(*args, tool_context=context, clarification=question) == {
         "status": "invalid_proposal"

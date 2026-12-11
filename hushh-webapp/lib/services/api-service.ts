@@ -4864,9 +4864,40 @@ export class ApiService {
     current();
     const pin = await ownerPod.loadPinnedEndpoint(uid);
     current();
-    if (!pin) await ownerPod.refreshEndpointFromHub(uid, transport);
-    current();
-    const connection = await ownerPod.currentPodConnection(uid, transport);
+    let connection: Awaited<ReturnType<typeof ownerPod.currentPodConnection>>;
+    if (!pin) {
+      await ownerPod.refreshEndpointFromHub(uid, transport);
+      current();
+      connection = await ownerPod.currentPodConnection(uid, transport);
+    } else {
+      try {
+        connection = await ownerPod.currentPodConnection(uid, transport);
+      } catch (error) {
+        if (!access.isStalePinnedEndpointAdmissionError(error)) throw error;
+        current();
+        const refreshed = await ownerPod.refreshEndpointFromHub(uid, transport);
+        current();
+        if (!refreshed || refreshed.endpointVersion < pin.endpointVersion) {
+          throw error;
+        }
+        if (refreshed.endpointVersion === pin.endpointVersion) {
+          const message = error instanceof Error ? error.message : "";
+          const canReopenSameVersionSession =
+            refreshed.hushhId === pin.hushhId &&
+            refreshed.podKeyId === pin.podKeyId &&
+            refreshed.url === pin.url &&
+            typeof ownerPod.openPodSession === "function" &&
+            (message.startsWith("POD_CHALLENGE_REFUSED:") ||
+              message.startsWith("POD_ADMISSION_REFUSED:"));
+          if (!canReopenSameVersionSession) {
+            throw error;
+          }
+          await ownerPod.openPodSession(uid, transport, true);
+          current();
+        }
+        connection = await ownerPod.currentPodConnection(uid, transport);
+      }
+    }
     current();
     if (connection.session.role !== "app") {
       throw new Error("BROWSER_OWNER_CHANGED");

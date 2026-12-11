@@ -400,6 +400,142 @@ def test_unavailable_mail_store_is_a_safe_retryable_failure(owner_app, monkeypat
     assert owner_app.google.requests == []
 
 
+@pytest.mark.parametrize("credential_state", ["absent", "needs_reauth"])
+def test_mail_unlinked_or_reauth_returns_mail_connection_required(owner_app, credential_state):
+    from hushh_mcp.services import pod_connector_credentials as store
+
+    if credential_state == "absent":
+        store.set_active_connector_credentials({})
+    else:
+        store.set_active_connector_credentials(
+            {"gmail": h.credential("gmail", h.SCOPES["gmail"], status=store.STATUS_NEEDS_REAUTH)}
+        )
+    response = request(owner_app, MAIL)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "MAIL_CONNECTION_REQUIRED"
+    assert response.json()["detail"]["reason_code"] == "mail_connection_required"
+    assert owner_app.google.requests == []
+
+
+def test_pod_google_broker_default_gmail_falls_back_to_unified_google_account(monkeypatch):
+    from api.routes.one import google as one_google
+    from api.routes.one import pod_identity_auth
+    from hushh_mcp.services import (
+        personal_agent_hosting,
+        personal_agent_registry_repo,
+        pod_access_audit,
+    )
+
+    async def _verified(_req, _auth, *, owner_bound: bool = False):
+        assert owner_bound is True
+        return SimpleNamespace(signed=True, standby=False, hushh_id="pod-1")
+
+    class _Registry:
+        async def get_by_hushh_id(self, hushh_id: str):
+            assert hushh_id == "pod-1"
+            return {"user_id": "owner-1", "hushh_id": "pod-1"}
+
+    async def _serving(owner_id: str, **_kwargs):
+        assert owner_id == "owner-1"
+        return "pod-1"
+
+    async def _mode(owner_id: str):
+        assert owner_id == "owner-1"
+        return "hussh_pods"
+
+    monkeypatch.setattr(pod_identity_auth, "verify_pod_request", _verified)
+    monkeypatch.setattr(personal_agent_registry_repo, "PersonalAgentRegistryRepo", _Registry)
+    monkeypatch.setattr(pod_access_audit, "resolve_serving_owner_hushh_id", _serving)
+    monkeypatch.setattr(personal_agent_hosting, "get_owner_hosting_mode", _mode)
+
+    class _LegacyGmailService:
+        def _fetch_connection_row(self, *, user_id: str):
+            assert user_id == "owner-1"
+            return None
+
+    class _UnifiedGoogleService:
+        async def calendar_accounts_status(self, *, user_id: str, include_pictures: bool = False):
+            assert user_id == "owner-1" and include_pictures is False
+            return {
+                "accounts": [
+                    {
+                        "account_id": "acct_unified_1",
+                        "google_email": "owner@hussh.si",
+                        "status": "connected",
+                        "connected": True,
+                        "gmail_read_enabled": True,
+                    }
+                ],
+                "account_limit": 5,
+            }
+
+        async def status(self, *, user_id: str, service: str, account_id: str):
+            assert (user_id, service, account_id) == ("owner-1", "gmail", "acct_unified_1")
+            return {
+                "connected": True,
+                "status": "connected",
+                "google_email": "owner@hussh.si",
+                "scope_csv": "https://www.googleapis.com/auth/gmail.readonly",
+            }
+
+        async def access_token(
+            self,
+            *,
+            user_id: str,
+            service: str,
+            access_level: str,
+            account_id: str,
+            force_refresh: bool,
+        ):
+            assert (user_id, service, access_level, account_id, force_refresh) == (
+                "owner-1",
+                "gmail",
+                "read",
+                "acct_unified_1",
+                False,
+            )
+            return "ya29.unified-gmail-token"
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.gmail_receipts_service.get_gmail_receipts_service",
+        lambda: _LegacyGmailService(),
+    )
+    monkeypatch.setattr(
+        one_google,
+        "get_google_connection_service",
+        lambda: _UnifiedGoogleService(),
+    )
+
+    broker_app = FastAPI()
+    broker_app.include_router(one_google.router)
+    with TestClient(broker_app) as client:
+        grant_resp = client.post(
+            "/api/one/google/pod-access-token",
+            headers={"Authorization": "Bearer pod-signed"},
+            json={"service": "gmail", "action": "grant", "account_id": "default"},
+        )
+        assert grant_resp.status_code == 200, grant_resp.text
+        grant_body = grant_resp.json()
+        assert grant_body["status"] == "connected"
+        assert grant_body["connected"] is True
+        assert grant_body["accountEmail"] == "owner@hussh.si"
+
+        token_resp = client.post(
+            "/api/one/google/pod-access-token",
+            headers={"Authorization": "Bearer pod-signed"},
+            json={
+                "service": "gmail",
+                "action": "access_token",
+                "level": "read",
+                "account_id": "default",
+            },
+        )
+        assert token_resp.status_code == 200, token_resp.text
+        token_body = token_resp.json()
+        assert token_body["accessToken"] == "ya29.unified-gmail-token"
+        assert token_body["connected"] is True
+
+
 def test_selected_followup_mailbox_store_failure_is_retryable(owner_app, monkeypatch):
     from api.routes.one import pod_mail_followups
     from hushh_mcp.services import pod_connector_credentials as store

@@ -5,21 +5,24 @@ import { AgentRunResult } from "@/components/scheduled-tasks/agent-run-result";
 import { ScheduledRunInformation } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { areScheduledTasksAvailable, PodScheduledTasksClient, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 
-export function GoalScheduledRuns({ goalId, ownerId }: { goalId: string; ownerId: string }) {
+export function useGoalScheduledRuns(ownerId: string, goalId: string | null) {
   const [client] = useState(() => new PodScheduledTasksClient(ownerId));
-  const [tasks, setTasks] = useState<ScheduledTask[]>([]);
+  const [result, setResult] = useState<{ goalId: string; tasks: ScheduledTask[] } | null>(null);
 
   useEffect(() => {
-    if (!areScheduledTasksAvailable()) return;
+    if (!goalId || !areScheduledTasksAvailable()) return;
     const operation = new AbortController();
     void client.listForGoal(goalId, operation.signal).then(value => {
-      if (!operation.signal.aborted) setTasks(value);
+      if (!operation.signal.aborted) setResult({ goalId, tasks: value });
     }).catch(() => {
       // Existing deployments may not offer goal-scoped results.
     });
     return () => operation.abort();
   }, [client, goalId]);
+  return { client, tasks: result?.goalId === goalId ? result.tasks : [] };
+}
 
+export function GoalScheduledRuns({ client, tasks }: ReturnType<typeof useGoalScheduledRuns>) {
   if (!tasks.length) return null;
   return <section aria-label="Scheduled runs" className="space-y-2 border-t border-border pt-4">
     <h2 className="font-semibold">Scheduled runs</h2>

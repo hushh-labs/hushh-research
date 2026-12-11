@@ -125,3 +125,35 @@ def test_the_roster_carries_the_connector_tools_only_in_an_owner_cloud_agent(age
         "propose_gmail_mailbox_change",
         "search_my_contacts",
     } <= names
+
+
+async def test_pod_discover_drive_tools_returns_rest_schemas_without_preview_mcp_egress(agent):
+    from hushh_mcp.services.google_drive_rest_transport import REST_TOOLS
+    from hushh_mcp.services.pod_drive import discover_drive_tools
+
+    _log, tokens, google = agent
+    tools = await discover_drive_tools(token_source=tokens)
+    assert {tool["name"] for tool in tools} == set(REST_TOOLS)
+    search_schema = next(tool for tool in tools if tool["name"] == "search_files")["inputSchema"]
+    assert {"text", "mimeType", "owner", "folderId", "query"} <= set(search_schema["properties"])
+    assert tokens.asks == [("drive", "read")]
+    assert google.requests == []
+
+
+async def test_pod_drive_search_compiles_bare_keywords_and_surfaces_drive_read_error_code(agent):
+    _log, _tokens, google = agent
+    result = await drive_tools.read_google_drive(
+        "search_files", {"query": "Hussh OAuth Verification Brief"}, h.tool_context()
+    )
+    assert result["status"] == "ok", result
+    params = dict(google.requests[-1].url.params)
+    assert "name contains 'Hussh OAuth Verification Brief'" in params["q"]
+    assert "fullText contains '\"Hussh OAuth Verification Brief\"'" in params["q"]
+    assert "orderBy" not in params
+
+    # Negative control: a Drive 400 error returns structured unavailable status via error.code
+    # instead of raising AttributeError.
+    google.on("GET", FILES, {"error": {"message": "Invalid query"}}, status=400)
+    failed = await drive_tools.read_google_drive("list_recent_files", {}, h.tool_context())
+    assert failed["status"] == "unavailable"
+    assert failed["reason"] == "provider_response_invalid"

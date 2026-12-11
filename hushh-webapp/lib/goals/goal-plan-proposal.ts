@@ -6,7 +6,7 @@ type GoalPlanApproach = { label: string; tradeoff: string; steps: string[] };
 type GoalPlanQuestion = { question: string; answers: string[] };
 
 export type GoalPlanProposal = GoalPlanInput & {
-  approaches?: [GoalPlanApproach, GoalPlanApproach];
+  approaches?: [GoalPlanApproach, GoalPlanApproach, ...GoalPlanApproach[]];
   clarification?: GoalPlanQuestion;
 };
 
@@ -100,15 +100,21 @@ export function readGoalPlanProposal(result: unknown): GoalPlanProposal | null {
     if (result.clarification !== undefined && (!clarification || result.approaches !== undefined)) return null;
     let approaches: GoalPlanProposal["approaches"];
     if (result.approaches !== undefined) {
-      if (!Array.isArray(result.approaches) || result.approaches.length !== 2) return null;
-      const primary = readApproach(result.approaches[0]);
-      const alternative = readApproach(result.approaches[1]);
-      if (!primary || !alternative || primary.label.toLowerCase() === alternative.label.toLowerCase() ||
+      if (!Array.isArray(result.approaches) || result.approaches.length < 2 || result.approaches.length > 5) return null;
+      const options = [];
+      for (const value of result.approaches) {
+        const option = readApproach(value);
+        if (!option) return null;
+        options.push(option);
+      }
+      const [primary, alternative, ...additional] = options;
+      if (!primary || !alternative ||
         steps.length !== primary.steps.length || steps.some((step, index) => step !== primary.steps[index])) return null;
-      const initialTasks = new Set(primary.steps.map(step => step.toLowerCase()));
-      const alternativeTasks = new Set(alternative.steps.map(step => step.toLowerCase()));
-      if (initialTasks.size === alternativeTasks.size && [...alternativeTasks].every(step => initialTasks.has(step))) return null;
-      approaches = [primary, alternative];
+      const labels = new Set(options.map(option => option.label.toLowerCase()));
+      const plans = new Set(options.map(option =>
+        JSON.stringify([...new Set(option.steps.map(step => step.toLowerCase()))].sort())));
+      if (labels.size !== options.length || plans.size !== options.length) return null;
+      approaches = [primary, alternative, ...additional];
     }
     return {
       ...goalInput({

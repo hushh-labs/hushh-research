@@ -50,8 +50,10 @@ import {
   TodoListPkmService,
   completedTodoItems,
   createTodo,
+  openTodoItems,
   type TodoItem,
 } from "@/lib/services/todo-list-pkm-service";
+import { readGoalsPlanFromPodCustody } from "@/lib/services/pod-goals-plan-sync";
 import { useTodoLiveTasks } from "@/lib/todos/use-todo-live-tasks";
 import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-suggestion-model";
 import { TodoTaskSources } from "./todo-task-sources";
@@ -74,6 +76,7 @@ import {
   TodoRows,
   extractDueReceipts,
   localDateKey,
+  taskSort,
 } from "./todo-list-presentation";
 // Compatibility exports preserve existing callers while previews use the leaf.
 export {
@@ -114,10 +117,51 @@ export function TodoListPage() {
   const { userId } = useAuth();
   const { isVaultUnlocked } = useVault();
   const epoch = snapshotVaultSessionEpoch();
-  return <OwnerTodoListPage key={`${userId ?? "anonymous"}:${epoch}:${isVaultUnlocked}`} epoch={epoch} />;
+  const currentUserKey = userId ?? null;
+  const [lockState, setLockState] = useState(() => ({
+    userId: currentUserKey,
+    wasUnlocked: isVaultUnlocked,
+    explicitlyLocked: false,
+  }));
+  let explicitlyLocked = lockState.explicitlyLocked;
+  if (lockState.userId !== currentUserKey) {
+    explicitlyLocked = false;
+    setLockState({
+      userId: currentUserKey,
+      wasUnlocked: isVaultUnlocked,
+      explicitlyLocked: false,
+    });
+  } else if (isVaultUnlocked && (!lockState.wasUnlocked || lockState.explicitlyLocked)) {
+    explicitlyLocked = false;
+    setLockState({
+      userId: currentUserKey,
+      wasUnlocked: true,
+      explicitlyLocked: false,
+    });
+  } else if (!isVaultUnlocked && lockState.wasUnlocked && !lockState.explicitlyLocked) {
+    explicitlyLocked = true;
+    setLockState({
+      userId: currentUserKey,
+      wasUnlocked: true,
+      explicitlyLocked: true,
+    });
+  }
+  return (
+    <OwnerTodoListPage
+      key={`${userId ?? "anonymous"}:${epoch}:${isVaultUnlocked}`}
+      epoch={epoch}
+      explicitlyLocked={explicitlyLocked}
+    />
+  );
 }
 
-function OwnerTodoListPage({ epoch }: { epoch: number }) {
+function OwnerTodoListPage({
+  epoch,
+  explicitlyLocked,
+}: {
+  epoch: number;
+  explicitlyLocked: boolean;
+}) {
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const isCurrent = () => active.current && isVaultSessionEpochCurrent(epoch);
@@ -166,11 +210,45 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
   const writeReady = Boolean(
     userId && isVaultUnlocked && vaultKey && vaultOwnerToken,
   );
+  const coldPrivateAllowed = Boolean(userId && !writeReady && !explicitlyLocked);
+  const [coldPodState, setColdPodState] = useState<{
+    isPrivatePod: boolean;
+    available: boolean;
+    tasks: TodoItem[];
+  }>({ isPrivatePod: false, available: false, tasks: [] });
+  useEffect(() => {
+    if (!coldPrivateAllowed || !userId) {
+      setColdPodState({ isPrivatePod: false, available: false, tasks: [] });
+      return;
+    }
+    const controller = new AbortController();
+    void readGoalsPlanFromPodCustody({ userId, signal: controller.signal })
+      .then((projected) => {
+        if (
+          !controller.signal.aborted &&
+          active.current &&
+          isVaultSessionEpochCurrent(epoch) &&
+          (projected.isPrivatePod || projected.available)
+        ) {
+          setColdPodState({
+            isPrivatePod: projected.isPrivatePod,
+            available: projected.available,
+            tasks: projected.tasks,
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [coldPrivateAllowed, userId, epoch]);
+  const coldProjectedActive = coldPrivateAllowed && coldPodState.available;
   const searchParams = useSearchParams();
   const requestedSchedule = searchParams?.get("scheduled");
   const requestedOccurrence = searchParams?.get("occurrence");
   const selectedSchedule = isScheduledTaskId(requestedSchedule) ? requestedSchedule : null;
-  const schedulesEnabled = writeReady && areScheduledTasksAvailable();
+  const schedulesEnabled =
+    Boolean(userId) &&
+    (writeReady || (coldPrivateAllowed && coldPodState.isPrivatePod)) &&
+    areScheduledTasksAvailable();
   const inlineSchedules = schedulesEnabled && !customNativePresentationEnabled();
   const schedules = useScheduledTasksModel(schedulesEnabled ? userId ?? "" : "", ROUTES.ONE_TASKS, inlineSchedules && !detail);
   const scheduleDetailOpen = inlineSchedules && scheduleDetailId !== null;
@@ -209,11 +287,13 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
   useEffect(() => {
     if (writeReady) return;
     setEditorOpen(false);
-    setScheduleDetailId(null);
-    setLinkedOccurrenceId(null);
+    if (!schedulesEnabled) {
+      setScheduleDetailId(null);
+      setLinkedOccurrenceId(null);
+    }
     setDeleteRequest(null);
     deleteTriggerRef.current = null;
-  }, [writeReady]);
+  }, [writeReady, schedulesEnabled]);
   const idTokenProvider = useCallback(
     () => user?.getIdToken() ?? Promise.resolve(""),
     [user],
@@ -275,11 +355,32 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
     return () => { itemsLoadRevision.current += 1; };
   }, [loadItems]);
 
-  const completed = useMemo(() => completedTodoItems(tasks), [tasks]);
+  const effectiveTasks = useMemo(
+    () =>
+      writeReady
+        ? tasks
+        : coldProjectedActive
+          ? coldPodState.tasks
+          : [],
+    [writeReady, tasks, coldProjectedActive, coldPodState.tasks],
+  );
+  const displayPending = useMemo(
+    () =>
+      writeReady
+        ? pending
+        : coldProjectedActive
+          ? openTodoItems(coldPodState.tasks).sort(taskSort)
+          : [],
+    [writeReady, pending, coldProjectedActive, coldPodState.tasks],
+  );
+  const completed = useMemo(
+    () => completedTodoItems(effectiveTasks),
+    [effectiveTasks],
+  );
   const today = localDateKey(new Date());
   const doneToday = completed.filter((task) => task.date === today).length;
   const totalToday =
-    doneToday + pending.filter((task) => task.date === today).length;
+    doneToday + displayPending.filter((task) => task.date === today).length;
 
   const requireSaved = <T extends { success: boolean; message?: string }>(
     result: T,
@@ -445,8 +546,8 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
         authState: user ? "authenticated" : "anonymous",
         dataState: itemsLoading
           ? "loading"
-          : writeReady
-            ? pending.length > 0 ||
+          : writeReady || coldProjectedActive || (schedulesEnabled && hasScheduledRuns)
+            ? displayPending.length > 0 ||
               completed.length > 0 ||
               dueReceipts.length > 0 || hasScheduledRuns
               ? "loaded"
@@ -522,6 +623,11 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
         {writeReady && upcoming.incomplete ? (
           <HelperText as="p" role="status">Some Calendar events aren’t shown. <Link href="/one/calendar">Open Calendar</Link></HelperText>
         ) : null}
+        {coldProjectedActive ? (
+          <HelperText as="p" role="status" data-profile-role="description">
+            Synced from your private agent. Unlock your vault to add or edit items.
+          </HelperText>
+        ) : null}
         {writeReady && !itemsLoading && totalToday > 0 ? (
           <CaptionText as="p" aria-live="polite" data-profile-role="description" className="mt-5 tabular-nums !text-[color:var(--app-secondary-label)]">
             {doneToday} of {totalToday} done today
@@ -531,7 +637,7 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
 
       <AppPageContentRegion className="space-y-6 pb-6">
         {inlineSchedules ? <ScheduledTasksPanelBody model={schedules} selectedId={selectedSchedule} inTasks inline onOpen={openScheduleDetail} /> : null}
-        {!writeReady ? (
+        {!writeReady && !coldProjectedActive ? (
           <SurfaceCard>
             <div className="flex items-center gap-3 px-4 py-5">
               <Lock
@@ -543,7 +649,7 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
               </HelperText>
             </div>
           </SurfaceCard>
-        ) : !itemsLoaded || itemsLoading ? (
+        ) : writeReady && (!itemsLoaded || itemsLoading) ? (
           <div role="status" className="flex items-center gap-2 px-1">
             <RefreshCw
               className="size-4 animate-spin text-muted-foreground motion-reduce:animate-none"
@@ -551,27 +657,30 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
             />
             <HelperText data-profile-role="description">Loading your list…</HelperText>
           </div>
-        ) : pending.length > 0 || dueReceipts.length > 0 ? (
+        ) : displayPending.length > 0 || dueReceipts.length > 0 ? (
           <TodoRows
-            tasks={pending}
+            tasks={displayPending}
             dueReceipts={dueReceipts}
             savingTaskIds={savingTaskIds}
+            readOnly={!writeReady}
             onToggle={toggleTask}
             onDelete={requestDelete}
-            onOpen={setDetail}
+            onOpen={writeReady ? setDetail : undefined}
           />
         ) : itemsLoadError || agentLoadError || calendarReadError || emailReadError || emailReadLoading || liveTasks.sourceError || (inlineSchedules && hasScheduledRuns) ? null : (
           <div data-todo-empty-state="true" className="flex max-w-sm items-start gap-3 px-1 py-4 text-left">
             <ProfilePaneTaskAddIcon size={26} className="mt-0.5 shrink-0" />
             <div className="min-w-0">
               <MediumRowLabel as="h2" data-profile-role="name">
-                {tasks.every(task => task.status === "deleted") ? "No tasks yet" : "No pending tasks"}
+                {effectiveTasks.every(task => task.status === "deleted") ? "No tasks yet" : "No pending tasks"}
               </MediumRowLabel>
               <HelperText as="p" data-profile-role="description" className="mt-1">
-                {liveTasks.sourceLoading
+                {writeReady && liveTasks.sourceLoading
                   ? "Checking connected task sources…"
-                  : tasks.every(task => task.status === "deleted")
-                  ? "Add an item to get started."
+                  : effectiveTasks.every(task => task.status === "deleted")
+                  ? writeReady
+                    ? "Add an item to get started."
+                    : "Unlock your vault to add an item."
                   : "New tasks will appear here."}
               </HelperText>
             </div>
@@ -592,7 +701,7 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
           </Button>
         ) : null}
 
-        {writeReady && !itemsLoading && completed.length > 0 ? (
+        {(writeReady || coldProjectedActive) && !itemsLoading && completed.length > 0 ? (
           <section aria-labelledby="completed-heading">
             <button
               type="button"
@@ -630,9 +739,10 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
                 <TodoRows
                   tasks={completed}
                   savingTaskIds={savingTaskIds}
+                  readOnly={!writeReady}
                   onToggle={toggleTask}
                   onDelete={requestDelete}
-                  onOpen={setDetail}
+                  onOpen={writeReady ? setDetail : undefined}
                 />
               ) : null}
             </div>
@@ -704,12 +814,12 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
     <AppPageShell as="main" width="reading" fitContent><AppPageContentRegion>{webChild}</AppPageContentRegion></AppPageShell>
   ) : fallback;
   return <NativeTodoWorkspace model={{
-    owner: userId, current: isCurrent, ready: writeReady, canAdd: writeReady && !itemsLoading,
+    owner: userId, current: isCurrent, ready: writeReady || coldProjectedActive, canAdd: writeReady && !itemsLoading,
     editorId, editorCurrent: id => isCurrent() && editorIdRef.current === id,
     draft: taskDraft, readDraft: () => taskDraftRef.current, inputRevision: () => taskDraftRevision.current, changeDraft: changeTaskDraft,
     openEditor: openCreate, closeEditor: closeTaskEditor,
-    loading: !itemsLoaded || itemsLoading || ((agentLoading || calendarReadLoading || emailReadLoading || liveTasks.sourceLoading) && pending.length === 0),
-    pending, completed, receipts: dueReceipts, busy: creatingTask, savingTaskIds, doneToday, totalToday,
+    loading: writeReady ? (!itemsLoaded || itemsLoading || ((agentLoading || calendarReadLoading || emailReadLoading || liveTasks.sourceLoading) && displayPending.length === 0)) : false,
+    pending: displayPending, completed, receipts: dueReceipts, busy: creatingTask, savingTaskIds, doneToday, totalToday,
     webChildOpen: !!webChild || sourcesOpen || (schedulesEnabled && schedules.open),
     openSchedules: schedulesEnabled ? () => schedules.changeOpen(true) : undefined,
     calendarIncomplete: upcoming.incomplete,

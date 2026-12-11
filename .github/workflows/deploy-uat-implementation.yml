@@ -3788,6 +3788,26 @@ jobs:
             --evidence-prefix /tmp/uat-account-deletion
           echo "activated=true" >> "$GITHUB_OUTPUT"
 
+      - name: Reconcile account deletion fence after non-activated v201 settlement
+        id: reconcile-account-deletion-fence
+        if: always() && steps.begin-uat-mutation.outcome != 'skipped' && steps.scope.outputs.deploy_backend == 'true' && steps.activate-account-deletion.outcome != 'success' && (steps.install-account-deletion-fence.outcome == 'success' || steps.account-deletion-fence-decision.outputs.required == 'true')
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 deploy/account-deletion/activate_release.py \
+            --reconcile-stranded-fence \
+            --project "${{ env.GCP_PROJECT_ID }}" --region "${{ env.GCP_REGION }}" \
+            --backend-service "${{ env.BACKEND_SERVICE }}" \
+            --backend-url "${{ env.CONSENT_API_PUBLIC_ORIGIN }}" \
+            --oidc-audience "${{ env.CONSENT_API_PUBLIC_ORIGIN }}" \
+            --scheduler-job "account-deletion-cleanup-uat" \
+            --scheduler-service-account "${{ env.ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID }}" \
+            --expected-sha "${{ steps.resolve-sha.outputs.sha }}" --expected-run-id "${{ github.run_id }}" \
+            --cloudsql-instance "${{ env.UAT_CLOUDSQL_INSTANCE }}" \
+            --fence-required "${{ steps.account-deletion-fence-decision.outputs.required || 'true' }}" \
+            --evidence-prefix /tmp/uat-account-deletion-reconcile
+
       - name: Activate scheduled mail drain
         id: activate-scheduled-mail-drain
         if: steps.classify-uat-release.outputs.release_failed == 'false'
@@ -4638,6 +4658,8 @@ jobs:
             /tmp/uat-account-deletion-cleanup-health.json
             /tmp/uat-account-deletion-revision-retirement.json
             /tmp/uat-account-deletion-fence-removal.log
+            /tmp/uat-account-deletion-reconcile-*.json
+            /tmp/uat-account-deletion-reconcile-*.log
             /tmp/uat-drive-worker-release.log
             /tmp/uat-drive-v1-worker-release.log
             /tmp/cloud-sql-proxy-uat.log

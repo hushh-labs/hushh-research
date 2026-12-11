@@ -127,7 +127,9 @@ session policy: if ADC itself expires, reauthenticate with
 also need interactive CLI operations. Do not create service-account key files for
 local agent operation; GitHub deployment remains on its separate OIDC/WIF path.
 
-### Explicit workspace identity for localhost models
+### Explicit workspace identity and automatic Dev Vertex impersonation for localhost models
+
+When running locally against `hushh-pda-dev` with standard user Application Default Credentials (`gcloud auth application-default login`), managed Gemini clients automatically wrap the human ADC credential in short-lived (1-hour) keyless impersonation of `dev-local-vertex@hushh-pda-dev.iam.gserviceaccount.com` (authorized for `group:developers@hushh.ai`). Developers do not need static JSON keys or manual `--impersonate-service-account` login flags, while personal interactive accounts remain blocked from frontier IDE burn by the organization deny policy. Set `HUSHH_LOCAL_VERTEX_IMPERSONATE_SA=off` only for local diagnostics; hosted runtimes reject impersonation overrides.
 
 When the default ADC account cannot access the configured Vertex project, set
 `HUSHH_LOCAL_GCLOUD_ACCOUNT` to the authorized Workspace email in the launching

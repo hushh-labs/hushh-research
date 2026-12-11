@@ -20,9 +20,11 @@ import {
   FEED_STATE_CHANGED_EVENT,
   feedStateChangeReason,
 } from "@/lib/feed/feed-events";
+import { ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { GmailInformationRequestsService } from "@/lib/services/gmail-information-requests-service";
+import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   isVaultSessionEpochCurrent,
@@ -195,6 +197,12 @@ export function useFeedBriefing({
     setKycStatus({ scope, loading: true, error: false });
     void (async () => {
       try {
+        if (await ownerUsesPrivateConnectorCustody(userId)) {
+          if (current && isVaultSessionEpochCurrent(epoch)) {
+            setKyc({ scope, value: [] });
+          }
+          return;
+        }
         const firebaseIdToken = await idTokenProvider();
         if (!firebaseIdToken || !current || !isVaultSessionEpochCurrent(epoch))
           return;
@@ -214,12 +222,15 @@ export function useFeedBriefing({
               createdAt: workflow.created_at ?? null,
             })),
         });
-      } catch {
+      } catch (error) {
         // A private briefing failure must not replace Feed's durable activity
-        // with an error state. The Gmail workspace remains available to retry.
+        // with an error state. Private connector custody intentionally refuses
+        // the legacy shared KYC list endpoint rather than indicating an outage.
         if (current && isVaultSessionEpochCurrent(epoch)) {
           setKyc({ scope, value: [] });
-          setKycStatus({ scope, loading: false, error: true });
+          if (!(error instanceof PrivateGoogleUnsupportedError)) {
+            setKycStatus({ scope, loading: false, error: true });
+          }
         }
       } finally {
         if (current && isVaultSessionEpochCurrent(epoch)) {
