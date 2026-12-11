@@ -66,6 +66,71 @@ describe("a draft where the owner takes over", () => {
   });
 });
 
+describe("a draft started when the owner reaches for Draft", () => {
+  const later = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("is waited for by the click, which then makes no second request", async () => {
+    const box = fresh();
+    let release: (response: Response) => void = () => undefined;
+    pod.mockImplementation(() => new Promise<Response>((resolve) => (release = resolve)));
+    MailFollowupsService.draftAhead(box, sid("p1"), "Reply", { signer: "Sharukhan" });
+    const notes = vi.fn();
+    const click = MailFollowupsService.draft(box, sid("p1"), "Reply", signal(), { signer: "Sharukhan", onNotes: notes });
+    await later();
+    expect(pod).toHaveBeenCalledTimes(1);
+    release(written("Ready before the click."));
+    await expect(click).resolves.toMatchObject({ body: "Ready before the click." });
+    expect(notes).toHaveBeenCalledTimes(1);
+    expect(pod).toHaveBeenCalledTimes(1);
+  });
+
+  it("costs nothing when the click comes later: the written draft is reused", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => written("Written early."));
+    MailFollowupsService.draftAhead(box, sid("p2"), "Reply", {});
+    await later();
+    await later();
+    await expect(MailFollowupsService.draft(box, sid("p2"), "Reply", signal())).resolves.toMatchObject({ body: "Written early." });
+    expect(pod).toHaveBeenCalledTimes(1);
+  });
+
+  it("never asks twice for the same email and ask, and never more than two at once", async () => {
+    const box = fresh();
+    pod.mockImplementation(() => new Promise<Response>(() => undefined));
+    MailFollowupsService.draftAhead(box, sid("p3"), "Reply", {});
+    MailFollowupsService.draftAhead(box, sid("p3"), "Reply", {});
+    MailFollowupsService.draftAhead(box, sid("p4"), "Reply", {});
+    MailFollowupsService.draftAhead(box, sid("p5"), "Reply", {});
+    await later();
+    expect(pod).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails silently, and the click then asks as it always did", async () => {
+    const box = fresh();
+    pod.mockRejectedValueOnce(new Error("offline")).mockImplementation(async () => written("Second try."));
+    MailFollowupsService.draftAhead(box, sid("p6"), "Reply", {});
+    await later();
+    await later();
+    await expect(MailFollowupsService.draft(box, sid("p6"), "Reply", signal())).resolves.toMatchObject({ body: "Second try." });
+    expect(pod).toHaveBeenCalledTimes(2);
+  });
+
+  it("is never taken by a click that asks for a fresh one, and cancelling a click leaves it running", async () => {
+    const box = fresh();
+    let release: (response: Response) => void = () => undefined;
+    pod.mockImplementationOnce(() => new Promise<Response>((resolve) => (release = resolve))).mockImplementation(async () => written("Fresh."));
+    MailFollowupsService.draftAhead(box, sid("p7"), "Reply", {});
+    const controller = new AbortController();
+    const waiting = MailFollowupsService.draft(box, sid("p7"), "Reply", controller.signal);
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    await expect(MailFollowupsService.draft(box, sid("p7"), "Reply", signal(), { fresh: true })).resolves.toMatchObject({ body: "Fresh." });
+    release(written("Early one."));
+    await later();
+    await expect(MailFollowupsService.draft(box, sid("p7"), "Reply", signal())).resolves.toMatchObject({ body: "Early one." });
+  });
+});
+
 describe("a draft written a moment ago", () => {
   it("is reused for the same email and ask, with its notes, and costs no second model call", async () => {
     const box = fresh();
