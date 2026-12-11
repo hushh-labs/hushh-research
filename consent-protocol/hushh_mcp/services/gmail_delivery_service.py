@@ -18,6 +18,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -244,6 +245,24 @@ def normalize_draft(payload: dict[str, Any]) -> NormalizedEmailDraft:
     )
 
 
+def paragraphs_as_html(body: str) -> str | None:
+    """The plain text as HTML: a <p> per paragraph, a <br> per line break, every character escaped.
+
+    None for a text with no line break at all, which reads the same in either part.
+    """
+    text = str(body or "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    if "\n" not in text:
+        return None
+    blocks = [block for block in re.split(r"\n[ \t]*\n", text) if block.strip()]
+    paragraphs = [
+        '<p style="margin:0 0 1em 0">'
+        + "<br>\n".join(html.escape(line) for line in block.split("\n"))
+        + "</p>"
+        for block in blocks
+    ]
+    return "<div>\n" + "\n".join(paragraphs) + "\n</div>"
+
+
 def _message_for(
     draft: NormalizedEmailDraft,
     *,
@@ -265,8 +284,12 @@ def _message_for(
     if reply_context and reply_context.references:
         message["References"] = reply_context.references
     message.set_content(draft.body)
-    if draft.html_body:
-        message.add_alternative(draft.html_body, subtype="html")
+    # A mail typed as paragraphs is sent as paragraphs in both parts: the plain part keeps the blank
+    # lines as written, and the HTML part (when the sender gave none) has a real <p> per paragraph and
+    # a <br> per line break, so a client that reflows plain text cannot join them into one block.
+    html_part = draft.html_body or paragraphs_as_html(draft.body)
+    if html_part:
+        message.add_alternative(html_part, subtype="html")
     if attachment is not None:
         descriptor, content = attachment
         maintype, subtype = descriptor.mime_type.split("/", 1)
