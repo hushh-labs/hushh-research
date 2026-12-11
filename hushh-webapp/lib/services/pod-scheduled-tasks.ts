@@ -38,7 +38,11 @@ export type ScheduleRecurrence = {
   endsAt: number;
 };
 export type ScheduledRun = { id?: string; state: string; started_at: number; finished_at?: number };
-export type ScheduledRunResult = { outcome: "completed" | "blocked"; summary: string };
+export type ScheduledRunResult = {
+  outcome: "completed" | "blocked";
+  summary: string;
+  checkpoint_notes?: { id: string; label: string; note: string }[];
+};
 export type PodActionScheduledPreview = {
   kind: "pod_action_review";
   version: 1;
@@ -585,7 +589,14 @@ export class PodScheduledTasksClient {
         typeof result.summary !== "string" || !result.summary.trim() || result.summary.length > 2000) {
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
     }
-    return { outcome: result.outcome, summary: result.summary };
+    const notes = result.checkpoint_notes;
+    if (notes !== undefined && (!Array.isArray(notes) || notes.some((item) =>
+      !item || typeof item.id !== "string" || !/^gsbx_[A-Za-z0-9_-]{32}$/.test(item.id) ||
+      typeof item.label !== "string" || !item.label.trim() || Array.from(item.label).length > 80 ||
+      typeof item.note !== "string" || !item.note.trim() || Array.from(item.note).length > 500))) {
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    }
+    return { outcome: result.outcome, summary: result.summary, ...(notes ? { checkpoint_notes: notes } : {}) };
   }
 
   async reviewParkedRun(task: ScheduledTask, signal: AbortSignal): Promise<ScheduledApprovalReview> {

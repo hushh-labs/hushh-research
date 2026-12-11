@@ -185,7 +185,7 @@ async def list_tasks(
         raise refused(exc) from None
 
 
-async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) -> dict[str, str]:
+async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) -> dict:
     from google.adk.sessions import Session
 
     from hushh_mcp.one_adk.scheduled_one_result import native_task_outputs
@@ -201,14 +201,31 @@ async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) ->
             raise ValueError("Missing scheduled model result")
         checkpoint = ScheduledCheckpoint.model_validate(row["checkpoint"])
         validate_schedule_checkpoint(row, checkpoint)
-        outputs = native_task_outputs(Session.model_validate(checkpoint.session))
+        session = Session.model_validate(checkpoint.session)
+        outputs = native_task_outputs(session)
     except (ValueError, TypeError, ScheduleRefused):
         raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"}) from None
     output = next(iter(outputs.values()), {}).get("output")
     expected = "completed" if occurrence.state == "completed" else "blocked"
     if not output or output["outcome"] != expected:
         raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"})
-    return {"outcome": expected, "summary": output["summary"]}
+    result = {"outcome": expected, "summary": output["summary"]}
+    if any(
+        call.name == "propose_scheduled_checkpoint_note"
+        for event in session.events
+        for call in event.get_function_calls()
+    ):
+        from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
+
+        proposals = PodActionProposalStore(
+            log_resolver=lambda: runtime.journal.log, hushh_id=row["pod_id"]
+        )
+        notes = await proposals.saved_checkpoint_notes(
+            owner_id=row["owner_id"], occurrence_id=occurrence_id
+        )
+        if notes:
+            return {**result, "checkpoint_notes": notes}
+    return result
 
 
 @router.post("")
