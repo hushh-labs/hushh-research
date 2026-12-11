@@ -1147,6 +1147,82 @@ class GoogleCalendarService:
             "time_zone": response.get("timeZone"),
         }
 
+    async def attendee_freebusy(
+        self,
+        *,
+        user_id: str,
+        start_at: str,
+        end_at: str,
+        emails: list[str],
+        expected_binding: tuple[str, ...] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """When other people are busy, one answer per person; never what the time is for.
+
+        Google answers only the busy intervals of a calendar this account may see, never titles,
+        bodies or places, and nothing else of the other person's calendar is read. A person whose
+        calendar cannot be read (not shared with this account, not found, or the provider failed
+        for them) is ``unknown`` with a short reason, never free, and never fails anyone else.
+        A request that fails as a whole raises, so the caller can say every person is unknown.
+        """
+        start, end = self._read_window(start_at, end_at)
+        ids = list(dict.fromkeys(value.strip() for value in emails if value and value.strip()))
+        if not ids:
+            return {}
+        if len(ids) > 20:
+            raise GoogleConnectionError("Choose up to twenty people", status_code=422)
+        binding: dict[str, Any] = (
+            {"expected_binding": expected_binding} if expected_binding is not None else {}
+        )
+        response = await self._request(
+            user_id=user_id,
+            method="POST",
+            path="/freeBusy",
+            access="read",
+            payload={"timeMin": start, "timeMax": end, "items": [{"id": value} for value in ids]},
+            **binding,
+        )
+        calendars = response.get("calendars", _MISSING)
+        if not isinstance(calendars, dict):
+            raise self._invalid_response(
+                "freebusy_envelope",
+                field_path="$.calendars",
+                expected="object",
+                received=calendars,
+                reason="wrong_type",
+            )
+        by_name = {str(key).casefold(): value for key, value in calendars.items()}
+        range_start = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        range_end = datetime.fromisoformat(end.replace("Z", "+00:00"))
+        answers: dict[str, dict[str, Any]] = {}
+        for identifier in ids:
+            entry = by_name.get(identifier.casefold())
+            unknown: dict[str, Any] = {"status": "unknown", "reason": "unavailable", "busy": []}
+            if not isinstance(entry, dict):
+                answers[identifier] = unknown
+                continue
+            errors = entry.get("errors")
+            if errors:
+                reasons = {
+                    str(item.get("reason")) if isinstance(item, dict) else "unknown"
+                    for item in (errors if isinstance(errors, list) else [errors])
+                }
+                answers[identifier] = {
+                    **unknown,
+                    "reason": "not_shared"
+                    if reasons <= {"notFound", "forbidden"}
+                    else "unavailable",
+                }
+                continue
+            try:
+                busy = self._merged_busy_intervals(
+                    calendars={identifier: entry}, range_start=range_start, range_end=range_end
+                )
+            except GoogleConnectionError:
+                answers[identifier] = unknown
+                continue
+            answers[identifier] = {"status": "known", "reason": None, "busy": busy}
+        return answers
+
     async def find_openings(
         self,
         *,

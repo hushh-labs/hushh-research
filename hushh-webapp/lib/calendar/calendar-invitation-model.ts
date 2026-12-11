@@ -12,7 +12,11 @@ export type InvitationReply = "needsAction" | "accepted" | "declined" | "tentati
 export type InvitationClash = { title: string; start: CalendarEventTime; end: CalendarEventTime; accountEmail?: string | null };
 export type InvitationOpening = { start_at: string; end_at: string };
 /** What one local day offers for an invitation's full length, as the server read it. `complete` is false when a calendar could not be read. */
-export type InvitationDayOpenings = { date: string; openings: InvitationOpening[]; complete: boolean; limited: boolean };
+export type InvitationDayOpenings = { date: string; openings: InvitationOpening[]; complete: boolean; limited: boolean; accounts: InvitationAccountRead[] };
+/** One of the owner's Google accounts as a day was read on it. `reason` is a public code, never provider text. */
+export type InvitationAccountRead = {
+  accountId: string; email: string | null; status: "checked" | "incomplete" | "unavailable"; reason: string | null; uncheckedCalendars: string[];
+};
 export type InvitationCalendar = { name: string; email: string | null };
 
 export type InvitationCheck = {
