@@ -143,6 +143,19 @@ class CalendarInvitationDecision(BaseModel):
     opening_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
+class CalendarInvitationDayView(BaseModel):
+    """One local day around an invitation, for choosing a new time. Read only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    event_id: str = Field(min_length=1, max_length=2048)
+    calendar_id: str = Field(default="primary", min_length=1, max_length=1024)
+    time_zone: str = Field(default="UTC", min_length=1, max_length=128)
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    expected_account_email: str | None = Field(default=None, max_length=512)
+
+
 class CalendarAttendanceConfirm(BaseModel):
     account_id: str = Field(default="default", min_length=1, max_length=128)
     review_id: str = Field(min_length=16, max_length=128)
