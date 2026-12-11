@@ -148,3 +148,22 @@ def test_failures_are_typed_and_never_carry_mail_or_the_search_text(app, caplog,
     assert SEARCH_TEXT not in caplog.text and "secret-sender" not in caplog.text
     # The failure is still observable, by code alone.
     assert f"code={code}" in caplog.text
+
+
+def test_a_shared_open_lists_attachments_by_name_and_size_and_drops_anything_else():
+    from hushh_mcp.services.mail_overview import _file_details
+
+    assert _file_details(
+        [
+            {"filename": "Timesheet.pdf", "size_bytes": 52224, "attachment_id": "secret"},
+            {"filename": "Invoice.xlsx", "size_bytes": None},
+            {"filename": "", "size_bytes": 5},
+            {"filename": "Bad.txt", "size_bytes": -4},
+            "not-a-dict",
+        ]
+    ) == [
+        {"name": "Timesheet.pdf", "size": 52224},
+        {"name": "Invoice.xlsx", "size": None},
+        {"name": "Bad.txt", "size": None},
+    ]
+    assert _file_details(None) == []

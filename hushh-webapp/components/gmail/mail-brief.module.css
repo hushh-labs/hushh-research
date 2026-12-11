@@ -593,6 +593,23 @@
 .whyLoading, .whySection { display: flex; flex-direction: column; gap: 8px; }
 .whySection { padding: 14px 16px; border: 1px solid var(--app-card-border-standard); border-radius: 16px; background: var(--app-card-surface-compact); }
 .whyLabel { margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 600; }
+/* The history under an email, folded until asked for, in a quiet block with a rule on its left edge. */
+.quotedRegion { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.quotedBlock {
+  width: 100%;
+  padding-left: 12px;
+  border-left: 2px solid var(--app-card-border-standard);
+  color: var(--app-secondary-label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 20px;
+}
+/* Attachments as plain rows: the name, then its size. */
+.fileList { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.fileRow { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 15px; line-height: 22px; }
+.fileName { min-width: 0; overflow-wrap: anywhere; }
+.fileSize { flex: none; color: var(--app-secondary-label); font-size: 13px; }
 .skeletonLine {
   display: block;
   height: 14px;

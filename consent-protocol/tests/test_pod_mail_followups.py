@@ -725,6 +725,33 @@ async def test_open_selected_email_read_only_summary_and_original(monkeypatch, s
         assert "summary" not in result
 
 
+async def test_an_opened_email_lists_its_attachments_by_name_and_size():
+    message = row("mail:1", "Timesheet attached.", "2026-05-01T00:00:00Z", files=("Timesheet.pdf",))
+    message["attachment_details"].append({"filename": "Invoice.xlsx", "size_bytes": None})
+    reader = SimpleNamespace(
+        read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
+        offered_message_ids=lambda: ("abcd",),
+        require_current=AsyncMock(),
+        search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
+    )
+    result = await mail.assess_mail(
+        "open",
+        mail.OpenMessage(account="c", connection="slot-c", source=SOURCE, summarize=False),
+        owner="owner",
+        new_reader=lambda: reader,
+        credential_id="slot-c",
+        key_resolver=lambda: KEY,
+        owner_address=lambda: "",
+        consent_token=None,
+        model_factory=lambda: object(),
+    )
+    assert result["files"] == ["Timesheet.pdf", "Invoice.xlsx"]
+    assert result["file_details"] == [
+        {"name": "Timesheet.pdf", "size": 100},
+        {"name": "Invoice.xlsx", "size": None},
+    ]
+
+
 @pytest.mark.asyncio
 async def test_draft_model_authorization_is_distinct_from_mailbox_access(monkeypatch):
     message = row("mail:1", "Please confirm collection.", "2026-05-01T00:00:00Z")
