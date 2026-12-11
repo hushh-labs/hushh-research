@@ -25,6 +25,7 @@ from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signa
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.mail_promise_date import promise_deadline
 from hushh_mcp.services.mail_source_identity import open_source_id, seal_source_id
+from hushh_mcp.services.mail_summary_once import say_once
 from hushh_mcp.services.pod_gmail_local import PodGmailConnection
 
 _logger = logging.getLogger(__name__)
@@ -1090,10 +1091,13 @@ async def assess_mail(
                     prompt=json.dumps(
                         {
                             "user_request": (
-                                "Summarize this email. Lead with what changed or what is needed. "
-                                "Give a short bullet for each distinct request or blocker. Retain "
-                                "names, owners, exact dates, amounts, attachments, technical terms "
-                                "and conditions when relevant. Skip greetings and repeated headers."
+                                "Summarize this email. Say each thing once. Lead with one short "
+                                "sentence on what changed or what is needed. Add a bullet only for a "
+                                "request, blocker or date that sentence does not already say, and never "
+                                "restate the sentence as a bullet or label it Blocker or Next step. A "
+                                "single request is just the sentence. Retain names, owners, exact dates, "
+                                "amounts, attachments, technical terms and conditions when relevant. "
+                                "Skip greetings and repeated headers."
                             ),
                             "retrieved_metadata": {
                                 "untrusted_external_content": [
@@ -1115,7 +1119,7 @@ async def assess_mail(
             )
             if answer.source_refs != [ref] or not answer.answer.strip():
                 raise _refuse(502, "MAIL_SUMMARY_UNVERIFIED")
-            summary = {"summary": answer.answer.strip(), "body": ""}
+            summary = {"summary": say_once(answer.answer) or answer.answer.strip(), "body": ""}
         await reader.require_current()
         if summary and ai_selection_revision() != revision:
             raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
