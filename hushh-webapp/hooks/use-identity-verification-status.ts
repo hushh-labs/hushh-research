@@ -51,6 +51,6 @@ export function useIdentityVerificationStatus(refreshOnMount = false) {
 
   return {
     owner, getIdToken, status, loadFailed: Boolean(owner && failedOwner === owner), refresh,
-    authState: loading ? "pending" : isAuthenticated ? "authenticated" : "anonymous",
+    isAuthenticated, loading,
   };
 }

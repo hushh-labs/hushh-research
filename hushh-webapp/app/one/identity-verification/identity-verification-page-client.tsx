@@ -55,7 +55,7 @@ export function IdentityVerificationPageClient() {
       nativeTest={{
         routeId: ROUTES.ONE_IDENTITY_VERIFICATION,
         marker: "native-route-identity-verification",
-        authState: model.authState,
+        authState: model.loading ? "pending" : model.isAuthenticated ? "authenticated" : "anonymous",
         dataState,
       }}
     >
@@ -174,9 +174,10 @@ function VerificationPanel({
 
     if (retry) {
       title = "Try verification again";
-      description = status?.errorCode && Object.hasOwn(RETRY_MESSAGES, status.errorCode)
+      const retryMessage = status?.errorCode && Object.hasOwn(RETRY_MESSAGES, status.errorCode)
         ? RETRY_MESSAGES[status.errorCode]
-        : "Open Stripe to try your identity check again.";
+        : undefined;
+      description = retryMessage ?? "Open Stripe to try your identity check again.";
       action = "Try again on Stripe";
     } else if (resume) {
       title = "Finish your verification";
