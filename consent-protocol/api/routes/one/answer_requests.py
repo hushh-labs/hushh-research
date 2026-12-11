@@ -364,7 +364,7 @@ async def create_answer_request(
             ) from None
     if not owner_user_id:
         raise HTTPException(status_code=422, detail="Choose who to ask.")
-    retry_options = {}
+    retry_options: dict[str, Any] = {}
     if "mirrorToPeople" in body:
         if not isinstance(body["mirrorToPeople"], bool):
             raise HTTPException(status_code=422, detail="Check the conversation option.")
