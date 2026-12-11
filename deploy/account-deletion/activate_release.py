@@ -25,6 +25,15 @@ CONTRACT_SQL = """SELECT CASE WHEN EXISTS(SELECT 1 FROM pg_trigger
  WHERE tgrelid='public.account_deletion_tombstones'::regclass
  AND tgname='account_shared_provider_authority' AND tgenabled='O' AND NOT tgisinternal)
  THEN public.account_provider_cleanup_contract_version() ELSE 0 END"""
+FENCE_COUNT_SQL = """SELECT count(*)
+  FROM pg_trigger trigger_state
+  JOIN pg_class table_state ON table_state.oid = trigger_state.tgrelid
+  JOIN pg_namespace schema_state ON schema_state.oid = table_state.relnamespace
+ WHERE schema_state.nspname = 'public'
+   AND table_state.relname IN ('actor_profiles', 'vault_keys')
+   AND trigger_state.tgname = 'trg_block_account_deletion_during_release'
+   AND trigger_state.tgenabled = 'O'
+   AND NOT trigger_state.tgisinternal"""
 
 
 def connection_failure_reason(diagnostic):
@@ -74,7 +83,9 @@ def _supports_activation_source(sha, *, rollback=False, restoration=False):
     )
 
 
-def serving_candidate(service, revisions, *, expected_sha, expected_run, restoration=False):
+def serving_candidate(
+    service, revisions, *, expected_sha, expected_run, restoration=False
+):
     return retirement_owner().serving_candidate(
         service,
         revisions,
@@ -94,7 +105,9 @@ def retirement_owner():
     return module
 
 
-def legacy_inventory(service, revisions, candidate, *, phone_floor=False, restoration=False):
+def legacy_inventory(
+    service, revisions, candidate, *, phone_floor=False, restoration=False
+):
     return retirement_owner().legacy_inventory(
         service,
         revisions,
@@ -433,6 +446,102 @@ def reopen_deletion(args, evidence, retain):
     evidence["status"] = "activated"
 
 
+def observe_qualified_serving_v201(args):
+    common = [f"--project={args.project}", f"--region={args.region}", "--format=json"]
+    service = json.loads(
+        run(["gcloud", "run", "services", "describe", args.backend_service, *common])
+    )
+    revisions = json.loads(
+        run(
+            [
+                "gcloud",
+                "run",
+                "revisions",
+                "list",
+                f"--service={args.backend_service}",
+                *common,
+            ]
+        )
+    )
+    traffic = [
+        row
+        for row in service.get("status", {}).get("traffic", [])
+        if int(row.get("percent") or 0) > 0
+    ]
+    if len(traffic) != 1 or int(traffic[0].get("percent") or 0) != 100:
+        raise ValueError("serving_traffic_ambiguous")
+    serving_name = traffic[0].get("revisionName")
+    matches = [
+        row for row in revisions if row.get("metadata", {}).get("name") == serving_name
+    ]
+    if len(matches) != 1:
+        raise ValueError("serving_revision_unresolved")
+    labels = matches[0].get("metadata", {}).get("labels", {})
+    serving_sha = str(labels.get("deploy-sha") or "")
+    if labels.get(
+        "account-deletion-contract"
+    ) != "v201" or not supports_current_contract(serving_sha, rollback=True):
+        raise ValueError("serving_revision_lacks_v201_contract")
+    legacy, legacy_tags = legacy_inventory(
+        service,
+        revisions,
+        serving_name,
+        phone_floor=True,
+        restoration=False,
+    )
+    if args.project == "hushh-pda" and legacy:
+        raise RuntimeError("legacy_revisions_present_retain_fence")
+    if legacy_tags:
+        raise RuntimeError("routable_legacy_revision_present_retain_fence")
+    return service, revisions, serving_name, serving_sha
+
+
+def reconcile_stranded_fence(args, evidence):
+    """Reopen a stranded release fence only when serving/routable v201 and DB contract v2 are proven."""
+    if getattr(args, "production_restoration", False):
+        raise RuntimeError("restoration_lane_retains_explicit_cleanup")
+
+    def save(suffix, value):
+        retain(args, suffix, value)
+
+    _service, _revisions, serving_name, serving_sha = observe_qualified_serving_v201(
+        args
+    )
+    evidence["serving_revision"] = serving_name
+    evidence["serving_sha"] = serving_sha
+
+    with database(args) as pg:
+        psql = ["psql", "--no-psqlrc", "--set=ON_ERROR_STOP=1"]
+        require_installed_contract(pg)
+        fence_count = int(sql_value(pg, FENCE_COUNT_SQL) or "0")
+        evidence["observed_fence_count"] = fence_count
+        if fence_count == 0:
+            save("boundary.log", verify_boundary(pg, 0))
+            evidence["database_preflight"] = "qualified"
+            evidence["fence_removal"] = "already_absent"
+            evidence["status"] = "already_unfenced"
+            return
+        if fence_count != 2:
+            raise RuntimeError("unexpected_release_fence_count")
+        save("boundary-prereconcile.log", verify_boundary(pg, 2))
+        evidence["database_preflight"] = "qualified"
+        observe_qualified_serving_v201(args)
+        evidence["fence_removal"] = "requested_outcome_unconfirmed"
+        removal = run(
+            [
+                *psql,
+                "--file",
+                str(ROOT / "deploy/account-deletion/remove_release_fence.sql"),
+            ],
+            env=pg,
+        )
+        evidence["fence_removal"] = "acknowledged"
+        save("fence-removal.log", removal)
+        save("boundary.log", verify_boundary(pg, 0))
+        evidence["fence_removal"] = "confirmed_absent"
+    evidence["status"] = "reconciled_unfenced"
+
+
 def activate(args, evidence):
     def save(suffix, value):
         retain(args, suffix, value)
@@ -440,8 +549,12 @@ def activate(args, evidence):
     service, revisions, candidate = observe(args)
     qualify_database(args, save)
     evidence["database_preflight"] = "qualified"
-    evidence.update(retirement_owner().activation_identity(args, service, revisions, candidate))
-    if args.project == "hushh-pda" and supports_current_contract(args.expected_sha, rollback=True):
+    evidence.update(
+        retirement_owner().activation_identity(args, service, revisions, candidate)
+    )
+    if args.project == "hushh-pda" and supports_current_contract(
+        args.expected_sha, rollback=True
+    ):
         service, revisions, candidate = observe(args)
         evidence.update(
             schema_version=1,
@@ -478,7 +591,9 @@ def parse_arguments():
 
 
 def main():
-    if SOURCE["qualify_cli"](sys.argv, supports_current_contract, supports_restoration_source):
+    if SOURCE["qualify_cli"](
+        sys.argv, supports_current_contract, supports_restoration_source
+    ):
         return 0
     args = parse_arguments()
     evidence = {
@@ -490,7 +605,10 @@ def main():
     }
     code = 0
     try:
-        activate(args, evidence)
+        if getattr(args, "reconcile_stranded_fence", False):
+            reconcile_stranded_fence(args, evidence)
+        else:
+            activate(args, evidence)
     except Exception as exc:
         evidence["failure_type"] = type(exc).__name__
         if hasattr(exc, "sql_connection_reason"):
