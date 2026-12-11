@@ -48,7 +48,7 @@ def test_connection_and_read_only_chat_available_without_rollout_flags():
     assert not connector_feature_enabled("google_drive_downloads", "owner")
 
 
-@pytest.mark.parametrize("environment", ["uat", "test", "development", ""])
+@pytest.mark.parametrize("environment", ["uat", "test", "dev", "development", ""])
 def test_curated_connectors_are_available_to_every_owner_outside_production(
     monkeypatch, environment
 ):
@@ -250,3 +250,14 @@ def test_structured_runtime_hydrates_production_owner_admission():
         runtime_settings.hydrate_runtime_environment()
         assert connector_feature_enabled("drive_document_sharing", "owner")
         assert not connector_feature_enabled("drive_document_sharing", "another-owner")
+
+
+def test_dev_cloud_run_environment_admits_internal_cohort_and_protected_delivery(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("CONNECTOR_INTERNAL_OWNER_COHORT", "dev-owner")
+    monkeypatch.setenv("DRIVE_DOCUMENT_SHARING", "true")
+    monkeypatch.setenv("PROTECTED_DOCUMENT_DELIVERY_ENABLED", "true")
+
+    assert connector_feature_enabled("drive_document_sharing", "dev-owner")
+    assert not connector_feature_enabled("drive_document_sharing", "other-owner")
+    assert connector_feature_enabled("protected_document_delivery", "dev-owner")

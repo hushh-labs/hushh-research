@@ -9,7 +9,7 @@ Proves:
    0.85 degrades safely to ``stage_for_owner_review``.
 3. ``session_only_lockdown``, non-circle membership, missing delegation subkeys,
    daily caps, and instant 1-tap toggle/delete revocation all fail closed.
-4. Encrypted commit-log persistence, privacy-safe receipts, zero-PII Muse
+4. Encrypted commit-log persistence, privacy-safe receipts, zero-PII background
    notifications, and owner-local pod routes refusing hub-relayed consent tokens.
 """
 

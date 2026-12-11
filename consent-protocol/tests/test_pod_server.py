@@ -458,6 +458,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/agent-chat/portfolio-context",
         "/api/one/pod/agent-chat/migration/import",
         "/api/one/pod/agent-chat/history/{conversation_id}/information-requests",
+        "/api/one/pod/agent-chat/information-requests/{bundle_id}/conversation",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/review",
         "/api/one/pod/agent-chat/conversations/{conversation_id}",
         "/api/one/pod/agent-chat/conversations/{user_id}",
@@ -555,6 +556,7 @@ def _concrete(path: str) -> str:
         "state": "tracking",
         "operation": "scan" if "/receipts/" in path else "read",
         "download_id": "0" * 32,
+        "bundle_id": "00000000-0000-4000-8000-000000000001",
         "command_id": "00000000-0000-4000-8000-000000000001",
         "connector_id": "gmail"
         if path.startswith("/api/one/pod/connectors/")
@@ -697,3 +699,66 @@ def test_browser_download_admission_remains_exact_and_authenticated(walled):
     for refused in (path + "/export", path[:-1] + "z", path.replace("/downloads/", "/export/")):
         assert not is_app_surface(refused)
         assert client.post(refused, json={}).json() == {"detail": "not found"}
+
+
+@pytest.mark.asyncio
+async def test_pod_information_request_conversation_lookup_is_admitted_and_owner_scoped(walled):
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from api.middlewares.pod_ingress import is_app_surface
+    from api.routes.one.pod_consent_chat import find_request_conversation
+
+    bundle_id = uuid.uuid4()
+    valid_path = f"/api/one/pod/agent-chat/information-requests/{bundle_id}/conversation"
+    assert is_app_surface(valid_path) is True
+    assert is_app_surface(valid_path + "/extra") is False
+    assert (
+        is_app_surface("/api/one/pod/agent-chat/information-requests/not-a-uuid/conversation")
+        is False
+    )
+
+    older_session = SimpleNamespace(
+        id="conv-older",
+        last_update_time=100.0,
+        events=[
+            SimpleNamespace(
+                custom_metadata={
+                    "kind": "information_request_submission_v1",
+                    "card": {"bundleId": str(bundle_id)},
+                }
+            )
+        ],
+    )
+    newer_session = SimpleNamespace(
+        id="conv-newer",
+        last_update_time=200.0,
+        events=[
+            SimpleNamespace(
+                custom_metadata={
+                    "kind": "information_request_submission_v1",
+                    "card": {"bundleId": str(bundle_id)},
+                }
+            )
+        ],
+    )
+    owner = SimpleNamespace(
+        owner="owner-1",
+        require_access=AsyncMock(),
+        sessions=SimpleNamespace(
+            list_sessions=AsyncMock(
+                return_value=SimpleNamespace(sessions=[older_session, newer_session])
+            )
+        ),
+    )
+
+    found = await find_request_conversation(bundle_id, owner, "one")
+    assert found == {"conversationId": "conv-newer"}
+    owner.require_access.assert_awaited_once()
+
+    with pytest.raises(HTTPException) as missing:
+        await find_request_conversation(uuid.uuid4(), owner, "one")
+    assert missing.value.status_code == 404
