@@ -27,11 +27,11 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain("--top-shell-mask-visible-height");
     expect(styles).toContain("--ambient-chrome-top-solid-height");
     expect(styles).toContain("var(--top-chrome-collapse-px, 0px)");
-    // The top edge stays 100% opaque across the entire interactive bar
-    // (--ambient-chrome-top-fade-start derived from --ambient-chrome-top-solid-height)
-    // so scrolled headings never bleed through on web, iOS WKWebView, or
-    // blur-free Android WebView while [data-app-scroll-root="true"] stays
-    // unmasked, then feathers softly along the raised-cosine curve below the bar.
+    // Plain, tabbed, and native shells share one pixel-anchored 44px Memory
+    // canvas dissolve: 100% opaque canvas from y=0 through the status-bar safe
+    // area and upper header stack down to max(var(--top-inset, 0px), 100% - 44px),
+    // then dissolving smoothly across the lower half of the lowest active row
+    // and the 22px trailing skirt while [data-app-scroll-root="true"] stays unmasked.
     const topRuleStart = styles.indexOf(".ambient-chrome-mask--top {");
     const topRule = styles.slice(
       topRuleStart,
@@ -40,21 +40,30 @@ describe("tabbed ambient chrome contract", () => {
     expect(topRule).toContain("--ambient-chrome-top-solid-height");
     expect(topRule).toContain("--ambient-chrome-top-fade-start");
     expect(topRule).toContain("--ambient-chrome-top-fade-span");
-    expect(topRule).toContain("backdrop-filter: blur(20px) saturate(180%)");
+    expect(topRule).toContain("backdrop-filter: var(--app-top-frost-blur)");
     expect(topRule).toContain("#000 var(--ambient-chrome-top-fade-start)");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.97)");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.88)");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.71)");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.5)");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.28)");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.1)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.92)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.72)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.44)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.18)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.05)");
     expect(topRule).toContain(
       "color-mix(in srgb, var(--ambient-chrome-bg) var(--ambient-chrome-wash), transparent)",
     );
-    expect(topRule).not.toContain("#000 0%,");
-    expect(topRule).not.toContain(
-      "color-mix(in srgb, var(--ambient-chrome-bg) 50%, transparent) 52%",
+    expect(topRule).not.toContain("#000 44%");
+    expect(styles).not.toContain(".ambient-chrome-mask.ambient-chrome-mask--top {");
+    expect(styles).not.toContain(
+      'html[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top',
     );
+    expect(styles).toContain("html.native-android .ambient-chrome-mask--top {");
+    expect(styles).toContain(
+      'html.native-android [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before',
+    );
+    expect(styles).not.toContain(
+      '.agent-chat-header[data-one-centered-header="true"]::after',
+    );
+    expect(styles).toContain("--one-chat-top-fade-skirt: 22px;");
+    expect(styles).toContain("--one-chat-top-fade-span: 44px;");
     const uncommentedStyles = styles.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(uncommentedStyles).not.toMatch(
       /\[data-app-scroll-root="true"\][^{]*\{[^}]*mask-image/,
@@ -78,7 +87,7 @@ describe("tabbed ambient chrome contract", () => {
     const tabbed = resolveTopShellGeometryStyle({ hasTabs: true });
 
     expect(plain["--top-fade-active"]).toBe("22px");
-    expect(tabbed["--top-fade-active"]).toBe("0px");
+    expect(tabbed["--top-fade-active"]).toBe("22px");
     expect(plain["--top-tabs-total"]).toBe("0px");
     expect(tabbed["--top-tabs-total"]).toBe(
       "calc(var(--top-tabs-h) + var(--top-tabs-gap))",
@@ -131,14 +140,15 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain(
       "backdrop-filter: var(--ambient-chrome-backdrop-filter)",
     );
-    expect(styles).toContain("--ambient-chrome-fade-solid: 100%");
-    expect(styles).toContain("--ambient-chrome-fade-dense: 91%");
-    expect(styles).toContain("--ambient-chrome-fade-mid: 72%");
-    expect(styles).toContain("--ambient-chrome-fade-soft: 38%");
-    expect(styles).toContain("--ambient-chrome-fade-trace: 12%");
-    expect(styles).toContain("var(--ambient-chrome-fade-mask-mid)");
-    expect(styles).toContain("var(--ambient-chrome-fade-mask-soft)");
-    expect(styles).toContain("var(--ambient-chrome-fade-mask-trace)");
+    expect(styles).toContain("--ambient-chrome-dissolve-span: 44px");
+    expect(styles).toContain("var(--ambient-chrome-bottom-fade-start)");
+    expect(styles).toContain("var(--ambient-chrome-bottom-fade-span)");
+    expect(styles).toContain(
+      "html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom",
+    );
+    expect(styles).not.toContain(
+      "html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom",
+    );
     expect(read("components/app-ui/app-bottom-shell.tsx")).not.toContain("<AmbientChromeMask");
   });
 

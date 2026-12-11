@@ -9,6 +9,7 @@ import pytest
 
 from hushh_mcp.services import circle_chat_notifications as circle
 from hushh_mcp.services import direct_message_notifications as direct
+from hushh_mcp.services.direct_messages_service import _stored_message_content
 from hushh_mcp.services.domain_registry_service import DomainRegistryService
 
 
@@ -176,3 +177,45 @@ async def test_direct_push_commit_coalesces_one_grace_wakeup(monkeypatch):
     direct._wakeup.clear()
     callbacks[0][1]()
     assert direct._wakeup.is_set() and direct._grace_wakeup is None
+
+
+def test_direct_push_preview_decodes_envelopes():
+    voice = _stored_message_content(
+        "",
+        {
+            "name": "Voice message.wav",
+            "mimeType": "audio/wav",
+            "kind": "audio",
+            "size": 32044,
+            "durationMs": 1000,
+        },
+    )
+    voice_preview = direct._notification_preview_text(voice)
+    assert voice_preview == "Voice message"
+    assert "\x1eattachment-v1:" not in voice_preview
+
+    captioned_photo = _stored_message_content(
+        "x" * 200,
+        {"name": "photo.png", "mimeType": "image/png", "kind": "photo", "size": 128},
+    )
+    assert direct._notification_preview_text(captioned_photo) == "x" * 160
+
+    photo = _stored_message_content(
+        "", {"name": "photo.png", "mimeType": "image/png", "kind": "photo", "size": 128}
+    )
+    video = _stored_message_content(
+        "", {"name": "clip.mp4", "mimeType": "video/mp4", "kind": "video", "size": 256}
+    )
+    document = _stored_message_content(
+        "",
+        {"name": "Receipt.pdf", "mimeType": "application/pdf", "kind": "document", "size": 512},
+    )
+    assert direct._notification_preview_text(photo) == "Photo"
+    assert direct._notification_preview_text(video) == "Video"
+    assert direct._notification_preview_text(document) == "Receipt.pdf"
+
+    escaped = _stored_message_content("\x1eattachment-v1:not-json", None)
+    assert direct._notification_preview_text(escaped) == "\x1eattachment-v1:not-json"
+    assert direct._notification_preview_text("Plain text " + "y" * 200) == (
+        "Plain text " + "y" * 149
+    )
