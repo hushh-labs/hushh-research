@@ -1026,6 +1026,56 @@ def test_read_boundary_keeps_later_tied_messages_unread_and_handles_older_transa
         assert result["readAt"] > started.isoformat()
 
 
+@pytest.mark.parametrize("target_sender", ["alice", "bob"])
+def test_reply_retry_retains_its_identity_after_the_original_is_hidden(
+    projection_db, monkeypatch, target_sender
+):
+    from hushh_mcp.services.direct_messages_service import DirectMessagesError
+
+    _seed_people(projection_db)
+    events, pushes = [], []
+    service = _message_service(projection_db, monkeypatch, events=events, pushes=pushes)
+    target = service.send_message(
+        target_sender,
+        recipient_user_id="bob" if target_sender == "alice" else "alice",
+        content="Original",
+    )
+    args = dict(
+        recipient_user_id="bob",
+        content="Reply",
+        client_message_id=str(uuid.uuid4()),
+        reply_to_message_id=target["message"]["id"],
+    )
+    sent = service.send_message("alice", **args)
+    conversation_id = sent["conversation"]["id"]
+    service.delete_message("alice", conversation_id, target["message"]["id"], scope="me")
+    notification_counts = (len(events), len(pushes))
+    retry = service.send_message("alice", **args)
+    assert retry["message"]["id"] == sent["message"]["id"]
+    assert retry["message"]["content"] == "Reply"
+    assert retry["message"]["replyTo"] == {
+        "id": target["message"]["id"],
+        "content": "This message was deleted.",
+        "senderIsViewer": target_sender == "alice",
+        "deletedForEveryoneAt": None,
+    }
+    assert (len(events), len(pushes)) == notification_counts
+    with projection_db.engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM messages WHERE id=CAST(:id AS uuid)"),
+                {"id": sent["message"]["id"]},
+            ).scalar_one()
+            == 1
+        )
+    with pytest.raises(DirectMessagesError) as caught:
+        service.send_message("alice", **{**args, "client_message_id": str(uuid.uuid4())})
+    assert caught.value.code == "DIRECT_MESSAGE_REPLY_NOT_FOUND"
+    with pytest.raises(DirectMessagesError) as caught:
+        service.send_message("alice", **{**args, "content": "Different reply"})
+    assert caught.value.code == "DIRECT_MESSAGE_RETRY_CONFLICT"
+
+
 def test_reply_retry_preserves_original_target_and_rejects_changed_target(
     projection_db, monkeypatch
 ):

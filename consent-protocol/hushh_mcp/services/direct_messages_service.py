@@ -1450,19 +1450,6 @@ class DirectMessagesService:
                 if not pair_row or not str(pair_row.get("id") or ""):
                     raise RuntimeError("direct-message conversation was not materialized")
                 conversation_id = str(pair_row["id"])
-                if normalized_reply_to_message_id:
-                    reply_row = self._message_for_participant(
-                        sender,
-                        conversation_id,
-                        normalized_reply_to_message_id,
-                    )
-                    if not reply_row:
-                        raise DirectMessagesError(
-                            "DIRECT_MESSAGE_REPLY_NOT_FOUND",
-                            "The message you are replying to is no longer available.",
-                            status_code=404,
-                        )
-                    reply_to = self._message_projection(reply_row, sender)
 
                 def replay() -> dict[str, Any] | None:
                     row = self._execute_one(
@@ -1513,6 +1500,17 @@ class DirectMessagesService:
 
                 message_row = replay() if client_message_id is not None else None
                 if message_row is None:
+                    if normalized_reply_to_message_id:
+                        reply_row = self._message_for_participant(
+                            sender, conversation_id, normalized_reply_to_message_id
+                        )
+                        if not reply_row:
+                            raise DirectMessagesError(
+                                "DIRECT_MESSAGE_REPLY_NOT_FOUND",
+                                "The message you are replying to is no longer available.",
+                                status_code=404,
+                            )
+                        reply_to = self._message_projection(reply_row, sender)
                     envelope = self._cipher.seal(
                         stored_content,
                         conversation_id=conversation_id,
@@ -1570,6 +1568,16 @@ class DirectMessagesService:
                                 "This message could not be retried. Send it as a new message.",
                                 status_code=409,
                             )
+                if not inserted:
+                    # Hydrate the owned message, whose joined reply projection
+                    # redacts targets hidden after the original send committed.
+                    message_row = self._message_for_participant(sender, conversation_id, message_id)
+                    if message_row is None:
+                        raise DirectMessagesError(
+                            "DIRECT_MESSAGE_RETRY_CONFLICT",
+                            "This message could not be retried. Send it as a new message.",
+                            status_code=409,
+                        )
                 conversation_row = self._conversation_by_pair(sender, recipient)
                 if not conversation_row:
                     raise RuntimeError("direct-message conversation disappeared")
@@ -1601,8 +1609,10 @@ class DirectMessagesService:
         # build the new message without an unavailable joined envelope and
         # attach that safe preview below. Otherwise a reply can commit and then
         # return a false 503 while its client retries the durable message.
-        message = self._message_projection({**message_row, "reply_to_message_id": None}, sender)
-        if reply_to:
+        message = self._message_projection(
+            {**message_row, "reply_to_message_id": None} if inserted else message_row, sender
+        )
+        if inserted and reply_to:
             message["replyTo"] = {
                 "id": reply_to["id"],
                 "content": reply_to["content"]
