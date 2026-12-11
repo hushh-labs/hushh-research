@@ -14,6 +14,7 @@ const service = vi.hoisted(() => ({
   search: vi.fn(),
   open: vi.fn(),
   summary: vi.fn(),
+  draftAhead: vi.fn(),
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: service }));
 const session = vi.hoisted(() => ({
@@ -38,7 +39,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 const decide = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: { decideMailItem: decide } }));
 vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => session }));
-const panel = vi.hoisted(() => ({ props: undefined as undefined | { onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void } }));
+const panel = vi.hoisted(() => ({ props: undefined as undefined | { onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void; onOpenIntent?: (sourceId: string) => void; onDraftIntent?: (request: { key: string; sourceId: string; draft: string | null }) => void } }));
 vi.mock("@/components/gmail/mail-brief-panel", () => ({
   MailBriefPanel: (props: NonNullable<typeof panel.props>) => {
     panel.props = props;
@@ -149,6 +150,39 @@ describe("opening the email behind a card", () => {
     expect(await screen.findByTestId("brief-summary")).toBeVisible();
     expect(service.open).toHaveBeenCalledTimes(1);
     expect(service.summary).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reaching for a card", () => {
+  it("reads the email ahead once, so opening it later costs no second read", async () => {
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(() => panel.props?.onOpenIntent?.(source("one")));
+    act(() => panel.props?.onOpenIntent?.(source("one")));
+    await waitFor(() => expect(service.open).toHaveBeenCalledTimes(1));
+    act(() => panel.props!.onWhy({ title: "Estimate for shelving", evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }], openFirst: true }));
+    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
+    expect(service.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads at most two emails ahead at once, and a failure is silent", async () => {
+    service.open.mockImplementation(() => new Promise(() => undefined));
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(() => {
+      panel.props?.onOpenIntent?.(source("a"));
+      panel.props?.onOpenIntent?.(source("b"));
+      panel.props?.onOpenIntent?.(source("c"));
+    });
+    await waitFor(() => expect(service.open).toHaveBeenCalledTimes(2));
+  });
+
+  it("starts the draft early for the mailbox the card belongs to, with the same ask a click makes", async () => {
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(() => panel.props?.onDraftIntent?.({ key: "k1", sourceId: source("one"), draft: "Reply to this message." }));
+    expect(service.draftAhead).toHaveBeenCalledTimes(1);
+    expect(service.draftAhead.mock.calls[0]?.[1]).toBe(source("one"));
   });
 });
 

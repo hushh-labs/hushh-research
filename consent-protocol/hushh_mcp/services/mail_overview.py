@@ -998,7 +998,8 @@ async def open_message(
             "unread": bool(item.get("unread")),
             "body": item.get("body") if isinstance(item.get("body"), str) else "",
             "body_truncated": item.get("body_truncated") is True,
-            "files": _file_details(item.get("attachments")),
+            # Named only when the mail carries files, so an answer without any is unchanged.
+            **({"files": files} if (files := _file_details(item.get("attachments"))) else {}),
         },
     }
 

@@ -129,12 +129,12 @@ def test_the_composed_summary_names_who_asked_the_amount_and_the_stated_day():
     line = mail_card_copy.compose_summary(
         person="Acme Billing", kind="reply", due_label="Due 15 December", amounts=["Rs. 8,400"]
     )
-    assert line == "Asked by Acme Billing · Rs. 8,400 · Due 15 December"
+    assert line == "Asked by Acme Billing for Rs. 8,400, due 15 December."
 
 
 def test_a_mail_with_no_amount_or_date_says_so_instead_of_hiding_it():
     line = mail_card_copy.compose_summary(person="Sharuk", kind="reply", due_label=None, amounts=[])
-    assert line == "Asked by Sharuk · No amount or date stated"
+    assert line == "Asked by Sharuk, with no amount or date stated."
 
 
 def test_a_promise_is_worded_as_a_promise():
@@ -187,7 +187,7 @@ def test_an_invoice_card_carries_the_amount_the_title_and_quote_leave_out():
         due={"date": "2026-12-15", "date_text": "15 Dec", "role": "due"},
     )
     [card] = _verify(rows, [item])["attention"]
-    assert card["summary"] == "Asked by Acme Billing · Rs. 8,400 · Due 15 December"
+    assert card["summary"] == "Asked by Acme Billing for Rs. 8,400, due 15 December."
     assert card["obligations"][0]["summary"] == card["summary"]
 
 
@@ -237,7 +237,7 @@ def test_a_vague_request_shows_who_asked_and_that_no_amount_or_date_was_given():
         "pls create new salary as soon as possible",
     )
     [card] = _verify(rows, [item])["attention"]
-    assert card["summary"] == "Asked by Sharuk · No amount or date stated"
+    assert card["summary"] == "Asked by Sharuk, with no amount or date stated."
 
 
 def test_a_reason_that_says_today_is_replaced_by_one_that_states_its_dates():
@@ -326,7 +326,7 @@ def test_a_saved_card_without_a_summary_gets_one_when_it_is_shown():
         ],
     }
     shown = mail_card_copy.finish_card(saved)
-    assert shown["summary"] == "Asked by Cedar Supplies · Rs. 4,200 · Due 15 December"
+    assert shown["summary"] == "Asked by Cedar Supplies for Rs. 4,200, due 15 December."
     assert shown["reason"] == "Cedar Supplies asked you this on 8 December. Due 15 December."
     assert shown["obligations"][0]["summary"] == shown["summary"]
     assert "summary" not in saved  # what was saved is never rewritten

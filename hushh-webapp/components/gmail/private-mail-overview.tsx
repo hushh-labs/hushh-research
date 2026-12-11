@@ -22,6 +22,7 @@ import {
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
+import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
@@ -130,7 +131,7 @@ export function PrivateMailOverview({
     [mailbox.accountId, mailbox.credentialId, mailbox.email],
   );
   const [why, setWhy] = useState<WhyTarget | null>(null);
-  const { userId } = useAuth();
+  const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const persistence = useMemo(
     () => (userId && isVaultUnlocked && vaultKey && vaultOwnerToken ? { userId, vaultKey, vaultOwnerToken } : null),
@@ -402,6 +403,22 @@ export function PrivateMailOverview({
     },
     [originOf, remember],
   );
+  // Reaching for a card's email (hover, focus, the start of a tap) reads it ahead, at most two at once, so
+  // the click finds it. A failure is silent: the click reads it again as it always did.
+  const readingAhead = useRef(new Set<string>());
+  const openAhead = useCallback(
+    (sourceId: string) => {
+      const from = originOf(sourceId);
+      const key = memoryKey(from, sourceId);
+      const ahead = readingAhead.current;
+      if (remembered.current.get(key)?.message || ahead.has(key) || ahead.size >= 2) return;
+      ahead.add(key);
+      void readMessage(sourceId, new AbortController().signal)
+        .catch(() => undefined)
+        .finally(() => ahead.delete(key));
+    },
+    [originOf, readMessage],
+  );
   const readSummary = useCallback(
     async (sourceId: string, signal: AbortSignal): Promise<string> => {
       const from = originOf(sourceId);
@@ -498,6 +515,20 @@ export function PrivateMailOverview({
         draftBusy={null}
         draftFailure={null}
         onWhy={setWhy}
+        // The owner reaching for Draft (hover, focus or the start of a tap) starts the draft already, with
+        // the same ask the click will make, so the click finds it written. Nothing is sent or saved.
+        onOpenIntent={openAhead}
+        onDraftIntent={(request: DraftRequest) => {
+          const from = originOf(request.sourceId);
+          if (from.account !== box.account || from.connection !== box.connection || !box.address) return;
+          const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
+          MailFollowupsService.draftAhead(
+            box,
+            request.sourceId,
+            info?.expectation ?? "Reply to this message.",
+            { obligations: info?.obligations ?? [], signer: ownerSignatureName(user, box.address) },
+          );
+        }}
         onDraft={(request: DraftRequest) => {
           const from = originOf(request.sourceId);
           const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
