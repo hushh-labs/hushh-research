@@ -1717,3 +1717,35 @@ def test_the_repeat_prompt_says_what_code_rejected_and_the_first_prompt_says_not
     assert "corrections" not in json.loads(
         model_prompt(packet, None, {alias: ["not_a_known_code"]})
     )
+
+
+async def test_the_brief_reports_which_step_it_is_on_and_never_any_mail_content():
+    fake = _mailbox()
+    seen: list[tuple[str, dict]] = []
+
+    async def stage(name, detail):
+        seen.append((name, detail))
+
+    async def answer(prompt):
+        return _raw()
+
+    await _brief(fake, answer, on_stage=stage)
+
+    assert [name for name, _ in seen] == ["reading", "assessing"]
+    # A step and at most a count: no subject, sender, quote or address can be in a stage.
+    assert seen[0][1] == {}
+    assert set(seen[1][1]) == {"messages"} and seen[1][1]["messages"] > 0
+
+
+async def test_a_progress_report_that_fails_never_fails_the_brief():
+    fake = _mailbox()
+
+    async def stage(name, detail):
+        raise RuntimeError("the socket closed")
+
+    async def answer(prompt):
+        return _raw()
+
+    result, _ = await _brief(fake, answer, on_stage=stage)
+
+    assert result["attention"] == [] and "coverage" in result

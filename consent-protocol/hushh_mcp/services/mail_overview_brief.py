@@ -1696,6 +1696,22 @@ def window_days_of(chosen: Any) -> int:
     return chosen if type(chosen) is int and chosen in BRIEF_WINDOW_CHOICES else BRIEF_WINDOW_DAYS
 
 
+StageReporter = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+async def _report(on_stage: StageReporter | None, stage: str, **detail: Any) -> None:
+    """Tell a waiting screen which step the brief is on. A courtesy: it can never fail or slow the brief.
+
+    A stage names a step and carries a count at most, never a subject, sender, quote or address.
+    """
+    if on_stage is None:
+        return
+    try:
+        await on_stage(stage, detail)
+    except Exception:  # noqa: BLE001 - progress is optional; the brief matters more
+        _logger.debug("one.mail_overview.brief_stage_unreported stage=%s", stage)
+
+
 async def build_brief(
     *,
     gmail: GmailReceiptsService,
@@ -1707,6 +1723,7 @@ async def build_brief(
     clock: Callable[[], datetime] | None = None,
     scan_window_days: int | None = None,
     windows: WindowStore | None = None,
+    on_stage: StageReporter | None = None,
 ) -> dict[str, Any]:
     """The verified attention items and updates for the connected mailbox.
 
@@ -1737,6 +1754,7 @@ async def build_brief(
             "attention": [],
             "updates": [],
         }
+    await _report(on_stage, "reading")
     # Ask Gmail only where the mailbox stands (one small request). When nothing has changed since the last
     # brief for this window, that brief is the answer and the mailbox is not read at all.
     history = await _mailbox_history(
@@ -1800,6 +1818,7 @@ async def build_brief(
     cached = _cache.get(key, stamp)
     if cached is not None:
         return base | cached
+    await _report(on_stage, "assessing", messages=len(packet.messages))
     if user_id in _active:
         raise MailOverviewError("BRIEF_BUSY", "One is already checking. Try again shortly.", 429)
     _active.add(user_id)
