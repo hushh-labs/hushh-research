@@ -669,3 +669,46 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
     module.verify_target_support(
         active=True, backend_deploy=True, target_sha=feature_sha, required_ancestor=feature_sha
     )
+
+
+def test_drive_release_mode_accepts_owner_cohort_and_rejects_ambiguous_audience():
+    module = _module("resolve_prod_release_mode.py")
+    revision = {
+        "spec": {
+            "containers": [
+                {
+                    "env": [
+                        {"name": "HUSHH_DEPLOY_ENV", "value": "production"},
+                        {"name": "DRIVE_WORK_DRAIN_ENABLED", "value": "true"},
+                        {
+                            "name": "BACKEND_RUNTIME_CONFIG_JSON",
+                            "valueFrom": {
+                                "secretKeyRef": {"name": "BACKEND_RUNTIME_CONFIG_JSON_DRIVE_456_1"}
+                            },
+                        },
+                    ]
+                }
+            ]
+        }
+    }
+    cohort_runtime = {
+        "environment": "production",
+        **dict.fromkeys(module.DRIVE_FEATURE_FLAGS, "true"),
+        "connector_production_all_users": "false",
+        "connector_production_owner_cohort": "uid-reviewer-a,uid-reviewer-b",
+    }
+    assert module.resolve_mode(
+        requested_mode="preserve", backend_deploy=True, revision=revision, runtime=cohort_runtime
+    ) == (True, True)
+
+    both_set = {**cohort_runtime, "connector_production_all_users": "true"}
+    with pytest.raises(module.DriveReleaseStateError, match="incomplete"):
+        module.resolve_mode(
+            requested_mode="preserve", backend_deploy=True, revision=revision, runtime=both_set
+        )
+
+    neither_set = {**cohort_runtime, "connector_production_owner_cohort": ""}
+    with pytest.raises(module.DriveReleaseStateError, match="incomplete"):
+        module.resolve_mode(
+            requested_mode="preserve", backend_deploy=True, revision=revision, runtime=neither_set
+        )

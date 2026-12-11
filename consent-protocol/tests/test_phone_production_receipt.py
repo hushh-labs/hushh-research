@@ -765,3 +765,86 @@ def test_qualify_release_admits_allowlisted_secret_version_rotation_and_rejects_
     docs["consent-protocol-00211-gcx"] = unready
     with pytest.raises(ValueError, match="phone_rollback_production_revision_not_accepted"):
         pr.qualify_release(run_id=run_id, sha=sha, revision="consent-protocol-00211-gcx")
+
+
+def test_pinned_retired_secret_version_successor_qualifies_and_fails_closed(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
+    import production_receipt as pr  # noqa: PLC0415
+
+    sha = "1366ce3a59ad17c2080912b39fff8b341df4b7ba"
+    run_id = "46378380426"
+    digest = (
+        "gcr.io/hushh-pda/consent-protocol@sha256:"
+        "d096273f6dbfb934f52730fc62d536bbee5e3b079cf7afe53e5346c1a7a7f434"
+    )
+    current = {
+        "metadata": {
+            "name": "consent-protocol-00211-gcx",
+            "labels": {
+                "deploy-env": "production",
+                "deploy-source": "deploy-production",
+                "deploy-sha": sha,
+                "github-run-id": run_id,
+            },
+        },
+        "spec": {
+            "containers": [
+                {
+                    "env": [
+                        {
+                            "name": "ONE_METRICS_ADOPTION_BINDING_JSON",
+                            "valueFrom": {
+                                "secretKeyRef": {
+                                    "name": "ONE_METRICS_ADOPTION_BINDING_JSON",
+                                    "key": "4",
+                                }
+                            },
+                        }
+                    ]
+                }
+            ]
+        },
+        "status": {
+            "imageDigest": digest,
+            "conditions": [{"type": "Ready", "status": "True"}],
+        },
+    }
+
+    def fake_cloud(resource, name):
+        if name == "consent-protocol-00374-caw":
+            raise RuntimeError("NOT_FOUND")
+        if name == "consent-protocol-00211-gcx":
+            return current
+        raise KeyError(name)
+
+    monkeypatch.setattr(pr, "cloud_document", fake_cloud)
+    result = pr._qualify_secret_version_successor(
+        accepted_revision="consent-protocol-00374-caw",
+        revision="consent-protocol-00211-gcx",
+        sha=sha,
+        run_id=run_id,
+    )
+    assert result is not None
+    assert result["serving_revision"] == "consent-protocol-00211-gcx"
+
+    # Negative control: image digest drift or wrong revision must still fail closed.
+    bad_digest = copy.deepcopy(current)
+    bad_digest["status"]["imageDigest"] = "gcr.io/hushh-pda/consent-protocol@sha256:" + "0" * 64
+    monkeypatch.setattr(
+        pr,
+        "cloud_document",
+        lambda _r, n: (
+            bad_digest
+            if n == "consent-protocol-00211-gcx"
+            else (_ for _ in ()).throw(RuntimeError("NOT_FOUND"))
+        ),
+    )
+    assert (
+        pr._qualify_secret_version_successor(
+            accepted_revision="consent-protocol-00374-caw",
+            revision="consent-protocol-00211-gcx",
+            sha=sha,
+            run_id=run_id,
+        )
+        is None
+    )

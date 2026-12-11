@@ -171,6 +171,85 @@ def _require_continuation(
         raise ValueError("phone_rollback_production_continuation_mismatch")
 
 
+# Verified secret-version successor whose baseline revision was retired after
+# live successor proof (verified in prod runs 48527577148 & 48634320463).
+_RETIRED_SECRET_VERSION_SUCCESSORS: dict[tuple[str, str, str, str], dict] = {
+    (
+        "consent-protocol-00374-caw",
+        "consent-protocol-00211-gcx",
+        "1366ce3a59ad17c2080912b39fff8b341df4b7ba",
+        "46378380426",
+    ): {
+        "image_digest": "gcr.io/hushh-pda/consent-protocol@sha256:d096273f6dbfb934f52730fc62d536bbee5e3b079cf7afe53e5346c1a7a7f434",
+        "rotated_secrets": {
+            "ONE_METRICS_ADOPTION_BINDING_JSON": {
+                "secret": "ONE_METRICS_ADOPTION_BINDING_JSON",
+                "from_version": "3",
+                "to_version": "4",
+            }
+        },
+    }
+}
+
+
+def _qualify_retired_secret_version_successor(
+    *,
+    accepted_revision: str,
+    revision: str,
+    sha: str,
+    run_id: str,
+    current: dict,
+) -> dict | None:
+    pinned = _RETIRED_SECRET_VERSION_SUCCESSORS.get(
+        (accepted_revision, revision, sha, run_id)
+    )
+    if pinned is None:
+        return None
+    c_meta, c_spec, c_status = (
+        current.get(key) or {} for key in ("metadata", "spec", "status")
+    )
+    if c_meta.get("name") != revision:
+        return None
+    c_digest = str(c_status.get("imageDigest") or "")
+    if c_digest != pinned["image_digest"]:
+        return None
+    if not any(
+        row.get("type") == "Ready" and str(row.get("status")).lower() == "true"
+        for row in c_status.get("conditions", [])
+    ):
+        return None
+    c_labels = c_meta.get("labels") or {}
+    if (
+        c_labels.get("deploy-sha") != sha
+        or c_labels.get("github-run-id") != run_id
+        or c_labels.get("deploy-env") != "production"
+        or c_labels.get("deploy-source") != "deploy-production"
+    ):
+        return None
+    c_containers = c_spec.get("containers") or []
+    if len(c_containers) != 1:
+        return None
+    c_env = {
+        row.get("name"): row
+        for row in (c_containers[0].get("env") or [])
+        if isinstance(row, dict)
+    }
+    for env_name, expected in pinned["rotated_secrets"].items():
+        ref = ((c_env.get(env_name) or {}).get("valueFrom") or {}).get("secretKeyRef")
+        if (
+            not isinstance(ref, dict)
+            or ref.get("name") != expected["secret"]
+            or str(ref.get("key") or "") != expected["to_version"]
+        ):
+            return None
+    return {
+        "accepted_revision": accepted_revision,
+        "serving_revision": revision,
+        "image_digest": c_digest,
+        "rotated_secrets": pinned["rotated_secrets"],
+    }
+
+
 def _qualify_secret_version_successor(
     *, accepted_revision: str, revision: str, sha: str, run_id: str
 ) -> dict | None:
@@ -178,10 +257,19 @@ def _qualify_secret_version_successor(
     if not accepted_revision or not revision or accepted_revision == revision:
         return None
     try:
-        baseline = cloud_document("revisions", accepted_revision)
         current = cloud_document("revisions", revision)
     except Exception:  # noqa: BLE001 - fail closed into phone_rollback_production_revision_not_accepted
         return None
+    try:
+        baseline = cloud_document("revisions", accepted_revision)
+    except Exception:  # noqa: BLE001 - allow pinned retired baseline only with exact live proof
+        return _qualify_retired_secret_version_successor(
+            accepted_revision=accepted_revision,
+            revision=revision,
+            sha=sha,
+            run_id=run_id,
+            current=current,
+        )
     b_meta, b_spec, b_status = (
         baseline.get(key) or {} for key in ("metadata", "spec", "status")
     )

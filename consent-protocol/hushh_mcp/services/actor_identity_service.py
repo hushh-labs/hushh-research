@@ -1790,10 +1790,11 @@ class ActorIdentityService:
         self, user_id: str, user_record: Any, *, require_success: bool
     ) -> dict[str, Any] | None:
         firebase_phone_number = getattr(user_record, "phone_number", None)
+        resolved_email = resolve_firebase_email(user_record)
         updated = await self.upsert_identity(
             user_id=user_id,
             display_name=getattr(user_record, "display_name", None),
-            email=resolve_firebase_email(user_record),
+            email=resolved_email,
             phone_number=firebase_phone_number,
             photo_url=getattr(user_record, "photo_url", None),
             email_verified=getattr(user_record, "email_verified", None),
@@ -1806,6 +1807,27 @@ class ActorIdentityService:
         )
         if updated is None and require_success:
             raise ActorIdentitySyncUnavailableError()
+        if (
+            not firebase_phone_number
+            and updated is not None
+            and updated.get("phone_verified") is not True
+        ):
+            from hushh_mcp.services.reviewer_onboarding_allowlist import (
+                resolve_allowlisted_reviewer_phone,
+            )
+
+            allowlisted_phone = resolve_allowlisted_reviewer_phone(
+                user_record, email=resolved_email
+            )
+            if allowlisted_phone:
+                claimed = await self.claim_verified_phone(
+                    user_id=user_id,
+                    phone_number=allowlisted_phone,
+                    source="reviewer_allowlist_claim",
+                )
+                if claimed is not None:
+                    updated = claimed
+                    logger.info("reviewer_onboarding_allowlist.claimed user_id=%s", user_id)
         # Preserve the existing qualification refresh when the provider agrees
         # with the committed phone; a mismatched old snapshot grants nothing.
         if (
