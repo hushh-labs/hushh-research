@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailWhySheet, type WhyTarget } from "@/components/gmail/mail-brief-why";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
+import { forgetPreparedMessages } from "@/lib/mail/prepared-message";
 
 const client = vi.hoisted(() => ({ openMailMessage: vi.fn() }));
 vi.mock("@/lib/mail/mail-overview-client", async (importOriginal) => ({
@@ -50,7 +51,11 @@ function mount(t: WhyTarget | null = target(), extra: Partial<Parameters<typeof 
   return { ...view, ...handlers };
 }
 
-beforeEach(() => client.openMailMessage.mockReset());
+// A message read earlier is reused for a short while, so each test starts with none held.
+beforeEach(() => {
+  forgetPreparedMessages();
+  client.openMailMessage.mockReset();
+});
 afterEach(cleanup);
 
 describe("the evidence", () => {

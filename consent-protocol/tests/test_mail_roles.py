@@ -65,6 +65,23 @@ def test_the_owner_copied_on_a_hand_over_is_the_colleague_who_takes_it_over():
     assert found.sender_away and found.scheduling and found.owner_is == "cc"
 
 
+def test_the_writer_is_told_to_introduce_the_owner_say_who_asked_and_propose_one_next_step():
+    found = roles.resolve_hand_over([row("12-09", ANOUSHKA, FRIEDA, LEAVE, cc=JHUMMA)], OWNER)
+    rule = found.facts()["rule"].lower()
+    for part in (
+        "introduce yourself",
+        "asked you to pick this up",
+        "first person",
+        "concrete next step",
+    ):
+        assert part in rule
+    # the unclear reading stays the one short acknowledgement and never gets the taking-over shape
+    unclear = roles.resolve_hand_over(
+        [row("12-09", ANOUSHKA, FRIEDA, LEAVE, cc=f"{JHUMMA}, Mike <mike@studio.test>")], OWNER
+    )
+    assert "introduce yourself" not in unclear.facts()["rule"].lower()
+
+
 def test_a_sentence_that_names_the_owner_makes_the_reading_clear_whoever_else_is_copied():
     body = "Hi Frieda, I have to cancel because I am unwell. Jhumma will follow up with you to schedule a new call."
     mike = "Mike <mike@studio.test>"
@@ -403,3 +420,39 @@ def test_the_overview_tells_its_model_when_the_owner_may_be_the_colleague_taking
     assert message["owner_is"] == "cc_only"
     assert "another team member" in message["hands_over"]
     assert "hands_over" in sent["note"] and "owes that person the follow-up" in sent["note"]
+
+
+def test_a_colleague_named_in_the_mail_who_is_not_the_owner_is_not_a_hand_over_to_the_owner():
+    # Raj tells Lee that Priya, who is not on the mail, will take over. The owner is only copied and
+    # nothing makes the owner that colleague, so there is no hand-over and nobody is told to take over.
+    body = "Hi Lee, my colleague Priya will take over the workshop scheduling and get in touch with you shortly."
+    lee = "Lee <lee@client.test>"
+    raj = "Raj <raj@studio.test>"
+    assert roles.resolve_hand_over([row("12-09", raj, lee, body, cc=JHUMMA)], OWNER) is None
+    named = "Hi Lee, Priya will follow up with you on the workshop dates."
+    assert roles.resolve_hand_over([row("12-09", raj, lee, named, cc=JHUMMA)], OWNER) is None
+    # The same sentence naming the owner is a hand-over to the owner.
+    mine = "Hi Lee, my colleague Jhumma will take over the workshop scheduling."
+    found = roles.resolve_hand_over([row("12-09", raj, lee, mine, cc=JHUMMA)], OWNER)
+    assert found is not None and found.reading == "clear"
+
+
+def test_a_title_before_a_name_is_never_the_name_that_is_greeted():
+    assert roles.greeting_first("Dr. Meera Iyer") == "Meera"
+    assert roles.greeting_first("Prof Sam Lee") == "Sam"
+    assert roles.greeting_first("Meera Iyer") == "Meera"
+    assert roles.greeting_first("meera@client.test") is None
+    assert roles.greeting_first("Dr.") is None
+
+
+@pytest.mark.asyncio
+async def test_a_greeting_the_writer_left_without_its_comma_gets_one_from_code():
+    async def write(_asked):
+        return {
+            "greeting": "Hi Lee",
+            "body": "Thanks. I'll send it today.",
+            "closing": "Best regards,",
+        }
+
+    parts = await drafting.write_reply({"input": {}}, write, name="Jhumma Kumari", greet="Lee")
+    assert parts["body"].startswith("Hi Lee,\n\n")

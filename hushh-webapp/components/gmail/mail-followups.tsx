@@ -23,6 +23,7 @@ export function MailFollowups({
   onWhy,
   onDraft,
   onDraftIntent,
+  onOpenIntent,
   onRetry,
   onReconnect,
   onUnlock,
@@ -35,6 +36,8 @@ export function MailFollowups({
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
   onDraftIntent?: (request: DraftRequest) => void;
+  /** The owner is reaching for a card's email (hover, focus, the start of a tap). Only a hint. */
+  onOpenIntent?: (sourceId: string) => void;
   onRetry: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
@@ -103,6 +106,7 @@ export function MailFollowups({
                 onWhy={onWhy}
                 onDraft={onDraft}
                 onDraftIntent={onDraftIntent}
+                onOpenIntent={onOpenIntent}
               />
             ))}
           </ul>

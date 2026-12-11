@@ -51,6 +51,18 @@ _AWAY = re.compile(
     r"\bunavailable\b|\bnot\s+available\b|\bemergency\b|\bunwell\b|\bsick\b|\bunable\s+to\s+(?:attend|join|make)\b",
     re.IGNORECASE,
 )
+# A colleague named in the sentence: "my colleague Priya", or "Priya will take over". Case matters here:
+# a capitalised word right after the role word, or before "will" and a follow-up verb.
+_NAMED_AFTER_ROLE = re.compile(
+    r"\b(?:colleague|teammate|team\s*member|manager|lead|team\s*lead|supervisor|boss|senior)\s+"
+    r"([A-Z][\w'’-]+)"
+)
+_NAMED_BEFORE_WILL = re.compile(
+    rf"\b([A-Z][\w'’-]+)\s+(?:will|shall|is\s+going\s+to|'ll)\b[^.]*?\b(?:{_ACTION})"
+)
+_NOT_A_NAME = frozenset(
+    "i we she he they it this that someone another one there who you the our my please thanks".split()
+)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 _SCHEDULING = re.compile(
     r"\b(?:call|meeting|appointment|slot|schedul\w*|re-?schedul\w*|availab\w*|session|interview|demo)\b",
@@ -162,7 +174,13 @@ class HandOver:
             base["rule"] = (
                 "The owner owes the follow-up. recipients.to is the waiting person. Write to them as the owner: "
                 "say you are taking over, then do the next step or propose how it happens. Never write to the "
-                "person who handed it over, and never ask the waiting person for an update on what the owner owes."
+                "person who handed it over, and never ask the waiting person for an update on what the owner owes. "
+                "Shape: (1) introduce yourself to the waiting person by first name, because they may not know you; "
+                "(2) say that handed_over_by asked you to pick this up, in the words "
+                '"<their first name> asked me to pick this up", and why only when the thread states the '
+                'reason (for example "while she is on emergency leave"); (3) say what you will do, in the first person; (4) propose one concrete '
+                "next step. When it is about a call or meeting, say you will get it rescheduled and ask for a couple "
+                "of times that suit them, or offer to confirm one. Use only facts in the thread. Two short paragraphs."
             )
         else:
             base["owner_is"] = "only copied, or possibly the colleague who takes this over"
@@ -229,6 +247,11 @@ def resolve_hand_over(rows: list[dict[str, Any]], owner_email: str) -> HandOver 
         )
         if sentence is None:
             continue
+        owner_person = next((p for p in [*to, *cc] if p.address == owner), None)
+        if _names_someone_else(sentence, owner_person):
+            # The sentence says a colleague by name will follow up, and that name is not the owner:
+            # nothing in the headers makes the owner that colleague.
+            continue
         away = bool(_AWAY.search(_authored(str(row.get("body") or ""))))
         others = [
             p for p in [*to, *cc] if p.address not in (owner, sender.address, waiting.address)
@@ -249,6 +272,23 @@ def resolve_hand_over(rows: list[dict[str, Any]], owner_email: str) -> HandOver 
             message_index=index,
         )
     return found
+
+
+def _names_someone_else(sentence: str, owner: Person | None) -> bool:
+    """True when the sentence names a colleague who is not the owner as the one who follows up."""
+    owner_names = (
+        {w.casefold() for w in re.findall(r"[^\W\d_][\w'’-]*", owner.name)} if owner else set()
+    )
+    if owner and owner.first:
+        owner_names.add(owner.first.casefold())
+    if owner:
+        owner_names.add(owner.address.split("@", 1)[0].casefold())
+    for pattern in (_NAMED_AFTER_ROLE, _NAMED_BEFORE_WILL):
+        for match in pattern.finditer(sentence):
+            word = match.group(1).casefold()
+            if word not in _NOT_A_NAME and word not in owner_names:
+                return True
+    return False
 
 
 def _names_a_follow_up(sentence: str, listed: list[Person], sender: str, waiting: str) -> bool:
@@ -279,13 +319,20 @@ def owner_name_in(sentence: str, owner: str, listed: list[Person]) -> bool:
 # -- the check on a finished reply -----------------------------------------------------------------
 
 
+# Titles that come before a name. "Dr. Meera Iyer" is greeted as Meera, never as "Dr".
+_HONORIFICS = frozenset(
+    "dr mr mrs ms miss mx prof professor sir madam dame rev hon shri smt sri er".split()
+)
+
+
 def greeting_first(display: str) -> str | None:
     """The first name to greet, from a display name that is a real name; None when it is an address."""
     text = " ".join(str(display or "").split())
     if not text or "@" in text:
         return None
     words = re.findall(r"[^\W\d_][\w'’-]*", text)
-    return words[0] if words else None
+    names = [word for word in words if word.casefold() not in _HONORIFICS]
+    return names[0] if names else None
 
 
 def greeting_name(text: str) -> str | None:

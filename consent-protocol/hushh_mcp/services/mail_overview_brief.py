@@ -409,6 +409,10 @@ CORRECTION_TEXT: dict[str, str] = {
         "A promise to the owner is never taken from a message that only copied the owner "
         "(owner_is cc_only): it was made to the people it was written to. Leave it out."
     ),
+    "role_asker_is_automated": (
+        "A message from a no-reply, notification or automated address (automated_sender true) is never "
+        "a request or a question for the owner: nobody can answer there. Leave it out of attention."
+    ),
     "reason_not_in_quote": (
         "A reason may name only a person, a date or a number that appears in your quotes or among "
         "the people of those messages. Name nobody else, or leave the name out."
@@ -451,6 +455,12 @@ def model_prompt(
             "to": m.to,
             **({"cc": m.cc} if m.cc else {}),
             **({"owner_is": m.owner_role} if m.owner_role else {}),
+            # Found by code from the address: a no-reply or notification sender, whom nobody can answer.
+            **(
+                {"automated_sender": True}
+                if mail_card_copy.is_automated_sender(m.from_address)
+                else {}
+            ),
             # Found by code: the sender says a colleague will follow up and the owner is on the message,
             # so the owner may be that colleague and owe the follow-up to the person written to.
             **(
@@ -488,7 +498,10 @@ def model_prompt(
             "is that colleague and owes that person the follow-up: that is a reply the owner owes, "
             "never a request the owner makes of anyone. Its title names the task and the person written "
             "to (never the owner, never the sender who handed it over), and its reason says who handed "
-            "it over and what is owed. Never ask the sender who handed it over for anything. people counts how often the owner and a sender have written to "
+            "it over and what is owed. Never ask the sender who handed it over for anything. automated_sender true, when present, was "
+            "found by code from the address: a no-reply, notification or automated sender that nobody can "
+            "answer. A message from one is never an attention item, even when it states a date or says "
+            "action is required. people counts how often the owner and a sender have written to "
             "each other in the mail read so far; it says nothing about who anyone is."
         ),
         "messages": [shown_message(m) for m in packet.messages],
@@ -854,6 +867,9 @@ def _verify_obligation(
         raise Reject("role_asker_is_owner")
     if kind == "follow_up" and primary.owner_role == "cc_only":
         raise Reject("role_promise_not_to_owner")
+    # Nobody can answer a no-reply or notification address, so it never asks the owner for a reply.
+    if kind == "reply" and mail_card_copy.is_automated_sender(primary.from_address):
+        raise Reject("role_asker_is_automated")
     title = _plain_clip(raw.get("title"), _TITLE_MAX)
     reason = _plain_clip(raw.get("reason"), _REASON_MAX)
     if not title or not reason:
@@ -929,11 +945,18 @@ def _verify_obligation(
     priority, downgraded = clean_priority(
         raw.get("priority"), allowed_numbers=_numbers(thread_text), plain=plain
     )
-    # A sum of money the mail states: from the quotes first, else the one sum the whole message names.
-    amounts = mail_card_copy.stated_amounts(" ".join(quote for _m, quote in evidence))
-    if not amounts:
-        sole = mail_card_copy.sole_amount(f"{primary.subject or ''}\n{primary.text}")
-        amounts = [sole] if sole else []
+    # A sum of money is shown only when the mail names exactly one: with two (a quote and a final invoice,
+    # a subtotal and a total) nothing says which is owed, so no card line states any of them.
+    every_amount = mail_card_copy.stated_amounts(
+        " ".join([f"{primary.subject or ''}\n{primary.text}", *(quote for _m, quote in evidence)]),
+        limit=99,
+    )
+    several_amounts = len(every_amount) > 1
+    amounts = every_amount if len(every_amount) == 1 else []
+    if several_amounts:
+        title = mail_card_copy.without_amount(title)
+        if not title:
+            raise Reject("copy")
     due_day = date.fromisoformat(due_out["date"]) if due_out else None
     due_label = due_out["label"] if due_out else None
     # The model's own summary is used only when it is grounded and finished (who asked, the stated sum,
@@ -952,10 +975,14 @@ def _verify_obligation(
         due_label=due_label,
         amounts=amounts,
         term=term,
+        no_amount=several_amounts,
     )
     # "Today", "overdue" and "in 3 days" are true only on the day they were written; the brief is read
-    # later. A reason that says one is replaced by one that states its dates.
-    reason_repaired = mail_card_copy.has_relative_day(reason)
+    # later. A reason that says one, or that states one of several sums, is replaced by one that states
+    # its dates only.
+    reason_repaired = mail_card_copy.has_relative_day(reason) or (
+        several_amounts and mail_card_copy.has_amount(reason)
+    )
     if reason_repaired:
         reason = mail_card_copy.compose_reason(
             person=primary.person, kind=kind, asked_on=primary.at.date(), due_label=due_label
