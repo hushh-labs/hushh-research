@@ -58,11 +58,8 @@ import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
 import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
-import {
-  downloadChatAttachment,
-  parseDeliverableA2uiIntent,
-  promoteChatAttachmentToFiles,
-} from "@/lib/agent/chat-attachments";
+import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
+import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
 import { AgentThoughtProcessSheet } from "@/components/agent/agent-thought-process-sheet";
 import { SecretPlaceholderText } from "@/components/secrets/secret-placeholder-text";
 import type { GmailInformationRequestSourcePreview } from "@/lib/services/gmail-information-requests-service";
@@ -723,36 +720,48 @@ export const AgentBubble = memo(function AgentBubble({
   })();
 
   const handleA2uiSurfaceAction = useCallback(
-    async (surfaceId: string, intent: string) => {
-      const parsed = parseDeliverableA2uiIntent(intent);
-      if (!parsed) return;
-      const surface = nativeSurfaces?.get(surfaceId);
-      const rawName = surface?.dataModel?.fileName;
-      const fileName = typeof rawName === "string" && rawName ? rawName : "deliverable";
-      if (parsed.action === "save_to_files") {
-        try {
-          await promoteChatAttachmentToFiles({
-            fileId: parsed.fileId,
-            threadId: conversationId ?? "",
-            messageId: message.id,
-          });
-          toast.success(`Saved "${fileName}" to One Files.`);
-        } catch {
-          toast.error("Could not save deliverable to One Files.");
-        }
-        return;
-      }
-      try {
-        await downloadChatAttachment({
-          fileId: parsed.fileId,
-          fileName,
-          download: parsed.action === "download",
-        });
-      } catch {
-        toast.error("Could not open this encrypted deliverable.");
-      }
+    async (
+      surfaceId: string,
+      intent: string,
+      payload?: {
+        fieldValues: A2uiSurfaceFieldValues;
+        secretRefsPresent: string[];
+      },
+    ) => {
+      const restoredA2ui = structuredExperiences?.find(
+        (item) =>
+          item.experience.type === "one.a2ui_surface.v1" &&
+          item.experience.surfaceId === surfaceId,
+      );
+      const surface =
+        nativeSurfaces?.get(surfaceId) ??
+        (restoredA2ui?.experience.type === "one.a2ui_surface.v1"
+          ? restoredA2ui.experience.surface
+          : null);
+      await dispatchA2uiSurfaceIntent({
+        surfaceId,
+        intent,
+        surface,
+        fieldValues: payload?.fieldValues,
+        secretRefsPresent: payload?.secretRefsPresent,
+        conversationId,
+        messageId: message.id,
+        onFollowUpPrompt: onMailQuickAction,
+        onConfirmFinanceAnalysis,
+        onOpenConnections,
+        notifySuccess: (msg) => toast.success(msg),
+        notifyError: (msg) => toast.error(msg),
+      });
     },
-    [conversationId, message.id, nativeSurfaces],
+    [
+      conversationId,
+      message.id,
+      nativeSurfaces,
+      onConfirmFinanceAnalysis,
+      onMailQuickAction,
+      onOpenConnections,
+      structuredExperiences,
+    ],
   );
 
   return (

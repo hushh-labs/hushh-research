@@ -16,6 +16,7 @@ export type ConnectorContinuationProvider =
   | "gmail"
   | "calendar"
   | "drive"
+  | "contacts"
   | "plaid"
   | "stripe"
   | "location"
@@ -80,6 +81,18 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
       hidden: true,
       prompt:
         "Google Drive access is now updated. Continue my pending Drive request in this conversation using the connected account.",
+    }),
+  },
+  contacts: {
+    provider: "contacts",
+    label: "Contacts",
+    profileConnectorId: null,
+    supportsInlineDirectiveConnect: true,
+    buildContinuation: () => ({
+      provider: "contacts",
+      hidden: true,
+      prompt:
+        "Google Contacts access is now connected. Continue my pending Contacts or scheduling request in this conversation.",
     }),
   },
   plaid: {

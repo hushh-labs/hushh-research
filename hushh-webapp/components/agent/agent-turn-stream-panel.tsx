@@ -701,6 +701,7 @@ export function AgentTurnStreamPanel({
                 onDownloadDriveNotes={scopedCompilation ? onDownloadDriveNotes : undefined}
                 driveCompilation={scopedCompilation}
                 onMailQuickAction={id === liveMailActionId ? onMailQuickAction : undefined}
+                onA2uiSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
               />;
             })}
           </div>

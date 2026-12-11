@@ -213,17 +213,31 @@ async def read_ai_selection(log: Any, *, hushh_id: str) -> tuple[Optional[AiSele
     from hushh_mcp.services.pod_session_authority import active_session_authority
 
     authority = active_session_authority()
-    if (
-        getattr(authority, "recovery_projection", None) is not None
-        and getattr(getattr(authority, "store", None), "_log", None) is log
+    authority_log = getattr(getattr(authority, "store", None), "_log", None)
+    if getattr(authority, "recovery_projection", None) is not None and _same_owner_journal(
+        log, authority_log, hushh_id
     ):
-        # The projection verifies the current log tail, including changes and clears.
+        # Decrypt with the caller's current key and verify the live tail on every read.
         from hushh_mcp.services.pod_recovery_projection import replay_owner_records
 
         records = await replay_owner_records(log)
     else:
         records = await log.replay()
     return selection_from_records(records, hushh_id=hushh_id, strict=True)
+
+
+def _same_owner_journal(log: Any, authority_log: Any, owner: str) -> bool:
+    from hushh_mcp.services.pod_commit_log import PodCommitLog
+    from hushh_mcp.services.pod_memory_replay import _location
+
+    if log is authority_log:
+        return True
+    if not isinstance(log, PodCommitLog) or not isinstance(authority_log, PodCommitLog):
+        return False
+    if log._owner_id != owner or authority_log._owner_id != owner:
+        return False
+    location = _location(log)
+    return location is not None and location == _location(authority_log)
 
 
 async def _append_against_snapshot_state(log: Any, *, hushh_id: str, build: Any) -> Any:

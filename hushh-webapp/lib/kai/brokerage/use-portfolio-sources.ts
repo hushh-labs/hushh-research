@@ -152,6 +152,25 @@ function supportsSourceMutation(financial: Record<string, unknown> | null) {
   return !String(financial?.pkm_contract_version ?? "").startsWith("7.");
 }
 
+function isFinancialDomainEnvelope(
+  value: unknown,
+): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const domain = value as Record<string, unknown>;
+  return Boolean(
+    domain.portfolio ||
+      domain.documents ||
+      domain.sources ||
+      domain.financial_core_v7 ||
+      domain.connections_v1 ||
+      domain.profile ||
+      domain.schema_version ||
+      domain.domain_intent,
+  );
+}
+
 function peekCachedFinancialDomain(userId: string): {
   financial: Record<string, unknown> | null;
   dataVersion: number | undefined;
@@ -190,7 +209,7 @@ function peekCachedFinancialDomain(userId: string): {
   const cachedDomain = CacheService.getInstance().peek<Record<string, unknown>>(
     CACHE_KEYS.DOMAIN_DATA(userId, "financial")
   )?.data;
-  if (cachedDomain && typeof cachedDomain === "object" && !Array.isArray(cachedDomain)) {
+  if (isFinancialDomainEnvelope(cachedDomain)) {
     return {
       financial: cachedDomain,
       dataVersion: PersonalKnowledgeModelService.peekCachedEncryptedBlob(userId)?.dataVersion,

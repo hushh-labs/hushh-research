@@ -236,22 +236,34 @@ it("opens directly on All with verified advisors, deduplicates identical profile
   expect(screen.getByTestId("advisor-recommend-banner")).toBeVisible();
   expect(screen.getByRole("button", { name: "Recommend advisor" })).toBeVisible();
   await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
-  fireEvent.click(screen.getByRole("tab", { name: "Connections", exact: true }));
+  fireEvent.click(screen.getByRole("tab", { name: "Network", exact: true }));
   expect(screen.getByRole("button", { name: "Recommend advisor" })).toBeVisible();
 });
 
-it("filters recommendations on the server before the five-result limit and keeps empty results honest", async () => {
-  mocks.profile.mockResolvedValue({ preferences: { ...preferences, advisor_service: "portfolio_management" } });
+it("filters recommendations on the server, surfaces available verified fallback advisors honestly when zero offer the chosen service, and scans location + network", async () => {
+  mocks.profile.mockResolvedValue({ preferences: { ...preferences, advisor_service: "estate_planning" } });
   mocks.request.mockImplementation(async (_ctx, _path, _method, body) => ({
     items: body.scope === "recommended" ? [] : [suggested], directory: null, hasMore: false,
   }));
   await openAll();
   fireEvent.click(screen.getByRole("button", { name: "Recommend advisor" }));
   await screen.findByText(/No advisors offering this service/);
-  expect(screen.queryByText(suggested.name)).toBeNull();
+  expect(await screen.findByText("Available verified advisors")).toBeVisible();
+  expect(screen.getByText(suggested.name)).toBeVisible();
+  expect(screen.getByRole("button", { name: /Match Portfolio Management \(1\)/ })).toBeVisible();
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Recommendation country" }), { target: { value: "US" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Recommendation ZIP or PIN code" }), { target: { value: "98033" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply location" }));
+  await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(
+    context, "/candidates", "POST",
+    { scope: "nearby", postalCode: "98033", radiusMiles: 25, page: 1 }, expect.any(AbortSignal),
+  ));
+
   fireEvent.change(screen.getByRole("textbox", { name: "Advisor name" }), { target: { value: "Late advisor" } });
   await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(context, "/candidates", "POST",
-    { scope: "recommended", service: "portfolio_management", query: "Late advisor" }, expect.any(AbortSignal)));
+    { scope: "recommended", service: "estate_planning", query: "Late advisor" }, expect.any(AbortSignal)));
+  await waitFor(() => expect(screen.queryByText(suggested.name)).toBeNull());
 });
 
 afterEach(() => {

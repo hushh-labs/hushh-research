@@ -10,6 +10,7 @@ import { usePathname } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { groupHoldingPositions, prepareHoldingEntryEdit } from "@/lib/kai/holding-positions";
 import { applyStatementHoldingsEdit } from "@/lib/kai/brokerage/statement-holdings-edit";
+import { getStatementPortfolio } from "@/lib/kai/brokerage/financial-sources";
 import {
   Building2,
   Plus,
@@ -144,6 +145,7 @@ interface ComparableHolding {
   market_value: number;
   cost_basis: number | null;
   acquisition_date: string;
+  asset_type: string;
 }
 
 const portfolioChipClassName =
@@ -314,6 +316,41 @@ function classifyNonEquityBucket({
   return "Other";
 }
 
+function normalizeComparableAssetType(holding: Partial<PortfolioHolding>): string {
+  const raw = String(holding.asset_type || holding.asset_class || "").trim().toLowerCase();
+  if (
+    raw === "equity" ||
+    raw === "fixed_income" ||
+    raw === "cash_equivalent" ||
+    raw === "real_asset" ||
+    raw === "other"
+  ) {
+    return raw;
+  }
+  const normalizedHolding: PortfolioHolding = {
+    symbol: String(holding.symbol || ""),
+    name: String(holding.name || ""),
+    quantity: Number(holding.quantity) || 0,
+    price: Number(holding.price) || 0,
+    market_value: Number(holding.market_value) || 0,
+    is_cash_equivalent: holding.is_cash_equivalent,
+    asset_type: holding.asset_type,
+    asset_class: holding.asset_class,
+    sector: holding.sector,
+  };
+  if (isCashEquivalentHolding(normalizedHolding)) return "cash_equivalent";
+  if (raw.includes("cash") || raw.includes("money market") || raw.includes("sweep")) {
+    return "cash_equivalent";
+  }
+  if (raw.includes("fixed income") || raw.includes("bond") || raw.includes("treasury") || raw.includes("municipal")) {
+    return "fixed_income";
+  }
+  if (raw.includes("real asset") || raw.includes("real estate") || raw.includes("reit") || raw.includes("commod") || raw.includes("gold")) {
+    return "real_asset";
+  }
+  return "equity";
+}
+
 function toComparableHolding(
   holding: Partial<PortfolioHolding>,
 ): ComparableHolding {
@@ -331,6 +368,7 @@ function toComparableHolding(
       : 0,
     cost_basis: finiteNumber(holding.cost_basis),
     acquisition_date: String(holding.acquisition_date || "").trim(),
+    asset_type: normalizeComparableAssetType(holding),
   };
 }
 
@@ -345,7 +383,8 @@ function comparableHoldingsEqual(
     Math.abs(a.price - b.price) < 0.0001 &&
     Math.abs(a.market_value - b.market_value) < 0.01 &&
     (a.cost_basis === b.cost_basis || (a.cost_basis !== null && b.cost_basis !== null && Math.abs(a.cost_basis - b.cost_basis) < 0.01)) &&
-    a.acquisition_date === b.acquisition_date
+    a.acquisition_date === b.acquisition_date &&
+    a.asset_type === b.asset_type
   );
 }
 
@@ -455,6 +494,15 @@ export function DashboardMasterView({
   const [isHoldingsEditing, setIsHoldingsEditing] = useState(false);
   const holdingsEditBaseRef = useRef<PortfolioData | null>(null);
   const holdingsEditSnapshotRef = useRef<string | null>(null);
+  const lastCommittedHoldingsPortfolioRef = useRef<{
+    snapshotId: string | null;
+    portfolio: PortfolioData;
+  } | null>(null);
+  const [committedHoldingsOverride, setCommittedHoldingsOverride] = useState<{
+    snapshotId: string | null;
+    baseRefAtCommit: PortfolioData | null;
+    portfolio: PortfolioData;
+  } | null>(null);
   const [holdingsSearch, setHoldingsSearch] = useState("");
   const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
   const [entriesOpenedFrom, setEntriesOpenedFrom] = useState<"list" | "details" | null>(null);
@@ -481,8 +529,14 @@ export function DashboardMasterView({
     activeControlId: activeVoiceControlId,
     lastInteractedControlId: lastVoiceControlId,
   } = useVoiceSurfaceControlTracking();
-  const statementEditablePortfolio =
+  const rawStatementEditablePortfolio =
     statementPortfolio ?? portfolioData ?? null;
+  const statementEditablePortfolio =
+    committedHoldingsOverride &&
+    committedHoldingsOverride.snapshotId === activeStatementSnapshotId &&
+    rawStatementEditablePortfolio === committedHoldingsOverride.baseRefAtCommit
+      ? committedHoldingsOverride.portfolio
+      : rawStatementEditablePortfolio;
   const canEditStatement =
     activeSource === "statement" && Boolean(statementEditablePortfolio);
   const displayedPortfolio =
@@ -1172,6 +1226,7 @@ export function DashboardMasterView({
 
       const nowIso = new Date().toISOString();
       const riskBucket = deriveRiskBucket(holdingsForSave as ManagedHolding[]);
+      let savedDomainSnapshot: Record<string, unknown> | null = null;
       const result = await PkmWriteCoordinator.saveMergedDomain({
         userId,
         domain: "financial",
@@ -1185,9 +1240,16 @@ export function DashboardMasterView({
         build: (context) => {
           const existingFinancial =
             (context.currentDomainData as Record<string, unknown> | null) ?? {};
+          const nextDomainData = applyStatementHoldingsEdit(
+            existingFinancial,
+            updatedPortfolioData,
+            holdingsEditBaseRef.current || statementEditablePortfolio,
+            holdingsEditSnapshotRef.current,
+            nowIso,
+          );
+          savedDomainSnapshot = nextDomainData;
           return {
-            domainData: applyStatementHoldingsEdit(existingFinancial, updatedPortfolioData,
-              holdingsEditBaseRef.current || statementEditablePortfolio, holdingsEditSnapshotRef.current, nowIso),
+            domainData: nextDomainData,
             mergeDecision: { merge_mode: "replace_domain" },
             summary: {
               intent_source: "kai_dashboard_holdings",
@@ -1208,20 +1270,36 @@ export function DashboardMasterView({
         throw new Error("Failed to save holdings");
       }
 
+      const canonicalSavedPortfolio =
+        (savedDomainSnapshot ? getStatementPortfolio(savedDomainSnapshot) : null) ??
+        updatedPortfolioData;
+      const canonicalHoldings = (canonicalSavedPortfolio.holdings ||
+        holdingsForSave) as PortfolioHolding[];
+
       setCachePortfolioData(
         userId,
-        updatedPortfolioData as CachedPortfolioData,
+        canonicalSavedPortfolio as CachedPortfolioData,
       );
       CacheSyncService.onPortfolioUpserted(
         userId,
-        updatedPortfolioData as CachedPortfolioData,
+        canonicalSavedPortfolio as CachedPortfolioData,
       );
-      void reload();
+      holdingsEditBaseRef.current = canonicalSavedPortfolio;
+      lastCommittedHoldingsPortfolioRef.current = {
+        snapshotId: activeStatementSnapshotId,
+        portfolio: canonicalSavedPortfolio,
+      };
+      setCommittedHoldingsOverride({
+        snapshotId: activeStatementSnapshotId,
+        baseRefAtCommit: rawStatementEditablePortfolio,
+        portfolio: canonicalSavedPortfolio,
+      });
       const { managed, baselineBySource } =
-        buildManagedHoldingsFromSource(holdingsForSave);
+        buildManagedHoldingsFromSource(canonicalHoldings);
       baselineBySourceRef.current = baselineBySource;
       setHoldingsDraft(managed);
       setIsHoldingsEditing(false);
+      await reload({ force: true }).catch(() => undefined);
       toast.success("Holdings updated");
     } catch (error) {
       console.error("[DashboardMasterView] Failed to save holdings:", error);
@@ -1231,7 +1309,9 @@ export function DashboardMasterView({
     }
   }, [
     activeHoldings,
+    activeStatementSnapshotId,
     holdingsDraft,
+    rawStatementEditablePortfolio,
     reload,
     setCachePortfolioData,
     statementEditablePortfolio,
@@ -2235,7 +2315,11 @@ export function DashboardMasterView({
                       effect="fade"
                       size="sm"
                       onClick={() => {
-                        holdingsEditBaseRef.current = statementEditablePortfolio;
+                        const committed = lastCommittedHoldingsPortfolioRef.current;
+                        holdingsEditBaseRef.current =
+                          committed && committed.snapshotId === activeStatementSnapshotId
+                            ? committed.portfolio
+                            : statementEditablePortfolio;
                         holdingsEditSnapshotRef.current = activeStatementSnapshotId;
                         setIsHoldingsEditing(true);
                       }}
@@ -2381,7 +2465,11 @@ export function DashboardMasterView({
                 canManageHoldings={canEditStatement}
                 onManageEntries={() => {
                   if (!isHoldingsEditing) {
-                    holdingsEditBaseRef.current = statementEditablePortfolio;
+                    const committed = lastCommittedHoldingsPortfolioRef.current;
+                    holdingsEditBaseRef.current =
+                      committed && committed.snapshotId === activeStatementSnapshotId
+                        ? committed.portfolio
+                        : statementEditablePortfolio;
                     holdingsEditSnapshotRef.current = activeStatementSnapshotId;
                     setIsHoldingsEditing(true);
                   }
@@ -2573,7 +2661,12 @@ export function DashboardMasterView({
       sections.push({ key: "sources", rows });
     }
     if (section === "holdings") {
-      if (canEditStatement) actions.push({ key: "edit-holdings", label: "Edit", web: true, run: () => { holdingsEditBaseRef.current = statementEditablePortfolio; holdingsEditSnapshotRef.current = activeStatementSnapshotId; setIsHoldingsEditing(true); } });
+      if (canEditStatement) actions.push({ key: "edit-holdings", label: "Edit", web: true, run: () => {
+        const committed = lastCommittedHoldingsPortfolioRef.current;
+        holdingsEditBaseRef.current = committed && committed.snapshotId === activeStatementSnapshotId ? committed.portfolio : statementEditablePortfolio;
+        holdingsEditSnapshotRef.current = activeStatementSnapshotId;
+        setIsHoldingsEditing(true);
+      } });
       const key = `${activeSource}:${activeStatementSnapshotId}:${holdingsSearch}`, page = nativePage.key === key ? Math.min(nativePage.page, Math.max(0, Math.ceil(mobileHoldingRows.length / 40) - 1)) : 0;
       const rows: NativeWorkspaceSurfaceRow[] = mobileHoldingRows.slice(page * 40, (page + 1) * 40).map(holding => ({ key: `holding:${holding.client_id}`, label: holding.symbol || "Holding", detail: `${holding.name || "Unnamed security"}${holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : ""} · ${formatCurrency(Number(holding.market_value || 0))} · ${formatPercent(holdingsTableDenominator > 0 ? Number(holding.market_value || 0) / holdingsTableDenominator * 100 : 0)}`, web: true, run: () => setSelectedHoldingId(holding.client_id) }));
       if (!rows.length) rows.push({ key: "holdings-empty", label: holdingsSearch ? "No matching holdings." : "No positions are available in this source." });

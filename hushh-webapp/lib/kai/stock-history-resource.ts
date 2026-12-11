@@ -9,6 +9,7 @@ export type StockHistoryLoader = {
   (symbol: string, signal: AbortSignal, force?: boolean): Promise<StockPriceHistory>;
   peek?: (symbol: string) => StockPriceHistory | undefined;
   prefetch?: (symbol: string) => void;
+  intraday?: (symbol: string, signal: AbortSignal) => Promise<StockPriceHistory>;
 };
 
 type Market = "US" | "IN";
@@ -62,6 +63,8 @@ export function createStockHistoryResource(userId: string, market: Market) {
     return read(symbol, force);
   };
   load.peek = peek;
+  load.intraday = (symbol, signal) =>
+    ApiService.getKaiStockPriceHistory(userId, symbol, signal, market, "1d");
   load.prefetch = symbol => {
     if (pending.size >= 2 || document.visibilityState === "hidden" || !navigator.onLine) return;
     if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;

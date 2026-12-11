@@ -240,7 +240,7 @@ async def test_the_draft_operation_sends_the_verified_context_and_keeps_recipien
             "bcc": ["hidden@example.test"],
             "subject": "Re: Something else",
             "greeting": "Hi Sharu,",
-            "body": "Noted, thank you.",
+            "body": "Approved for that period, thank you.",
             "closing": "Best regards,\nJhumma",
             "suggestions": [
                 {"label": "Approve", "body": "Approved for that period."},
@@ -275,13 +275,16 @@ async def test_the_draft_operation_sends_the_verified_context_and_keeps_recipien
         "to": "sharu@example.test",
         "from": OWNER,
         "subject": "Re: Plan",
-        "body": "Hi Sharu,\n\nNoted, thank you.",
+        "body": "Hi Sharu,\n\nApproved for that period, thank you.",
         "cc": ["ankit@example.test"],
         "reply_all_cc": ["ankit@example.test"],
         # Each suggestion is a whole reply with the same greeting; one that repeats the default or
         # carries a bracketed placeholder is left out. No verified name is known here, so the model's
         # "Jhumma" is never used and nothing hangs under the sign-off.
-        "suggestions": [{"label": "Approve", "body": "Hi Sharu,\n\nApproved for that period."}],
+        "suggestions": [
+            {"label": "Approve", "body": "Hi Sharu,\n\nApproved for that period."},
+            {"label": "Noted", "body": "Hi Sharu,\n\nNoted, thank you."},
+        ],
         "missing": ["Should the dates change?"],
     }
     sent = json.loads(gene.await_args.kwargs["prompt"])
@@ -1170,3 +1173,91 @@ async def test_the_reader_asks_gmail_for_exactly_this_addresses_own_display_name
     assert calls == [("/settings/sendAs", {"fields": "sendAs(sendAsEmail,displayName)"})]
     assert await reader.get_send_as_display_name("missing@example.test") is None
     assert await reader.get_send_as_display_name("") is None
+
+
+# -- a reply to an open request has to say something -------------------------------------------------
+
+
+ATLAS = {
+    "mode": "reply",
+    "untrusted_thread": [
+        {"text": "Can you confirm the Atlas demo time? Thursday 10 Dec 11:00. Answer by 9 Dec."}
+    ],
+    "saved_intelligence": [{"title": "Confirm Atlas demo time"}],
+}
+THANKS_ONLY = {
+    "greeting": "Hi Sharukhan,",
+    "body": "Thank you for reaching out about the Atlas demo time.",
+    "closing": "Best regards",
+}
+ANSWERS = {
+    **THANKS_ONLY,
+    "body": "Thank you for reaching out. Could we move the Atlas demo to Friday at 11:00?",
+}
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_only_thanks_for_an_open_request_is_sent_back_once_naming_the_gap():
+    writer = _Writer(THANKS_ONLY, ANSWERS)
+    parts = await drafting.write_reply(ATLAS, writer, name="Sharu")
+    assert len(writer.asked) == 2
+    revision = writer.asked[1]["revision"]
+    assert revision["problems"] == ["no_next_step"]
+    assert "already passed" in revision["fix"] and "new time" in revision["fix"]
+    assert "Could we move the Atlas demo" in parts["body"]
+    assert "missing" not in parts or not parts["missing"]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_still_only_thanks_is_shown_with_what_it_lacks_and_one_real_question():
+    writer = _Writer(THANKS_ONLY, THANKS_ONLY)
+    parts = await drafting.write_reply(ATLAS, writer, name="Sharu")
+    assert len(writer.asked) == 2  # one retry, never a loop
+    assert parts["missing"] == [
+        "The reply only thanks: add the answer, a question or a time before sending."
+    ]
+    [choice] = parts["suggestions"]
+    assert choice["label"] == "Ask for availability"
+    assert "Could you let me know a time that works for you?" in choice["body"]
+    assert choice["body"].startswith("Hi Sharukhan,")
+
+
+@pytest.mark.asyncio
+async def test_no_availability_question_is_offered_when_the_thread_is_not_about_a_time():
+    invoice = {
+        "mode": "reply",
+        "untrusted_thread": [{"text": "Please pay invoice 5521 by 15 Dec."}],
+        "saved_intelligence": [{"title": "Pay invoice"}],
+    }
+    writer = _Writer(THANKS_ONLY, THANKS_ONLY)
+    parts = await drafting.write_reply(invoice, writer, name="Sharu")
+    assert parts["missing"] and not parts["suggestions"]
+
+
+@pytest.mark.asyncio
+async def test_a_thank_you_to_an_approval_is_a_complete_reply_and_is_not_questioned():
+    writer = _Writer(THANKS_ONLY)
+    parts = await drafting.write_reply({"mode": "reply"}, writer, name="Sharu")
+    assert len(writer.asked) == 1
+    assert "Thank you for reaching out" in parts["body"] and not parts["missing"]
+
+
+@pytest.mark.parametrize(
+    ("body", "says_something"),
+    [
+        ("Thank you for reaching out about the Atlas demo time.", False),
+        ("Thanks for the email. I will get back to you.", False),
+        ("Could we do Friday instead?", True),
+        ("Thursday at 11:00 works for me.", True),
+        ("Approved for that period, thank you.", True),
+        ("Noted, thank you.", False),
+        ("I will pay the invoice by 15 Dec.", True),
+        ("I have attached the signed NDA.", True),
+        ("I cannot attend, so please reschedule.", True),
+        ("Which version do you want", False),
+    ],
+)
+def test_what_counts_as_a_next_step(body, says_something):
+    from hushh_mcp.services.mail_card_copy import has_next_step
+
+    assert has_next_step(body) is says_something

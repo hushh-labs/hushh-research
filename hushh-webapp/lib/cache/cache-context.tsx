@@ -218,7 +218,25 @@ export function CacheProvider({ children }: CacheProviderProps) {
     (userId: string, data: PortfolioData) => {
       // Portfolio data should remain stable for the active session unless explicitly changed.
       cache.set(CACHE_KEYS.PORTFOLIO_DATA(userId), data, CACHE_TTL.SESSION);
-      cache.set(CACHE_KEYS.DOMAIN_DATA(userId, "financial"), data, CACHE_TTL.SESSION);
+      const existingFinancial = cache.get<Record<string, unknown>>(
+        CACHE_KEYS.DOMAIN_DATA(userId, "financial"),
+      );
+      const hasFullFinancialEnvelope = Boolean(
+        existingFinancial &&
+          typeof existingFinancial === "object" &&
+          !Array.isArray(existingFinancial) &&
+          (existingFinancial.portfolio ||
+            existingFinancial.documents ||
+            existingFinancial.sources ||
+            existingFinancial.financial_core_v7 ||
+            existingFinancial.connections_v1 ||
+            existingFinancial.profile ||
+            existingFinancial.schema_version ||
+            existingFinancial.domain_intent),
+      );
+      if (!hasFullFinancialEnvelope) {
+        cache.set(CACHE_KEYS.DOMAIN_DATA(userId, "financial"), data, CACHE_TTL.SESSION);
+      }
       setPortfolioDataState(data);
     },
     [cache]

@@ -99,6 +99,7 @@ export function MailFollowupsScreen({
   verifiedAddress,
   ownerName,
   savedTasks,
+  overviewCount,
   handoff,
   draftRequest,
   onDraftSaved,
@@ -119,6 +120,8 @@ export function MailFollowupsScreen({
   /** The owner's own name from their One account, used to sign replies. Never taken from mail. */
   ownerName?: string;
   savedTasks?: ReturnType<typeof tasks.load>;
+  /** How many the Overview lists as needing the owner, so the board can say why its own count differs. */
+  overviewCount?: number;
 }) {
   const [view, setView] = useState<"board" | "evidence" | "plan" | "draft">("board");
   const [trackOpen, setTrackOpen] = useState(false);
@@ -1195,6 +1198,7 @@ export function MailFollowupsScreen({
           onDraft={(task) => startDraft(task)}
           onRemoveDone={removeDone}
           sends={sends}
+          overviewCount={overviewCount}
         />
       )}
       {notice && view === "board" && <p role="status">{notice}</p>}

@@ -244,27 +244,27 @@ async def import_migration_sessions(
 @router.get("/capabilities")
 async def capabilities(owner: PodChatContext = Depends(context)):
     # Discovery performs no model construction, turn admission or history write.
+    from hushh_mcp.one_adk.morphy_a2ui import ONE_A2UI_CATALOG_ID
+    from hushh_mcp.one_adk.morphy_a2ui_toolset import is_morphy_a2ui_available
     from hushh_mcp.services.action_gateway import list_action_gateway_actions
 
-    try:
-        from a2ui.adk import SendA2uiToClientToolset  # noqa: F401
-        from a2ui.inference_formats import DirectJsonFormatFactory  # noqa: F401
-        from a2ui.processor import A2uiRequestProcessor, CatalogConfig  # noqa: F401
-    except ImportError:
-        native = {}
-    else:
+    if is_morphy_a2ui_available():
         location_enabled = pod_location_chat_enabled(getattr(owner.authority, "environment", None))
-        native = {
+        native: dict[str, object] = {
             "nativeAdkChatVersion": 1,
+            "nativeA2uiVersion": 1,
+            "nativeA2uiCatalogId": ONE_A2UI_CATALOG_ID,
+            "nativeFinanceVisualVersion": 2,
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
-    if dev_finance_presentation_enabled():
-        native.update(
-            nativeFinanceVisualVersion=2,
-            nativeLocationChatReview=True,
-            nativeLocationChatConversation=True,
-        )
+        if dev_finance_presentation_enabled():
+            native.update(
+                nativeLocationChatReview=True,
+                nativeLocationChatConversation=True,
+            )
+    else:
+        native = {}
 
     from hushh_mcp.services.pod_files.chat_staging import (
         CHAT_STAGING_RETENTION_DAYS,
@@ -491,8 +491,10 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     )
     if bool(state[STATE_MCP_APPROVAL]) != bool(decision and decision.confirmed):
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"})
+    from hushh_mcp.one_adk.morphy_a2ui_toolset import is_morphy_a2ui_available
+
     finance_only = input.visual_mode == "finance-dev"
-    if finance_only and not dev_finance_presentation_enabled():
+    if not is_morphy_a2ui_available():
         raise HTTPException(409, detail={"code": "POD_CHAT_FINANCE_VISUALS_UNAVAILABLE"})
     state["temp:hussh:split_dynamic_context"] = True
     state[_STATE_NATIVE_ADK_CHAT] = True

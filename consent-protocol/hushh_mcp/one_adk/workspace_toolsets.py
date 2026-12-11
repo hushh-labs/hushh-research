@@ -147,8 +147,16 @@ class WorkspaceDomainToolset(BaseToolset):
                 return []
             return list(self._tools) if await _pod_provider_connected(self.provider, state) else []
 
-        # Shared Hub turns without an explicit connected-provider set retain the
-        # existing roster so legacy hub tests and callers stay unaffected.
+        # Live chat and scheduled-task turns outside pod_mode without explicit
+        # workspace chat admission or a connected-provider allowlist fail closed so
+        # disconnected turns never leak unreachable Workspace schemas.
+        getter = getattr(state, "get", None)
+        if (
+            callable(getter)
+            and getter("temp:one_execution_surface") in _LIVE_SURFACES
+            and getter("temp:hussh:workspace_chat_admission") is not True
+        ):
+            return []
         return list(self._tools)
 
 

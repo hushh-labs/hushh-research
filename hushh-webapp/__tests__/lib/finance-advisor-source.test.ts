@@ -203,4 +203,26 @@ describe("advisor source integrity", () => {
     mocks.load.mockResolvedValue(financial({ holdings: [holding], total_value: 100 }));
     expect((await readSavedFinance(context, source, true)).portfolio.holdings).toHaveLength(1);
   });
+  it("resolves multi-snapshot V6 statements cleanly even after profile writes stamp pkm_contract_version 7.x without financial_core_v7", async () => {
+    mocks.load.mockResolvedValue({
+      pkm_contract_version: "7.0.0",
+      sources: {
+        active_source: "statement",
+        statement: {
+          active_snapshot_id: "selected",
+          snapshots: [
+            { id: "older", canonical_v2: { currency: "USD", holdings: [{ ...holding, symbol: "MSFT" }], total_value: 100 } },
+            { id: "selected", canonical_v2: { currency: "USD", holdings: [holding], total_value: 100 } },
+          ],
+        },
+      },
+    });
+    const saved = await readSavedFinance(context, source, true, {
+      requireActiveSource: true,
+      ownerPortfolioReview: true,
+    });
+    expect(saved.portfolio.holdings?.[0]?.symbol).toBe("AAPL");
+    const reviewInput = await readPortfolioReviewInput(context, source);
+    expect(reviewInput.payload.position_count).toBe(1);
+  });
 });

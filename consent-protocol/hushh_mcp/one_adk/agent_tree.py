@@ -750,6 +750,7 @@ def _compose_one_instruction_parts(
     location_review = callable(state_getter) and state_getter(STATE_LOCATION_CHAT_REVIEW) is True
     voice_surface = is_live_audio or (
         callable(state_getter)
+        and not location_review
         and (
             str(state_getter(STATE_EXECUTION_SURFACE) or "").strip().lower()
             in {"voice", "live_voice", "live_audio"}
@@ -759,20 +760,26 @@ def _compose_one_instruction_parts(
             )
         )
     )
-    identity_instruction = (
-        _one_location_chat_identity(
-            conversational=state_getter(STATE_LOCATION_CHAT_CONVERSATION) is True
+    base_identity = ONE_VOICE_IDENTITY_INSTRUCTION if voice_surface else ONE_IDENTITY_INSTRUCTION
+    location_review_note = (
+        "\n\nLOCATION IN CHAT: For Location actions, the inline review takes precedence over "
+        "visible controls, app goals, specialist delegation and spoken confirmation. "
+        + (
+            LOCATION_CHAT_TYPED_INSTRUCTION
+            if state_getter(STATE_LOCATION_CHAT_CONVERSATION) is True
+            else LOCATION_CHAT_CARD_INSTRUCTION
         )
         if location_review and callable(state_getter)
-        else (ONE_VOICE_IDENTITY_INSTRUCTION if voice_surface else ONE_IDENTITY_INSTRUCTION)
+        else ""
     )
+    finance_turn_note = ""
     typed_finance_chat = (
         callable(state_getter)
         and state_getter(STATE_EXECUTION_SURFACE) == "typed_chat"
         and state_getter(STATE_USER_ID)
     )
     if typed_finance_chat:
-        identity_instruction += (
+        finance_turn_note += (
             "\n\nPORTFOLIO ANSWERS: For a card-only request, briefly acknowledge the view. "
             "A card offer supplies no figures to repeat. For an allocation answer, preserve "
             "the exact categories, amounts, percentages, currency and total supplied by "
@@ -784,41 +791,27 @@ def _compose_one_instruction_parts(
         and typed_finance_chat
         and state_getter(STATE_NATIVE_VISUAL_CHAT) is True
     ):
-        identity_instruction += (
-            "\n\nFINANCE IN CHAT: For an interactive view of the active saved portfolio, use "
-            "the visual tool with a SavedPortfolio root and the requested section. The app "
-            "loads the owner’s information; the card alone gives you no holdings or balances. "
-            "Use approved source information for answers and explain when you cannot read it. "
-            "For an import request, offer a FinancePortfolioUpload root. The person chooses "
-            "the statement and the app verifies and saves it. For a sharing request, offer "
-            "FinanceShareProposal for the requested audience. The app lets the person choose "
-            "recipients and confirm the exact share. For a request to view Finance someone "
-            "shared with the person, offer FinanceShareProposal with audience received. "
-            "The person chooses which received share to open in the app. For a stock analysis request, offer "
-            "FinanceStockPreview with one ticker; the person confirms the debate in Chat. "
-            "For U.S. market gainers, losers, or movers, offer a MarketSnapshot root with "
-            "view gainers, losers, or movers, respectively. To switch portfolios or delete a "
-            "saved statement, offer FinancePortfolioPicker with the appropriate mode; the person "
-            "chooses the source in the app. To connect or refresh a linked bank, offer "
-            "FinancePlaidConnection. Do not claim that an offer executed."
+        finance_turn_note += (
+            "\n\nFINANCE IN CHAT: Use send_a2ui_json_to_client with component SavedPortfolio "
+            "(section holdings, allocation, performance, or sources), PlaidCashFlow, "
+            "MarketSnapshot (view gainers, losers, or movers), FinanceStockPreview (ticker), "
+            "FinancePortfolioUpload, FinancePortfolioPicker (mode switch or delete), "
+            "FinancePlaidConnection, or FinanceShareProposal (audience connection, "
+            "verified_advisor, or received). Cards hydrate figures locally from the unlocked "
+            "vault; never claim an offer executed or invent balances."
         )
         if state_getter(STATE_DEV_FINANCE_VISUALS) is True:
-            identity_instruction += (
+            finance_turn_note += (
                 " With send_a2ui_json_to_client, pass the component name and only "
-                "its required selection. Use section for SavedPortfolio, view for "
-                "MarketSnapshot, ticker for FinanceStockPreview, mode for the "
-                "portfolio picker, and audience for a sharing offer. The tool "
-                "constructs the surface and does not accept layouts or portfolio values."
+                "its required selection."
             )
         if state_getter(STATE_NATIVE_PORTFOLIO_READ) is True:
-            identity_instruction += (
+            finance_turn_note += (
                 " For factual portfolio questions, call read_portfolio_context alone with detail "
-                "expanded. Use active for the current saved selection, including after reopening "
-                "this conversation. Use last_card only for a specific earlier card. Name the "
-                "reported source and date when supplied. Answer from the tool result."
+                "expanded (source active by default, last_card only for an earlier card)."
             )
     elif callable(state_getter) and typed_finance_chat:
-        identity_instruction += (
+        finance_turn_note += (
             "\n\nFINANCE IN CHAT: Keep these in Chat. Call show_market_gainers for U.S. or "
             "unspecified gainers; acknowledge the card without claiming quotes or ranks. "
             "To import/upload a statement or portfolio, call show_portfolio_upload and say "
@@ -831,7 +824,7 @@ def _compose_one_instruction_parts(
             "which connection or verified advisor they want to share with)."
         )
         if state_getter(STATE_PORTFOLIO_CONTEXT_ENABLED):
-            identity_instruction += (
+            finance_turn_note += (
                 " For facts about saved holdings, allocation, or performance, call "
                 "read_portfolio_context before answering. This includes summaries and questions "
                 "about the largest holdings or portfolio impact. Read the active portfolio for "
@@ -845,7 +838,7 @@ def _compose_one_instruction_parts(
                 "and news use the market tools."
             )
             if state_getter(STATE_PORTFOLIO_CONTEXT_ENABLED) == 2:
-                identity_instruction += (
+                finance_turn_note += (
                     " Set detail to expanded for this tool. For holdings, distinguish "
                     "investment_rows from grouped total_count and unique_tickers. "
                     "Use the reported counts even when the detailed rows are limited. "
@@ -853,12 +846,12 @@ def _compose_one_instruction_parts(
                     "say the distinct ticker count is unknown."
                 )
         else:
-            identity_instruction += (
+            finance_turn_note += (
                 " For portfolio holdings, allocation, performance or sources, call "
                 "show_portfolio_card."
             )
         if state_getter(STATE_PORTFOLIO_SWITCH_ENABLED):
-            identity_instruction += (
+            finance_turn_note += (
                 " To switch the active portfolio or choose another saved statement or linked "
                 'brokerage portfolio, call show_portfolio_card with section "switch". '
                 "Ask the person to pick the source in the card. The selection is saved only "
@@ -964,13 +957,23 @@ def _compose_one_instruction_parts(
         static_policy_rules += PLAID_TOOLS_STATIC_RULE
     if account_context_enabled:
         static_policy_rules += ACCOUNT_INSTRUCTION
-    static_prefix = (
-        identity_instruction
+    turn_capability_notes = (
+        location_review_note
+        + finance_turn_note
         + mail_core_instruction
         + drive_instruction
         + pod_files_instruction
         + static_policy_rules
     )
+    if split_clock:
+        # Byte-stable Tier 0 Root Kernel (~2,200-2,500 tokens): zero conditional
+        # turn blocks concatenate into static_prefix so Vertex prefix caches hold
+        # 100% across turns while turn capability cues travel in dynamic_tail.
+        static_prefix = base_identity
+        split_turn_notes = turn_capability_notes
+    else:
+        static_prefix = base_identity + turn_capability_notes
+        split_turn_notes = ""
     location_card_instruction = ""
     location_card = (
         state_getter(STATE_LOCATION_CHAT_CONTINUATION)
@@ -1107,7 +1110,8 @@ def _compose_one_instruction_parts(
     voice_context = state_getter(STATE_VOICE_CONTEXT) if callable(state_getter) else None
     if not isinstance(voice_context, dict):
         dynamic_tail = (
-            split_mail_clock
+            split_turn_notes
+            + split_mail_clock
             + selected_drive_instruction
             + location_card_instruction
             + pkm_instruction
@@ -1323,7 +1327,8 @@ def _compose_one_instruction_parts(
     playbook = voice_context.get("route_playbook")
     if not isinstance(playbook, dict):
         dynamic_tail = (
-            split_mail_clock
+            split_turn_notes
+            + split_mail_clock
             + selected_drive_instruction
             + location_card_instruction
             + layer_instruction
@@ -1356,7 +1361,8 @@ def _compose_one_instruction_parts(
         "inventory, and runtime guards " + "remain the only execution authority."
     )
     dynamic_tail = (
-        split_mail_clock
+        split_turn_notes
+        + split_mail_clock
         + selected_drive_instruction
         + location_card_instruction
         + layer_instruction
@@ -2937,9 +2943,17 @@ def _one_roster_tools(
         react_to_message,
     ]
     if pod_mode():
+        gmail_pod_names = {
+            *(
+                getattr(t, "name", None) or getattr(t, "__name__", "")
+                for t in (*GMAIL_CHAT_TOOLS, *GMAIL_WORKSPACE_TOOLS)
+            ),
+            "propose_gmail_mailbox_change",
+            "propose_gmail_todo",
+        }
         for entry in pod_connector_roster():
             entry_name = getattr(entry, "name", None) or getattr(entry, "__name__", "")
-            if entry_name in {"propose_gmail_mailbox_change", "propose_gmail_todo"}:
+            if entry_name in gmail_pod_names:
                 gmail_tools.append(entry)
             elif entry_name == "search_my_contacts":
                 contacts_tools.append(entry)
@@ -3001,13 +3015,15 @@ def _one_roster_tools(
             [
                 inspect_private_connectors,
                 manage_connector,
+                probe_private_connector,
                 RegisteredMcpToolset(authorize_call=review_private_call),
             ]
         )
     if allow_planning_review:
         from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+        from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
 
-        tools.extend((propose_goal_plan, propose_location_action))
+        tools.extend((propose_goal_plan, propose_location_action, propose_pod_schedule))
     if pod_mode() and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         from hushh_mcp.one_adk.files_agent import build_files_agent
         from hushh_mcp.one_adk.wiki_recall_tools import pod_wiki_recall_tools
@@ -3017,10 +3033,7 @@ def _one_roster_tools(
             AgentTool(agent=build_files_agent(files_manifest, model=text_model, mode="chat"))
         )
         tools.extend(pod_wiki_recall_tools())
-        from hushh_mcp.services.pod_session_authority import active_session_authority
-
-        authority = active_session_authority() if allow_planning_review else None
-        if authority is not None and authority.environment in {"dev", "development", "uat"}:
+        if allow_planning_review:
             from hushh_mcp.one_adk.file_schedule_proposal import propose_file_schedule
 
             tools.append(propose_file_schedule)

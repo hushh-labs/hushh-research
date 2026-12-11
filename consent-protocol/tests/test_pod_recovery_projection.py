@@ -61,10 +61,17 @@ async def test_scheduled_model_reads_verified_selection_tail(tmp_path, monkeypat
     await projection.replay(log)
     monkeypatch.setattr(log, "replay", AsyncMock(side_effect=AssertionError("full owner replay")))
 
-    assert await pod_ai_selection.read_ai_selection(log, hushh_id=OWNER) == (None, 10)
+    # Scheduling resolves another role-aware handle to the same owner journal.
+    current = log_at(tmp_path)
+    monkeypatch.setattr(
+        current, "replay", AsyncMock(side_effect=AssertionError("full owner replay"))
+    )
+    assert await pod_ai_selection.read_ai_selection(current, hushh_id=OWNER) == (None, 10)
+    elsewhere = log_at(tmp_path / "elsewhere")
+    assert await pod_ai_selection.read_ai_selection(elsewhere, hushh_id=OWNER) == (None, 0)
     await log.append(kind, {"hushh_id": OWNER, "issuedAtMs": 20, "provider": "broken"})
     with pytest.raises(pod_ai_selection.AiSelectionUnavailable):
-        await pod_ai_selection.read_ai_selection(log, hushh_id=OWNER)
+        await pod_ai_selection.read_ai_selection(current, hushh_id=OWNER)
 
 
 @pytest.mark.parametrize("changed", ["key", "owner", "location", "cursor", "oversize"])

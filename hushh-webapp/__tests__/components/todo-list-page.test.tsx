@@ -172,7 +172,7 @@ describe("TodoListPage row actions", () => {
     });
   });
 
-  it.each(["once", "daily"] as const)("confirms a %s agent run and reads its completed result from the details", async repeat => {
+  it.each(["once", "daily", "monthly"] as const)("confirms a %s agent run and reads its completed result from the details", async repeat => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     try {
       vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
@@ -186,7 +186,7 @@ describe("TodoListPage row actions", () => {
       const status = vi.spyOn(PodScheduledTasksClient.prototype, "status");
       const available = {
         available: true, code: null, authorization_limit_at: 2_200_000_000,
-        templates: [ONE_TASK_TEMPLATE], repeat_modes: ["once", "daily"] as ("once" | "daily")[],
+        templates: [ONE_TASK_TEMPLATE], repeat_modes: ["once", "daily", "monthly"] as ("once" | "daily" | "monthly")[],
       };
       status.mockResolvedValueOnce({ ...available, tasks: [] }).mockResolvedValue({ ...available, tasks: [task] });
       const schedule = vi.spyOn(PodScheduledTasksClient.prototype, "scheduleOne")
@@ -199,9 +199,12 @@ describe("TodoListPage row actions", () => {
       const dialog = screen.getByRole("dialog", { name: "Schedule a run" });
       fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: task.title } });
       fireEvent.change(within(dialog).getByLabelText("What should your agent do?"), { target: { value: "Draft three rehearsal steps." } });
-      if (repeat === "daily") {
+      if (repeat !== "once") {
         fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Repeat" }), { key: "ArrowDown" });
-        fireEvent.click(await screen.findByRole("option", { name: "Daily" }));
+        fireEvent.click(await screen.findByRole("option", { name: repeat === "daily" ? "Daily" : "Monthly" }));
+        if (repeat === "monthly") {
+          expect(within(dialog).getByText("Months without the selected date are skipped.")).toBeVisible();
+        }
         fireEvent.change(within(dialog).getByLabelText(/End at/), { target: { value: "2031-01-18T12:00" } });
       }
       fireEvent.change(within(dialog).getByLabelText(/Run at|First run/), { target: { value: "2031-01-15T12:00" } });
@@ -212,9 +215,9 @@ describe("TodoListPage row actions", () => {
       const details = await screen.findByRole("region", { name: "Scheduled run details" });
       expect(schedule).toHaveBeenCalledTimes(2);
       expect(schedule.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ title: task.title, goal: "Draft three rehearsal steps." }));
-      if (repeat === "daily") {
+      if (repeat !== "once") {
         expect(schedule.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
-          recurrence: { repeat: "daily" },
+          recurrence: { repeat },
           expiresAt: new Date("2031-01-18T12:00").getTime() / 1000,
         }));
       }

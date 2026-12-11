@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ConnectPersonRow } from "@/components/connect/connect-person-row";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
-import { Search as SearchIcon, X } from "@/components/icons";
+import { Map as MapPinIcon, Search as SearchIcon, X } from "@/components/icons";
 import { advisorRequest } from "@/lib/advisor-review/service";
 import type { AdvisorCandidate } from "@/lib/advisor-review/contract";
 import { advisorServiceLabel } from "@/lib/advisor-review/matching";
@@ -14,7 +14,12 @@ import { buildPersonProfileRoute } from "@/lib/navigation/routes";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import type { AdvisorSearchResult } from "@/lib/services/advisor-directory-service";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui";
-import { AdvisorRecommendations, useAdvisorRecommendations } from "./advisor-recommendations";
+import {
+  ADVISOR_LOCATION_COUNTRIES,
+  AdvisorRecommendations,
+  useAdvisorRecommendations,
+  type AdvisorCountryCode,
+} from "./advisor-recommendations";
 import finance from "@/components/kai/shared/finance-workspace.module.css";
 import styles from "./advisor-review.module.css";
 
@@ -162,16 +167,59 @@ export function AdvisorDiscovery({ context, onChoose }: {
       }
     }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
   };
+
   const recommending = tab === "all" && recommendations.enabled;
   const staleQuery = tab === "all" && query.trim() !== settledQuery;
   const loading = (recommending ? recommendations.busy : busy) || staleQuery;
   const failure = recommending ? recommendations.error : error;
-  const rows = recommending
+
+  const primaryMatchedRows = recommending
     ? dedupeAdvisors(recommendations.matches.map(match => match.advisor)).map(advisor => {
         const match = recommendations.matches.find(item => item.advisor.personRef === advisor.personRef);
         return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor" };
       })
-    : (result?.items ?? []).map(person => ({ person, description: person.bio || "Verified advisor" }));
+    : [];
+  const primaryRefSet = new Set(primaryMatchedRows.map(item => item.person.personRef));
+  const fallbackRecommendedRows = recommending
+    ? dedupeAdvisors(recommendations.fallbackMatches.map(match => match.advisor))
+        .filter(advisor => !primaryRefSet.has(advisor.personRef))
+        .map(advisor => {
+          const match = recommendations.fallbackMatches.find(item => item.advisor.personRef === advisor.personRef);
+          return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor" };
+        })
+    : [];
+  const browseRows = !recommending
+    ? (result?.items ?? []).map(person => ({ person, description: person.bio || "Verified advisor" }))
+    : [];
+  const totalRenderedRows = recommending
+    ? primaryMatchedRows.length + fallbackRecommendedRows.length
+    : browseRows.length;
+
+  const renderPersonRow = ({ person, description }: { person: AdvisorCandidate; description: string }) => (
+    <ConnectPersonRow
+      key={person.personRef}
+      testId="advisor-person-row"
+      leadingInteractive
+      leading={<ConnectionPersonAvatar label={person.name} personRef={person.personRef} verified={person.verified} size="compact" />}
+      title={person.name}
+      description={<span className="ui-text-helper-text">{person.ready ? description : "Secure introduction unavailable"}</span>}
+      onOpen={() => router.push(buildPersonProfileRoute(person.personRef, { from: pathname }))}
+      openLabel={`Open ${person.name} profile`}
+      trailing={
+        <ShellActionSurface
+          variant="pill"
+          className={styles.discoveryAction}
+          disabled={!person.ready || loading}
+          aria-label={`Review introduction with ${person.name}`}
+          onClick={() => {
+            if (recommendations.clear()) onChoose(person);
+          }}
+        >
+          Review
+        </ShellActionSurface>
+      }
+    />
+  );
 
   if (!context.isCurrent()) return null;
 
@@ -188,8 +236,14 @@ export function AdvisorDiscovery({ context, onChoose }: {
           </p>
           <p className="ui-text-helper-text">
             {recommending && recommendations.service
-              ? advisorServiceLabel(recommendations.service)
-              : "Get tailored advisor recommendations in one tap instead of browsing everyone."}
+              ? [
+                  advisorServiceLabel(recommendations.service),
+                  recommendations.networkCount > 0
+                    ? `${recommendations.networkCount} in network`
+                    : "Scanned network",
+                  recommendations.locationSummary ?? "Verified directory",
+                ].join(" · ")
+              : "Scan your connections, nearby location, and verified specialists in one tap."}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -219,10 +273,78 @@ export function AdvisorDiscovery({ context, onChoose }: {
           </ShellActionSurface>
         </div>
       </div>
+
+      {recommending && !recommendations.choosing ? (
+        <form
+          className={styles.recommendInlineScope}
+          data-testid="advisor-recommend-scope-bar"
+          onSubmit={(event) => {
+            event.preventDefault();
+            recommendations.applyPostalLocation();
+          }}
+        >
+          <div className={styles.recommendLocationGrid}>
+            <select
+              aria-label="Recommendation country"
+              value={recommendations.country}
+              onChange={(event) =>
+                recommendations.setCountry(event.target.value as AdvisorCountryCode)
+              }
+            >
+              {ADVISOR_LOCATION_COUNTRIES.map((option) => (
+                <option key={option.code} value={option.code}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <Input
+              aria-label="Recommendation ZIP or PIN code"
+              placeholder={recommendations.countryMeta.placeholder}
+              maxLength={12}
+              value={recommendations.postalInput}
+              onChange={(event) => recommendations.setPostalInput(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <ShellActionSurface
+                type="submit"
+                variant="pill"
+                className={styles.discoveryAction}
+                disabled={loading || recommendations.postalInput.trim().length < 3}
+              >
+                Apply location
+              </ShellActionSurface>
+              <ShellActionSurface
+                variant="pill"
+                className={styles.discoveryAction}
+                disabled={loading || recommendations.locating}
+                onClick={recommendations.useDeviceLocation}
+              >
+                <MapPinIcon className="size-3.5" aria-hidden />
+                {recommendations.locating ? "Locating…" : "Use my location"}
+              </ShellActionSurface>
+              {recommendations.appliedLocation ? (
+                <ShellActionSurface
+                  variant="pill"
+                  className={styles.discoveryAction}
+                  onClick={recommendations.clearLocation}
+                >
+                  Clear location
+                </ShellActionSurface>
+              ) : null}
+            </div>
+            {recommendations.locationNote ? (
+              <span className="ui-text-helper-text">{recommendations.locationNote}</span>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
+
       <SegmentedTabs value={tab} options={[
         { value: "all", label: "All" },
         { value: "nearby", label: "Nearby" },
-        { value: "connections", label: "Connections" },
+        { value: "connections", label: "Network" },
       ]} onValueChange={value => browse(value as Tab)} />
       {tab === "all" ? (
         <div className={finance.toolbar}>
@@ -256,25 +378,61 @@ export function AdvisorDiscovery({ context, onChoose }: {
           else if (failed.current) void search(failed.current.criteria, failed.current.page);
         }}>Try again</ShellActionSurface>
       </div> : null}
+
+      {!loading && !failure && recommending && !recommendations.choosing && primaryMatchedRows.length === 0 && fallbackRecommendedRows.length > 0 ? (
+        <div className={styles.recommendFallbackNotice} role="status" data-testid="advisor-recommend-fallback-notice">
+          <p className="ui-text-helper-text">
+            No advisors offering this service match your search yet. Showing verified advisors available for a portfolio review:
+          </p>
+          {recommendations.suggestedServices.length > 0 ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {recommendations.suggestedServices.map((item) => (
+                <ShellActionSurface
+                  key={item.id}
+                  variant="pill"
+                  className={styles.discoveryAction}
+                  onClick={() => void recommendations.choose(item.id)}
+                >
+                  Match {item.label} ({item.count})
+                </ShellActionSurface>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div aria-busy={loading}>
-        {rows.map(({ person, description }) => <ConnectPersonRow key={person.personRef} testId="advisor-person-row" leadingInteractive
-          leading={<ConnectionPersonAvatar label={person.name} personRef={person.personRef} verified={person.verified} size="compact" />}
-          title={person.name} description={<span className="ui-text-helper-text">{person.ready ? description : "Secure introduction unavailable"}</span>}
-          onOpen={() => router.push(buildPersonProfileRoute(person.personRef, { from: pathname }))}
-          openLabel={`Open ${person.name} profile`}
-          trailing={<ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={!person.ready || loading}
-            aria-label={`Review introduction with ${person.name}`} onClick={() => {
-              if (recommendations.clear()) onChoose(person);
-            }}>Review</ShellActionSurface>} />)}
+        {recommending ? (
+          <>
+            {primaryMatchedRows.map(renderPersonRow)}
+            {fallbackRecommendedRows.length > 0 ? (
+              <div className="space-y-1">
+                {primaryMatchedRows.length > 0 ? (
+                  <p className="pt-2 text-xs font-semibold text-muted-foreground">
+                    Other verified advisors available
+                  </p>
+                ) : (
+                  <p className="pt-1 text-xs font-semibold text-muted-foreground">
+                    Available verified advisors
+                  </p>
+                )}
+                {fallbackRecommendedRows.map(renderPersonRow)}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          browseRows.map(renderPersonRow)
+        )}
         {tab === "all" && !recommending && result?.hasMore ? <div ref={sentinel} data-testid="advisor-list-sentinel" className="h-px" /> : null}
       </div>
-      {!loading && !failure && !rows.length && !recommendations.choosing && (recommending || result) ? <p role="status" className="ui-text-helper-text">
+
+      {!loading && !failure && totalRenderedRows === 0 && !recommendations.choosing && (recommending || result) ? <p role="status" className="ui-text-helper-text">
         {recommending ? "No advisors offering this service match your search yet. Try another service or clear your search."
-          : tab === "connections" ? "No verified advisors in your connections yet. Try All or Nearby." : "No eligible advisors found."}
+          : tab === "connections" ? "No verified advisors in your network yet. Try All or Nearby." : "No eligible advisors found."}
       </p> : null}
       {recommending && !recommendations.choosing ? <p className="ui-text-helper-text">Matches are based on stated services. Equal matches are tied.</p> : null}
-      {tab !== "all" && result?.hasMore && rows.length > 0 ? <ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={busy} onClick={() => void search(result.search, result.page + 1)}>Load more advisors</ShellActionSurface> : null}
-      {result?.directory && rows.length > 0 ? <div className={styles.notice}>
+      {tab !== "all" && result?.hasMore && totalRenderedRows > 0 ? <ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={busy} onClick={() => void search(result.search, result.page + 1)}>Load more advisors</ShellActionSurface> : null}
+      {result?.directory && totalRenderedRows > 0 ? <div className={styles.notice}>
         <p className="ui-text-helper-text">Office distances are approximate. {result.directory.meta.radiusAdjusted ? "The directory adjusted the requested radius." : ""} Directory-only profiles cannot receive an in-app request.</p>
         <a href={result.directory.attribution.sourceUrl} target="_blank" rel="noreferrer">{result.directory.attribution.source}</a><span> · </span>
         <a href={result.directory.attribution.termsUrl} target="_blank" rel="noreferrer">Directory terms</a>

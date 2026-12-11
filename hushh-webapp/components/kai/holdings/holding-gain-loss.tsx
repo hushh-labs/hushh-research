@@ -16,7 +16,7 @@ export function HoldingGainLoss({ holding, className, showPercentage = false, fo
     : gain > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400";
   const amount = gainLossValue === null ? null
     : `${gainLossValue > 0 ? "+" : gainLossValue < 0 ? "−" : ""}${formatAmount(Math.abs(gainLossValue), currency)}`;
-  const percent = gainLossPct === null ? null : `${gainLossPct > 0 ? "+" : ""}${gainLossPct.toFixed(2)}%`;
+  const percent = gainLossPct === null ? null : `${gainLossPct > 0 ? "+" : gainLossPct < 0 ? "−" : ""}${Math.abs(gainLossPct).toFixed(2)}%`;
   const value = amount && percent && showPercentage ? `${amount} · ${percent}` : amount ?? percent;
 
   const missingLabel = costBasis == null ? "Cost basis missing" : "Market value missing";

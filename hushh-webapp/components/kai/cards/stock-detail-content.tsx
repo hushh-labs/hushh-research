@@ -10,7 +10,7 @@ import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { SectionLabel } from "@/components/app-ui/typography";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { StockQuoteHeader } from "./stock-quote-header";
-import type { StockQuoteLoader } from "@/lib/services/public-stock-quote";
+import type { PublicStockQuote, StockQuoteLoader } from "@/lib/services/public-stock-quote";
 
 import { formatMoney } from "@/lib/kai/market-value-format";
 export type { StockHistoryLoader } from "@/components/kai/charts/stock-history-panel";
@@ -28,6 +28,8 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
   market?: "US" | "IN"; marketMover?: boolean;
 }) {
   const symbol = row.quote_symbol || row.symbol;
+  const [liveQuote, setLiveQuote] = useState<PublicStockQuote | null>(null);
+  const activeLiveQuote = liveQuote?.symbol === symbol ? liveQuote : null;
   const [loadedNews, setLoadedNews] = useState<KaiHomeNewsItem[] | null>(null);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState(false);
@@ -63,8 +65,20 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
     ["Financial period end", facts?.financial_period_end || "Unavailable"],
   ];
   return <div className={cn(styles.detail, "space-y-6")}>
-    <StockQuoteHeader row={row} loadQuote={loadQuote} currency={market === "IN" ? "INR" : "USD"} />
-    <StockHistoryPanel symbol={symbol} loadHistory={loadHistory} market={market} />
+    <StockQuoteHeader
+      row={row}
+      loadQuote={loadQuote}
+      currency={market === "IN" ? "INR" : "USD"}
+      market={market}
+      onLiveQuote={setLiveQuote}
+    />
+    <StockHistoryPanel
+      symbol={symbol}
+      loadHistory={loadHistory}
+      market={market}
+      liveQuote={activeLiveQuote}
+      enableLiveIntraday={Boolean(loadQuote)}
+    />
     <section aria-label="Company facts" aria-busy={waitingForFacts}>
       <SectionLabel role="heading" aria-level={3}>Company facts</SectionLabel>
       {waitingForFacts && <p role="status" className={styles.description}>Loading company facts…</p>}

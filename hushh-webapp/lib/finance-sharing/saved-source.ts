@@ -11,6 +11,21 @@ import { requireFinanceSession, type FinanceShareContext } from "@/lib/services/
 
 export { resolveFinancePortfolio };
 
+function usesCurrentV7Representation(
+  financial: Record<string, unknown>,
+  source: FinanceSource,
+): boolean {
+  return (
+    !source.representation &&
+    String(financial.pkm_contract_version || "").startsWith("7.") &&
+    Boolean(
+      financial.financial_core_v7 &&
+        typeof financial.financial_core_v7 === "object" &&
+        !Array.isArray(financial.financial_core_v7),
+    )
+  );
+}
+
 function tryPeekOwnerFinancial(
   userId: string,
   source: FinanceSource,
@@ -27,10 +42,9 @@ function tryPeekOwnerFinancial(
       return null;
     }
   }
-  const resolvedSource: FinanceSource =
-    String(peeked.pkm_contract_version || "").startsWith("7.") && !source.representation
-      ? { ...source, representation: "current-v7" }
-      : source;
+  const resolvedSource: FinanceSource = usesCurrentV7Representation(peeked, source)
+    ? { ...source, representation: "current-v7" }
+    : source;
   return resolveFinancePortfolio(peeked, resolvedSource) ? peeked : null;
 }
 
@@ -51,7 +65,7 @@ export async function readSavedFinance(
       throw new Error("Your active portfolio changed. Reopen the sharing card to review it again.");
     }
   }
-  const resolvedSource: FinanceSource = String(financial.pkm_contract_version || "").startsWith("7.") && !source.representation
+  const resolvedSource: FinanceSource = usesCurrentV7Representation(financial, source)
     ? { ...source, representation: "current-v7" } : source;
   const portfolio = resolveFinancePortfolio(financial, resolvedSource);
   if (!portfolio) throw new Error("Open the approved portfolio source to refresh this share.");

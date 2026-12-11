@@ -1,0 +1,383 @@
+"""What an attention card says about itself is finished by code, from what the mail proves.
+
+Synthetic mail and a stubbed model only. The cases are the ones a live UAT check on 2026-12-10 found:
+a card with a title and no summary, an invoice whose amount the card dropped, a reason that said
+"today" on the day after, a vague "pls create new salary" that hid that the mail names no amount or
+date, one request shown a second time as a reminder a day early, and the same notice listed five times.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from hushh_mcp.services import gmail_reply_source_service as reply_source
+from hushh_mcp.services import mail_card_copy, mail_overview, mail_repeats
+from hushh_mcp.services.mail_overview_brief import build_packet, reset_brief_state, verify_items
+
+OWNER = "owner"
+ACCOUNT = "synthetic-account"
+NOW = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _environment(monkeypatch):
+    settings = SimpleNamespace(app_signing_key="mail-card-copy-test-signing-key")
+    monkeypatch.setattr(mail_overview, "get_core_security_settings", lambda: settings)
+    monkeypatch.setattr(reply_source, "get_core_security_settings", lambda: settings)
+    reset_brief_state()
+    yield
+    reset_brief_state()
+
+
+def _row(identity, *, text, name="Acme Billing", subject="Invoice", day=9, thread="th-1"):
+    return {
+        "message_id": identity,
+        "thread_id": thread,
+        "direction": "received",
+        "from_name": name,
+        "from_address": "billing@example.com",
+        "to": "You",
+        "subject": subject,
+        "received_at": datetime(2026, 12, day, 10, tzinfo=timezone.utc).isoformat(),
+        "unread": False,
+        "text": text,
+        "attachments": [],
+    }
+
+
+def _item(title, reason, quote, due=None, **over):
+    item = {
+        "kind": "reply",
+        "thread": "t1",
+        "title": title,
+        "reason": reason,
+        "context": None,
+        "evidence": [{"ref": "m1", "quote": quote}],
+        "due": due,
+        "term": None,
+        "draft": None,
+        "status": "open",
+        "resolution": None,
+    }
+    item.update(over)
+    return item
+
+
+def _verify(rows, attention, reminders=()):
+    packet = build_packet(rows, now=NOW)
+    raw = {"attention": list(attention), "updates": [], "reminders": list(reminders), "threads": []}
+    return verify_items(raw, packet, owner_user_id=OWNER, account=ACCOUNT)
+
+
+# --- amounts, clipping and relative days -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Please pay Rs. 8,400 by 15 Dec.", ["Rs. 8,400"]),
+        ("Your balance of $3311.98 is two months overdue.", ["$3311.98"]),
+        ("Pay INR 4200 now, or 4,200 rupees later", ["INR 4200"]),
+        ("Invoice INV-5521 is attached", []),
+        ("Call me on 4200 or at 10", []),
+        ("Pay Rs. 500 and then Rs. 750", ["Rs. 500", "Rs. 750"]),
+    ],
+)
+def test_a_sum_of_money_is_only_what_is_written_as_money(text, expected):
+    assert mail_card_copy.stated_amounts(text) == expected
+
+
+def test_a_whole_message_names_one_amount_only_when_it_states_exactly_one():
+    assert mail_card_copy.sole_amount("Pay Rs. 8,400 by 15 Dec") == "Rs. 8,400"
+    assert mail_card_copy.sole_amount("Subtotal Rs. 700, total Rs. 826") is None
+    assert mail_card_copy.sole_amount("Please pay the invoice") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Answer is needed by 9 December, which is today.",
+        "This is overdue",
+        "Due in 3 days",
+        "It went out yesterday",
+        "5 days late",
+    ],
+)
+def test_a_day_relative_word_is_found(text):
+    assert mail_card_copy.has_relative_day(text)
+
+
+def test_a_stated_date_is_not_a_relative_day():
+    assert not mail_card_copy.has_relative_day("Needed by 9 December. Asked on 2 December.")
+
+
+def test_a_line_is_shortened_at_a_sentence_or_a_word_never_inside_one():
+    text = "Maya asked for the signed NDA. She also needs the Birch workshop quote confirmed soon."
+    assert mail_card_copy.clip_at_boundary(text, 40) == "Maya asked for the signed NDA."
+    cut = mail_card_copy.clip_at_boundary("one two three four five six seven eight", 20)
+    assert cut.endswith("…") and "thre…" not in cut and len(cut) <= 20
+    assert mail_card_copy.clip_at_boundary("short", 20) == "short"
+
+
+# --- the summary ------------------------------------------------------------------
+
+
+def test_the_composed_summary_names_who_asked_the_amount_and_the_stated_day():
+    line = mail_card_copy.compose_summary(
+        person="Acme Billing", kind="reply", due_label="Due 15 December", amounts=["Rs. 8,400"]
+    )
+    assert line == "Asked by Acme Billing · Rs. 8,400 · Due 15 December"
+
+
+def test_a_mail_with_no_amount_or_date_says_so_instead_of_hiding_it():
+    line = mail_card_copy.compose_summary(person="Sharuk", kind="reply", due_label=None, amounts=[])
+    assert line == "Asked by Sharuk · No amount or date stated"
+
+
+def test_a_promise_is_worded_as_a_promise():
+    line = mail_card_copy.compose_summary(
+        person="Maya Rao", kind="follow_up", due_label="Promised 21 November", amounts=[]
+    )
+    assert line.startswith("Promised by Maya Rao")
+
+
+@pytest.mark.parametrize(
+    ("summary", "finished"),
+    [
+        ("Acme Billing asks you to pay Rs. 8,400 by 15 December.", True),
+        ("Asks you to pay by 15 December.", False),  # no amount
+        ("Acme Billing asks you to pay Rs. 8,400.", False),  # no date
+        ("Acme Billing asks you to pay Rs. 8,400 by 15 December, which is today.", False),
+        ("Acme Billing asks you to pay Rs. 8,400 by 16 December.", False),  # another day
+        ("Someone else asks Rs. 8,400 by 15 December.", False),  # not the sender
+    ],
+)
+def test_a_summary_is_finished_only_when_it_carries_what_the_mail_states(summary, finished):
+    assert (
+        mail_card_copy.summary_is_finished(
+            summary, person="Acme Billing", amounts=["Rs. 8,400"], due=date(2026, 12, 15)
+        )
+        is finished
+    )
+
+
+def test_a_mail_with_no_amount_needs_no_amount_in_the_summary():
+    assert mail_card_copy.summary_is_finished(
+        "Maya asks you to confirm the quote.", person="Maya Rao", amounts=[], due=None
+    )
+
+
+# --- through the verifier ---------------------------------------------------------
+
+
+def test_an_invoice_card_carries_the_amount_the_title_and_quote_leave_out():
+    rows = [
+        _row(
+            "g1",
+            text="Hi, please pay invoice INV-TEST-101 by 15 Dec. The amount is Rs. 8,400. Thanks",
+        )
+    ]
+    item = _item(
+        "Pay invoice INV-TEST-101",
+        "Acme Billing asked you to pay the invoice.",
+        "please pay invoice INV-TEST-101 by 15 Dec",
+        due={"date": "2026-12-15", "date_text": "15 Dec", "role": "due"},
+    )
+    [card] = _verify(rows, [item])["attention"]
+    assert card["summary"] == "Asked by Acme Billing · Rs. 8,400 · Due 15 December"
+    assert card["obligations"][0]["summary"] == card["summary"]
+
+
+def test_the_models_own_finished_summary_is_kept():
+    rows = [_row("g1", text="Please pay invoice INV-TEST-101 of Rs. 8,400 by 15 Dec. Thanks")]
+    item = _item(
+        "Pay invoice INV-TEST-101",
+        "Acme Billing asked you to pay the invoice.",
+        "Please pay invoice INV-TEST-101 of Rs. 8,400 by 15 Dec",
+        due={"date": "2026-12-15", "date_text": "15 Dec", "role": "due"},
+        summary="Acme Billing asks you to pay Rs. 8,400 by 15 December.",
+    )
+    checked = _verify(rows, [item])
+    [card] = checked["attention"]
+    assert card["summary"] == "Acme Billing asks you to pay Rs. 8,400 by 15 December."
+    assert "summary_written_by_code" not in checked["repaired"]
+
+
+def test_a_summary_with_a_figure_the_mail_never_states_is_replaced():
+    rows = [_row("g1", text="Please pay invoice INV-TEST-101 of Rs. 8,400 by 15 Dec. Thanks")]
+    item = _item(
+        "Pay invoice INV-TEST-101",
+        "Acme Billing asked you to pay the invoice.",
+        "Please pay invoice INV-TEST-101 of Rs. 8,400 by 15 Dec",
+        due={"date": "2026-12-15", "date_text": "15 Dec", "role": "due"},
+        summary="Acme Billing asks you to pay Rs. 9,900 by 15 December.",
+    )
+    checked = _verify(rows, [item])
+    [card] = checked["attention"]
+    assert "9,900" not in card["summary"] and "8,400" in card["summary"]
+    assert checked["repaired"]["summary_written_by_code"] == 1
+
+
+def test_a_vague_request_shows_who_asked_and_that_no_amount_or_date_was_given():
+    rows = [
+        _row(
+            "g1",
+            name="Sharuk",
+            subject="Regarding salary",
+            text="pls create new salary as soon as possible, its urgent",
+            day=6,
+        )
+    ]
+    item = _item(
+        "Create new salary",
+        "Sharuk asked for this as soon as possible.",
+        "pls create new salary as soon as possible",
+    )
+    [card] = _verify(rows, [item])["attention"]
+    assert card["summary"] == "Asked by Sharuk · No amount or date stated"
+
+
+def test_a_reason_that_says_today_is_replaced_by_one_that_states_its_dates():
+    rows = [_row("g1", text="Please confirm the Atlas demo time, answer by 9 Dec.", day=3)]
+    item = _item(
+        "Confirm Atlas demo time",
+        "Answer is needed by 9 December, which is today.",
+        "Please confirm the Atlas demo time, answer by 9 Dec",
+        due={"date": "2026-12-09", "date_text": "9 Dec", "role": "needed_by"},
+    )
+    checked = _verify(rows, [item])
+    [card] = checked["attention"]
+    assert not mail_card_copy.has_relative_day(card["reason"])
+    assert card["reason"] == "Acme Billing asked you this on 3 December. Needed by 9 December."
+    assert checked["repaired"]["reason_had_relative_day"] == 1
+
+
+def test_a_cards_summary_has_who_asked_in_the_owners_own_role():
+    rows = [_row("g1", text="Please confirm the quote.", day=9)]
+    item = _item(
+        "Confirm the quote", "Acme Billing asked for the quote.", "Please confirm the quote"
+    )
+    [card] = _verify(rows, [item])["attention"]
+    assert "asked_role" in card
+
+
+def test_the_second_request_of_a_conversation_is_not_also_a_reminder_a_day_early():
+    rows = [
+        _row(
+            "g1",
+            name="Maya Rao",
+            text="Send the vendor report by 11 Dec. Also the budget deck for the board meeting on 14 Dec.",
+            subject="Q4",
+        )
+    ]
+    vendor = _item(
+        "Send the vendor report",
+        "Maya Rao asked for the report.",
+        "Send the vendor report by 11 Dec",
+        due={"date": "2026-12-11", "date_text": "11 Dec", "role": "needed_by"},
+    )
+    deck = _item(
+        "Send the budget deck",
+        "Maya Rao asked for the deck.",
+        "the budget deck for the board meeting on 14 Dec",
+        due={"date": "2026-12-14", "date_text": "14 Dec", "role": "needed_by"},
+    )
+    reminder = {
+        "kind": "deadline",
+        "thread": "t1",
+        "title": "Board meeting",
+        "reason": "The board meeting is on 14 Dec.",
+        "evidence": [{"ref": "m1", "quote": "the budget deck for the board meeting on 14 Dec"}],
+        "date": "2026-12-14",
+        "date_text": "14 Dec",
+    }
+    checked = _verify(rows, [vendor, deck], [reminder])
+    [card] = checked["attention"]
+    assert [o["due"]["date"] for o in card["obligations"]] == ["2026-12-11", "2026-12-14"]
+    assert checked["reminders"] == []
+    assert checked["rejected"]["reminder_is_open_request"] == 1
+
+
+# --- saved findings, finished when shown -------------------------------------------
+
+
+def test_a_saved_card_without_a_summary_gets_one_when_it_is_shown():
+    saved = {
+        "kind": "reply",
+        "person": "Cedar Supplies",
+        "title": "Pay invoice INV-5521",
+        "reason": "Cedar asked you to pay, due today.",
+        "due": {"date": "2026-12-15", "label": "Due 15 December"},
+        "term": None,
+        "evidence": [{"quote": "Please pay Rs. 4,200 for INV-5521 by 15 Dec", "on": "2026-12-08"}],
+        "obligations": [
+            {
+                "kind": "reply",
+                "title": "Pay invoice INV-5521",
+                "reason": "Cedar asked you to pay.",
+                "due": {"date": "2026-12-15", "label": "Due 15 December"},
+                "evidence": [
+                    {"quote": "Please pay Rs. 4,200 for INV-5521 by 15 Dec", "on": "2026-12-08"}
+                ],
+            }
+        ],
+    }
+    shown = mail_card_copy.finish_card(saved)
+    assert shown["summary"] == "Asked by Cedar Supplies · Rs. 4,200 · Due 15 December"
+    assert shown["reason"] == "Cedar Supplies asked you this on 8 December. Due 15 December."
+    assert shown["obligations"][0]["summary"] == shown["summary"]
+    assert "summary" not in saved  # what was saved is never rewritten
+
+
+def test_a_saved_summary_is_kept():
+    saved = {"person": "A", "summary": "Kept as written.", "reason": "x", "evidence": []}
+    assert mail_card_copy.finish_card(saved)["summary"] == "Kept as written."
+
+
+# --- the same notice, listed again -------------------------------------------------
+
+
+def _update(
+    identity, on, *, title="Google Account access granted", line="Access was granted to One."
+):
+    return {
+        "id": identity,
+        "title": title,
+        "line": line,
+        "person": "Google",
+        "on": on,
+        "priority": {"level": "routine", "why": None},
+    }
+
+
+def test_a_notice_that_came_five_times_is_one_row_with_how_many():
+    updates = [_update(f"upd_{n}", f"2026-12-0{n}") for n in range(1, 6)]
+    [row] = mail_repeats.merge_update_repeats(updates)
+    assert row["repeat_count"] == 5
+    assert row["id"] == "upd_1"  # what the owner did to the oldest still holds
+    assert row["on"] == "2026-12-05"  # the newest message
+
+
+def test_updates_whose_words_differ_stay_separate_rows():
+    updates = [
+        _update("a", "2026-12-01"),
+        _update("b", "2026-12-02", line="Access was removed from One."),
+        _update("c", "2026-12-03", title="Security alert"),
+    ]
+    assert mail_repeats.merge_update_repeats(updates) == updates
+
+
+def test_adding_the_summary_field_does_not_send_saved_conversations_back_to_the_model(monkeypatch):
+    from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA as schema
+    from hushh_mcp.services import pod_mail_sync_state
+
+    item = schema["properties"]["attention"]["items"]
+    before = pod_mail_sync_state.fingerprint("model")
+    monkeypatch.setitem(item["properties"], "summary", {"type": "STRING", "description": "changed"})
+    assert pod_mail_sync_state.fingerprint("model") == before
+    # Any other change to what the model is asked for still invalidates what was saved.
+    monkeypatch.setitem(item["properties"], "title", {"type": "STRING", "description": "changed"})
+    assert pod_mail_sync_state.fingerprint("model") != before

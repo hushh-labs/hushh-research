@@ -86,6 +86,31 @@
 .recommendBanner[data-active="true"] {
   background: color-mix(in srgb, var(--app-accent) 10%, var(--card));
 }
+.recommendInlineScope,
+.recommendLocationCard {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, var(--muted) 55%, var(--card));
+}
+.recommendLocationGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+@media (min-width: 520px) {
+  .recommendLocationGrid {
+    grid-template-columns: minmax(10.5rem, 0.9fr) minmax(0, 1.1fr);
+  }
+}
+.recommendFallbackNotice {
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, var(--app-accent) 6%, var(--card));
+}
 /* Foundation headings are important rules in the base layer. Keep Finance's
    section roles in that same layer so the approved schema wins in portals. */
 @layer base {

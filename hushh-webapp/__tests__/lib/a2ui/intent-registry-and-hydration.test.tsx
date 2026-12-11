@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Hussh
+import React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
+import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
+import {
+  applyA2uiMessage,
+  ONE_A2UI_CATALOG,
+} from "@/lib/a2ui/surface-store";
+import { parseAgentActivityExperience } from "@/lib/agent/agui-structured-experiences";
+
+describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & TabsView", () => {
+  it("routes all 8 connector intents cleanly through Workspace connections or Profile pane", async () => {
+    const onOpenConnections = vi.fn();
+    const onFollowUpPrompt = vi.fn();
+
+    for (const provider of ["gmail", "calendar", "drive"] as const) {
+      const res = await dispatchA2uiSurfaceIntent({
+        surfaceId: `conn_${provider}`,
+        intent: `connector.connect:${provider}`,
+        onOpenConnections,
+        onFollowUpPrompt,
+      });
+      expect(res).toEqual({
+        handled: true,
+        domain: "connector",
+        action: "connect",
+        target: provider,
+      });
+      expect(onOpenConnections).toHaveBeenCalledWith(provider, expect.anything());
+    }
+
+    for (const provider of ["contacts", "plaid", "stripe", "custom"]) {
+      const res = await dispatchA2uiSurfaceIntent({
+        surfaceId: `conn_${provider}`,
+        intent: `connector.open_hub:${provider}`,
+      });
+      expect(res).toEqual({
+        handled: true,
+        domain: "connector",
+        action: "open_hub",
+        target: provider,
+      });
+    }
+
+    const locRes = await dispatchA2uiSurfaceIntent({
+      surfaceId: "conn_location",
+      intent: "connector.connect:location",
+      onFollowUpPrompt,
+    });
+    expect(locRes).toEqual({
+      handled: true,
+      domain: "connector",
+      action: "connect",
+      target: "location",
+    });
+    expect(onFollowUpPrompt).toHaveBeenCalledWith(
+      "Check my location permission for this turn and continue.",
+    );
+
+    const refreshRes = await dispatchA2uiSurfaceIntent({
+      surfaceId: "conn_plaid",
+      intent: "connector.refresh:plaid",
+      onFollowUpPrompt,
+    });
+    expect(refreshRes.handled).toBe(true);
+    expect(onFollowUpPrompt).toHaveBeenCalledWith("Refresh my Plaid status and continue.");
+  });
+
+  it("routes Finance, Plaid, Mail, Calendar, Drive, Goals, Schedules, and Location intents and fails closed on unknown intents", async () => {
+    const navigated: string[] = [];
+    const prompts: string[] = [];
+    const confirmed: string[] = [];
+
+    await dispatchA2uiSurfaceIntent({
+      surfaceId: "fin_1",
+      intent: "finance.upload_statement",
+      navigate: (href) => navigated.push(href),
+    });
+    expect(navigated[0]).toContain("/import");
+
+    await dispatchA2uiSurfaceIntent({
+      surfaceId: "fin_2",
+      intent: "finance.start_analysis:nvda",
+      onConfirmFinanceAnalysis: async (text) => {
+        confirmed.push(text);
+      },
+    });
+    expect(confirmed).toEqual(["Start the deep stock analysis for NVDA."]);
+
+    for (const intent of [
+      "plaid.refresh",
+      "finance.refresh_market",
+      "finance.refresh_stock:aapl",
+      "finance.switch_portfolio",
+      "finance.delete_portfolio",
+      "finance.share_portfolio:verified_advisor",
+      "mail.open_draft:msg_42",
+      "mail.review_send:msg_42",
+      "mail.reveal_code:otp_99",
+      "calendar.confirm_proposal:prop_1",
+      "calendar.dismiss_proposal:prop_1",
+      "calendar.open_workspace",
+      "drive.confirm_share",
+      "drive.cancel_share",
+      "goals.confirm_plan",
+      "goals.edit_plan",
+      "schedules.confirm_proposal",
+      "schedules.dismiss_proposal",
+      "location.confirm_proposal",
+      "location.open_map_review",
+    ]) {
+      const outcome = await dispatchA2uiSurfaceIntent({
+        surfaceId: "surface_test",
+        intent,
+        onFollowUpPrompt: (p) => prompts.push(p),
+      });
+      expect(outcome.handled).toBe(true);
+    }
+    expect(prompts.length).toBe(20);
+
+    const unknown = await dispatchA2uiSurfaceIntent({
+      surfaceId: "surface_test",
+      intent: "unregistered.domain_action",
+    });
+    expect(unknown).toEqual({ handled: false });
+  });
+
+  it("restores validated Morphy-One A2UI v1.0 TabsView surfaces from encrypted history descriptors and fires ActionRow intents", () => {
+    const rawCreateSurface = {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "fin_portfolio_hist_1",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Portfolio ledger",
+            subtitle: "Editorial multi-tab summary",
+            capabilityAccent: "finance",
+            children: ["hero_metrics", "ledger_tabs", "footer_actions"],
+          },
+          {
+            id: "hero_metrics",
+            component: "MetricStrip",
+            items: [
+              { label: "Total value", value: { "@path": "/portfolio/totalValue" } },
+              { label: "Positions", value: { "@path": "/portfolio/positionCount" } },
+            ],
+          },
+          {
+            id: "ledger_tabs",
+            component: "TabsView",
+            defaultValue: "holdings",
+            tabs: [
+              { value: "holdings", label: "Holdings", childId: "holdings_table" },
+              { value: "sources", label: "Sources", childId: "sources_kv" },
+            ],
+          },
+          {
+            id: "holdings_table",
+            component: "DataTable",
+            label: "Portfolio holdings",
+            columns: ["Symbol", "Value"],
+            rows: [["NVDA", "$48,200"]],
+          },
+          {
+            id: "sources_kv",
+            component: "KeyValueList",
+            rows: [{ label: "Custody", value: "Zero-knowledge encrypted Vault" }],
+          },
+          {
+            id: "footer_actions",
+            component: "ActionRow",
+            actions: [
+              {
+                label: "Import statement",
+                intent: "finance.upload_statement",
+                variant: "outline",
+              },
+            ],
+          },
+        ],
+        dataModel: {
+          surfaceKind: "custom_preview",
+          portfolio: {
+            totalValue: "$128,400.00",
+            positionCount: "6 holdings",
+          },
+        },
+      },
+    };
+
+    const parsed = parseAgentActivityExperience("one.a2ui_surface.v1", {
+      message: rawCreateSurface,
+    });
+    expect(parsed?.type).toBe("one.a2ui_surface.v1");
+    if (parsed?.type !== "one.a2ui_surface.v1") {
+      throw new Error("Expected restored one.a2ui_surface.v1 experience");
+    }
+
+    const onSurfaceAction = vi.fn();
+    render(
+      <A2uiSurfaceView
+        surfaceId={parsed.surfaceId}
+        surface={parsed.surface}
+        onSurfaceAction={onSurfaceAction}
+      />,
+    );
+
+    expect(screen.getByText("Portfolio ledger")).toBeTruthy();
+    expect(screen.getByText("$128,400.00")).toBeTruthy();
+    expect(screen.getByText("NVDA")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Import statement" }));
+    expect(onSurfaceAction).toHaveBeenCalledWith(
+      "fin_portfolio_hist_1",
+      "finance.upload_statement",
+      expect.objectContaining({ fieldValues: {} }),
+    );
+
+    // Reject unknown catalogId fail-closed
+    const invalidCatalog = parseAgentActivityExperience("one.a2ui_surface.v1", {
+      message: {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "bad_1",
+          catalogId: "untrusted.catalog/v9",
+          components: [{ id: "root", component: "SurfaceCard", title: "Bad", children: [] }],
+        },
+      },
+    });
+    expect(invalidCatalog).toBeNull();
+  });
+
+  it("validates TabsView in applyA2uiMessage and renders the active tab cleanly", () => {
+    const store = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "tabs_test",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Market movers",
+            capabilityAccent: "finance",
+            children: ["movers_tabs"],
+          },
+          {
+            id: "movers_tabs",
+            component: "TabsView",
+            defaultValue: "gainers",
+            tabs: [
+              { value: "gainers", label: "Top Gainers", childId: "gainers_note" },
+              { value: "losers", label: "Top Losers", childId: "losers_note" },
+            ],
+          },
+          { id: "gainers_note", component: "TextBlock", text: "Gainers active view" },
+          { id: "losers_note", component: "TextBlock", text: "Losers active view" },
+        ],
+      },
+    });
+    expect(store.size).toBe(1);
+    const surface = store.get("tabs_test")!;
+    render(<A2uiSurfaceView surfaceId="tabs_test" surface={surface} />);
+    expect(screen.getByText("Gainers active view")).toBeTruthy();
+  });
+});

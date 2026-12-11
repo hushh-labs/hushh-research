@@ -129,6 +129,9 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
                   {repeats.includes("monthly") && <SelectItem value="monthly">Monthly</SelectItem>}
                 </SelectContent>
               </Select>
+              {repeat === "monthly" && (
+                <p className="text-xs text-muted-foreground">Months without the selected date are skipped.</p>
+              )}
             </div>
           )}
           {selectedWeekdays && (

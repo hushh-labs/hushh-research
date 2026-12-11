@@ -343,6 +343,54 @@ describe("the same ask arriving more than once", () => {
   });
 });
 
+describe("what finishes a card", () => {
+  it("reads the one-line summary and the owner's part, on the card and on each request", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [
+        attention({
+          summary: "Asked by Acme Billing · Rs. 8,400 · Due 15 December",
+          asked_role: "direct",
+          obligations: [
+            {
+              id: "obl_1",
+              kind: "reply",
+              title: "Pay invoice INV-TEST-101",
+              reason: "Acme asked you to pay.",
+              summary: "Asked by Acme Billing · Rs. 8,400",
+              due: null,
+              term: null,
+              status: "open",
+              evidence: [evidence()],
+              resolution: null,
+            },
+          ],
+        }),
+      ],
+    });
+    expect(parsed.attention[0]?.summary).toBe("Asked by Acme Billing · Rs. 8,400 · Due 15 December");
+    expect(parsed.attention[0]?.askedRole).toBe("direct");
+    expect(parsed.attention[0]?.obligations[0]?.summary).toBe("Asked by Acme Billing · Rs. 8,400");
+  });
+
+  it("leaves both out for a finding saved before they existed, and for a value that is not one", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention(), attention({ id: "att_2", summary: 7, asked_role: "owner" }), attention({ id: "att_3", summary: "x".repeat(300) })],
+    });
+    expect(parsed.attention.map((item) => item.summary)).toEqual([undefined, undefined, undefined]);
+    expect(parsed.attention.map((item) => item.askedRole)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("reads how many times the same notice came, only when it is more than once", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      updates: [update({ repeat_count: 5 }), update({ id: "upd_2", repeat_count: 1 }), update({ id: "upd_3" })],
+    });
+    expect(parsed.updates.map((item) => item.repeatCount)).toEqual([5, undefined, undefined]);
+  });
+});
+
 describe("how much each item matters", () => {
   it("reads the level the product gave, with its reason", () => {
     const parsed = parseMailBrief({
