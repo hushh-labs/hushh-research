@@ -99,21 +99,30 @@ function lastQuestionId(turns: PuppyChatTurn[]): string | null {
   return turns.findLast((turn) => turn.role === "user")?.id ?? null;
 }
 
-function PuppyPairingGuide({ state }: { state: "unlinked" | "revoked" }) {
+type PuppySetupState =
+  | "checking"
+  | "unlinked"
+  | "revoked"
+  | "access-disabled"
+  | "unavailable";
+
+function PuppyPairingGuide({
+  state,
+  compact = false,
+  checking,
+  checkNote,
+  onCheckConnection,
+}: {
+  state: PuppySetupState;
+  compact?: boolean;
+  checking: boolean;
+  checkNote: string;
+  onCheckConnection: () => void;
+}) {
   const pathname = usePathname() || "/";
   const searchParams = useSearchParams();
   const trustedDevicesHref = buildProfilePaneHref(pathname, searchParams, TRUSTED_DEVICES);
   const { copied, copy: handleCopyCommand } = useCopyConfirmation(CONNECT_COMMAND);
-  const [checking, setChecking] = useState(false);
-  const [checkNote, setCheckNote] = useState("");
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const openTrustedDevices = useCallback(
     (event: MouseEvent<HTMLAnchorElement>) => {
@@ -135,57 +144,43 @@ function PuppyPairingGuide({ state }: { state: "unlinked" | "revoked" }) {
     [pathname, searchParams],
   );
 
-  const handleCheckConnection = useCallback(async () => {
-    setChecking(true);
-    setCheckNote("");
-    try {
-      const next = await refreshPuppyLink();
-      if (!mountedRef.current) return;
-      if (!next || next.state === "unlinked" || next.state === "revoked") {
-        setCheckNote("No paired Mac found yet. Finish /hussh-one connect on your Mac, then check again.");
-      } else if (next.state === "unavailable") {
-        setCheckNote("Couldn't check your Puppy link right now. Try again in a moment.");
-      }
-    } catch {
-      if (mountedRef.current) {
-        setCheckNote("Couldn't check your Puppy link right now. Try again in a moment.");
-      }
-    } finally {
-      if (mountedRef.current) setChecking(false);
-    }
-  }, []);
-
   const isRevoked = state === "revoked";
+  const isAccessDisabled = state === "access-disabled";
+  const isUnavailable = state === "unavailable";
+  const isChecking = state === "checking";
 
-  return (
-    <div
-      className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-4 px-4 py-8"
-      data-testid="puppy-pairing-guide"
-    >
-      <div className="flex flex-col items-center gap-2 text-center">
-        <Laptop className="size-8 text-[color:var(--app-accent)]" aria-hidden />
-        <p className="text-base font-semibold">
-          {isRevoked ? "Reconnect Puppy on your Mac" : "Connect Puppy on your Mac"}
-        </p>
-        <p className="text-sm leading-6 text-muted-foreground">
-          {isRevoked
-            ? "This computer was unlinked from your account. Pair it again to resume local replies."
-            : "Pair a trusted Mac to run local models through your private pod."}
-        </p>
-      </div>
+  const heading = isRevoked
+    ? "Reconnect Puppy on your Mac"
+    : isAccessDisabled
+      ? "Enable Puppy on your Mac"
+      : isUnavailable
+        ? "Couldn't verify Puppy connection"
+        : isChecking
+          ? "Checking Puppy connection…"
+          : "Connect Puppy on your Mac";
 
-      <ol className="w-full space-y-2.5 rounded-2xl border border-border/60 bg-foreground/[0.02] p-4 text-left text-xs leading-5 text-muted-foreground">
-        <li className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold text-foreground">
-            1
-          </span>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <p className="text-foreground">
-              {isRevoked
-                ? "On that Mac, run the pairing command to link it again:"
-                : "Install Puppy on your Mac, then run the pairing command:"}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
+  const summary = isRevoked
+    ? "This computer was unlinked from your account. Pair it again to resume local replies."
+    : isAccessDisabled
+      ? "Your Mac is paired, but Puppy access is turned off. Enable it in Trusted devices to start chatting."
+      : isUnavailable
+        ? "We couldn't confirm that your Mac is paired and enabled for Puppy right now."
+        : isChecking
+          ? "Verifying that your Mac is paired and Puppy access is enabled."
+          : "Pair a trusted Mac to run local models through your private pod.";
+
+  if (compact) {
+    return (
+      <div
+        className="mt-4 rounded-2xl border border-border/60 bg-foreground/[0.02] p-4 text-left text-xs leading-5 text-muted-foreground"
+        data-testid="puppy-reconnect-banner"
+        role="status"
+      >
+        <p className="text-sm font-semibold text-foreground">{heading}</p>
+        <p className="mt-1">{summary}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {!isAccessDisabled && !isUnavailable ? (
+            <>
               <code className="rounded-md bg-foreground/[0.06] px-2 py-1 font-mono text-[11px] text-foreground">
                 {CONNECT_COMMAND}
               </code>
@@ -199,17 +194,84 @@ function PuppyPairingGuide({ state }: { state: "unlinked" | "revoked" }) {
                 {copied ? <Check className="mr-1 size-3.5" aria-hidden /> : <Copy className="mr-1 size-3.5" aria-hidden />}
                 {copied ? "Copied" : "Copy command"}
               </Button>
-              {!isRevoked ? (
-                <a
-                  href={PUPPY_ONE_INSTALL_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+            </>
+          ) : null}
+          <a
+            href={trustedDevicesHref}
+            onClick={openTrustedDevices}
+            className="text-xs font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+          >
+            Trusted devices
+          </a>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={checking}
+            onClick={onCheckConnection}
+          >
+            {checking ? <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden /> : null}
+            {checking ? "Checking…" : "Check connection"}
+          </Button>
+        </div>
+        {checkNote ? (
+          <p className="mt-2 text-xs text-muted-foreground">{checkNote}</p>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-4 px-4 py-8"
+      data-testid="puppy-pairing-guide"
+    >
+      <div className="flex flex-col items-center gap-2 text-center">
+        <Laptop className="size-8 text-[color:var(--app-accent)]" aria-hidden />
+        <p className="text-base font-semibold">{heading}</p>
+        <p className="text-sm leading-6 text-muted-foreground">{summary}</p>
+      </div>
+
+      <ol className="w-full space-y-2.5 rounded-2xl border border-border/60 bg-foreground/[0.02] p-4 text-left text-xs leading-5 text-muted-foreground">
+        <li className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold text-foreground">
+            1
+          </span>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <p className="text-foreground">
+              {isRevoked
+                ? "On that Mac, run the pairing command to link it again:"
+                : isAccessDisabled
+                  ? "Your Mac is already paired."
+                  : "Install Puppy on your Mac, then run the pairing command:"}
+            </p>
+            {!isAccessDisabled ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="rounded-md bg-foreground/[0.06] px-2 py-1 font-mono text-[11px] text-foreground">
+                  {CONNECT_COMMAND}
+                </code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => void handleCopyCommand()}
                 >
-                  Get Puppy on GitHub
-                </a>
-              ) : null}
-            </div>
+                  {copied ? <Check className="mr-1 size-3.5" aria-hidden /> : <Copy className="mr-1 size-3.5" aria-hidden />}
+                  {copied ? "Copied" : "Copy command"}
+                </Button>
+                {!isRevoked ? (
+                  <a
+                    href={PUPPY_ONE_INSTALL_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+                  >
+                    Get Puppy on GitHub
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </li>
         <li className="flex items-start gap-2.5">
@@ -245,7 +307,7 @@ function PuppyPairingGuide({ state }: { state: "unlinked" | "revoked" }) {
           type="button"
           variant="outline"
           disabled={checking}
-          onClick={() => void handleCheckConnection()}
+          onClick={onCheckConnection}
         >
           {checking ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden /> : null}
           {checking ? "Checking…" : "Check connection"}
@@ -321,8 +383,107 @@ export function PrivatePuppyInferencePanel({
   const [menuCloses, setMenuCloses] = useState(0);
   const memoryWord = usePodMemoryConsentWord(hushhId, menuCloses);
 
-  const pairingState = link?.state === "unlinked" || link?.state === "revoked" ? link.state : null;
-  const composerLocked = composerDisabled || !active || pairingState !== null;
+  const pairedDeviceId =
+    link?.state === "live" || link?.state === "quiet" ? (link.device?.id ?? null) : null;
+  const accessKey =
+    pairedDeviceId && vaultOwnerToken ? `${userId ?? ""}:${pairedDeviceId}:${vaultOwnerToken}` : "";
+  const [accessResult, setAccessResult] = useState<{
+    key: string;
+    status: "enabled" | "disabled" | "unavailable";
+  } | null>(null);
+  const [checkingConnection, setCheckingConnection] = useState(false);
+  const [checkNote, setCheckNote] = useState("");
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!accessKey || !pairedDeviceId || !vaultOwnerToken) return;
+    let cancelled = false;
+    void ApiService.getPuppyAccess(pairedDeviceId, vaultOwnerToken)
+      .then((enabled) => {
+        if (cancelled) return;
+        setAccessResult({ key: accessKey, status: enabled ? "enabled" : "disabled" });
+        if (enabled) setCheckNote("");
+      })
+      .catch(() => {
+        if (!cancelled) setAccessResult({ key: accessKey, status: "unavailable" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessKey, pairedDeviceId, vaultOwnerToken]);
+
+  const handleCheckConnection = useCallback(async () => {
+    setCheckingConnection(true);
+    setCheckNote("");
+    try {
+      const next = await refreshPuppyLink();
+      if (!mountedRef.current) return;
+      if (!next || next.state === "unlinked" || next.state === "revoked") {
+        setCheckNote(
+          "No paired Mac found yet. Finish /hussh-one connect on your Mac, then check again.",
+        );
+        return;
+      }
+      if (next.state === "unavailable") {
+        setCheckNote("Couldn't check your Puppy link right now. Try again in a moment.");
+        return;
+      }
+      const nextDeviceId = next.device?.id ?? null;
+      if (!nextDeviceId) {
+        setCheckNote(
+          "No paired Mac found yet. Finish /hussh-one connect on your Mac, then check again.",
+        );
+        return;
+      }
+      if (!vaultOwnerToken) return;
+      const nextKey = `${userId ?? ""}:${nextDeviceId}:${vaultOwnerToken}`;
+      try {
+        const enabled = await ApiService.getPuppyAccess(nextDeviceId, vaultOwnerToken);
+        if (!mountedRef.current) return;
+        setAccessResult({ key: nextKey, status: enabled ? "enabled" : "disabled" });
+        if (!enabled) {
+          setCheckNote(
+            "Your Mac is paired, but Puppy access isn't enabled yet. Turn on Enable Puppy in Trusted devices, then check again.",
+          );
+        }
+      } catch {
+        if (!mountedRef.current) return;
+        setAccessResult({ key: nextKey, status: "unavailable" });
+        setCheckNote("Couldn't check your Puppy access right now. Try again in a moment.");
+      }
+    } catch {
+      if (mountedRef.current) {
+        setCheckNote("Couldn't check your Puppy link right now. Try again in a moment.");
+      }
+    } finally {
+      if (mountedRef.current) setCheckingConnection(false);
+    }
+  }, [userId, vaultOwnerToken]);
+
+  // Keep setup/reconnect active until both Mac pairing and Puppy access are verified.
+  const setupState: PuppySetupState | null = !link
+    ? "checking"
+    : link.state === "unlinked" || link.state === "revoked" || link.state === "unavailable"
+      ? link.state
+      : !pairedDeviceId
+        ? "unlinked"
+        : !vaultOwnerToken
+          ? null
+          : accessResult?.key !== accessKey
+            ? "checking"
+            : accessResult.status === "enabled"
+              ? null
+              : accessResult.status === "disabled"
+                ? "access-disabled"
+                : "unavailable";
+  const composerLocked = composerDisabled || !active || setupState !== null;
 
   return (
     // One's chat tokens (bubble greys) apply here too, also on /one/puppy,
@@ -334,7 +495,7 @@ export function PrivatePuppyInferencePanel({
           deviceId={link?.device?.id ?? null}
           vaultOwnerToken={vaultOwnerToken ?? null}
           chatModel={chatModel?.model ?? null}
-          active={!composerDisabled}
+          active={!composerLocked}
           busy={busy}
           hasTurns={turns.length > 0}
           machineState={machineState}
@@ -356,10 +517,15 @@ export function PrivatePuppyInferencePanel({
       </PuppyControlRibbon>
       <div ref={scroller} onScroll={onScroll} data-testid="puppy-transcript" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 py-4">
         {turns.length === 0 ? (
-          pairingState ? (
-            <PuppyPairingGuide state={pairingState} />
+          setupState ? (
+            <PuppyPairingGuide
+              state={setupState}
+              checking={checkingConnection}
+              checkNote={checkNote}
+              onCheckConnection={() => void handleCheckConnection()}
+            />
           ) : (
-            <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerDisabled) void send(prompt); }} />
+            <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerLocked) void send(prompt); }} />
           )
         ) : null}
         <div className="flex flex-col gap-4">
@@ -371,10 +537,19 @@ export function PrivatePuppyInferencePanel({
               stage={stage}
               elapsedSeconds={elapsedSeconds}
               machine={machine}
-              onRetry={!composerDisabled && turn.failure?.retryable && turn.id === retryableId ? () => void send(turn.text, turn.id) : undefined}
+              onRetry={!composerLocked && turn.failure?.retryable && turn.id === retryableId ? () => void send(turn.text, turn.id) : undefined}
             />
           ))}
         </div>
+        {turns.length > 0 && setupState && setupState !== "checking" ? (
+          <PuppyPairingGuide
+            compact
+            state={setupState}
+            checking={checkingConnection}
+            checkNote={checkNote}
+            onCheckConnection={() => void handleCheckConnection()}
+          />
+        ) : null}
         {pendingForDevice.length > 0 ? (
           <p className="mt-4 text-xs text-muted-foreground" data-testid="puppy-revocation-pending">
             Removing this computer&apos;s access. It takes effect the next time your agent checks in.
