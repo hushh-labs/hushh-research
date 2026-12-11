@@ -29,16 +29,21 @@ EXPECTED = {
 }
 
 
-def run(command: list[str], *, data: bytes | None = None, timeout: int = 120) -> bytes:
-    group = run_path(str(HERE.parents[1] / "scripts/ci/process_group.py"))[
-        "command_group"
-    ]
+def run(
+    command: list[str],
+    *,
+    data: bytes | None = None,
+    timeout: int = 120,
+    max_bytes: int = 1024 * 1024,
+) -> bytes:
+    group = run_path(str(HERE.parents[1] / "scripts/ci/process_group.py"))["command_group"]
     with tempfile.TemporaryFile() as source:
         source.write(data or b"")
         source.seek(0)
-        with group(
-            command, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-        ) as (process, stop):
+        with group(command, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as (
+            process,
+            stop,
+        ):
             result = bytearray()
             deadline = time.monotonic() + timeout
             try:
@@ -54,10 +59,8 @@ def run(command: list[str], *, data: bytes | None = None, timeout: int = 120) ->
                                 ready.unregister(key.fileobj)
                             else:
                                 result.extend(chunk)
-                                if len(result) > 1024 * 1024:
-                                    raise ValueError(
-                                        "phone_image_evidence_exceeds_bound"
-                                    )
+                                if len(result) > max_bytes:
+                                    raise ValueError("phone_image_evidence_exceeds_bound")
                 code = process.wait(timeout=max(0.01, deadline - time.monotonic()))
                 if code:
                     raise subprocess.CalledProcessError(code, command)
@@ -172,9 +175,7 @@ def qualify(sha: str, image: str) -> dict:
         **payload,
         "source": sha,
         "image": image,
-        "probe_sha256": hashlib.sha256(
-            (HERE / "reader_probe.py").read_bytes()
-        ).hexdigest(),
+        "probe_sha256": hashlib.sha256((HERE / "reader_probe.py").read_bytes()).hexdigest(),
     }
 
 
