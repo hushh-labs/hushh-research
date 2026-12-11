@@ -5,9 +5,14 @@ import type { Rive } from "@rive-app/canvas";
 import NextImage from "next/image";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { fetchOnePresenceBytes, loadOnePresenceRuntime } from "@/lib/agent/one-presence-assets";
+import {
+  ONE_PRESENCE_MOTION,
+  ONE_PRESENCE_STATES,
+  type OnePresenceState,
+} from "@/lib/motion/one-presence-motion";
 import { onePresenceFallback } from "./one-presence-fallback.generated";
 
-export type OnePresenceState = "connected" | "thinking" | "working" | "answering";
+export { ONE_PRESENCE_STATES, type OnePresenceState };
 type Presentation = "compact" | "profile";
 type ReadyKind = "poster" | "painted";
 
@@ -30,15 +35,17 @@ const profilePortrait = {
   answering: "/one-presence/answering-hd.png",
 } satisfies Record<OnePresenceState, string>;
 
-const fadeMs = 180;
-// A pose that is not decoded yet may hold the change this long. The outgoing
-// pose keeps moving meanwhile, so the wait is never a visible freeze.
-const posterWaitMs = 150;
-// Quick back-and-forth between poses (a tool ends, the next starts) reads as a
-// flicker. A pose stays at least this long once shown.
-const minDwellMs = 320;
-const loadDeadlineMs = 4500;
-const retryDelayMs = 200;
+// Motion timings live in lib/motion/one-presence-motion.ts so crossfades,
+// minimum dwell thresholds, and scroll resume stay configurable in one place.
+const {
+  fadeMs,
+  posterWaitMs,
+  minDwellMs,
+  loadDeadlineMs,
+  retryDelayMs,
+  scrollResumeMs,
+  easing,
+} = ONE_PRESENCE_MOTION;
 const stateMachine = "State Machine 1";
 // Compact artwork is tiny, so the remaining poses are warmed one at a time in
 // idle time. Changing pose is then a crossfade between running animations.
@@ -62,12 +69,15 @@ function usePresenceMotion(surfaceRef: React.RefObject<HTMLSpanElement | null>) 
   useEffect(() => {
     const surface = surfaceRef.current;
     if (!surface) return;
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const preference =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
     let visible = typeof IntersectionObserver === "undefined";
     let disposed = false;
     const sync = () => {
       if (disposed) return;
-      setMotion(visible && !preference.matches && !document.hidden &&
+      setMotion(visible && !preference?.matches && !document.hidden &&
         appInteractionCoordinator.getLifecycleSnapshot().state === "active");
     };
     const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
@@ -76,14 +86,14 @@ function usePresenceMotion(surfaceRef: React.RefObject<HTMLSpanElement | null>) 
     });
     observer?.observe(surface);
     const unsubscribe = appInteractionCoordinator.subscribeLifecycle(sync);
-    preference.addEventListener("change", sync);
+    preference?.addEventListener?.("change", sync);
     document.addEventListener("visibilitychange", sync);
     sync();
     return () => {
       disposed = true;
       observer?.disconnect();
       unsubscribe();
-      preference.removeEventListener("change", sync);
+      preference?.removeEventListener?.("change", sync);
       document.removeEventListener("visibilitychange", sync);
     };
   }, [surfaceRef]);
@@ -182,6 +192,17 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
     return () => window.clearTimeout(timer);
   }, [compact, trail]);
 
+  // In profile mode, if rapid toggling cancels an uncommitted incoming pose
+  // before any crossfade starts, release that idle HD layer promptly.
+  useEffect(() => {
+    if (compact || awaiting || trail.length > 0 || mounted.length <= 1) return;
+    setScene(scene =>
+      scene.mounted.length <= 1 || scene.trail.length > 0 || scene.shown !== stateRef.current
+        ? scene
+        : keep(scene, [scene.shown]),
+    );
+  }, [awaiting, compact, mounted.length, trail.length]);
+
   // Reduced motion, background and offscreen surfaces hold one still pose.
   useEffect(() => {
     if (motion) return;
@@ -210,7 +231,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
             style={{
               mixBlendMode: fading ? "plus-lighter" : "normal",
               opacity: isShown ? 1 : 0,
-              transition: motion ? `opacity ${fadeMs}ms var(--motion-ease-decelerate, ease-out)` : undefined,
+              transition: motion ? `opacity ${fadeMs}ms ${easing}` : undefined,
             }}>
             <OnePresencePlayback state={pose} presentation={presentation} play={running}
               park={motion && compact && !running} onReady={kind => markReady(pose, kind)} />
@@ -478,7 +499,7 @@ function OnePresencePlayback({ state, presentation, play, park, onReady }: {
         if (disposed || !scrollShedding) return;
         scrollShedding = false;
         sync();
-      }, 150);
+      }, scrollResumeMs);
     };
     if (!compact) window.addEventListener("scroll", onScrollActivity, { capture: true, passive: true });
     poster.addEventListener("load", decodePoster);
