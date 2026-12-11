@@ -48,8 +48,9 @@ _TICKER = re.compile(r"[A-Z0-9][A-Z0-9.-]{0,15}")
 
 
 def dev_finance_presentation_enabled() -> bool:
-    """Use the closed Finance presenter only in the Dev runtime."""
-    return os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+    """Finance A2UI catalog presentation is active across Dev, UAT, Dark Staging, and Production."""
+    env = (os.getenv("HUSHH_DEPLOY_ENV") or os.getenv("ENVIRONMENT") or "").strip().lower()
+    return env in {"", "dev", "development", "uat", "stage_dark", "prod", "production"}
 
 
 def send_a2ui_json_to_client(

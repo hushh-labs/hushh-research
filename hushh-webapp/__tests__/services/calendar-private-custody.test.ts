@@ -111,7 +111,7 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
   it("names the connected account and its calendar-list access from the agent's own answer", async () => {
     const status = await becomePrivateOwner();
     expect(status).toMatchObject({
-      connected: true, google_email: "owner@example.com", calendar_list_access: true, account_limit: 1, private_agent_required: true,
+      connected: true, google_email: "owner@example.com", calendar_list_access: true, account_limit: 20, private_agent_required: true,
       accounts: [{ account_id: "default", google_email: "owner@example.com", connected: true, status: "connected", calendar_list_access: true }],
     });
     privateStatus.mockResolvedValue({ connectorId: "calendar", status: "absent", accessLevel: null, capabilities: { read: false, manage: false } });

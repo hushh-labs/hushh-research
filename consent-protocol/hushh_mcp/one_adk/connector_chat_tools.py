@@ -117,15 +117,48 @@ async def _stripe_posture(owner: str, screen_state: dict[str, Any]) -> dict[str,
     }
 
 
-def _plaid_posture(screen_state: dict[str, Any]) -> tuple[bool, int]:
+def _plaid_posture(screen_state: dict[str, Any]) -> tuple[bool, int, list[dict[str, Any]]]:
     raw_count = screen_state.get("plaid_institution_count")
     institution_count = (
         int(raw_count)
         if isinstance(raw_count, int) and not isinstance(raw_count, bool) and raw_count >= 0
         else 0
     )
+    raw_institutions = screen_state.get("plaid_institutions")
+    roster: list[dict[str, Any]] = []
+    if isinstance(raw_institutions, list):
+        for idx, item in enumerate(raw_institutions[:20]):
+            if isinstance(item, dict):
+                label = (
+                    item.get("name")
+                    or item.get("institution_name")
+                    or item.get("email")
+                    or f"Institution {idx + 1}"
+                )
+                roster.append(
+                    {
+                        "email": str(label)[:80],
+                        "status": str(item.get("status") or "connected"),
+                        "primary": idx == 0,
+                    }
+                )
+            elif isinstance(item, str) and item.strip():
+                roster.append(
+                    {"email": item.strip()[:80], "status": "connected", "primary": idx == 0}
+                )
+    if roster and institution_count == 0:
+        institution_count = len(roster)
+    elif institution_count > 0 and not roster:
+        for idx in range(min(institution_count, 20)):
+            roster.append(
+                {
+                    "email": f"Linked institution {idx + 1}",
+                    "status": "connected",
+                    "primary": idx == 0,
+                }
+            )
     connected = bool(screen_state.get("plaid_connected") is True or institution_count > 0)
-    return connected, institution_count
+    return connected, institution_count, roster
 
 
 async def manage_connector(
@@ -166,7 +199,7 @@ async def manage_connector(
     screen_state = _screen_state(tool_context)
 
     if normalized_provider == "plaid":
-        connected, institution_count = _plaid_posture(screen_state)
+        connected, institution_count, plaid_roster = _plaid_posture(screen_state)
         status = "manage_available" if connected else "connect_required"
         message = (
             f"Plaid is connected ({institution_count} institution(s)). "
@@ -180,6 +213,7 @@ async def manage_connector(
             "operation": normalized_op,
             "connected": connected,
             "institution_count": institution_count,
+            **({"accounts": plaid_roster} if plaid_roster else {}),
             "message": message,
         }
 
@@ -245,7 +279,13 @@ async def manage_connector(
         from hushh_mcp.services import pod_connector_credentials as credentials
 
         try:
-            cred = await asyncio.to_thread(credentials.active_connector_credential, "contacts")
+            contact_creds = await asyncio.to_thread(
+                credentials.connector_account_credentials, "contacts"
+            )
+            cred = next(
+                (c for c in contact_creds if c.status == credentials.STATUS_CONNECTED),
+                contact_creds[0] if contact_creds else None,
+            )
         except credentials.ConnectorCredentialsUnavailable:
             return {
                 "status": "unavailable",
@@ -254,6 +294,18 @@ async def manage_connector(
                 "operation": normalized_op,
                 "message": "Could not inspect Google Contacts connection status right now.",
             }
+        contacts_roster = [
+            {
+                "email": str(
+                    getattr(item, "account_email", None)
+                    or getattr(item, "account_id", None)
+                    or f"Contacts account {idx + 1}"
+                )[:80],
+                "status": str(getattr(item, "status", "connected")),
+                "primary": not bool(getattr(item, "account_id", "")),
+            }
+            for idx, item in enumerate(contact_creds)
+        ]
         connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
         needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
         return {
@@ -268,6 +320,7 @@ async def manage_connector(
             "connected": connected,
             "provider": "contacts",
             "operation": normalized_op,
+            **({"accounts": contacts_roster} if contacts_roster else {}),
             "message": (
                 "Google Contacts is connected in your owner-cloud pod."
                 if connected
@@ -313,30 +366,33 @@ async def manage_connector(
                     "message": f"Could not inspect {label} connection status in this Sandbox right now.",
                 }
             accounts_roster: list[dict[str, Any]] = []
-            if normalized_provider == "gmail":
-                try:
-                    mail_creds = credentials.mail_account_credentials()
-                    for idx, m_cred in enumerate(mail_creds):
-                        acct_email = (
-                            getattr(m_cred, "email", None)
-                            or getattr(m_cred, "account_email", None)
-                            or getattr(m_cred, "account_id", None)
-                            or f"Mailbox {idx + 1}"
-                        )
-                        accounts_roster.append(
-                            {
-                                "email": str(acct_email)[:80],
-                                "status": str(getattr(m_cred, "status", "connected")),
-                                "primary": idx == 0,
-                            }
-                        )
-                    if cred is None:
-                        cred = next(
-                            (c for c in mail_creds if c.status == credentials.STATUS_CONNECTED),
-                            mail_creds[0] if mail_creds else None,
-                        )
-                except credentials.ConnectorCredentialsUnavailable:
-                    cred = cred
+            try:
+                provider_creds = await asyncio.to_thread(
+                    lambda: credentials.connector_account_credentials(
+                        normalized_provider, include_hub_bridge=True
+                    )
+                )
+                for idx, p_cred in enumerate(provider_creds):
+                    acct_email = (
+                        getattr(p_cred, "email", None)
+                        or getattr(p_cred, "account_email", None)
+                        or getattr(p_cred, "account_id", None)
+                        or f"{label} account {idx + 1}"
+                    )
+                    accounts_roster.append(
+                        {
+                            "email": str(acct_email)[:80],
+                            "status": str(getattr(p_cred, "status", "connected")),
+                            "primary": not bool(getattr(p_cred, "account_id", "")),
+                        }
+                    )
+                if cred is None:
+                    cred = next(
+                        (c for c in provider_creds if c.status == credentials.STATUS_CONNECTED),
+                        provider_creds[0] if provider_creds else None,
+                    )
+            except credentials.ConnectorCredentialsUnavailable:
+                cred = cred
             connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
             needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
             status = (

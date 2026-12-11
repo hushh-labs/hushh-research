@@ -14,6 +14,9 @@
 
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { privateGoogleStatus } from "@/lib/services/private-google-connections";
+
+const PRIVATE_GOOGLE_CONNECTOR_CHANGED_EVENT = "private-google-connector-changed";
+const PRIVATE_MAIL_GRANTS_CHANGED_EVENT = "private-mail-grants-changed";
 import { GOOGLE_CONNECTORS, type GoogleConnector } from "@/lib/one/connector-credential-seal";
 import {
   isVaultSessionEpochCurrent,
@@ -68,15 +71,26 @@ function stripeStatusCacheKey(userId: string, vaultEpoch: number): string {
 }
 
 let epochWatcherBound = false;
+let grantMutationWatcherBound = false;
 
 function ensureEpochPurgeSubscription(): void {
-  if (epochWatcherBound) return;
-  epochWatcherBound = true;
-  subscribeVaultSessionEpoch(() => {
-    const cache = CacheService.getInstance();
-    cache?.invalidatePattern?.(PRIVATE_GOOGLE_PREFIX);
-    cache?.invalidatePattern?.(STRIPE_STATUS_PREFIX);
-  });
+  if (!epochWatcherBound) {
+    epochWatcherBound = true;
+    subscribeVaultSessionEpoch(() => {
+      const cache = CacheService.getInstance();
+      cache?.invalidatePattern?.(PRIVATE_GOOGLE_PREFIX);
+      cache?.invalidatePattern?.(STRIPE_STATUS_PREFIX);
+    });
+  }
+  if (!grantMutationWatcherBound && typeof window !== "undefined") {
+    grantMutationWatcherBound = true;
+    const invalidate = () => {
+      const cache = CacheService.getInstance();
+      cache?.invalidatePattern?.(PRIVATE_GOOGLE_PREFIX);
+    };
+    window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED_EVENT, invalidate);
+    window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED_EVENT, invalidate);
+  }
 }
 
 function fingerprintGoogleSnapshot(snapshot: PrivateGoogleConnectorSnapshot): string {

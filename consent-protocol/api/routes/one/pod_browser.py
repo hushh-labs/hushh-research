@@ -558,51 +558,236 @@ async def task_frame_stream(websocket: WebSocket, task_id: str):
         await websocket.close(code=1008, reason="BROWSER_OWNER_REFUSED")
         return
 
-    last_seq = -1
-    try:
+    send_lock = asyncio.Lock()
+
+    async def _push_frames() -> None:
+        last_seq = -1
         async for snap in installed.watch_events(owner, task_id):
             if snap is None:
-                await websocket.send_text('{"type":"keepalive"}')
+                async with send_lock:
+                    await websocket.send_text('{"type":"keepalive"}')
                 continue
             try:
                 frame_snap, frame = await installed.frame(owner, task_id)
             except BrowserRefused:
-                await websocket.send_text(
-                    json.dumps(
-                        {
-                            "type": "snapshot",
-                            "phase": snap.phase,
-                            "control_owner": snap.control_owner,
-                            "control_epoch": snap.control_epoch,
-                            "revision": snap.revision,
-                            "pause_reason": snap.pause_reason,
-                            "tabs": [t.model_dump(mode="json") for t in snap.tabs],
-                        }
+                async with send_lock:
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "snapshot",
+                                "phase": snap.phase,
+                                "control_owner": snap.control_owner,
+                                "control_epoch": snap.control_epoch,
+                                "revision": snap.revision,
+                                "pause_reason": snap.pause_reason,
+                                "tabs": [t.model_dump(mode="json") for t in snap.tabs],
+                            }
+                        )
                     )
-                )
                 continue
             if frame.sequence == last_seq:
                 continue
             last_seq = frame.sequence
-            await websocket.send_text(
-                json.dumps(
-                    {
-                        "type": "frame_meta",
-                        "sequence": frame.sequence,
-                        "next_sequence": frame_snap.next_sequence,
-                        "revision": frame_snap.revision,
-                        "width": frame.width,
-                        "height": frame.height,
-                        "phase": frame_snap.phase,
-                        "control_owner": frame_snap.control_owner,
-                        "control_epoch": frame_snap.control_epoch,
-                        "pause_reason": frame_snap.pause_reason,
-                        "url": frame.url,
-                        "tabs": [t.model_dump(mode="json") for t in frame_snap.tabs],
-                    }
+            async with send_lock:
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "type": "frame_meta",
+                            "mime": "image/png",
+                            "sequence": frame.sequence,
+                            "next_sequence": frame_snap.next_sequence,
+                            "revision": frame_snap.revision,
+                            "width": frame.width,
+                            "height": frame.height,
+                            "phase": frame_snap.phase,
+                            "control_owner": frame_snap.control_owner,
+                            "control_epoch": frame_snap.control_epoch,
+                            "pause_reason": frame_snap.pause_reason,
+                            "url": frame.url,
+                            "tabs": [t.model_dump(mode="json") for t in frame_snap.tabs],
+                            "cursor": frame.cursor,
+                            "focused_input": (
+                                frame.focused_input.model_dump(mode="json")
+                                if frame.focused_input is not None
+                                else None
+                            ),
+                            "interactive_regions": [
+                                r.model_dump(mode="json") for r in frame.interactive_regions
+                            ],
+                        }
+                    )
                 )
-            )
-            await websocket.send_bytes(frame.png)
+                await websocket.send_bytes(frame.png)
+
+    async def _push_screencast() -> None:
+        sc_state_fn = getattr(installed, "screencast_state", None)
+        if not callable(sc_state_fn):
+            await asyncio.Future()
+            return
+        last_sc_seq = 0
+        sc_event = asyncio.Event()
+        registered_set = None
+        try:
+            while True:
+                await _check()
+                snap = await installed.read(owner, task_id)
+                if snap.phase in {"completed", "unavailable", "outcome_uncertain", "cancelled"}:
+                    return
+                sc_tuple, obs_set = await sc_state_fn(owner, task_id)
+                if isinstance(obs_set, set) and obs_set is not registered_set:
+                    if registered_set is not None:
+                        registered_set.discard(sc_event)
+                    obs_set.add(sc_event)
+                    registered_set = obs_set
+                if (
+                    sc_tuple is not None
+                    and not snap.credential_entry_active
+                    and int(sc_tuple[0]) > last_sc_seq
+                ):
+                    sc_seq, sc_w, sc_h, jpeg_bytes = sc_tuple
+                    last_sc_seq = int(sc_seq)
+                    cur_seq = max(0, snap.next_sequence - 1)
+                    async with send_lock:
+                        await websocket.send_text(
+                            json.dumps(
+                                {
+                                    "type": "frame_meta",
+                                    "mime": "image/jpeg",
+                                    "screencast_seq": last_sc_seq,
+                                    "sequence": cur_seq,
+                                    "next_sequence": snap.next_sequence,
+                                    "revision": snap.revision,
+                                    "width": int(sc_w),
+                                    "height": int(sc_h),
+                                    "phase": snap.phase,
+                                    "control_owner": snap.control_owner,
+                                    "control_epoch": snap.control_epoch,
+                                    "pause_reason": snap.pause_reason,
+                                    "tabs": [t.model_dump(mode="json") for t in snap.tabs],
+                                }
+                            )
+                        )
+                        await websocket.send_bytes(jpeg_bytes)
+                sc_event.clear()
+                try:
+                    await asyncio.wait_for(sc_event.wait(), timeout=0.25)
+                except TimeoutError:
+                    continue
+        finally:
+            if registered_set is not None:
+                registered_set.discard(sc_event)
+
+    async def _control_owner_access() -> BrowserOwnerAccess:
+        ctrl_auth, ctrl_claims = verified_session(
+            auth_header, role=ROLE_APP, scope=SCOPE_BROWSER_CONTROL
+        )
+        if ctrl_auth is not authority or ctrl_claims != claims or pod_incarnation() != incarnation:
+            raise BrowserRefused("BROWSER_OWNER_REFUSED")
+        await ctrl_auth.require_held()
+        return BrowserOwnerAccess(
+            owner_id=str(ctrl_claims["user_id"]),
+            pod_id=str(ctrl_claims["hushh_id"]),
+            incarnation=incarnation,
+            expires_at=int(ctrl_claims["exp"]),
+            check=_check,
+            environment=wire_env,
+        )
+
+    async def _listen_client() -> None:
+        probe_fn = getattr(installed, "probe_cursor", None)
+        while True:
+            raw_msg = await websocket.receive_text()
+            if len(raw_msg) > 16384:
+                continue
+            try:
+                msg = json.loads(raw_msg)
+            except Exception:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            msg_type = msg.get("type")
+            if msg_type == "hover":
+                if not callable(probe_fn):
+                    continue
+                raw_x = msg.get("x")
+                raw_y = msg.get("y")
+                if (
+                    type(raw_x) is not int
+                    or type(raw_y) is not int
+                    or not (0 <= raw_x <= 1919 and 0 <= raw_y <= 1079)
+                ):
+                    continue
+                await _check()
+                probed = await probe_fn(owner, task_id, raw_x, raw_y)
+                if probed is None:
+                    continue
+                cursor, focused = probed
+                async with send_lock:
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "cursor_meta",
+                                "cursor": cursor,
+                                "focused_input": (
+                                    focused.model_dump(mode="json") if focused is not None else None
+                                ),
+                            }
+                        )
+                    )
+            elif msg_type == "input":
+                req_id = msg.get("req_id")
+                raw_action = msg.get("action")
+                if (
+                    not isinstance(req_id, str)
+                    or not (1 <= len(req_id) <= 64)
+                    or not isinstance(raw_action, dict)
+                ):
+                    continue
+                try:
+                    ctrl_owner = await _control_owner_access()
+                    parsed_action = InputRequest.model_validate(raw_action).action()
+                    snap = await installed.submit_input(ctrl_owner, task_id, parsed_action)
+                    async with send_lock:
+                        await websocket.send_text(
+                            json.dumps(
+                                {
+                                    "type": "input_ack",
+                                    "req_id": req_id,
+                                    "snapshot": json.loads(snap.model_dump_json()),
+                                }
+                            )
+                        )
+                except BrowserRefused as exc:
+                    async with send_lock:
+                        await websocket.send_text(
+                            json.dumps({"type": "input_err", "req_id": req_id, "code": exc.code})
+                        )
+                except Exception:
+                    async with send_lock:
+                        await websocket.send_text(
+                            json.dumps(
+                                {
+                                    "type": "input_err",
+                                    "req_id": req_id,
+                                    "code": "BROWSER_REQUEST_INVALID",
+                                }
+                            )
+                        )
+
+    push_task = asyncio.create_task(_push_frames())
+    sc_task = asyncio.create_task(_push_screencast())
+    listen_task = asyncio.create_task(_listen_client())
+    try:
+        done, pending = await asyncio.wait(
+            {push_task, sc_task, listen_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        for p in pending:
+            p.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for d in done:
+            exc = d.exception()
+            if exc is not None and not isinstance(exc, (WebSocketDisconnect, BrowserRefused)):
+                raise exc
     except (WebSocketDisconnect, BrowserRefused):
         return
 

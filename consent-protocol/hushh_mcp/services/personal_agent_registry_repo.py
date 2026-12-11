@@ -1120,7 +1120,9 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         if status == "provisioned":
             data["provisioned_at"] = now
 
-        self._db().table(_REGISTRY).upsert(data, on_conflict="user_id").execute()
+        await asyncio.to_thread(
+            lambda: self._db().table(_REGISTRY).upsert(data, on_conflict="user_id").execute()
+        )
 
         # Narrative, AFTER authority. This is the one funnel every status writer
         # already passes through (the two _record closures and both direct upserts),
@@ -1184,8 +1186,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         normalized = str(hushh_id or "").strip()
         if not normalized:
             return None
-        response = (
-            self._db().table(_REGISTRY).select("*").eq("hushh_id", normalized).limit(1).execute()
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .select("*")
+                .eq("hushh_id", normalized)
+                .limit(1)
+                .execute()
+            )
         )
         rows = response.data or []
         return rows[0] if rows else None
@@ -1234,23 +1243,25 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         if not normalized:
             return None
         now = datetime.now(timezone.utc).isoformat()
-        response = (
-            self._db()
-            .table(_REGISTRY)
-            .update(
-                {
-                    "last_heartbeat_at": now,
-                    "health_state": "healthy",
-                    # Any successful heartbeat clears the failure streak. A pod that
-                    # is answering again is not "still failing, but less" -- the
-                    # streak counts CONSECUTIVE failures and must restart at zero, or
-                    # a pod that flaps would eventually cross the heal threshold on
-                    # accumulated non-consecutive blips.
-                    "liveness_failures": 0,
-                }
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .update(
+                    {
+                        "last_heartbeat_at": now,
+                        "health_state": "healthy",
+                        # Any successful heartbeat clears the failure streak. A pod that
+                        # is answering again is not "still failing, but less" -- the
+                        # streak counts CONSECUTIVE failures and must restart at zero, or
+                        # a pod that flaps would eventually cross the heal threshold on
+                        # accumulated non-consecutive blips.
+                        "liveness_failures": 0,
+                    }
+                )
+                .eq("hushh_id", normalized)
+                .execute()
             )
-            .eq("hushh_id", normalized)
-            .execute()
         )
         rows = list(response.data or [])
         row = rows[0] if rows else None
@@ -1263,7 +1274,8 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                 # 2026-09-03: a draining hub revision moved a pod BACK to an older
                 # image, the older pod beat without a body, and the stale report
                 # kept the status claiming the newer build was running.
-                self._db().execute_raw(
+                await asyncio.to_thread(
+                    self._db().execute_raw,
                     """
                     UPDATE personal_agent_registry
                     SET backend_metadata = coalesce(backend_metadata, '{}'::jsonb) - 'observed'
@@ -1275,7 +1287,8 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                 meta.pop("observed", None)
                 row = {**row, "backend_metadata": meta}
             elif observed and current != observed:
-                self._db().execute_raw(
+                await asyncio.to_thread(
+                    self._db().execute_raw,
                     """
                     UPDATE personal_agent_registry
                     SET backend_metadata = jsonb_set(
@@ -1632,7 +1645,9 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
             data["last_probe_at"] = now
         if healed:
             data["last_healed_at"] = now
-        self._db().table(_REGISTRY).update(data).eq("user_id", user_id).execute()
+        await asyncio.to_thread(
+            lambda: self._db().table(_REGISTRY).update(data).eq("user_id", user_id).execute()
+        )
 
     async def set_liveness_mode(self, *, user_id: str, liveness_mode: str) -> None:
         """Pin the rule by which this pod's silence is to be read.
@@ -1645,9 +1660,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         normalized = str(liveness_mode or "").strip()
         if normalized not in ("warm", "economy"):
             return
-        self._db().table(_REGISTRY).update({"liveness_mode": normalized}).eq(
-            "user_id", user_id
-        ).execute()
+        await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .update({"liveness_mode": normalized})
+                .eq("user_id", user_id)
+                .execute()
+            )
+        )
 
     # -- the person's own cloud (migration 906) --------------------------------
 
@@ -1665,7 +1686,8 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         """Record proven cloud coordinates without replacing an existing pod."""
         from hushh_mcp.services.personal_agent_cloud_assignment import record_cloud
 
-        return record_cloud(
+        return await asyncio.to_thread(
+            record_cloud,
             self._db(),
             user_id=user_id,
             project=project,
@@ -1740,13 +1762,17 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         normalized = str(user_id or "").strip()
         if not normalized:
             return False
-        response = (
-            self._db()
-            .table(_REGISTRY)
-            .update({"status": "migrating", "updated_at": datetime.now(timezone.utc).isoformat()})
-            .eq("user_id", normalized)
-            .eq("status", "provisioned")
-            .execute()
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .update(
+                    {"status": "migrating", "updated_at": datetime.now(timezone.utc).isoformat()}
+                )
+                .eq("user_id", normalized)
+                .eq("status", "provisioned")
+                .execute()
+            )
         )
         return bool(response.data or [])
 
@@ -1764,13 +1790,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         normalized = str(user_id or "").strip()
         if not normalized:
             return False
-        response = (
-            self._db()
-            .table(_REGISTRY)
-            .update({"status": status, "updated_at": datetime.now(timezone.utc).isoformat()})
-            .eq("user_id", normalized)
-            .eq("status", "migrating")
-            .execute()
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .update({"status": status, "updated_at": datetime.now(timezone.utc).isoformat()})
+                .eq("user_id", normalized)
+                .eq("status", "migrating")
+                .execute()
+            )
         )
         return bool(response.data or [])
 
@@ -1815,10 +1843,14 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
             "user_cloud_authorized_at": None,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        query = self._db().table(_REGISTRY).update(data)
-        for key, value in snapshot.items():
-            query = query.is_(key, None) if value is None else query.eq(key, value)
-        response = query.execute()
+
+        def _update_reinit():
+            query = self._db().table(_REGISTRY).update(data)
+            for key, value in snapshot.items():
+                query = query.is_(key, None) if value is None else query.eq(key, value)
+            return query.execute()
+
+        response = await asyncio.to_thread(_update_reinit)
         return bool(response.data or [])
 
     async def restore_confirmed_managed_host(self, *, owner: str, observed: dict) -> bool:
@@ -1855,19 +1887,21 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
             "detail": " ".join(str(detail).split())[:200],
             "at": now,
         }
-        response = (
-            self._db()
-            .table(_REGISTRY)
-            .update(
-                {
-                    "status": "provisioning_failed",
-                    "backend_metadata": metadata,
-                    "updated_at": now,
-                }
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .update(
+                    {
+                        "status": "provisioning_failed",
+                        "backend_metadata": metadata,
+                        "updated_at": now,
+                    }
+                )
+                .eq("user_id", normalized)
+                .eq("status", "connecting")
+                .execute()
             )
-            .eq("user_id", normalized)
-            .eq("status", "connecting")
-            .execute()
         )
         if not (response.data or []):
             return False
@@ -1911,13 +1945,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         here is exactly the shortcut that would apply the warm rule to the economy
         tier and start waking sleeping pods.
         """
-        response = (
-            self._db()
-            .table(_REGISTRY)
-            .select("*")
-            .in_("status", list(_LIVENESS_CANDIDATE_STATUSES))
-            .limit(limit)
-            .execute()
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .select("*")
+                .in_("status", list(_LIVENESS_CANDIDATE_STATUSES))
+                .limit(limit)
+                .execute()
+            )
         )
         return list(response.data or [])
 
@@ -1958,17 +1994,19 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         would replace a running service. Its stall is owned by the pod's startup key
         push, not by this sweep.
         """
-        response = (
-            self._db()
-            .table(_REGISTRY)
-            .select("user_id", "hushh_id", "status", "created_at")
-            .in_("status", list(statuses))
-            # Inactivity, not age. See the docstring: `upsert` stamps `updated_at` on
-            # every lifecycle transition and `record_heartbeat` deliberately does not,
-            # so this is "nothing has happened since" rather than "the row is old".
-            .lt("updated_at", stalled_before)
-            .limit(limit)
-            .execute()
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .select("user_id", "hushh_id", "status", "created_at")
+                .in_("status", list(statuses))
+                # Inactivity, not age. See the docstring: `upsert` stamps `updated_at` on
+                # every lifecycle transition and `record_heartbeat` deliberately does not,
+                # so this is "nothing has happened since" rather than "the row is old".
+                .lt("updated_at", stalled_before)
+                .limit(limit)
+                .execute()
+            )
         )
         return list(response.data or [])
 
@@ -1979,12 +2017,14 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         ``failed`` whose owner is gone is as orphaned as a ``provisioned`` one, and
         the substrate it may hold (a project, a bucket) bills the same.
         """
-        response = (
-            self._db()
-            .table(_REGISTRY)
-            .select("user_id", "hushh_id", "status")
-            .limit(limit)
-            .execute()
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .select("user_id", "hushh_id", "status")
+                .limit(limit)
+                .execute()
+            )
         )
         return list(response.data or [])
 
@@ -1998,25 +2038,27 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         a filter, and the fleet is small enough that the rows are cheaper than the
         abstraction.
         """
-        response = (
-            self._db()
-            .table(_REGISTRY)
-            .select(
-                "user_id",
-                "hushh_id",
-                "status",
-                "backend",
-                "backend_metadata",
-                "deployment_target",
-                "external_agent_id",
-                "user_cloud_project",
-                "user_cloud_region",
-                "user_cloud_bootstrap_sa",
-                "user_cloud_authorized_at",
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .select(
+                    "user_id",
+                    "hushh_id",
+                    "status",
+                    "backend",
+                    "backend_metadata",
+                    "deployment_target",
+                    "external_agent_id",
+                    "user_cloud_project",
+                    "user_cloud_region",
+                    "user_cloud_bootstrap_sa",
+                    "user_cloud_authorized_at",
+                )
+                .eq("status", "provisioned")
+                .limit(limit)
+                .execute()
             )
-            .eq("status", "provisioned")
-            .limit(limit)
-            .execute()
         )
         return list(response.data or [])
 
@@ -2097,15 +2139,19 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         length -- which may under-count, and under-counting only ever lets a
         provision through, never blocks one incorrectly.
         """
-        query = (
-            self._db()
-            .table(_REGISTRY)
-            .select("user_id", count="exact")
-            .in_("status", list(_ACTIVE_POD_STATUSES))
-        )
-        if (exclude_user_id or "").strip():
-            query = query.neq("user_id", exclude_user_id)
-        response = query.limit(0).execute()
+
+        def _count_pods():
+            query = (
+                self._db()
+                .table(_REGISTRY)
+                .select("user_id", count="exact")
+                .in_("status", list(_ACTIVE_POD_STATUSES))
+            )
+            if (exclude_user_id or "").strip():
+                query = query.neq("user_id", exclude_user_id)
+            return query.limit(0).execute()
+
+        response = await asyncio.to_thread(_count_pods)
         count = getattr(response, "count", None)
         return int(count) if count is not None else len(response.data or [])
 
@@ -2135,10 +2181,12 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         clean_meta = {k: v for k, v in (metadata or {}).items() if v is not None}
         base = {k: v for k, v in data.items() if v is not None}
         payload = {**base, "metadata": clean_meta} if clean_meta else base
-        self._db().table(_TOMBSTONES).insert(payload).execute()
+        await asyncio.to_thread(lambda: self._db().table(_TOMBSTONES).insert(payload).execute())
 
     async def delete(self, user_id: str) -> None:
-        self._db().table(_REGISTRY).delete().eq("user_id", user_id).execute()
+        await asyncio.to_thread(
+            lambda: self._db().table(_REGISTRY).delete().eq("user_id", user_id).execute()
+        )
 
     async def latest_tombstone_for_project(
         self, project: str, *, status: Optional[str] = None
@@ -2154,10 +2202,14 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         normalized = str(project or "").strip()
         if not normalized:
             return None
-        query = self._db().table(_TOMBSTONES).select("*")
-        if status:
-            query = query.eq("status", status)
-        response = query.execute()
+
+        def _query_tombstones():
+            query = self._db().table(_TOMBSTONES).select("*")
+            if status:
+                query = query.eq("status", status)
+            return query.execute()
+
+        response = await asyncio.to_thread(_query_tombstones)
         rows = [dict(r) for r in (response.data or [])]
         matches = [
             r
@@ -2187,8 +2239,12 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         """
         if not (hushh_id or "").strip():
             return False
-        query = self._db().table(_TOMBSTONES).select("id").eq("hushh_id", hushh_id)
-        if status:
-            query = query.eq("status", status)
-        response = query.limit(1).execute()
+
+        def _check_tombstone():
+            query = self._db().table(_TOMBSTONES).select("id").eq("hushh_id", hushh_id)
+            if status:
+                query = query.eq("status", status)
+            return query.limit(1).execute()
+
+        response = await asyncio.to_thread(_check_tombstone)
         return bool(response.data)

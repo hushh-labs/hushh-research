@@ -65,6 +65,26 @@
                 <data android:scheme="com.googleusercontent.apps.1006304528804-3dnrnqrga1nrv9p823bos2itrg5bra1c" />
             </intent-filter>
 
+            <!-- Public PKCE Google connector OAuth callbacks (Prod/Stage/Dev + UAT + custom app scheme). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.googleusercontent.apps.1006304528804-5f4ni5h8nschgv9gcoa9i07bhqtjeb91" android:path="/oauth2redirect" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.googleusercontent.apps.745506018753-m2qr6tcdjp3g5u4julu9gj6ujrpjh0dq" android:path="/oauth2redirect" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.hussh.app" android:path="/oauth2redirect" />
+            </intent-filter>
+
             <!-- Drive OAuth uses the fixed backend HTTPS callback, which hands
                  only an opaque result to this narrow app-owned scheme. This
                  intent filter remains for Custom Tabs fallback; Auth Tab can
@@ -105,7 +125,14 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="one.hussh.si" />
+                <data android:scheme="https" android:host="stage.one.hussh.si" />
+                <data android:scheme="https" android:host="uat.one.hussh.si" />
+                <data android:scheme="https" android:host="one.hushh.si" />
+                <data android:scheme="https" android:host="stage.one.hushh.si" />
+                <data android:scheme="https" android:host="uat.one.hushh.si" />
                 <data android:scheme="https" android:host="one.hushh.ai" />
+                <data android:scheme="https" android:host="stage.one.hushh.ai" />
                 <data android:scheme="https" android:host="uat.one.hushh.ai" />
                 <data android:scheme="https" android:host="one.hussh.ai" />
                 <data android:scheme="https" android:host="stage.one.hussh.ai" />

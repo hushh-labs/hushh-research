@@ -4814,6 +4814,40 @@ export class ApiService {
   }
 
   /**
+   * Resolve the authenticated direct pod WebSocket base URL and short-lived
+   * pod-session bearer token for low-latency binary browser frame streaming.
+   */
+  static async resolveOwnerPodBrowserStreamSession(
+    expectedHushhId: string,
+    isCurrent?: () => boolean,
+  ): Promise<{ wsBaseUrl: string; bearerToken: string } | null> {
+    if (typeof WebSocket === "undefined") return null;
+    const principal = snapshotValidatedAuthSessionPrincipal();
+    if (!principal || !isFirebaseSessionOwnerCurrent(principal)) return null;
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const current = () =>
+      isFirebaseSessionOwnerCurrent(principal) &&
+      isVaultSessionEpochCurrent(vaultEpoch) &&
+      (isCurrent?.() ?? true);
+    if (!current()) return null;
+    try {
+      const ownerPod = await import("./owner-pod-endpoint");
+      const transport = await this.ownerPodTransport();
+      if (!current()) return null;
+      const connection = await ownerPod.currentPodConnection(principal.ownerId, transport);
+      if (!current() || connection.endpoint.hushhId !== expectedHushhId) return null;
+      const rewritten = ApiService.rewriteLocalDevSandboxUrl(connection.endpoint.url);
+      if (!/^https?:\/\//i.test(rewritten)) return null;
+      const wsBaseUrl = rewritten.replace(/^http/i, "ws").replace(/\/+$/, "");
+      const token = connection.session.session;
+      if (!token) return null;
+      return { wsBaseUrl, bearerToken: `Bearer ${token}` };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Best-effort app-load pre-warming of private agent pod connection,
    * standing capability grants, and container wake state.
    */

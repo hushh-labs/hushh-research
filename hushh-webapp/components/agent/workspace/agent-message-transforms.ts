@@ -1,4 +1,5 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
+import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
@@ -131,6 +132,7 @@ export type AgentMessage = {
   sources?: AgentSource[];
   structuredExperience?: AgentStructuredExperience | null;
   structuredExperiences?: AgentStructuredExperienceEntry[];
+  nativeSurfaces?: A2uiSurfaces;
   driveCompilation?: DriveCompilationUiState;
   /** Provider-authored thought summary (`husshThoughtSummary: true`) when generated. */
   thinkingSummary?: string;
@@ -1695,6 +1697,40 @@ function toStoredSafeStructuredExperiences(
           },
         });
         break;
+      case "one.a2ui_surface.v1": {
+        const safeComponents = [...exp.surface.components.values()].map((node) =>
+          node.component === "OtpField" || node.component === "PasswordField"
+            ? {
+                id: node.id,
+                component: "StatusBadge" as const,
+                label: "Sensitive code expired",
+                semanticRole: "neutral" as const,
+              }
+            : node,
+        );
+        if (safeComponents.length > 0) {
+          out.push({
+            id: entry.id,
+            activityType: exp.type,
+            content: {
+              type: exp.type,
+              surfaceId: exp.surfaceId,
+              message: {
+                version: "1.0",
+                createSurface: {
+                  surfaceId: exp.surfaceId,
+                  catalogId: "hussh.ai:morphy-one/v1",
+                  components: safeComponents,
+                  ...(Object.keys(exp.surface.dataModel).length > 0
+                    ? { dataModel: exp.surface.dataModel }
+                    : {}),
+                },
+              },
+            },
+          });
+        }
+        break;
+      }
       default:
         break;
     }
@@ -1710,9 +1746,32 @@ export function agentMessagesToStoredMessages(
   for (const message of messages) {
     if (message.id === "agent-greeting" || message.hiddenContinuation) continue;
     const receipts = compactActivityReceipts(message.compactActivityReceipts);
+    const nativeSurfaceExperiences: AgentStructuredExperienceEntry[] =
+      message.role === "assistant" && message.nativeSurfaces?.size
+        ? [...message.nativeSurfaces.entries()]
+            .filter(
+              ([sid]) =>
+                !(message.structuredExperiences ?? []).some(
+                  (e) =>
+                    e.experience.type === "one.a2ui_surface.v1" &&
+                    e.experience.surfaceId === sid,
+                ),
+            )
+            .map(([surfaceId, surface]) => ({
+              id: `native:${message.id}:${surfaceId}`,
+              experience: {
+                type: "one.a2ui_surface.v1" as const,
+                surfaceId,
+                surface,
+              },
+            }))
+        : [];
     const storedExperiences =
       message.role === "assistant"
-        ? toStoredSafeStructuredExperiences(message.structuredExperiences)
+        ? toStoredSafeStructuredExperiences([
+            ...(message.structuredExperiences ?? []),
+            ...nativeSurfaceExperiences,
+          ])
         : [];
     const hasMetadata =
       receipts.length > 0 ||

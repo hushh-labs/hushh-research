@@ -226,6 +226,7 @@ class SandboxEdgeGatewayManager:
         consent_ed25519_public_keys: str | None = None,
         owner_feed_ed25519_public_keys: str | None = None,
         ios_connector_client_id: str | None = None,
+        android_connector_client_id: str | None = None,
         private_meeting_files_enabled: bool = False,
         allowed_app_origins: Sequence[str] | str | None = None,
         sentinel_model_gateway_url: str | None = None,
@@ -255,6 +256,7 @@ class SandboxEdgeGatewayManager:
         self.consent_ed25519_public_keys = (consent_ed25519_public_keys or "").strip()
         self.owner_feed_ed25519_public_keys = (owner_feed_ed25519_public_keys or "").strip()
         self.ios_connector_client_id = (ios_connector_client_id or "").strip()
+        self.android_connector_client_id = (android_connector_client_id or "").strip()
         # Default off. Only the hub-side deploy configuration can turn this on, after the Calendar
         # private meeting-file security review is recorded (api-connectors-and-external.md).
         self.private_meeting_files_enabled = bool(private_meeting_files_enabled)
@@ -423,6 +425,8 @@ class SandboxEdgeGatewayManager:
             payload["consent_ed25519_public_keys"] = self.consent_ed25519_public_keys
         if self.ios_connector_client_id:
             payload["ios_connector_client_id"] = self.ios_connector_client_id
+        if self.android_connector_client_id:
+            payload["android_connector_client_id"] = self.android_connector_client_id
         if self.private_meeting_files_enabled:
             payload["private_meeting_files_enabled"] = "true"
         if self.owner_feed_ed25519_public_keys:
@@ -1383,6 +1387,7 @@ def create_edge_gateway_from_env() -> FastAPI:
         deploy_env=os.environ.get("HUSHH_DEPLOY_ENV"),
         consent_ed25519_public_keys=os.environ.get("CONSENT_ED25519_PUBLIC_KEYS"),
         ios_connector_client_id=os.environ.get("GOOGLE_IOS_CONNECTOR_CLIENT_ID"),
+        android_connector_client_id=os.environ.get("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID"),
         private_meeting_files_enabled=(
             (os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") or "").strip().lower() == "true"
         ),
