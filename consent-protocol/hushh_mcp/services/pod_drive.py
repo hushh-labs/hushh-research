@@ -163,15 +163,64 @@ async def pod_review(owner: str, conversation: str, action: str, exact: dict) ->
 _POD_DRIVE_READ_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
     {
         "name": "search_files",
-        "description": "Search Google Drive files by name or content query.",
+        "description": (
+            "Search Google Drive files by keyword text and optional typed filters "
+            "(mimeType, owner, folderId, modifiedAfter, modifiedBefore) or a Drive query expression."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Search text or Drive query."},
+                "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Plain-text filename or content keywords to search for (preferred over raw query).",
+                },
+                "mimeType": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "description": (
+                        "Friendly type ('document', 'spreadsheet', 'presentation', 'folder', "
+                        "'pdf', 'image', 'video', 'audio') or exact MIME type."
+                    ),
+                },
+                "owner": {
+                    "type": "string",
+                    "enum": ["me", "shared_with_me", "any"],
+                    "description": "Filter by file ownership.",
+                },
+                "modifiedAfter": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "RFC3339 lower bound on modifiedTime.",
+                },
+                "modifiedBefore": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "RFC3339 upper bound on modifiedTime.",
+                },
+                "folderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Filter to direct children of this Drive folder ID.",
+                },
+                "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1800,
+                    "description": "Drive query syntax (e.g. name contains 'Report'). Prefer 'text' for plain keywords.",
+                },
+                "driveId": {"type": "string", "minLength": 1, "maxLength": 200},
                 "pageSize": {"type": "integer", "minimum": 1, "maximum": 25},
-                "pageToken": {"type": "string"},
-                "orderBy": {"type": "string"},
+                "pageToken": {"type": "string", "maxLength": 1024},
+                "orderBy": {
+                    "type": "string",
+                    "enum": ["modifiedTime desc", "createdTime desc"],
+                },
             },
+            "additionalProperties": False,
         },
     },
     {

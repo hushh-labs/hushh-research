@@ -292,8 +292,10 @@ class PodGmailConnection(GmailReceiptsService):
         except ConnectorTokenError as exc:
             raise GmailMetadataError(_TOKEN_CODES.get(exc.code, "retryable")) from None
 
-    async def _ensure_access_token(self, *, user_id: str) -> tuple[str, dict[str, Any]]:
-        token = await self._token(user_id, "read")
+    async def _ensure_access_token(
+        self, *, user_id: str, level: str = "read"
+    ) -> tuple[str, dict[str, Any]]:
+        token = await self._token(user_id, level)
         if not self._email:
             # Google supplied this address with the selected account's OAuth grant.
             # Older grants without an address still resolve it from Gmail.
@@ -306,6 +308,69 @@ class PodGmailConnection(GmailReceiptsService):
         if row is None:
             raise GmailMetadataError("connect_required")
         return token, row
+
+    async def get_send_access_token(
+        self, *, user_id: str, expected_sender: dict[str, Any] | None = None
+    ) -> str:
+        """Mint a send-capable (``manage``) Gmail token even when ``gmail.readonly`` is also held."""
+        await self.assert_send_ready(user_id=user_id)
+        try:
+            access_token, row = await self._ensure_access_token(user_id=user_id, level="manage")
+        except GmailMetadataError:
+            raise GmailApiError(
+                "Allow Gmail sending before sending mail.",
+                status_code=409,
+                code="GMAIL_SEND_PERMISSION_REQUIRED",
+            ) from None
+        self._assert_send_row_ready(row)
+        if expected_sender is not None:
+            actual = self._send_grant_identity(row)
+            current = await self.send_grant_identity(user_id=user_id)
+            if actual != expected_sender or current != expected_sender:
+                raise GmailApiError(
+                    "The sending account or permission changed. Review the email again.",
+                    status_code=409,
+                    code="GMAIL_SENDER_CHANGED",
+                )
+        return access_token
+
+    async def get_compose_access_token(
+        self, *, user_id: str, expected_sender: dict[str, Any] | None = None
+    ) -> str:
+        """Mint a compose-capable (``manage``) Gmail token even when ``gmail.readonly`` is also held."""
+        row = self._fetch_connection_row(user_id=user_id)
+        if not row or self._derive_connection_state(row) != "connected":
+            raise GmailApiError("Connect Gmail first", status_code=409, code="GMAIL_NOT_CONNECTED")
+        if _COMPOSE not in self._granted_scopes(row):
+            raise GmailApiError(
+                "Enable Gmail drafts before saving a draft.",
+                status_code=409,
+                code="GMAIL_COMPOSE_PERMISSION_REQUIRED",
+            )
+        try:
+            access_token, current = await self._ensure_access_token(user_id=user_id, level="manage")
+        except GmailMetadataError:
+            raise GmailApiError(
+                "Enable Gmail drafts before saving a draft.",
+                status_code=409,
+                code="GMAIL_COMPOSE_PERMISSION_REQUIRED",
+            ) from None
+        if _COMPOSE not in self._granted_scopes(current):
+            raise GmailApiError(
+                "Enable Gmail drafts before saving a draft.",
+                status_code=409,
+                code="GMAIL_COMPOSE_PERMISSION_REQUIRED",
+            )
+        if expected_sender is not None:
+            actual = self._compose_grant_identity(current)
+            latest = await self.compose_grant_identity(user_id=user_id)
+            if actual != expected_sender or latest != expected_sender:
+                raise GmailApiError(
+                    "The Gmail account or draft permission changed. Review the draft again.",
+                    status_code=409,
+                    code="GMAIL_SENDER_CHANGED",
+                )
+        return access_token
 
     def _mark_connection_needs_reauth(
         self, *, user_id: str, message: str, observed: dict[str, Any]

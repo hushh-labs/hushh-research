@@ -581,6 +581,53 @@ def test_account_deletion_cleanup_drain_is_bounded_and_no_store(monkeypatch, pau
     assert reported == ([paused_reason] if paused_reason else [])
 
 
+@pytest.mark.parametrize("paused_reason", [None, "release_fence_installed"])
+def test_account_deletion_cleanup_drain_keeps_email_sweeps_active_during_release_fence(
+    monkeypatch, paused_reason
+):
+    reported = []
+    subagent_calls = []
+    lifecycle_calls = []
+    firebase_app = object()
+
+    async def _drain(*, limit: int):
+        return lifecycle_module.AccountDeletionDrainReport(0, paused_reason)
+
+    async def _report(reason: str):
+        reported.append(reason)
+
+    async def _drain_subagent(*, limit: int = 10, app=None):
+        subagent_calls.append((limit, app))
+        return {"sent": 1}
+
+    async def _drain_lifecycle(*, limit: int = 10, app=None):
+        lifecycle_calls.append((limit, app))
+        return {"sent": 1}
+
+    import hushh_mcp.services.one_lifecycle_reminder_service as lifecycle_email_module
+    import hushh_mcp.services.subagent_discovery_email_service as subagent_email_module
+
+    _configure_account_deletion_cleanup_oidc(monkeypatch)
+    monkeypatch.setenv("ONE_PLG_WELCOME_EMAIL_SECRET", "s" * 32)
+    monkeypatch.setattr(account, "drain_account_deletion_cleanup_with_report", _drain)
+    monkeypatch.setattr(account, "report_paused_drain", _report)
+    monkeypatch.setattr(account, "get_firebase_auth_app", lambda: firebase_app)
+    monkeypatch.setattr(subagent_email_module, "drain_due_subagent_emails", _drain_subagent)
+    monkeypatch.setattr(lifecycle_email_module, "drain_lifecycle_reminders", _drain_lifecycle)
+
+    response = TestClient(_build_app()).post(
+        "/api/account/deletion-cleanup/drain?limit=10",
+        headers={"Authorization": "Bearer scheduler-oidc-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["paused"] is (paused_reason is not None)
+    assert response.json()["paused_reason"] == paused_reason
+    assert reported == ([paused_reason] if paused_reason else [])
+    assert subagent_calls == [(10, None)]
+    assert lifecycle_calls == [(10, firebase_app)]
+
+
 @pytest.mark.parametrize("phone_verified", [True, False, None])
 def test_read_account_identity_uses_only_the_admitted_owner_without_sync(
     monkeypatch, phone_verified
