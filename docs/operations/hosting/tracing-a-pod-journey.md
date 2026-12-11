@@ -23,7 +23,7 @@ flowchart LR
 ```
 
 Stages 4 and 5 are the two layers of [the deployment
-standard](../architecture/deployment-standard.md): substrate must apply before an
+standard](../../architecture/deployment-standard.md): substrate must apply before an
 instance is built on it, so a stage-4 failure is never diagnosed at stage 5.
 
 ## The one identifier that joins everything

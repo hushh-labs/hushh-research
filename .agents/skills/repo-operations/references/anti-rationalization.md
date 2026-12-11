@@ -18,3 +18,10 @@
 - A rerun-to-green with no cause classification recorded
 - A deploy claim with no Cloud Build/Cloud Run evidence attached
 - An incident closed while the developer branch still lacks the fix
+
+## Field Lessons (2026-09-02 Wallet Release)
+
+- **Deploy-surface edits require local arg-cap and manifest proof before PR:** When `deploy/`, workflow substitutions, or agent manifests change, run `consent-protocol/tests/test_cloudbuild_step_arg_limit.py` (`10,000`-char Cloud Build per-arg cap) and `consent-protocol/scripts/verify_managed_vertex_runtime.py` manifest collection with the lane's `HUSSH_GEMINI_TEXT_MODEL`; rerun pytest after any `mypy` fix because `protocol` halts on `mypy` before reaching `pytest`.
+- **A lane's Gemini project differs from its deploy project:** UAT deploys to `hushh-pda-uat` while managed Gemini traffic routes through `hushh-gemini-bridge`; probe the lane's Gemini project before flipping fleet model switches.
+- **Prove run conclusions, never watcher exit codes:** Always verify `gh run view <id> --json conclusion` and individual job conclusions rather than trusting `gh run watch --exit-status` alone.
+- **Keep serving checkouts parked on the active base:** Never switch a localhost-serving checkout onto a release branch; isolate scratch and release assembly inside ephemeral worktrees and fast-forward the base after landing.

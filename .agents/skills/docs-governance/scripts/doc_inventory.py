@@ -104,7 +104,10 @@ def classify_doc(r: str) -> str:
     explicit = EXPLICIT_CLASSIFICATIONS.get(r)
     if explicit:
         return explicit
-    if r.startswith("docs/roadmap/implementation/plans/") or r.startswith("docs/roadmap/implementation/specs/"):
+    if (
+        r.startswith("docs/roadmap/implementation/plans/")
+        or r.startswith("docs/roadmap/implementation/specs/")
+    ) and not r.endswith("/README.md"):
         return "planning-archive"
     if r.startswith("docs/roadmap/"):
         return "pointer/index" if r.endswith("/README.md") or r == "docs/roadmap/README.md" else "future-plan"
@@ -126,7 +129,10 @@ def stale_reasons(path: Path, r: str, classification: str) -> list[str]:
     reasons: list[str] = []
     if classification in {"merge-then-delete", "delete"}:
         reasons.append(classification)
-    if r.startswith("docs/roadmap/implementation/plans/") or r.startswith("docs/roadmap/implementation/specs/"):
+    if (
+        r.startswith("docs/roadmap/implementation/plans/")
+        or r.startswith("docs/roadmap/implementation/specs/")
+    ) and not r.endswith("/README.md"):
         reasons.append("retained-implementation-plan")
     if classification == "historical-provenance" and r.startswith("docs/architecture/"):
         reasons.append("historical-doc-in-reference")

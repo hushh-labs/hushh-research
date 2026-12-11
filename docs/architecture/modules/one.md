@@ -52,6 +52,7 @@ flowchart TB
 > [!IMPORTANT]
 > **No Privilege Escalation Through Delegation:** Calling a specialist never widens information access, consent scope, or model authority. The runtime product specialists are completely separate from the `.agents/` engineering fleet used to build this repository.
 
+- **Private-Pod-only chat, 4-tier ADK harness, and Morphy-One A2UI v1.0:** `One` chat executes exclusively inside the owner's Private Pod (`Confidential Sandbox` and `BYOC`) over `native-adk-v1` (never on a Shared Hub chat runtime), combining a byte-stable Tier 0 cached root kernel, progressive `OneSkillToolset` domain skills, catalog-validated Morphy-One Google A2UI v1.0 (`hussh.ai:morphy-one/v1`), and a volatile Tier 3 Core Files tail.
 - Pod-mode sessions expose Browser and stateful Terminal tools only when an admitted sandbox invocation binds their isolated runtime hands.
 - Background autonomous wakes (live on Dev and UAT; dark-staged for Production) run under a hard 6-surface tool quarantine that structurally strips outbound send, delete, share, payment, and Vault-write tools at the runtime boundary.
 - **Offline `pod_mode()` Goals custody parity ([#9517](https://github.com/hushh-labs/hushh-research/issues/9517)):** Scheduled background Goals (`scheduled_goal` wake trigger via `pod_scheduled_runtime.py`) execute inside the owner's DEK-sealed `pod_mode()` custody boundary without requiring an interactive browser `X-Hussh-Chat-Key` or exposing plaintext to central Hub or disk, while keeping the 6-surface external-read quarantine intact.
@@ -66,6 +67,7 @@ flowchart TB
 <details>
 <summary><strong>For coding agents: orchestration invariants and checks</strong></summary>
 
+- **4-tier progressive ADK prompt & A2UI contract:** Keep `One`'s Tier 0 root kernel immutable for Vertex prefix caching, author domain/connector playbooks in `consent-protocol/hushh_mcp/agents/one/skills/` (`OneSkillToolset`), emit structured surfaces through `morphy_a2ui_toolset.py` (`hussh.ai:morphy-one/v1`), and keep live Core Files in the uncached Tier 3 tail.
 - **External-read barrier:** Preserve invocation-local external-read barriers and 6-surface background tool quarantine when adding or modifying specialist tools.
 - **Offline scheduled Goals custody:** Keep `consent-protocol/hushh_mcp/services/pod_wake_coalescer.py` (`scheduled_goal` surface) and `consent-protocol/hushh_mcp/services/pod_scheduled_runtime.py` aligned so scheduled Goals run under DEK-sealed `pod_mode()` custody without Hub or disk plaintext.
 - **Role boundary:** Keep product agents under `consent-protocol/hushh_mcp/` and development subagents under `.agents/subagents/`.
