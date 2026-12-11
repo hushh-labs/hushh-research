@@ -56,6 +56,16 @@ describe("who signs the draft", () => {
   });
 });
 
+describe("a draft where the owner takes over", () => {
+  it("is marked as a hand-over, with the person waiting as its recipient, so it is sent the same way", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => Response.json({ to: "frieda@example.test", subject: "Re: Update", body: "Hi Frieda,\n\nI'll reschedule.", cc: ["dee@example.test"], reply_all_cc: [], hand_over: true }));
+    const draft = await MailFollowupsService.draft(box, sid("h"), "Reply", signal());
+    expect(draft).toMatchObject({ to: "frieda@example.test", cc: ["dee@example.test"], handOver: true });
+    expect(draft).not.toHaveProperty("replyAll");
+  });
+});
+
 describe("a draft written a moment ago", () => {
   it("is reused for the same email and ask, with its notes, and costs no second model call", async () => {
     const box = fresh();

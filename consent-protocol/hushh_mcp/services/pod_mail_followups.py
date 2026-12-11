@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
+from hushh_mcp.services import mail_roles
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
@@ -37,9 +38,11 @@ def reply_mode(selection, message) -> str:
     An email the owner sent is answered to the people they wrote to ("follow_up"); one they received
     is answered by reply-all. Either way the recipients are read from the email, never from a request.
     """
+    labels = {label for label in message.get("labelIds", []) if isinstance(label, str)}
+    if getattr(selection, "hand_over", False) and "SENT" not in labels:
+        return "hand_over"
     if not getattr(selection, "reply_all", False):
         return "reply"
-    labels = {label for label in message.get("labelIds", []) if isinstance(label, str)}
     return "follow_up" if "SENT" in labels else "reply_all"
 
 
@@ -68,6 +71,9 @@ class Source(Selection):
     # Whether a reply also goes to the others on the email, by the source-bound reply-all. Their
     # addresses are read from the email each time, never taken from the browser.
     reply_all: bool = False
+    # The owner is taking over from someone who copied them and answers the person who is waiting. The
+    # recipients are still read from the email, never taken from the browser.
+    hand_over: bool = False
 
 
 class OpenMessage(Source):
@@ -585,6 +591,18 @@ async def _draft_reply(
     }
     if named:
         voice["sender"]["name"] = named
+    # Who is who, settled by code from every message's headers: if someone handed the conversation to
+    # the owner and copied them, the owner answers the person waiting, not the person who handed it over.
+    roles = mail_roles.resolve_hand_over(rows, owner_email)
+    handed_to_owner = (
+        roles is not None
+        and roles.reading == "clear"
+        and 0 <= roles.message_index < len(ids)
+        and ids[roles.message_index] == source.message_id
+        and not getattr(selection, "reply_all", False)
+    )
+    if handed_to_owner and not getattr(selection, "hand_over", False):
+        selection = selection.model_copy(update={"hand_over": True})
     envelope = reply_source_from_message(
         message=message,
         account=reader.account,
@@ -602,6 +620,9 @@ async def _draft_reply(
         recipients={"to": [envelope.recipient_email], "cc": list(envelope.cc_list)},
         now=drafting.local_now(selection.timezone),
         intelligence=[item.model_dump(exclude_none=True) for item in selection.obligations],
+        hand_over=roles
+        if handed_to_owner or (roles is not None and roles.reading != "clear")
+        else None,
     )
     revision = ai_selection_revision()
     model = model_factory()
@@ -619,7 +640,27 @@ async def _draft_reply(
         )
 
     try:
-        parts = await drafting.write_reply(prompt, write, name=voice["sender"].get("name"))
+        parts = await drafting.write_reply(
+            prompt,
+            write,
+            name=voice["sender"].get("name"),
+            greet=mail_roles.greeting_first(getattr(envelope, "recipient_display", "")),
+            perspective=lambda body: mail_roles.check_reply(
+                body,
+                to=f"{getattr(envelope, 'recipient_display', '')} <{envelope.recipient_email}>",
+                owner_email=owner_email,
+                owner_name=voice["sender"].get("name"),
+                rows=rows,
+                hand_over=roles,
+            ),
+            fallback=(
+                (lambda: mail_roles.handover_reply(roles, owner_name=voice["sender"].get("name")))
+                if handed_to_owner
+                else (lambda: mail_roles.acknowledgement(roles))
+            )
+            if roles is not None
+            else None,
+        )
     except (ValueError, TypeError):
         raise _refuse(422, "MAIL_DRAFT_UNAVAILABLE") from None
     except Exception as exc:
@@ -632,7 +673,18 @@ async def _draft_reply(
     # Who it goes to is the source-bound reply's, never the model's. The owner is also shown who
     # Reply all would add, so every intended recipient is on screen before anything is approved.
     everyone: list[str] = list(envelope.cc_list)
-    if not selection.reply_all:
+    if roles is not None and roles.reading != "clear" and not handed_to_owner:
+        parts["missing"] = [
+            (
+                f"I could not tell whether you are taking this over from {roles.handed_by.first} or were "
+                f"only copied. This reply assumes you were only copied. If you are taking over, write to "
+                f"{roles.waiting.first} instead."
+            ),
+            *parts["missing"],
+        ][:3]
+    if getattr(envelope, "mode", "reply") == "hand_over":
+        everyone = []
+    elif not selection.reply_all:
         try:
             wider = reply_source_from_message(
                 message=message,
@@ -655,6 +707,7 @@ async def _draft_reply(
         "body": parts["body"],
         "cc": list(envelope.cc_list),
         "reply_all_cc": everyone,
+        **({"hand_over": True} if getattr(envelope, "mode", "reply") == "hand_over" else {}),
         **({"suggestions": parts["suggestions"]} if parts["suggestions"] else {}),
         **({"missing": parts["missing"]} if parts["missing"] else {}),
     }
