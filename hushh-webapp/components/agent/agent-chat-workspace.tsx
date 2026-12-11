@@ -392,6 +392,7 @@ import { calendarInvitationInstruction, type CalendarInvitationHandoff } from "@
 import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calendar/calendar-account-status";
 import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
+import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
@@ -1131,7 +1132,7 @@ export function isEmptySettledAssistantMessage(
     !message.sources?.length && !message.structuredExperience && !message.structuredExperiences?.length &&
     !message.specialistDirective && !message.consentAccessEnded && !message.locationChatProposal &&
     !message.calendarMeeting && !message.memoryCapture && !message.compactActivityReceipts?.length &&
-    !message.planningActivity?.outcomes.length &&
+    !message.planningActivity?.question && !message.planningActivity?.outcomes.length &&
     !(nativeVisual?.assistantMessageId === message.id && nativeVisual.surfaces.size > 0);
 }
 
@@ -8292,6 +8293,13 @@ export function AgentChatWorkspace({
               !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
+            if (proposal.clarification && resolveDiagnosticEnvironment() === "development") {
+              const question = proposal.clarification.question;
+              updateMessage(assistantMessageId, message => ({
+                ...message,
+                planningActivity: { ownerId: applicationOwnerId, epoch: vaultSessionEpoch, outcomes: [], question },
+              }));
+            }
           },
           onLocationProposal: receiveLocationProposal,
           onFileScheduleProposal: receiveFileScheduleProposal,
@@ -10899,10 +10907,15 @@ export function AgentChatWorkspace({
   const latestLocationAnswer = visibleMessages.findLast(message => message.role === "assistant");
   const latestVisibleMessage = visibleMessages.at(-1);
   const latestItems = latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : [];
+  const conversationalGoals = resolveDiagnosticEnvironment() === "development";
   const showGoalReview = areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+    (conversationalGoals || !goalPlanReview.proposal.clarification) &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === goalPlanReview.assistantId &&
       !message.receiptRedacted && !message.consentAccessEnded);
+  const activeGoalDraft = showGoalReview && (!conversationalGoals ||
+    (latestVisibleMessage?.id === goalPlanReview.assistantId && latestVisibleMessage.status === "done" &&
+      !latestVisibleMessage.restoredFromHistory && !redactedAnswerIds.has(latestVisibleMessage.id)));
   const showScheduleReview = areScheduledTasksAvailable() && fileScheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     fileScheduleReview.ownerId === planningCredentials.userId && fileScheduleReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === fileScheduleReview.assistantId &&
@@ -10924,7 +10937,7 @@ export function AgentChatWorkspace({
     : pendingSpecialistDirective ? "specialist"
     : pendingAppAction && !pendingAppActionDuplicatesAskCard ? "app"
     : locationNeedsReview ? "location"
-    : showGoalReview ? "goal"
+    : activeGoalDraft ? "goal"
     : showScheduleReview ? "schedule"
     : null;
   const hasSpecificReply = Boolean(
@@ -12789,7 +12802,10 @@ export function AgentChatWorkspace({
       const outcomes = previous?.ownerId === review.ownerId && previous.epoch === review.epoch
         ? previous.outcomes.filter(item => item.kind !== outcome.kind)
         : [];
-      return { ...message, planningActivity: { ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome] } };
+      return { ...message, planningActivity: {
+        ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome],
+        question: previous?.ownerId === review.ownerId && previous.epoch === review.epoch ? previous.question : undefined,
+      } };
     });
   }
 
@@ -12807,6 +12823,16 @@ export function AgentChatWorkspace({
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
         hidden={pendingReview !== "goal"}
+        conversational={conversationalGoals}
+        actionsDisabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
+        onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
+        onRefine={approach => {
+          if (approach) {
+            const choice = `Keep the “${approach}” approach. `;
+            setInput(current => current.startsWith(choice) ? current : choice + current);
+          }
+          composerTextareaRef.current?.focus();
+        }}
         onSettled={outcome => {
           recordPlanningOutcome(goalPlanReview, outcome);
           setGoalPlanReview(current => current === goalPlanReview ? null : current);
@@ -14155,7 +14181,14 @@ export function AgentChatWorkspace({
                   <BrowserTasksMessageSlot messageId={message.id} />
                   {planningCredentials && message.planningActivity?.ownerId === planningCredentials.userId &&
                     message.planningActivity.epoch === vaultSessionEpoch && !message.receiptRedacted && !message.consentAccessEnded
-                    ? message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)
+                    ? <>
+                        {conversationalGoals && message.planningActivity.question &&
+                          (pendingReview !== "goal" || goalPlanReview?.assistantId !== message.id) &&
+                          message.status === "done" && !redactedAnswerIds.has(message.id) && (
+                            <p className="my-2 break-words text-sm">{message.planningActivity.question}</p>
+                          )}
+                        {message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)}
+                      </>
                     : null}
                   {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id
                     ? renderMcpReviewCardItem(activeMcpReview)

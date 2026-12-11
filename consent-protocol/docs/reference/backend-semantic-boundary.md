@@ -352,12 +352,19 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   `hushh_mcp/agents/one/agent.yaml`. It decides which confirmed preferences and
   constraints matter, and asks the owner when a missing decision changes the plan.
 - Inputs: the current conversation and information admitted to that owner turn.
-  Read-only memory recall and the narrow Plaid mirror retain their existing
-  admission. A balance or transaction snapshot cannot establish how much the
-  owner has set aside, their future income or their spending preference.
+  The agent reads the relevant available sources that can change a planning
+  decision. It can use a permitted cash-flow summary or a previously synced
+  private wiki page, Calendar timing, a specific authorized email or file, and
+  fresh public facts when the search tool is available. The existing read
+  boundaries apply. Public queries exclude private details. A balance or
+  transaction snapshot cannot establish how much the owner has set aside,
+  their future income or their spending preference.
 - Output: a targeted question in Chat or the existing `propose_goal_plan`
-  review. The proposal validator bounds the steps and dates, and the owner
-  confirms any save. Background runs receive no new access.
+  review. In Dev typed Chat, a proposal can include the current draft and one
+  question with two to five possible answers. Choosing an answer sends a user
+  message. The agent decides which tasks to keep or revise in the next draft.
+  The proposal validator bounds the question, answers, steps and dates. The
+  owner confirms any save, and background runs receive no additional access.
 - Dev evaluation: compare the same car goal with two synthetic owners who have
   different transport preferences and cash flow. Cover a current correction
   to saved memory, inaccessible or partial finance information, and an unknown
