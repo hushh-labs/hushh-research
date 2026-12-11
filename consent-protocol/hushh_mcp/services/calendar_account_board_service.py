@@ -227,6 +227,83 @@ def _next_quarter_hour(moment: datetime) -> datetime:
     return moment + timedelta(minutes=(-moment.minute) % 15)
 
 
+def _next_mark(moment: datetime, step: int) -> datetime:
+    """The first minute that is a whole ``step`` of the hour at or after ``moment``."""
+    moment = moment.replace(second=0, microsecond=0) + (
+        timedelta(minutes=1) if moment.second or moment.microsecond else timedelta()
+    )
+    return moment + timedelta(minutes=(-moment.minute) % step)
+
+
+def _utc(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _same_time_of_day(original: datetime, date: str, time_zone: str) -> datetime:
+    """The instant that has the original's local clock time on ``date``: where nearby times are measured from."""
+    zone = ZoneInfo(time_zone)
+    day = datetime.fromisoformat(date).date()
+    return datetime.combine(day, original.astimezone(zone).time(), tzinfo=zone).astimezone(UTC)
+
+
+def _nearest_openings(
+    gaps: list[tuple[datetime, datetime]],
+    minutes: int,
+    anchor: datetime,
+    limit: int,
+    *,
+    step: int,
+) -> tuple[list[dict[str, str]], bool]:
+    """Full-length starts inside free gaps: the ``limit`` nearest ``anchor``, in time order.
+
+    A start is the free gap's own edge or a whole ``step`` of the hour, so offered times read
+    naturally. Nothing here decides what is free: ``gaps`` is the verified free time.
+    """
+    duration = timedelta(minutes=minutes)
+    candidates: list[tuple[datetime, datetime]] = []
+    for left, right in gaps:
+        starts = {left}
+        cursor = _next_mark(left, step)
+        while cursor + duration <= right:
+            starts.add(cursor)
+            cursor += timedelta(minutes=step)
+        candidates.extend((start, right) for start in starts if start + duration <= right)
+    ranked = sorted(candidates, key=lambda item: (abs(item[0] - anchor), item[0]))[:limit]
+    return (
+        [
+            {
+                "start_at": _utc(start),
+                "end_at": _utc(start + duration),
+                "available_until": _utc(until),
+            }
+            for start, until in sorted(ranked)
+        ],
+        len(candidates) > limit,
+    )
+
+
+# Calendars Google refuses are named by asking for each one; an account with more is reported whole.
+_PER_CALENDAR_RETRY = 20
+_PUBLIC_REASONS = frozenset(
+    {
+        "calendar_reauthorization_required",
+        "calendar_selection_empty",
+        "calendar_selection_changed",
+        "calendar_unreadable",
+        "calendar_provider_unavailable",
+        "calendar_invalid_response",
+        "calendar_accounts_unavailable",
+    }
+)
+
+
+def _failure_reason(exc: GoogleConnectionError) -> str:
+    """Why an account could not be read, as a code the owner's screen can act on."""
+    if exc.status_code == 401:
+        return "calendar_reauthorization_required"
+    return exc.reason_code if exc.reason_code in _PUBLIC_REASONS else "calendar_unavailable"
+
+
 def _calendar_label(calendar: dict[str, Any]) -> dict[str, str]:
     return {"id": str(calendar.get("id") or ""), "name": str(calendar.get("name") or "")}
 
@@ -407,6 +484,139 @@ class CalendarAccountBoardService:
         await schedule.calendar._check_read_binding(user_id, binding)
         return intervals
 
+    async def _account_day(
+        self, identity: dict[str, Any], user_id: str, start: datetime, end: datetime
+    ) -> tuple[dict[str, Any], list[tuple[datetime, datetime]]]:
+        """One connected account's busy time for a stretch, and why it could not be read if it could not.
+
+        Never raises for a provider or connection problem: the account is reported with a public
+        reason (not connected, no calendar chosen for availability, a calendar Google will not
+        show, the provider unavailable) and no busy time, so the caller names it and never treats
+        it as free. When only some calendars of an account cannot be read, those are named and
+        the others still contribute their busy time.
+        """
+        account: dict[str, Any] = {
+            "account_id": str(identity.get("account_id") or ""),
+            "account_email": identity.get("google_email"),
+            "status": "unavailable",
+            "reason_code": None,
+            "unchecked_calendars": [],
+        }
+        if not identity.get("connected"):
+            return {**account, "reason_code": "calendar_reauthorization_required"}, []
+        try:
+            schedule = account_schedule(identity["account_id"], self.connections)
+            binding = await schedule._read_binding(user_id)
+            calendars, _ = schedule._availability_selection(
+                await schedule._included_calendars(user_id, binding=binding)
+            )
+            ids = [item["id"] for item in calendars]
+            try:
+                intervals = await schedule._busy_intervals(
+                    user_id=user_id, start=start, end=end, calendar_ids=ids, binding=binding
+                )
+            except GoogleConnectionError as exc:
+                if exc.reason_code != "calendar_unreadable" or len(calendars) > _PER_CALENDAR_RETRY:
+                    raise
+                # Google refused at least one calendar: ask for each, so the ones it refuses are named.
+                answers = await asyncio.gather(
+                    *(
+                        schedule._busy_intervals(
+                            user_id=user_id,
+                            start=start,
+                            end=end,
+                            calendar_ids=[item["id"]],
+                            binding=binding,
+                        )
+                        for item in calendars
+                    ),
+                    return_exceptions=True,
+                )
+                refused = [
+                    _calendar_label(item)
+                    for item, answer in zip(calendars, answers, strict=True)
+                    if isinstance(answer, GoogleConnectionError)
+                ]
+                if not refused:
+                    raise
+                for answer in answers:
+                    if isinstance(answer, BaseException) and not isinstance(
+                        answer, GoogleConnectionError
+                    ):
+                        raise answer
+                await schedule.calendar._check_read_binding(user_id, binding)
+                return (
+                    {
+                        **account,
+                        "status": "incomplete",
+                        "reason_code": "calendar_unreadable",
+                        "unchecked_calendars": refused,
+                    },
+                    _union_busy([answer for answer in answers if isinstance(answer, list)]),
+                )
+            await schedule.calendar._check_read_binding(user_id, binding)
+        except GoogleConnectionError as exc:
+            return {**account, "reason_code": _failure_reason(exc)}, []
+        return {**account, "status": "checked"}, intervals
+
+    async def _owner_day(
+        self, *, user_id: str, day_start: datetime, day_end: datetime
+    ) -> tuple[list[dict[str, Any]], list[tuple[datetime, datetime]]]:
+        """Every connected account's busy time for a stretch: who was read, who was not, and the union."""
+        try:
+            status = await self.connections.calendar_accounts_status(
+                user_id=user_id, include_pictures=False
+            )
+        except GoogleConnectionError:
+            status = {}
+        identities = [item for item in status.get("accounts", []) if isinstance(item, dict)]
+        if not identities or len(identities) > calendar_account_capacity(status):
+            # Without the account inventory the other calendars are unknown, never free.
+            return [
+                {
+                    "account_id": "*",
+                    "account_email": None,
+                    "status": "unavailable",
+                    "reason_code": "calendar_accounts_unavailable",
+                    "unchecked_calendars": [],
+                }
+            ], []
+        results = await asyncio.gather(
+            *(self._account_day(item, user_id, day_start, day_end) for item in identities)
+        )
+        return [account for account, _ in results], _union_busy([busy for _, busy in results])
+
+    async def day_view(
+        self,
+        *,
+        user_id: str,
+        focus: dict[str, Any],
+        time_zone: str,
+        date: str,
+    ) -> dict[str, Any]:
+        """The owner's own busy time across every connected account for one local day.
+
+        Free/busy only: no title, no place, nothing of any event. ``complete`` is true only when
+        every connected account and calendar was read for the whole day; otherwise ``accounts``
+        says which was not and why, and the day is never reported as free.
+        """
+        day_start, day_end = day_window(date, time_zone, "00:00", "24:00")
+        accounts, busy = await self._owner_day(
+            user_id=user_id, day_start=day_start, day_end=day_end
+        )
+        original_start, original_end = event_bounds(focus, time_zone)
+        return {
+            "complete": all(item["status"] == "checked" for item in accounts),
+            "accounts": accounts,
+            "busy": [
+                {"start_at": _utc(max(left, day_start)), "end_at": _utc(min(right, day_end))}
+                for left, right in busy
+                if left < day_end and right > day_start
+            ],
+            "window": {"start_at": _utc(day_start), "end_at": _utc(day_end)},
+            "original": {"start_at": _utc(original_start), "end_at": _utc(original_end)},
+        }
+
     async def day_openings(
         self,
         *,
@@ -418,43 +628,40 @@ class CalendarAccountBoardService:
     ) -> dict[str, Any]:
         """Openings on one local day that fit the invitation's full length on every connected account.
 
-        This does not depend on whether the original request is free. ``complete`` is true only
+        This does not depend on whether the original request is free. The whole local day is
+        offered (an 11 pm invitation can be moved to the evening), and the openings returned are
+        the ``limit`` nearest the original's time of day, in time order. ``complete`` is true only
         when every connected account and calendar was read for the whole day, so a read that
-        failed is "not checked", never "no openings". The original requested interval is held
-        back as busy so it is never offered as the alternative, past time is never offered, and
-        the owner's active holds count as busy because each one is an opaque event on the
-        calendar. Nothing is written.
+        failed is "not checked", never "no openings", and ``accounts`` names which account (and
+        which calendar) was not read and why. The original requested interval is held back as
+        busy so it is never offered as the alternative, past time is never offered, and the
+        owner's active holds count as busy because each one is an opaque event on the calendar.
+        Nothing is written.
         """
-        from hushh_mcp.services.calendar_opening_selection import opening_options
-
-        unchecked = {"date": date, "openings": [], "complete": False, "limited": False}
+        unchecked: dict[str, Any] = {
+            "date": date,
+            "openings": [],
+            "complete": False,
+            "limited": False,
+            "accounts": [],
+        }
         start, end = event_bounds(focus, time_zone)
         minutes = int((end - start).total_seconds() // 60)
         if not 1 <= minutes <= 1440:
             return unchecked
         # A bad date or zone is the caller's mistake and is reported as one, not as "no openings".
-        day_start, day_end = day_window(date, time_zone, "09:00", "17:00")
-        status = await self.connections.calendar_accounts_status(
-            user_id=user_id, include_pictures=False
-        )
-        identities = [item for item in status.get("accounts", []) if isinstance(item, dict)]
-        if (
-            not identities
-            or len(identities) > calendar_account_capacity(status)
-            or not all(item.get("connected") for item in identities)
-        ):
-            return unchecked
+        day_start, day_end = day_window(date, time_zone, "00:00", "24:00")
         day_start = max(day_start, _next_quarter_hour(datetime.now(UTC) + timedelta(minutes=1)))
         if day_end - day_start < end - start:
             # Nothing left of the day, or the invitation is longer than the day: known, not unread.
             return {**unchecked, "complete": True}
-        try:
-            groups = await asyncio.gather(
-                *(self._account_busy(item, user_id, day_start, day_end) for item in identities)
-            )
-        except GoogleConnectionError:
-            return unchecked
-        blocked = _union_busy([*groups, [(start, end)]])
+        accounts, owner_busy = await self._owner_day(
+            user_id=user_id, day_start=day_start, day_end=day_end
+        )
+        if any(item["status"] != "checked" for item in accounts):
+            # An unread account leaves the day unknown. Say which, and offer nothing from it.
+            return {**unchecked, "accounts": accounts}
+        blocked = _union_busy([owner_busy, [(start, end)]])
         gaps = CalendarScheduleService._free_gaps(
             day_start,
             day_end,
@@ -464,12 +671,16 @@ class CalendarAccountBoardService:
                 if left < day_end and right > day_start
             ],
         )
-        options = opening_options(gaps, minutes, min(max(limit, 1), 20))
+        anchor = _same_time_of_day(start, date, time_zone)
+        openings, limited = _nearest_openings(
+            gaps, minutes, anchor, min(max(limit, 1), 20), step=15 if minutes < 30 else 30
+        )
         return {
             "date": date,
-            "openings": options["openings"],
+            "openings": openings,
             "complete": True,
-            "limited": options["suggestions_limited"],
+            "limited": limited,
+            "accounts": accounts,
         }
 
     async def availability(
