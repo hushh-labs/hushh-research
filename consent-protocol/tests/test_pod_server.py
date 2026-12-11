@@ -425,6 +425,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/calendar/schedule/brief",
         "/api/one/pod/calendar/invitations",
         "/api/one/pod/calendar/invitations/decision",
+        "/api/one/pod/calendar/invitations/day-view",
         "/api/one/pod/calendar/invitations/draft",
         "/api/one/pod/calendar/meetings/library",
         "/api/one/pod/calendar/meetings/files",
