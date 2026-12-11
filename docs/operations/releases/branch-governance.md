@@ -207,8 +207,11 @@ manual mode cannot be mixed with cadence, restoration or phone transitions.
 
 ### Release assembly and downstream completion
 
-Select dependency-complete changes into UAT or develop directly against UAT;
-qualify the exact assembled application source before explicitly deploying it.
+Promote dependency-complete changes into UAT through converged Release Train cuts
+(`train/YY.M.N`), Main parity syncs, or urgent `hotfix/uat-*` branches (carrying an
+immediate `dev` back-sync obligation); direct feature/fix PRs to `uat` are blocked
+by `verify-pr-base-policy.py`. Qualify the exact assembled application source before
+explicitly deploying it.
 An original cherry-picked commit's receipt cannot qualify its new assembled tree.
 Main receives reviewed operations/hotfixes and selected product changes. Its own
 functional CI and landed smoke qualify normal production source; prior UAT
@@ -318,7 +321,7 @@ Coding agents must run this gate before CI, deploy, PR, hotfix, or validation wo
 6. If a normal fix lands on `integration/pr-train`, merge or rebase the landed train commits into the preserved developer branch before handoff.
 7. If an emergency hotfix lands on `main`, reconcile it into `dev` and affected active branches without overwriting their unique work. Reconcile the legacy train when its active work requires it.
 8. Do not end a task detached, on `main`, or on a temporary branch unless the user explicitly requested that final state or a concrete conflict blocks restoration. If branch switching happened mid-task (including from a parallel terminal), switch back to the developer's starting branch before handoff and state that you did.
-9. HARD RULE — leave the tree clean at handoff: developer on their branch, no stray local temp branches, no stray remote temp branches, no dangling throwaway PRs. Auto-creating branches, abandoning the developer on a stray branch, or leaving temp branches behind is a defect to correct immediately, not an acceptable shortcut.
+9. HARD RULE: leave the tree clean at handoff: developer on their branch, no stray local temp branches, no stray remote temp branches, no dangling throwaway PRs. Auto-creating branches, abandoning the developer on a stray branch, or leaving temp branches behind is a defect to correct immediately, not an acceptable shortcut.
 
 ## Branch Types and Retention
 
@@ -389,8 +392,8 @@ Before deleting a local backup branch, classify its unique commits as:
 
 ## Protected Surfaces & Trust Model
 
-The repository protects a set of high-blast-radius surfaces — the files that
-decide who can merge, who can deploy, and what the pipeline does — behind
+The repository protects a set of high-blast-radius surfaces (the files that
+decide who can merge, who can deploy, and what the pipeline does) behind
 **three independent, defense-in-depth layers**. No single mistaken approval can
 land a change to these surfaces.
 
@@ -401,16 +404,21 @@ listed in `config/ci-governance.json` under `main.protected_pipeline_paths`:
 
 - `.github/workflows/`
 - `.github/actions/`
+- `AGENTS.md` and `.agents/` (portable operating kernel, skills, subagents, workflows, and routing)
+- `bin/hushh`
 - `scripts/ci/`
 - `scripts/git/check-main-sync.sh` (destination drift diagnostics; a PR
   runs its own copy, so changing it needs the same review as the workflow)
 - `deploy/`
 - `config/ci-governance.json`
+- `config/release-version.json` (uniform `YY.M.N` version source of truth)
 - `config/release-cadence.json` (cadence and automatic public-release policy)
 - `config/protected-behaviors.json`
 - `config/runtime-capacity.json` (the release admission budget: who may deploy
   is decided by these connection limits, so they change only with the same
   review as the deploy pipeline)
+- `consent-protocol/pyproject.toml`, `consent-protocol/db/migrate.py`, and database migration authority manifests
+- `docs/product/principles/agent-ontology.md`
 - `.github/CODEOWNERS`
 
 ### The three enforcement layers
@@ -536,17 +544,15 @@ branches or deploys applications.
 
 ## GitHub Admin Checklist
 
-### `integration/pr-train`
+### `dev` and `uat` (active intake and pre-release promotion)
 
-1. Require pull requests before merge.
-2. Require the `CI Status Gate` status check.
-3. Require current combined-result validation; branch age alone is advisory.
-4. Require conversation resolution before merge.
-5. Enable merge queue for `integration/pr-train`.
-6. Block force-pushes.
-7. Block branch deletion.
-8. Require at least 1 independent PR approval and approval of the most recent push.
-9. Use this branch as the normal PR landing branch for non-maintainer contributor and agent work.
+1. Require pull requests, conversation resolution, `CI Status Gate`, and combined-result merge queue validation before merge (force-pushes and branch deletion blocked).
+2. Configure `dev` as the active intake branch (`config/ci-governance.json` `"intake_branch": "dev"`) for ordinary feature, fix, UX, and contributor PRs; block direct feature/fix PRs into `uat` via `scripts/ci/verify-pr-base-policy.py` (admitting only converged Release Train cuts, Main parity syncs, and urgent `hotfix/uat-*` branches).
+3. Allow eligible `allowed-maintainers-to-approve` authors to land their own verified product PRs via the queue (`dev-uat-admin-landing.md`), while requiring `@hushh-labs/pipeline-editors` authority for protected surfaces and explicit current-head `APPROVED` review when queueing another author's PR.
+
+### `integration/pr-train` (retained legacy branch)
+
+1. Retain branch protection (pull requests, `CI Status Gate`, merge queue, conversation resolution, force-push and deletion blocks, and 1 independent approval on the latest push) to preserve historical lineage; new intake targets `dev`, not `integration/pr-train`.
 
 ### `main`
 
@@ -560,7 +566,7 @@ branches or deploys applications.
 8. Block branch deletion.
 9. Require one independent PR approval, or the narrow owner self-approval path on `main`; CI and current combined-result proof remain required.
 10. Require the queue and approved Main requester cohort; no human-only writer filter may block GitHub’s native queue writer, and no team bypass may skip combined-result verification.
-11. Keep non-maintainer contributor and agent development off `main`; governed maintainer-authored branches cut from `origin/main` may open directly to `main`, while train work promotes from `integration/pr-train`.
+11. Keep non-maintainer contributor and ordinary feature development on `dev` intake; governed maintainer-authored branches cut from `origin/main` may open directly into `main` by actor identity (`verify-pr-base-policy.py`), while `integration/pr-train` remains retained legacy history.
 
 Current operating note:
 
@@ -568,7 +574,7 @@ Current operating note:
 - repository `allow_auto_merge` should stay enabled; it allows queue placement and does not waive checks
 - DCO is enforced in CI, not via a separate GitHub branch-protection primitive
 - verify the live setting with `../../../scripts/ci/verify-main-branch-protection.sh`
-- `integration/pr-train` and `main` both require 1 independent approval; the external community goes through PR + CI + review + queue on `integration/pr-train`
+- external and non-maintainer contributors enter through PR + CI + review + queue on `dev`, while `main` requires 1 independent approval (or the governed `pipeline-editors` owner self-approval route)
 - GitHub cannot count a self-review; only the configured protected owners have the explicit self-authored Admin PR route
 - require approval of the most recent push is enabled, so stale approvals cannot carry newly pushed code
 - Author/admin status alone is not approval. An authorized owner must explicitly

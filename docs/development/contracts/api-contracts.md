@@ -14,7 +14,7 @@ flowchart TB
     vo["VAULT_OWNER Token, 24h<br/>POST /api/consent/vault-owner-token"]
     devtok["Developer Token<br/>Authorization Bearer"]
     hct["Consent Token HCT<br/>app-bound scoped grant"]
-    maint["Pub/Sub OIDC or<br/>X-Hushh-Maintenance-Token"]
+    maint["Cloud Scheduler / Pub/Sub OIDC<br/>(scheduler_identity.py)"]
     anon["No auth<br/>public reads"]
   end
 
@@ -29,7 +29,7 @@ flowchart TB
     pkm["pkm.py and pkm_routes_shared.py<br/>/api/pkm"]
     vault["db_proxy.py<br/>/db/vault wrappers"]
     kai["kai/ package<br/>chat, analyze, portfolio, plaid, agent chat"]
-    one["one/ package<br/>email KYC, location, a2a, adk live, feed"]
+    one["one/ package<br/>pod_agent_chat.py, location, a2a, voice, feed"]
     fabric["pwm.py and fabric.py<br/>/api/pwm and /api/fabric"]
     ria["ria.py and account.py<br/>/api/ria and /api/account"]
     dev["developer.py<br/>/api/v1 and /api/developer"]
@@ -76,14 +76,17 @@ This overview page holds the core token hierarchy, Kai Market Insights v2 additi
 
 `/api/auth/email/*` uses browser-bound public authentication challenges, separately
 from vault/consent access. Thin Next proxies preserve the same paths and no-store
-responses. See [Independent Email Authentication](../../architecture/identity/independent-email-auth.md).
+responses for `capabilities`, `request`, `verify`, and `enroll` (backend `email_auth.py`
+also accepts `/resend` as an alias for `/request` with a fresh `request_key`).
+See [Independent Email Authentication](../../architecture/identity/independent-email-auth.md).
 
 | Endpoint | Request and result |
 | --- | --- |
 | `GET /api/auth/email/capabilities` | Runtime availability; no credentials or private policy evidence. |
 | `POST /api/auth/email/request` | `email`, memory-held `browser_binding`, idempotent `request_key`; current domain approval creates an opaque challenge and encrypted outbox. |
-| `POST /api/auth/email/resend` | Same bounded request shape with a new request key after cooldown; aggregate budgets remain. |
-| `POST /api/auth/email/verify` | `challenge_id`, six-digit `code`, `browser_binding`; atomic proof returns a Firebase custom token for the same verified primary-email UID; no second provider login. |
+| `POST /api/auth/email/resend` | Backend alias for `/request` with a new `request_key` after cooldown; web clients call `POST /api/auth/email/request` directly; aggregate budgets remain. |
+| `POST /api/auth/email/verify` | `challenge_id`, six-digit `code`, `browser_binding`; atomic proof returns a Firebase custom token for the same verified primary-email UID (or enrollment ticket when account creation review is required). |
+| `POST /api/auth/email/enroll` | `challenge_id`, `browser_binding`, `enrollment_ticket`, `accepted_review_digest`, `confirmed: true`; completes explicit first-time independent email enrollment. |
 
 Pending domain review returns `202` with no sendable challenge, a denied domain `403`,
 rate limits `429` and unavailable dependencies `503`. No response before mailbox proof

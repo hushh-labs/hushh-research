@@ -91,15 +91,15 @@ checks access before and after execution, and restores the previous context on
 exit. Missing runtime services fail closed. Information and Location chat
 services accept explicit `service_ports` and `scope_tokens`; bind these from
 verified ingress, never model arguments. Tool-specific consent remains required.
-In this shared-runtime branch, omitted individual ports retain shared defaults;
+Omitted individual ports retain process defaults;
 these hooks alone do not establish private isolation. No ingress binding is added
 by the generic dependency seam.
 
-The default shared-runtime `adk_bridge.dispatch` registry registers
+The default `adk_bridge.dispatch` registry registers
 `agent_documents`, `agent_location`, `agent_email`, `agent_nav`, and
-`agent_personal_information`. An owner-bound pod may register Connections and
-Connected Systems for its own turn; those are not ambient shared-runtime
-handlers. This registry is separate from `SPECIALIST_A2A_SCOPE_MAP`,
+`agent_personal_information`. An owner-bound Private Pod additionally registers Connections and
+Connected Systems for its own turn (`One` chat executes exclusively inside Private Pods,
+while control-plane and stateless task endpoints coordinate identity, consent, and A2A routing). This registry is separate from `SPECIALIST_A2A_SCOPE_MAP`,
 which validates five external A2A identifiers: One, Kai, Nav, KYC, and Personal
 Information. A scope-map entry does not register an in-process handler, and a
 local dispatch registration does not create an A2A endpoint. Nav
@@ -125,13 +125,15 @@ the same chat head with `include_client_receipt_tools=False`; all non-client
 tools and their authority checks remain in place. Wrapped interactive chat keeps
 the client tools and resolves them for each run.
 
-### Pinned SDK security compatibility
+### Pinned SDK security compatibility, SkillToolset, and Morphy-One A2UI v1.0
 
-ADK 2.14.0 and the matched OpenTelemetry 1.45.2 family retain private telemetry
+ADK 2.15.0 (`google-adk[a2a]==2.15.0`) and the matched OpenTelemetry 1.45.2 family retain private telemetry
 and incoming-context filtering. Validate original session tool results through
 the existing model callbacks before ADK can prune history: IDs, names and
 branches and isolation scopes must match a preceding call; pending calls remain
 valid. Never infer or replay an unmatched result.
+
+Root `One` keeps its Tier 0 instruction and tool declarations immutable across steps within a turn for Vertex prefix caching, loads domain and connector playbooks progressively through `OneSkillToolset` (`hushh_mcp/one_adk/skill_toolset.py`, authored under `hushh_mcp/agents/one/skills/<skill>/SKILL.md`, with Live Audio pre-attaching only `app-navigation-and-voice-gateway`), and renders rich interactive cards through `hushh_mcp/one_adk/morphy_a2ui_toolset.py` (`send_a2ui_json_to_client`, catalog `hussh.ai:morphy-one/v1`).
 
 Invocation-owned Gemini teardown removes only the current loop's existing
 client. ADK's per-loop descriptor has no eviction API, so this narrow private

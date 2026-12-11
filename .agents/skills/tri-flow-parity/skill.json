@@ -15,7 +15,6 @@
     "frontend"
   ],
   "task_types": [
-    "tri-flow-parity",
     "new-feature-tri-flow"
   ],
   "required_reads": [

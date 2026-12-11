@@ -50,10 +50,12 @@ pool modifiers and enabled `DB_SQLALCHEMY_USE_NULL_POOL` fail closed: they canno
 establish the reviewed finite pool ceiling. A passing connection check does not
 establish adequate database CPU, IO, query latency or lock headroom.
 
-The checker currently counts pooled connections. Session-scoped advisory work
-uses `dedicated_connection()` outside those pools; its connections are not yet
-included in that calculation or bounded by a shared dedicated-session budget.
-Account for and bound that demand before qualifying larger replica limits.
+`scripts/ci/runtime-capacity-budget.py` currently counts `asyncpg` and SQLAlchemy
+pooled connections. Session-scoped advisory work uses `dedicated_connection()`,
+which `consent-protocol/db/connection.py` bounds per worker process via
+`_DEDICATED_CONNECTION_LIMIT = 3` (`_dedicated_connection_slot()`), outside those
+pools; account for up to 3 dedicated slots per worker process when qualifying
+larger replica maxima.
 
 Maximum replicas times request concurrency describes nominal in-flight request
 slots. It is neither a user count nor a qualified request rate. Estimate required
