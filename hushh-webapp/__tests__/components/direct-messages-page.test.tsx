@@ -2011,4 +2011,44 @@ describe("DirectMessagesPage", () => {
       vi.stubGlobal("ResizeObserver", BaseResizeObserver);
     }
   });
+
+  it("shows starter quick actions in empty People threads and recovery actions when disconnected or without connections", async () => {
+    const starterView = renderConnectionThread();
+    await screen.findByText("Start the conversation with Ankit Kumar Singh.");
+    fireEvent.click(screen.getByRole("button", { name: "Write a message" }));
+    expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Share photo" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Share document" })).toBeEnabled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    starterView.unmount();
+
+    mocks.search = "";
+    mocks.listConnectionsPage.mockResolvedValueOnce({
+      items: [], page: 1, hasMore: false, totalCount: 0, audience: "all",
+    });
+    const inboxView = renderConnectionThread();
+    fireEvent.click(await screen.findByRole("button", { name: "Start a new chat" }));
+    const picker = await screen.findByRole("dialog", { name: "New chat" });
+    expect(await within(picker).findByRole("link", { name: "Find people in Connect" })).toHaveAttribute(
+      "href",
+      "/one/connect",
+    );
+    inboxView.unmount();
+
+    mocks.search = "person=person-1";
+    mocks.getConversationWithPerson.mockResolvedValueOnce({
+      conversation: null,
+      peerPersonRef: "person-1",
+      peerDisplayName: "Ankit Kumar Singh",
+      peerPhotoUrl: null,
+      canSend: false,
+      disconnectedNotice: "You are no longer connected.",
+    });
+    renderConnectionThread();
+    const notice = await screen.findByText("You are no longer connected.");
+    const emptyState = notice.closest('[role="status"]') as HTMLElement;
+    expect(within(emptyState).getByRole("link", { name: "Open Connect" })).toHaveAttribute("href", "/one/connect");
+    fireEvent.click(within(emptyState).getByRole("button", { name: "Back to messages" }));
+    expect(mocks.router.replace).toHaveBeenCalledWith("/one/messages", { scroll: false });
+  });
 });

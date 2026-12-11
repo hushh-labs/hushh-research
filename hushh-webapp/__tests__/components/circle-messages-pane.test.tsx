@@ -151,4 +151,51 @@ describe("CircleMessagesPane saved selection", () => {
     expect(screen.getByRole("button", { name: "family 2 members" })).toBeInTheDocument();
   });
 
+  it("exposes unlock, retry, empty create/join, search reset, and Circle details header actions without dead ends", async () => {
+    mocks.listCircles.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+    render(<CircleMessagesPane active />);
+    await screen.findByText("Circles are unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No circles yet")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Create a circle" })[0]).toHaveAttribute(
+      "href",
+      "/one/connect?tab=circles&action=create-circle",
+    );
+    expect(screen.getByRole("link", { name: "Join a circle" })).toHaveAttribute(
+      "href",
+      "/one/connect?tab=circles&action=join-circle",
+    );
+
+    mocks.listCircles.mockResolvedValue([circle("room")]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh circles" }));
+    expect(await screen.findByRole("button", { name: "room 2 members" })).toBeInTheDocument();
+    const search = screen.getByRole("searchbox", { name: "Search circles" });
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(screen.getByText("No matching circles")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByRole("button", { name: "room 2 members" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "room 2 members" }));
+    await screen.findByTestId("circle-chat");
+    expect(screen.getByRole("link", { name: "Open room circle details" })).toHaveAttribute(
+      "href",
+      "/one/connect?tab=circles&action=circle-detail&circleId=room",
+    );
+    expect(screen.getByRole("link", { name: "Circle details" })).toHaveAttribute(
+      "href",
+      "/one/connect?tab=circles&action=circle-detail&circleId=room",
+    );
+  });
+
+  it("offers an Unlock One CTA when vault credentials are locked", async () => {
+    const { VaultContext } = await import("@/lib/vault/vault-context");
+    render(
+      <VaultContext.Provider value={{ vaultOwnerToken: null, vaultKey: null } as never}>
+        <CircleMessagesPane active />
+      </VaultContext.Provider>,
+    );
+    expect(screen.getByText("Unlock One to view your circles.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unlock One" })).toBeEnabled();
+  });
+
 });
