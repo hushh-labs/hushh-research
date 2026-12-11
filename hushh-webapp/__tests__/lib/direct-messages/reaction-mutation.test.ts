@@ -65,4 +65,49 @@ describe("reaction mutation ordering", () => {
       expect(settleReaction(deleted, "❤️", lease).reactions).toEqual([]);
     }
   });
+
+  it("keeps existing reaction pill positions stable when toggling", () => {
+    const baseline: DirectMessage = {
+      ...original,
+      reactions: [
+        { emoji: "😂", count: 1, reactedByViewer: false },
+        { emoji: "❤️", count: 2, reactedByViewer: true },
+        { emoji: "👍", count: 1, reactedByViewer: false },
+      ],
+    };
+    const token = {};
+    const optimistic = beginReaction(baseline, "😂", token, false);
+    expect(optimistic.reactions?.map(reaction => reaction.emoji)).toEqual(["😂", "❤️", "👍"]);
+    const reconciled = reconcileReactions(optimistic, {
+      ...baseline,
+      reactions: [
+        { emoji: "😂", count: 1, reactedByViewer: false },
+        { emoji: "❤️", count: 3, reactedByViewer: true },
+        { emoji: "👍", count: 1, reactedByViewer: false },
+      ],
+    });
+    expect(reconciled.reactions?.map(reaction => reaction.emoji)).toEqual(["😂", "❤️", "👍"]);
+    const settled = settleReaction(reconciled, "😂", token, {
+      ...baseline,
+      reactions: [
+        { emoji: "😂", count: 2, reactedByViewer: true },
+        { emoji: "❤️", count: 3, reactedByViewer: true },
+        { emoji: "👍", count: 1, reactedByViewer: false },
+      ],
+    });
+    expect(settled.reactions?.map(reaction => reaction.emoji)).toEqual(["😂", "❤️", "👍"]);
+  });
+
+  it("preserves the confirmed rollback baseline across rapid toggles", () => {
+    const first = {}, second = {};
+    const added = beginReaction(original, "❤️", first, false);
+    const removed = beginReaction(added, "❤️", second, true);
+    expect(removed.reactions).toEqual([]);
+    // A late settlement for the superseded toggle is ignored, and failing the second rolls back to empty.
+    expect(settleReaction(removed, "❤️", first, {
+      ...original,
+      reactions: [{ emoji: "❤️", count: 1, reactedByViewer: true }],
+    })).toBe(removed);
+    expect(settleReaction(removed, "❤️", second).reactions).toEqual([]);
+  });
 });

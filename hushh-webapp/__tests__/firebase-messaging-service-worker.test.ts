@@ -267,6 +267,19 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
     });
     expect(harness.openedUrls).toEqual([`/one/calendar?followupAccount=account_B&followupRequest=${requestId}`]);
   });
+  it.each([true, false])("validates the exact scheduled occurrence for a cold tap (%s)", async valid => {
+    const harness = createHarness({ clientState: "none" });
+    const schedule = `schedule_${"a".repeat(32)}`;
+    const occurrence = "b".repeat(32);
+    await harness.click({
+      type: "scheduled_run_update", schedule_id: schedule,
+      occurrence_id: valid ? occurrence : "newer/run",
+      request_url: "https://evil.example/redirect",
+    });
+    expect(harness.openedUrls).toEqual([
+      valid ? `/one/tasks?scheduled=${schedule}&occurrence=${occurrence}` : "/one/feed",
+    ]);
+  });
   it.each([
     "location_share_created",
     "connection_request",

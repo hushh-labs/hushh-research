@@ -736,6 +736,58 @@ def test_edit_preserves_encrypted_attachment_metadata(monkeypatch):
     assert _opened_message_content(cipher.sealed[0][0]) == ("new caption", attachment)
 
 
+def test_edit_preserves_voice_duration_metadata(monkeypatch):
+    cipher = _Cipher()
+    raw = _voice_wav(1000)
+    normalized = normalize_direct_attachment(
+        {
+            "name": "Voice message.wav",
+            "mimeType": "audio/wav",
+            "data": base64.urlsafe_b64encode(raw).decode().rstrip("="),
+        }
+    )
+    monkeypatch.setattr(
+        cipher, "open", lambda _row: _stored_message_content("initial note", normalized)
+    )
+    service = _service(cipher)
+    monkeypatch.setattr(service, "_message_action_row", lambda *_args: _action_message())
+    monkeypatch.setattr(service, "_execute_one", lambda *_args, **_kwargs: {"id": _MESSAGE_ID})
+
+    service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="updated note")
+
+    assert _opened_message_content(cipher.sealed[0][0]) == (
+        "updated note",
+        {
+            "name": "Voice message.wav",
+            "mimeType": "audio/wav",
+            "kind": "document",
+            "size": normalized["size"],
+            "durationMs": 1000,
+        },
+    )
+
+    doc_cipher = _Cipher()
+    pdf_attachment = {
+        "name": "doc.pdf",
+        "mimeType": "application/pdf",
+        "kind": "document",
+        "size": 99,
+    }
+    monkeypatch.setattr(
+        doc_cipher, "open", lambda _row: _stored_message_content("old pdf note", pdf_attachment)
+    )
+    doc_service = _service(doc_cipher)
+    monkeypatch.setattr(doc_service, "_message_action_row", lambda *_args: _action_message())
+    monkeypatch.setattr(doc_service, "_execute_one", lambda *_args, **_kwargs: {"id": _MESSAGE_ID})
+
+    doc_service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="new pdf note")
+
+    content, reopened_pdf = _opened_message_content(doc_cipher.sealed[0][0])
+    assert content == "new pdf note"
+    assert reopened_pdf == pdf_attachment
+    assert "durationMs" not in reopened_pdf
+
+
 @pytest.mark.parametrize("emoji", ["❤️", "👍🏽", "👩🏽‍💻", "🇮🇳", "1️⃣", "👨‍👩‍👧‍👦"])
 def test_reaction_adds_a_distinct_emoji_without_replacing_existing_reactions(monkeypatch, emoji):
     service = _service()

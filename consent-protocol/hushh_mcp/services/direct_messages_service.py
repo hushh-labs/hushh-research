@@ -417,6 +417,11 @@ def _stored_message_content(content: str, attachment: dict[str, Any] | None) -> 
             if content.startswith((ATTACHMENT_CONTENT_PREFIX, ESCAPED_TEXT_PREFIX))
             else content
         )
+    duration_ms = attachment.get("durationMs")
+    preserve_voice_duration = type(duration_ms) is int and (
+        attachment["kind"] == "audio"
+        or (attachment.get("mimeType") == "audio/wav" and 0 < duration_ms <= 60_000)
+    )
     return ATTACHMENT_CONTENT_PREFIX + json.dumps(
         {
             "text": content,
@@ -427,11 +432,7 @@ def _stored_message_content(content: str, attachment: dict[str, Any] | None) -> 
                 # rollout. New clients recognize voice from WAV + duration.
                 "kind": "document" if attachment["kind"] == "audio" else attachment["kind"],
                 "size": attachment["size"],
-                **(
-                    {"durationMs": attachment["durationMs"]}
-                    if attachment["kind"] == "audio"
-                    else {}
-                ),
+                **({"durationMs": duration_ms} if preserve_voice_duration else {}),
             },
         },
         separators=(",", ":"),

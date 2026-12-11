@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from hushh_mcp.services.pod_scheduled_contracts import (
@@ -21,12 +22,24 @@ from hushh_mcp.services.pod_scheduled_recurrence import (
     set_scheduled_slot,
 )
 
+if TYPE_CHECKING:
+    from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
+
 
 class ScheduledTaskRunner:
-    def __init__(self, journal: ScheduledTaskJournal, capabilities, admission, offer):
+    def __init__(
+        self,
+        journal: ScheduledTaskJournal,
+        capabilities,
+        admission,
+        offer,
+        *,
+        notices: ScheduledRunNotices | None = None,
+    ):
         self.journal, self.capabilities = journal, capabilities
         self.admission, self.offer = admission, offer
         self.access, self.clock = journal.access, journal.clock
+        self.notices = notices
         self._cleanup: dict[str, asyncio.Task] = {}
         self.cleanup_failures: dict[str, str] = {}
 
@@ -66,6 +79,8 @@ class ScheduledTaskRunner:
         permit = await self.admission.acquire_turn(incarnation=self.access.incarnation)
         lease = None
         try:
+            if self.notices:
+                await self.notices.arm_after_approval(row, occurrence)
             claimed = await reclaim_review(
                 self.journal,
                 row,

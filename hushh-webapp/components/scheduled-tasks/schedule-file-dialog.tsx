@@ -20,6 +20,7 @@ import {
   SCHEDULE_WEEKDAYS,
   PodScheduledTasksClient,
   scheduledTaskHref,
+  type MissedRunPolicy,
   type ScheduleFileSelection,
   type ScheduleRecurrence,
   type ScheduleRepeat,
@@ -30,6 +31,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { MissedRunField } from "./missed-run-field";
 
 export function ScheduleFileDialog({
   file,
@@ -58,6 +60,7 @@ export function ScheduleFileDialog({
     initialRepeat === "weekdays" ? "selected-weekdays" : initialRepeat ?? "once",
   );
   const [weekdays, setWeekdays] = useState([0, 1, 2, 3, 4]);
+  const [missedRunPolicy, setMissedRunPolicy] = useState<MissedRunPolicy>("skip");
   const [ends, setEnds] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -108,6 +111,7 @@ export function ScheduleFileDialog({
     const recurrence = approved.current ? approved.current.recurrence : repeat === "once" ? undefined : {
       repeat: repeat === "selected-weekdays" ? "weekly" as const : repeat,
       ...(repeat === "selected-weekdays" ? { weekdays } : {}),
+      ...(status?.recurrence_controls_available ? { missedRunPolicy } : {}),
       endsAt: Math.floor(new Date(ends).getTime() / 1000),
     };
     if (pending.current) return;
@@ -243,6 +247,9 @@ export function ScheduleFileDialog({
               </label>
             )}
             {repeat === "monthly" && <p className="text-xs text-muted-foreground">Months without the selected date are skipped.</p>}
+            {repeat !== "once" && status?.recurrence_controls_available && (
+              <MissedRunField value={missedRunPolicy} onChange={setMissedRunPolicy} disabled={busy || unconfirmed} />
+            )}
           </div>
         )}
         {available && repeat !== "once" && !recurrenceAvailable && (

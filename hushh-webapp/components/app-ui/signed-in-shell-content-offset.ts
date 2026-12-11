@@ -24,33 +24,26 @@ function normalizeLocalOffset(value?: string | null): string {
 const STANDARD_PAGE_TOP_START = "32px";
 
 /**
- * The top shell clears further down the screen than it reserves: the mask runs
- * to `--top-shell-reserved-height` and keeps a `--top-fade-active` clearance
- * band below it (a painted fade until 2026-09-27, now unpainted).
- * A fullscreen flow used to start its body at the RESERVED height, so its first
- * line always landed inside that dissolve and read as the header sitting on top
- * of the page. Clearing the fade too puts the body exactly at the mask's last
- * visible pixel -- the smallest offset that leaves nothing underneath the
- * header, and 10px tighter than the standard body gap so hero flows stay
- * vertically composed.
+ * The top shell clears further down the screen than its solid reserve: the mask
+ * runs through `--top-shell-reserved-height` and projects a `--top-fade-active`
+ * trailing dissolve band below it (`22px` across both plain and tabbed shells).
+ * A fullscreen flow starts its body at `--top-fade-active` past the reserved
+ * height so its first line lands right at the mask's last painted pixel,
+ * clearing the dissolve band while staying 10px tighter than standard body start.
  */
 const FULLSCREEN_FLOW_PAGE_TOP_START = "var(--top-fade-active)";
 
 /**
- * How far the top shell's clearance band extends past its solid edge (it was
- * a painted fade until 2026-09-27), published by the route shell in
- * `app/providers.tsx`.
+ * Trailing dissolve skirt height extending below `--top-shell-mask-solid-height`,
+ * published by the route shell in `app/providers.tsx`.
  *
- * The `:root` fallback in `globals.css` is a much smaller 8px, so anything that
- * reproduces the shell outside the app -- notably
- * `e2e/app-shell-top-clearance.layout.spec.ts` -- must use these values or it
- * measures a header 14px shorter than the one that ships, and clearance bugs
- * pass. Exported from here so the shell and its contract read one source.
+ * Plain and contextual-tab shells share the exact same `22px` trailing dissolve
+ * skirt so the `44px` pixel-anchored Memory canvas dissolve (`22px` across the
+ * lower half of the lowest active control or segmented tab row + `22px` trailing
+ * skirt below it) stays identical across every layout and device safe area.
  */
 export const TOP_SHELL_FADE_ACTIVE_PX = {
-  // Contextual tabs end at the page boundary. A blur tail here washes over
-  // the first card on compact Location and Connect screens.
-  withTabs: "0px",
+  withTabs: "22px",
   withoutTabs: "22px",
 } as const;
 

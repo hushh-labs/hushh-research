@@ -99,3 +99,61 @@ it("debounces rapid typing into a single durable draft write", async () => {
   expect(write.mock.calls[0]?.[3]).toBe("hello");
   unmount();
 });
+
+it("flushes a pending debounced draft or deletion when switching threads early", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(MessagesDraftService, "read").mockResolvedValue(null);
+  const write = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+  const { result, rerender, unmount } = renderHook(({ scope }) => {
+    const [value, setValue] = useState("");
+    const control = useMessageDraft({ userId: "draft-hook-owner", scope, vaultKey: "ab".repeat(32), enabled: true, value, setValue });
+    return { value, control };
+  }, { initialProps: { scope: "a" } });
+  act(() => result.current.control.update("unsaved before switch"));
+  expect(write).not.toHaveBeenCalled();
+  rerender({ scope: "b" });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(write.mock.calls[0]?.slice(1, 5)).toEqual(["a", "ab".repeat(32), "unsaved before switch", null]);
+  act(() => result.current.control.update(""));
+  expect(write).toHaveBeenCalledTimes(1);
+  rerender({ scope: "c" });
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(write.mock.calls[1]?.slice(1, 5)).toEqual(["b", "ab".repeat(32), "", null]);
+  unmount();
+});
+
+it("flushes a pending debounced draft on unmount but skips after retire or lock", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(MessagesDraftService, "read").mockResolvedValue(null);
+  const write = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+  const remove = vi.spyOn(MessagesDraftService, "remove").mockResolvedValue({});
+
+  const first = renderHook(() => {
+    const [value, setValue] = useState("");
+    return useMessageDraft({ userId: "draft-hook-owner", scope: "unmount", vaultKey: "ab".repeat(32), enabled: true, value, setValue });
+  });
+  act(() => first.result.current.update("typed before closing"));
+  expect(write).not.toHaveBeenCalled();
+  first.unmount();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(write.mock.calls[0]?.[3]).toBe("typed before closing");
+
+  const second = renderHook(() => {
+    const [value, setValue] = useState("");
+    return useMessageDraft({ userId: "draft-hook-owner", scope: "retired", vaultKey: "ab".repeat(32), enabled: true, value, setValue });
+  });
+  act(() => second.result.current.update("sent message"));
+  await act(async () => { await second.result.current.retire(); });
+  expect(remove).toHaveBeenCalledOnce();
+  second.unmount();
+  expect(write).toHaveBeenCalledTimes(1);
+
+  const third = renderHook(() => {
+    const [value, setValue] = useState("");
+    return useMessageDraft({ userId: "draft-lock-owner", scope: "locked", vaultKey: "ab".repeat(32), enabled: true, value, setValue });
+  });
+  act(() => third.result.current.update("typed before lock"));
+  MessagesDraftService.lock("draft-lock-owner");
+  third.unmount();
+  expect(write).toHaveBeenCalledTimes(1);
+});

@@ -7,6 +7,7 @@ import { circleChatNotificationTarget } from "@/lib/circle-chat/routes";
 import { calendarFollowupNotificationTapTarget } from "@/lib/calendar/calendar-followup-notification";
 import { ApiService } from "@/lib/services/api-service";
 import { ROUTES } from "@/lib/navigation/routes";
+import { scheduledRunNotificationTarget } from "@/lib/navigation/scheduled-run-link";
 import { isAgentConversationId } from "@/lib/agent/agent-chat-turn-watch";
 import { feedAttentionTapTarget } from "@/lib/agent/feed-attention";
 import {
@@ -282,6 +283,8 @@ function resolveNotificationClickTarget(
   value: unknown,
   data: Record<string, unknown> | undefined,
 ): string {
+  const scheduledRunTarget = scheduledRunNotificationTarget(data);
+  if (scheduledRunTarget) return scheduledRunTarget;
   const followupTarget = calendarFollowupNotificationTapTarget(data);
   if (followupTarget) return followupTarget;
   const circleTarget = circleChatNotificationTarget(data);

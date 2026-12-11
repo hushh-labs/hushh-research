@@ -10,8 +10,10 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from uuid import NAMESPACE_URL, uuid5
 
+from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
 from hushh_mcp.services.pod_scheduled_contracts import (
     ExistingSchedule,
     ScheduleAccess,
@@ -27,8 +29,12 @@ from hushh_mcp.services.pod_scheduled_contracts import (
 )
 from hushh_mcp.services.pod_scheduled_journal import KIND as KIND
 from hushh_mcp.services.pod_scheduled_journal import MAX_SCHEDULES, ScheduledTaskJournal
+from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
 from hushh_mcp.services.pod_scheduled_recurrence import (
+    EDITABLE_RECURRING_CAPABILITIES,
+    apply_occurrence_exception,
     following_slot,
+    schedule_occurrence_options,
     scheduled_slot,
     set_scheduled_slot,
 )
@@ -51,7 +57,18 @@ class ScheduledTasks:
         self.delivery, self.admission, self.clock = delivery, admission, clock
         self.check_grant = check_grant
         self.journal = ScheduledTaskJournal(access, log, check_grant, clock)
-        self.runner = ScheduledTaskRunner(self.journal, capabilities, admission, self._offer)
+        self.notices = (
+            ScheduledRunNotices(self.journal, delivery)
+            if isinstance(delivery, SandboxScheduledDelivery)
+            else None
+        )
+        self.runner = ScheduledTaskRunner(
+            self.journal,
+            capabilities,
+            admission,
+            self._offer,
+            notices=self.notices,
+        )
 
     async def check(self) -> None:
         await self.access.check()
@@ -69,6 +86,11 @@ class ScheduledTasks:
         capability = self.capabilities.get(request.capability)
         if capability is None:
             raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
+        if (
+            request.missed_run_policy is not None
+            and request.capability not in EDITABLE_RECURRING_CAPABILITIES
+        ):
+            raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
         # Authored adapter scopes, never a caller assertion or a model result.
         grant = {**grant, "scopes": capability_scopes(capability)}
         await self.check()
@@ -82,7 +104,9 @@ class ScheduledTasks:
             {"grant": grant, "authorization_expires_at": request.authorization_expires_at}
         )
         # Requests persisted before weekday selection keep their exact retry identity.
-        fingerprint_exclude = {"weekdays"} if request.weekdays is None else None
+        fingerprint_exclude = {
+            key for key in ("weekdays", "missed_run_policy") if getattr(request, key) is None
+        }
         fingerprint = hashlib.sha256(
             request.model_dump_json(exclude=fingerprint_exclude).encode()
         ).hexdigest()
@@ -127,6 +151,11 @@ class ScheduledTasks:
                 "grant": grant,
                 "repeat": request.repeat,
                 **({"weekdays": request.weekdays} if request.weekdays is not None else {}),
+                **(
+                    {"missed_run_policy": request.missed_run_policy}
+                    if request.missed_run_policy is not None
+                    else {}
+                ),
                 "timezone": request.timezone,
                 "first_run_at": request.first_run_at,
                 "next_run_at": request.first_run_at,
@@ -193,6 +222,7 @@ class ScheduledTasks:
         *,
         confirmed: bool = False,
         run_at: int | None = None,
+        original_run_at: int | None = None,
         caller_check: Callable[[], Awaitable[None]] | None = None,
         caller_grant: dict | None = None,
     ) -> dict:
@@ -203,11 +233,21 @@ class ScheduledTasks:
             "skip_next",
             "run_now",
             "reschedule_next",
+            "skip_occurrence",
+            "reschedule_occurrence",
         }:
             raise ScheduleRefused("SCHEDULE_CONTROL_REFUSED")
-        if (operation == "reschedule_next") != (run_at is not None):
+        occurrence_change = operation in {"skip_occurrence", "reschedule_occurrence"}
+        if (operation in {"reschedule_next", "reschedule_occurrence"}) != (
+            run_at is not None
+        ) or occurrence_change != (original_run_at is not None):
             raise ScheduleRefused("SCHEDULE_CONTROL_REFUSED")
-        needs_delivery = operation in {"resume", "skip_next", "run_now", "reschedule_next"}
+        needs_delivery = occurrence_change or operation in {
+            "resume",
+            "skip_next",
+            "run_now",
+            "reschedule_next",
+        }
         if needs_delivery:
             self.delivery.require_ready()
             if not confirmed:
@@ -223,6 +263,11 @@ class ScheduledTasks:
                 raise ScheduleRefused("SCHEDULE_CANCELLATION_PENDING")
             if operation == "pause" and row["state"] == "running":
                 raise ScheduleRefused("SCHEDULE_ACTIVE_PAUSE_REFUSED")
+            if occurrence_change and original_run_at is not None:
+                if row["incarnation"] != self.access.incarnation:
+                    raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
+                apply_occurrence_exception(row, original_run_at, run_at, int(self.clock()))
+                return row
             if operation == "run_now":
                 if not getattr(self.capabilities.get(row["capability"]), "allow_run_now", True):
                     raise ScheduleRefused("SCHEDULE_RUN_NOW_REFUSED")
@@ -270,6 +315,7 @@ class ScheduledTasks:
                         due,
                         anchor_at=row["first_run_at"],
                         weekdays=row.get("weekdays"),
+                        monthly_rule=row.get("monthly_rule"),
                     )
 
                 # Both old and new readers calculate the successor from next_run_at.
@@ -376,5 +422,26 @@ class ScheduledTasks:
     async def get(self, schedule_id: str) -> dict:
         return await self.journal.get(schedule_id)
 
-    async def run(self, schedule_id: str, revision: int, occurrence: str) -> dict:
-        return await self.runner.run(schedule_id, revision, occurrence)
+    async def occurrence_options(self, schedule_id: str) -> dict:
+        rows, _ = await self.journal.snapshot()
+        row = rows.get(schedule_id)
+        if row is None or row["incarnation"] != self.access.incarnation:
+            raise ScheduleRefused("SCHEDULE_OCCURRENCE_REFUSED")
+        await self.journal.check_horizon(row)
+        return {
+            "schedule_id": schedule_id,
+            "revision": row["revision"],
+            "slots": [asdict(slot) for slot in schedule_occurrence_options(row, int(self.clock()))],
+        }
+
+    async def run(
+        self, schedule_id: str, revision: int, occurrence: str, *, notice_only: bool = False
+    ) -> dict:
+        if notice_only:
+            if self.notices:
+                await self.notices.publish(schedule_id, occurrence, after_revision=revision)
+            return await self.get(schedule_id)
+        result = await self.runner.run(schedule_id, revision, occurrence)
+        if self.notices and result["state"] != "paused":
+            await self.notices.publish(schedule_id, occurrence)
+        return result
