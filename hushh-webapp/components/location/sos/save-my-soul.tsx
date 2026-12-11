@@ -356,8 +356,6 @@ export function SaveMySoul() {
         if (sameArming) return;
         armedGrantIdsRef.current = grantIds;
         if (grantIds.length) {
-          // Merge into any active incident for this owner so a second alert
-          // never drops earlier grants while keeping the same startedAt on replay.
           const next = saveSosIncident({
             grantIds,
             startedAt: new Date().toISOString(),

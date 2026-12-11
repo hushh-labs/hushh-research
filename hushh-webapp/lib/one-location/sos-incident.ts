@@ -111,10 +111,7 @@ function laterIsoTimestamp(first: string, second: string): string {
   return Number.isFinite(secondMs) ? second : first;
 }
 
-/**
- * Overwrite the stored incident with an exact record. Use this only when
- * narrowing an active incident after a partial stop or server reconciliation.
- */
+/** Overwrite the stored incident when narrowing after a partial stop or reconciliation. */
 export function replaceSosIncident(incident: SosIncident): SosIncident {
   const record = normalizeIncident(incident);
   if (typeof window === "undefined") return record;
@@ -126,10 +123,7 @@ export function replaceSosIncident(incident: SosIncident): SosIncident {
   return record;
 }
 
-/**
- * Persist an SOS incident, merging deduplicated grant ids into any already-live
- * incident for the same owner so overlapping alerts never orphan earlier grants.
- */
+/** Merge same-owner grant ids into any active incident so overlapping alerts keep earlier grants. */
 export function saveSosIncident(incident: SosIncident): SosIncident {
   const incoming = normalizeIncident(incident);
   const existing = readStoredIncident();
@@ -141,9 +135,7 @@ export function saveSosIncident(incident: SosIncident): SosIncident {
   const addedGrant = mergedGrantIds.some((id) => !existingIds.has(id));
   const merged: SosIncident = {
     grantIds: mergedGrantIds,
-    // Keep the original timestamp when the same arming replays, but advance it
-    // when new grants join so a snapshot loaded before the second alert cannot
-    // prune the newly added ids.
+    // Keep startedAt on replay; advance on new grants so older snapshots cannot prune them.
     startedAt: addedGrant
       ? laterIsoTimestamp(existing.startedAt, incoming.startedAt)
       : existing.startedAt,
