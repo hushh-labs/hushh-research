@@ -96,6 +96,7 @@ export function DirectMessageSharedLedgerProvider({
   const ownerBundleInFlightRef = useRef<
     Map<string, Promise<InformationRequestBundle | null>>
   >(new Map());
+  const ownerBundleVersionsRef = useRef<Map<string, number>>(new Map());
 
   // --- Shared OneLocationStateResource state ---
   const [locationState, setLocationState] = useState<OneLocationState | null>(() =>
@@ -117,6 +118,7 @@ export function DirectMessageSharedLedgerProvider({
     consentDemandedRef.current = false;
     ownerBundlesRef.current.clear();
     ownerBundleInFlightRef.current.clear();
+    ownerBundleVersionsRef.current.clear();
     setConsentEntries([]);
     setConsentLoaded(false);
     setConsentLoading(false);
@@ -208,8 +210,10 @@ export function DirectMessageSharedLedgerProvider({
   );
 
   const refreshConsent = useCallback(async () => {
+    consentGenerationRef.current += 1;
     ownerBundlesRef.current.clear();
     ownerBundleInFlightRef.current.clear();
+    ownerBundleVersionsRef.current.clear();
     consentInFlightRef.current = null;
     setConsentRevision((rev) => rev + 1);
     await loadConsent({ force: true });
@@ -224,12 +228,16 @@ export function DirectMessageSharedLedgerProvider({
       if (inFlight) return inFlight;
 
       const gen = consentGenerationRef.current;
+      const bundleVersion = ownerBundleVersionsRef.current.get(bundleId) ?? 0;
       const promise = PersonProfileService.getInformationRequest({
         bundleId,
         vaultOwnerToken,
       })
         .then((bundle) => {
-          if (gen === consentGenerationRef.current) {
+          if (
+            gen === consentGenerationRef.current &&
+            (ownerBundleVersionsRef.current.get(bundleId) ?? 0) === bundleVersion
+          ) {
             ownerBundlesRef.current.set(bundleId, bundle);
           }
           return bundle;
@@ -246,6 +254,10 @@ export function DirectMessageSharedLedgerProvider({
   );
 
   const invalidateOwnerBundle = useCallback((bundleId: string) => {
+    ownerBundleVersionsRef.current.set(
+      bundleId,
+      (ownerBundleVersionsRef.current.get(bundleId) ?? 0) + 1,
+    );
     ownerBundlesRef.current.delete(bundleId);
     ownerBundleInFlightRef.current.delete(bundleId);
     setConsentRevision((rev) => rev + 1);
@@ -258,7 +270,11 @@ export function DirectMessageSharedLedgerProvider({
       if (!options?.force && locationInFlightRef.current) {
         return locationInFlightRef.current;
       }
-      if (!options?.force) {
+      if (options?.force) {
+        locationGenerationRef.current += 1;
+        locationInFlightRef.current = null;
+        OneLocationStateResource.invalidate(userId);
+      } else {
         const fresh = OneLocationStateResource.peek(userId);
         if (fresh?.data && !fresh.isStale) {
           setLocationState(fresh.data);
@@ -273,9 +289,6 @@ export function DirectMessageSharedLedgerProvider({
         setLocationLoading(true);
         setLocationError(null);
         try {
-          if (options?.force) {
-            OneLocationStateResource.invalidate(userId);
-          }
           const next = await OneLocationStateResource.load(userId, () =>
             OneLocationService.getState(vaultOwnerToken),
           );
@@ -306,44 +319,65 @@ export function DirectMessageSharedLedgerProvider({
     [loadLocation],
   );
 
-  const refreshLocation = useCallback(
-    () => loadLocation({ force: true }),
-    [loadLocation],
-  );
+  const refreshLocation = useCallback(() => {
+    locationGenerationRef.current += 1;
+    locationInFlightRef.current = null;
+    if (userId) {
+      OneLocationStateResource.invalidate(userId);
+    }
+    return loadLocation({ force: true });
+  }, [loadLocation, userId]);
 
   const applyOwnerGrant = useCallback(
     (grant: OneLocationGrant) => {
       if (!userId) return;
-      OneLocationStateResource.mergeOwnerGrant(
+      locationGenerationRef.current += 1;
+      locationInFlightRef.current = null;
+      setLocationLoading(false);
+
+      const baseState =
+        locationState ?? OneLocationStateResource.readPresentation(userId);
+      if (!baseState) {
+        OneLocationStateResource.invalidate(userId);
+        setLocationLoaded(false);
+        if (locationDemandedRef.current) {
+          void loadLocation({ force: true });
+        }
+        return;
+      }
+
+      const mergedIntoResource = OneLocationStateResource.mergeOwnerGrant(
         userId,
         grant,
-        locationState ?? undefined,
+        baseState,
       );
-      setLocationState((current) => {
-        if (!current) {
-          return OneLocationStateResource.readPresentation(userId);
-        }
-        const exists = current.ownerGrants.some((item) => item.id === grant.id);
-        return {
-          ...current,
-          ownerGrants: exists
-            ? current.ownerGrants.map((item) =>
-                item.id === grant.id ? { ...item, ...grant } : item,
-              )
-            : [grant, ...current.ownerGrants],
-        };
-      });
+      const exists = baseState.ownerGrants.some((item) => item.id === grant.id);
+      const nextState: OneLocationState = {
+        ...baseState,
+        ownerGrants: exists
+          ? baseState.ownerGrants.map((item) =>
+              item.id === grant.id ? { ...item, ...grant } : item,
+            )
+          : [grant, ...baseState.ownerGrants],
+      };
+      if (!mergedIntoResource) {
+        OneLocationStateResource.invalidate(userId);
+        OneLocationStateResource.write(userId, nextState);
+      }
+      setLocationState(nextState);
       setLocationLoaded(true);
     },
-    [locationState, userId],
+    [loadLocation, locationState, userId],
   );
 
   // Single thread-level subscription for consent mutations (no per-card focus storm).
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onConsentChanged = () => {
+      consentGenerationRef.current += 1;
       ownerBundlesRef.current.clear();
       ownerBundleInFlightRef.current.clear();
+      ownerBundleVersionsRef.current.clear();
       consentInFlightRef.current = null;
       setConsentRevision((rev) => rev + 1);
       if (consentDemandedRef.current) {
@@ -361,6 +395,7 @@ export function DirectMessageSharedLedgerProvider({
     if (typeof window === "undefined") return;
     const onFeedChanged = (event: Event) => {
       if (feedStateChangeReason(event) === "read") return;
+      locationGenerationRef.current += 1;
       if (userId) OneLocationStateResource.invalidate(userId);
       locationInFlightRef.current = null;
       if (locationDemandedRef.current) {
