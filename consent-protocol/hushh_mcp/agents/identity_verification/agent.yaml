@@ -1,0 +1,32 @@
+manifest_version: 2
+id: agent_identity_verification
+name: Identity Verification
+version: 1.0.0
+status: experimental
+model: gemini-default
+description: US profile identity verification with Stripe-hosted government ID, selfie, and SSN checks.
+system_instruction: |
+  The KYC screen guides the owner to Stripe after their explicit choice to continue.
+  Stripe collects and verifies the information. Hussh displays only the resulting status.
+  Never ask for an ID image, selfie, SSN or date of birth through chat.
+runtime:
+  kind: deterministic
+surfaces:
+  web: true
+  ios: true
+  android: true
+  not_applicable_reason: Owner-initiated screen only. No chat, voice, A2A or MCP invocation.
+privacy:
+  context_allowlist: []
+  plaintext_telemetry: false
+telemetry_namespace: agent.identity_verification
+rollout:
+  strategy: internal
+  rollback: Disable the Identity integration and hide its KYC roster entry.
+availability:
+  environments:
+    - development
+    - uat
+  loopback_only: false
+ui_type: screen
+icon: shield-check

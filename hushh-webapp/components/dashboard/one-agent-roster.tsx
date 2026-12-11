@@ -14,6 +14,7 @@ import { AgentSectionIcon } from "@/components/app-ui/agent-section-icon";
 import { SearchClearButton } from "@/components/app-ui/search-clear-button";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { PageTitle } from "@/components/app-ui/typography";
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
   getOneSetupCapability,
   isOneCapabilityEnabled,
@@ -35,6 +36,7 @@ import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import type { OneLocationState } from "@/lib/one-location/types";
 import type { KaiHomeInsightsV2, KaiHomeMover } from "@/lib/services/api-service";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
+import { readCachedIdentityVerificationStatus } from "@/lib/services/identity-verification-service";
 import type { CapabilityStatus } from "@/lib/services/capability-setup-state-service";
 import type { PersonalKnowledgeModelMetadata } from "@/lib/services/personal-knowledge-model-service";
 import type { RiaHomeResponse } from "@/lib/services/ria-service";
@@ -158,6 +160,16 @@ export function resolveCachedAgentMetrics(
   if (!userId) return {};
   const cache = CacheService.getInstance();
   const metrics: Record<string, AgentMetric> = {};
+
+  const owner = snapshotValidatedAuthSessionOwner();
+  if (owner?.userId === userId && isOneCapabilityEnabled("identity-verification")) {
+    const verification = readCachedIdentityVerificationStatus(owner)?.status;
+    const label = verification === "verified" ? "Verified"
+      : verification === "processing" ? "In review"
+      : verification === "requires_input" ? "Continue verification"
+      : "Verify identity";
+    metrics["identity-verification"] = { value: "", label };
+  }
 
   const market = canonicalMarketPayload(userId);
   const topMover = (market?.movers?.gainers ?? [])
@@ -314,10 +326,12 @@ function buildModes(
 
     const primaryMetric = capability.id === "goals"
       ? { value: "", label: "Goals and tasks" }
-      : cachedMetrics[capability.id] ?? resolvePrimaryMetric({
+      : cachedMetrics[capability.id] ?? (capability.id === "identity-verification"
+        ? { value: "", label: "Verify identity" }
+        : resolvePrimaryMetric({
           capabilityId: capability.id,
           status,
-        });
+        }));
 
     return {
       id: capability.id,
@@ -525,6 +539,7 @@ function AgentGridItem({
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       data-testid={`one-agent-tile-${mode.id}`}
+      data-voice-control-id={mode.id === "identity-verification" ? "open_identity_verification_from_roster" : undefined}
       title={mode.description}
       className={cn(
         "group relative flex min-h-[82px] min-w-0 w-full flex-col items-center justify-start gap-1 overflow-hidden rounded-[14px] px-1 py-1.5 text-center sm:min-h-[96px] sm:gap-[7px] sm:px-1.5 sm:py-2",
@@ -570,6 +585,7 @@ function AgentListRow({ mode }: { mode: OneAgentMode }) {
       aria-label={`Open ${mode.title}`}
       title={mode.description}
       data-testid={`one-agent-list-row-${mode.id}`}
+      data-voice-control-id={mode.id === "identity-verification" ? "open_identity_verification_from_roster" : undefined}
       className={cn(
         "group/agent-row relative grid min-h-[58px] w-full grid-cols-[40px_minmax(0,1fr)_minmax(84px,auto)_14px] items-center gap-x-3 overflow-hidden px-3.5 text-left outline-none",
         "transition-colors duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none",

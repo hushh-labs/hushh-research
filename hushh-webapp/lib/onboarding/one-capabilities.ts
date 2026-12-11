@@ -280,6 +280,17 @@ export const ONE_CAPABILITIES: readonly OneCapability[] = [
     requiresVault: true,
   },
   {
+    id: "identity-verification",
+    agentId: "agent_identity_verification",
+    title: "KYC",
+    description: "Verify your identity through Stripe.",
+    href: ROUTES.ONE_IDENTITY_VERIFICATION,
+    icon: customCapabilityIcon(KycAgentIcon),
+    tone: "email",
+    group: "access",
+    availability: "non-production",
+  },
+  {
     id: "pkm",
     // Memory is a direct private-agent surface, not Marketplace delegation.
     agentId: null,

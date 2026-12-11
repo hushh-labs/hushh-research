@@ -2743,6 +2743,91 @@
       "action_ids": [],
       "authorities": {
         "actions": [],
+        "data": [],
+        "invocation": []
+      },
+      "availability": {
+        "enable_flag": null,
+        "environments": [
+          "development",
+          "uat"
+        ],
+        "loopback_only": false
+      },
+      "capabilities": {},
+      "credential_policy": {
+        "allowed": [
+          "hushh_managed_vertex"
+        ],
+        "default": "hushh_managed_vertex"
+      },
+      "description": "US profile identity verification with Stripe-hosted government ID, selfie, and SSN checks.",
+      "evaluations": [],
+      "failure_states": [],
+      "icon": "shield-check",
+      "id": "agent_identity_verification",
+      "inputs": [],
+      "legacy_ids": [],
+      "manifest_path": "consent-protocol/hushh_mcp/agents/identity_verification/agent.yaml",
+      "manifest_version": 2,
+      "model": "gemini-default",
+      "name": "Identity Verification",
+      "native_requirements": [],
+      "one_exposure": null,
+      "optional_scopes": [],
+      "outputs": [],
+      "owner": "backend",
+      "parent": "agent_one",
+      "performance": {
+        "latency_p95_ms": 30000,
+        "max_output_tokens": 4096
+      },
+      "pkm": {
+        "behavior": "none",
+        "mutation_contract": null
+      },
+      "privacy": {
+        "context_allowlist": [],
+        "plaintext_telemetry": false
+      },
+      "prompt_reference": null,
+      "required_scopes": [],
+      "rollout": {
+        "kill_switch": null,
+        "rollback": "Disable the Identity integration and hide its KYC roster entry.",
+        "strategy": "internal"
+      },
+      "runtime": {
+        "adk_mode": "single_turn",
+        "factory": null,
+        "kind": "deterministic",
+        "transport": [
+          "in_process"
+        ]
+      },
+      "side_effects": [],
+      "status": "experimental",
+      "subagents": [],
+      "surfaces": {
+        "a2a": false,
+        "android": true,
+        "chat": false,
+        "ios": true,
+        "mcp": false,
+        "not_applicable_reason": "Owner-initiated screen only. No chat, voice, A2A or MCP invocation.",
+        "voice": false,
+        "web": true
+      },
+      "system_instruction_sha256": "b5fbcb928a090b61271f92e77ba72168c550930f7b5f962bee399fa1343f1b8f",
+      "telemetry_namespace": "agent.identity_verification",
+      "tools": [],
+      "ui_type": "screen",
+      "version": "1.0.0"
+    },
+    {
+      "action_ids": [],
+      "authorities": {
+        "actions": [],
         "data": [
           "consented_financial_projection"
         ],

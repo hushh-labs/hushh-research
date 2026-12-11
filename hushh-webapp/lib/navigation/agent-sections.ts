@@ -62,6 +62,11 @@ const AGENT_SECTION_OVERRIDES: Record<
     screenId: "gmail",
     voiceRouteActionId: "route.profile_receipts",
   },
+  "identity-verification": {
+    routeFamily: "one",
+    bottomNavScope: "one",
+    screenId: "identity_verification",
+  },
   location: {
     routeFamily: "one",
     bottomNavScope: "one",

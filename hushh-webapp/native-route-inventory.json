@@ -1,7 +1,7 @@
 {
   "generated_at": "2026-11-26",
-  "total_routes": 151,
-  "native_required_routes": 121,
+  "total_routes": 152,
+  "native_required_routes": 122,
   "excluded_routes": 30,
   "routes": [
     {
@@ -420,6 +420,20 @@
       "initialRoute": "/login?redirect=%2Fone%2Fgmail",
       "expectedMarker": "native-route-gmail",
       "expectedRoute": "/one/gmail",
+      "autoReviewerLogin": true,
+      "expectedAuth": "authenticated",
+      "allowedDataStates": [
+        "loaded",
+        "empty-valid",
+        "unavailable-valid"
+      ]
+    },
+    {
+      "route": "/one/identity-verification",
+      "classification": "native-required-functional",
+      "initialRoute": "/login?redirect=%2Fone%2Fidentity-verification",
+      "expectedMarker": "native-route-identity-verification",
+      "expectedRoute": "/one/identity-verification",
       "autoReviewerLogin": true,
       "expectedAuth": "authenticated",
       "allowedDataStates": [
