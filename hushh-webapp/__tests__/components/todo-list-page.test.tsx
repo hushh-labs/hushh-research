@@ -499,6 +499,25 @@ describe("TodoListPage row actions", () => {
     expect(screen.queryByRole("dialog", { name: "Task sources" })).toBeNull();
   });
 
+  it("keeps a schedule read failure distinct from a confirmed locked session", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+    try {
+      vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
+      vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue(
+        { hostingMode: "hussh_pods" } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>,
+      );
+      vi.spyOn(PodScheduledTasksClient.prototype, "status")
+        .mockRejectedValueOnce(new Error("SCHEDULE_REQUEST_FAILED"))
+        .mockRejectedValueOnce(new Error("PRIVATE_AGENT_UNLOCK_REQUIRED"));
+      render(<TodoListPage />);
+      expect(await screen.findByText("Scheduled runs couldn’t load. Refresh to try again.")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Refresh scheduled runs" }));
+      expect(await screen.findByText("Unlock your private agent to view scheduled runs.")).toBeVisible();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not read private schedules for a conflicting native Firebase session", async () => {
     mocks.native = true;
     mocks.search = "scheduled=1";

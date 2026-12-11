@@ -131,6 +131,7 @@ def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
 @pytest.mark.asyncio
 async def test_schedule_journal_incremental_cursor_seals_history_and_tracks_head_sequence(
     scheduled_tasks,
+    monkeypatch,
 ):
     world = scheduled_tasks
     grant = {"subject_id": "browser", "version": 1}
@@ -172,6 +173,28 @@ async def test_schedule_journal_incremental_cursor_seals_history_and_tracks_head
     assert third_seq == 3
     record_reads = [key for key in store_reads if "records/" in key]
     assert len(record_reads) == 1 and "000000000003" in record_reads[0]
+
+    # Restart with a valid but large unrelated record in the shared log.
+    from hushh_mcp.services import pod_scheduled_journal as journal
+
+    monkeypatch.setattr(journal, "MAX_LOG_BYTES", 8192)
+    await peer_writer.append("chat_turn_v1", {"text": "a" * 16384})
+    cold = journal.ScheduledTaskJournal(
+        access=world.runtime.access,
+        log=world.log,
+        check_grant=world.runtime.check_grant,
+        clock=world.runtime.clock,
+    )
+    rows, sequence = await cold.snapshot()
+    assert (rows, sequence) == (first_rows, 4)
+    assert len(cold._sealed_history) <= journal.MAX_LOG_BYTES
+
+    # A journal-owned oversize row still fails closed and cannot advance the cursor.
+    cursor, sealed = cold._cursor, cold._sealed_history
+    await peer_writer.append(journal.WAKE_BUDGET_RECORD_KIND, {"text": "b" * 16384})
+    with pytest.raises(journal.ScheduleRefused, match="SCHEDULE_HISTORY_LIMIT"):
+        await cold.snapshot()
+    assert (cold._cursor, cold._sealed_history) == (cursor, sealed)
 
 
 def test_chat_file_schedule_review_only_returns_normalized_time():

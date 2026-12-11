@@ -225,7 +225,7 @@ async def list_tasks(
         # A fixed source label and line locate the failing call. No messages, paths or locals.
         site, line = "unknown", 0
         for frame, lineno in traceback.walk_tb(exc.__traceback__):
-            source = _READ_SOURCES.get(frame.f_globals.get("__name__"))
+            source = _READ_SOURCES.get(frame.f_globals.get("__name__", ""))
             if source is not None:
                 site, line = source, lineno
         kind = type(exc).__name__

@@ -139,10 +139,12 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
       .then((value) => {
         if (current() && value) setReview({ client, status: value });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (current()) {
           setMessage(
-            "Connect and unlock your cloud agent to view scheduled tasks.",
+            error instanceof Error && error.message === "PRIVATE_AGENT_UNLOCK_REQUIRED"
+              ? "Unlock your private agent to view scheduled runs."
+              : "Scheduled runs couldn’t load. Refresh to try again.",
           );
         }
       })
