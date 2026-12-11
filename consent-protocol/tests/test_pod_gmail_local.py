@@ -353,3 +353,29 @@ def test_gmail_singletons_bind_pod_connection_in_personal_sandbox_and_project_mo
     monkeypatch.delenv("HUSSH_SANDBOX_PROFILE", raising=False)
     assert type(get_gmail_receipts_service()) is GmailReceiptsService
     assert type(get_gmail_labels_drafts_settings_service()._gmail) is GmailReceiptsService
+
+
+async def test_labels_drafts_service_requests_manage_token_for_pod_writes(agent):
+    from hushh_mcp.services.gmail_labels_drafts_settings_service import (
+        _GMAIL_COMPOSE_SCOPE,
+        _GMAIL_MODIFY_SCOPE,
+        _GMAIL_READONLY_SCOPE,
+        GmailLabelsDraftsSettingsService,
+    )
+
+    _log, tokens, _google = agent
+    store.set_active_connector_credentials(
+        {
+            "gmail": h.credential(
+                "gmail",
+                (_GMAIL_READONLY_SCOPE, _GMAIL_MODIFY_SCOPE),
+            )
+        }
+    )
+    svc = GmailLabelsDraftsSettingsService(
+        gmail=PodGmailConnection(h.OWNER_UID, token_source=tokens)
+    )
+    await svc._token_for_scope(user_id=h.OWNER_UID, required_scope=_GMAIL_COMPOSE_SCOPE)
+    assert tokens.asks[-1][:2] == ("gmail", "manage")
+    await svc._token_for_scope(user_id=h.OWNER_UID, required_scope=_GMAIL_READONLY_SCOPE)
+    assert tokens.asks[-1][:2] == ("gmail", "read")
