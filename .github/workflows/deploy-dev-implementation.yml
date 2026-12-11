@@ -1002,6 +1002,7 @@ jobs:
         shell: bash
         env:
           HUSSH_EXPECTED_POD_TAG: dev-${{ steps.resolve-sha.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED: ${{ vars.HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED || 'false' }}
         run: |
           set -euo pipefail
           bash scripts/deploy/reconcile-sandbox-cluster.sh
