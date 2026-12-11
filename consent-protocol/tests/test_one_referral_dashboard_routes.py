@@ -6,7 +6,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -36,6 +36,53 @@ def test_dashboard_reads_require_auth_before_storage(app, monkeypatch, path):
     response = TestClient(app).get(f"/api/one/referrals/{path}")
     assert response.status_code == 401
     read.assert_not_called()
+
+
+def test_referral_stream_refuses_unhealthy_listener_before_opening(app, monkeypatch):
+    app.dependency_overrides[routes.require_firebase_auth] = lambda: "verified-owner"
+    monkeypatch.setattr(routes, "get_referral_listener_state", lambda: (False, 0))
+    response = TestClient(app).get("/api/one/referrals/events")
+    assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_referral_stream_resyncs_after_subscribe_and_closes_on_listener_loss(monkeypatch):
+    import asyncio
+
+    from api import referral_listener as listener
+
+    monkeypatch.setattr(listener, "_queues", {})
+    monkeypatch.setattr(listener, "_queues_lock", asyncio.Lock())
+    monkeypatch.setattr(listener, "_serving_loop", asyncio.get_running_loop())
+    monkeypatch.setattr(listener, "_listener_active", True)
+    monkeypatch.setattr(listener, "_listener_generation", 0)
+    stream = routes._referral_event_stream(
+        "verified-owner", SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    )
+    assert (await anext(stream))["event"] == "ready"
+    assert "verified-owner" in listener._queues
+    # This second authenticated reread covers an update during connection setup.
+    assert (await anext(stream))["event"] == "referral_changed"
+    listener._set_listener_active(False)
+    listener._set_listener_active(True)
+    # The queued loss signal must not close a new subscriber after recovery.
+    recovered = routes._referral_event_stream(
+        "verified-owner", SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    )
+    assert (await anext(recovered))["event"] == "ready"
+    assert (await anext(recovered))["event"] == "referral_changed"
+    await asyncio.sleep(0)
+    queues = list(listener._queues["verified-owner"])
+    old_queue = next(queue for queue in queues if not queue.empty())
+    # Even if the bounded queue evicts its loss signal, generation detects it.
+    for _ in range(listener._QUEUE_MAXSIZE):
+        listener._push("verified-owner", {"reason": "changed"})
+    assert all(item.get("listener_unavailable") is not True for item in old_queue._queue)
+    with pytest.raises(StopAsyncIteration):
+        await anext(stream)
+    assert (await anext(recovered))["event"] == "referral_changed"
+    await recovered.aclose()
+    assert not listener._queues
 
 
 def test_referral_rotation_requires_auth_and_uses_only_the_verified_owner(app, monkeypatch):

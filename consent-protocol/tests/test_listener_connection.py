@@ -74,6 +74,84 @@ class _ListenerPool(_Pool):
 
 
 @pytest.mark.asyncio
+async def test_referral_legacy_connection_loss_wakes_without_waiting_an_hour():
+    from api import referral_listener
+
+    connection = _ListenerConnection()
+    waiting = asyncio.create_task(referral_listener._wait_for_referral_connection(connection))
+    await asyncio.sleep(0)
+    connection.terminate()
+    with pytest.raises(ConnectionError, match="Referral LISTEN session"):
+        await asyncio.wait_for(waiting, 1)
+    assert not connection.termination_callbacks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isolation", [False, True])
+async def test_referral_listener_detects_half_open_connection(monkeypatch, isolation):
+    from unittest.mock import AsyncMock
+
+    from api import referral_listener as listener
+    from db import listener_connection as database
+
+    monkeypatch.setattr(database, "listener_isolation_enabled", lambda: isolation)
+    monkeypatch.setattr(database, "_shared_listener_owners", {})
+    monkeypatch.setattr(listener, "_HEALTH_INTERVAL_SECONDS", 0.01)
+    pool = _ListenerPool()
+    connection = await database.acquire_listener_connection(pool)
+    physical = connection.session.connection if isolation else connection
+    physical.fetchval = AsyncMock(side_effect=ConnectionError("half-open"))
+    try:
+        with pytest.raises(ConnectionError, match="half-open"):
+            await asyncio.wait_for(listener._wait_for_referral_connection(connection), 1)
+    finally:
+        await database.release_listener_connection(pool, connection)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isolation", [False, True])
+async def test_referral_listener_recovers_after_pool_failure_and_connection_loss(
+    monkeypatch, isolation
+):
+    from unittest.mock import AsyncMock
+
+    from api import referral_listener as listener
+    from db import listener_connection as database
+
+    first_pool, second_pool = _ListenerPool(), _ListenerPool()
+    get_pool = AsyncMock(side_effect=[RuntimeError("unavailable"), first_pool, second_pool])
+    monkeypatch.setattr("db.connection.get_pool", get_pool)
+    monkeypatch.setattr(database, "listener_isolation_enabled", lambda: isolation)
+    monkeypatch.setattr(database, "_shared_listener_owners", {})
+    monkeypatch.setattr(listener, "_listener_active", False)
+    monkeypatch.setattr(listener, "_serving_loop", None)
+    monkeypatch.setattr(listener, "_queues", {})
+    monkeypatch.setattr(listener, "_RETRY_SECONDS", 0.01)
+    task = asyncio.create_task(listener.run_referral_listener())
+    queue = None
+    try:
+
+        async def subscribed(pool):
+            while not any(listener.CHANNEL in conn.callbacks for conn in pool.holders):
+                await asyncio.sleep(0.001)
+            return next(conn for conn in pool.holders if listener.CHANNEL in conn.callbacks)
+
+        connection = await asyncio.wait_for(subscribed(first_pool), 1)
+        assert listener.get_referral_listener_status()["active"]
+        queue = listener.get_referral_queue("owner")
+        connection.terminate()
+        assert await asyncio.wait_for(queue.get(), 1) == {"listener_unavailable": True}
+        await asyncio.wait_for(subscribed(second_pool), 1)
+        assert listener.get_referral_listener_status()["active"]
+        assert get_pool.await_count >= 3
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if queue is not None:
+            await listener.release_referral_queue("owner", queue)
+
+
+@pytest.mark.asyncio
 @pytest.mark.feature_auth_reliability
 @pytest.mark.trace_loop
 @pytest.mark.parametrize("isolation", [False, True])

@@ -20,7 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sse_starlette.sse import EventSourceResponse
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.referral_listener import get_referral_queue, release_referral_queue
+from api.referral_listener import (
+    get_referral_listener_state,
+    get_referral_queue,
+    release_referral_queue,
+)
 from hushh_mcp.operons.referral_scoring.weekly_cutoff import next_weekly_cutoff
 from hushh_mcp.services import one_referral_circle_service as circle_wars
 from hushh_mcp.services.one_referral_activity_service import (
@@ -484,12 +488,17 @@ async def _referral_event_stream(user_id: str, request: Request):
     stream can never become a second, quieter place where that decision is made.
     """
     queue = get_referral_queue(user_id)
-    # Tells the client the stream is live, so it can stop polling immediately
-    # rather than after one more interval.
     try:
+        active, generation = get_referral_listener_state()
+        if not active:
+            return
         yield {"event": "ready", "data": json.dumps({"channel": "referrals"})}
+        # The queue is now registered: recover writes racing connection setup.
+        # Older clients refresh at response headers, before this subscription.
+        yield {"event": "referral_changed", "data": json.dumps({"reason": "resync"})}
         while True:
-            if await request.is_disconnected():
+            active, current_generation = get_referral_listener_state()
+            if not active or current_generation != generation or await request.is_disconnected():
                 break
             try:
                 message = await asyncio.wait_for(queue.get(), timeout=_HEARTBEAT_SECONDS)
@@ -500,6 +509,11 @@ async def _referral_event_stream(user_id: str, request: Request):
                 }
                 continue
 
+            if (
+                message.get("listener_unavailable")
+                or get_referral_listener_state()[1] != generation
+            ):
+                break
             yield {
                 "event": "referral_changed",
                 "data": json.dumps({"reason": message.get("reason", "changed")}),
@@ -521,6 +535,8 @@ async def referral_events(
     the token rather than by anything in the URL: a stream keyed on a path
     parameter is a stream someone can point at another person.
     """
+    if not get_referral_listener_state()[0]:
+        raise HTTPException(status_code=503, detail="Referral live updates unavailable")
     return EventSourceResponse(
         _referral_event_stream(firebase_uid, request),
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
