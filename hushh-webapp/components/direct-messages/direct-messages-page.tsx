@@ -655,6 +655,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   const routeSelection = JSON.stringify([userId ?? null, requestedPersonRef ? "person" : "conversation", requestedPersonRef || requestedConversationId]);
   const draftScope = routeSelection;
+  const sharedSendVisit = useMemo(() => ({ active: false }), [routeSelection, user, lane, resolvingSelection]);
+  useLayoutEffect(() => {
+    sharedSendVisit.active = true;
+    return () => { sharedSendVisit.active = false; };
+  }, [sharedSendVisit]);
   useEffect(() => {
     if (requestedPersonRef || requestedConversationId) setLane("people");
     else if (restoredLane) setLane(restoredLane);
@@ -812,6 +817,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setDraft(drafts.current.get(draftScope) ?? ""); setAttachment(attachmentDrafts.current.get(draftScope) ?? null); setSending(sendingSelections.current.has(draftScope));
     setReplyingTo(replyDrafts.current.get(draftScope) ?? null); setEditingMessage(null); setEditingContent(""); setDeleteRequest(null); setChatDeleteRequest(null);
     setMessageActionError(null); setComposerError(null); setOpenMessageMenu(null); reactionPickerTarget.current = null; setOpenReactionPicker(null); setActiveMessageActions(null);
+    setShareDialogMode(null);
     cacheSession.current = ownerId ? DirectMessagesResourceService.beginRequest(ownerId) : null;
     const cached = ownerId && selectedRouteKey ? DirectMessagesResourceService.readThread(ownerId, selectedRouteKey) : null;
     const known = inboxRef.current.find((item) => requestedConversationId ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef);
@@ -1618,16 +1624,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     clientMessageId: string,
   ) => {
     const recipientPersonRef = thread.peerPersonRef ?? requestedPersonRef;
-    if (!user || !userId || !recipientPersonRef) {
+    if (!user || !userId || !recipientPersonRef || !canCompose) {
       throw new Error("Open a connected conversation to send this request.");
     }
+    const generation = selectionGeneration.current;
+    const assertCurrentSelection = () => {
+      if (!sharedSendVisit.active || generation !== selectionGeneration.current || ownerRef.current !== userId ||
+          selectionRef.current !== routeSelection || !readAdmission.current.admitted ||
+          readAdmission.current.resolvingSelection || readAdmission.current.lane !== "people") {
+        throw new DOMException("The conversation changed. Open the original chat to check your request.", "AbortError");
+      }
+    };
+    assertCurrentSelection();
     const idToken = await user.getIdToken();
+    assertCurrentSelection();
     const result = await DirectMessagesService.sendMessage({
       idToken,
       content: opaqueContent,
       recipientPersonRef,
       clientMessageId,
     });
+    assertCurrentSelection();
     atBottomRef.current = true;
     setAtBottom(true);
     loadGeneration.current += 1;
@@ -1662,6 +1679,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const href = await resolveDirectMessageHref({
       conversationId: result.conversation.id,
     }).catch(() => null);
+    assertCurrentSelection();
     if (href) {
       const destinationScope = JSON.stringify([
         userId,
