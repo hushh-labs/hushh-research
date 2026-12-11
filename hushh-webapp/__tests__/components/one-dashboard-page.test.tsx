@@ -225,11 +225,11 @@ describe("OneDashboardPage", () => {
     expect(label).toHaveTextContent(count === null ? "checking" : count === 1 ? "action" : "actions");
   });
 
-  it("keeps unfinished Finance actionable after root onboarding is dismissed", () => {
+  it("opens Finance directly in one tap after root onboarding is dismissed or skipped", () => {
     const userId = "dashboard-dismissed-user";
     OneSetupCompletionHintService.markResolved(userId); // dismissed
 
-    render(
+    const { rerender } = render(
       <OneDashboardPage
         userId={userId}
         capabilityStatusById={buildStatusMap({
@@ -238,12 +238,25 @@ describe("OneDashboardPage", () => {
       />,
     );
 
-    // Root onboarding completion is not Finance completion. The resolver's
-    // actionable state must still lead to the bounded Finance setup workspace.
-    const financeLink = screen.getByRole("link", { name: "Open Finance" });
-    expect(financeLink.getAttribute("href")).toBe(
-      financeSetupFromOne,
+    // Once root setup is dismissed, tapping Finance opens the live workspace
+    // directly in one tap like Calendar, Mail, and Location instead of hijacking
+    // into /one/setup/finance.
+    expect(
+      screen.getByRole("link", { name: "Open Finance" }).getAttribute("href"),
+    ).toBe(ROUTES.KAI_HOME);
+
+    // Intentionally skipping Finance setup also opens /one/kai directly with no redirect loop.
+    rerender(
+      <OneDashboardPage
+        userId="dashboard-skipped-finance-user"
+        capabilityStatusById={buildStatusMap({
+          finance: { state: "skipped" },
+        })}
+      />,
     );
+    expect(
+      screen.getByRole("link", { name: "Open Finance" }).getAttribute("href"),
+    ).toBe(ROUTES.KAI_HOME);
   });
 
   it("does not put a setup progress tile above the roster", () => {

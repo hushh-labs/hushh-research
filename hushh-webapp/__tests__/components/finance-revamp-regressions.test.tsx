@@ -919,4 +919,47 @@ describe("Finance revamp regressions", () => {
     render(<HoldingGainLoss holding={lossHolding} showPercentage />);
     expect(screen.getByText("−$1,452.00 · −7.36%")).toBeInTheDocument();
   });
+
+  it("renders a calm Public research view connect-portfolio banner for zero-holding stock analysis and hides it when personalized", () => {
+    const baseEntry: AnalysisHistoryEntry = {
+      ticker: "AAPL",
+      timestamp: "2026-12-12T00:00:00Z",
+      decision: "BUY",
+      confidence: 0.84,
+      consensus_reached: true,
+      final_statement: "Buy on recurring cash flow durability.",
+      raw_card: {
+        context_integrity: {
+          pkm_context_present: false,
+          renaissance_context_present: true,
+          personalization_tier: "public_only",
+        },
+        pkm_context: { holdings_count: 0 },
+      },
+    };
+    const { rerender } = render(<AnalysisSummaryView entry={baseEntry} showHeader={false} />);
+    expect(screen.getByTestId("analysis-public-only-upsell")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Connect portfolio/i })).toHaveAttribute(
+      "href",
+      "/one/kai/import",
+    );
+
+    rerender(
+      <AnalysisSummaryView
+        entry={{
+          ...baseEntry,
+          raw_card: {
+            context_integrity: {
+              pkm_context_present: true,
+              renaissance_context_present: true,
+              personalization_tier: "portfolio_personalized",
+            },
+            pkm_context: { holdings_count: 12 },
+          },
+        }}
+        showHeader={false}
+      />,
+    );
+    expect(screen.queryByTestId("analysis-public-only-upsell")).toBeNull();
+  });
 });

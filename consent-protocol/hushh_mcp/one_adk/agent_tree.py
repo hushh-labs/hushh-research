@@ -2776,8 +2776,19 @@ def _investor_runtime_instruction(context: Any) -> str:
 def _finance_runtime_instruction(context: Any) -> str:
     getter = getattr(getattr(context, "state", None), "get", None)
     report = resolve_request_secret(getter(STATE_NWS_REPORT) if callable(getter) else None)
+    surface = str(getter(STATE_EXECUTION_SURFACE) if callable(getter) else "").strip().lower()
+    typed_chat_override = (
+        "\n\nTYPED CHAT FORMAT: When responding in typed text chat rather than spoken voice "
+        "mode, ignore the 40-word spoken limit above. Provide clear, scannable markdown "
+        "bullets and exact numbers from tools or the consented projection, and answer "
+        f"direct price or headline requests immediately with {MARKET_QUOTES_TOOL_NAME} / "
+        f"{TICKER_NEWS_TOOL_NAME} without extra subagent hops."
+        if surface != "voice"
+        else ""
+    )
     return (
         str(_KAI_MANIFEST.system_instruction)
+        + typed_chat_override
         + FINANCE_MARKET_GROUNDING_RULE
         + _bounded_finance_context(context)
         + (
@@ -2931,6 +2942,8 @@ def _one_roster_tools(
         show_portfolio_card,
         show_portfolio_upload,
         show_market_gainers,
+        get_market_quotes,
+        get_ticker_news,
         AgentTool(agent=_build_finance_agent(model=specialist_model)),
         ask_email_agent,
         ask_documents_agent,
