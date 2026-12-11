@@ -162,19 +162,23 @@ def compose_summary(
 ) -> str:
     """The line when the model's own is missing or unfinished: only facts the mail proved.
 
-    "Asked by Acme Corp · Rs. 8,400 · Due 15 December". When the mail states no amount and no date it
-    says so, which is itself the truth the owner needs ("no amount or date was given").
+    "Asked by Acme Corp for Rs. 8,400, due 15 December." It is one finished sentence, never a row of
+    fragments. When the mail states no amount and no date it says so, which is itself the truth the owner
+    needs ("no amount or date was given").
     """
     who = " ".join(person.split())[:40] or "Someone"
     lead = f"{'Promised' if kind == 'follow_up' else 'Asked'} by {who}"
-    facts = [*amounts]
+    if amounts:
+        lead += " for " + " and ".join(amounts)
+    when: list[str] = []
     if term:
-        facts.append(term)
+        when.append(term)
     if due_label:
-        facts.append(due_label)
-    if not facts:
-        facts.append("No amount or date stated")
-    return clip_at_boundary(" · ".join([lead, *facts]), SUMMARY_MAX)
+        label = " ".join(due_label.split())
+        when.append(label[:1].lower() + label[1:])
+    if not amounts and not when:
+        return clip_at_boundary(f"{lead}, with no amount or date stated.", SUMMARY_MAX)
+    return clip_at_boundary(", ".join([lead, *when]) + ".", SUMMARY_MAX)
 
 
 def compose_reason(*, person: str, kind: str, asked_on: date, due_label: str | None) -> str:
