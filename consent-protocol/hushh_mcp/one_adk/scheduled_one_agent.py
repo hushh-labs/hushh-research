@@ -11,7 +11,11 @@ from hushh_mcp.services.pod_scheduled_checkpoint import ScheduledOneResult
 
 
 def build_scheduled_one_agent(
-    *, model: Any, consent_bundle_lookup=None, require_function_call: bool = False
+    *,
+    model: Any,
+    consent_bundle_lookup=None,
+    require_function_call: bool = False,
+    memory_available: bool | None = None,
 ) -> LlmAgent:
     # Keep import-time registration and route composition independent of this
     # optional task execution head. The ordinary constructor owns every tool,
@@ -24,6 +28,7 @@ def build_scheduled_one_agent(
         execution_mode="task",
         output_schema=ScheduledOneResult,
         consent_bundle_lookup=consent_bundle_lookup,
+        memory_available=memory_available,
     )
     if require_function_call:
         # Task-mode prose ends the Gemini turn without an ADK result. Keep every

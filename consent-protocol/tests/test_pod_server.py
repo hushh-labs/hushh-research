@@ -522,6 +522,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/circle-rules/preview",
         "/api/one/pod/circle-rules/{rule_id}",
         "/api/one/pod/circle-rules/{rule_id}/toggle",
+        "/api/one/pod/goals-plan",
         "/api/one/pod/conversation/{conversation_id}/close",
         "/api/one/pod/memory/status",
         "/api/one/pod/memory/rewrite",

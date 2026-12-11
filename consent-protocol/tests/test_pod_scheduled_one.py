@@ -499,3 +499,314 @@ async def test_fleet_alias_change_cannot_change_an_approved_scheduled_model(
     with pytest.raises(ScheduleRefused, match="SCHEDULE_MODEL_CHANGED"):
         await one_scheduler.task.runtime.run(*delivery)
     build.assert_not_called()
+
+
+async def test_sleeping_scheduled_run_hydrates_wiki_memory_and_goals_with_zero_checkpoint_residue(
+    one_scheduler, monkeypatch
+):
+    from hushh_mcp.one_adk import request_secrets, text_runtime, wiki_recall_tools
+    from hushh_mcp.services import pod_memory_service
+    from hushh_mcp.services.pod_goals_projection import write_pod_goals_projection
+
+    world = one_scheduler
+    log = world.task.world.log
+    owner_uid = world.task.runtime.access.owner_id
+    pod_id = world.task.runtime.access.pod_id
+
+    await write_pod_goals_projection(
+        log,
+        hushh_id=pod_id,
+        owner_user_id=owner_uid,
+        payload={
+            "goals": [
+                {
+                    "id": "goal_q1_launch",
+                    "title": "Close Q1 design partner pilot",
+                    "outcome": "Signed pilot receipt and onboarding complete",
+                    "status": "active",
+                    "target_date": "2027-01-31",
+                    "task_ids": ["todo_step_1", "todo_step_2"],
+                    "revision": 2,
+                    "updated_at": "2026-12-10T10:00:00Z",
+                }
+            ],
+            "tasks": [
+                {
+                    "id": "todo_step_1",
+                    "title": "Send security architecture brief",
+                    "status": "done",
+                    "due_at": None,
+                    "revision": 1,
+                    "updated_at": "2026-12-10T09:00:00Z",
+                },
+                {
+                    "id": "todo_step_2",
+                    "title": "Confirm Thursday walkthrough agenda",
+                    "status": "pending",
+                    "due_at": "2026-12-12T17:00:00Z",
+                    "revision": 1,
+                    "updated_at": "2026-12-10T10:00:00Z",
+                },
+            ],
+            "source_updated_at": "2026-12-10T10:00:00Z",
+        },
+    )
+
+    synthetic_memory = SimpleNamespace(search_memory=AsyncMock())
+    monkeypatch.setattr(pod_memory_service, "resolve_pod_memory_service", lambda: synthetic_memory)
+    monkeypatch.setattr(
+        text_runtime,
+        "_memory_digest",
+        AsyncMock(return_value="Prefers concise morning briefings before 8am."),
+    )
+    monkeypatch.setattr(
+        wiki_recall_tools,
+        "read_fenced_pod_wiki_hot_digest",
+        AsyncMock(
+            return_value="CORE FILES HOT DIGEST: soul.md calm clarity; memory.md cello owner."
+        ),
+    )
+    monkeypatch.setattr(
+        wiki_recall_tools,
+        "read_pod_wiki_migration_state",
+        AsyncMock(return_value="not_started"),
+    )
+
+    captured_system_instructions: list[str] = []
+    captured_contents_text: list[str] = []
+    minted_refs: list[str] = []
+    original_store = request_secrets.store_request_secret
+
+    def tracking_store(secret: str) -> str:
+        ref = original_store(secret)
+        minted_refs.append(ref)
+        return ref
+
+    monkeypatch.setattr(request_secrets, "store_request_secret", tracking_store)
+
+    class InspectingModel(_ScriptedModel):
+        async def generate_content_async(self, llm_request, stream=False):
+            captured_system_instructions.append(str(llm_request.config.system_instruction or ""))
+            parts_text = "\n".join(
+                str(getattr(part, "text", "") or "")
+                for content in (llm_request.contents or [])
+                for part in (getattr(content, "parts", None) or [])
+            )
+            captured_contents_text.append(parts_text)
+            async for response in super().generate_content_async(llm_request, stream=stream):
+                yield response
+
+    model = InspectingModel(
+        [
+            LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name="finish_task",
+                                args={
+                                    "outcome": "completed",
+                                    "summary": "Prepared Thursday walkthrough checklist.",
+                                },
+                            )
+                        )
+                    ],
+                )
+            )
+        ]
+    )
+    monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
+
+    created, delivery = await _create(world)
+    result = await world.task.runtime.run(*delivery)
+    assert result["last_run"]["state"] == "completed"
+    assert len(captured_system_instructions) == 1
+    assert len(captured_contents_text) == 1
+    # Tier 0 system_instruction remains immutable for Vertex prefix caching,
+    # while Tier 3 dynamic context carries Core Files, Memory, and Agent-Custody Goals.
+    assert "Close Q1 design partner pilot" not in captured_system_instructions[0]
+    prompt_seen = captured_contents_text[0]
+    assert "CORE FILES HOT DIGEST: soul.md calm clarity" in prompt_seen
+    assert "Prefers concise morning briefings before 8am." in prompt_seen
+    assert "Close Q1 design partner pilot" in prompt_seen
+    assert "Confirm Thursday walkthrough agenda" in prompt_seen
+    assert "steps=1/2" in prompt_seen
+
+    # Zero-residue proof: neither ephemeral request secrets nor decrypted digests persist in checkpoint.
+    assert minted_refs
+    for ref in minted_refs:
+        assert request_secrets.resolve_request_secret(ref) == ""
+    rows, _ = await world.task.runtime.journal.snapshot()
+    serialized_checkpoint = str(rows[created["id"]]["checkpoint"])
+    assert "Close Q1 design partner pilot" not in serialized_checkpoint
+    assert "Prefers concise morning briefings" not in serialized_checkpoint
+    assert "CORE FILES HOT DIGEST" not in serialized_checkpoint
+    assert "one_secret_ref:" not in serialized_checkpoint
+
+
+async def test_goals_projection_enforces_plane_c_secret_guard_owner_isolation_and_lockdown(
+    tmp_path,
+):
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+    from hushh_mcp.services.pod_config import record_pod_config
+    from hushh_mcp.services.pod_goals_projection import (
+        GoalsProjectionValidationError,
+        clear_pod_goals_projection,
+        read_pod_goals_projection,
+        write_pod_goals_projection,
+    )
+
+    log = PodCommitLog(
+        LocalObjectStore(str(tmp_path / "goals_log")), b"G" * 32, owner_id="ha1_owner"
+    )
+
+    synthetic_sec_id = "sec_" + ("01234567" * 2)
+    synthetic_api_key = "sk-" + ("a1b2" * 7)
+    synthetic_pan = "4532" + " 0151" + " 1283" + " 0366"
+    for forbidden_outcome in (
+        f"Use vault password {synthetic_sec_id} to sign in",
+        f"API key {synthetic_api_key}",
+        f"Charge card {synthetic_pan} automatically",
+    ):
+        with pytest.raises(GoalsProjectionValidationError) as exc_info:
+            await write_pod_goals_projection(
+                log,
+                hushh_id="ha1_owner",
+                owner_user_id="uid_owner",
+                payload={
+                    "goals": [
+                        {
+                            "id": "goal_bad",
+                            "title": "Unsafe secret leak",
+                            "outcome": forbidden_outcome,
+                        }
+                    ],
+                    "tasks": [],
+                },
+            )
+        assert exc_info.value.code == "GOALS_PROJECTION_SECRET_REFUSED"
+
+    valid_payload = {
+        "goals": [
+            {
+                "id": "goal_clean",
+                "title": "Run half marathon",
+                "outcome": "Finish under two hours",
+                "status": "active",
+                "target_date": "2027-05-15",
+                "task_ids": ["todo_1"],
+                "revision": 1,
+                "updated_at": "2026-12-10T10:00:00Z",
+            }
+        ],
+        "tasks": [
+            {
+                "id": "todo_1",
+                "title": "Complete 10km tempo run",
+                "status": "pending",
+                "due_at": None,
+                "revision": 1,
+                "updated_at": "2026-12-10T10:00:00Z",
+            }
+        ],
+        "source_updated_at": "2026-12-10T10:00:00Z",
+    }
+    _, first_ts, appended_first = await write_pod_goals_projection(
+        log, hushh_id="ha1_owner", owner_user_id="uid_owner", payload=valid_payload, now_ms=1000
+    )
+    assert appended_first is True
+    assert first_ts == 1000
+
+    # Idempotent replay does not bloat commit log.
+    _, second_ts, appended_second = await write_pod_goals_projection(
+        log, hushh_id="ha1_owner", owner_user_id="uid_owner", payload=valid_payload, now_ms=2000
+    )
+    assert appended_second is False
+    assert second_ts == 1000
+
+    # Foreign user_id never sees owner's plan.
+    foreign_plan, _ = await read_pod_goals_projection(
+        log, hushh_id="ha1_owner", owner_user_id="uid_other", background=False
+    )
+    assert foreign_plan is None
+
+    # Session-only lockdown immediately suppresses background reads while foreground owner read remains intact.
+    await record_pod_config(log, hushh_id="ha1_owner", changes={"session_only_lockdown": True})
+    locked_bg, _ = await read_pod_goals_projection(
+        log, hushh_id="ha1_owner", owner_user_id="uid_owner", background=True
+    )
+    assert locked_bg is None
+    fg_plan, _ = await read_pod_goals_projection(
+        log, hushh_id="ha1_owner", owner_user_id="uid_owner", background=False
+    )
+    assert fg_plan is not None and len(fg_plan.goals) == 1
+
+    await clear_pod_goals_projection(
+        log, hushh_id="ha1_owner", owner_user_id="uid_owner", now_ms=3000
+    )
+    cleared_fg, cleared_ts = await read_pod_goals_projection(
+        log, hushh_id="ha1_owner", owner_user_id="uid_owner", background=False
+    )
+    assert cleared_fg is not None and cleared_fg.goals == [] and cleared_ts == 3000
+
+
+def test_staging_admits_scheduled_worker_while_production_stays_off_by_default(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from hushh_mcp.services import scheduler_identity
+    from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
+        SandboxEdgeGatewayManager,
+        create_sandbox_edge_gateway_app,
+    )
+    from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+        sandbox_scheduled_delivery_enabled,
+    )
+
+    class _NoClaim:
+        def create_and_wait_claim(self, **_kwargs):
+            raise AssertionError("Production must refuse before claiming a sandbox")
+
+        def delete_claim(self, _name: str) -> None:
+            return None
+
+    monkeypatch.delenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", raising=False)
+    assert sandbox_scheduled_delivery_enabled("dev") is True
+    assert sandbox_scheduled_delivery_enabled("development") is True
+    assert sandbox_scheduled_delivery_enabled("uat") is True
+    assert sandbox_scheduled_delivery_enabled("production") is False
+
+    edge = "https://sandbox-edge.example.test"
+    monkeypatch.setattr(scheduler_identity, "verify_scheduler_request", lambda **_kwargs: None)
+
+    prod_mgr = SandboxEdgeGatewayManager(
+        claim_client=_NoClaim(),
+        master_seed=b"p" * 32,
+        deploy_env="production",
+        pod_url_base=edge,
+        schedule_worker_email="hussh-sandbox-task-worker@hushh-pda.iam.gserviceaccount.com",
+    )
+    with TestClient(create_sandbox_edge_gateway_app(prod_mgr, enable_reaper=False)) as prod_client:
+        prod_res = prod_client.post(
+            "/u/owner-a/api/one/pod/tasks/worker",
+            headers={"Authorization": "Bearer synthetic"},
+        )
+        assert prod_res.status_code == 403
+        assert prod_res.json()["detail"]["code"] == "SCHEDULE_WORKER_REFUSED"
+
+    uat_mgr = SandboxEdgeGatewayManager(
+        claim_client=_NoClaim(),
+        master_seed=b"u" * 32,
+        deploy_env="uat",
+        pod_url_base=edge,
+        schedule_worker_email="hussh-sandbox-task-worker@hushh-pda-uat.iam.gserviceaccount.com",
+    )
+    uat_wake = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(uat_mgr, "ensure_owner_lease", uat_wake)
+    with TestClient(create_sandbox_edge_gateway_app(uat_mgr, enable_reaper=False)) as uat_client:
+        uat_res = uat_client.post(
+            "/u/owner-a/api/one/pod/tasks/worker",
+            headers={"Authorization": "Bearer synthetic"},
+        )
+        assert uat_res.status_code == 503
+        uat_wake.assert_awaited_once_with("owner-a")

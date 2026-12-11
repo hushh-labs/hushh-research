@@ -197,4 +197,108 @@ describe("ownerPodRequest ai-selection allowlist and credential guards", () => {
     ).rejects.toThrow("POD_APP_ROUTE_REFUSED");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("enforces pkm.read for GET goals-plan and pod.config for PUT/DELETE goals-plan", async () => {
+    const { fetchSpy, ports } = makePorts();
+    // Default fixture scopes lack pkm.read -> GET refuses before network.
+    await expect(
+      ownerPodRequest("goals-plan", { method: "GET" }, ports),
+    ).rejects.toThrow("POD_GOALS_PLAN_REQUEST_REFUSED");
+    await expect(
+      ownerPodRequest("goals-plan", { method: "POST", body: "{}" }, ports),
+    ).rejects.toThrow("POD_GOALS_PLAN_REQUEST_REFUSED");
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // PUT succeeds with pod.config.
+    const putRes = await ownerPodRequest(
+      "goals-plan",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goals: [], tasks: [], source_updated_at: "" }),
+      },
+      ports,
+    );
+    expect(putRes.status).toBe(200);
+
+    // GET succeeds once pkm.read is granted on the app-role session.
+    pod.currentPodConnection.mockResolvedValueOnce({
+      endpoint: PIN,
+      session: {
+        session: "pst1.cached",
+        subjectId: "sub_1",
+        role: "app",
+        scopes: ["pkm.read"],
+      },
+    });
+    const getRes = await ownerPodRequest("goals-plan", { method: "GET" }, ports);
+    expect(getRes.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("projects active Goals and open-first Tasks cleanly without deleted records", async () => {
+    const { buildPodGoalsPlanPayload } = await import("@/lib/services/pod-goals-plan-sync");
+    const projected = buildPodGoalsPlanPayload({
+      _private: {
+        goals: {
+          schemaVersion: 1,
+          items: [
+            {
+              schemaVersion: 1,
+              id: "goal_11111111-2222-4333-8444-555555555555",
+              title: "Launch Staging schedule parity",
+              outcome: "Verified on Dev and UAT",
+              category: "Work",
+              targetDate: "2027-02-01",
+              status: "active",
+              taskIds: ["todo_1"],
+              revision: 3,
+              createdAt: "2026-12-10T00:00:00Z",
+              updatedAt: "2026-12-10T08:00:00Z",
+              completedAt: null,
+              deletedAt: null,
+            },
+            {
+              schemaVersion: 1,
+              id: "goal_22222222-2222-4333-8444-555555555555",
+              title: "Deleted goal",
+              outcome: "Should be omitted",
+              category: "Work",
+              targetDate: null,
+              status: "deleted",
+              taskIds: [],
+              revision: 2,
+              createdAt: "2026-12-10T00:00:00Z",
+              updatedAt: "2026-12-10T09:00:00Z",
+              completedAt: null,
+              deletedAt: "2026-12-10T09:00:00Z",
+            },
+          ],
+        },
+        tasks: [
+          {
+            id: "todo_1",
+            title: "Verify UAT Edge Gateway admission",
+            status: "pending",
+            type: "manual",
+            source: "user",
+            sourceAgent: null,
+            sourceId: null,
+            notes: null,
+            revision: 1,
+            createdAt: "2026-12-10T00:00:00Z",
+            updatedAt: "2026-12-10T08:30:00Z",
+            completedAt: null,
+            deletedAt: null,
+          },
+        ],
+      },
+    });
+    expect(projected).not.toBeNull();
+    expect(projected?.goals).toHaveLength(1);
+    expect(projected?.goals[0]?.title).toBe("Launch Staging schedule parity");
+    expect(projected?.goals[0]?.target_date).toBe("2027-02-01");
+    expect(projected?.tasks).toHaveLength(1);
+    expect(projected?.tasks[0]?.id).toBe("todo_1");
+  });
 });

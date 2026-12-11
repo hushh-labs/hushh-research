@@ -38,14 +38,20 @@ function copyTaskIds(ids: string[]) {
   return taskIds;
 }
 
-function loadDomain({ userId, vaultKey, vaultOwnerToken }: TodoWriteParams) {
-  return PersonalKnowledgeModelService.loadDomainData({
+async function loadDomain({ userId, vaultKey, vaultOwnerToken }: TodoWriteParams) {
+  const domain = await PersonalKnowledgeModelService.loadDomainData({
     userId, vaultKey, vaultOwnerToken, domain: TODO_LIST_PKM_DOMAIN,
   });
+  void import("@/lib/services/pod-goals-plan-sync")
+    .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
+      syncGoalsPlanToPodCustodyBestEffort({ userId, domainData: domain }),
+    )
+    .catch(() => undefined);
+  return domain;
 }
 
 /** Existing task writers preserve this sibling, unlike new fields on task rows. */
-function writeGoals(
+async function writeGoals(
   params: GoalWriteParams,
   operationId: string,
   mutate: (goals: Goal[], domain: Record<string, unknown>, now: string) => Goal[],
@@ -53,7 +59,8 @@ function writeGoals(
 ) {
   if (params.confirmedByUser !== true) throw new GoalContractError("confirmation_required");
   const now = new Date().toISOString();
-  return PkmWriteCoordinator.saveMergedDomain({
+  let projectedDomain: Record<string, unknown> | null = null;
+  const saved = await PkmWriteCoordinator.saveMergedDomain({
     userId: params.userId,
     vaultKey: params.vaultKey,
     vaultOwnerToken: params.vaultOwnerToken,
@@ -75,16 +82,18 @@ function writeGoals(
         throw new GoalContractError("goal_conflict");
       }
       const tasks = [...steps, ...existingTasks];
+      const nextDomainData = {
+        ...currentDomainData,
+        _private: {
+          ...privateData,
+          ...(steps.length ? { tasks: [...steps, ...rawTasks], updatedAt: now } : {}),
+          goals: { ...envelope, schemaVersion: 1, items: next },
+        },
+      };
+      projectedDomain = nextDomainData;
       return {
         unchanged: next === goals,
-        domainData: {
-          ...currentDomainData,
-          _private: {
-            ...privateData,
-            ...(steps.length ? { tasks: [...steps, ...rawTasks], updatedAt: now } : {}),
-            goals: { ...envelope, schemaVersion: 1, items: next },
-          },
-        },
+        domainData: nextDomainData,
         // Match the existing task metadata contract. Goal details and links
         // stay encrypted; task counters are not evidence of goal completion.
         summary: {
@@ -96,6 +105,15 @@ function writeGoals(
       };
     },
   });
+  if (projectedDomain) {
+    const snapshot = projectedDomain;
+    void import("@/lib/services/pod-goals-plan-sync")
+      .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
+        syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot }),
+      )
+      .catch(() => undefined);
+  }
+  return saved;
 }
 
 function editGoal(

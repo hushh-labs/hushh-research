@@ -13,7 +13,10 @@ from pydantic import Field
 from api.routes.one.pod_browser import PrivateBrowserRoute
 from api.routes.one.pod_session import verified_session
 from hushh_mcp.services.pod_browser.contracts import StrictContract
-from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
+from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+    SandboxScheduledDelivery,
+    sandbox_scheduled_delivery_enabled,
+)
 from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
 from hushh_mcp.services.pod_scheduled_runtime import active_scheduled_tasks
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused, ScheduleRequest
@@ -109,7 +112,7 @@ def recurrence_controls_available(runtime, authorization, *, write=False) -> boo
     authority, _ = verified_session(
         authorization, role=ROLE_APP, scope="pod.act" if write else "pod.status"
     )
-    return authority.environment in {"dev", "development"} and isinstance(
+    return sandbox_scheduled_delivery_enabled(authority.environment) and isinstance(
         runtime.delivery, SandboxScheduledDelivery
     )
 
@@ -138,7 +141,7 @@ async def list_tasks(
             if result_for is None or occurrence_id is None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_RESULT_REQUEST_INVALID"})
             authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
-            if authority.environment not in {"dev", "development"}:
+            if not sandbox_scheduled_delivery_enabled(authority.environment):
                 raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"})
             result = await scheduled_run_result(runtime, result_for, occurrence_id)
             await caller_check()
@@ -330,7 +333,9 @@ async def review_task(
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
         authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
-        if body.pending_handle is None and authority.environment not in {"dev", "development"}:
+        if body.pending_handle is None and not sandbox_scheduled_delivery_enabled(
+            authority.environment
+        ):
             raise HTTPException(404, detail={"code": "SCHEDULE_REVIEW_UNAVAILABLE"})
         return await review_scheduled_call(
             runtime,

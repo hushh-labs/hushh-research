@@ -99,19 +99,24 @@ def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
     with pytest.raises(ScheduleRefused, match="SCHEDULE_CLOUD_DELIVERY_UNQUALIFIED"):
         sandbox_cloud_task(offer, placement=placement, now=now)
 
-    for lane_env, project, placement_env in (
-        ("uat", "hushh-pda-uat", "uat"),
-        ("production", "hushh-pda", "production"),
-        ("prod", "hushh-pda", "prod"),
+    for lane_env, project, placement_env, default_enabled in (
+        ("uat", "hushh-pda-uat", "uat", True),
+        ("production", "hushh-pda", "production", False),
+        ("prod", "hushh-pda", "prod", False),
     ):
         lane_worker = f"hussh-sandbox-task-worker@{project}.iam.gserviceaccount.com"
         lane_queue = f"projects/{project}/locations/us-central1/queues/hussh-sandbox-schedules"
+        monkeypatch.delenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", raising=False)
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", lane_env)
         monkeypatch.setenv("HUSSH_SANDBOX_TASK_WORKER_EMAIL", lane_worker)
         monkeypatch.setenv("HUSSH_SANDBOX_TASK_QUEUE", lane_queue)
         lane_placement = SimpleNamespace(
             hushh_id="owner-a", environment=placement_env, url=edge + "/u/owner-a"
         )
+        if not default_enabled:
+            with pytest.raises(ScheduleRefused, match="SCHEDULE_CLOUD_DELIVERY_UNQUALIFIED"):
+                sandbox_cloud_task(offer, placement=lane_placement, now=now)
+            monkeypatch.setenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", "true")
         qualified_name, qualified_task = sandbox_cloud_task(
             offer, placement=lane_placement, now=now
         )
@@ -120,6 +125,7 @@ def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
         mismatched = SimpleNamespace(hushh_id="owner-a", environment="dev", url=edge + "/u/owner-a")
         with pytest.raises(ScheduleRefused, match="SCHEDULE_DELIVERY_REFUSED"):
             sandbox_cloud_task(offer, placement=mismatched, now=now)
+    monkeypatch.delenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", raising=False)
 
 
 @pytest.mark.asyncio
