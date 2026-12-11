@@ -340,7 +340,7 @@ env var, put there for exactly this purpose:
 
 ```bash
 # from consent-protocol/ — reads HUSHH_DEPLOY_SHA off the serving revision
-uv run python -c "..."   # see scripts/ops/verify_pod_journey.py --sha <sha>
+cd consent-protocol && uv run python -c "..."   # see consent-protocol/scripts/ops/verify_pod_journey.py --sha <sha>
 git merge-base --is-ancestor <deployed-sha> HEAD   # is it even on my line?
 ```
 
