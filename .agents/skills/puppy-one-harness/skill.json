@@ -14,8 +14,7 @@
     "backend"
   ],
   "task_types": [
-    "puppy-one-harness",
-    "local-model-evaluation"
+    "puppy-one-harness"
   ],
   "required_reads": [
     ".agents/skills/puppy-one-harness/references/judging-contract.md",

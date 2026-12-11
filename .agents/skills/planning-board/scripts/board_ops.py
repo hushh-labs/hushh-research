@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper for Hushh Engineering Core GitHub board operations."""
+"""Helper for Hussh Action Items (Project 79) and historical Project 73 GitHub board operations."""
 
 from __future__ import annotations
 
@@ -964,7 +964,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--board",
         choices=sorted(BOARD_PROFILES),
         default=DEFAULT_BOARD,
-        help="Board profile to operate on (default: engineering-core / project 73)",
+        help="Board profile to operate on (default: action-items / project 79; historical read-only: engineering-core / project 73)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

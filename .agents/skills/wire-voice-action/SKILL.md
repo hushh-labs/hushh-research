@@ -145,7 +145,7 @@ get confirmation behavior; it does nothing on its own.
 ## Step 3 — guard_ids: registered is not the same as enforced
 
 Every `guard_id` you write must be a key in
-`contracts/kai/capability-guard-coverage.v1.json` — `generate-kai-action-gateway.mjs`
+`hushh-webapp/contracts/kai/capability-guard-coverage.v1.json` — `generate-kai-action-gateway.mjs`
 (`build:voice-gateway`, already in CI) hard-fails the build otherwise, so a
 typo'd or made-up guard string is caught immediately. That file also
 classifies each guard as `"kind": "projection"` (should be checkable
@@ -204,7 +204,7 @@ Same three-artifact regeneration as navigation actions
 cd hushh-webapp
 npx vitest run __tests__/voice/kai-action-gateway.test.ts __tests__/voice/capability-guard-coverage.test.ts
 cd ..
-consent-protocol/.venv/Scripts/python.exe -m pytest consent-protocol/tests/test_one_adk_agent_tree.py -q
+uv run --project consent-protocol pytest consent-protocol/tests/test_one_adk_agent_tree.py -q
 ```
 
 For a `voice_tool`/backend-direct action specifically, also write a backend

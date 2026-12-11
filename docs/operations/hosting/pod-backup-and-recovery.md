@@ -1,4 +1,4 @@
-# Pod backup and recovery — what exists, what runs, and what a person would lose
+# Pod backup and recovery: what exists, what runs, and what a person would lose
 
 [Operations](../../README.md)
 
@@ -63,18 +63,18 @@ deletion claim while external resources have not been proven erased.
 flowchart TB
   subgraph BUILT["Built and tested"]
     L["PodCommitLog<br/>AES-256-GCM sealed<br/>SHA-256 chained"]
-    O["ObjectStore Protocol<br/>Local · GCS"]
-    S["CommitLogPodStorage<br/>backup / restore"]
-    I["PodPkmStore<br/>SQLite index"]
+    O["ObjectStore Protocol<br/>Local · GCS · Azure Blob"]
+    S["CommitLogPodStorage &amp; OwnerRecoveryProjection<br/>compacted shutdown checkpoints &amp; replay"]
+    I["PodPkmStore<br/>SQLite index (zero pod writers)"]
     L --- O
     S --- L
-    I -.->|"rebuilt from"| L
+    I -.->|"read-only V1 local grounding"| L
   end
-  subgraph RUN["Constructed at runtime"]
-    N["NullPodStorage<br/>the inert default"]
+  subgraph RUN["Active inside Private Pods"]
+    M["PodMemoryService &amp; PodAdkSessionRepository<br/>durable across cold boots"]
+    W["Personal Wiki (&lt;prefix&gt;/wiki/v1/)<br/>encrypted object persistence (dev)"]
   end
-  BUILT -.->|"resolver has NO<br/>production caller"| RUN
-  RUN -->|"a pod restart"| GONE["State is gone"]
+  S -->|"resolve_pod_storage() wired"| M
 ```
 
 ## The five things that are true today

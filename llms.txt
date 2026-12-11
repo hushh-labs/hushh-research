@@ -1,6 +1,6 @@
 # hussh Private Agent One
 
-> Consent-first Personal Information Agent platform (`hussh.si`), combining a Zero-Knowledge Central Encrypted PKM Mirror (`<50ms` cross-device sync, Scope Paid Sharing, and MCP at `$0` wake cost), isolated single-container `One` compute across `hussh` Confidential Sandboxes (GKE Autopilot), Owner Cloud BYOC (Google Cloud and Microsoft Azure), and Local Puppy, plus stateless multi-replica Sentinel out-of-sandbox credential mediation.
+> Consent-first Personal Information Agent platform (`hussh.si`), combining a Zero-Knowledge Central Encrypted PKM Mirror (`<50ms` cross-device sync, Scope Paid Sharing, and MCP at `$0` wake cost), isolated single-container `One` compute across `hussh` Confidential Sandboxes (GKE Autopilot) and Owner Cloud BYOC (Google Cloud and Microsoft Azure), paired with Local Puppy on-device model relay and stateless multi-replica Sentinel out-of-sandbox credential mediation.
 
 ## Coding-Agent Entrypoints
 
@@ -22,10 +22,12 @@
 
 - [docs/architecture/README.md](docs/architecture/README.md): Architecture hub and 12-module directory
 - [docs/architecture/system.md](docs/architecture/system.md): End-to-end sovereign system architecture and trust boundaries
+- [docs/architecture/deployment-standard.md](docs/architecture/deployment-standard.md): Multi-cloud ComputeBackend, BYOC substrate receipts, and per-person PodSpec axes
 - [docs/architecture/engineering-principles.md](docs/architecture/engineering-principles.md): Module boundaries and ownership rules
 - [docs/architecture/modules/README.md](docs/architecture/modules/README.md): Twelve-module directory
 - [docs/architecture/modules/clients.md](docs/architecture/modules/clients.md): Web, iOS, and Android client experience
-- [docs/architecture/modules/one.md](docs/architecture/modules/one.md): Root ADK agent and bounded specialists
+- [docs/architecture/modules/one.md](docs/architecture/modules/one.md): Root Private-Pod ADK 2.15 agent (4-tier cached kernel, progressive SkillToolset, Morphy-One A2UI v1.0, and bounded specialists)
+- [docs/architecture/one/one-agent-hierarchy.md](docs/architecture/one/one-agent-hierarchy.md): Root One specialist tree, delegation authority, and progressive ADK harness contract
 - [docs/architecture/modules/identity.md](docs/architecture/modules/identity.md): Identity, vault custody, and consent scopes
 - [docs/architecture/modules/memory.md](docs/architecture/modules/memory.md): Agent memory, Personal Wiki, and encrypted PKM boundaries
 - [docs/architecture/modules/files.md](docs/architecture/modules/files.md): Encrypted Files explorer and `4 MiB` CAS workflows
@@ -48,11 +50,17 @@
 - [docs/development/guides/getting-started.md](docs/development/guides/getting-started.md): Local bootstrap and prerequisites
 - [docs/development/repository-map.md](docs/development/repository-map.md): Monorepo package layout
 - [docs/development/contracts/api-contracts.md](docs/development/contracts/api-contracts.md): Backend and proxy API contracts
+- [docs/development/contracts/api-route-catalog.md](docs/development/contracts/api-route-catalog.md): Complete route-by-route backend API inventory
 - [docs/development/contracts/route-contracts.md](docs/development/contracts/route-contracts.md): Frontend route and proxy contracts
 - [docs/development/contracts/cache-coherence.md](docs/development/contracts/cache-coherence.md): Frontend cache and invalidation contracts
 - [docs/development/contracts/frontend-native-surface-map.md](docs/development/contracts/frontend-native-surface-map.md): Web, iOS, and Android parity surface map
-- [docs/development/streaming/streaming-contract.md](docs/development/streaming/streaming-contract.md): AG-UI and Kai streaming contracts
+- [docs/development/mobile/render-performance-charter.md](docs/development/mobile/render-performance-charter.md): Frame-1 0ms responsiveness, compositor springs, and retained workspace lifecycle charter
+- [docs/development/quality/floci-multicloud-wire-verification.md](docs/development/quality/floci-multicloud-wire-verification.md): Tier-1.5 loopback S3, GCS, and Azure Blob CAS wire conformance
+- [docs/development/streaming/streaming-contract.md](docs/development/streaming/streaming-contract.md): Canonical Kai SSE streaming envelope contract
+- [docs/development/streaming/streaming-implementation-guide.md](docs/development/streaming/streaming-implementation-guide.md): Native ADK (`native-adk-v1`), AG-UI, and Morphy-One A2UI chat streaming
 - [consent-protocol/docs/README.md](consent-protocol/docs/README.md): Backend protocol, PKM, agent, and MCP reference index
+- [consent-protocol/docs/reference/backend-semantic-boundary.md](consent-protocol/docs/reference/backend-semantic-boundary.md): Deterministic vs model-semantic decision boundary
+- [consent-protocol/docs/reference/agent-development.md](consent-protocol/docs/reference/agent-development.md): ADK 2.15 agent, SkillToolset, and Morphy-One A2UI authoring guide
 - [hushh-webapp/docs/README.md](hushh-webapp/docs/README.md): Web and mobile frontend reference index
 
 ## Operations and Release Governance
