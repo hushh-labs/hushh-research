@@ -13203,14 +13203,13 @@ class OneLocationAgentService:
                     "revokedGrantIds": [],
                     "notifiedRecipients": 0,
                 }
-        params: dict[str, Any] = {"owner_user_id": owner_user_id}
-        scope_clause = ""
-        if scoped_ids is not None:
-            params["grant_ids"] = scoped_ids
-            scope_clause = "\n                  AND id = ANY(CAST(:grant_ids AS UUID[]))"
+        params: dict[str, Any] = {
+            "owner_user_id": owner_user_id,
+            "grant_ids": scoped_ids,
+        }
         with self._event_bound_writer():
             rows = self._execute_many(
-                f"""
+                """
                 UPDATE one_location_share_grants
                 SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
                 WHERE owner_user_id = :owner_user_id
@@ -13222,7 +13221,11 @@ class OneLocationAgentService:
                       AND COALESCE(metadata->>'reason', '') IN ('sos', 'sos_panic')
                     )
                     OR COALESCE(metadata->>'reason', '') = 'emergency_override'
-                  ){scope_clause}
+                  )
+                  AND (
+                    CAST(:grant_ids AS UUID[]) IS NULL
+                    OR id = ANY(CAST(:grant_ids AS UUID[]))
+                  )
                 RETURNING id, recipient_user_id, metadata
                 """,
                 params,
