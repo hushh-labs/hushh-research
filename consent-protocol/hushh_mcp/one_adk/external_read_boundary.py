@@ -227,7 +227,7 @@ def _reviewed_mcp_tool(tool: Any) -> bool:
     return type(tool) is _GovernedMcpTool and tool.toolset.authorize_call is review_or_resume_call
 
 
-def _reviewable_draft_tool(tool: Any) -> bool:
+def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
     # These exact application-owned functions only prepare owner review.
     # They never execute a provider mutation; confirmation retains its own
     # owner/grant-bound proposal and single-claim provider-write boundary.
@@ -236,6 +236,17 @@ def _reviewable_draft_tool(tool: Any) -> bool:
     if type(tool) is not FunctionTool:
         return False
     name = getattr(tool, "name", None)
+    if name == "propose_goal_plan":
+        from hushh_mcp.one_adk.goal_plan_proposal import (
+            goal_conversation_enabled,
+            propose_goal_plan,
+        )
+
+        return (
+            tool.func is propose_goal_plan
+            and goal_conversation_enabled(context.state.get)
+            and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
+        )
     if name in {
         "open_calendar_invitation",
         "propose_calendar_event",
@@ -630,7 +641,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             (
                 (
                     (
-                        _reviewable_draft_tool(tool)
+                        _reviewable_draft_tool(tool, tool_context)
                         or _reviewable_scheduled_mailbox_tool(tool, args, tool_context)
                     )
                     and tool_context.state.get(STATE_PROBE_UNTRUSTED) != tool_context.invocation_id
