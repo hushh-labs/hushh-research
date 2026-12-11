@@ -55,17 +55,18 @@ describe("Scheduled tasks placement", () => {
     schedule.status.mockReset();
     schedule.status.mockResolvedValue({ available: true, tasks: [] });
   });
-  it("hides production scheduling without reading hosting or admitting a pod", () => {
+  it("hides production Goals and scheduling without reading hosting or admitting a pod", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     render(<OneDashboardPage userId="owner" />);
+    expect(screen.queryByRole("link", { name: "Open Goals" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Scheduled tasks" })).toBeNull();
     expect(schedule.hosting).not.toHaveBeenCalled();
     expect(schedule.status).not.toHaveBeenCalled();
   });
-  it("hides both Goals and the retired Scheduled tasks button beside the view toggle on UAT", () => {
+  it("exposes Goals on UAT without restoring the retired Scheduled tasks button beside the view toggle", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
     render(<OneDashboardPage userId="owner" />);
-    expect(screen.queryByRole("link", { name: "Open Goals" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Goals" })).toHaveAttribute("href", "/one/goals");
     expect(screen.queryByRole("button", { name: "Scheduled tasks" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Location" })).toBeInTheDocument();
     expect(schedule.status).not.toHaveBeenCalled();

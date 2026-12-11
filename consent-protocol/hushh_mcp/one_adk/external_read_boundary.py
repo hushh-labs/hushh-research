@@ -271,7 +271,25 @@ def _reviewable_draft_tool(tool: Any) -> bool:
         from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
 
         return tool.func is propose_location_action
+    if name == "propose_scheduled_checkpoint_note":
+        from hushh_mcp.one_adk.scheduled_action_approval import propose_scheduled_checkpoint_note
+
+        return tool.func is propose_scheduled_checkpoint_note
     return False
+
+
+def _reviewable_scheduled_mailbox_tool(tool: Any, args: dict | None, context: Any) -> bool:
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
+    from hushh_mcp.one_adk.scheduled_one_agent import admitted_scheduled_surface
+
+    if not admitted_scheduled_surface(context):
+        return False
+    if type(tool) is not FunctionTool or tool.func is not propose_gmail_mailbox_change:
+        return False
+    raw_action = str((args or {}).get("action") or "").strip().lower()
+    return raw_action != "untrash"
 
 
 def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bool:
@@ -512,6 +530,13 @@ def _receipt_handback_tool(tool: Any, context: Any) -> bool:
     return type(tool) is ClientProxyTool and tool.name in RECEIPT_TOOL_NAMES
 
 
+def pod_mode_admits_read(context: Any) -> bool:
+    from hushh_mcp.one_adk.scheduled_one_agent import admitted_scheduled_surface
+    from hushh_mcp.runtime_settings import pod_mode
+
+    return bool(pod_mode() and admitted_scheduled_surface(context))
+
+
 def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     from hushh_mcp.one_adk.morphy_a2ui_toolset import is_morphy_a2ui_presenter_tool
     from hushh_mcp.one_adk.scheduled_one_agent import (
@@ -577,9 +602,10 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             }
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             return None
-        if tool_context.state.get(
+        surface_admitted = tool_context.state.get(
             STATE_EXECUTION_SURFACE
-        ) == "typed_chat" and _chainable_owner_read_tool(tool, args, tool_context):
+        ) == "typed_chat" or admitted_scheduled_surface(tool_context)
+        if surface_admitted and _chainable_owner_read_tool(tool, args, tool_context):
             if _missing_required_argument(tool, args):
                 return {
                     "status": "blocked",
@@ -603,7 +629,10 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         if (
             (
                 (
-                    _reviewable_draft_tool(tool)
+                    (
+                        _reviewable_draft_tool(tool)
+                        or _reviewable_scheduled_mailbox_tool(tool, args, tool_context)
+                    )
                     and tool_context.state.get(STATE_PROBE_UNTRUSTED) != tool_context.invocation_id
                 )
                 or (
@@ -612,7 +641,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 )
                 or _receipt_handback_tool(tool, tool_context)
             )
-            and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+            and surface_admitted
             and tool_context.state.get(STATE_EXTERNAL_READ_CONTINUATION)
             == tool_context.invocation_id
         ):
@@ -629,9 +658,13 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         }
     if (
         getattr(tool, "name", "") in READ_TOOLS
-        and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        and (
+            tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+            or admitted_scheduled_surface(tool_context)
+        )
         and (
             READ_TOOLS[tool.name] is None
+            or pod_mode_admits_read(tool_context)
             or connector_feature_enabled(READ_TOOLS[tool.name], str(tool_context.user_id or ""))
         )
     ):

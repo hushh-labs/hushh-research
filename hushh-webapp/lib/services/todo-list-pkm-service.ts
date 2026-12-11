@@ -480,7 +480,8 @@ async function write(
   isCurrent?: () => boolean,
   verifyAuthority?: () => Promise<void>,
 ): Promise<PkmWriteCoordinatorResult> {
-  return PkmWriteCoordinator.saveMergedDomain({
+  let projectedDomain: Record<string, unknown> | null = null;
+  const saved = await PkmWriteCoordinator.saveMergedDomain({
     userId: params.userId,
     domain: TODO_LIST_PKM_DOMAIN,
     vaultKey: params.vaultKey,
@@ -528,8 +529,10 @@ async function write(
         (task) => task.status === "done",
       ).length;
 
+      const nextDomainData = privateDomainData(currentDomain, tasks, updatedAt, selectedCapabilities);
+      projectedDomain = nextDomainData;
       return {
-        domainData: privateDomainData(currentDomain, tasks, updatedAt, selectedCapabilities),
+        domainData: nextDomainData,
         // Consumer details stay entirely under `_private`; the discovery
         // projection carries counters only.
         summary: {
@@ -542,6 +545,15 @@ async function write(
       };
     },
   });
+  if (projectedDomain) {
+    const snapshot = projectedDomain;
+    void import("@/lib/services/pod-goals-plan-sync")
+      .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
+        syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot }),
+      )
+      .catch(() => undefined);
+  }
+  return saved;
 }
 
 /**
@@ -593,6 +605,11 @@ export const TodoListPkmService = {
       vaultKey: params.vaultKey,
       vaultOwnerToken: params.vaultOwnerToken,
     });
+    void import("@/lib/services/pod-goals-plan-sync")
+      .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
+        syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData }),
+      )
+      .catch(() => undefined);
     return readTodoListState(domainData);
   },
 

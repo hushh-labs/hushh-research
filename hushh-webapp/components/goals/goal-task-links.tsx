@@ -5,7 +5,7 @@ import { HelperText } from "@/components/app-ui/typography";
 import { ChevronDown } from "@/components/icons";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { areGoalsAvailable } from "@/lib/goals/availability";
 import { isGoalTaskReviewCurrent, useCurrentGoalTaskReview, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { Button } from "@/lib/morphy-ux/button";
 import { findRelevantGoalTasks, type GoalTaskMatch } from "@/lib/services/todo-suggestion-service";
@@ -34,7 +34,7 @@ export function GoalTaskLinks({ goal, tasks, linkedIds, owner, review, savedTask
   const approval = useCurrentGoalTaskReview(review, userId);
   const linked = new Set(linkedIds);
   const unlinked = tasks.filter(task => !linked.has(task.id));
-  const enabled = resolveAppEnvironment() === "development";
+  const enabled = areGoalsAvailable();
   const ready = enabled && savedTasksState === "ready" && !disabled && unlinked.length > 0 &&
     Boolean(title && outcome && vaultOwnerToken);
   const [retry, setRetry] = useState(0);

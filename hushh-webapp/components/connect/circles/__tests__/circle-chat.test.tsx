@@ -883,3 +883,43 @@ it("retires a mounted editor when the owner's Circle membership incarnation chan
   act(() => window.dispatchEvent(new Event("online")));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(""));
 });
+
+it("shows starter quick actions on an empty or newly initiated Circle chat and Back to circles on revocation", async () => {
+  api.messages.mockResolvedValueOnce({
+    items: [],
+    hasMore: false,
+    events: [{ id: "created-1", kind: "member_joined", subjectName: "Bob", actorName: "Alice", createdAt: "2026-10-02T10:00:00Z" }],
+  });
+  const onBackToCircles = vi.fn();
+  render(
+    <AgentDockProvider>
+      <AgentDockVoiceBoundary><AgentBarSurface><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
+      <CircleChat
+        session={session}
+        circleName="Weekend friends"
+        initialOpen
+        chatLane
+        circleDetailsHref="/one/connect?tab=circles&action=circle-detail&circleId=circle"
+        onBackToCircles={onBackToCircles}
+      />
+    </AgentDockProvider>,
+  );
+  await screen.findByText("Alice added Bob");
+  const writeBtn = screen.getByRole("button", { name: "Write a message" });
+  fireEvent.click(writeBtn);
+  expect(screen.getByRole("textbox", { name: "Message", exact: true })).toHaveFocus();
+  const docSpy = vi.spyOn(screen.getByTestId("circle-attachment-document"), "click").mockImplementation(() => {});
+  fireEvent.click(screen.getByRole("button", { name: "Share document" }));
+  expect(docSpy).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Share photo" })).toBeEnabled();
+  expect(screen.getByRole("link", { name: "Circle details" })).toHaveAttribute(
+    "href",
+    "/one/connect?tab=circles&action=circle-detail&circleId=circle",
+  );
+
+  api.messages.mockRejectedValueOnce(new ApiError("Removed", 403));
+  act(() => window.dispatchEvent(new CustomEvent("hushh:circle-chat-changed", { detail: { userId: session.userId, circleId: session.circleId } })));
+  await screen.findByText("You no longer have access to this circle chat.");
+  fireEvent.click(screen.getByRole("button", { name: "Back to circles" }));
+  expect(onBackToCircles).toHaveBeenCalledOnce();
+});

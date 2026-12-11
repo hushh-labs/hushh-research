@@ -1604,6 +1604,14 @@ async def propose_calendar_event(
     occurrence is checked for conflicts before review and again at confirmation.
     reminder_minutes sets up to five popup reminders (0–40320 minutes before).
     """
+    if getattr(tool_context, "tool_confirmation", None) is not None:
+        from hushh_mcp.one_adk.scheduled_action_approval import (
+            execute_resumed_scheduled_pod_action,
+        )
+
+        return await execute_resumed_scheduled_pod_action(
+            tool_context, tool_name="propose_calendar_event"
+        )
     expected_binding = None
     if opening_ordinal is not None:
         if slot_ordinal is not None or start_at or end_at:
@@ -1737,6 +1745,14 @@ async def propose_calendar_reschedule(
     effective existing reminders; reminder_minutes explicitly replaces them.
     Set add_meet_link=True to attach a Google Meet video link to an existing event.
     """
+    if getattr(tool_context, "tool_confirmation", None) is not None:
+        from hushh_mcp.one_adk.scheduled_action_approval import (
+            execute_resumed_scheduled_pod_action,
+        )
+
+        return await execute_resumed_scheduled_pod_action(
+            tool_context, tool_name="propose_calendar_reschedule"
+        )
     payload: dict[str, Any] = {
         "account_id": account_id,
         **({"calendar_id": calendar_id} if calendar_id is not None else {}),
@@ -1802,6 +1818,14 @@ async def propose_calendar_cancellation(
     recent_booking: bool = False,
 ) -> dict[str, Any]:
     """Prepare cancellation of the event selected from the latest Calendar list."""
+    if getattr(tool_context, "tool_confirmation", None) is not None:
+        from hushh_mcp.one_adk.scheduled_action_approval import (
+            execute_resumed_scheduled_pod_action,
+        )
+
+        return await execute_resumed_scheduled_pod_action(
+            tool_context, tool_name="propose_calendar_cancellation"
+        )
     return await _propose(
         action="cancel",
         payload={
@@ -2310,6 +2334,36 @@ async def _propose(
             ],
         },
     }
+    from hushh_mcp.one_adk.scheduled_action_approval import (
+        is_scheduled_action_surface,
+        park_scheduled_pod_action,
+    )
+
+    if is_scheduled_action_surface(tool_context):
+        calendar_tool_name = {
+            "create": "propose_calendar_event",
+            "reschedule": "propose_calendar_reschedule",
+            "cancel": "propose_calendar_cancellation",
+        }[action]
+        return await park_scheduled_pod_action(
+            tool_context,
+            tool_name=calendar_tool_name,
+            raw_arguments=payload,
+            proposal_id=proposal_id,
+            connector_id="google_calendar",
+            connector_label="Calendar",
+            tool_label=confirm_label,
+            expires_at=expires_at,
+            display_arguments={
+                "summary": summary,
+                "title": event_fields["title"],
+                "startAt": event_fields["startAt"],
+                "endAt": event_fields["endAt"],
+                "timeZone": display_zone,
+                "attendees": event_fields["attendees"],
+                "location": event_fields["location"],
+            },
+        )
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = directive
     if isinstance(reply_preview, dict):
         return {

@@ -53,6 +53,8 @@ from hushh_mcp.services.pod_specialist_runtime import (
 
 GMAIL = "gmail"
 _READONLY = "https://www.googleapis.com/auth/gmail.readonly"
+_COMPOSE = "https://www.googleapis.com/auth/gmail.compose"
+_SEND = "https://www.googleapis.com/auth/gmail.send"
 #: Token refusals as the reader's own words. Anything else is a retry, never a guess.
 _TOKEN_CODES = {
     NOT_CONNECTED: "connect_required",
@@ -224,6 +226,11 @@ class PodGmailConnection(GmailReceiptsService):
         if _satisfies(credential, "read") and _READONLY not in scopes:
             # gmail.modify is a superset of readonly; the reader names the read grant.
             scopes.append(_READONLY)
+        if _GMAIL_MODIFY_SCOPE in scopes:
+            # Google's gmail.modify scope authorizes drafts and sending as well.
+            for implied in (_COMPOSE, _SEND):
+                if implied not in scopes:
+                    scopes.append(implied)
         return {
             "status": "connected"
             if credential.status == store.STATUS_CONNECTED

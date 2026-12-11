@@ -37,7 +37,6 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { MediumRowLabel, SectionLabel } from "@/components/app-ui/typography";
 import { CalendarClock, ChevronRight, RefreshCw } from "@/components/icons";
-import { resolveAppEnvironment } from "@/lib/app-env";
 import { ScheduleAgentRunDialog } from "./schedule-agent-run-dialog";
 import { ScheduleOccurrenceDialog } from "./schedule-occurrence-dialog";
 
@@ -375,7 +374,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
   const ordered = [...(status?.tasks ?? [])].sort((a, b) => a.next_run_at - b.next_run_at);
   const tasks = preferredScheduledTasks(ordered, selectedId);
   const canScheduleFile = inline && status?.available && status.templates.includes(FILE_ORGANIZATION_TEMPLATE);
-  const canScheduleAgent = inline && resolveAppEnvironment() === "development" &&
+  const canScheduleAgent = inline && areScheduledTasksAvailable() &&
     status?.available && status.templates.includes(ONE_TASK_TEMPLATE);
 
   const actions = (
