@@ -533,8 +533,8 @@ describe("connection-request Feed-first foreground policy", () => {
     expect(mocks.dispatchFeedStateChanged).toHaveBeenCalledTimes(2);
   });
 
-  it("acknowledges a consent notification body tap from Feed", async () => {
-    mocks.navigation.pathname = "/one/feed";
+  it.each(["/", "/one/feed"])("acknowledges a consent notification body tap from %s", async (pathname) => {
+    mocks.navigation.pathname = pathname;
     mocks.navigation.search =
       "notificationRequestId=consent-1&notificationBundleId=bundle-1";
 
@@ -556,7 +556,7 @@ describe("connection-request Feed-first foreground policy", () => {
   });
 
   it("retries a transient consent notification acknowledgement failure", async () => {
-    mocks.navigation.pathname = "/one/feed";
+    mocks.navigation.pathname = "/";
     mocks.navigation.search = "notificationRequestId=consent-retry";
     mocks.markPendingConsentOpened
       .mockResolvedValueOnce(new Response(null, { status: 503 }))

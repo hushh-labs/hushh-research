@@ -238,6 +238,10 @@ describe("web system-notification click bridge", () => {
     ).toBe("/one/feed");
   });
 
+  it.each(["answer_request_received", "location_access_request"])("routes an incoming %s to Main", (type) => {
+    expect(buildNotificationTapTarget({ type, request_url: "https://example.com/ignored" })).toBe("/");
+  });
+
   it("accepts Feed navigation and acknowledges the matching click id", async () => {
     await prepareFCMListeners();
     const postMessage = vi.fn();
@@ -274,6 +278,21 @@ describe("web system-notification click bridge", () => {
 
     expect(mocks.requestInternalAppNavigation).toHaveBeenCalledWith({
       href: "/one/feed",
+      scroll: false,
+    });
+  });
+
+  it.each(["/one/feed", "https://example.com/ignored"])("opens Main for a typed request despite worker URL %s", async (url) => {
+    await prepareFCMListeners();
+    mocks.serviceWorkerMessageListener?.({
+      data: {
+        type: "hushh:fcm_notification_clicked", click_id: "request-click", url,
+        data: { type: "consent_request", request_id: "request-1", bundle_id: "bundle-1" },
+      },
+      source: { postMessage: vi.fn() },
+    } as unknown as MessageEvent);
+    expect(mocks.requestInternalAppNavigation).toHaveBeenCalledWith({
+      href: "/?focusConsentRequest=request-1&notificationRequestId=request-1&notificationBundleId=bundle-1",
       scroll: false,
     });
   });
@@ -336,7 +355,7 @@ describe("web system-notification click bridge", () => {
     },
   );
 
-  it("does not accept an arbitrary Location URL without an incoming-share event", async () => {
+  it("opens Main for a Location request instead of the supplied Location URL", async () => {
     await prepareFCMListeners();
     mocks.serviceWorkerMessageListener?.({
       data: {
@@ -347,7 +366,7 @@ describe("web system-notification click bridge", () => {
       source: { postMessage: vi.fn() },
     } as unknown as MessageEvent);
     expect(mocks.requestInternalAppNavigation).toHaveBeenCalledWith({
-      href: "/one/feed",
+      href: "/",
       scroll: false,
     });
   });

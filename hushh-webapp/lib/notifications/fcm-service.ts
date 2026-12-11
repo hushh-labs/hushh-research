@@ -242,6 +242,24 @@ export function directMessageNotificationTapTarget(
   return ROUTES.ONE_MESSAGES;
 }
 
+function consentRequestNotificationTapTarget(
+  data: Record<string, unknown> | undefined,
+): string | null {
+  const type = String(data?.type || "").trim().toLowerCase();
+  if (type === "answer_request_received" || type === "location_access_request") return ROUTES.HOME;
+  if (type !== "consent_request") return null;
+  const params = new URLSearchParams();
+  const requestId = String(data?.request_id || "").trim();
+  const bundleId = String(data?.bundle_id || "").trim();
+  if (requestId) {
+    params.set("focusConsentRequest", requestId);
+    params.set("notificationRequestId", requestId);
+  }
+  if (bundleId) params.set("notificationBundleId", bundleId);
+  const search = params.toString();
+  return search ? `${ROUTES.HOME}?${search}` : ROUTES.HOME;
+}
+
 export function buildNotificationTapTarget(
   data: Record<string, unknown> | undefined,
 ): string {
@@ -263,20 +281,7 @@ export function buildNotificationTapTarget(
   if (locationTarget) return locationTarget;
   const documentShareTarget = documentShareNotificationTapTarget(data);
   if (documentShareTarget) return documentShareTarget;
-  if (
-    String(data?.type || "")
-      .trim()
-      .toLowerCase() !== "consent_request"
-  ) {
-    return ROUTES.ONE_FEED;
-  }
-  const params = new URLSearchParams();
-  const requestId = String(data?.request_id || "").trim();
-  const bundleId = String(data?.bundle_id || "").trim();
-  if (requestId) params.set("notificationRequestId", requestId);
-  if (bundleId) params.set("notificationBundleId", bundleId);
-  const search = params.toString();
-  return search ? `${ROUTES.ONE_FEED}?${search}` : ROUTES.ONE_FEED;
+  return consentRequestNotificationTapTarget(data) ?? ROUTES.ONE_FEED;
 }
 
 function resolveNotificationClickTarget(
@@ -293,6 +298,8 @@ function resolveNotificationClickTarget(
   // Only this known event family may bypass the existing Feed URL boundary.
   const directMessageTarget = directMessageNotificationTapTarget(data);
   if (directMessageTarget) return directMessageTarget;
+  const consentTarget = consentRequestNotificationTapTarget(data);
+  if (consentTarget) return consentTarget;
   const locationTarget = incomingLocationShareTarget(data);
   if (locationTarget) return locationTarget;
   const documentShareTarget = documentShareNotificationTapTarget(data);
@@ -1414,9 +1421,9 @@ function buildNativeConsentActionTarget(
   const bundleId =
     data && typeof data.bundle_id === "string" ? data.bundle_id : undefined;
   const baseTarget = resolveConsentNavigationTarget(
-    (typeof data?.request_url === "string" && data.request_url) ||
-      (typeof data?.deep_link === "string" && data.deep_link) ||
-      null,
+    // Body taps now target Main. Explicit buttons still need the canonical
+    // confirmation surface, regardless of the provider's body-click URL.
+    null,
     "pending",
     {
       requestId,

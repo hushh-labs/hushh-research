@@ -433,6 +433,7 @@ export class PersonProfileService {
     idempotencyKey: string;
     vaultOwnerToken: string;
     priceBinding?: string;
+    mirrorToPeople?: boolean;
     signal?: AbortSignal;
   }): Promise<InformationRequestBundle> {
     const result = await jsonOrThrow<InformationRequestBundle>(
@@ -448,6 +449,7 @@ export class PersonProfileService {
           connector_key_id: input.connectorKeyId,
           idempotency_key: input.idempotencyKey,
           ...(input.priceBinding ? { price_binding: input.priceBinding } : {}),
+          ...(input.mirrorToPeople ? { mirror_to_people: true } : {}),
         }),
       }),
     );

@@ -743,7 +743,7 @@ export function DirectMessageLocationShareDialog({
               </p>
             ) : !recipientReady ? (
               <p role="status" className="text-sm text-muted-foreground">
-                {peerDisplayName} needs to unlock Hussh once before receiving an encrypted location share.
+                {peerDisplayName} needs to unlock One once before receiving an encrypted location share.
               </p>
             ) : (
               <fieldset disabled={submitting} className="space-y-1.5">

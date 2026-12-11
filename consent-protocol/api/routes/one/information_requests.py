@@ -24,6 +24,7 @@ class InformationRequestPriceSelection(BaseModel):
 
 
 class CreateInformationRequest(InformationRequestPriceSelection):
+    mirror_to_people: bool = False
     purpose: str = Field(min_length=8, max_length=500)
     connector_key_id: str = Field(min_length=1, max_length=200)
     idempotency_key: str = Field(min_length=16, max_length=256)
@@ -81,6 +82,7 @@ async def create_information_request(
             connector_key_id=payload.connector_key_id,
             idempotency_key=payload.idempotency_key,
             **({"price_binding": payload.price_binding} if payload.price_binding else {}),
+            **({"mirror_to_people": True} if payload.mirror_to_people else {}),
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc

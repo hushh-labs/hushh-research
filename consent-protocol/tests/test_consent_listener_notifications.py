@@ -198,6 +198,8 @@ def test_owner_consent_push_names_the_requester_and_carries_no_request_content()
             "existing_granted_scopes": ["attr.health.allergies"],
             "bundle_label": "Allergies",
             "bundle_id": "b1",
+            "request_url": "https://example.com/ignored",
+            "deep_link": "/?informationRequest=wrong",
         },
     )
 
@@ -208,6 +210,11 @@ def test_owner_consent_push_names_the_requester_and_carries_no_request_content()
         assert word not in rendered
     assert data["type"] == "consent_request"
     assert data["request_id"] == "req-1"
+    assert (
+        data["request_url"]
+        == data["deep_link"]
+        == ("/?focusConsentRequest=req-1&notificationRequestId=req-1&notificationBundleId=b1")
+    )
 
 
 def test_requester_answer_push_is_bare_and_opens_the_asking_chat():

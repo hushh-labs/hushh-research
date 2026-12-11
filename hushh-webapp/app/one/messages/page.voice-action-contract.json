@@ -20,6 +20,23 @@
   },
   "actions": [
     {
+      "action_id": "messages.withdraw_location_request",
+      "label": "Withdraw location request",
+      "meaning": "Withdraws the signed-in person's pending location request from its People conversation card.",
+      "aliases": [],
+      "search_keywords": ["messages", "location", "withdraw request"],
+      "risk_level": "high",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The visible card requires an unlocked vault and a current pending request owned by the requester.",
+        "intended_handler": "DirectMessageLocationRequestCard"
+      },
+      "control_ids": ["messages-withdraw-location-request"],
+      "state_exposure": [],
+      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+    },
+    {
       "action_id": "route.messages_connections",
       "label": "Back to Connections",
       "meaning": "Navigates from Messages to connections.",

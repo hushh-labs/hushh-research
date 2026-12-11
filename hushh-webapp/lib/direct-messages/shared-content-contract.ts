@@ -60,11 +60,16 @@ export function formatLocationShareReference(grantId: string): string {
   return formatTaggedUuid("location-share", grantId);
 }
 
+export function locationRequestReference(content: string): string | null {
+  return parseTaggedUuid(content, "location-request");
+}
+
 /** Returns true when content is one of the People native opaque references. */
 export function isPeopleShareReference(content: string): boolean {
   return Boolean(
     answerRequestReference(content) ||
       infoRequestReference(content) ||
+      locationRequestReference(content) ||
       locationShareReference(content),
   );
 }
@@ -74,5 +79,6 @@ export function peopleSharePreview(content: string): string | null {
   if (answerRequestReference(content)) return "Scoped request";
   if (infoRequestReference(content)) return "Information request";
   if (locationShareReference(content)) return "Shared location";
+  if (locationRequestReference(content)) return "Location request";
   return null;
 }

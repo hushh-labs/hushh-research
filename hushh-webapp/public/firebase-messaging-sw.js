@@ -264,6 +264,7 @@ function notificationTapTarget(data) {
       ? `/?informationRequest=${encodeURIComponent(bundleId)}`
       : "/";
   }
+  if (type === "answer_request_received" || type === "location_access_request") return "/";
   if (type !== "consent_request") {
     return self.__HUSHH_FCM_DEFAULT_TARGET__;
   }
@@ -272,14 +273,15 @@ function notificationTapTarget(data) {
   const requestId = String(data?.request_id || "").trim();
   const bundleId = String(data?.bundle_id || "").trim();
   if (requestId) {
+    params.push(`focusConsentRequest=${encodeURIComponent(requestId)}`);
     params.push(`notificationRequestId=${encodeURIComponent(requestId)}`);
   }
   if (bundleId) {
     params.push(`notificationBundleId=${encodeURIComponent(bundleId)}`);
   }
   return params.length
-    ? `${self.__HUSHH_FCM_DEFAULT_TARGET__}?${params.join("&")}`
-    : self.__HUSHH_FCM_DEFAULT_TARGET__;
+    ? `/?${params.join("&")}`
+    : "/";
 }
 
 async function closeDeliveredNotificationTag(tag) {

@@ -426,7 +426,7 @@ function ScopeDiscoveryView({
   const { isVaultUnlocked } = useVault();
   const revealInTranscript = useContext(AgentTranscriptRevealContext);
   const personRef = experience.person.personRef;
-  const request = usePersonInformationRequest(personRef ?? "");
+  const request = usePersonInformationRequest(personRef ?? "", true);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [reviewing, setReviewing] = useState(false);
   const [purpose, setPurpose] = useState("");
