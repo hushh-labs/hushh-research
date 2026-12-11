@@ -721,6 +721,35 @@ Plugins requiring camelCase transformation: PersonalKnowledgeModel, Kai.
 
 ---
 
+## Main Chat cards in People
+
+Main Chat submits `mirrorToPeople: true` to `POST /api/one/answer-requests`
+and `mirror_to_people: true` to `POST /api/one/information-requests`. These
+optional display preferences default to false; they grant no authority.
+The server verifies the resource's requester/owner and the current accepted,
+unblocked People connection. A request and its encrypted opaque thread card
+commit together or both roll back. Unchanged answer retries retain their
+`clientRequestId`; information bundles retain their existing idempotency key.
+People/Profile callers keep their existing surface and do not append Main Chat
+history. Developer, self-owned and external consent requests are not People pairs.
+
+Main Location plan execution mirrors shares and asks/extensions on its existing
+transaction, including the plan receipt. Circle-only location eligibility stays
+valid without creating a People conversation. Cards contain only resource UUIDs;
+Location request decisions use current owner-scoped state and its exact revision.
+Wallet retains its existing atomic, shareable-only lease/card transaction.
+
+Verified request and Location cards suppress their duplicate DM outbox row before
+commit. Their owning consent/answer/Location event remains the notification
+source. Incoming consent, answer and Location request body taps open the existing
+Main thread; consent taps focus the owner-scoped request after vault unlock.
+Ordinary direct-message taps retain the viewer-bound `dm1` People route.
+Explicit consent action buttons keep their confirmation route. No agent turn,
+model call or automatic People-to-Main history write is introduced.
+
+Application rollback removes the Main mirror preference/call sites; existing
+opaque cards and their owning grants stay readable. No schema change is required.
+
 ## How to Add a New Endpoint
 
 1. Create route function in `consent-protocol/api/routes/{module}.py`

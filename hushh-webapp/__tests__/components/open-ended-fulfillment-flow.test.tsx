@@ -570,6 +570,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     });
     const createSpy = vi
       .spyOn(AnswerRequestService, "create")
+      .mockRejectedValueOnce(new Error("Acknowledgement lost"))
       .mockResolvedValue({ requestId: "44444444-4444-4444-8444-444444444444" });
 
     const view = render(
@@ -588,7 +589,11 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     expect(view.queryByText("Request monthly updates")).toBeNull();
 
     fireEvent.click(view.getByRole("button", { name: "Send to Manish Kumar" }));
-    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(view.getByText("Acknowledgement lost")).toBeTruthy());
+    const firstRequestId = createSpy.mock.calls[0][3]?.clientRequestId;
+    fireEvent.click(view.getByRole("button", { name: "Send to Manish Kumar" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
+    expect(createSpy.mock.calls[1][3]?.clientRequestId).toBe(firstRequestId);
     expect(createSpy).toHaveBeenCalledWith(
       "mock-firebase-token",
       "manish_public_ref_123456",
@@ -599,6 +604,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
         engagementMode: "owner_deferred",
         formatPreference: "pdf",
       }),
+      { mirrorToPeople: true, clientRequestId: expect.any(String) },
     );
     await waitFor(() => expect(view.getByTestId("compact-activity-receipt")).toBeTruthy());
     view.unmount();

@@ -17,6 +17,7 @@ import logging
 import re
 import time
 from typing import Any, Dict
+from urllib.parse import urlencode
 
 from sqlalchemy import text
 
@@ -1008,6 +1009,16 @@ def build_consent_push_content(
             "NOTIFICATION_OPENED": "consent_opened",
         }.get(normalized_action, "consent_resolved")
         show_alert = normalized_action == "REQUESTED"
+        if show_alert:
+            # Focus the existing owner-scoped card after unlock. This does not
+            # submit an agent turn or use the requester's answer continuation.
+            params = {}
+            if request_id:
+                params["focusConsentRequest"] = str(request_id).strip()
+                params["notificationRequestId"] = str(request_id).strip()
+            if bundle_id:
+                params["notificationBundleId"] = str(bundle_id).strip()
+            request_url = deep_link = "/" + ("?" + urlencode(params) if params else "")
         if show_alert and delivery_reason == "final_reminder":
             title, body = "Consent expires soon", f"{who}'s request is still waiting for you."
         elif show_alert:

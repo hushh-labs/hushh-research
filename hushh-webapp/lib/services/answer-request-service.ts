@@ -734,7 +734,7 @@ export class AnswerRequestService {
     firebaseIdToken: string,
     personRef: string,
     terms: AnswerRequestTerms,
-    options?: { clientRequestId: string; isEffectCurrent?: () => boolean },
+    options?: { clientRequestId?: string; isEffectCurrent?: () => boolean; mirrorToPeople?: boolean },
   ): Promise<{ requestId: string }> {
     if (!firebaseIdToken) throw new Error("Sign in to send this request");
     if (!validAnswerRequest(terms))
@@ -748,7 +748,8 @@ export class AnswerRequestService {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        ...(options ? { clientRequestId: options.clientRequestId } : {}),
+        ...(options?.clientRequestId ? { clientRequestId: options.clientRequestId } : {}),
+        ...(options?.mirrorToPeople ? { mirrorToPeople: true } : {}),
         personRef,
         question: terms.question.trim(),
         periodStart: terms.periodStart,

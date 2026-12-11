@@ -130,7 +130,7 @@ async def create_reviewed_request(service: Any, *, price_binding: str, **selecti
             f"{selection['requester_user_id']}|{selection['idempotency_key']}".encode()
         ).hexdigest()
         existing = await conn.fetchrow(
-            "SELECT bundle_id,request_fingerprint FROM one_information_request_bundles WHERE requester_user_id=$1 AND idempotency_hash=$2",
+            "SELECT bundle_id,request_fingerprint,subject_user_id FROM one_information_request_bundles WHERE requester_user_id=$1 AND idempotency_hash=$2",
             selection["requester_user_id"],
             idem,
         )
@@ -140,6 +140,16 @@ async def create_reviewed_request(service: Any, *, price_binding: str, **selecti
             if existing["request_fingerprint"] != request_fingerprint(**selection):
                 raise InformationRequestError(
                     "This request was already sent with different choices.", status_code=409
+                )
+            if selection.get("mirror_to_people"):
+                from hushh_mcp.services.people_card_mirror import mirror_people_card_async
+
+                await mirror_people_card_async(
+                    conn,
+                    sender=selection["requester_user_id"],
+                    recipient=existing["subject_user_id"],
+                    kind="info-request",
+                    resource_id=str(existing["bundle_id"]),
                 )
             return await scoped.get(
                 requester_user_id=selection["requester_user_id"],

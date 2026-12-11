@@ -333,6 +333,42 @@ class StubResolver:
         return self.scopes
 
 
+async def test_main_request_rolls_back_authority_and_feed_if_its_card_fails(
+    answer_engine, monkeypatch
+):
+    from uuid import uuid4
+
+    service = PkmAnswerRequestService(_db(answer_engine))
+    request_id = str(uuid4())
+
+    def fail_card(connection, requester, owner, identifier):
+        assert (requester, owner, identifier) == (REQUESTER, OWNER, request_id)
+        assert connection.in_transaction()
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM pkm_answer_requests WHERE request_id=CAST(:id AS UUID)"),
+                {"id": identifier},
+            ).scalar_one()
+            == 1
+        )
+        raise RuntimeError("synthetic card failure")
+
+    monkeypatch.setattr(service, "_mirror_request", fail_card)
+    with pytest.raises(RuntimeError, match="synthetic card failure"):
+        await service.create(
+            requester_user_id=REQUESTER,
+            owner_user_id=OWNER,
+            question="What are your food preferences?",
+            client_request_id=request_id,
+            mirror_to_people=True,
+        )
+    with answer_engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM pkm_answer_requests")).scalar_one() == 0
+        )
+        assert connection.execute(text("SELECT count(*) FROM feed_events")).scalar_one() == 0
+
+
 async def test_question_retry_is_atomic_and_does_not_reopen_or_duplicate_feed(answer_engine):
     from uuid import uuid4
 

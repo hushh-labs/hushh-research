@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   DirectMessageSharedContent,
   directMessagePlainText,
@@ -18,6 +18,7 @@ import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mockAuthState = vi.hoisted(() => ({
   user: null as { getIdToken: () => Promise<string> } | null,
@@ -68,10 +69,40 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   });
 
   it("strips all native opaque share/request tokens from plain-text copy", () => {
+    expect(directMessagePlainText(`[location-request:${SAMPLE_UUID}]`)).toBeNull();
     expect(directMessagePlainText(formatAnswerRequestReference(SAMPLE_UUID))).toBeNull();
     expect(directMessagePlainText(formatInfoRequestReference(SAMPLE_UUID))).toBeNull();
     expect(directMessagePlainText(formatLocationShareReference(SAMPLE_UUID))).toBeNull();
     expect(directMessagePlainText("Ordinary human message")).toBe("Ordinary human message");
+  });
+
+  it.each([false, true])("reviews exact Location terms and fences a delayed reply after lock (%s)", async (lockBeforeReply) => {
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "recipient";
+    const state = { ownerGrants: [], receivedGrants: [], requests: [{
+      id: SAMPLE_UUID, ownerUserId: "recipient", requesterUserId: "sender", status: "pending",
+      requesterDisplayName: "Alice", requestedDurationHours: 4, requestedDurationMode: "timed", requestRevision: 7,
+    }] };
+    const read = vi.spyOn(OneLocationService, "getState").mockResolvedValue(state as unknown as Awaited<ReturnType<typeof OneLocationService.getState>>);
+    let finish!: (value: Awaited<ReturnType<typeof OneLocationService.approveRequest>>) => void;
+    const approval = new Promise<Awaited<ReturnType<typeof OneLocationService.approveRequest>>>(resolve => { finish = resolve; });
+    const approve = vi.spyOn(OneLocationService, "approveRequest").mockReturnValue(approval);
+    const tree = (unlocked: boolean) => <VaultContext.Provider value={createVaultContext({ isVaultUnlocked: unlocked, vaultOwnerToken: unlocked ? "test-vault-token" : null })}><DirectMessageSharedLedgerProvider>
+      <DirectMessageSharedContent content={`[location-request:${SAMPLE_UUID}]`} senderIsViewer={false} />
+    </DirectMessageSharedLedgerProvider></VaultContext.Provider>;
+    const view = render(tree(true));
+    const allow = await screen.findByRole("button", { name: "Allow 4 hr" });
+    expect(read).toHaveBeenCalledTimes(1);
+    fireEvent.click(allow);
+    await waitFor(() => expect(approve).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: SAMPLE_UUID, expectedRequestRevision: 7, durationHours: 4, durationMode: "timed", approvalMode: "manual",
+    })));
+    if (lockBeforeReply) {
+      advanceVaultSessionEpoch();
+      view.rerender(tree(false));
+    }
+    await act(async () => finish({ grant: { id: SECOND_UUID } } as Awaited<ReturnType<typeof OneLocationService.approveRequest>>));
+    expect(read).toHaveBeenCalledTimes(lockBeforeReply ? 1 : 2);
   });
 
   it("renders embedded AnswerRequestCard for [answer-request:<uuid>]", () => {

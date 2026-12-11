@@ -758,6 +758,7 @@ class LocationChatPlanService:
         plan_id: str,
         envelope: dict[str, Any] | None = None,
         confirmed_at: datetime | None = None,
+        mirror_to_people: bool = False,
     ) -> dict[str, Any]:
         with self.location.location_plan_writer() as connection:
             row = self._read(user_id, plan_id)
@@ -765,6 +766,10 @@ class LocationChatPlanService:
                 return self._project(row)
             person = row["person_user_id"]
             action = row["action"]
+            if mirror_to_people and action in _SHARE_ACTIONS | {"ask", "ask_extension"}:
+                from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
+
+                lock_connection_graph_users(connection, user_ids=[user_id, person])
             _require_current_action(action)
             _require_enabled(action)
             AccountDeletionLifecycleService.lock_user_writes_in_transaction(
@@ -860,6 +865,26 @@ class LocationChatPlanService:
                     envelope=envelope,
                     confirmed_at=confirmed_at,
                 )
+                if mirror_to_people and action in _SHARE_ACTIONS and receipt.get("grantId"):
+                    from hushh_mcp.services.people_card_mirror import mirror_people_card
+
+                    mirror_people_card(
+                        connection,
+                        sender=user_id,
+                        recipient=person,
+                        kind="location-share",
+                        resource_id=receipt["grantId"],
+                    )
+                elif mirror_to_people and action in {"ask", "ask_extension"}:
+                    from hushh_mcp.services.people_card_mirror import mirror_people_card
+
+                    mirror_people_card(
+                        connection,
+                        sender=user_id,
+                        recipient=person,
+                        kind="location-request",
+                        resource_id=receipt["requestId"],
+                    )
             saved = self.location._execute_one(
                 """UPDATE one_location_chat_plans
                 SET receipt = CAST(:receipt AS JSONB), executed_at = clock_timestamp()

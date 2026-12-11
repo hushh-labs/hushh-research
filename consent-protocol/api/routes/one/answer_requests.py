@@ -365,6 +365,10 @@ async def create_answer_request(
     if not owner_user_id:
         raise HTTPException(status_code=422, detail="Choose who to ask.")
     retry_options = {}
+    if "mirrorToPeople" in body:
+        if not isinstance(body["mirrorToPeople"], bool):
+            raise HTTPException(status_code=422, detail="Check the conversation option.")
+        retry_options["mirror_to_people"] = body["mirrorToPeople"]
     if body.get("clientRequestId") is not None:
         try:
             retry_options["client_request_id"] = str(UUID(str(body["clientRequestId"])))

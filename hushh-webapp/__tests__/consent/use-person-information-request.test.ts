@@ -25,6 +25,11 @@ function deferred<T>() {
 }
 
 describe("shared explicit information request submission", () => {
+  it.each([false, true])("requests a People mirror only when the initiating surface opts in (%s)", async (mirror) => {
+    const { result } = renderHook(() => usePersonInformationRequest("person-b", mirror));
+    await act(async () => { await result.current.submit(draft); });
+    expect(state.create.mock.calls[0][0].mirrorToPeople).toBe(mirror || undefined);
+  });
   beforeEach(() => {
     vi.clearAllMocks(); state.uid = "reviewer-a"; state.unlocked = true;
     state.connector.mockResolvedValue({ connector_key_id: "connector-a" });

@@ -536,6 +536,7 @@ class InformationRequestService:
         connector_key_id: str,
         idempotency_key: str,
         price_binding: str | None = None,
+        mirror_to_people: bool = False,
     ) -> dict[str, Any]:
         if price_binding is not None:
             from hushh_mcp.services.information_request_prices import create_reviewed_request
@@ -550,7 +551,26 @@ class InformationRequestService:
                 connector_key_id=connector_key_id,
                 idempotency_key=idempotency_key,
                 price_binding=price_binding,
+                **({"mirror_to_people": True} if mirror_to_people else {}),
             )
+        if mirror_to_people and self._connection is None:
+            from db.connection import get_pool
+
+            pool = await get_pool()
+            async with pool.acquire() as connection, connection.transaction():
+                scoped = InformationRequestService(
+                    profiles=self._profiles, consent_db=self._consent, connection=connection
+                )
+                return await scoped._create(
+                    requester_user_id=requester_user_id,
+                    person_ref=person_ref,
+                    scope_refs=scope_refs,
+                    purpose=purpose,
+                    duration_seconds=duration_seconds,
+                    connector_key_id=connector_key_id,
+                    idempotency_key=idempotency_key,
+                    mirror_to_people=True,
+                )
         return await self._create(
             requester_user_id=requester_user_id,
             person_ref=person_ref,
@@ -559,6 +579,7 @@ class InformationRequestService:
             duration_seconds=duration_seconds,
             connector_key_id=connector_key_id,
             idempotency_key=idempotency_key,
+            **({"mirror_to_people": True} if mirror_to_people else {}),
         )
 
     async def _create(
@@ -572,6 +593,7 @@ class InformationRequestService:
         connector_key_id: str,
         idempotency_key: str,
         reviewed_prices: dict | None = None,
+        mirror_to_people: bool = False,
     ) -> dict[str, Any]:
         if not 1 <= len(scope_refs) <= 50 or len(set(scope_refs)) != len(scope_refs):
             raise InformationRequestError("Choose between 1 and 50 distinct fields.")
@@ -606,6 +628,16 @@ class InformationRequestService:
         ):
             raise InformationRequestError(UNREQUESTABLE_MESSAGE, status_code=403)
         subject_user_id = str(subject.get("user_id") or "")
+        if mirror_to_people:
+            from hushh_mcp.services.connection_graph_service import (
+                lock_connection_graph_users_async,
+            )
+
+            if self._connection is None:
+                raise RuntimeError("people_card_requires_transaction")
+            await lock_connection_graph_users_async(
+                self._connection, user_ids=[requester_user_id, subject_user_id]
+            )
         if reviewed_prices is None:
             await self._require_free_without_price_review(
                 owner_user_id=subject_user_id,
@@ -776,6 +808,16 @@ class InformationRequestService:
                     ),
                 },
                 **({"connection": self._connection} if self._connection is not None else {}),
+            )
+        if mirror_to_people:
+            from hushh_mcp.services.people_card_mirror import mirror_people_card_async
+
+            await mirror_people_card_async(
+                self._connection,
+                sender=requester_user_id,
+                recipient=subject_user_id,
+                kind="info-request",
+                resource_id=bundle_id,
             )
         return await self.get(requester_user_id=requester_user_id, bundle_id=bundle_id)
 

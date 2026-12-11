@@ -23,6 +23,155 @@ from tests.feed_fixture_support import add_followup_fence_relations, apply_fixtu
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize("adapter", ["sync", "async"])
+def test_request_card_borrows_creation_transaction_and_deduplicates(
+    projection_db, monkeypatch, adapter
+):
+    import asyncio
+
+    import asyncpg
+
+    from hushh_mcp.services.people_card_mirror import mirror_people_card, mirror_people_card_async
+
+    _seed_people(projection_db)
+    service = _message_service(projection_db, monkeypatch)
+    with projection_db.engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE one_information_request_bundles(bundle_id UUID PRIMARY KEY,requester_user_id TEXT,subject_user_id TEXT)"
+            )
+        )
+    resource = str(uuid.uuid4())
+    card = dict(sender="alice", recipient="bob", kind="info-request", resource_id=resource)
+    insert = "INSERT INTO one_information_request_bundles VALUES(CAST(:id AS UUID),'alice','bob')"
+
+    def write(fail=False):
+        if adapter == "sync":
+            with projection_db.engine.begin() as connection:
+                connection.execute(text(insert + " ON CONFLICT DO NOTHING"), {"id": resource})
+                result = mirror_people_card(connection, **card)
+                if fail:
+                    raise RuntimeError("synthetic failure before commit")
+                return result
+
+        async def run():
+            conn = await asyncpg.connect(
+                projection_db.engine.url.set(drivername="postgresql").render_as_string(
+                    hide_password=False
+                )
+            )
+            try:
+                async with conn.transaction():
+                    await conn.execute(
+                        "INSERT INTO one_information_request_bundles VALUES($1::uuid,'alice','bob') ON CONFLICT DO NOTHING",
+                        resource,
+                    )
+                    result = await mirror_people_card_async(conn, **card)
+                    if fail:
+                        raise RuntimeError("synthetic failure before commit")
+                    return result
+            finally:
+                await conn.close()
+
+        return asyncio.run(run())
+
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        write(fail=True)
+    with projection_db.engine.connect() as connection:
+        for table in (
+            "one_information_request_bundles",
+            "messages",
+            "conversations",
+            "direct_message_push_outbox",
+        ):
+            assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
+    first = write()
+    assert write() == first
+    with projection_db.engine.connect() as connection:
+        assert (
+            connection.execute(
+                text(
+                    "SELECT status FROM direct_message_push_outbox WHERE message_id=CAST(:id AS UUID)"
+                ),
+                {"id": first},
+            ).scalar_one()
+            == "suppressed"
+        )
+        assert connection.execute(text("SELECT count(*) FROM messages")).scalar_one() == 1
+        conversation = connection.execute(text("SELECT id FROM conversations")).scalar_one()
+    history = service.list_messages("bob", str(conversation))
+    assert history["items"][0]["content"] == f"[info-request:{resource}]"
+
+
+def test_people_request_card_suppresses_only_its_authoritative_recipient(
+    projection_db, monkeypatch
+):
+    from hushh_mcp.services.direct_messages_service import DirectMessagesError
+    from hushh_mcp.services.people_card_mirror import mirror_people_card
+
+    _seed_people(projection_db)
+    service = _message_service(projection_db, monkeypatch)
+    resource = str(uuid.uuid4())
+    with projection_db.engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE pkm_answer_requests(request_id UUID PRIMARY KEY,requester_user_id TEXT,owner_user_id TEXT)"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO pkm_answer_requests VALUES(CAST(:id AS UUID),'alice','bob')"),
+            {"id": resource},
+        )
+    request = service.send_message(
+        "alice", recipient_user_id="bob", content=f"[answer-request:{resource}]"
+    )
+    with pytest.raises(DirectMessagesError) as forbidden:
+        service.send_message(
+            "alice", recipient_user_id="carol", content=f"[answer-request:{resource}]"
+        )
+    assert forbidden.value.code == "DIRECT_MESSAGE_REFERENCE_FORBIDDEN"
+    ordinary = service.send_message("alice", recipient_user_id="bob", content="An ordinary message")
+    with projection_db.engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE one_location_grants(id UUID PRIMARY KEY,owner_user_id TEXT,recipient_user_id TEXT)"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO one_location_grants VALUES(CAST(:id AS UUID),'alice','bob')"),
+            {"id": resource},
+        )
+        share = mirror_people_card(
+            connection,
+            sender="alice",
+            recipient="bob",
+            kind="location-share",
+            resource_id=resource,
+        )
+        statuses = {
+            str(row[0]): row[1]
+            for row in connection.execute(
+                text("SELECT message_id,status FROM direct_message_push_outbox")
+            )
+        }
+    assert statuses[request["message"]["id"]] == "suppressed"
+    assert statuses[share] == "suppressed"
+    for message in (ordinary["message"]["id"],):
+        assert statuses[message] == "pending"
+    service.block_user("bob", blocked_user_id="alice")
+    with projection_db.engine.begin() as connection:
+        assert (
+            mirror_people_card(
+                connection,
+                sender="alice",
+                recipient="bob",
+                kind="location-share",
+                resource_id=str(uuid.uuid4()),
+            )
+            is None
+        )
+
+
 def test_inbox_continuation_reaches_101st_unread_and_survives_removed_anchor(
     projection_db, monkeypatch
 ):

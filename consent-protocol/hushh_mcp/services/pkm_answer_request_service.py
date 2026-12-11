@@ -419,6 +419,18 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
 
     # --------------------------------------------------------------- create
 
+    @staticmethod
+    def _mirror_request(connection, requester: str, owner: str, request_id: str) -> None:
+        from hushh_mcp.services.people_card_mirror import mirror_people_card
+
+        mirror_people_card(
+            connection,
+            sender=requester,
+            recipient=owner,
+            kind="answer-request",
+            resource_id=request_id,
+        )
+
     async def create(
         self,
         *,
@@ -432,6 +444,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         format_preference: str = "either",
         offered_amount_cents: int | None = None,
         remind_monthly: bool = False,
+        mirror_to_people: bool = False,
     ) -> dict[str, Any]:
         text_question = canonical_question(question)
         if client_request_id is not None:
@@ -475,6 +488,10 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
 
         def insert(connection):
             nonlocal newly_inserted
+            if mirror_to_people:
+                from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
+
+                lock_connection_graph_users(connection, user_ids=[requester_user_id, owner_user_id])
             self._require_active_connection(connection, owner_user_id, requester_user_id)
             row = (
                 connection.execute(
@@ -535,7 +552,10 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     != period_end
                 ):
                     raise AnswerRequestError("retry_conflict")
-                return str(previous["request_id"])
+                request_id = str(previous["request_id"])
+                if mirror_to_people:
+                    self._mirror_request(connection, requester_user_id, owner_user_id, request_id)
+                return request_id
             request_id = str(row["request_id"])
             self._feed(
                 connection,
@@ -545,6 +565,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 status=initial_status,
             )
             newly_inserted = True
+            if mirror_to_people:
+                self._mirror_request(connection, requester_user_id, owner_user_id, request_id)
             return request_id
 
         request_id = await self._transaction(insert)

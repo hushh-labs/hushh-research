@@ -84,7 +84,6 @@ describe("native system-notification routing", () => {
 
   it.each([
     "connection_request",
-    "consent_request",
     "location_share_expired",
     "kai_analysis_complete",
     "future_notification_type",
@@ -108,10 +107,23 @@ describe("native system-notification routing", () => {
       mocks.requestInternalAppNavigation.mock.calls[0]?.[0]?.href || "",
     );
     expect(href).toMatch(/^\/one\/feed(?:\?|$)/);
-    if (type === "consent_request") {
-      expect(href).toContain("notificationRequestId=request-1");
-    }
     expect(mocks.dispatchFeedStateChanged).toHaveBeenCalledWith("action");
+  });
+
+  it.each(["ios", "android"])("opens the existing Main request card on %s", async (platform) => {
+    mocks.platform = platform;
+    await prepareFCMListeners();
+    mocks.listeners.get("notificationActionPerformed")?.({
+      actionId: "tap",
+      notification: { data: {
+        type: "consent_request", request_id: "request-1", bundle_id: "bundle-1",
+        request_url: "https://evil.example/ignored", deep_link: "/?informationRequest=wrong",
+      } },
+    });
+    expect(mocks.requestInternalAppNavigation).toHaveBeenCalledExactlyOnceWith({
+      href: "/?focusConsentRequest=request-1&notificationRequestId=request-1&notificationBundleId=bundle-1",
+      scroll: false,
+    });
   });
 
   describe.each(["ios", "android"])(
@@ -204,7 +216,7 @@ describe("native system-notification routing", () => {
     },
   );
 
-  it("keeps an explicit consent Review action on its confirmation route", async () => {
+  it.each(["/one/consent?tab=pending", "/?focusConsentRequest=consent-1", "https://example.com/ignored"])("keeps explicit consent Review on its confirmation route despite %s", async (requestUrl) => {
     await prepareFCMListeners();
     const onAction = mocks.listeners.get("notificationActionPerformed");
 
@@ -214,7 +226,7 @@ describe("native system-notification routing", () => {
         data: {
           type: "consent_request",
           request_id: "consent-1",
-          request_url: "/one/consent?tab=pending",
+          request_url: requestUrl,
         },
       },
     });

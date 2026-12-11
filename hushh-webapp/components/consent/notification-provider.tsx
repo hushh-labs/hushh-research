@@ -1634,12 +1634,13 @@ export function ConsentNotificationProvider({
     applicationOwnerId,
   ]);
 
-  // A system-notification body tap still lands on Feed, but the consent
-  // request identity rides along as non-sensitive query metadata. Waiting for
+  // Request body taps open the existing Main thread; older notifications may
+  // still land on Feed. The request identity is non-sensitive metadata. Waiting for
   // vault unlock here preserves cold-start behavior without persisting the
   // memory-only vault key or sending a reminder acknowledgement too early.
   useEffect(() => {
-    if (!user || !isVaultUnlocked || pathname !== ROUTES.ONE_FEED) return;
+    if (!user || !isVaultUnlocked ||
+      (pathname !== ROUTES.HOME && pathname !== ROUTES.ONE_FEED)) return;
     if (!notificationRequestId && !notificationBundleId) return;
     const acknowledgementId = `${applicationOwnerId}::${notificationBundleId}::${notificationRequestId}`;
     if (acknowledgedNotificationOpenIdsRef.current.has(acknowledgementId))

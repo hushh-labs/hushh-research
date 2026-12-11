@@ -802,6 +802,7 @@ export function OpenEndedAskA2uiView({
     formatPreference: AnswerFormatPreference;
     offeredAmountCents: number;
   } | null>(null);
+  const requestAttempt = useRef<{ fingerprint: string; id: string } | null>(null);
 
   const parsedSurface = useMemo(
     () => parseA2uiCreateMessage(experience.surface),
@@ -850,6 +851,11 @@ export function OpenEndedAskA2uiView({
         const offeredAmountCents =
           Number.isFinite(usdRaw) && usdRaw > 0 ? Math.round(usdRaw * 100) : 0;
         const remindMonthly = Boolean(payload.fieldValues.remindMonthly);
+        const fingerprint = JSON.stringify([userId, experience.personRef, experience.question,
+          periodRaw, formatPreference, offeredAmountCents, remindMonthly]);
+        if (requestAttempt.current?.fingerprint !== fingerprint) {
+          requestAttempt.current = { fingerprint, id: crypto.randomUUID() };
+        }
         const created = await AnswerRequestService.create(token, experience.personRef, {
           question: experience.question,
           periodStart: periodRaw?.start || null,
@@ -858,7 +864,7 @@ export function OpenEndedAskA2uiView({
           formatPreference,
           offeredAmountCents,
           remindMonthly,
-        });
+        }, { mirrorToPeople: true, clientRequestId: requestAttempt.current.id });
         setSentReceipt({
           requestId: created.requestId,
           formatPreference,
@@ -2941,6 +2947,7 @@ export function DocumentRequestA2uiBridgeCard({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentRequestId, setSentRequestId] = useState<string | null>(null);
+  const requestAttempt = useRef<{ fingerprint: string; id: string } | null>(null);
 
   const parsedSurface = useMemo(() => {
     return parseA2uiCreateMessage({
@@ -3027,6 +3034,11 @@ export function DocumentRequestA2uiBridgeCard({
         const remindMonthly = Boolean(payload.fieldValues.remindMonthly);
         const questionText =
           purpose.trim().length >= 8 ? purpose.trim() : `Requested PDF documents: ${purpose.trim()}`;
+        const fingerprint = JSON.stringify([userId, clientRequestId, personRef, questionText,
+          periodStart, periodEnd, offeredAmountCents, remindMonthly]);
+        if (requestAttempt.current?.fingerprint !== fingerprint) {
+          requestAttempt.current = { fingerprint, id: crypto.randomUUID() };
+        }
         const created = await AnswerRequestService.create(token, personRef, {
           question: questionText,
           periodStart: periodStart || null,
@@ -3035,7 +3047,7 @@ export function DocumentRequestA2uiBridgeCard({
           formatPreference: "pdf",
           offeredAmountCents,
           remindMonthly,
-        });
+        }, { mirrorToPeople: true, clientRequestId: requestAttempt.current.id });
         setSentRequestId(created.requestId);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not send request.");
@@ -3043,7 +3055,7 @@ export function DocumentRequestA2uiBridgeCard({
         setSubmitting(false);
       }
     },
-    [isVaultUnlocked, periodEnd, periodStart, personRef, purpose, submitting, userId, vaultOwnerToken],
+    [clientRequestId, isVaultUnlocked, periodEnd, periodStart, personRef, purpose, submitting, userId, vaultOwnerToken],
   );
 
   if (sentRequestId) {

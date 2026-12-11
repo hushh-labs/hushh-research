@@ -255,6 +255,62 @@ async def test_legacy_partial_retry_keeps_original_item_scope_order(monkeypatch)
     )
 
 
+@pytest.mark.asyncio
+async def test_main_create_borrows_one_transaction_and_propagates_card_failure(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    import db.connection
+
+    original = InformationRequestService
+    marker = object()
+    state = {"active": False, "rolled_back": False}
+
+    @asynccontextmanager
+    async def transaction():
+        state["active"] = True
+        try:
+            yield
+        except RuntimeError:
+            state["rolled_back"] = True
+            raise
+        finally:
+            state["active"] = False
+
+    connection = SimpleNamespace(transaction=transaction)
+
+    @asynccontextmanager
+    async def acquire():
+        yield connection
+
+    async def create_in_transaction(**kwargs):
+        assert state["active"]
+        assert kwargs["mirror_to_people"] is True
+        raise RuntimeError("synthetic mirror failure")
+
+    def scoped(**kwargs):
+        assert kwargs["connection"] is connection
+        assert kwargs["profiles"] is marker
+        return SimpleNamespace(_create=create_in_transaction)
+
+    monkeypatch.setattr(
+        db.connection, "get_pool", AsyncMock(return_value=SimpleNamespace(acquire=acquire))
+    )
+    monkeypatch.setattr(information_request_module, "InformationRequestService", scoped)
+    service = original(profiles=marker, consent_db=marker)
+    with pytest.raises(RuntimeError, match="synthetic mirror failure"):
+        await service.create(
+            requester_user_id="requester",
+            person_ref="person",
+            scope_refs=["scope"],
+            purpose="Synthetic request",
+            duration_seconds=3600,
+            connector_key_id="key",
+            idempotency_key="synthetic-idempotency-key",
+            mirror_to_people=True,
+        )
+    assert state == {"active": False, "rolled_back": True}
+
+
 async def _granted_service() -> tuple[_Service, str, str]:
     """A created bundle whose single item the owner has approved."""
     service = _Service()

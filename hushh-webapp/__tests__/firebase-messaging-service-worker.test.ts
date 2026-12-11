@@ -589,7 +589,7 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
     expect(harness.openedUrls).toEqual(["/one/feed"]);
   });
 
-  it("preserves consent identity while routing a body tap through Feed", async () => {
+  it("preserves consent identity while focusing Main's existing request card", async () => {
     const harness = createHarness({
       acknowledgeNotificationClick: true,
     });
@@ -601,9 +601,26 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
     expect(harness.clientMessages).toContainEqual(
       expect.objectContaining({
         type: "hushh:fcm_notification_clicked",
-        url: "/one/feed?notificationRequestId=request%201&notificationBundleId=bundle%261",
+        url: "/?focusConsentRequest=request%201&notificationRequestId=request%201&notificationBundleId=bundle%261",
       }),
     );
+  });
+
+  it.each(["answer_request_received", "location_access_request"])("opens Main for an incoming %s", async (type) => {
+    const harness = createHarness({ clientState: "none" });
+    await harness.click({ type, request_url: "https://example.com/ignored" });
+    expect(harness.openedUrls).toEqual(["/"]);
+  });
+
+  it("opens Main on a cold request tap without trusting provider URLs", async () => {
+    const harness = createHarness({ clientState: "none" });
+    await harness.click({
+      type: "consent_request", request_id: "request-1",
+      request_url: "https://example.com/ignored", deep_link: "/?informationRequest=wrong",
+    });
+    expect(harness.openedUrls).toEqual([
+      "/?focusConsentRequest=request-1&notificationRequestId=request-1",
+    ]);
   });
 
   it("opens only the canonical document review for a cold document-share tap", async () => {
@@ -729,7 +746,6 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
   );
 
   it.each([
-    "location_access_request",
     "location_share_shortened",
     "location_share_duration_changed",
     "location_share_revoked",

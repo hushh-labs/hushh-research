@@ -53,6 +53,19 @@ DIRECT_MESSAGE_ALGORITHM = "aes-256-gcm-aad-v1"
 DIRECT_MESSAGE_KEY_ENV = "DIRECT_MESSAGE_ENCRYPTION_KEY_V1"
 MAX_INBOX_CURSOR_LENGTH = 512
 
+ACTIVE_DIRECT_MESSAGE_EDGE_SQL = """
+SELECT id FROM connections
+WHERE status = 'active'
+  AND user_a_id = LEAST(:sender_user_id, :recipient_user_id)
+  AND user_b_id = GREATEST(:sender_user_id, :recipient_user_id)
+  AND NOT EXISTS (
+    SELECT 1 FROM direct_message_blocks block
+    WHERE (block.blocker_user_id = :sender_user_id AND block.blocked_user_id = :recipient_user_id)
+       OR (block.blocker_user_id = :recipient_user_id AND block.blocked_user_id = :sender_user_id)
+  )
+LIMIT 1
+"""
+
 
 def _inbox_cursor_mac(viewer: str, encoded: str) -> str:
     message = json.dumps(["direct-message-inbox-v1", viewer, encoded], separators=(",", ":"))
@@ -713,22 +726,7 @@ class DirectMessagesService:
 
     def _active_connection_id(self, sender_user_id: str, recipient_user_id: str) -> str | None:
         row = self._execute_one(
-            """
-            SELECT id
-            FROM connections
-            WHERE status = 'active'
-              AND user_a_id = LEAST(:sender_user_id, :recipient_user_id)
-              AND user_b_id = GREATEST(:sender_user_id, :recipient_user_id)
-              AND NOT EXISTS (
-                SELECT 1
-                FROM direct_message_blocks block
-                WHERE (block.blocker_user_id = :sender_user_id
-                       AND block.blocked_user_id = :recipient_user_id)
-                   OR (block.blocker_user_id = :recipient_user_id
-                       AND block.blocked_user_id = :sender_user_id)
-              )
-            LIMIT 1
-            """,
+            ACTIVE_DIRECT_MESSAGE_EDGE_SQL,
             {
                 "sender_user_id": sender_user_id,
                 "recipient_user_id": recipient_user_id,
@@ -1570,6 +1568,21 @@ class DirectMessagesService:
                                 "This message could not be retried. Send it as a new message.",
                                 status_code=409,
                             )
+                if (
+                    inserted
+                    and connection is not None
+                    and normalized_attachment is None
+                    and normalized_reply_to_message_id is None
+                ):
+                    from hushh_mcp.services.people_card_mirror import suppress_owned_card_push
+
+                    suppress_owned_card_push(
+                        self._execute_one,
+                        content=normalized_content,
+                        sender=sender,
+                        recipient=recipient,
+                        message_id=message_id,
+                    )
                 conversation_row = self._conversation_by_pair(sender, recipient)
                 if not conversation_row:
                     raise RuntimeError("direct-message conversation disappeared")

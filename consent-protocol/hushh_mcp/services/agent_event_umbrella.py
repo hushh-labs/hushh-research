@@ -55,7 +55,7 @@ EVENT_WAKE_POLICIES: Mapping[str, EventPolicySpec] = {
         push_category="CONSENT_REQUEST",
         default_title="New request in One",
         default_body="Open to check with One or respond.",
-        deep_link_template="/one/consent?tab=requests&answerRequestId={resource_id}",
+        deep_link_template="/",
     ),
     "answer_request_counter_offer": EventPolicySpec(
         event_type="answer_request_counter_offer",
