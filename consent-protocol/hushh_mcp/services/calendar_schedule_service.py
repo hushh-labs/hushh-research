@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 _READABLE_CALENDAR_ROLES = frozenset({"reader", "writer", "owner", "writerWithoutPrivateAccess"})
 _INVENTORY_MAX = 100
 _PAGE_MAX = 10
+# Other people shown beside the owner when proposing a time; the organizer is always one of them.
+_DAY_VIEW_PEOPLE = 8
 AttendanceReviewKind = Literal["legacy_owner", "workspace", "rsvp"]
 
 
@@ -861,6 +863,152 @@ class CalendarScheduleService:
             raise _error("The invitation could not be checked. Try again.", 502)
         return event, patch, email
 
+    async def _invitation_focus(self, *, user_id, event, calendar_id, time_zone, binding):
+        """The invitation as the availability readers take it: its summary and the zone it was made in."""
+        calendars = await self._included_calendars(user_id, binding=binding)
+        source = next(
+            (
+                c
+                for c in calendars
+                if c["id"] == calendar_id or (calendar_id == "primary" and c.get("primary"))
+            ),
+            {},
+        )
+        return {
+            **self.calendar._event_summary(event),
+            "calendar_id": calendar_id,
+            "source_time_zone": source.get("time_zone") or time_zone,
+        }
+
+    @staticmethod
+    def day_view_people(event: dict[str, Any], owner_email: str) -> list[dict[str, Any]]:
+        """The people whose day is worth showing next to the owner's: organizer first, at most eight.
+
+        Chosen here from the invitation itself, never by the caller, so a request cannot ask for
+        anyone else's calendar. The owner, rooms and resources, and people who declined are left
+        out; the organizer always stays, since they are the one who decides.
+        """
+        raw_organizer = event.get("organizer")
+        organizer = raw_organizer if isinstance(raw_organizer, dict) else {}
+        organizer_email = str(organizer.get("email") or "").strip()
+        order = {"accepted": 1, "tentative": 2, "needsAction": 3}
+        people: dict[str, dict[str, Any]] = {}
+        for item in event.get("attendees") or []:
+            if not isinstance(item, dict):
+                continue
+            email = str(item.get("email") or "").strip()
+            key = email.casefold()
+            if (
+                not email
+                or "@" not in email
+                or key == owner_email.casefold()
+                or item.get("self") is True
+                or item.get("resource") is True
+            ):
+                continue
+            is_organizer = item.get("organizer") is True or key == organizer_email.casefold()
+            if item.get("responseStatus") == "declined" and not is_organizer:
+                continue
+            people[key] = {
+                "email": email,
+                "label": str(item.get("displayName") or email).strip()[:200] or email,
+                "organizer": is_organizer,
+                "rank": 0 if is_organizer else order.get(str(item.get("responseStatus")), 4),
+            }
+        if organizer_email and organizer_email.casefold() not in people:
+            if (
+                organizer_email.casefold() != owner_email.casefold()
+                and organizer.get("self") is not True
+            ):
+                people[organizer_email.casefold()] = {
+                    "email": organizer_email,
+                    "label": str(organizer.get("displayName") or organizer_email).strip()[:200]
+                    or organizer_email,
+                    "organizer": True,
+                    "rank": 0,
+                }
+        ranked = sorted(
+            people.values(), key=lambda person: (person["rank"], person["label"].casefold())
+        )
+        return ranked[:_DAY_VIEW_PEOPLE]
+
+    async def invitation_day_view(
+        self,
+        *,
+        user_id,
+        event_id,
+        calendar_id,
+        time_zone,
+        date,
+        expected_account_email=None,
+    ):
+        """One local day for proposing a new time: the owner's busy time and the other people's.
+
+        Read only; nothing is written. Free/busy only, never a title, body or place of anyone
+        else's calendar. The owner's side is every connected account (an account that could not be
+        read is named, never taken as free). Each other person is ``known`` with their busy time,
+        or ``unknown`` with a reason (not shared with this account, or unavailable): unknown is
+        never free, and one person who cannot be read never blocks the day.
+        """
+        from hushh_mcp.services.calendar_account_board_service import CalendarAccountBoardService
+
+        binding = await self._read_binding(user_id)
+        event, _patch, email = await self._event(
+            user_id, event_id, calendar_id, binding, "declined"
+        )
+        require_review_account_email(expected_account_email, email)
+        focus = await self._invitation_focus(
+            user_id=user_id,
+            event=event,
+            calendar_id=calendar_id,
+            time_zone=time_zone,
+            binding=binding,
+        )
+        owner = getattr(self.calendar.connections, "owner", self.calendar.connections)
+        view = await CalendarAccountBoardService(owner).day_view(
+            user_id=user_id, focus=focus, time_zone=time_zone, date=date
+        )
+        people = self.day_view_people(event, email)
+        window = view["window"]
+        known: dict[str, dict[str, Any]] = {}
+        try:
+            known = await self.calendar.attendee_freebusy(
+                user_id=user_id,
+                start_at=window["start_at"],
+                end_at=window["end_at"],
+                emails=[person["email"] for person in people],
+                expected_binding=binding,
+            )
+        except GoogleConnectionError as exc:
+            if exc.status_code == 422:
+                raise
+            # The whole request failed: every person is unknown, and the owner's own day still shows.
+        await self.calendar._check_read_binding(user_id, binding)
+        columns = []
+        for index, person in enumerate(people):
+            answer = known.get(person["email"]) or {
+                "status": "unknown",
+                "reason": "unavailable",
+                "busy": [],
+            }
+            columns.append(
+                {
+                    "key": f"p{index}",
+                    "label": person["label"],
+                    "organizer": person["organizer"],
+                    "status": answer["status"],
+                    "reason": answer["reason"],
+                    "busy": [
+                        {
+                            "start_at": GoogleCalendarService._utc_iso(left),
+                            "end_at": GoogleCalendarService._utc_iso(right),
+                        }
+                        for left, right in answer["busy"]
+                    ],
+                }
+            )
+        return {"date": date, "time_zone": time_zone, "you": view, "people": columns}
+
     async def _invitation_availability(
         self, *, user_id, event, calendar_id, time_zone, binding, suggest=False, opening_date=None
     ):
@@ -871,20 +1019,13 @@ class CalendarScheduleService:
         """
         from hushh_mcp.services.calendar_invitations import event_bounds, occurrence_key
 
-        calendars = await self._included_calendars(user_id, binding=binding)
-        source = next(
-            (
-                c
-                for c in calendars
-                if c["id"] == calendar_id or (calendar_id == "primary" and c.get("primary"))
-            ),
-            {},
+        focus = await self._invitation_focus(
+            user_id=user_id,
+            event=event,
+            calendar_id=calendar_id,
+            time_zone=time_zone,
+            binding=binding,
         )
-        focus = {
-            **self.calendar._event_summary(event),
-            "calendar_id": calendar_id,
-            "source_time_zone": source.get("time_zone") or time_zone,
-        }
         start, end = event_bounds(focus, time_zone)
         snapshot = await self.invitations(
             user_id=user_id,
@@ -963,7 +1104,13 @@ class CalendarScheduleService:
         day: dict[str, Any] | None = None
         if opening_date:
             # Another time on a chosen day does not depend on whether the original is free.
-            day = {"date": opening_date, "openings": [], "complete": False, "limited": False}
+            day = {
+                "date": opening_date,
+                "openings": [],
+                "complete": False,
+                "limited": False,
+                "accounts": [],
+            }
             if board is not None:
                 try:
                     day = await board.day_openings(
@@ -994,6 +1141,7 @@ class CalendarScheduleService:
                         "openings_date": day["date"],
                         "openings_complete": day["complete"],
                         "openings_limited": day["limited"],
+                        "openings_accounts": day.get("accounts", []),
                     }
                     if day is not None
                     else {}

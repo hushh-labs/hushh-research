@@ -133,6 +133,10 @@
 
 /* Sheets */
 .sheet { gap: 0; max-width: min(34rem, calc(100% - 2rem)); color: var(--iv-ink); }
+/* Wide: a day beside the form. The doubled selector outranks the dialog's own small-screen width. */
+@media (min-width: 640px) { .sheetWide.sheetWide { max-width: min(72rem, calc(100% - 2rem)); } }
+/* The actions stay in reach while a long day scrolls. */
+.sheetWide .sheetFooter { position: sticky; bottom: -1.5rem; z-index: 5; margin: 1rem -1.5rem -1.5rem; padding: .75rem 1.5rem; border-top: 1px solid var(--iv-line); background: var(--iv-paper); }
 .sheetTitle { margin: 0 2.5rem 1rem 0; font-size: 1.25rem; line-height: 1.3; font-weight: 650; letter-spacing: -.02em; }
 .sheetBody { display: grid; gap: .9rem; min-width: 0; }
 .sheetFooter { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: 1.25rem; }
@@ -145,9 +149,6 @@
 .paper p { margin: 7px 0 0; color: var(--iv-muted); line-height: 1.5; }
 .original { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
 .stamp { display: flex; align-items: center; gap: .4rem; color: var(--iv-link); font-size: .875rem; font-weight: 600; }
-.offerEvent { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; color: var(--iv-link); }
-.offerEvent strong { color: var(--iv-ink); font-size: 1.05rem; }
-.offerEvent p { margin: 3px 0 0; }
 .detailList { display: grid; gap: .7rem; margin: 0; }
 .detailRow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .7rem; align-items: start; color: var(--iv-link); }
 .detailRow dt { color: var(--iv-muted); font-size: .8125rem; }
@@ -166,10 +167,6 @@
 .inlineLink { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: var(--iv-link); font: inherit; font-weight: 600; cursor: pointer; }
 .inlineLink:hover { text-decoration: underline; text-underline-offset: .15em; }
 .inlineLink:disabled { opacity: .5; cursor: default; }
-/* Date and time side by side, as in the approved Suggest a time; stacked on a narrow phone. */
-.offerFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.offerFields > div { display: grid; gap: .5rem; min-width: 0; }
-@media (max-width: 420px) { .offerFields { grid-template-columns: minmax(0, 1fr); } }
 .envelope { display: grid; gap: .4rem; margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--iv-tint); }
 .envelope div { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: .5rem; }
 .envelope dt { color: var(--iv-muted); font-size: .875rem; }

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarLoading } from "./calendar-loading";
 import { EmailMeetingRow, InvitationCard } from "./calendar-invitation-card";
-import { AcceptSheet, DeclineReasonSheet, DraftReplySheet, EmailMeetingSheet, OriginalSheet, OverlapSheet, SuggestSheet, WithdrawSheet } from "./calendar-invitation-sheets";
+import { AcceptSheet, DeclineReasonSheet, DraftReplySheet, EmailMeetingSheet, OriginalSheet, OverlapSheet, WithdrawSheet } from "./calendar-invitation-sheets";
+import { ProposeTimeSheet, type Proposed } from "./calendar-proposal-sheet";
 import { invitationDateParts } from "./calendar-invitation-detail";
 import { CalendarDateNavigation } from "./calendar-date-navigation";
 import { calendarNativeDayControls, NativeCalendarLayer, useNativeCalendarEnabled, type CalendarNativeRow, type CalendarNativeSection } from "./native-calendar-workspace";
@@ -21,7 +22,7 @@ import {
   GoogleCalendarError, type CalendarAttendanceResult, type CalendarAttendanceReview, type CalendarInvitation, type CalendarInvitationsResponse,
 } from "@/lib/services/google-calendar-service";
 import {
-  invitationKey, readInvitationCheck, readInvitationHolds, readInvitationOpenings, readInvitations, type InvitationWindow,
+  invitationKey, readInvitationCheck, readInvitationDayView, readInvitationHolds, readInvitationOpenings, readInvitations, type InvitationWindow,
 } from "@/lib/calendar/calendar-invitation-reads";
 import {
   answerPrivately, confirmReview, declineWithoutEmail, draftEmail, MAIL_UNAVAILABLE, mailCannotSend, offerReason, outcomeNotice, reviewAccept, sendEmailReply, withdrawOffer,
@@ -37,6 +38,8 @@ type Props = {
   userId: string; accountId?: string; accountEmail?: string | null; zone: string; now: number; getIdToken: () => Promise<string>;
   busy?: boolean; connectionRevision?: number;
   onConnect: (access: "read" | "manage", includeCalendarList?: boolean) => void;
+  /** Sign one of the owner's accounts in again, by its account id. Without it only this account can be offered. */
+  onReconnectAccount?: (accountId: string) => void;
   /** Open the Schedule on a day. */
   onSchedule: (date: string) => void; onBusyChange?: (busy: boolean) => void;
   /** Open the reviewed booking for a meeting an email suggested. Without it, suggestions are not shown. */
@@ -45,7 +48,9 @@ type Props = {
 
 type Loaded = CalendarInvitationsResponse & { custody: "private" | "shared"; window: InvitationWindow };
 type Sheet =
-  | { kind: "original" | "overlaps" | "suggest" | "withdraw"; event: CalendarInvitation }
+  | { kind: "original" | "overlaps" | "withdraw"; event: CalendarInvitation }
+  /** Proposing a new time. `again` is what the owner had chosen when they came back from reviewing the email. */
+  | { kind: "suggest"; event: CalendarInvitation; again?: Proposed }
   | { kind: "accept"; event: CalendarInvitation; clashes: InvitationClash[]; unchecked: boolean; review?: CalendarAttendanceReview }
   | { kind: "decline"; event: CalendarInvitation; reason: string }
   | { kind: "draft"; event: CalendarInvitation; plan: EmailPlan }
@@ -62,7 +67,7 @@ const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
 
 export function CalendarInvitationsBoard(props: Props) {
-  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, onConnect, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
+  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
   const nativeEnabled = useNativeCalendarEnabled();
   const today = todayIn(now, zone);
   // The day on screen. It starts on today and is kept through replies, refreshes and every sheet.
@@ -264,6 +269,8 @@ export function CalendarInvitationsBoard(props: Props) {
   const retryCheck = (key: string) => { setChecks(previous => { const next = { ...previous }; delete next[key]; return next; }); setCheckRun(value => value + 1); };
   const canOffer = Boolean(data) && offers.offersEnabled;
   const recover = () => onConnect("manage", error instanceof GoogleCalendarError && error.reasonCode === "calendar_list_permission_required");
+  // An account that needs signing in again: any of the owner's accounts where the page can do that, else this one.
+  const reconnect = onReconnectAccount ?? ((id: string) => { if (id === accountId || id === "default") onConnect("manage"); });
 
   const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)}
     onSchedule={onSchedule} onOriginal={() => setSheet({ kind: "original", event: row.event })} onOverlaps={() => setSheet({ kind: "overlaps", event: row.event })} onRetry={() => retryCheck(row.key)}
@@ -284,14 +291,16 @@ export function CalendarInvitationsBoard(props: Props) {
       case "decline": return <DeclineReasonSheet title={event.title} organizer={name} initial={sheet.reason} busy={working} notice={notice}
         onDraft={reason => void draft(event, reason)} onDeclineOnly={reason => void decline(event, reason)} onClose={close} />;
       case "draft": return <DraftReplySheet draft={sheet.plan.draft} offer={Boolean(sheet.plan.opening)} organizerFirst={first} busy={working} notice={notice} onSend={body => void send(event, sheet.plan, body)}
-        onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "suggest", event } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
+        onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "suggest", event, again: { opening: sheet.plan.opening, message: sheet.plan.reason === offerReason(event.title) ? "" : sheet.plan.reason } } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
       case "suggest": {
-        // Times are read for the day the owner picks, on every connected calendar, so the original
-        // request being free (or busy) does not decide whether there is anything to offer.
-        const minutes = span ? Math.max(1, Math.round((span.end - span.start) / 60_000)) : 30;
-        return <SuggestSheet title={event.title} organizer={name} when={when} zone={zone} today={today} initialDate={span ? civilDate(span.start, zone) : today} minutes={minutes}
-          load={async day => readInvitationOpenings({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared", accountId, expectedAccountEmail: emailOf, date: day })}
-          busy={working} notice={notice} onSend={opening => void draft(event, offerReason(event.title), opening)} onClose={close} />;
+        // The day is read for the date the owner picks: suggested times and the owner's accounts across every
+        // connected calendar, and the other people on the invitation as free/busy only. The original request
+        // being free (or busy) does not decide whether there is anything to propose.
+        const read = async () => ({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared" as const, accountId, expectedAccountEmail: emailOf });
+        return <ProposeTimeSheet event={event} organizer={name} zone={zone} today={today} now={now} initial={sheet.again}
+          loadOpenings={async day => readInvitationOpenings({ ...(await read()), date: day })} loadDayView={async day => readInvitationDayView({ ...(await read()), date: day })}
+          onReconnect={reconnect} busy={working} notice={notice}
+          onSend={({ opening, message }) => void draft(event, message || offerReason(event.title), opening)} onClose={close} />;
       }
       case "withdraw": return active?.hold ? <WithdrawSheet organizerFirst={first} label={`${event.title} · ${dayLabel(Date.parse(active.hold.startAt), zone)} · ${compactRange({ start: Date.parse(active.hold.startAt), end: Date.parse(active.hold.endAt) }, zone)}`} busy={working} onWithdraw={() => void withdraw(event, active.hold!)} onClose={close} /> : null;
     }

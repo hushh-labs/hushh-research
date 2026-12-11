@@ -13,6 +13,12 @@ title, times, the organizer's address and name, the organizer's own words (descr
 characters), the place, the owner's reply and the titles and times of the owner's meetings that
 overlap it. It carries no guest list, no guest address and no provider identifier.
 
+The day-view door reads one local day for proposing a new time: the owner's own busy time across every
+connected account, and the busy time of the other people on the invitation (chosen from the invitation
+itself, at most eight). It is free/busy only; a person who cannot be read is unknown, never free. The
+offer and draft doors take any sensible length the owner types (5 minutes to 12 hours), not only the
+invitation's own.
+
 The reply door is an owner action: it needs the agent's ``pod.act`` session (the owner's own, held
 incarnation), the same authority as every other change the pod makes. It changes only the owner's
 own answer (and its one-line reason as the response comment); it sends no email and holds nothing.
@@ -20,6 +26,7 @@ own answer (and its one-line reason as the response comment); it sends no email 
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -95,6 +102,12 @@ class InvitationDecision(InvitationRef):
     """One invitation's decision, optionally with the openings on a chosen local day."""
 
     opening_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class InvitationDayView(InvitationRef):
+    """One invitation's local day, to choose a new time on."""
+
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class InvitationReply(InvitationRef):
@@ -236,6 +249,47 @@ async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, An
         raise _failure(exc) from None
 
 
+_ACCOUNT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_REASONS = {
+    "calendar_reauthorization_required",
+    "calendar_selection_empty",
+    "calendar_selection_changed",
+    "calendar_unreadable",
+    "calendar_provider_unavailable",
+    "calendar_invalid_response",
+    "calendar_accounts_unavailable",
+    "calendar_unavailable",
+}
+
+
+def _coverage(items: Any) -> list[dict[str, Any]]:
+    """Which of the owner's accounts a day was read on, and why one was not. No provider id leaves."""
+    covered = []
+    for item in (items if isinstance(items, list) else [])[:10]:
+        if not isinstance(item, dict):
+            continue
+        account = str(item.get("account_id") or "")
+        status = item.get("status")
+        reason = item.get("reason_code")
+        email = item.get("account_email")
+        covered.append(
+            {
+                "account_id": account if account == "*" or _ACCOUNT_ID.fullmatch(account) else "",
+                "account_email": email[:320] if isinstance(email, str) else None,
+                "status": status
+                if status in {"checked", "incomplete", "unavailable"}
+                else "unavailable",
+                "reason_code": reason if reason in _REASONS else None,
+                "unchecked_calendars": [
+                    {"name": str(calendar.get("name") or "")[:200]}
+                    for calendar in (item.get("unchecked_calendars") or [])[:20]
+                    if isinstance(calendar, dict)
+                ],
+            }
+        )
+    return covered
+
+
 def _availability(raw: dict[str, Any]) -> dict[str, Any]:
     """Names of calendars and the openings; no provider id and no account identifier leaves."""
 
@@ -278,6 +332,7 @@ def _availability(raw: dict[str, Any]) -> dict[str, Any]:
                 "openings_date": raw["openings_date"][:10],
                 "openings_complete": raw.get("openings_complete") is True,
                 "openings_limited": raw.get("openings_limited") is True,
+                "openings_accounts": _coverage(raw.get("openings_accounts")),
             }
             if day
             else {}
@@ -315,6 +370,72 @@ async def run_invitation_decision(ref: InvitationDecision, **door: Any) -> dict[
             ],
             "availability": _availability(decided.get("availability") or {}),
         }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
+def _times(items: Any) -> list[dict[str, str]]:
+    return [
+        {"start_at": str(item["start_at"]), "end_at": str(item["end_at"])}
+        for item in (items if isinstance(items, list) else [])[:200]
+        if isinstance(item, dict) and item.get("start_at") and item.get("end_at")
+    ]
+
+
+def _day_view(raw: dict[str, Any]) -> dict[str, Any]:
+    """The allowlist of a day: busy times and names. Never a title, a body, a place or a provider id."""
+    raw_you, people = raw.get("you"), raw.get("people")
+    you: dict[str, Any] = raw_you if isinstance(raw_you, dict) else {}
+    raw_window, raw_original = you.get("window"), you.get("original")
+    window: dict[str, Any] = raw_window if isinstance(raw_window, dict) else {}
+    original: dict[str, Any] = raw_original if isinstance(raw_original, dict) else {}
+    return {
+        "date": str(raw.get("date") or "")[:10],
+        "time_zone": str(raw.get("time_zone") or "")[:128],
+        "you": {
+            "complete": you.get("complete") is True,
+            "accounts": _coverage(you.get("accounts")),
+            "busy": _times(you.get("busy")),
+            "window": {"start_at": window.get("start_at"), "end_at": window.get("end_at")},
+            "original": {"start_at": original.get("start_at"), "end_at": original.get("end_at")},
+        },
+        "people": [
+            {
+                "key": str(person.get("key") or "")[:16],
+                "label": str(person.get("label") or "")[:200],
+                "organizer": person.get("organizer") is True,
+                "status": "known" if person.get("status") == "known" else "unknown",
+                "reason": person.get("reason")
+                if person.get("reason") in {"not_shared", "unavailable"}
+                else None,
+                "busy": _times(person.get("busy")) if person.get("status") == "known" else [],
+            }
+            for person in (people if isinstance(people, list) else [])[:8]
+            if isinstance(person, dict)
+        ],
+    }
+
+
+async def run_invitation_day_view(ref: InvitationDayView, **door: Any) -> dict[str, Any]:
+    """One local day for proposing a new time, read inside the owner's pod. Writes nothing."""
+    owner = await _admit(door)
+    calendar, schedule = _schedule()
+    try:
+        held = calendar.connections.require_current()
+        snapshot = await _snapshot(schedule, owner, ref)
+        calendar_id, event_id = _provider_ids(snapshot, owner, held.account_subject, ref.id)
+        viewed = await schedule.invitation_day_view(
+            user_id=owner,
+            event_id=event_id,
+            calendar_id=calendar_id,
+            time_zone=ref.time_zone,
+            date=ref.date,
+        )
+        await _admit(door)
+        calendar.connections.require_current()
+        return _day_view(viewed)
     except HTTPException:
         raise
     except Exception as exc:
@@ -374,28 +495,18 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
 
 
 _OFFER_HORIZON = timedelta(days=60)
+_OFFER_LENGTH = (timedelta(minutes=5), timedelta(hours=12))
 
 
-def _span(item: dict[str, Any]) -> tuple[datetime, datetime]:
-    try:
-        return (
-            _instant(str((item.get("start") or {}).get("dateTime"))),
-            _instant(str((item.get("end") or {}).get("dateTime"))),
-        )
-    except ValueError:
-        raise _refuse(422, "CALENDAR_OFFER_INVALID") from None
-
-
-def _offered(item: dict[str, Any], start: str, end: str) -> tuple[datetime, datetime]:
-    """The offered instants. Same length as the request, in the future, within the horizon."""
+def _offered(start: str, end: str) -> tuple[datetime, datetime]:
+    """The offered instants. The owner types both ends, so a sensible length; in the future, within the horizon."""
     try:
         first, last = _instant(start), _instant(end)
     except ValueError:
         raise _refuse(422, "CALENDAR_OFFER_INVALID") from None
-    original_start, original_end = _span(item)
     now = datetime.now(UTC)
     if (
-        last - first != original_end - original_start
+        not _OFFER_LENGTH[0] <= last - first <= _OFFER_LENGTH[1]
         or first <= now
         or first > now + _OFFER_HORIZON
     ):
@@ -427,7 +538,7 @@ async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str,
         email, name = _organizer(item)
         offered = None
         if draft.offer_start and draft.offer_end:
-            offered = _offered(item, draft.offer_start, draft.offer_end)
+            offered = _offered(draft.offer_start, draft.offer_end)
         composed = await compose_calendar_response(
             user_id=owner,
             operation_id=secrets.token_hex(12),
@@ -438,11 +549,11 @@ async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str,
         )
         body = composed.body.strip()
         if offered is not None:
-            start, end = _span(item)
             body += proposed_time_paragraph(
                 offered[0].isoformat(),
                 offered[1].isoformat(),
-                int((end - start).total_seconds() // 60),
+                # The length the owner typed, which may differ from the request's own.
+                int((offered[1] - offered[0]).total_seconds() // 60),
                 draft.time_zone,
                 hold=holds_enabled(),
             )
@@ -464,7 +575,7 @@ async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str,
 async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str, Any]:
     """Offer one exact time: hold it on the owner's calendar, then decline with their reason.
 
-    The time must be free on every checked calendar and the same length as the request. The hold
+    The time must be free on every checked calendar and a sensible length (the owner types both ends). The hold
     is placed first and read back; if the decline then fails, the hold is released so nothing is
     left reserved for an offer that was never made. The email is a separate, reviewed send.
     """
@@ -478,7 +589,7 @@ async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str,
         item = _find(snapshot, owner, held.account_subject, offer.id)
         if item.get("response_status") != "needsAction" or item.get("can_respond") is not True:
             raise _refuse(409, "CALENDAR_INVITATION_NOT_OPEN")
-        first, last = _offered(item, offer.offer_start, offer.offer_end)
+        first, last = _offered(offer.offer_start, offer.offer_end)
         email, _name = _organizer(item)
         zone = ZoneInfo(offer.time_zone)
         local_first, local_last = first.astimezone(zone), last.astimezone(zone)
@@ -641,6 +752,7 @@ def _act_route(path: str, model: type[BaseModel], run: Any) -> None:
 
 _read_route("/calendar/invitations", InvitationWindow, run_invitations)
 _read_route("/calendar/invitations/decision", InvitationDecision, run_invitation_decision)
+_read_route("/calendar/invitations/day-view", InvitationDayView, run_invitation_day_view)
 _read_route("/calendar/invitations/draft", InvitationDraft, run_invitation_draft)
 _act_route("/actions/calendar/invitation-response", InvitationReply, run_invitation_reply)
 _act_route("/actions/calendar/invitation-offer", InvitationOffer, run_invitation_offer)
@@ -652,6 +764,7 @@ __all__ = [
     "router",
     "run_hold_release",
     "run_holds",
+    "run_invitation_day_view",
     "run_invitation_decision",
     "run_invitation_draft",
     "run_invitation_offer",
