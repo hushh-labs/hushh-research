@@ -641,6 +641,10 @@ if [[ "${DEPLOY_ENV}" == "uat" ]] && kctl -n hussh-agents get secret uat-private
 fi
 
 TEMPLATE_MANIFEST="${WORK_DIR}/sandbox-template-and-pool.yaml"
+SANDBOX_NOTICES_ENV=""
+if [[ "${DEPLOY_ENV}" == "dev" && "${HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED:-false}" == "true" ]]; then
+  SANDBOX_NOTICES_ENV=$'\n            - name: HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED\n              value: "true"'
+fi
 cat > "${TEMPLATE_MANIFEST}" <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -695,7 +699,7 @@ spec:
             - name: HUSSH_POD_MODE
               value: "1"
             - name: HUSSH_SANDBOX_PROFILE
-              value: virgin_pool_v1
+              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}
             - name: TMPDIR
               value: /run/hussh-tmp
             - name: HTTP_PROXY
