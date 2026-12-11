@@ -451,11 +451,13 @@ them. The compatible reader is the rollback floor once the first new-format
 row is written. Clearing an exception later still leaves it in journal history.
 The reader preserves existing schedules' behavior when the fields are absent.
 
-The month-end reader accepts an optional sealed `monthly_rule: last_day`
-on a monthly schedule whose first run falls on the last day in its own
-timezone. It advances to the last day of each following month at the
-approved local time. The create endpoint can accept that option only after
-this reader is serving and is available as the rollback target.
+The qualified Dev Sandbox advertises `monthly_last_day_available`. Eligible
+private-agent and Files schedules may confirm `repeat: monthly` with
+`monthly_rule: last_day`. The first run must fall on the last day in the
+schedule timezone. Each following run falls on its month's last day at the
+approved local time. The confirmed rule is sealed and returned in Tasks.
+Verify compatible readers are serving and available for rollback before
+deploying this writer.
 
 For schedules with an explicit missed-run policy, a delivery that is at least
 five minutes late counts as missed. Skip advances to the next eligible slot.

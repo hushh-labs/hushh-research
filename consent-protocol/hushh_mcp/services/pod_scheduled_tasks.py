@@ -87,9 +87,8 @@ class ScheduledTasks:
         if capability is None:
             raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
         if (
-            request.missed_run_policy is not None
-            and request.capability not in EDITABLE_RECURRING_CAPABILITIES
-        ):
+            request.missed_run_policy is not None or request.monthly_rule is not None
+        ) and request.capability not in EDITABLE_RECURRING_CAPABILITIES:
             raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
         # Authored adapter scopes, never a caller assertion or a model result.
         grant = {**grant, "scopes": capability_scopes(capability)}
@@ -103,9 +102,11 @@ class ScheduledTasks:
         await authorize(
             {"grant": grant, "authorization_expires_at": request.authorization_expires_at}
         )
-        # Requests persisted before weekday selection keep their exact retry identity.
+        # Omitted recurrence options preserve the exact identity of earlier requests.
         fingerprint_exclude = {
-            key for key in ("weekdays", "missed_run_policy") if getattr(request, key) is None
+            key
+            for key in ("weekdays", "missed_run_policy", "monthly_rule")
+            if getattr(request, key) is None
         }
         fingerprint = hashlib.sha256(
             request.model_dump_json(exclude=fingerprint_exclude).encode()
@@ -151,6 +152,11 @@ class ScheduledTasks:
                 "grant": grant,
                 "repeat": request.repeat,
                 **({"weekdays": request.weekdays} if request.weekdays is not None else {}),
+                **(
+                    {"monthly_rule": request.monthly_rule}
+                    if request.monthly_rule is not None
+                    else {}
+                ),
                 **(
                     {"missed_run_policy": request.missed_run_policy}
                     if request.missed_run_policy is not None

@@ -124,6 +124,22 @@ describe("private Files schedule review in Chat", () => {
     expect(screen.queryByRole("button", { name: "Confirm schedule" })).not.toBeInTheDocument();
   });
 
+  it("keeps the proposed month-end rule and blocks confirmation on an older Pod", async () => {
+    const proposal = readFileScheduleProposal("propose_file_schedule", {
+      status: "proposal_ready", type: "files.schedule_organization", run_at: null,
+      repeat: "monthly", monthly_rule: "last_day",
+    });
+    expect(proposal).toEqual({ runAt: null, repeat: "monthly", monthlyRule: "last_day" });
+    const organize = vi.spyOn(PodScheduledTasksClient.prototype, "organizeFile");
+    render(<ChatFileScheduleCard proposal={proposal!} credentials={credentials} />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose file" }));
+    fireEvent.click(await screen.findByRole("button", { name: file.name }));
+    expect(await screen.findByText(/Month-end scheduling isn’t available/)).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Repeat" })).toHaveTextContent("Last day of each month");
+    expect(screen.getByRole("button", { name: "Confirm schedule" })).toBeDisabled();
+    expect(organize).not.toHaveBeenCalled();
+  });
+
   it("dismisses the proposal as a static Tasks receipt without opening or scheduling a file", () => {
     const onSettled = vi.fn();
     const organize = vi.spyOn(PodScheduledTasksClient.prototype, "organizeFile");
