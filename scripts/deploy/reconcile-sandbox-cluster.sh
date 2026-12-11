@@ -822,8 +822,8 @@ done
 EDGE_CPU="1"
 EDGE_MEMORY="1Gi"
 EDGE_TIMEOUT=300
-if [[ "${DEPLOY_ENV}" == "dev" ]]; then
-  # The Dev schedule worker receives Cloud Tasks requests with a 1000s deadline.
+if [[ "${DEPLOY_ENV}" == "dev" || "${DEPLOY_ENV}" == "uat" ]]; then
+  # Dev and UAT schedule workers receive Cloud Tasks requests with a 1000s deadline.
   EDGE_TIMEOUT=1000
 fi
 if [[ "${DEPLOY_ENV}" == "production" ]]; then

@@ -66,10 +66,12 @@ const goal = {
   updatedAt: task.updatedAt, completedAt: null, deletedAt: null,
 };
 
-it("rejects direct Goals links on UAT", () => {
-  vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+it("rejects direct Goals links on Production while admitting UAT", () => {
+  vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
   try {
     expect(() => GoalsPage()).toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    expect(() => GoalsPage()).not.toThrow();
   } finally {
     vi.unstubAllEnvs();
   }
