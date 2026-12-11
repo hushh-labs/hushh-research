@@ -1,4 +1,11 @@
-import type { DirectMessage, DirectMessageReaction } from "@/lib/services/direct-messages-service";
+import type { DirectMessageReaction } from "@/lib/services/direct-messages-service";
+
+export type ReactionMessage = {
+  id: string;
+  conversationId: string;
+  deletedForEveryoneAt?: string | null;
+  reactions?: DirectMessageReaction[];
+};
 
 // Leases stay on the in-memory reaction array, scoped to the current visit.
 const leases = Symbol("reaction mutations");
@@ -14,7 +21,7 @@ function replaceEmoji(current: Reactions, emoji: string, entry: DirectMessageRea
   return next;
 }
 
-export function beginReaction(message: DirectMessage, emoji: string, token: object, removing: boolean): DirectMessage {
+export function beginReaction<T extends ReactionMessage>(message: T, emoji: string, token: object, removing: boolean): T {
   if (message.deletedForEveryoneAt) return { ...message, reactions: [] };
   const current: Reactions = message.reactions ?? [];
   const existing = current.find((reaction) => reaction.emoji === emoji);
@@ -27,7 +34,7 @@ export function beginReaction(message: DirectMessage, emoji: string, token: obje
 }
 
 /** Accept refreshed server fields without erasing an unconfirmed local reaction. */
-export function reconcileReactions(current: DirectMessage, incoming: DirectMessage): DirectMessage {
+export function reconcileReactions<T extends ReactionMessage>(current: T, incoming: T): T {
   if (current.id !== incoming.id || current.conversationId !== incoming.conversationId || incoming.deletedForEveryoneAt) return incoming;
   const pending = (current.reactions as Reactions | undefined)?.[leases];
   if (!pending?.size) return incoming;
@@ -45,7 +52,7 @@ export function reconcileReactions(current: DirectMessage, incoming: DirectMessa
   return { ...incoming, reactions };
 }
 
-export function settleReaction(message: DirectMessage, emoji: string, token: object, result?: DirectMessage): DirectMessage {
+export function settleReaction<T extends ReactionMessage>(message: T, emoji: string, token: object, result?: T): T {
   if (message.deletedForEveryoneAt) return { ...message, reactions: [] };
   const current: Reactions = message.reactions ?? [];
   const lease = current[leases]?.get(emoji);
