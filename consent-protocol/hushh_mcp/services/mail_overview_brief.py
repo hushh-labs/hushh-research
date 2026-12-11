@@ -38,7 +38,7 @@ from typing import Any
 
 from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
-from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
+from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats, mail_roles
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
 from hushh_mcp.services.mail_overview import (
@@ -451,6 +451,14 @@ def model_prompt(
             "to": m.to,
             **({"cc": m.cc} if m.cc else {}),
             **({"owner_is": m.owner_role} if m.owner_role else {}),
+            # Found by code: the sender says a colleague will follow up and the owner is on the message,
+            # so the owner may be that colleague and owe the follow-up to the person written to.
+            **(
+                {"hands_over": sentence}
+                if m.owner_role in ("cc_only", "direct")
+                and (sentence := mail_roles.hand_over_sentence(m.text))
+                else {}
+            ),
             "date": m.at.date().isoformat(),
             "subject": m.subject,
             "attachments": m.attachments,
@@ -474,7 +482,13 @@ def model_prompt(
             "the To line, cc_only means the owner was only copied; it is left out when the headers do "
             "not say. A reply is something someone else asks of the owner, so its first quote is "
             "never the owner's own message. A follow_up is something someone promised to the owner, "
-            "so it is never taken from a message where the owner was only copied. people counts how often the owner and a sender have written to "
+            "so it is never taken from a message where the owner was only copied. hands_over, when "
+            "present, was found by code: the sender says a colleague will follow up with the person "
+            "written to. When the owner was copied on it and is the only other person copied, the owner "
+            "is that colleague and owes that person the follow-up: that is a reply the owner owes, "
+            "never a request the owner makes of anyone. Its title names the task and the person written "
+            "to (never the owner, never the sender who handed it over), and its reason says who handed "
+            "it over and what is owed. Never ask the sender who handed it over for anything. people counts how often the owner and a sender have written to "
             "each other in the mail read so far; it says nothing about who anyone is."
         ),
         "messages": [shown_message(m) for m in packet.messages],
