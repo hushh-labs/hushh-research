@@ -4148,11 +4148,15 @@ body:has([data-one-launcher-root="true"]) .foundation-public-ambient {
 
 /* When a signed-in route attaches segmented tabs and/or search natively inside
  * AppTopShell's layout-level extension slot, clear the measured header stack
- * plus a tight 8px breathing cushion rather than stacking a dead 32px gap. */
+ * plus the shared trailing dissolve skirt (`--top-fade-active`, 22px) so resting
+ * cards start crisply at the mask's last painted pixel without a dead 32px gap. */
 html[data-top-shell-has-extension="true"]
   [data-app-scroll-root="true"]
   > [data-app-shell-top-spacer="true"] {
-  height: calc(var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) + 8px);
+  height: calc(
+    var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) +
+      var(--top-fade-active, 22px)
+  );
 }
 
 /* Direct messages already has a compact split-view header immediately below
@@ -4166,11 +4170,15 @@ body:has([data-direct-message-page="true"])
   --app-top-content-offset: var(--top-shell-reserved-height);
 }
 
-/* Location's hub and task screens share a compact module header. Keep
- * the shared shell reservation, but give this route the 24px breathing room
- * the actual utility row needs instead of an empty band below it. */
+/* Location's hub, task screens, and Wallet share a compact module header. Clear
+ * the resolved top-shell solid stack plus the trailing dissolve skirt so compact
+ * resting eyebrows stay 100% crisp below the feather while staying 10px tighter
+ * than the standard 32px body gap. */
 body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app-shell-top-spacer="true"] {
-  height: calc(var(--app-top-content-offset) - 24px);
+  height: calc(
+    var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) +
+      var(--top-fade-active, 22px)
+  );
 }
 
 /* Connect begins with a compact route title and segmented control. On phones,
@@ -6683,18 +6691,17 @@ html[data-perf-experiment*="ambient-mask-off"] .ambient-chrome-mask {
 }
 
 .ambient-chrome-mask {
-  /* Persistent chrome uses one neutral, theme-derived feather. Surface
-     sampling still drives native system-bar contrast, but it must not cast a
-     route color across either app edge. */
+  /* Persistent chrome uses one neutral, theme-derived canvas dissolve across
+     every layout (Agent Chat, Memory, Sample Portfolio, standard pages, and
+     attached-tab workspaces). Surface sampling still drives native system-bar
+     contrast, never recoloring web chrome. */
   --ambient-chrome-material-bg: var(--app-layout-surface, var(--background));
   --ambient-chrome-material-fg: var(--foreground);
   --ambient-chrome-mask-blur: var(--app-shared-chrome-mask-blur);
   --ambient-chrome-backdrop-filter: blur(var(--ambient-chrome-mask-blur))
     saturate(1.3);
+  --ambient-chrome-dissolve-span: 44px;
   --ambient-chrome-wash: 58%;
-  /* One feather profile drives the bottom edge's dissolve. The top edge is
-     solid with no feather. Edge classes may choose geometry, never their own
-     opacity curve. */
   --ambient-chrome-fade-solid: 100%;
   --ambient-chrome-fade-dense: 91%;
   --ambient-chrome-fade-mid: 72%;
@@ -6715,259 +6722,183 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   --ambient-chrome-wash: 100%;
 }
 
+/* Canonical pixel-anchored Memory canvas dissolve:
+   - Stays 100% opaque canvas from y=0 through the entire native status-bar safe
+     area and upper header stack down to `100% - 44px` (midway through the
+     lowest active control row, whether that is the top bar or an attached
+     segmented tab capsule).
+   - Across the bottom `44px` (`22px` lower control/tab half + `22px` trailing
+     skirt), dissolves smoothly to transparent along a raised-cosine curve while
+     subtle diffusion softens glyph edges on Web and iOS WKWebView without
+     painting a tinted or frosted header box. */
 .ambient-chrome-mask--top {
+  position: relative;
   --ambient-chrome-bg: var(--ambient-chrome-material-bg);
-  /* Keep the full fixed top chrome band (status bar, breadcrumb/nav row, and
-     optional contextual tabs) 100% opaque so scrolled heavy headings never
-     bleed through interactive top controls on web, iOS WKWebView, or blur-free
-     Android WebView while [data-app-scroll-root="true"] remains unmasked.
-     Below the solid chrome boundary, dissolve smoothly along the raised-cosine
-     curve alpha(t) = 0.5 * (1 + cos(pi * t)) within a tight feather so compact
-     first-line eyebrows (such as Location's "Step 1 of 2" at solid + 8px) stay
-     crisp at rest without a harsh cutoff line during scroll. */
   --ambient-chrome-wash: var(--ambient-chrome-fade-solid);
   --ambient-chrome-top-solid-height: var(--top-shell-mask-solid-height);
+  --ambient-chrome-top-fade-span: var(--ambient-chrome-dissolve-span, 44px);
   --ambient-chrome-top-fade-start: max(
-    0px,
-    calc(var(--ambient-chrome-top-solid-height) - 2px)
+    var(--top-inset, 0px),
+    calc(100% - var(--ambient-chrome-top-fade-span))
   );
-  --ambient-chrome-top-fade-span: min(var(--top-fade-active, 22px), 10px);
+  --ambient-chrome-tail-wash: 82%;
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--ambient-chrome-bg) var(--ambient-chrome-wash), transparent) 0px,
     color-mix(in srgb, var(--ambient-chrome-bg) var(--ambient-chrome-wash), transparent)
       var(--ambient-chrome-top-fade-start),
-    color-mix(in srgb, var(--ambient-chrome-bg) 97%, transparent)
+    color-mix(in srgb, var(--ambient-chrome-bg) 94%, transparent)
       calc(
         var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.18
+          var(--ambient-chrome-top-fade-span) * 0.26
       ),
-    color-mix(in srgb, var(--ambient-chrome-bg) 88%, transparent)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.34
-      ),
-    color-mix(in srgb, var(--ambient-chrome-bg) 71%, transparent)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.5
-      ),
-    color-mix(in srgb, var(--ambient-chrome-bg) 50%, transparent)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.64
-      ),
-    color-mix(in srgb, var(--ambient-chrome-bg) 28%, transparent)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.78
-      ),
-    color-mix(in srgb, var(--ambient-chrome-bg) 10%, transparent)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.9
-      ),
-    transparent
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span)
-      )
+    color-mix(
+      in srgb,
+      var(--ambient-chrome-bg) var(--ambient-chrome-tail-wash),
+      transparent
+    ) 100%
   );
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
-  /* Keep mask opaque across the entire solid header, then dissolve smoothly
-     with the raised-cosine curve across --ambient-chrome-top-fade-span so
-     backdrop blur never leaks onto resting content below the bar. */
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 0px,
-    #000 var(--ambient-chrome-top-fade-start),
-    rgba(0, 0, 0, 0.97)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.18
-      ),
-    rgba(0, 0, 0, 0.88)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.34
-      ),
-    rgba(0, 0, 0, 0.71)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.5
-      ),
-    rgba(0, 0, 0, 0.5)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.64
-      ),
-    rgba(0, 0, 0, 0.28)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.78
-      ),
-    rgba(0, 0, 0, 0.1)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.9
-      ),
-    transparent
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span)
-      )
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 0px,
-    #000 var(--ambient-chrome-top-fade-start),
-    rgba(0, 0, 0, 0.97)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.18
-      ),
-    rgba(0, 0, 0, 0.88)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.34
-      ),
-    rgba(0, 0, 0, 0.71)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.5
-      ),
-    rgba(0, 0, 0, 0.5)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.64
-      ),
-    rgba(0, 0, 0, 0.28)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.78
-      ),
-    rgba(0, 0, 0, 0.1)
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span) * 0.9
-      ),
-    transparent
-      calc(
-        var(--ambient-chrome-top-fade-start) +
-          var(--ambient-chrome-top-fade-span)
-      )
-  );
-}
-
-/* Tabs and route extensions share the top mask engine, clipped to the
- * resolved bottom edge of their chrome. */
-.ambient-chrome-mask--top-with-tabs,
-html[data-top-shell-has-extension="true"] .ambient-chrome-mask--top {
-  /* Tabs and route extensions end at the content boundary. Keep their blur
-     inside that frame instead of washing over the first row below it. */
-  --top-fade-active: 0px;
-  height: var(--top-shell-mask-solid-height);
-}
-
-/* Unified all-route Apple iOS 26 progressive frosted-glass top mask matching
-   Agent Chat token-for-token: removes doubled-up alpha fade and adds the crisp
-   top-edge atmospheric cushion behind TopAppBar buttons, titles, and tabs on
-   every non-Chat route (One, Feed, Connect, Files, Calendar, Finance, Mail, Consent). */
-.ambient-chrome-mask.ambient-chrome-mask--top {
-  position: relative;
-  background: color-mix(in srgb, var(--ambient-chrome-bg) 78%, transparent);
   -webkit-backdrop-filter: var(--app-top-frost-blur);
   backdrop-filter: var(--app-top-frost-blur);
   -webkit-mask-image: linear-gradient(
     to bottom,
-    #000 0%,
-    #000 44%,
-    rgba(0, 0, 0, 0.90) 58%,
-    rgba(0, 0, 0, 0.64) 72%,
-    rgba(0, 0, 0, 0.30) 85%,
-    rgba(0, 0, 0, 0.08) 94%,
+    #000 0px,
+    #000 var(--ambient-chrome-top-fade-start),
+    rgba(0, 0, 0, 0.92)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.22
+      ),
+    rgba(0, 0, 0, 0.72)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.44
+      ),
+    rgba(0, 0, 0, 0.44)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.64
+      ),
+    rgba(0, 0, 0, 0.18)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.82
+      ),
+    rgba(0, 0, 0, 0.05)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.93
+      ),
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    #000 0%,
-    #000 44%,
-    rgba(0, 0, 0, 0.90) 58%,
-    rgba(0, 0, 0, 0.64) 72%,
-    rgba(0, 0, 0, 0.30) 85%,
-    rgba(0, 0, 0, 0.08) 94%,
+    #000 0px,
+    #000 var(--ambient-chrome-top-fade-start),
+    rgba(0, 0, 0, 0.92)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.22
+      ),
+    rgba(0, 0, 0, 0.72)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.44
+      ),
+    rgba(0, 0, 0, 0.44)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.64
+      ),
+    rgba(0, 0, 0, 0.18)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.82
+      ),
+    rgba(0, 0, 0, 0.05)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.93
+      ),
     transparent 100%
   );
 }
 
-.ambient-chrome-mask.ambient-chrome-mask--top::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 62%;
-  pointer-events: none;
-  background: linear-gradient(
+.dark .ambient-chrome-mask--top {
+  --ambient-chrome-tail-wash: 86%;
+}
+
+/* Tabbed shells and route extensions share the exact same pixel-anchored 44px
+ * dissolve window as plain top bars: solid through the top bar and down to the
+ * midpoint of the attached segmented tab capsule, then dissolving smoothly
+ * across the lower half of the tab capsule and the 22px trailing skirt. */
+.ambient-chrome-mask--top-with-tabs {
+}
+
+/* Native Android WebView disables backdrop-filter globally for 120Hz Vulkan
+ * frame pacing. Pair that blur-free path with a 100%-to-0% raised-cosine canvas
+ * dissolve across the exact same 44px pixel span so scrolled content dissolves
+ * seamlessly into the canvas with zero sharp text bleed and zero offscreen mask. */
+html.native-android .ambient-chrome-mask--top {
+  background-image: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--ambient-chrome-bg) 94%, transparent) 0%,
-    color-mix(in srgb, var(--ambient-chrome-bg) 62%, transparent) 54%,
+    var(--ambient-chrome-bg) 0px,
+    var(--ambient-chrome-bg) var(--ambient-chrome-top-fade-start),
+    color-mix(in srgb, var(--ambient-chrome-bg) 92%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.22
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 72%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.44
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 44%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.64
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 18%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.82
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 5%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.93
+      ),
     transparent 100%
   );
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
-.dark .ambient-chrome-mask.ambient-chrome-mask--top {
-  background: color-mix(in srgb, var(--ambient-chrome-bg) 82%, transparent);
-}
-
-.dark .ambient-chrome-mask.ambient-chrome-mask--top::before {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--ambient-chrome-bg) 95%, transparent) 0%,
-    color-mix(in srgb, var(--ambient-chrome-bg) 64%, transparent) 54%,
-    transparent 100%
-  );
-}
-
-/* Cohesive full-width solid-to-fade mask when a route attaches tabs and/or
- * search into TopBarRouteExtensionHost: stay opaque from y=0 all the way past
- * the attached control bottom edge so scrolled rows never bleed between the
- * app bar and tabs, then dissolve softly across the trailing fade skirt only. */
-html[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top {
-  background: var(--background);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 calc(100% - var(--top-fade-active, 22px)),
-    rgba(0, 0, 0, 0.78) calc(100% - (var(--top-fade-active, 22px) * 0.62)),
-    rgba(0, 0, 0, 0.34) calc(100% - (var(--top-fade-active, 22px) * 0.28)),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 calc(100% - var(--top-fade-active, 22px)),
-    rgba(0, 0, 0, 0.78) calc(100% - (var(--top-fade-active, 22px) * 0.62)),
-    rgba(0, 0, 0, 0.34) calc(100% - (var(--top-fade-active, 22px) * 0.28)),
-    transparent 100%
-  );
-}
-
-html.dark[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top {
-  background: var(--background);
-}
-
-html[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top::before,
-html.dark[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chrome-mask--top::before {
-  height: calc(100% - var(--top-fade-active, 22px));
-  background: var(--background);
-}
-
-/* Keep segmented tab strips flush when mounted in the top-bar extension slot. */
+/* Keep segmented tab strips flush when mounted in the top-bar extension slot,
+ * and composite their capsule track against the live layout base so the
+ * floating tab pill stays crisp and legible inside the upper half of the 44px
+ * top dissolve without painting any full-width bar shelf around it. */
 [data-top-bar-extension-content="true"] {
   --top-tabs-h: 2.25rem;
+  --app-segmented-track-surface: color-mix(
+    in srgb,
+    rgba(120, 120, 128, 1) 12%,
+    var(--app-layout-surface, var(--background))
+  );
+}
+.dark [data-top-bar-extension-content="true"] {
+  --app-segmented-track-surface: color-mix(
+    in srgb,
+    #ffffff 8%,
+    var(--app-layout-surface, var(--background))
+  );
+  --app-segmented-active-surface: color-mix(
+    in srgb,
+    #ffffff 18%,
+    var(--app-layout-surface, var(--background))
+  );
 }
 [data-top-bar-extension-content="true"] [data-ui-role="agent-tab-bar"] {
   height: auto !important;
@@ -6979,65 +6910,134 @@ html.dark[data-top-shell-has-extension="true"] .ambient-chrome-mask.ambient-chro
  * offscreen alpha mask compositing on every pixel of the page. */
 
 .ambient-chrome-mask.ambient-chrome-mask--bottom {
+  position: relative;
   --ambient-chrome-bg: var(--ambient-chrome-material-bg);
-  /* Unified all-route Apple iOS 26 progressive frosted-glass bottom dissolve:
-     mirrors .ambient-chrome-mask--top upward so scrolled tables, rows, and cards
-     dissolve cleanly beneath the Agent Bar and bottom navigation without slicing
-     harshly through the gap between the two floating pills. */
-  background: color-mix(in srgb, var(--ambient-chrome-bg) 76%, transparent);
+  --ambient-chrome-bottom-fade-span: var(--ambient-chrome-dissolve-span, 44px);
+  --ambient-chrome-bottom-fade-start: max(
+    var(--app-safe-area-bottom-effective, 0px),
+    calc(100% - var(--ambient-chrome-bottom-fade-span))
+  );
+  --ambient-chrome-bottom-tail-wash: 82%;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to top,
+    var(--ambient-chrome-bg) 0px,
+    var(--ambient-chrome-bg) var(--ambient-chrome-bottom-fade-start),
+    color-mix(in srgb, var(--ambient-chrome-bg) 94%, transparent)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.26
+      ),
+    color-mix(
+      in srgb,
+      var(--ambient-chrome-bg) var(--ambient-chrome-bottom-tail-wash),
+      transparent
+    ) 100%
+  );
   -webkit-backdrop-filter: var(--app-top-frost-blur);
   backdrop-filter: var(--app-top-frost-blur);
   -webkit-mask-image: linear-gradient(
     to top,
-    #000 0%,
-    #000 var(--ambient-chrome-fade-dense-stop),
-    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-mid))
-      var(--ambient-chrome-fade-mid-stop),
-    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-soft))
-      var(--ambient-chrome-fade-soft-stop),
-    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-trace))
-      var(--ambient-chrome-fade-trace-stop),
+    #000 0px,
+    #000 var(--ambient-chrome-bottom-fade-start),
+    rgba(0, 0, 0, 0.92)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.22
+      ),
+    rgba(0, 0, 0, 0.72)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.44
+      ),
+    rgba(0, 0, 0, 0.44)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.64
+      ),
+    rgba(0, 0, 0, 0.18)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.82
+      ),
+    rgba(0, 0, 0, 0.05)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.93
+      ),
     transparent 100%
   );
   mask-image: linear-gradient(
     to top,
-    #000 0%,
-    #000 var(--ambient-chrome-fade-dense-stop),
-    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-mid))
-      var(--ambient-chrome-fade-mid-stop),
-    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-soft))
-      var(--ambient-chrome-fade-soft-stop),
-    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-trace))
-      var(--ambient-chrome-fade-trace-stop),
-    transparent 100%
-  );
-}
-
-.ambient-chrome-mask.ambient-chrome-mask--bottom::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 68%;
-  pointer-events: none;
-  background: linear-gradient(
-    to top,
-    color-mix(in srgb, var(--ambient-chrome-bg) 94%, transparent) 0%,
-    color-mix(in srgb, var(--ambient-chrome-bg) 68%, transparent) 52%,
+    #000 0px,
+    #000 var(--ambient-chrome-bottom-fade-start),
+    rgba(0, 0, 0, 0.92)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.22
+      ),
+    rgba(0, 0, 0, 0.72)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.44
+      ),
+    rgba(0, 0, 0, 0.44)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.64
+      ),
+    rgba(0, 0, 0, 0.18)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.82
+      ),
+    rgba(0, 0, 0, 0.05)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.93
+      ),
     transparent 100%
   );
 }
 
 .dark .ambient-chrome-mask.ambient-chrome-mask--bottom {
-  background: color-mix(in srgb, var(--ambient-chrome-bg) 82%, transparent);
+  --ambient-chrome-bottom-tail-wash: 86%;
 }
 
-.dark .ambient-chrome-mask.ambient-chrome-mask--bottom::before {
-  background: linear-gradient(
+html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
+  background-image: linear-gradient(
     to top,
-    color-mix(in srgb, var(--ambient-chrome-bg) 96%, transparent) 0%,
-    color-mix(in srgb, var(--ambient-chrome-bg) 70%, transparent) 52%,
+    var(--ambient-chrome-bg) 0px,
+    var(--ambient-chrome-bg) var(--ambient-chrome-bottom-fade-start),
+    color-mix(in srgb, var(--ambient-chrome-bg) 92%, transparent)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.22
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 72%, transparent)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.44
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 44%, transparent)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.64
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 18%, transparent)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.82
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 5%, transparent)
+      calc(
+        var(--ambient-chrome-bottom-fade-start) +
+          var(--ambient-chrome-bottom-fade-span) * 0.93
+      ),
     transparent 100%
   );
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 /* Top controls consume the same foreground token as the top mask. This is
@@ -11770,13 +11770,18 @@ html.native-ios [data-agent-settled-row="true"] {
   contain-intrinsic-size: none;
 }
 
-/* Apple iOS 26 floating top chrome: true transparent progressive liquid-glass
-   blur veil (never erasing scrolled text to alpha 0) plus 1:1 scroll-linked
-   portrait compaction into a crisp floating bar. */
+/* Agent One Chat floating top chrome: matches the exact compact top-bar + 22px
+   skirt length and 44px pixel-anchored Memory canvas dissolve across Desktop Web,
+   Mobile Web, Native iOS WKWebView, and Native Android WebView (no character
+   max-height 168px overshoot and no mobile 124px opaque ::after block). */
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] {
   position: absolute;
   inset: 0 0 auto 0;
-  height: calc(56px + var(--agent-chat-header-safe-top));
+  z-index: 540;
+  --one-chat-top-bar-height: 56px;
+  --one-chat-top-fade-skirt: 22px;
+  --one-chat-top-fade-span: 44px;
+  height: calc(var(--one-chat-top-bar-height) + var(--agent-chat-header-safe-top));
   grid-template-rows: 44px;
   padding-bottom: 0;
   background: transparent;
@@ -11785,7 +11790,7 @@ html.native-ios [data-agent-settled-row="true"] {
 
 @media (min-width: 640px) {
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] {
-    height: calc(63px + var(--agent-chat-header-safe-top));
+    --one-chat-top-bar-height: 63px;
   }
 }
 
@@ -11793,95 +11798,90 @@ html.native-ios [data-agent-settled-row="true"] {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
-  /* Single lightweight progressive frosted-glass veil shared across Web and
-     native iOS WKWebView: softly frosts scrolled messages with a smooth
-     transparent dissolve without an opaque wall smothering the blur. */
-  height: calc(168px + var(--agent-chat-header-safe-top));
+  --one-chat-top-tail-wash: 82%;
+  --one-chat-top-fade-start: max(
+    var(--agent-chat-header-safe-top, 0px),
+    calc(100% - var(--one-chat-top-fade-span, 44px))
+  );
+  height: calc(
+    var(--one-chat-top-bar-height, 56px) +
+      var(--one-chat-top-fade-skirt, 22px) +
+      var(--agent-chat-header-safe-top, 0px)
+  );
   z-index: -1;
   pointer-events: none;
-  background: linear-gradient(
+  background-color: transparent;
+  background-image: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--one-chat-canvas) 66%, transparent) 0%,
-    color-mix(in srgb, var(--one-chat-canvas) 44%, transparent) 52%,
-    color-mix(in srgb, var(--one-chat-canvas) 16%, transparent) 80%,
-    transparent 100%
+    var(--one-chat-canvas) 0px,
+    var(--one-chat-canvas) var(--one-chat-top-fade-start),
+    color-mix(in srgb, var(--one-chat-canvas) 94%, transparent)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.26),
+    color-mix(
+      in srgb,
+      var(--one-chat-canvas) var(--one-chat-top-tail-wash),
+      transparent
+    ) 100%
   );
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  backdrop-filter: var(--app-top-frost-blur);
+  -webkit-backdrop-filter: var(--app-top-frost-blur);
   -webkit-mask-image: linear-gradient(
     to bottom,
-    #000 0%,
-    #000 48%,
-    rgba(0, 0, 0, 0.84) 64%,
-    rgba(0, 0, 0, 0.52) 78%,
-    rgba(0, 0, 0, 0.18) 90%,
+    #000 0px,
+    #000 var(--one-chat-top-fade-start),
+    rgba(0, 0, 0, 0.92)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.22),
+    rgba(0, 0, 0, 0.72)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.44),
+    rgba(0, 0, 0, 0.44)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.64),
+    rgba(0, 0, 0, 0.18)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.82),
+    rgba(0, 0, 0, 0.05)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.93),
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    #000 0%,
-    #000 48%,
-    rgba(0, 0, 0, 0.84) 64%,
-    rgba(0, 0, 0, 0.52) 78%,
-    rgba(0, 0, 0, 0.18) 90%,
+    #000 0px,
+    #000 var(--one-chat-top-fade-start),
+    rgba(0, 0, 0, 0.92)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.22),
+    rgba(0, 0, 0, 0.72)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.44),
+    rgba(0, 0, 0, 0.44)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.64),
+    rgba(0, 0, 0, 0.18)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.82),
+    rgba(0, 0, 0, 0.05)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.93),
     transparent 100%
   );
 }
 
-html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--one-chat-canvas) 68%, transparent) 0%,
-    color-mix(in srgb, var(--one-chat-canvas) 46%, transparent) 54%,
-    color-mix(in srgb, var(--one-chat-canvas) 16%, transparent) 82%,
-    transparent 100%
-  );
-  backdrop-filter: blur(16px) saturate(160%);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 48%,
-    rgba(0, 0, 0, 0.84) 64%,
-    rgba(0, 0, 0, 0.52) 78%,
-    rgba(0, 0, 0, 0.18) 90%,
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 48%,
-    rgba(0, 0, 0, 0.84) 64%,
-    rgba(0, 0, 0, 0.52) 78%,
-    rgba(0, 0, 0, 0.18) 90%,
-    transparent 100%
-  );
+.dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
+  --one-chat-top-tail-wash: 86%;
 }
 
-html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  background: linear-gradient(
-    to top,
-    var(--ambient-chrome-material-bg) 0%,
-    color-mix(in srgb, var(--ambient-chrome-material-bg) 92%, transparent) 46%,
-    color-mix(in srgb, var(--ambient-chrome-material-bg) 48%, transparent) 78%,
+html.native-android [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
+  background-image: linear-gradient(
+    to bottom,
+    var(--one-chat-canvas) 0px,
+    var(--one-chat-canvas) var(--one-chat-top-fade-start),
+    color-mix(in srgb, var(--one-chat-canvas) 92%, transparent)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.22),
+    color-mix(in srgb, var(--one-chat-canvas) 72%, transparent)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.44),
+    color-mix(in srgb, var(--one-chat-canvas) 44%, transparent)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.64),
+    color-mix(in srgb, var(--one-chat-canvas) 18%, transparent)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.82),
+    color-mix(in srgb, var(--one-chat-canvas) 5%, transparent)
+      calc(var(--one-chat-top-fade-start) + var(--one-chat-top-fade-span) * 0.93),
     transparent 100%
   );
   -webkit-mask-image: none;
   mask-image: none;
-}
-
-.dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--one-chat-canvas) 72%, transparent) 0%,
-    color-mix(in srgb, var(--one-chat-canvas) 48%, transparent) 54%,
-    color-mix(in srgb, var(--one-chat-canvas) 18%, transparent) 82%,
-    transparent 100%
-  );
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] > :first-child,
@@ -11935,66 +11935,6 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
 }
 
 @media (max-width: 767px) {
-  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-    height: calc(156px + var(--agent-chat-header-safe-top, 0px));
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      #000 0,
-      #000 calc(118px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.84) calc(130px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.44) calc(142px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.14) calc(150px + var(--agent-chat-header-safe-top, 0px)),
-      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
-    );
-    mask-image: linear-gradient(
-      to bottom,
-      #000 0,
-      #000 calc(118px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.84) calc(130px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.44) calc(142px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.14) calc(150px + var(--agent-chat-header-safe-top, 0px)),
-      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
-    );
-  }
-  html.native-ios [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-    height: calc(156px + var(--agent-chat-header-safe-top, 0px));
-    backdrop-filter: blur(16px) saturate(160%);
-    -webkit-backdrop-filter: blur(16px) saturate(160%);
-    background: linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--one-chat-canvas) 68%, transparent) 0,
-      color-mix(in srgb, var(--one-chat-canvas) 44%, transparent) calc(114px + var(--agent-chat-header-safe-top, 0px)),
-      color-mix(in srgb, var(--one-chat-canvas) 16%, transparent) calc(138px + var(--agent-chat-header-safe-top, 0px)),
-      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
-    );
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      #000 0,
-      #000 calc(114px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.78) calc(128px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.36) calc(142px + var(--agent-chat-header-safe-top, 0px)),
-      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
-    );
-    mask-image: linear-gradient(
-      to bottom,
-      #000 0,
-      #000 calc(114px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.78) calc(128px + var(--agent-chat-header-safe-top, 0px)),
-      rgba(0, 0, 0, 0.36) calc(142px + var(--agent-chat-header-safe-top, 0px)),
-      transparent calc(156px + var(--agent-chat-header-safe-top, 0px))
-    );
-  }
-  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after,
-  .dark [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::after {
-    height: calc(152px + var(--agent-chat-header-safe-top, 0px));
-    background: linear-gradient(
-      to bottom,
-      var(--one-chat-canvas) 0,
-      var(--one-chat-canvas) calc(124px + var(--agent-chat-header-safe-top, 0px)),
-      color-mix(in srgb, var(--one-chat-canvas) 72%, transparent) calc(138px + var(--agent-chat-header-safe-top, 0px)),
-      transparent calc(152px + var(--agent-chat-header-safe-top, 0px))
-    );
-  }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
     transform: translate3d(0, calc(-2px * var(--one-header-compact, 0)), 0)
       scale(calc(1 - 0.44 * var(--one-header-compact, 0)));
@@ -12016,10 +11956,23 @@ html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom {
 }
 
 @media (prefers-reduced-transparency: reduce) {
+  .ambient-chrome-mask--top,
+  .ambient-chrome-mask.ambient-chrome-mask--bottom {
+    background-image: none;
+    background-color: var(--ambient-chrome-material-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"]::before {
-    background: var(--one-chat-canvas);
+    background-image: none;
+    background-color: var(--one-chat-canvas);
+    height: calc(var(--one-chat-top-bar-height, 56px) + var(--agent-chat-header-safe-top, 0px));
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 }
 
