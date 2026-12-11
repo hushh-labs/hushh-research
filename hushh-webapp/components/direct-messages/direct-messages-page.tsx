@@ -655,7 +655,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   const routeSelection = JSON.stringify([userId ?? null, requestedPersonRef ? "person" : "conversation", requestedPersonRef || requestedConversationId]);
   const draftScope = routeSelection;
-  const sharedSendVisit = useMemo(() => ({ active: false }), [routeSelection, user, lane, resolvingSelection]);
+  const sharedSendVisit = useMemo(() => ({ active: false, routeSelection, user, lane, resolvingSelection }),
+    [routeSelection, user, lane, resolvingSelection]);
   useLayoutEffect(() => {
     sharedSendVisit.active = true;
     return () => { sharedSendVisit.active = false; };
