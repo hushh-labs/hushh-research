@@ -2130,6 +2130,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <MessageCircle className="h-9 w-9" aria-hidden="true" />
               <h2>Your messages</h2>
               <p>Select a conversation to see the chat here.</p>
+              <Button
+                type="button"
+                variant="none"
+                effect="fade"
+                className={cn(styles.newChatAction, quietStyles.action)}
+                onClick={() => {
+                  setNewChatQuery("");
+                  setNewChatPage(1);
+                  setNewChatPeople([]);
+                  setNewChatHasMore(false);
+                  setNewChatOpen(true);
+                }}
+              >
+                Start a new chat
+              </Button>
             </section>
           ) : null}
           {hasRouteSelection ? (
@@ -2264,18 +2279,62 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <div className={styles.emptyThread} role="status">
                     <Search className="h-7 w-7" aria-hidden="true" />
                     <p>No messages match “{messageSearchQuery.trim()}”.</p>
+                    <button
+                      type="button"
+                      className={quietStyles.action}
+                      onClick={() => setMessageSearchQuery("")}
+                    >
+                      Clear search
+                    </button>
                   </div>
                 ) : null}
                 {!pendingSelection && messages.length === 0 && thread.disconnectedNotice ? (
                   <div className={styles.emptyThread} role="status">
                     <MessageCircle className="h-7 w-7" aria-hidden="true" />
                     <p>{thread.disconnectedNotice}</p>
+                    <div className={styles.emptyThreadActions}>
+                      <button
+                        type="button"
+                        className={quietStyles.action}
+                        onClick={backToConnections}
+                      >
+                        Back to messages
+                      </button>
+                      <Link href={ROUTES.CONNECT} className={quietStyles.action}>
+                        Open Connect
+                      </Link>
+                    </div>
                   </div>
                 ) : null}
                 {!pendingSelection && messages.length === 0 && !threadError && !thread.disconnectedNotice ? (
                   <div className={styles.emptyThread}>
                     <MessageCircle className="h-7 w-7" aria-hidden="true" />
                     <p>Start the conversation with {selectedLabel}.</p>
+                    {canCompose && !sending && !recordingVoice && !hasUnconfirmedSend ? (
+                      <div className={styles.emptyThreadActions}>
+                        <button
+                          type="button"
+                          className={quietStyles.action}
+                          onClick={() => composerRef.current?.focus()}
+                        >
+                          Write a message
+                        </button>
+                        <button
+                          type="button"
+                          className={quietStyles.action}
+                          onClick={() => photoInputRef.current?.click()}
+                        >
+                          Share photo
+                        </button>
+                        <button
+                          type="button"
+                          className={quietStyles.action}
+                          onClick={() => documentInputRef.current?.click()}
+                        >
+                          Share document
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
                 {visibleMessages.map((message, index) => {
@@ -2846,7 +2905,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           <div className={styles.newChatResults}>
             {newChatLoading && !newChatPeople.length ? <p role="status">Loading connections…</p> : null}
             {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
-            {!newChatLoading && !newChatError && !newChatPeople.length ? <p>No connections found.</p> : null}
+            {!newChatLoading && !newChatError && !newChatPeople.length ? (
+              <div className={styles.newChatEmpty}>
+                <p>No connections found.</p>
+                <Link
+                  href={ROUTES.CONNECT}
+                  className={quietStyles.action}
+                  onClick={() => setNewChatOpen(false)}
+                >
+                  Find people in Connect
+                </Link>
+              </div>
+            ) : null}
             {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
               aria-label={`Message ${person.displayName || "connection"}`}
               disabled={!person.publicPersonRef} onClick={() => {

@@ -244,6 +244,56 @@ async def test_ask_documents_agent_handles_pod_adapter_unavailable_gracefully(
     assert "/one/files" in result["message"]
 
 
+async def test_ask_documents_agent_redirects_to_drive_toolset_when_drive_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.adk_bridge import dispatch as dispatch_mod
+    from hushh_mcp.services import pod_connector_credentials as pod_creds
+    from hushh_mcp.services.pod_specialist_runtime import PodSpecialistAdapterUnavailable
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_SANDBOX_PROFILE", "virgin_pool_v1")
+    monkeypatch.setenv("HUSSH_LEASE_ID", "lease_m8")
+    monkeypatch.setenv("HUSSH_ID", "ha1_owner_m8")
+    monkeypatch.setenv("ENVIRONMENT", "test")
+
+    monkeypatch.setattr(
+        agent_tree,
+        "resolve_specialist_availability",
+        lambda **_kw: SimpleNamespace(
+            state="ready", reason_code="", as_dict=lambda: {"state": "ready"}
+        ),
+    )
+    monkeypatch.setattr(agent_tree, "_task_from_context", AsyncMock(return_value=SimpleNamespace()))
+
+    async def boom(_agent_id: str, _task: object) -> object:
+        raise PodSpecialistAdapterUnavailable("agent_documents")
+
+    monkeypatch.setattr(dispatch_mod, "dispatch", boom)
+    monkeypatch.setattr(agent_tree, "dispatch", boom)
+    monkeypatch.setattr(
+        pod_creds,
+        "active_connector_credential",
+        lambda cid: SimpleNamespace(status=pod_creds.STATUS_CONNECTED) if cid == "drive" else None,
+    )
+
+    ctx = SimpleNamespace(
+        user_id="owner-m8",
+        state={
+            agent_tree.STATE_USER_ID: "owner-m8",
+            agent_tree.STATE_EXECUTION_SURFACE: "typed_chat",
+            agent_tree.STATE_CONSENT_TOKEN: "",
+            agent_tree.STATE_VOICE_CONTEXT: None,
+        },
+    )
+    result = await agent_tree.ask_documents_agent("read Hussh OAuth Verification Brief", ctx)
+    assert result["status"] == "use_direct_tool"
+    assert result["reason"] == "use_drive_toolset"
+    assert result["structured"] == {"connector": "drive", "status": "connected"}
+    assert result["is_complete"] is False
+    assert "read_google_drive" in result["message"]
+
+
 async def test_files_agent_chat_mode_returns_non_empty_text_via_agent_tool() -> None:
     manifest = agent_tree._load_product_agent_manifest("agent_files")
 

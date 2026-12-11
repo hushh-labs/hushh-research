@@ -21,7 +21,7 @@ import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-se
 import { TODO_LIST_PKM_DOMAIN, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { areGoalsAvailable } from "@/lib/goals/availability";
 import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { GoalEditor } from "./goal-editor";
 
@@ -133,7 +133,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     return true;
   });
 
-  const matchAvailable = resolveAppEnvironment() === "development" && tasks.length > 0;
+  const matchAvailable = areGoalsAvailable() && tasks.length > 0;
   const newLabel = matchAvailable ? "New goal with suggestions" : "New goal";
   const editLabel = matchAvailable ? "Edit with task suggestions" : "Edit goal";
 

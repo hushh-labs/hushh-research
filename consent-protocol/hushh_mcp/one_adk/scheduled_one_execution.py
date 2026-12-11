@@ -21,7 +21,17 @@ from hushh_mcp.one_adk.mcp_call_approval import (
 )
 from hushh_mcp.one_adk.mcp_pending_call import pending_resume_scope, private_pending_call_scope
 from hushh_mcp.one_adk.mcp_turn_scope import McpTurnResources, bind_mcp_turn
-from hushh_mcp.one_adk.request_secrets import consume_request_secret, resolve_request_secret
+from hushh_mcp.one_adk.request_secrets import (
+    consume_request_secret,
+    resolve_request_secret,
+    store_request_secret,
+)
+from hushh_mcp.one_adk.scheduled_action_approval import (
+    STATE_SCHEDULED_ACTION_APPROVAL,
+    ScheduledActionPort,
+    admit_scheduled_action_receipt,
+    bind_scheduled_action_port,
+)
 from hushh_mcp.one_adk.scheduled_one_agent import build_scheduled_one_agent
 from hushh_mcp.one_adk.scheduled_one_result import native_task_outputs
 from hushh_mcp.one_adk.scheduled_session_service import ScheduledSessionService
@@ -71,6 +81,8 @@ class _Segment:
             self.check,
         )
         self.credential = ""
+        self._memory: Any = None
+        self._wiki_lib: Any = None
 
     async def check(self):
         await self.lease.check()
@@ -112,13 +124,25 @@ class _Segment:
         stack.push_async_callback(self.scope.close)
         from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
         from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
+        from hushh_mcp.one_adk.wiki_recall_tools import optional_pod_wiki_library
+
+        memory = resolve_pod_memory_service()
+        wiki_lib = optional_pod_wiki_library()
+        self._memory = memory
+        self._wiki_lib = wiki_lib
 
         head = build_scheduled_one_agent(
             model=model,
             consent_bundle_lookup=PodConsentReadPort(self.owner).lookup,
             require_function_call=resolved.binding.provider == "gemini",
+            memory_available=memory is not None,
+            environment=self.owner.authority.environment,
         )
-        memory = resolve_pod_memory_service()
+        chat_memory = (
+            PodChatMemory(self.owner, memory, wiki_library=wiki_lib)
+            if (memory is not None or wiki_lib is not None)
+            else None
+        )
         return await stack.enter_async_context(
             Runner(
                 app=App(
@@ -132,9 +156,85 @@ class _Segment:
                     ],
                 ),
                 session_service=self.sessions,
-                memory_service=PodChatMemory(self.owner, memory) if memory is not None else None,
+                memory_service=chat_memory,
             )
         )
+
+    async def _background_state_delta(self) -> tuple[dict[str, Any], list[str]]:
+        """Hydrate Core Files, Personal Wiki, Pod Memory, and Agent-Custody Goals ephemerally."""
+        from hushh_mcp.one_adk.agent_tree import (
+            STATE_MEMORY_AVAILABLE,
+            STATE_MEMORY_DIGEST,
+            STATE_PKM_CONTEXT,
+        )
+        from hushh_mcp.one_adk.text_runtime import _memory_digest
+        from hushh_mcp.one_adk.wiki_recall_tools import (
+            STATE_WIKI_HOT_DIGEST,
+            build_wiki_hot_digest_context,
+            is_wiki_serving_primary,
+            read_fenced_pod_wiki_hot_digest,
+            read_pod_wiki_migration_state,
+        )
+        from hushh_mcp.services.pod_commit_log import PodLogFenced
+        from hushh_mcp.services.pod_goals_projection import (
+            format_pod_goals_grounding,
+            read_pod_goals_projection,
+        )
+        from hushh_mcp.services.pod_pkm_resolver import PodPkmOwnerMismatch, local_grounding
+
+        await self.check()
+        delta: dict[str, Any] = {"temp:hussh:split_dynamic_context": True}
+        ephemeral_refs: list[str] = []
+
+        wiki_hot = await read_fenced_pod_wiki_hot_digest()
+        if not wiki_hot and self._wiki_lib is not None:
+            try:
+                wiki_hot = await build_wiki_hot_digest_context(self._wiki_lib)
+            except PodLogFenced:
+                raise
+            except Exception:  # noqa: BLE001 - ordinary empty/unreadable wiki degrades safely
+                wiki_hot = ""
+
+        migration_state = await read_pod_wiki_migration_state(self._wiki_lib)
+        suppress_classic = bool(wiki_hot) and is_wiki_serving_primary(migration_state)
+        if self._memory is not None and not suppress_classic:
+            delta[STATE_MEMORY_AVAILABLE] = True
+            delta[STATE_MEMORY_DIGEST] = await _memory_digest(self._memory)
+        else:
+            delta[STATE_MEMORY_AVAILABLE] = False
+            delta[STATE_MEMORY_DIGEST] = ""
+
+        if wiki_hot:
+            delta[STATE_WIKI_HOT_DIGEST] = wiki_hot
+
+        grounding_parts: list[str] = []
+        if not is_wiki_serving_primary(migration_state):
+            try:
+                pkm_text = await local_grounding(self.owner.owner, log=self.lease.journal.log)
+            except (PodLogFenced, PodPkmOwnerMismatch):
+                raise
+            except Exception:  # noqa: BLE001
+                pkm_text = None
+            if pkm_text:
+                grounding_parts.append(pkm_text)
+
+        goals_plan, _ = await read_pod_goals_projection(
+            self.lease.journal.log,
+            hushh_id=self.owner.hushh_id,
+            owner_user_id=self.owner.owner,
+            background=True,
+        )
+        goals_text = format_pod_goals_grounding(goals_plan)
+        if goals_text:
+            grounding_parts.append(goals_text)
+
+        if grounding_parts:
+            grounding_ref = store_request_secret("\n\n".join(grounding_parts))
+            ephemeral_refs.append(grounding_ref)
+            delta[STATE_PKM_CONTEXT] = grounding_ref
+
+        await self.check()
+        return delta, ephemeral_refs
 
     async def _message(self, continuation: ScheduledContinuation | None):
         if continuation is not None:
@@ -159,13 +259,28 @@ class _Segment:
 
     async def run(self, runner, reference: str, continuation: ScheduledContinuation | None) -> str:
         message = await self._message(continuation)
+        is_pod_action_resume = bool(
+            continuation
+            and isinstance(continuation.approval, dict)
+            and "proposalId" in continuation.approval
+        )
         receipt = admit_resume_receipt(
-            {"mcpApproval": continuation.approval} if continuation else {},
+            {"mcpApproval": continuation.approval}
+            if (continuation and not is_pod_action_resume)
+            else {},
             owner_id=self.owner.owner,
             conversation_id=self.storage.session_id,
         )
+        action_receipt = admit_scheduled_action_receipt(
+            continuation.approval if (continuation and is_pod_action_resume) else None,
+            owner_id=self.owner.owner,
+            conversation_id=self.storage.session_id,
+        )
+        ephemeral_refs: list[str] = [ref for ref in (receipt, action_receipt) if ref]
         try:
-            async with pending_resume_scope(receipt):
+            background_delta, extra_refs = await self._background_state_delta()
+            ephemeral_refs.extend(extra_refs)
+            async with pending_resume_scope(action_receipt or receipt):
                 async with aclosing(
                     runner.run_async(
                         user_id=self.owner.owner,
@@ -173,9 +288,11 @@ class _Segment:
                         invocation_id=self.storage.invocation_id,
                         new_message=message,
                         state_delta={
+                            **background_delta,
                             "hussh:consent_token": reference,
                             "temp:one_execution_surface": "scheduled_task",
                             STATE_MCP_APPROVAL: receipt,
+                            STATE_SCHEDULED_ACTION_APPROVAL: action_receipt,
                         },
                         run_config=RunConfig(max_llm_calls=60, telemetry=private_telemetry()),
                     )
@@ -185,7 +302,8 @@ class _Segment:
             await self.check()
             return await self.outcome()
         finally:
-            consume_request_secret(receipt)
+            for ref in ephemeral_refs:
+                consume_request_secret(ref)
 
     async def outcome(self) -> str:
         checkpoint, _ = await self.storage.checkpoint()
@@ -224,6 +342,7 @@ async def execute_scheduled_one(
                 bind_specialist_runtime(segment.specialists),
                 bind_mcp_turn(segment.scope),
                 bind_mcp_approval_port(ScheduledMcpApprovalPort(segment.owner, segment.storage)),
+                bind_scheduled_action_port(ScheduledActionPort(segment.owner, segment.storage)),
                 private_pending_call_scope(segment.pending),
                 files_access(segment.check),
             ):

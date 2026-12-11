@@ -51,26 +51,42 @@ export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onEx
 
   async function approve() {
     const active = operation.current;
-    if (!review?.preview.podReview || !active?.isCurrent() || attempted.current) return;
+    if (!review || !active?.isCurrent() || attempted.current) return;
+    if (review.preview.kind === "mcp_call_review" && !review.preview.podReview) return;
     if (Date.parse(review.preview.expiresAt) <= serverNow()) {
       setReview(null);
       setMessage("This approval expired. Refresh the run to check its current status.");
       return;
     }
+    const currentReview = review;
     attempted.current = true;
     setBusy(true);
     setReview(null);
     try {
-      const approval = await ExternalConnectorService.confirmMcpCall({
-        vaultOwnerToken,
-        scheduled: true,
-        conversationId: review.preview.podReview.conversationId,
-        reference: review.preview,
-        signal: active.signal,
-        isEffectCurrent: active.isCurrent,
-      });
-      if (!active.isCurrent()) return;
-      await client.continueParkedRun(review, approval, active.signal);
+      if (currentReview.preview.kind === "pod_action_review") {
+        await client.continueParkedRun(
+          currentReview,
+          {
+            proposalId: currentReview.preview.proposalId,
+            pendingHandle: currentReview.preview.pendingHandle,
+            connectorId: currentReview.preview.connectorId,
+            toolName: currentReview.preview.toolName,
+            receipt: currentReview.preview.receipt,
+          },
+          active.signal,
+        );
+      } else {
+        const approval = await ExternalConnectorService.confirmMcpCall({
+          vaultOwnerToken,
+          scheduled: true,
+          conversationId: currentReview.preview.podReview!.conversationId,
+          reference: currentReview.preview,
+          signal: active.signal,
+          isEffectCurrent: active.isCurrent,
+        });
+        if (!active.isCurrent()) return;
+        await client.continueParkedRun(currentReview, approval, active.signal);
+      }
       if (active.isCurrent()) onExit();
     } catch {
       if (active.isCurrent()) {

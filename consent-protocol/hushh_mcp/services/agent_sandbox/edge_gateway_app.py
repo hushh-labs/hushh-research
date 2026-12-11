@@ -411,7 +411,11 @@ class SandboxEdgeGatewayManager:
             payload["hub_url"] = self.hub_url
         if self.scheduler_caller_emails:
             payload["scheduler_caller_emails"] = self.scheduler_caller_emails
-        if self.deploy_env in {"dev", "development"} and self.schedule_worker_email:
+        from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+            sandbox_scheduled_delivery_enabled,
+        )
+
+        if sandbox_scheduled_delivery_enabled(self.deploy_env) and self.schedule_worker_email:
             payload["schedule_worker_email"] = self.schedule_worker_email
         if self.deploy_env in {"dev", "development", "uat", "production"}:
             payload["deploy_env"] = self.deploy_env
@@ -1140,6 +1144,7 @@ def create_sandbox_edge_gateway_app(
         from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
             DISPATCH_DEADLINE_SECONDS,
             WORKER_PATH,
+            sandbox_scheduled_delivery_enabled,
         )
 
         scheduled_worker = clean_sub.rstrip("/") == WORKER_PATH.lstrip("/")
@@ -1150,7 +1155,8 @@ def create_sandbox_edge_gateway_app(
             )
 
             if (
-                manager.deploy_env not in {"dev", "development"}
+                not sandbox_scheduled_delivery_enabled(manager.deploy_env)
+                or not manager.schedule_worker_email
                 or not manager.pod_url_base
                 or not _OWNER_ID_RE.fullmatch(hushh_id)
                 or request.method != "POST"

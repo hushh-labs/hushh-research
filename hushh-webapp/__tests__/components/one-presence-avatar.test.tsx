@@ -2,6 +2,11 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OnePresenceState } from "@/components/agent/one-presence-avatar";
+import { onePresenceFallback } from "@/components/agent/one-presence-fallback.generated";
+import {
+  ONE_PRESENCE_MOTION,
+  ONE_PRESENCE_STATES,
+} from "@/lib/motion/one-presence-motion";
 
 type RiveOptions = {
   canvas: HTMLCanvasElement;
@@ -467,5 +472,117 @@ describe("One mascot", () => {
     [{ working: true, drafting: false, answering: true, thinking: true }, "working"],
   ] as const)("maps overlapping activity %j to %s", (activity, expected) => {
     expect(presence.resolveOnePresenceState(activity)).toBe(expected);
+  });
+
+  it("uses centralized motion config and transitions cleanly across all four states in compact mode", async () => {
+    expect(ONE_PRESENCE_STATES).toEqual(["connected", "thinking", "working", "answering"]);
+    expect(ONE_PRESENCE_MOTION.fadeMs).toBeGreaterThan(0);
+    expect(ONE_PRESENCE_MOTION.minDwellMs).toBeGreaterThanOrEqual(ONE_PRESENCE_MOTION.fadeMs);
+    for (const state of ONE_PRESENCE_STATES) {
+      expect(onePresenceFallback[state]).toContain("data:image/webp;base64,");
+    }
+
+    const avatar = mount("connected");
+    setViewport(true);
+    await advance();
+
+    for (const next of ["connected", "thinking", "working", "answering", "connected"] as const) {
+      avatar.pose(next);
+      const root = avatar.container.querySelector("[data-one-presence-state]");
+      expect(root).toHaveAttribute("data-one-presence-state", next);
+
+      await advance(ONE_PRESENCE_MOTION.minDwellMs + ONE_PRESENCE_MOTION.fadeMs + 20);
+
+      const current = avatar.layer();
+      expect(current).toHaveAttribute("data-one-presence-artwork", next);
+      expect(current).toHaveStyle({ opacity: 1 });
+      expect(current.style.transition).toBe(
+        `opacity ${ONE_PRESENCE_MOTION.fadeMs}ms ${ONE_PRESENCE_MOTION.easing}`,
+      );
+
+      const activeCanvas = avatar.canvas();
+      const instance = runtime.instances.find(item => item.options.canvas === activeCanvas);
+      expect(instance).toBeDefined();
+      if (activeCanvas.dataset.onePresencePlayback !== "playing") {
+        act(() => instance!.options.onLoad());
+        await advance(32);
+      }
+      expect(activeCanvas).toBeVisible();
+      expect(activeCanvas).toHaveAttribute("data-one-presence-playback", "playing");
+      expect(
+        fetchAsset.mock.calls.some(([url]) => url === `/one-presence/compact/${next}.riv`),
+      ).toBe(true);
+    }
+
+    avatar.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["connected", "/one-presence/profile-hd.png"],
+    ["thinking", "/one-presence/thinking-hd.png"],
+    ["working", "/one-presence/drafting-hd.png"],
+    ["answering", "/one-presence/answering-hd.png"],
+  ] as const)("loads HD poster and asset for %s state in profile presentation", async (state, posterSrc) => {
+    const avatar = mount(state, true);
+    setViewport(true);
+    await advance();
+
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", state);
+    expect(avatar.poster()).toHaveAttribute("src", posterSrc);
+    expect(
+      fetchAsset.mock.calls.some(([url]) => url === `/one-presence/hd/${state}.riv`),
+    ).toBe(true);
+
+    const activeCanvas = avatar.canvas();
+    const instance = runtime.instances.find(item => item.options.canvas === activeCanvas);
+    expect(instance).toBeDefined();
+    act(() => instance!.options.onLoad());
+    await advance(32);
+    expect(avatar.canvas()).toBeVisible();
+
+    avatar.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("switches immediately across all four states without fetches under reduced motion", async () => {
+    media.matches = true;
+    const avatar = mount("connected");
+    setViewport(true);
+    await advance();
+
+    for (const next of ["thinking", "working", "answering", "connected"] as const) {
+      avatar.pose(next);
+      await advance();
+      expect(fetchAsset).not.toHaveBeenCalled();
+      expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", next);
+      expect(avatar.layer().style.transition).toBe("");
+      expect(avatar.container.querySelectorAll("[data-one-presence-artwork]")).toHaveLength(1);
+      expect(avatar.poster()).toBeVisible();
+    }
+
+    avatar.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("releases cancelled uncommitted profile pose layers across rapid multi-state toggles", async () => {
+    const avatar = mount("connected", true);
+    setViewport(true);
+    await advance();
+    await paint(0);
+
+    avatar.pose("thinking");
+    avatar.pose("working");
+    expect(avatar.container.querySelectorAll("[data-one-presence-artwork]").length).toBeGreaterThan(1);
+
+    // Return before minDwellMs elapses so neither thinking nor working commits.
+    avatar.pose("connected");
+    await advance(50);
+
+    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
+    expect(avatar.container.querySelectorAll("[data-one-presence-artwork]")).toHaveLength(1);
+
+    avatar.unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

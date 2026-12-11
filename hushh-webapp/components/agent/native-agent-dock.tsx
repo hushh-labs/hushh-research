@@ -287,15 +287,32 @@ function DockPresentation({ enabled }: { enabled: boolean }) {
 
   useLayoutEffect(() => {
     if (!supported || !listenersReady || !ports) return;
-    if (!userId || suppressed || dock?.suppressed) {
-      generation.current++;
+    // Web-owned composers such as Messages People and Circle threads portal into
+    // AgentDockPortal without a native text port or embedded seat. Retire any
+    // active native dock lease and release host presentation so React keeps focus
+    // and keyboard interactivity on iOS.
+    const reactOwnedComposer =
+      family === "text" &&
+      !port &&
+      Boolean(
+        dock?.host &&
+          dock.host.querySelector("[data-agent-dock-owner]:not([hidden]):not([inert])") &&
+          !activeAgentDockSeat(dock.host),
+      );
+    if (!userId || suppressed || dock?.suppressed || reactOwnedComposer) {
+      const retireGeneration = ++generation.current;
       const previous = identity.current;
       identity.current = null; fence.current = null;
       if (previous) void (async () => {
         const ack = await retireDock(previous);
         if (!sameDock(previous, ack) || ack.phase !== "retired") throw new Error("NATIVE_DOCK_RETIRE_UNCONFIRMED");
-        if (!identity.current && presentationOwner === presentation.current) { ports.present(false); setActive(false); }
+        if (generation.current === retireGeneration && !identity.current && (!presentationOwner || presentationOwner === presentation.current)) {
+          ports.present(false); setActive(false);
+        }
       })().catch(() => { ports.present(true); });
+      else if (!presentationOwner || presentationOwner === presentation.current) {
+        ports.present(false); setActive(false);
+      }
       return;
     }
     if (!enabled || overlay && !reservedRegions.current && !coherentPresentation.current || !port) {

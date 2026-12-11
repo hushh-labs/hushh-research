@@ -30,13 +30,31 @@ def _pending(row: dict, continuation: ScheduledContinuation, now: float) -> Sche
         raise ScheduleRefused("SCHEDULE_NATIVE_CONFIRMATION_CHANGED")
     value = checkpoint.pending[continuation.pending_handle]
     review, approval = value.get("review") or {}, continuation.approval
+    is_pod_action = review.get("reviewKind") == "pod_action_v1"
     if (
         value.get("owner") != row["owner_id"]
         or value.get("thread") != "scheduled_" + row["last_run"]["id"]
         or approval.get("pendingHandle") != continuation.pending_handle
         or approval.get("toolName") != value.get("tool_name")
-        or any(approval.get(key) != review.get(key) for key in ("directiveId", "connectorId"))
+        or approval.get("connectorId") != review.get("connectorId")
     ):
+        raise ScheduleRefused("SCHEDULE_REVIEW_TERMS_CHANGED")
+    if is_pod_action:
+        from secrets import compare_digest
+
+        from hushh_mcp.one_adk.scheduled_action_approval import receipt_digest
+
+        expected_digest = review.get("receiptSha256")
+        submitted_receipt = approval.get("receipt")
+        if (
+            approval.get("proposalId") != review.get("proposalId")
+            or not isinstance(expected_digest, str)
+            or not expected_digest
+            or not isinstance(submitted_receipt, str)
+            or not compare_digest(receipt_digest(submitted_receipt), expected_digest)
+        ):
+            raise ScheduleRefused("SCHEDULE_REVIEW_TERMS_CHANGED")
+    elif approval.get("directiveId") != review.get("directiveId"):
         raise ScheduleRefused("SCHEDULE_REVIEW_TERMS_CHANGED")
     try:
         expires = [datetime.fromisoformat(value[key]) for key in ("expires_at",)]

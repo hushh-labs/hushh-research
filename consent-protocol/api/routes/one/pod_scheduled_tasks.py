@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from api.routes.one.pod_browser import PrivateBrowserRoute
 from api.routes.one.pod_session import verified_session
 from hushh_mcp.services.pod_browser.contracts import StrictContract
-from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
+from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+    SandboxScheduledDelivery,
+    sandbox_scheduled_delivery_enabled,
+)
 from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
 from hushh_mcp.services.pod_scheduled_runtime import active_scheduled_tasks
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused, ScheduleRequest
@@ -109,7 +113,7 @@ def recurrence_controls_available(runtime, authorization, *, write=False) -> boo
     authority, _ = verified_session(
         authorization, role=ROLE_APP, scope="pod.act" if write else "pod.status"
     )
-    return authority.environment in {"dev", "development"} and isinstance(
+    return sandbox_scheduled_delivery_enabled(authority.environment) and isinstance(
         runtime.delivery, SandboxScheduledDelivery
     )
 
@@ -138,7 +142,7 @@ async def list_tasks(
             if result_for is None or occurrence_id is None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_RESULT_REQUEST_INVALID"})
             authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
-            if authority.environment not in {"dev", "development"}:
+            if not sandbox_scheduled_delivery_enabled(authority.environment):
                 raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"})
             result = await scheduled_run_result(runtime, result_for, occurrence_id)
             await caller_check()
@@ -292,11 +296,28 @@ class Review(ReviewOccurrence):
 
 
 class Approval(StrictContract):
-    directiveId: str = Field(pattern=r"^dir_[a-f0-9]{32}$")
+    directiveId: str | None = Field(default=None, pattern=r"^dir_[a-f0-9]{32}$")
+    proposalId: str | None = Field(
+        default=None, pattern=r"^(?:gcal|gmod|gdrv|gsbx)_[A-Za-z0-9_-]{16,64}$"
+    )
     connectorId: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
-    toolName: str = Field(pattern=r"^mcp_[a-f0-9]{40}$")
+    toolName: str = Field(min_length=3, max_length=128)
     pendingHandle: str = Field(pattern=r"^one_secret_ref:[A-Za-z0-9_-]{32}$", repr=False)
     receipt: str = Field(pattern=r"^[A-Za-z0-9_-]{32,128}$", repr=False)
+
+    @model_validator(mode="after")
+    def _validate_target(self):
+        from hushh_mcp.one_adk.scheduled_action_approval import SCHEDULED_POD_ACTION_TOOLS
+
+        has_directive = self.directiveId is not None
+        has_proposal = self.proposalId is not None
+        if has_directive == has_proposal:
+            raise ValueError("Provide exactly one of directiveId or proposalId")
+        if has_directive and re.fullmatch(r"^mcp_[a-f0-9]{40}$", self.toolName) is None:
+            raise ValueError("External connector approvals require an mcp_* toolName")
+        if has_proposal and self.toolName not in SCHEDULED_POD_ACTION_TOOLS:
+            raise ValueError("Unsupported first-party scheduled action toolName")
+        return self
 
 
 class Continue(ReviewOccurrence):
@@ -330,7 +351,9 @@ async def review_task(
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
         authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
-        if body.pending_handle is None and authority.environment not in {"dev", "development"}:
+        if body.pending_handle is None and not sandbox_scheduled_delivery_enabled(
+            authority.environment
+        ):
             raise HTTPException(404, detail={"code": "SCHEDULE_REVIEW_UNAVAILABLE"})
         return await review_scheduled_call(
             runtime,
@@ -359,7 +382,9 @@ async def continue_task(
             body.revision,
             body.occurrence_id,
             ScheduledContinuation(
-                body.pending_handle, body.confirmation_id, body.approval.model_dump()
+                body.pending_handle,
+                body.confirmation_id,
+                body.approval.model_dump(exclude_none=True),
             ),
             caller_check=caller_check,
             caller_grant={"subject_id": claims["subject_id"], "version": claims["version"]},
