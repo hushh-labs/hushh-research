@@ -1723,6 +1723,53 @@ class DirectMessagesService:
                 status_code=403,
             )
 
+    def _require_active_message_row(
+        self,
+        connection: Any,
+        viewer_user_id: str,
+        conversation_id: str,
+        message_id: str,
+        *,
+        require_sender: bool = False,
+        deleted_error_message: str,
+    ) -> dict[str, Any]:
+        """Acquire connection-graph lock before locking a message row and enforce active edge."""
+        if connection is not None:
+            pair = self._execute_one(
+                """
+                SELECT participant_a_user_id, participant_b_user_id
+                FROM conversations
+                WHERE id = CAST(:conversation_id AS UUID)
+                  AND :viewer_user_id IN (participant_a_user_id, participant_b_user_id)
+                LIMIT 1
+                """,
+                {"conversation_id": conversation_id, "viewer_user_id": viewer_user_id},
+            )
+            if not pair:
+                raise DirectMessagesError(
+                    "DIRECT_MESSAGE_NOT_FOUND",
+                    "Message was not found.",
+                    status_code=404,
+                )
+            lock_connection_graph_users(
+                connection,
+                user_ids=[viewer_user_id, self._peer_user_id(pair, viewer_user_id)],
+            )
+        current = self._message_action_row(viewer_user_id, conversation_id, message_id)
+        if require_sender:
+            self._require_message_sender(current, viewer_user_id)
+        if current.get("deleted_for_everyone_at") is not None:
+            raise DirectMessagesError(
+                "DIRECT_MESSAGE_DELETED",
+                deleted_error_message,
+                status_code=409,
+            )
+        self._require_active_connection(
+            viewer_user_id,
+            self._peer_user_id(current, viewer_user_id),
+        )
+        return current
+
     def edit_message(
         self,
         viewer_user_id: str,
@@ -1736,15 +1783,15 @@ class DirectMessagesService:
         message_key = self._normalize_message_id(message_id)
         normalized_content = self._normalize_content(content)
         try:
-            with self._transaction():
-                current = self._message_action_row(viewer, conversation_key, message_key)
-                self._require_message_sender(current, viewer)
-                if current.get("deleted_for_everyone_at") is not None:
-                    raise DirectMessagesError(
-                        "DIRECT_MESSAGE_DELETED",
-                        "A deleted message cannot be edited.",
-                        status_code=409,
-                    )
+            with self._transaction() as connection:
+                current = self._require_active_message_row(
+                    connection,
+                    viewer,
+                    conversation_key,
+                    message_key,
+                    require_sender=True,
+                    deleted_error_message="A deleted message cannot be edited.",
+                )
                 _, attachment = _opened_message_content(self._cipher.open(current))
                 envelope = self._cipher.seal(
                     _stored_message_content(normalized_content, attachment),
