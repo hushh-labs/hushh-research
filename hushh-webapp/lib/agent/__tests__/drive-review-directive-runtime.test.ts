@@ -8,7 +8,7 @@ import {
 import { ApiService } from "@/lib/services/api-service";
 
 vi.mock("@/lib/services/api-service", () => ({
-  ApiService: { apiFetch: vi.fn() },
+  ApiService: { apiFetch: vi.fn(), ownerPodRequest: vi.fn() },
 }));
 
 const reviewed = {
@@ -29,7 +29,50 @@ const reviewed = {
 };
 
 describe("Drive review directive", () => {
-  beforeEach(() => vi.mocked(ApiService.apiFetch).mockReset());
+  beforeEach(() => {
+    vi.mocked(ApiService.apiFetch).mockReset();
+    vi.mocked(ApiService.ownerPodRequest).mockReset();
+  });
+
+  it("confirms pod-issued gdrv_ Drive trash proposals via ownerPodRequest", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValue(
+      new Response("{}", { status: 200 }),
+    );
+    const podTrash = {
+      ...reviewed,
+      directiveId: "gdrv_AbCdEf0123456789_xyz",
+      action: "trash",
+      arguments: { fileId: "file_1" },
+      summary: "Move “Budget” to trash",
+      confirmLabel: "Move to trash",
+    };
+    const event = getDriveReviewDirectiveFromToolResult(
+      "propose_drive_file_trash",
+      {
+        directive: {
+          kind: "action",
+          delegateAgentId: "agent_documents",
+          payload: podTrash,
+        },
+      },
+    );
+    expect(event?.message).toBe("Move “Budget” to trash");
+    const result = await runDriveReviewDirective(
+      event!.directive,
+      "HCT:test",
+      "user-1",
+    );
+    expect(result.detail).toBe("Moved to trash in Google Drive.");
+    expect(ApiService.ownerPodRequest).toHaveBeenCalledWith(
+      "actions/gdrv_AbCdEf0123456789_xyz/confirm",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      },
+    );
+    expect(ApiService.apiFetch).not.toHaveBeenCalled();
+  });
 
   it("sends exactly the reviewed Drive call after an explicit confirmation", async () => {
     vi.mocked(ApiService.apiFetch).mockResolvedValue(

@@ -17,13 +17,22 @@ type DriveReviewPayload = {
   confirmLabel: string;
 };
 
+const HUB_DRIVE_DIRECTIVE_ID = /^dir_[0-9a-f]{32}$/;
+const POD_DRIVE_PROPOSAL_ID = /^gdrv_[A-Za-z0-9_-]{16,64}$/;
+
+function isValidDriveDirectiveId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    (HUB_DRIVE_DIRECTIVE_ID.test(value) || POD_DRIVE_PROPOSAL_ID.test(value))
+  );
+}
+
 function reviewPayload(value: unknown): DriveReviewPayload | null {
   if (!value || typeof value !== "object") return null;
   const payload = value as Record<string, unknown>;
   if (
     payload.type !== DRIVE_REVIEW_TYPE ||
-    typeof payload.directiveId !== "string" ||
-    !/^dir_[0-9a-f]{32}$/.test(payload.directiveId) ||
+    !isValidDriveDirectiveId(payload.directiveId) ||
     typeof payload.conversationId !== "string" ||
     !payload.conversationId ||
     (payload.action !== "share" && payload.action !== "trash") ||
@@ -148,24 +157,33 @@ export async function runDriveReviewDirective(
 ): Promise<{ detail: string }> {
   const payload = reviewPayload(directive.payload);
   if (!payload) throw new Error("Drive confirmation is invalid.");
-  const response = await ApiService.apiFetch(
-    "/api/one/drive/reviewed-actions/execute",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${vaultOwnerToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        user_id: userId,
-        conversation_id: payload.conversationId,
-        directive_id: payload.directiveId,
-        action: payload.action,
-        arguments: payload.arguments,
-        confirmed: true,
-      }),
-    },
-  );
+  const response = POD_DRIVE_PROPOSAL_ID.test(payload.directiveId)
+    ? await ApiService.ownerPodRequest(
+        `actions/${encodeURIComponent(payload.directiveId)}/confirm`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        },
+      )
+    : await ApiService.apiFetch(
+        "/api/one/drive/reviewed-actions/execute",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${vaultOwnerToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            user_id: userId,
+            conversation_id: payload.conversationId,
+            directive_id: payload.directiveId,
+            action: payload.action,
+            arguments: payload.arguments,
+            confirmed: true,
+          }),
+        },
+      );
   if (!response.ok) {
     throw new Error(
       await errorMessage(response, "Unable to apply the Drive change."),
