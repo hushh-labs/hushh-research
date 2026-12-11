@@ -18,7 +18,8 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
-import { TODO_LIST_PKM_DOMAIN, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
+import { readGoalsPlanFromPodCustody } from "@/lib/services/pod-goals-plan-sync";
+import { TODO_LIST_PKM_DOMAIN, type TodoItem, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { areGoalsAvailable } from "@/lib/goals/availability";
@@ -58,16 +59,247 @@ export function GoalsWorkspace() {
   const { userId } = useAuth();
   const requestedId = readGoalLinkId(useSearchParams()?.get("goal"));
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
+  const currentUserKey = userId ?? null;
+  const [lockState, setLockState] = useState(() => ({
+    userId: currentUserKey,
+    wasUnlocked: isVaultUnlocked,
+    explicitlyLocked: false,
+  }));
+  let explicitlyLocked = lockState.explicitlyLocked;
+  if (lockState.userId !== currentUserKey) {
+    explicitlyLocked = false;
+    setLockState({
+      userId: currentUserKey,
+      wasUnlocked: isVaultUnlocked,
+      explicitlyLocked: false,
+    });
+  } else if (isVaultUnlocked && (!lockState.wasUnlocked || lockState.explicitlyLocked)) {
+    explicitlyLocked = false;
+    setLockState({
+      userId: currentUserKey,
+      wasUnlocked: true,
+      explicitlyLocked: false,
+    });
+  } else if (!isVaultUnlocked && lockState.wasUnlocked && !lockState.explicitlyLocked) {
+    explicitlyLocked = true;
+    setLockState({
+      userId: currentUserKey,
+      wasUnlocked: true,
+      explicitlyLocked: true,
+    });
+  }
   const credentials = useMemo(() => userId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId, vaultKey, vaultOwnerToken } : null, [userId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
 
-  if (!credentials) return (
-    <GoalsShell dataState="unavailable-valid">
-      <SurfaceCard className="p-4"><HelperText>Unlock your vault to view and edit your goals.</HelperText></SurfaceCard>
-    </GoalsShell>
-  );
+  if (!credentials) {
+    if (userId && !explicitlyLocked) {
+      return (
+        <ColdPodGoalsWorkspace
+          key={`cold:${userId}:${requestedId ?? ""}`}
+          userId={userId}
+          requestedId={requestedId}
+        />
+      );
+    }
+    return (
+      <GoalsShell dataState="unavailable-valid">
+        <SurfaceCard className="p-4"><HelperText>Unlock your vault to view and edit your goals.</HelperText></SurfaceCard>
+      </GoalsShell>
+    );
+  }
   return <OwnerGoalsWorkspace key={`${credentials.userId}:${requestedId ?? ""}`}
     credentials={credentials} requestedId={requestedId} />;
+}
+
+function ColdPodGoalsWorkspace({
+  userId,
+  requestedId,
+}: {
+  userId: string;
+  requestedId: string | null;
+}) {
+  const router = useRouter();
+  const [selectedId, setSelectedId] = useState(requestedId);
+  const [projected, setProjected] = useState<{
+    available: boolean;
+    goals: Goal[];
+    tasks: TodoItem[];
+  } | null>(null);
+
+  useEffect(() => {
+    const epoch = snapshotVaultSessionEpoch();
+    const controller = new AbortController();
+    void readGoalsPlanFromPodCustody({ userId, signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted && isVaultSessionEpochCurrent(epoch) && result.available) {
+          setProjected({ available: true, goals: result.goals, tasks: result.tasks });
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [userId]);
+
+  const goals = useMemo(
+    () =>
+      (projected?.goals ?? [])
+        .filter((goal) => goal.status !== "deleted")
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [projected],
+  );
+  const selected = goals.find((goal) => goal.id === selectedId);
+  const tasksById = useMemo(
+    () => new Map((projected?.tasks ?? []).map((task) => [task.id, task])),
+    [projected],
+  );
+  const showAllGoals = useCallback(() => {
+    setSelectedId(null);
+    if (requestedId) router.replace(ROUTES.ONE_GOALS, { scroll: false });
+  }, [requestedId, router]);
+
+  useBackLayer(ROUTES.ONE_GOALS, selectedId ? 2 : 0, () => {
+    showAllGoals();
+    return true;
+  });
+
+  if (!projected?.available) {
+    return (
+      <GoalsShell dataState="unavailable-valid">
+        <SurfaceCard className="p-4">
+          <HelperText>Unlock your vault to view and edit your goals.</HelperText>
+        </SurfaceCard>
+      </GoalsShell>
+    );
+  }
+
+  const tasksHref = goalTasksHref(selected?.id);
+  const statusLabel = (goal: Goal) =>
+    goal.status === "deleted" ? "Unavailable" : STATUS_LABEL[goal.status];
+  const completedSteps = (goal: Goal) =>
+    goal.taskIds.filter((id) => tasksById.get(id)?.status === "done").length;
+
+  return (
+    <GoalsShell
+      title={selected ? selected.title : "Goals"}
+      dataState={goals.length ? "loaded" : "empty-valid"}
+      actions={
+        !selectedId ? (
+          <>
+            <Link
+              href={tasksHref}
+              className="inline-flex min-h-11 items-center px-3 text-sm font-medium text-primary hover:underline"
+            >
+              Tasks
+            </Link>
+            <Button disabled>New goal</Button>
+          </>
+        ) : null
+      }
+    >
+      <HelperText as="p" role="status">
+        Synced from your private agent. Unlock your vault to add or edit goals.
+      </HelperText>
+      {selected ? (
+        <SurfaceCard>
+          <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
+            <div className="grid gap-3">
+              <p className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">
+                  {statusLabel(selected)}
+                </span>
+                {selected.targetDate ? (
+                  <time className="whitespace-nowrap" dateTime={selected.targetDate}>
+                    {targetDateLabel(selected.targetDate)}
+                  </time>
+                ) : null}
+              </div>
+            </div>
+            <section aria-label="Linked tasks" className="border-t border-border pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-x-3">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <h2 className="font-semibold">Linked tasks</h2>
+                  {selected.taskIds.length ? (
+                    <HelperText>
+                      {completedSteps(selected)} of {selected.taskIds.length} done
+                    </HelperText>
+                  ) : null}
+                </div>
+                <Link
+                  href={tasksHref}
+                  className="inline-flex min-h-11 items-center rounded-md px-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
+                >
+                  Open Tasks
+                </Link>
+              </div>
+              {selected.taskIds.length ? (
+                <ul className="divide-y divide-border">
+                  {selected.taskIds.map((id) => {
+                    const task = tasksById.get(id);
+                    return (
+                      <li
+                        key={id}
+                        className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-sm leading-relaxed"
+                      >
+                        <span className="min-w-0 break-words">
+                          {task?.title ?? "Unavailable task"}
+                        </span>
+                        {task ? (
+                          <span className="whitespace-nowrap text-muted-foreground">
+                            {task.status === "done" ? "Done" : "To do"}
+                          </span>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <HelperText>No tasks linked yet.</HelperText>
+              )}
+            </section>
+          </div>
+        </SurfaceCard>
+      ) : selectedId ? (
+        <SurfaceCard className="space-y-2 p-4">
+          <HelperText role="status">This goal is unavailable.</HelperText>
+          <Button variant="none" onClick={showAllGoals}>
+            All goals
+          </Button>
+        </SurfaceCard>
+      ) : goals.length ? (
+        <ul className="space-y-2">
+          {goals.map((goal) => (
+            <li key={goal.id}>
+              <button
+                type="button"
+                onClick={() => setSelectedId(goal.id)}
+                className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2"
+              >
+                <SurfaceCard className="space-y-1 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <span className="min-w-0 break-words font-medium">{goal.title}</span>
+                    <span className="text-sm text-muted-foreground">{statusLabel(goal)}</span>
+                  </div>
+                  <p className="line-clamp-2 text-sm text-muted-foreground">{goal.outcome}</p>
+                  {goal.targetDate ? (
+                    <time className="text-sm text-muted-foreground" dateTime={goal.targetDate}>
+                      {targetDateLabel(goal.targetDate)}
+                    </time>
+                  ) : null}
+                </SurfaceCard>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <SurfaceCard className="space-y-1 p-4 sm:p-5">
+          <h2 className="font-medium">No goals yet</h2>
+          <HelperText>
+            Describe an outcome you want to reach, then link the tasks that help you get there.
+          </HelperText>
+        </SurfaceCard>
+      )}
+    </GoalsShell>
+  );
 }
 
 function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWriteParams; requestedId: string | null }) {
