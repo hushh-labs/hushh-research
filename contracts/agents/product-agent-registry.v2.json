@@ -2770,7 +2770,7 @@
       "legacy_ids": [],
       "manifest_path": "consent-protocol/hushh_mcp/agents/identity_verification/agent.yaml",
       "manifest_version": 2,
-      "model": "gemini-4-hydrogen",
+      "model": "gemini-default",
       "name": "Identity Verification",
       "native_requirements": [],
       "one_exposure": null,
