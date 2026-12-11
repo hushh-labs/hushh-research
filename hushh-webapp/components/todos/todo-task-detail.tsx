@@ -172,7 +172,17 @@ function AgentRunResult({ client, task, occurrenceId }: {
   return (
     <div className={styles.information}>
       <h4>Run result</h4>
-      {result ? <p>{result.summary}</p> : (
+      {result ? (
+        <>
+          <p>{result.summary}</p>
+          {result.checkpoint_notes?.map((note) => (
+            <div key={note.id}>
+              <h4>Saved note · {note.label}</h4>
+              <p>{note.note}</p>
+            </div>
+          ))}
+        </>
+      ) : (
         <>
           {failed && <p role="status">The saved result couldn’t load.</p>}
           <Button variant="outline" size="compact" disabled={loading} onClick={() => void read()}>
