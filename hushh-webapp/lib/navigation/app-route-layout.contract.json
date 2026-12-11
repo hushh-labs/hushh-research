@@ -1718,6 +1718,63 @@
     }
   },
   {
+    "route": "/one/identity-verification",
+    "mode": "standard",
+    "shellVerification": {
+      "file": "app/one/identity-verification/identity-verification-page-client.tsx",
+      "includes": [
+        "AppPageShell",
+        "AppPageHeaderRegion",
+        "AppPageContentRegion",
+        "PageHeader",
+        "SurfaceStack"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.identity_verification",
+      "purpose": "Explain optional U.S. identity verification and show the signed-in owner's verification status.",
+      "screen": "identity_verification",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain that the identity verification screen is available in enabled builds for signed-in owners.",
+        "cancelled": "Respect the owner's choice to leave the verification screen.",
+        "failed": "Point to the visible status or retry control and keep provider input on Stripe.",
+        "timeout": "The owner can check status again or return later.",
+        "callbackError": "Check the signed-in owner's status using the visible status control.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Only a verified result from the authenticated status endpoint confirms identity verification.",
+      "nextRoute": "/one",
+      "returnPolicy": "external_callback",
+      "outOfScopeBehavior": "Keep government ID, selfie and Social Security number collection on Stripe. Do not request these in One."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/identity-verification",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/identity-verification?stripe_return=1",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        }
+      ],
+      "kind": "parent"
+    }
+  },
+  {
     "route": "/one/email",
     "mode": "standard",
     "shellVerification": {
