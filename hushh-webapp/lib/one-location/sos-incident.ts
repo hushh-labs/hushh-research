@@ -144,6 +144,24 @@ export function saveSosIncident(incident: SosIncident): SosIncident {
   return replaceSosIncident(merged);
 }
 
+/** Remove only the grant ids confirmed stopped; preserves newer and unresolved grants. */
+export function removeSosIncidentGrants(
+  ownerUserId: string | null | undefined,
+  revokedGrantIds: readonly string[],
+): SosIncident | null {
+  const existing = loadSosIncident(ownerUserId);
+  if (!existing) return null;
+  const revoked = new Set(mergeSosGrantIds(null, revokedGrantIds));
+  if (!revoked.size) return existing;
+  const remaining = existing.grantIds.filter((id) => !revoked.has(id));
+  if (!remaining.length) {
+    clearSosIncident();
+    return null;
+  }
+  if (remaining.length === existing.grantIds.length) return existing;
+  return replaceSosIncident({ ...existing, grantIds: remaining });
+}
+
 export function clearSosIncident(): void {
   if (typeof window === "undefined") return;
   try {

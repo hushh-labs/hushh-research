@@ -5,6 +5,7 @@ import {
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
+  removeSosIncidentGrants,
   replaceSosIncident,
   saveSosIncident,
   type SosIncident,
@@ -154,6 +155,30 @@ describe("sos-incident store", () => {
     });
     expect(narrowed.grantIds).toEqual(["g3"]);
     expect(loadSosIncident("owner-1")).toEqual(narrowed);
+  });
+
+  it("removeSosIncidentGrants drops only revoked ids and preserves newer shares", () => {
+    saveSosIncident({
+      grantIds: ["g-alice"],
+      startedAt: "2026-07-03T10:00:00.000Z",
+      ownerUserId: "owner-1",
+    });
+    saveSosIncident({
+      grantIds: ["g-bob"],
+      startedAt: "2026-07-03T10:05:00.000Z",
+      ownerUserId: "owner-1",
+    });
+
+    const afterStopA = removeSosIncidentGrants("owner-1", ["g-alice"]);
+    expect(afterStopA).toEqual({
+      grantIds: ["g-bob"],
+      startedAt: "2026-07-03T10:05:00.000Z",
+      ownerUserId: "owner-1",
+    });
+    expect(loadSosIncident("owner-1")).toEqual(afterStopA);
+
+    expect(removeSosIncidentGrants("owner-1", ["g-bob"])).toBeNull();
+    expect(loadSosIncident("owner-1")).toBeNull();
   });
 
   it("reconcile keeps only still-active grant ids", () => {

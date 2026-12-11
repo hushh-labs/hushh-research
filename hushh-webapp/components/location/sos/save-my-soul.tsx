@@ -59,7 +59,7 @@ import {
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
-  replaceSosIncident,
+  removeSosIncidentGrants,
   saveSosIncident,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
@@ -388,11 +388,33 @@ export function SaveMySoul() {
         void load({ invalidate: true });
         return;
       }
-      if (result.status === "sos_stopped") {
-        armedGrantIdsRef.current = [];
-        clearSosIncident();
-        setIncident(null);
-        setVoiceSos(null);
+      if (result.status === "sos_stopped" || result.status === "sos_partially_stopped") {
+        const stoppedIds = [
+          ...stringList(result.revoked_grant_ids),
+          ...stringList(result.stopped_grant_ids),
+          ...(Array.isArray(result.stopped)
+            ? result.stopped
+                .map((row) =>
+                  row && typeof row === "object"
+                    ? String((row as { grant_id?: unknown }).grant_id ?? "").trim()
+                    : "",
+                )
+                .filter(Boolean)
+            : []),
+        ];
+        if (stoppedIds.length) {
+          const next = removeSosIncidentGrants(userId, stoppedIds);
+          setIncident(next);
+          if (!next) {
+            armedGrantIdsRef.current = [];
+            setVoiceSos(null);
+          }
+        } else if (result.status === "sos_stopped") {
+          armedGrantIdsRef.current = [];
+          clearSosIncident();
+          setIncident(null);
+          setVoiceSos(null);
+        }
         void load({ invalidate: true });
         return;
       }
@@ -489,10 +511,14 @@ export function SaveMySoul() {
           return row.recipientAlerted;
         },
       });
-      setIncident({ grantIds: result.grantIds, startedAt: result.startedAt });
+      setIncident({
+        grantIds: result.grantIds,
+        startedAt: result.startedAt,
+        ...(result.ownerUserId ? { ownerUserId: result.ownerUserId } : {}),
+      });
       const mail = await OneLocationService.sendSosEmails({
         vaultOwnerToken,
-        grantIds: result.grantIds,
+        grantIds: result.createdGrantIds,
         isEffectCurrent: sendIntent.isCurrent,
         latitude: point.latitude,
         longitude: point.longitude,
@@ -565,22 +591,23 @@ export function SaveMySoul() {
         revoke: (grantId) =>
           OneLocationService.revokeGrant({ vaultOwnerToken, grantId }),
       });
+      let next = removeSosIncidentGrants(userId, outcome.revoked);
       if (outcome.unresolved.length === 0) {
-        clearSosIncident();
-        setIncident(null);
-        setVoiceSos(null);
-        setTapDelivery(null);
+        setIncident(next);
+        if (!next) {
+          setVoiceSos(null);
+          setTapDelivery(null);
+        }
         morphyToast.success(
           "Save My Soul stopped. Your live location is no longer shared.",
         );
       } else {
-        const remaining: SosIncident = {
+        next = saveSosIncident({
           grantIds: outcome.unresolved,
-          startedAt: incident?.startedAt ?? new Date().toISOString(),
+          startedAt: next?.startedAt ?? incident?.startedAt ?? new Date().toISOString(),
           ...(userId ? { ownerUserId: userId } : {}),
-        };
-        replaceSosIncident(remaining);
-        setIncident(remaining);
+        });
+        setIncident(next);
         morphyToast.warning(
           `${outcome.unresolved.length} ${outcome.unresolved.length === 1 ? "share is" : "shares are"} still live. Try again.`,
         );

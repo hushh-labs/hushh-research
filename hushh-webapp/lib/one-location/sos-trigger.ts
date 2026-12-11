@@ -33,11 +33,19 @@ import type {
  */
 export class SosPanicError extends Error {
   partialIncident: SosIncident | null;
+  /** Grant ids created during this send only, for fallback email targeting. */
+  createdGrantIds: string[];
   delivery: SosDeliveryOutcome[];
-  constructor(message: string, partialIncident: SosIncident | null, delivery: SosDeliveryOutcome[] = []) {
+  constructor(
+    message: string,
+    partialIncident: SosIncident | null,
+    delivery: SosDeliveryOutcome[] = [],
+    createdGrantIds: string[] = partialIncident?.grantIds ?? [],
+  ) {
     super(message);
     this.name = "SosPanicError";
     this.partialIncident = partialIncident;
+    this.createdGrantIds = [...createdGrantIds];
     this.delivery = delivery;
   }
 }
@@ -226,6 +234,8 @@ export type SosDeliveryOutcome = {
  * existing callers that only persist/read incident fields are unaffected.
  */
 export type SosPanicResult = SosIncident & {
+  /** Grant ids created during this send only; use for email, not `grantIds`. */
+  createdGrantIds: string[];
   delivery: SosDeliveryOutcome[];
 };
 
@@ -282,6 +292,7 @@ export async function runSosPanic(
   });
 
   let firstError: unknown;
+  let savedIncident: SosIncident | null = null;
   const atomicMaxPointAgeMs = 45_000;
   const capturedMs = Date.parse(point.capturedAt);
   const confirmedMs = Date.parse(startedAt);
@@ -325,7 +336,8 @@ export async function runSosPanic(
           if (created?.grant?.id) {
             grantIds.push(created.grant.id);
             if (params.isStale?.()) throw new Error("The signed-in account changed.");
-            saveSosIncident(incidentSoFar());
+            const current = incidentSoFar();
+            savedIncident = saveSosIncident(current) ?? current;
             delivery[index] = {
               userId: recipient.userId,
               displayName: recipient.displayName,
@@ -362,7 +374,8 @@ export async function runSosPanic(
       // The backend retains the owner-scoped grant even if this browser
       // switched accounts while creation was in flight.
       if (params.isStale?.()) throw new Error("The signed-in account changed.");
-      saveSosIncident(incidentSoFar());
+      const current = incidentSoFar();
+      savedIncident = saveSosIncident(current) ?? current;
       // A grant accepted before suspension must remain stoppable even when
       // the old confirmation can no longer authorize its first publication.
       assertSendIntent();
@@ -392,15 +405,17 @@ export async function runSosPanic(
   // Completion of an already-dispatched publication can arrive after expiry.
   // Retain its known delivery result; expiry only refuses further mutations.
   if (firstError !== undefined || params.isStale?.()) {
+    const partial = grantIds.length ? (savedIncident ?? incidentSoFar()) : null;
     throw new SosPanicError(
       firstError instanceof Error ? firstError.message : "Could not send SMS alert.",
-      grantIds.length ? incidentSoFar() : null,
+      partial,
       delivery,
+      [...grantIds],
     );
   }
   // Keep every created grant stoppable, including those whose publication
   // failed. Failure for one contact never prevents the remaining attempts.
   const incident = incidentSoFar();
   const saved = saveSosIncident(incident) ?? incident;
-  return { ...saved, delivery };
+  return { ...saved, createdGrantIds: incident.grantIds, delivery };
 }
