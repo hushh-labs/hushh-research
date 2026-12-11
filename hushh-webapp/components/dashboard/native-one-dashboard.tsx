@@ -84,8 +84,9 @@ export function nativeLauncherAgent(mode: OneAgentMode, id: string, accentHex: s
     const style = palette[((mode.paletteIndex % palette.length) + palette.length) % palette.length]!;
     iconHex = style[readNativeControlAppearance("accent")?.appearance === "dark" ? "--agent-icon-profile-fg-dark" : "--agent-icon-profile-fg"]!;
   }
+  const artworkId = mode.id === "identity-verification" ? "email" : mode.id;
   return { id, label: mode.title, description: mode.description, metricValue: mode.primaryMetric.value,
-    metricLabel: mode.primaryMetric.label, artworkId: `roster-${mode.id === "goals" || Object.hasOwn(AGENT_ICON_MAP, mode.id) ? mode.id : "default"}`,
+    metricLabel: mode.primaryMetric.label, artworkId: `roster-${artworkId === "goals" || Object.hasOwn(AGENT_ICON_MAP, artworkId) ? artworkId : "default"}`,
     // Fixed artwork colors and the authored Goals palette retain their Web treatment.
     iconHex };
 }

@@ -1,0 +1,38 @@
+# Stripe Identity profile verification
+
+The KYC roster entry opens `/one/identity-verification`. Stripe collects one US
+driver’s license, state-issued ID or passport, a matching selfie, and a US SSN.
+The owner starts the hosted check explicitly and can leave or resume. The badge
+appears on the signed-in owner’s profile and uses the backend verification state.
+
+The Firebase-authenticated session endpoint returns a short-lived Stripe URL.
+It derives the owner from the bearer token and reuses the current eligible
+session. The return URL comes from `APP_FRONTEND_ORIGIN`. A return to the app
+refreshes status. It does not change verification state.
+
+| Backend route | Purpose |
+| --- | --- |
+| `POST /api/one/identity-verification/session` | Create or resume the owner’s hosted verification session |
+| `GET /api/one/identity-verification/status` | Read owner status, a bounded retry code, and verification time |
+| `POST /api/one/identity-verification/webhook` | Verify the Stripe signature and reconcile the bound session |
+
+The backend keeps only the owner’s current session reference, mode, state,
+retry code, and timestamp on the actor profile. It requires a provider result
+with all three checks passed, a US issuing country, and a US SSN result.
+Snapshots, report fields, and session URLs stay out of application storage and
+logs. Stripe’s retention and redaction apply separately to information submitted
+directly to Stripe. Account deletion removes the local profile reference.
+Stripe-side redaction is an operator action before local reference erasure.
+
+Enable the backend with `STRIPE_IDENTITY_ENABLED=true`, an Identity-capable
+`STRIPE_IDENTITY_SECRET_KEY`, and the endpoint-specific
+`STRIPE_IDENTITY_WEBHOOK_SECRET`. Development and UAT use test keys. Production requires live keys. Register the webhook on the backend for
+`identity.verification_session.processing`, `verified`, `requires_input`,
+`canceled`, and `redacted` (the latter four use the same event prefix).
+The frontend roster entry is available in development and UAT. Production
+hides it. Testing in UAT requires the dedicated Identity bindings, a Stripe
+test webhook registered to the UAT backend, and a native-return check.
+
+The provider integration adapts the [MIT Stripe Python redirect sample](https://github.com/stripe-samples/identity/blob/main/redirect/server/python/server.py).
+The [upstream license notice](../../hushh_mcp/services/stripe_identity_sample.LICENSE.txt)
+accompanies the integration.

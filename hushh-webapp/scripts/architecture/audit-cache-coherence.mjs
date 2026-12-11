@@ -8,6 +8,7 @@ import { readRouteCacheSource } from "./cache-source-evidence.mjs";
 
 const appRoot = process.cwd();
 const repoRoot = path.resolve(appRoot, "..");
+const identityVerificationRoute = "/one/identity-verification";
 const outputPath = path.join(
   appRoot,
   "cache-coherence-screen-manifest.generated.json",
@@ -138,6 +139,7 @@ function screenClassForRoute(route, mode, flags) {
     route === "/login" ||
     route === "/logout" ||
     route === "/register-phone" ||
+    route === identityVerificationRoute ||
     route.endsWith("/oauth/return")
   ) {
     return "auth/pre-vault";
@@ -195,6 +197,7 @@ function cachePolicyFor(route, screenClass, flags) {
 
 function routeCacheKeys(route) {
   if (route === "/one/messages") return ["DIRECT_MESSAGE_THREADS", "DIRECT_MESSAGE_ROUTES", "DIRECT_MESSAGE_SESSION"];
+  if (route === identityVerificationRoute) return ["IDENTITY_VERIFICATION"];
 
 
   if (route === "/one/gmail") return ["MailReceiptResourceService owner/account session", "mail_receipts.v2:<account-binding> ciphertext (retained V1 fallback)"];
@@ -259,6 +262,7 @@ function routeCacheKeys(route) {
 }
 
 function resourceClassesFor(route, screenClass) {
+  if (route === identityVerificationRoute) return ["user_metadata"];
   if (route === "/one/documents/open") return ["encrypted_document", "consent_list"];
   if (route === "/one/gmail") return ["financial_resource"];
   if (route === "/one/referrals") return ["user_metadata", "realtime_stream"];
@@ -377,6 +381,7 @@ function readinessKpisFor(route, screenClass, cachePolicy) {
 }
 
 function ttlClassFor(route, screenClass) {
+  if (route === identityVerificationRoute) return "60 seconds in owner-session memory; private/no-store HTTP";
   if (route === "/one/documents/open") return "0ms; private/no-store entitlement and ciphertext reads";
   if (route === "/one/messages") return "5 minutes per memory snapshot; always revalidate message access on entry";
   if (route === "/one/referrals") return "0ms; retain memory while revalidating on navigation and signals";
@@ -400,6 +405,7 @@ function ttlClassFor(route, screenClass) {
 }
 
 function warmSourceFor(route, screenClass) {
+  if (route === identityVerificationRoute) return "Owner- and auth-generation-scoped memory snapshot from the status endpoint";
   if (route === "/one/documents/open") return "Unlocked-session document state only; no device document cache";
   if (route === "/one/messages") return "DirectMessagesResourceService owner-scoped memory snapshots";
   if (screenClass === "public/static" || screenClass === "redirect/alias")
@@ -427,6 +433,7 @@ function warmSourceFor(route, screenClass) {
 }
 
 function refreshTriggerFor(route, screenClass) {
+  if (route === identityVerificationRoute) return "Forced read on entry, Stripe return and explicit retry; bounded polling for pending verification";
   if (route === "/one/documents/open") return "Live entitlement on every open, preview/download and focus; deadline/session purge";
   if (screenClass === "redirect/alias" || screenClass === "public/static")
     return "none";
@@ -461,6 +468,7 @@ function isPkmEpochRoute(route) {
 }
 
 function invalidatorFor(route, screenClass) {
+  if (route === identityVerificationRoute) return "CacheService owner purge and auth-generation fences";
   if (route === "/one/documents/open") return "CacheSyncService.onConsentMutated plus vault/session/expiry byte and manifest purge";
   if (route === "/one/messages") return "CacheSyncService message-change, connection and user/session invalidation";
 

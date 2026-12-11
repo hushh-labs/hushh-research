@@ -333,6 +333,39 @@
       }
     },
     {
+      "id": "agent_identity_verification",
+      "parent": "agent_one",
+      "rollout": {
+        "kill_switch": null,
+        "rollback": "Disable the Identity integration and hide its KYC roster entry.",
+        "strategy": "internal"
+      },
+      "runtime": {
+        "adk_mode": "single_turn",
+        "factory": null,
+        "kind": "deterministic",
+        "transport": [
+          "in_process"
+        ]
+      },
+      "status": "experimental",
+      "surfaces": {
+        "a2a": false,
+        "android": true,
+        "chat": false,
+        "ios": true,
+        "mcp": false,
+        "not_applicable_reason": "Owner-initiated screen only. No chat, voice, A2A or MCP invocation.",
+        "voice": false,
+        "web": true
+      },
+      "wiring": {
+        "a2a_scope": null,
+        "in_process_dispatch": false,
+        "one_specialist_tool": null
+      }
+    },
+    {
       "id": "agent_kai",
       "parent": "agent_one",
       "rollout": {
@@ -4086,6 +4119,31 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "Forced read on entry, Stripe return and explicit retry; bounded polling for pending verification",
+        "resource_classes": [
+          "user_metadata"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-identity-verification",
+      "page_file": "app/one/identity-verification/page.tsx",
+      "pathname": "/one/identity-verification",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "identity_verification.leave"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.identity_verification"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
         "policy": "device-resource",
         "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
         "resource_classes": [
@@ -7598,27 +7656,27 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "17b58a09fba15c730820475500b4e374d917dbfa674edb2e2d221e7615f031ef",
-    "agent_registry": "21f7f557e52bc0aacc1cf9e13bcc8db4f994ae8e41507a6523ed972f41548ecd",
-    "cache_manifest": "516007b6fb7780078f954de203d5788928cfcabd730ff2e4eb286dbde8cbc982",
+    "action_gateway": "ab6be641104c55a469d92284aaa9189b9fe947eb2140b4d9eec1412752bdc4e9",
+    "agent_registry": "91c49b3c8216bb17f2c266f8d620bfb5caf234b5386d8e6ba6d12d2b700a8c32",
+    "cache_manifest": "ab664e30a385265a09253736b4d24cf30d3020462dc383a1c1742ad36326d013",
     "data_plane": "dde549f86bc3fbed5b78916302cfff81eda77814f78baf835fe27796ae220c72",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "9c091fc28aa1035f2a529fc5ab93011bd6e71346fdae68e704f83cb1e55bca1c",
-    "route_index": "a6a286221a8823e417d06477d1df777f47b37709ce5b15d500e5275ee1df6db0",
-    "route_layout": "d03e7f793c484e508e3d3bf84dcac0a40b0c6f233cd6c0d46115f4b333c9e7e0",
-    "surface_map": "0a0ae1eb27ee699e2071f98184f9cda70ec209a479f00e91db38a2f9ec76196f",
+    "route_index": "2bcabb259f421930806d179305c9be98b37bcbce05a3b30126e9d173e79f193b",
+    "route_layout": "08e0d997dd624561cdc05ae1a596bca3963f8437e87d866fce2e89c7693c341f",
+    "surface_map": "5a840244d8cf0384b5e54793c3bcc8cc681352cc4272ca901e4dc3303d9ad894",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 360,
-    "agents": 23,
+    "actions": 364,
+    "agents": 24,
     "aliases": 4,
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 168,
+    "physical_routes": 169,
     "semantic_routes": 17,
     "table_families": 150
   }

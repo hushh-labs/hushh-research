@@ -45,6 +45,7 @@
                 <data android:path="/one/todos" />
                 <data android:path="/one/goals" />
                 <data android:path="/one/kyc" />
+                <data android:path="/one/identity-verification" />
                 <data android:path="/one/connected-systems" />
                 <data android:path="/one/marketplace" />
                 <data android:pathPrefix="/one/setup/" />

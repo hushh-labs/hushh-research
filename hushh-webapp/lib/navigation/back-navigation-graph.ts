@@ -192,6 +192,7 @@ export function profileOriginCrumbLabel(backHref: string): string {
     [ROUTES.ONE_GOALS]: "Goals",
     [ROUTES.EMAIL_AGENT]: "Mail Agent",
     [ROUTES.ONE_KYC]: "KYC",
+    [ROUTES.ONE_IDENTITY_VERIFICATION]: "Identity verification",
     [KAI_MARKET_PATH]: "Finance",
     [ROUTES.CONNECT]: "Connect",
   };
@@ -770,6 +771,15 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         ],
       };
     },
+  },
+  {
+    id: "one-identity-verification",
+    resolve: (pathname) => pathname === ROUTES.ONE_IDENTITY_VERIFICATION ? {
+      backHref: ROUTES.ONE_HOME,
+      width: "profile",
+      align: "center",
+      items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Identity verification" }],
+    } : undefined,
   },
   {
     id: "one-email-agent",

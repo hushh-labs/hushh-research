@@ -10,6 +10,7 @@ const ROSTER_DISPLAY_ORDER: readonly string[] = [
   "pkm",
   "files",
   "messages",
+  "identity-verification",
 ];
 
 export function compareOneRosterDisplayOrder(
