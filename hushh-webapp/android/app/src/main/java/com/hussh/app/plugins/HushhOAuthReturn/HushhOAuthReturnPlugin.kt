@@ -3,6 +3,7 @@ package com.hussh.app.plugins.HushhOAuthReturn
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
@@ -26,7 +27,16 @@ internal object ScopeCommerceSandboxOAuthPolicy {
 
 internal object NativeOAuthReturnHostPolicy {
     val hosts: Set<String> = setOf(
+        "one.hussh.si",
+        "stage.one.hussh.si",
+        "uat.one.hussh.si",
+        "dev.one.hussh.si",
+        "one.hushh.si",
+        "stage.one.hushh.si",
+        "uat.one.hushh.si",
+        "dev.one.hushh.si",
         "one.hushh.ai",
+        "stage.one.hushh.ai",
         "uat.one.hushh.ai",
         "dev.one.hushh.ai",
         "one.hussh.ai",
@@ -78,7 +88,11 @@ class HushhOAuthReturnPlugin : Plugin() {
             return
         }
         try {
-            activity.startActivity(Intent(Intent.ACTION_VIEW, authorize).addCategory(Intent.CATEGORY_BROWSABLE))
+            try {
+                CustomTabsIntent.Builder().build().launchUrl(activity, authorize)
+            } catch (_: Exception) {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, authorize).addCategory(Intent.CATEGORY_BROWSABLE))
+            }
             call.resolve()
         } catch (_: Exception) {
             call.reject("Could not open connector sign-in.", "connector_oauth_open_failed")

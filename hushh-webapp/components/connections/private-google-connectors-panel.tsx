@@ -31,9 +31,14 @@ import {
   type PodBackgroundConfig,
 } from '@/lib/services/pod-background-config';
 import {
+  PRIVATE_GOOGLE_CONNECTOR_CHANGED,
   PRIVATE_MAIL_GRANTS_CHANGED,
+  disconnectPrivateGoogleAccount,
   disconnectPrivateMailAccount,
+  notifyPrivateGoogleConnectorChanged,
+  privateGoogleAccounts,
   privateMailAccounts,
+  type PrivateGoogleAccount,
   type PrivateMailAccount,
 } from '@/lib/services/private-google-connections';
 
@@ -90,55 +95,90 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const [readable, setReadable] = useState<Partial<Record<GoogleConnector, boolean>>>(() => initialWarm?.readable ?? {});
   const [managed, setManaged] = useState<Partial<Record<GoogleConnector, boolean>>>(() => initialWarm?.managed ?? {});
   const [busy, setBusy] = useState<GoogleConnector | null>(null);
-  const [mailAccounts, setMailAccounts] = useState<PrivateMailAccount[]>([]);
+  const [accountsByConnector, setAccountsByConnector] = useState<Partial<Record<GoogleConnector, PrivateGoogleAccount[]>>>({});
+  const mailAccounts: PrivateMailAccount[] = accountsByConnector.gmail ?? [];
   const [mailAccountBusyId, setMailAccountBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [handoff, setHandoff] = useState<PhoneHandoff | null>(null);
   const [backgroundConfig, setBackgroundConfig] = useState<PodBackgroundConfig>(DEFAULT_POD_BACKGROUND_CONFIG);
   const [backgroundBusy, setBackgroundBusy] = useState<GoogleConnector | null>(null);
   const activeDetailConnector = GOOGLE_CONNECTORS.find(item => item === visitKey) ?? null;
-  const refresh = useCallback(async (options?: { force?: boolean; includeAccounts?: boolean }) => {
+  const loadConnectorAccounts = useCallback(async (connector: GoogleConnector, signal?: AbortSignal) => {
+    if (connector === 'gmail') {
+      return privateMailAccounts(signal).catch(() => null);
+    }
+    return typeof privateGoogleAccounts === 'function'
+      ? privateGoogleAccounts(connector, signal).catch(() => null)
+      : Promise.resolve(null);
+  }, []);
+  const refresh = useCallback(async (options?: { force?: boolean; includeAccounts?: boolean; connector?: GoogleConnector }) => {
     if (!enabled || !userId || !isOwnerCurrent()) return;
     const sequence = ++reads.current;
-    const shouldReadAccounts = options?.includeAccounts === true || activeDetailConnector === 'gmail';
-    const [snapshot, accounts] = await Promise.all([
-      fetchPrivateGoogleConnectorStatuses(userId, vaultEpoch, {
-        force: options?.force === true,
-        isCurrent: isOwnerCurrent,
-      }),
-      shouldReadAccounts ? privateMailAccounts().catch(() => null) : Promise.resolve(null),
-    ]);
-    if (isOwnerCurrent() && reads.current === sequence) {
-      if (snapshot) {
-        setStatuses(snapshot.statuses);
-        setManaged(snapshot.managed);
-        setReadable(snapshot.readable);
-      }
-      if (accounts) {
-        setMailAccounts(accounts);
+    const snapshot = await fetchPrivateGoogleConnectorStatuses(userId, vaultEpoch, {
+      force: options?.force === true,
+      isCurrent: isOwnerCurrent,
+    });
+    if (!isOwnerCurrent() || reads.current !== sequence) return;
+    if (snapshot) {
+      setStatuses(snapshot.statuses);
+      setManaged(snapshot.managed);
+      setReadable(snapshot.readable);
+    }
+    const targetSet = new Set<GoogleConnector>();
+    if (options?.connector) targetSet.add(options.connector);
+    if (activeDetailConnector) targetSet.add(activeDetailConnector);
+    if (options?.includeAccounts) {
+      for (const item of GOOGLE_CONNECTORS) {
+        if (snapshot?.statuses[item] === 'connected') targetSet.add(item);
       }
     }
-  }, [enabled, userId, vaultEpoch, isOwnerCurrent, activeDetailConnector]);
+    if (targetSet.size > 0) {
+      const targets = Array.from(targetSet);
+      const loaded = await Promise.all(
+        targets.map(async (c) => [c, await loadConnectorAccounts(c)] as const),
+      );
+      if (isOwnerCurrent() && reads.current === sequence) {
+        setAccountsByConnector((prev) => {
+          const next = { ...prev };
+          for (const [c, list] of loaded) {
+            if (list) next[c] = list;
+          }
+          return next;
+        });
+      }
+    }
+  }, [enabled, userId, vaultEpoch, isOwnerCurrent, activeDetailConnector, loadConnectorAccounts]);
   useEffect(() => {
     if (!enabled || !userId) {
-      setMailAccounts((prev) => (prev.length === 0 ? prev : []));
+      setAccountsByConnector((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       return;
     }
     const controller = new AbortController();
-    if (activeDetailConnector === 'gmail') {
-      void privateMailAccounts(controller.signal)
-        .then((accounts) => { if (isOwnerCurrent()) setMailAccounts(accounts); })
+    if (activeDetailConnector) {
+      void loadConnectorAccounts(activeDetailConnector, controller.signal)
+        .then((accounts) => {
+          if (accounts && isOwnerCurrent()) {
+            setAccountsByConnector(prev => ({ ...prev, [activeDetailConnector]: accounts }));
+          }
+        })
         .catch(() => undefined);
     }
-    const onChanged = () => {
-      void refresh({ force: true, includeAccounts: activeDetailConnector === 'gmail' });
+    const onChanged = (event?: Event) => {
+      const changedConnector = (event as CustomEvent<{ connector?: GoogleConnector }> | undefined)?.detail?.connector;
+      void refresh({
+        force: true,
+        includeAccounts: true,
+        ...(changedConnector ? { connector: changedConnector } : {}),
+      });
     };
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, onChanged);
+    window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onChanged);
     return () => {
       controller.abort();
       window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED, onChanged);
+      window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onChanged);
     };
-  }, [enabled, userId, activeDetailConnector, isOwnerCurrent, refresh]);
+  }, [enabled, userId, activeDetailConnector, isOwnerCurrent, loadConnectorAccounts, refresh]);
   // Re-hydrate synchronously from bounded L1 SWR strictly on owner/vault/enabled changes.
   useLayoutEffect(() => {
     const warm = ownerScope.enabled
@@ -202,6 +242,12 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (disconnect) {
         const response = await ApiService.ownerPodRequest(`connectors/${connector}`, { method: 'DELETE' });
         if (!response.ok) throw new Error('AGENT_UNREACHABLE');
+        setAccountsByConnector(prev => {
+          const next = { ...prev };
+          delete next[connector];
+          return next;
+        });
+        notifyPrivateGoogleConnectorChanged(connector, 'recheck');
       } else {
         const outcome = await connectGoogleConnector(connector, {
           vaultOwnerCapability: vaultOwnerToken,
@@ -215,17 +261,17 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         }
         if (outcome.legacyCleanup === 'unconfirmed') setMessage('Google connected. The previous connection still needs verification.');
       }
-      if (current()) await refresh({ force: true });
+      if (current()) await refresh({ force: true, includeAccounts: !disconnect, connector });
     } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setBusy(null); } }
   };
-  const addMailAccount = async () => {
+  const addConnectorAccount = async (connector: GoogleConnector = 'gmail') => {
     if (!enabled || !isCurrent() || pending.current) return;
     const operation = {}; pending.current = operation;
     const current = isCurrent;
-    setBusy('gmail'); setMessage(''); setHandoff(null);
+    setBusy(connector); setMessage(''); setHandoff(null);
     try {
-      const outcome = await connectGoogleConnector('gmail', {
+      const outcome = await connectGoogleConnector(connector, {
         mailAccount: { mode: 'add' },
         vaultOwnerCapability: vaultOwnerToken,
         isCurrent: current,
@@ -233,20 +279,21 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else setMessage(connectRefusalMessage(outcome.code, LABELS.gmail));
+        else setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
         return;
       }
-      if (current()) await refresh({ force: true });
+      if (current()) await refresh({ force: true, includeAccounts: true });
     } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setBusy(null); } }
   };
-  const reconnectMailAccount = async (account: PrivateMailAccount) => {
+  const addMailAccount = () => addConnectorAccount('gmail');
+  const reconnectConnectorAccount = async (connector: GoogleConnector, account: PrivateGoogleAccount) => {
     if (!enabled || !isCurrent() || pending.current) return;
     const operation = {}; pending.current = operation;
     const current = isCurrent;
     setMailAccountBusyId(account.accountId); setMessage(''); setHandoff(null);
     try {
-      const outcome = await connectGoogleConnector('gmail', {
+      const outcome = await connectGoogleConnector(connector, {
         mailAccount: { mode: 'reconnect', accountId: account.accountId, credentialId: account.credentialId },
         vaultOwnerCapability: vaultOwnerToken,
         isCurrent: current,
@@ -254,37 +301,45 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else setMessage(connectRefusalMessage(outcome.code, LABELS.gmail));
+        else setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
         return;
       }
-      if (current()) await refresh({ force: true });
+      if (current()) await refresh({ force: true, includeAccounts: true });
     } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setMailAccountBusyId(null); } }
   };
-  const disconnectMailAccount = async (account: PrivateMailAccount) => {
+  const reconnectMailAccount = (account: PrivateMailAccount) => reconnectConnectorAccount('gmail', account);
+  const disconnectConnectorAccount = async (connector: GoogleConnector, account: PrivateGoogleAccount) => {
     if (!enabled || !isCurrent() || pending.current) return;
     const operation = {}; pending.current = operation;
     const current = isCurrent;
     setMailAccountBusyId(account.accountId); setMessage(''); setHandoff(null);
     try {
-      await disconnectPrivateMailAccount(account.accountId, account.credentialId);
-      if (current()) await refresh({ force: true });
-    } catch { if (current()) setMessage('Agent One could not disconnect that mailbox. Try again.'); }
+      if (connector === 'gmail' || typeof disconnectPrivateGoogleAccount !== 'function') {
+        await disconnectPrivateMailAccount(account.accountId, account.credentialId);
+      } else {
+        await disconnectPrivateGoogleAccount(connector, account.accountId, account.credentialId);
+      }
+      if (current()) await refresh({ force: true, includeAccounts: true });
+    } catch { if (current()) setMessage(`Agent One could not disconnect that ${LABELS[connector]} account. Try again.`); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setMailAccountBusyId(null); } }
   };
+  const disconnectMailAccount = (account: PrivateMailAccount) => disconnectConnectorAccount('gmail', account);
   const entries = GOOGLE_CONNECTORS.map(connector => {
-    const connectedMailCount = connector === 'gmail' ? mailAccounts.filter(a => a.status === 'connected').length : 0;
-    const gmailLead = connector === 'gmail' && connectedMailCount > 1
-      ? `${connectedMailCount} accounts connected`
-      : connector === 'gmail' && mailAccounts.length === 1 && mailAccounts[0]?.email
-        ? mailAccounts[0].email
+    const providerAccounts = accountsByConnector[connector] ?? [];
+    const connectedCount = providerAccounts.filter(a => a.status === 'connected').length;
+    const accountLead = connectedCount > 1
+      ? `${connectedCount} accounts connected`
+      : providerAccounts.length === 1 && providerAccounts[0]?.email
+        ? providerAccounts[0].email
         : 'Connected';
-    const status = statuses[connector] === 'connected' ? ((connector === 'gmail' || connector === 'calendar') ? managed[connector] ? `${gmailLead} · changes allowed after your confirmation` : readable[connector] ? `${gmailLead} · reading only` : `${gmailLead} · permissions need verification` : 'Connected to Agent One') :
+    const status = statuses[connector] === 'connected' ? ((connector === 'gmail' || connector === 'calendar') ? managed[connector] ? `${accountLead} · changes allowed after your confirmation` : readable[connector] ? `${accountLead} · reading only` : `${accountLead} · permissions need verification` : connectedCount > 1 ? `${accountLead} to Agent One` : 'Connected to Agent One') :
       statuses[connector] === 'needs_reauth' ? 'Sign in again' : statuses[connector] === 'unavailable' ? 'Your agent could not verify this connection' : statuses[connector] ? 'Not connected' : 'Checking connection…';
     const lockedDown = backgroundConfig.sessionOnlyLockdown;
     const bgEnabled = !lockedDown && backgroundConfig.backgroundPrepEnabled && backgroundConfig.connectors[connector];
     return { connector, label: LABELS[connector], status, purpose: connectorAccessPurpose(connector), connected: statuses[connector] === 'connected',
-      canAddAccount: connector === 'gmail' && statuses.gmail === 'connected' && mailAccounts.length < MAX_PRIVATE_MAIL_ACCOUNTS,
+      accounts: providerAccounts,
+      canAddAccount: statuses[connector] === 'connected' && providerAccounts.length < MAX_PRIVATE_MAIL_ACCOUNTS,
       permissions: connector === 'calendar' && statuses[connector] === 'connected'
         ? calendarPermissionRows({ read: readable[connector] === true, manage: managed[connector] === true }) : [],
       allowChanges: statuses[connector] === 'connected' && (connector === 'gmail' || connector === 'calendar') && !managed[connector],
@@ -299,7 +354,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         change: (next: boolean) => { void changeBackgroundPrep(connector, next); },
       } };
   });
-  return { open, enabled, entries, busy, mailAccounts, mailAccountBusyId, addMailAccount, reconnectMailAccount, disconnectMailAccount, message, handoff, refresh, run, transition, isCurrent };
+  return { open, enabled, entries, busy, accountsByConnector, mailAccounts, mailAccountBusyId, addConnectorAccount, addMailAccount, reconnectConnectorAccount, reconnectMailAccount, disconnectConnectorAccount, disconnectMailAccount, message, handoff, refresh, run, transition, isCurrent };
 }
 
 export type PrivateGoogleConnectorsModel = ReturnType<typeof usePrivateGoogleConnectorsModel>;

@@ -381,6 +381,15 @@ class PodChatContext:
                 from google.adk.tools import FunctionTool
 
                 head.tools.append(FunctionTool(turn.portfolio_read.read_portfolio_context))
+            if turn.plaid_read is not None:
+                from google.adk.tools import FunctionTool
+
+                head.tools.extend(
+                    [
+                        FunctionTool(turn.plaid_read.read_plaid_mirror),
+                        FunctionTool(turn.plaid_read.sync_plaid_connector),
+                    ]
+                )
             app = build_native_visual_chat_app(
                 head,
                 app_name=ONE_APP_NAME,

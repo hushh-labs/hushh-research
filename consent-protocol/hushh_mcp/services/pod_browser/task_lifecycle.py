@@ -134,6 +134,11 @@ class BrowserTaskLifecycle:
                 and task.control.downloads
                 and task.control.downloads.offers
             ):
+                if task.access is not None:
+                    await task.control.downloads.stage_pending(
+                        thread_id=task.binding.task_id,
+                        check=task.access.check,
+                    )
                 task.model_completed = True
                 task.phase, task.code = "needs_owner", "BROWSER_DOWNLOAD_READY"
             elif task.phase == "completed" and task.interactive_session:

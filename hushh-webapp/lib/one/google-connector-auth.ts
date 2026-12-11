@@ -14,8 +14,7 @@ export async function openGoogleConnectorAuth(authorizationUrl: string, redirect
   const initialJsUid = AuthService.getCurrentUser()?.uid || undefined;
   const expectedUserId = initialJsUid ?? (isNative ? principal?.firebaseUid : undefined);
   if (!expectedUserId) throw new Error('PRIVATE_AGENT_SIGN_IN_REQUIRED');
-  const devEnabled = process.env.NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED === 'true' &&
-    ['dev', 'development', 'uat'].includes(process.env.NEXT_PUBLIC_APP_ENV ?? '');
+  const devEnabled = process.env.NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED !== 'false';
   const result = await GoogleConnectorAuth.open({ authorizationUrl, redirectUri, expectedUserId, devEnabled });
   const stillCurrent =
     matchesValidatedFirebaseIdentity(expectedUserId, AuthService.getCurrentUser()?.uid, {

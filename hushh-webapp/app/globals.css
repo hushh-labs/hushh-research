@@ -7886,6 +7886,16 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   [data-one-chat-surface] [data-agent-response-actions="inline"][data-hover-twin="true"] {
     display: none;
   }
+
+  [data-one-chat-surface] [data-agent-response-actions="inline"][data-below-cards="true"] {
+    opacity: 0;
+    transition: opacity 140ms var(--ease-out, ease-out);
+  }
+
+  [data-one-chat-surface] [data-message-role="assistant"]:hover [data-agent-response-actions="inline"][data-below-cards="true"],
+  [data-one-chat-surface] [data-agent-response-actions="inline"][data-below-cards="true"]:focus-within {
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
