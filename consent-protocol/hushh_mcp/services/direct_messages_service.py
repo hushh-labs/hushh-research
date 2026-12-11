@@ -1970,14 +1970,14 @@ class DirectMessagesService:
                 status_code=422,
             )
         try:
-            with self._transaction():
-                current = self._message_action_row(viewer, conversation_key, message_key)
-                if current.get("deleted_for_everyone_at") is not None:
-                    raise DirectMessagesError(
-                        "DIRECT_MESSAGE_DELETED",
-                        "A deleted message cannot be reacted to.",
-                        status_code=409,
-                    )
+            with self._transaction() as connection:
+                self._require_active_message_row(
+                    connection,
+                    viewer,
+                    conversation_key,
+                    message_key,
+                    deleted_error_message="A deleted message cannot be reacted to.",
+                )
                 # PUT is intentionally idempotent: a retry after a lost
                 # response must not remove a reaction that was already saved.
                 # The widened key lets the same participant add other emojis.
@@ -2027,14 +2027,14 @@ class DirectMessagesService:
                 "DIRECT_MESSAGE_REACTION_INVALID", "Choose a valid reaction.", status_code=422
             )
         try:
-            with self._transaction():
-                current = self._message_action_row(viewer, conversation_key, message_key)
-                if current.get("deleted_for_everyone_at") is not None:
-                    raise DirectMessagesError(
-                        "DIRECT_MESSAGE_DELETED",
-                        "A deleted message cannot be reacted to.",
-                        status_code=409,
-                    )
+            with self._transaction() as connection:
+                self._require_active_message_row(
+                    connection,
+                    viewer,
+                    conversation_key,
+                    message_key,
+                    deleted_error_message="A deleted message cannot be reacted to.",
+                )
                 changed = self._execute_one(
                     """DELETE FROM direct_message_reactions
                        WHERE message_id=CAST(:message_id AS UUID)
