@@ -86,6 +86,10 @@ endpoint. Only a successful send response creates an Ed25519-signed receipt unde
 a domain-separated key held outside the owner pod. A SENT resource or pod success
 still grants no completion authority.
 
+The review commitment includes a fresh browser-generated 256-bit salt that stays
+in the private app/pod/executor path. The hub receives neither that salt nor the
+message, preventing it from guessing short message contents from the commitment.
+
 The hub independently reads the current Edge lease during preparation, claim
 and receipt admission. A purpose-separated HMAC using the existing control-plane
 identity master authorizes only that read; it grants no Edge administrative writes.

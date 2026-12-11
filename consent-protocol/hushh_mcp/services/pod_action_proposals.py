@@ -298,7 +298,11 @@ class PodActionProposalStore:
         ][:5]
 
     async def ack_mail_witness_receipt(self, *, proposal_id: str) -> None:
-        value = self._settled(proposal_id, "executed")
+        state, _ = await self._snapshot(self._log())
+        held = state.get(proposal_id)
+        if not held or held.get("status") not in TERMINAL or not held.get("mail_witness_receipt"):
+            raise ProposalStoreUnavailable("Mail outcome is not checkpointed")
+        value = self._settled(proposal_id, held["status"])
         value["mail_witness_ack"] = True
         await self._log().append(SETTLED_KIND, value)
 

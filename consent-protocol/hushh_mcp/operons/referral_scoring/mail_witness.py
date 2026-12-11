@@ -74,7 +74,12 @@ def effect_key(subject: str, message_id: str) -> str:
 
 
 def request_commitment(
-    draft: Mapping[str, Any], *, subject: str, sender_email: str, credential_id: str
+    draft: Mapping[str, Any],
+    *,
+    subject: str,
+    sender_email: str,
+    credential_id: str,
+    review_salt: str,
 ) -> str:
     # The browser commits the exact normalized preview it displayed. The
     # executor independently normalizes it and constructs the MIME itself.
@@ -84,12 +89,15 @@ def request_commitment(
         raise MailWitnessRefused("MAIL_WITNESS_ACCOUNT_INVALID", 422)
     if not isinstance(credential_id, str) or not 1 <= len(credential_id) <= 256:
         raise MailWitnessRefused("MAIL_WITNESS_ACCOUNT_INVALID", 422)
+    if not isinstance(review_salt, str) or not HASH.fullmatch(review_salt):
+        raise MailWitnessRefused("MAIL_WITNESS_REVIEW_INVALID", 422)
     return digest(
         {
             "draft": dict(draft),
             "google_sub": subject,
             "sender_email": sender_email.strip().lower(),
             "credential_id": credential_id,
+            "review_salt": review_salt,
         }
     )
 

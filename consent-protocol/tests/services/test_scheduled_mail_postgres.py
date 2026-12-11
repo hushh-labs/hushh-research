@@ -118,6 +118,11 @@ async def ledger(monkeypatch, active_account_lifecycle) -> AsyncIterator[Any]:
     async for pool in _disposable_database():
         await pool.execute(M275)
         await pool.execute(M275)
+        # Migration 488 adds the shared/private physical-send identity. Keep
+        # the focused scheduling fixture current without unrelated reward DDL.
+        await pool.execute(
+            "ALTER TABLE gmail_owner_send_actions ADD COLUMN referral_account_subject TEXT"
+        )
 
         async def _pool(bound: Any = pool) -> Any:
             return bound
@@ -556,6 +561,13 @@ async def test_reviewed_immediate_send_and_cancel_share_one_atomic_claim(
         ]
     )
     prepared = initial[0]
+    assert (
+        await ledger.fetchval(
+            "SELECT referral_account_subject FROM gmail_owner_send_actions WHERE action_id=$1",
+            prepared["action_id"],
+        )
+        == SENDER
+    )
     assert all(item["action_id"] == prepared["action_id"] for item in initial)
     retries = await asyncio.gather(
         *[

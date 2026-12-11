@@ -71,7 +71,7 @@ class SentinelMailGateway:
         }:
             raise MailWitnessRefused("MAIL_WITNESS_REQUEST_INVALID", 422)
         proof = request["proof"]
-        if not isinstance(proof, dict) or set(proof) != {"intent", "signature"}:
+        if not isinstance(proof, dict) or set(proof) != {"intent", "signature", "review_salt"}:
             raise MailWitnessRefused("MAIL_WITNESS_CONFIRMATION_INVALID", 422)
         intent = validate_intent(proof["intent"], now=int(self._clock()))
         if grant.owner_id != intent["hushh_id"] or grant.lease_id != intent["lease_id"]:
@@ -88,6 +88,7 @@ class SentinelMailGateway:
                 subject=request["google_sub"],
                 sender_email=request["sender_email"],
                 credential_id=request["credential_id"],
+                review_salt=proof["review_salt"],
             )
             != intent["request_digest"]
         ):
@@ -113,7 +114,10 @@ class SentinelMailGateway:
             "Content-Type": "application/json",
         }
         status, _, raw = self._transport(
-            HUB_ORIGIN + HUB_PATH + "/claim", "POST", hub_headers, json.dumps(proof).encode()
+            HUB_ORIGIN + HUB_PATH + "/claim",
+            "POST",
+            hub_headers,
+            json.dumps({"intent": proof["intent"], "signature": proof["signature"]}).encode(),
         )
         claim = json.loads(raw) if status == 200 else {}
         if not isinstance(claim, dict) or claim.get("status") not in {"claimed", "accepted"}:

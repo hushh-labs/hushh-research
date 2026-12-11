@@ -341,7 +341,7 @@ async function readFailure(response: Response): Promise<EmailDeliveryError> {
 }
 
 // A reviewed-draft fingerprint is held only in memory, never mail contents.
-type MailWitnessReview = { intent: Record<string, unknown>; requestDigest: string; accountHash: string; credentialId: string };
+type MailWitnessReview = { intent: Record<string, unknown>; requestDigest: string; accountHash: string; credentialId: string; reviewSalt: string };
 const privateSends = new Map<string, { owner: string; draftHash: string; expiresAt: number; witness?: MailWitnessReview }>();
 async function sha256(text: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -391,7 +391,8 @@ async function prepareMailWitness(auth: EmailDeliveryAuth, prepared: Awaited<Ret
   if (!deviceId) return;
   const accountHash = await sha256(sender.google_sub);
   const credentialId = sender.credential_id;
-  const requestDigest = await sha256(canonicalJson({ draft: prepared.preview, google_sub: sender.google_sub, credential_id: credentialId, sender_email: sender.email.trim().toLowerCase() }));
+  const reviewSalt = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, '0')).join('');
+  const requestDigest = await sha256(canonicalJson({ draft: prepared.preview, google_sub: sender.google_sub, credential_id: credentialId, sender_email: sender.email.trim().toLowerCase(), review_salt: reviewSalt }));
   const response = await ApiService.apiFetch('/api/one/referrals/private-mail/prepare', {
     method: 'POST', headers: emailHeaders(auth), body: JSON.stringify({ device_id: deviceId, proposal_id: prepared.proposalId, request_digest: requestDigest, account_hash: accountHash, credential_id: credentialId }),
   });
@@ -402,7 +403,7 @@ async function prepareMailWitness(auth: EmailDeliveryAuth, prepared: Awaited<Ret
   if (value?.enabled === false) return;
   const intent = asRecord(value?.intent);
   if (value?.enabled !== true || !intent) throw new EmailDeliveryError('Review this message again.', 409, 'PRIVATE_EMAIL_REVIEW_REQUIRED');
-  return { intent, requestDigest, accountHash, credentialId };
+  return { intent, requestDigest, accountHash, credentialId, reviewSalt };
 }
 
 async function postJson<T>(
@@ -747,7 +748,7 @@ export class EmailDeliveryService {
       if (!held || held.owner !== AuthService.getCurrentUser()?.uid || held.expiresAt <= Date.now() || input.attachmentToken || held.draftHash !== await reviewedDraftHash(input.draft)) throw new EmailDeliveryError('This message needs a new review before sending.', 409, 'PRIVATE_EMAIL_REVIEW_REQUIRED');
       privateSends.delete(input.actionId);
       const assertCurrent = () => { if (AuthService.getCurrentUser()?.uid !== held.owner) throw new Error('Your account changed. Review again.'); };
-      const proof = held.witness ? await signMailWitnessIntent(held.owner, held.witness.intent, { proposalId: input.actionId, ...held.witness }, assertCurrent) : undefined;
+      const proof = held.witness ? { ...await signMailWitnessIntent(held.owner, held.witness.intent, { proposalId: input.actionId, ...held.witness }, assertCurrent), review_salt: held.witness.reviewSalt } : undefined;
       const result = await confirmPrivateGoogleAction(input.actionId, 'gmail_mailbox', undefined, proof);
       if (result.status !== 'sent' || result.action !== 'send_email' || typeof result.message_id !== 'string') throw new EmailDeliveryError('Check Sent Mail before trying again.', 502, 'EMAIL_ACTION_OUTCOME_UNKNOWN');
       return { actionId: input.actionId, messageId: result.message_id, threadId: null, outcomeUnknown: false };

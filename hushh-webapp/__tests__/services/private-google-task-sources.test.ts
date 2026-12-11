@@ -3,13 +3,28 @@ import { ApiService } from "@/lib/services/api-service";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
 import { privateCalendarEvents, privateMailTasks } from "@/lib/services/private-google-task-sources";
+import { disconnectPrivateGoogle } from "@/lib/services/private-google-connections";
 
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: vi.fn(), apiFetch: vi.fn() } }));
 vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: async () => true }));
+vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: "owner", getIdToken: async () => "fixture-owner-token" }) } }));
 const pod = vi.mocked(ApiService.ownerPodRequest);
 
 describe("bounded private Google task reads", () => {
   beforeEach(() => vi.clearAllMocks());
+  it("keeps Mail connected while an independently admitted send is unresolved", async () => {
+    vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(Response.json({ revoked: true, cancelled: false, pending_sends: 1 }));
+    await expect(disconnectPrivateGoogle('gmail')).rejects.toThrow('still sending');
+    expect(pod).not.toHaveBeenCalled();
+  });
+  it("withdraws witness authority before disconnecting private Mail custody", async () => {
+    vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(Response.json({ revoked: true, cancelled: true, pending_sends: 0 }));
+    pod.mockResolvedValueOnce(Response.json({ disconnected: true }));
+    await disconnectPrivateGoogle('gmail');
+    expect(ApiService.apiFetch).toHaveBeenCalledExactlyOnceWith('/api/one/referrals/private-mail/cancel-pending', expect.objectContaining({ method: 'POST' }));
+    expect(pod).toHaveBeenCalledExactlyOnceWith('connectors/gmail', { method: 'DELETE' });
+    expect(vi.mocked(ApiService.apiFetch).mock.invocationCallOrder[0]).toBeLessThan(pod.mock.invocationCallOrder[0]);
+  });
   it("recovers a transient private recent-mail read on the same grant", async () => {
     vi.useFakeTimers();
     try {

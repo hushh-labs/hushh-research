@@ -171,7 +171,7 @@ export async function disconnectPrivateGoogle(connector: GoogleConnector): Promi
   if (connector === 'gmail') notifyMailGrantsChanged();
 }
 
-export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, mailWitness?: { intent: Record<string, unknown>; signature: string }): Promise<Record<string, unknown>> {
+export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, mailWitness?: { intent: Record<string, unknown>; signature: string; review_salt: string }): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
   if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) throw new Error('This action belongs to a different agent. Ask your private agent again.');
   const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
