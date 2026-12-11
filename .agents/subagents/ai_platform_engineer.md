@@ -29,7 +29,7 @@ Use these repo-local skills when they fit the lane:
 - streaming-contracts
 
 Priorities:
-- PERSISTENCE FIRST. Agent memory is currently an in-process list erased on every restart, while `PodPkmStore` and `PodCommitLog` exist and are unused by it. An agent that forgets is not the product; treat this as critical path, not cleanup.
+- PERSISTENCE FIRST. Pod memory and ADK session persistence inside Private Pods build on `PodMemoryService`, `PodAdkSessionRepository`, `PodPkmStore`, and `PodCommitLog`; verify durable sealed recovery, compaction, and explicit recall across container recycles rather than assuming process-local caches survive restart. An agent that forgets is not the product; treat durable memory integrity as critical path, not cleanup.
 - the ADK tree in `hushh_mcp/one_adk/agent_tree.py`: roster, tool surface, delegation, and the authority each specialist actually receives
 - grounding quality — whether an answer is anchored in the person's own records or is fluent invention
 - prompt lifecycle: versioning, sync, rollback, and whether a pod can ever receive a new prompt

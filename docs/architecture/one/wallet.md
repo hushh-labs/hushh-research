@@ -117,7 +117,7 @@ The Add tab accepts local camera capture, photo selection and manual entry.
 Card number, name on card, expiry and network carry required markers. An
 automatically identified network satisfies the network field; an unknown or unavailable
 identification requires an explicit choice. Issuing region stays optional and is
-always visible in the main form, without an additional-details disclosure. Security codes are never collected or retained. A blank network
+always visible in the main form, without an additional-details disclosure. PIN is never collected or retained; optional manual CVV entry is stored strictly inside encrypted `wallet.secrets` for owner-only reveal and is never extracted by OCR or shared. A blank network
 uses number-based network detection; the owner selects Other for a valid unrecognized number;
 a supplied provider supports overlapping network ranges. A supplied region is
 validated, while a blank region stays blank. Existing nicknames remain readable;
@@ -177,7 +177,7 @@ scan updates; this is polling, not a Wallet Profile SSE stream. Referral updates
 continue to use the existing referral stream.
 
 Usernames are owner-scoped profile labels, not globally unique URLs. Defaults use
-the account name (`Ankit Kumar Singh` → `ankit.kumar.singh`). They allow 3–30
+the account name (`Ankit Kumar Singh` -> `ankit.kumar.singh`). They allow 3 to 30
 lowercase ASCII letters/digits and single internal dots; reserved and blocked
 labels are rejected on the server as well as in the form. A nonrepresentable or
 unavailable name receives `member`, which the owner can edit.
@@ -453,7 +453,7 @@ recognition. No new official artwork or network partnership claim is introduced.
   AES-256-GCM write. A logical draft keeps one canonical card ID across uncertain
   replies and registration fallback. Card details and design commit atomically;
   the returned presentation appears immediately and decrypts after reload.
-  Change Card Design preserves card identity, credentials, receipts and grants.
+  The `WalletService` / `WalletCardDesignEditor` design-update writer preserves card identity, credentials, receipts, and grants (even while saved-card details omit the design-change trigger by default).
 
 Inputs are JPEG, PNG or WebP, at most 15 MB compressed and 24 megapixels.
 Native acquisition converts compatible library images to a fresh JPEG; unsupported
@@ -522,7 +522,7 @@ are private/no-store; binary transport uses arraybuffer on native.
 
 An IIN/network match is issuer-only or ambiguous, never exact-product evidence.
 Exact selection requires authorized provider product and variant proof, then
-automatically prepares its unique approved design for owner review. Multiple
+automatically prepares its unique approved card artwork for owner review. Multiple
 approved variants use a compact chooser. Download, save and reload revalidate
 catalog authority. Revocation/outage before Add falls back to neutral without
 discarding valid card details; an explicit design update asks for a current choice.
@@ -538,8 +538,8 @@ too; it preserves the remaining photograph rather than fabricating issuer art.
 It downsamples, encodes a new PNG containing only IHDR/IDAT/IEND, decodes those
 final bytes and reinspects all four orientations. No source image, EXIF, hidden
 layer or reversible overlay is stored. Uncertain output needs more masking and
-reinspection or a neutral design. Final visual inspection and **I checked — use
-photo** approval are required even when OCR sees no text.
+reinspection or a neutral design. Final visual inspection and `I checked — use photo`
+approval are required even when OCR sees no text.
 OCR cannot establish privacy for text it never detects, so owner inspection is
 part of the permission boundary, not an optional cosmetic step.
 
@@ -619,11 +619,11 @@ not the complete native release export. App startup stopped at the existing
 Firebase initialization requirement, so this proves compilation and packaging,
 not camera permissions, capture, gallery, file cleanup or authenticated runtime
 behavior. No replacement Firebase configuration was fabricated or committed.
-Licensed product coverage, historical credential retention and native/device
-rehearsals must be approved before this draft feature is released. No deploy or
-merge is part of this task.
+Licensed product coverage, historical credential retention, and physical-device
+camera rehearsals remain separate operational gates beyond automated Playwright
+and unit verification.
 
-Manual entry inserts spaces after every four number digits and an expiry slash after the month. Generic Other cards support checksum-valid 12–19 digit numbers; known networks retain their own length rules, including 15-digit American Express. Formatting never adds separators to encrypted number storage or sends a full number to network lookup.
+Manual entry inserts spaces after every four number digits and an expiry slash after the month. Generic Other cards support checksum-valid 12 to 19 digit numbers; known networks retain their own length rules, including 15-digit American Express. Formatting never adds separators to encrypted number storage or sends a full number to network lookup.
 
 Wallet swipe controls use a 3px header-to-details gap (75% less than the inherited 12px Profile margin), with a compact heading and 48px read-only summary rows; the close target remains 44px. The versioned Agent One artwork reduces the shushing mark by 20% in both dimensions; Apple Wallet actions use a transparent icon. Timed profile recipients see the canonical card face using only their permitted name; membership dates, wallet identifiers and public QR links are excluded from this projection. Existing contact actions and grant expiry/revocation still apply.
 

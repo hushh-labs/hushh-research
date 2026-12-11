@@ -69,7 +69,7 @@ Non-owned surfaces:
 5. Treat One Voice as the product-facing voice contract; keep Kai-era voice routes as compatibility/runtime identifiers until explicitly migrated.
 6. Author workflows only when the UI can move through the same prerequisite chain with settlement between steps.
 7. Treat persona, workspace, vault, consent, onboarding, rollout, and kill-switch gates as hard preconditions.
-8. Keep shared-runtime context consent-scoped and out of plaintext storage. Durable owner-isolated pod experience follows `docs/product/principles/private-agent-requirements.md`; it must not become a second PKM authority.
+8. Keep control-plane and stateless task context consent-scoped and out of plaintext storage (there is no Shared Hub `One` chat runtime). Durable owner-isolated Private Pod experience follows `docs/product/principles/private-agent-requirements.md`; it must not become a second PKM authority.
 9. Block new microphone, dictation, transcript, or voice-like inputs unless they are approved adapters over the existing gateway path.
 10. Use `voice-review-checklist.md` before recommending or merging voice-adjacent PRs.
 11. Route changes that affect any voice-reachable screen must update `deriveVoiceRouteScreen`, local `.voice-action-contract.json` reachability/targets, generated gateway artifacts, typed-search parity, and One Voice context snapshot expectations in the same change.

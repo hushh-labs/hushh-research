@@ -3,7 +3,7 @@
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
 **Status:** `Live` · **Intent:** Explanation & trust-boundary reference
 
-`hussh` separates **who you are** (identity proof via `id.hussh.si` / `id.hussh.ai`), **what you hold** (client-side vault key custody), and **what an agent or peer may do** (purpose-bound, revocable consent tokens). No single credential collapses these three boundaries.
+`hussh` separates **who you are** (identity proof via `id.hussh.ai`, with `uat.id.hussh.ai` and `dev.id.hussh.ai` in non-production), **what you hold** (client-side vault key custody), and **what an agent or peer may do** (purpose-bound, revocable consent tokens). No single credential collapses these three boundaries.
 
 ## Visual Map
 

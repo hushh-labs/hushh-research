@@ -39,7 +39,7 @@ flowchart TB
 | --- | --- |
 | [App and native clients](modules/clients.md) | Unified Web, iOS, and Android experience with local vault unlock, encrypted IndexedDB read replica (`0ms to 150ms`), and reviewed actions |
 | [One and specialists](modules/one.md) | Root Google ADK agent coordinating bounded specialists (`Kai`, Mail, Calendar, Files, Browser, Voice, Sharing) under explicit consent |
-| [Identity, vault and consent](modules/identity.md) | Strict separation between identity proof (`id.hussh.si`), client key custody, and revocable consent tokens |
+| [Identity, vault and consent](modules/identity.md) | Strict separation between identity proof (`id.hussh.ai`), client key custody, and revocable consent tokens |
 | [Memory and PKM](modules/memory.md) | Owner-private agent memory, encrypted Personal Wiki, and Zero-Knowledge Central Encrypted PKM Mirror |
 | [Files and documents](modules/files.md) | Encrypted file explorer (`4 MiB` incremental CAS chunks) and bounded document workflows with separate processing approval |
 | [Connected services](modules/connections.md) | Multi-account OAuth and MCP connections mediated via stateless multi-replica Sentinel egress with prompt-injection quarantine |
