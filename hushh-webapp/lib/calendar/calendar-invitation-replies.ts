@@ -8,6 +8,7 @@ import { calendarError } from "@/lib/services/google-calendar-transport";
 import { MAX_CALENDAR_DECLINE_REASON_LENGTH } from "@/lib/calendar/calendar-recipient-copy";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { intervalOf, type InvitationOpening } from "./calendar-invitation-model";
+import { dayBounds } from "./calendar-schedule-model";
 
 /**
  * Every answer to an invitation, whichever cloud holds the owner's Google login.
@@ -68,6 +69,20 @@ function wall(instant: number, zone: string) {
   const read = new Intl.DateTimeFormat("en-CA", { timeZone: calendarTimeZone(zone), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(instant));
   const part = (type: string) => read.find(item => item.type === type)?.value ?? "00";
   return { date: `${part("year")}-${part("month")}-${part("day")}`, time: `${part("hour")}:${part("minute")}` };
+}
+
+/**
+ * An offered time as the hub names it: a local date and start and end clock times on that one day. A
+ * proposal that ends exactly at the next midnight still ends that day, at 24:00. One that runs past it
+ * is refused here, before anything is reviewed.
+ */
+function offeredTerms(slot: { start: number; end: number }, zone: string) {
+  const startsOn = wall(slot.start, zone).date, endOfDay = dayBounds(startsOn, zone).end;
+  if (slot.end > endOfDay) throw new GoogleCalendarError("Offer a time that starts and ends on the same day.", "calendar_invalid_time", 422);
+  return {
+    date: startsOn, startTime: wall(slot.start, zone).time, endTime: slot.end === endOfDay ? "24:00" : wall(slot.end, zone).time,
+    durationMinutes: Math.max(1, Math.round((slot.end - slot.start) / 60_000)),
+  };
 }
 
 function eventTerms(ctx: ReplyContext) {
@@ -132,8 +147,7 @@ export async function draftEmail(ctx: ReplyContext, input: { reason: string; ope
   const terms = eventTerms(ctx);
   const slot = opening ? intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at }) : null;
   if (opening && !slot) throw new GoogleCalendarError("Choose a valid time.", "calendar_invalid_time", 422);
-  const offered = slot ? { date: wall(slot.start, ctx.zone).date, startTime: wall(slot.start, ctx.zone).time, endTime: wall(slot.end, ctx.zone).time, durationMinutes: Math.max(1, Math.round((slot.end - slot.start) / 60_000)) } : null;
-  if (slot && wall(slot.start, ctx.zone).date !== wall(slot.end, ctx.zone).date) throw new GoogleCalendarError("Offer a time that starts and ends on the same day.", "calendar_invalid_time", 422);
+  const offered = slot ? offeredTerms(slot, ctx.zone) : null;
   const review = await GoogleCalendarService.reviewWorkspaceAttendance({
     ...base(ctx, await ctx.getIdToken()), ...(offered ?? terms), responseStatus: "declined", offerTimes: Boolean(offered), exactTime: Boolean(offered),
     ...(offered ? { hold: true } : {}), sendMessage: true, composeMessage: true, message: reason, declineReason: reason,
@@ -200,10 +214,9 @@ async function sendOfferShared(ctx: ReplyContext, plan: EmailPlan, body: string)
   let review = plan.review!;
   if (body.trim() !== plan.draft.body.trim()) {
     const opening = plan.opening!, slot = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at })!;
-    const first = wall(slot.start, ctx.zone), last = wall(slot.end, ctx.zone);
     const own = body.includes(PROPOSED) ? body.slice(0, body.indexOf(PROPOSED)) : body;
     review = await GoogleCalendarService.reviewWorkspaceAttendance({
-      ...base(ctx, await ctx.getIdToken()), date: first.date, startTime: first.time, endTime: last.time, durationMinutes: Math.max(1, Math.round((slot.end - slot.start) / 60_000)),
+      ...base(ctx, await ctx.getIdToken()), ...offeredTerms(slot, ctx.zone),
       responseStatus: "declined", offerTimes: true, exactTime: true, hold: true, sendMessage: true, composeMessage: false, message: own.trim(), declineReason: plan.reason,
     });
     if (review.recipient?.toLowerCase() !== plan.draft.recipient.toLowerCase()) throw new GoogleCalendarError("The organizer changed while the email was edited. Nothing was sent.", "calendar_event_changed", 409);

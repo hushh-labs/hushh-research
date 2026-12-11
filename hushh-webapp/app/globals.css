@@ -7679,7 +7679,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   }
 }
 
-/* One chat surface (Muse-inspired layout, 2026-09-29). Scoped to the chat
+/* One chat surface (quiet minimal layout, 2026-09-29). Scoped to the chat
    workspace, its history column/drawer and the Get the app prompt through
    [data-one-chat-surface]; no other page reads these tokens. Light shares the
    launcher’s grey canvas with soft grey bubbles, dark a neutral near-black with raised
@@ -12860,7 +12860,7 @@ html:has([data-location-type-scale="connect"]) [data-sonner-toast] [data-descrip
 .one-typing-rhythm-dot:nth-child(3) {
   animation-delay: 320ms;
 }
-/* Antigravity / Muse luminous shimmer sweep for live thinking & wake phases. */
+/* Luminous shimmer sweep for live thinking and wake phases. */
 @keyframes one-thinking-shimmer {
   0% {
     background-position: 100% 50%;

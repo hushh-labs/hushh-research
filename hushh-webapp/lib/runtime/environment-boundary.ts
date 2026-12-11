@@ -7,6 +7,7 @@ import { resolveRuntimeBackendUrl } from "@/lib/runtime/settings";
 export const RUNTIME_ENVIRONMENT_BOUNDARY_KEY = "hushh.runtime_env_boundary.v1";
 
 export const ENVIRONMENT_BOUNDARY_INDEXED_DBS = [
+  "hushh_vault",
   "hushh-secure-resource-cache",
   "hushh-device-resource-cache",
   "hushh-owner-ui-cache",

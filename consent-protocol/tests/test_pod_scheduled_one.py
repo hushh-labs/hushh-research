@@ -812,9 +812,57 @@ def test_staging_admits_scheduled_worker_while_production_stays_off_by_default(m
         uat_wake.assert_awaited_once_with("owner-a")
 
 
+def test_provider_recovery_preserves_explicit_tool_restrictions():
+    from google.adk.models.llm_request import LlmRequest
+
+    from hushh_mcp.one_adk.scheduled_one_execution import _AccessPlugin
+
+    config = types.FunctionCallingConfig(mode="ANY", allowed_function_names=["finish_task"])
+    request = LlmRequest(
+        config=types.GenerateContentConfig(
+            tool_config=types.ToolConfig(function_calling_config=config)
+        )
+    )
+    assert not _AccessPlugin._allow_automatic_choice(request)
+    assert request.config.tool_config.function_calling_config == config
+
+
+async def test_provider_recovery_refuses_to_call_again_when_adk_budget_is_exhausted(monkeypatch):
+    from google.adk.models.llm_request import LlmRequest
+    from google.genai.errors import ClientError
+
+    from hushh_mcp.one_adk import scheduled_one_agent
+    from hushh_mcp.one_adk.scheduled_one_execution import _AccessPlugin
+
+    model = Mock()
+    plugin = _AccessPlugin(AsyncMock(), gemini_model=model)
+    count = Mock(side_effect=RuntimeError("budget exhausted"))
+    context = SimpleNamespace(
+        agent_name="one", _invocation_context=SimpleNamespace(increment_llm_call_count=count)
+    )
+    monkeypatch.setattr(scheduled_one_agent, "admitted_scheduled_surface", lambda _: True)
+    request = LlmRequest(
+        config=types.GenerateContentConfig(
+            tool_config=types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(mode="ANY")
+            )
+        )
+    )
+    with pytest.raises(RuntimeError, match="budget exhausted"):
+        await plugin.on_model_error_callback(
+            callback_context=context,
+            llm_request=request,
+            error=ClientError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT"}}),
+        )
+    count.assert_called_once_with()
+    model.generate_content_async.assert_not_called()
+
+
 async def test_first_party_scheduled_action_parks_rebinds_across_cold_restart_and_runs_once(
     one_scheduler, monkeypatch
 ):
+    from google.genai.errors import ClientError
+
     from hushh_mcp.one_adk.scheduled_one_agent import build_scheduled_one_agent
 
     world = one_scheduler
@@ -827,7 +875,23 @@ async def test_first_party_scheduled_action_parks_rebinds_across_cold_restart_an
     )
 
     secret_note = "Confirm Thursday pilot design walkthrough milestones"
-    model = _ScriptedModel(
+
+    class CheckpointModel(_ScriptedModel):
+        rejected: bool = False
+
+        async def generate_content_async(self, llm_request, stream=False):
+            mode = llm_request.config.tool_config.function_calling_config.mode
+            if not self.rejected:
+                assert mode == "ANY"
+                self.rejected = True
+                raise ClientError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT"}})
+            if self._calls == 0:
+                assert mode == "AUTO"
+                assert "propose_scheduled_checkpoint_note" in llm_request.tools_dict
+            async for response in super().generate_content_async(llm_request, stream=stream):
+                yield response
+
+    model = CheckpointModel(
         [
             LlmResponse(
                 content=types.Content(
@@ -988,6 +1052,15 @@ async def test_first_party_scheduled_action_parks_rebinds_across_cold_restart_an
     replay_res = await _owner_request(world, token, monkeypatch, "continue", continue_body)
     assert replay_res.status_code == 409
 
+    records = await world.task.runtime.journal.log.replay()
+    note_writes = [
+        record
+        for record in records
+        if record["kind"] == "pod_action_proposal_settled_v1"
+        and record["payload"].get("checkpoint_occurrence") == parked["last_run"]["id"]
+    ]
+    assert [record["payload"]["proposalId"] for record in note_writes] == [proposal_id]
+
     result_res = await _owner_request(
         world,
         token,
@@ -1001,6 +1074,9 @@ async def test_first_party_scheduled_action_parks_rebinds_across_cold_restart_an
         "result": {
             "outcome": "completed",
             "summary": "Recorded the approved Morning Goal Check note.",
+            "checkpoint_notes": [
+                {"id": proposal_id, "label": "Morning Goal Check", "note": secret_note}
+            ],
         }
     }
 

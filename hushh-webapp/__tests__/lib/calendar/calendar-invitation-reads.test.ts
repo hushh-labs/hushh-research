@@ -1,114 +1,105 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ custody: vi.fn(), private: vi.fn(), scheduleRead: vi.fn(), invitations: vi.fn(), holds: vi.fn(), pod: vi.fn() }));
-vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: mocks.custody }));
-vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: mocks.pod } }));
-vi.mock("@/lib/services/google-calendar-transport", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/services/google-calendar-transport")>(), scheduleRead: mocks.scheduleRead }));
+const mocks = vi.hoisted(() => ({ shared: vi.fn(), privateRead: vi.fn() }));
+vi.mock("@/lib/services/google-calendar-transport", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/services/google-calendar-transport")>(),
+  scheduleRead: mocks.shared,
+}));
 vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/services/google-calendar-service")>(),
-  privateScheduleRead: mocks.private, GoogleCalendarService: { invitations: mocks.invitations, holds: mocks.holds },
+  privateScheduleRead: mocks.privateRead,
 }));
 
-import { readInvitationCheck, readInvitationHolds, readInvitations } from "@/lib/calendar/calendar-invitation-reads";
-import { answerPrivately } from "@/lib/calendar/calendar-invitation-replies";
-import { GoogleCalendarError, type CalendarInvitation } from "@/lib/services/google-calendar-service";
+import { readInvitationDayView, readInvitationOpenings } from "@/lib/calendar/calendar-invitation-reads";
+import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 
-const auth = { firebaseIdToken: "token" };
-const window = { startAt: "2030-10-14T00:00:00.000Z", endAt: "2030-12-13T00:00:00.000Z" };
-const digest = "b".repeat(64);
-const privateEvent = { id: digest, title: "Design review", start: { dateTime: "2030-10-14T10:00:00Z" }, end: { dateTime: "2030-10-14T10:30:00Z" }, response_status: "needsAction",
-  can_respond: true, conflicts: [], organizer: { email: "maya@example.test", display_name: "Maya Desai" } };
-const listed = { events: [privateEvent], account_email: "me@example.test", pending_count: 1, time_zone: "UTC", start_at: window.startAt, end_at: window.endAt, unreadable_calendars: [] };
-const availability = { state: "busy", complete: true, checked_at: "2030-10-14T09:00:00Z", suggested_openings: [{ start_at: "2030-10-14T11:00:00Z", end_at: "2030-10-14T11:30:00Z" }],
-  accounts: [{ account_id: "default", account_email: "me@example.test", invited: true, status: "checked", calendars: [{ id: "p", name: "Work" }], unchecked_calendars: [{ id: "q", name: "Holidays" }] }] };
+const event = { id: "evt", calendar_id: "primary", title: "Design review", start: { dateTime: "2030-10-14T10:00:00Z" }, end: { dateTime: "2030-10-14T10:30:00Z" }, response_status: "needsAction", can_respond: true, conflicts: [] } as unknown as CalendarInvitation;
+const base = { firebaseIdToken: "token", startAt: "2030-10-14T00:00:00.000Z", endAt: "2030-12-13T00:00:00.000Z", timeZone: "UTC", date: "2030-10-14" };
+const wire = (over: Record<string, unknown> = {}) => ({
+  date: "2030-10-14",
+  you: {
+    complete: true, busy: [{ start_at: "2030-10-14T09:00:00Z", end_at: "2030-10-14T10:00:00Z" }], original: { start_at: "2030-10-14T10:00:00Z", end_at: "2030-10-14T10:30:00Z" },
+    accounts: [{ account_id: "second", account_email: "second@example.test", status: "incomplete", reason_code: "calendar_unreadable", unchecked_calendars: [{ id: "h", name: "Holidays" }] }],
+  },
+  people: [
+    { key: "p0", label: "Maya Desai", organizer: true, status: "known", reason: null, busy: [{ start_at: "2030-10-14T15:00:00Z", end_at: "2030-10-14T15:30:00Z" }] },
+    { key: "p1", label: "Guest One", organizer: false, status: "unknown", reason: "not_shared", busy: [{ start_at: "2030-10-14T11:00:00Z", end_at: "2030-10-14T12:00:00Z" }] },
+  ],
+  ...over,
+});
 
-describe("Invitations reads for either hosting", () => {
-  beforeEach(() => vi.clearAllMocks());
+beforeEach(() => { vi.clearAllMocks(); });
 
-  it("reads a private agent's own invitations from its pod, by digest, with the window the pod requires", async () => {
-    mocks.custody.mockResolvedValue(true);
-    mocks.private.mockResolvedValue(listed);
-    const result = await readInvitations({ ...auth, ...window, timeZone: "UTC", accountEmail: "me@example.test" });
-    expect(mocks.invitations).not.toHaveBeenCalled();
-    expect(mocks.private).toHaveBeenCalledWith("calendar/invitations", { time_zone: "UTC", start_at: window.startAt, end_at: window.endAt }, expect.anything());
-    expect(result.custody).toBe("private");
-    expect(result.events[0]).toMatchObject({ id: digest, calendar_id: "", organizer: { email: "maya@example.test", displayName: "Maya Desai" } });
+describe("the day for proposing a new time", () => {
+  it("asks the hub by event and the pod by digest, for the one day, and nothing else", async () => {
+    mocks.shared.mockResolvedValue(wire()); mocks.privateRead.mockResolvedValue(wire());
+    await readInvitationDayView({ ...base, event, custody: "shared", accountId: "second", expectedAccountEmail: "second@example.test" });
+    expect(mocks.shared).toHaveBeenCalledWith("invitations/day-view", { event_id: "evt", calendar_id: "primary", time_zone: "UTC", date: "2030-10-14", account_id: "second", expected_account_email: "second@example.test" }, expect.anything());
+    const digest = "d".repeat(64);
+    await readInvitationDayView({ ...base, event: { ...event, id: digest, calendar_id: "" } as CalendarInvitation, custody: "private" });
+    expect(mocks.privateRead).toHaveBeenCalledWith("calendar/invitations/day-view", { id: digest, time_zone: "UTC", start_at: base.startAt, end_at: base.endAt, date: "2030-10-14" }, expect.anything());
   });
 
-  it("refuses an answer that is not a keyed digest, and a different Calendar account than the one on screen", async () => {
-    mocks.custody.mockResolvedValue(true);
-    mocks.private.mockResolvedValue({ ...listed, events: [{ ...privateEvent, id: "provider-event-id" }] });
-    await expect(readInvitations({ ...auth, ...window, timeZone: "UTC" })).rejects.toThrow("Invitations could not be checked.");
-    mocks.private.mockResolvedValue(listed);
-    await expect(readInvitations({ ...auth, ...window, timeZone: "UTC", accountEmail: "someone-else@example.test" })).rejects.toMatchObject({ reasonCode: "calendar_connection_changed" });
+  it("reads times and names, with a person who could not be read always unknown and never free", async () => {
+    mocks.shared.mockResolvedValue(wire());
+    const view = await readInvitationDayView({ ...base, event, custody: "shared" });
+    expect(view.you.busy).toEqual([{ start: Date.parse("2030-10-14T09:00:00Z"), end: Date.parse("2030-10-14T10:00:00Z") }]);
+    expect(view.original).toEqual({ start: Date.parse("2030-10-14T10:00:00Z"), end: Date.parse("2030-10-14T10:30:00Z") });
+    const [maya, guest] = view.people;
+    expect(maya).toMatchObject({ key: "p0", label: "Maya Desai", organizer: true, state: "known", reason: null });
+    expect(maya!.busy).toEqual([{ start: Date.parse("2030-10-14T15:00:00Z"), end: Date.parse("2030-10-14T15:30:00Z") }]);
+    // Whatever busy time arrived with an unknown person is dropped: unknown is not a day with a gap in it.
+    expect(guest).toMatchObject({ state: "unknown", reason: "not_shared", busy: [] });
+    expect(view.you.accounts).toEqual([{ accountId: "second", email: "second@example.test", status: "incomplete", reason: "calendar_unreadable", uncheckedCalendars: ["Holidays"] }]);
   });
 
-  it("sends a shared owner to the hub and never asks the pod", async () => {
-    mocks.custody.mockResolvedValue(false);
-    mocks.invitations.mockResolvedValue({ events: [], pending_count: 0, unreadable_calendars: [] });
-    expect((await readInvitations({ ...auth, ...window, timeZone: "UTC" })).custody).toBe("shared");
-    expect(mocks.private).not.toHaveBeenCalled();
+  it("treats a person with a status it does not know as unknown, and an account status it does not know as unavailable", async () => {
+    mocks.shared.mockResolvedValue(wire({
+      people: [{ key: "p0", label: "A", organizer: false, status: "free?", reason: "whatever", busy: [] }],
+      you: { complete: false, busy: [], accounts: [{ account_id: "x", status: "fine", reason_code: "" }] },
+    }));
+    const view = await readInvitationDayView({ ...base, event, custody: "shared" });
+    expect(view.people[0]).toMatchObject({ state: "unknown", reason: "unavailable" });
+    expect(view.you.accounts[0]).toMatchObject({ status: "unavailable", reason: null, email: null });
   });
 
-  it("checks the whole interval for a private agent by digest alone, and for a shared owner by calendar and event", async () => {
-    mocks.private.mockResolvedValue({ account_email: "me@example.test", conflicts: [{ title: "Client call", start: { dateTime: "2030-10-14T10:00:00Z" }, end: { dateTime: "2030-10-14T10:30:00Z" } }], availability });
-    const priv = await readInvitationCheck({ ...auth, ...window, event: { ...privateEvent, calendar_id: "" } as unknown as CalendarInvitation, timeZone: "UTC", custody: "private" });
-    expect(mocks.private).toHaveBeenCalledWith("calendar/invitations/decision", { id: digest, time_zone: "UTC", start_at: window.startAt, end_at: window.endAt }, expect.anything());
-    expect(priv).toMatchObject({ state: "busy", complete: true, clashes: [{ title: "Client call" }], openings: [{ start_at: "2030-10-14T11:00:00Z" }] });
-    expect(priv.calendars).toEqual([{ name: "Work", email: "me@example.test" }]);
-    expect(priv.unchecked).toEqual([{ name: "Holidays", email: "me@example.test" }]);
-
-    mocks.scheduleRead.mockResolvedValue({ conflicts: [], availability: { ...availability, state: "free" } });
-    await readInvitationCheck({ ...auth, ...window, event: { id: "evt", calendar_id: "primary" } as CalendarInvitation, timeZone: "UTC", custody: "shared", accountId: "second", expectedAccountEmail: "me@example.test" });
-    expect(mocks.scheduleRead).toHaveBeenCalledWith("invitations/decision", { event_id: "evt", calendar_id: "primary", time_zone: "UTC", account_id: "second", expected_account_email: "me@example.test" }, expect.anything());
-  });
-
-  it("refuses a check it cannot read rather than guessing the time is free", async () => {
-    mocks.private.mockResolvedValue({ conflicts: [], availability: { ...availability, state: "maybe" } });
-    await expect(readInvitationCheck({ ...auth, ...window, event: { id: digest, calendar_id: "" } as CalendarInvitation, timeZone: "UTC", custody: "private" })).rejects.toBeInstanceOf(GoogleCalendarError);
-  });
-
-  it("finds an offer's hold by the invitation it was made for: a private agent asks itself, a shared owner the hub", async () => {
-    mocks.custody.mockResolvedValue(true);
-    mocks.pod.mockResolvedValue(Response.json({ holds: [], hold_hours: 24, enabled: false }));
-    expect(await readInvitationHolds(auth)).toMatchObject({ offersEnabled: false });
-    expect(mocks.pod.mock.calls[0]![0]).toBe("actions/calendar/holds");
-    expect(mocks.holds).not.toHaveBeenCalled();
-    mocks.custody.mockResolvedValue(false);
-    const hold = { hold_id: "h", state: "active", reason: null, calendar_id: "primary", start_at: "2030-10-15T10:00:00Z", end_at: "2030-10-15T10:30:00Z", expires_at: "2030-10-15T09:00:00Z", invitation: { calendar_id: "work", event_id: "evt" } };
-    mocks.holds.mockResolvedValue({ holds: [hold, { ...hold, hold_id: "g", state: "released" }, { ...hold, hold_id: "n", invitation: null }], hold_hours: 24, enabled: true });
-    const found = await readInvitationHolds(auth);
-    expect([...found.open.keys()]).toEqual(["work:evt"]);
-    expect(found.open.get("work:evt")).toMatchObject({ holdId: "h" });
-    expect(found.offersEnabled).toBe(true);
+  it("refuses an answer that is not for this day or is malformed, instead of showing an empty day", async () => {
+    for (const bad of [
+      wire({ date: "2030-10-15" }),
+      wire({ you: undefined }),
+      wire({ you: { complete: "yes", busy: [] } }),
+      wire({ you: { complete: true, busy: [{ start_at: "2030-10-14T10:00:00Z", end_at: "2030-10-14T09:00:00Z" }] } }),
+      wire({ you: { complete: true, busy: "none" } }),
+      wire({ people: "none" }),
+      wire({ people: [{ label: "No key", status: "known", busy: [] }] }),
+      wire({ people: [{ key: "p0", label: "A", status: "known", busy: [{ start_at: "nope", end_at: "2030-10-14T09:00:00Z" }] }] }),
+      null,
+    ]) {
+      mocks.shared.mockResolvedValue(bad);
+      await expect(readInvitationDayView({ ...base, event, custody: "shared" })).rejects.toMatchObject({ message: "This day could not be checked." });
+    }
   });
 });
 
-describe("a private agent's answer", () => {
-  const ctx = { event: { id: digest, calendar_id: "" } as CalendarInvitation, custody: "private" as const, zone: "UTC", ...window, accountId: "default", expectedAccountEmail: "me@example.test", getIdToken: async () => "t" };
-  beforeEach(() => vi.clearAllMocks());
-
-  it("sends only the digest, the window, the answer and the owner's own words to the pod", async () => {
-    mocks.pod.mockResolvedValue(Response.json({ calendar: "declined", email: "not_sent", calendar_error: null, email_error: null }));
-    const result = await answerPrivately(ctx, { response: "declined", reason: "  I have another commitment. " });
-    const [route, init] = mocks.pod.mock.calls[0]!;
-    expect(route).toBe("actions/calendar/invitation-response");
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body)).toEqual({ id: digest, time_zone: "UTC", start_at: window.startAt, end_at: window.endAt, response_status: "declined", reason: "I have another commitment.", expected_account_email: "me@example.test" });
-    expect(result.calendar).toBe("declined");
+describe("the suggested times for a day", () => {
+  const availability = (over: Record<string, unknown> = {}) => ({
+    state: "free", complete: true, accounts: [], suggested_openings: [{ start_at: "2030-10-14T11:00:00Z", end_at: "2030-10-14T11:30:00Z", available_until: "x" }],
+    openings_date: "2030-10-14", openings_complete: false, openings_limited: true,
+    openings_accounts: [{ account_id: "second", account_email: "second@example.test", status: "unavailable", reason_code: "calendar_reauthorization_required", unchecked_calendars: [] }],
+    ...over,
   });
 
-  it("says a clash was accepted only when the owner said so, and reports a refusal with its reason", async () => {
-    mocks.pod.mockResolvedValue(Response.json({ calendar: "accepted", email: "not_sent", calendar_error: null, email_error: null }));
-    await answerPrivately(ctx, { response: "accepted", acceptConflicts: true });
-    expect(JSON.parse(mocks.pod.mock.calls[0]![1].body)).toMatchObject({ accept_conflicts: true });
-    mocks.pod.mockResolvedValue(Response.json({ detail: { message: "This time is already booked.", reason_code: "calendar_conflict_unconfirmed" } }, { status: 409 }));
-    await expect(answerPrivately(ctx, { response: "accepted" })).rejects.toMatchObject({ reasonCode: "calendar_conflict_unconfirmed", status: 409 });
-    expect(JSON.parse(mocks.pod.mock.calls[1]![1].body)).not.toHaveProperty("accept_conflicts");
+  it("carries which account was not read and why, and keeps only the times", async () => {
+    mocks.shared.mockResolvedValue({ conflicts: [], availability: availability() });
+    const day = await readInvitationOpenings({ ...base, event, custody: "shared" });
+    expect(day).toEqual({
+      date: "2030-10-14", complete: false, limited: true, openings: [{ start_at: "2030-10-14T11:00:00Z", end_at: "2030-10-14T11:30:00Z" }],
+      accounts: [{ accountId: "second", email: "second@example.test", status: "unavailable", reason: "calendar_reauthorization_required", uncheckedCalendars: [] }],
+    });
   });
 
-  it("does not report an answer Calendar never confirmed", async () => {
-    mocks.pod.mockResolvedValue(Response.json({ calendar: "done", email: "not_sent" }));
-    await expect(answerPrivately(ctx, { response: "accepted" })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
+  it("never reads an answer that was not computed for this day as no openings", async () => {
+    mocks.shared.mockResolvedValue({ conflicts: [], availability: availability({ openings_date: undefined, openings_complete: undefined }) });
+    await expect(readInvitationOpenings({ ...base, event, custody: "shared" })).rejects.toMatchObject({ message: "Availability for this day could not be checked." });
   });
 });

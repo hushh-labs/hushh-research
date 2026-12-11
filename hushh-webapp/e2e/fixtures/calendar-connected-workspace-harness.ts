@@ -236,7 +236,21 @@ export async function openFixture(page: Page, width: number, locked = false, var
           suggested_openings: body.opening_date
             ? [9, 10].map(hour => { const start = Date.parse(`${body.opening_date}T${String(hour).padStart(2, "0")}:00:00Z`); return { start_at: new Date(start).toISOString(), end_at: new Date(start + length).toISOString() }; })
             : clash ? [{ start_at: new Date(opening).toISOString(), end_at: new Date(opening + length).toISOString() }] : [],
-          ...(body.opening_date ? { openings_date: body.opening_date, openings_complete: true, openings_limited: false } : {}) } } });
+          ...(body.opening_date ? { openings_date: body.opening_date, openings_complete: true, openings_limited: false, openings_accounts: [] } : {}) } } });
+    }
+    // One local day for proposing a new time: the owner's busy time, and the other people on the invitation as free/busy only.
+    if (routePath.endsWith("/invitations/day-view")) {
+      const events = fixtureEvents("2026-10-14", variant === "long" ? "long" : "standard").slice(0, 3);
+      const index = Math.max(0, events.findIndex(event => event.id === body.event_id && event.calendar_id === body.calendar_id));
+      const instant = (time: string) => `${body.date}T${time}:00Z`;
+      return route.fulfill({ json: { date: body.date, time_zone: body.time_zone,
+        you: { complete: true, accounts: [], busy: [{ start_at: instant("04:30"), end_at: instant("05:30") }, { start_at: instant("08:00"), end_at: instant("09:00") }], original: { start_at: events[index]!.start.dateTime, end_at: events[index]!.end.dateTime } },
+        people: [
+          { key: "p0", label: ["Priya Mehta", "Rohan Kapoor", "Alex Chen"][index], organizer: true, status: "known", reason: null, busy: [{ start_at: instant("05:00"), end_at: instant("06:00") }] },
+          { key: "p1", label: "Anoushka", organizer: false, status: "known", reason: null, busy: [{ start_at: instant("10:00"), end_at: instant("11:30") }] },
+          { key: "p2", label: "Manish", organizer: false, status: "unknown", reason: "not_shared", busy: [] },
+          { key: "p3", label: "Divya", organizer: false, status: "known", reason: null, busy: [] },
+        ] } });
     }
     if (routePath.endsWith("/invitations")) return route.fulfill({ json: {
       events: fixtureEvents("2026-10-14", variant === "long" ? "long" : "standard").slice(0, 3).map((event, index) => ({ ...event,

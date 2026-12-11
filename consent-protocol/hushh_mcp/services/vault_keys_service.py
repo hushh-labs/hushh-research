@@ -1560,6 +1560,40 @@ class VaultKeysService:
         passkey_last_used_at: Optional[int] = None,
     ) -> bool:
         """Add or update a single wrapper for an existing vault state."""
+        return await run_in_threadpool(
+            self._upsert_wrapper_sync,
+            user_id=user_id,
+            vault_key_hash=vault_key_hash,
+            method=method,
+            encrypted_vault_key=encrypted_vault_key,
+            salt=salt,
+            iv=iv,
+            wrapper_id=wrapper_id,
+            passkey_credential_id=passkey_credential_id,
+            passkey_prf_salt=passkey_prf_salt,
+            passkey_rp_id=passkey_rp_id,
+            passkey_provider=passkey_provider,
+            passkey_device_label=passkey_device_label,
+            passkey_last_used_at=passkey_last_used_at,
+        )
+
+    def _upsert_wrapper_sync(
+        self,
+        *,
+        user_id: str,
+        vault_key_hash: str,
+        method: str,
+        encrypted_vault_key: str,
+        salt: str,
+        iv: str,
+        wrapper_id: Optional[str] = None,
+        passkey_credential_id: Optional[str] = None,
+        passkey_prf_salt: Optional[str] = None,
+        passkey_rp_id: Optional[str] = None,
+        passkey_provider: Optional[str] = None,
+        passkey_device_label: Optional[str] = None,
+        passkey_last_used_at: Optional[int] = None,
+    ) -> bool:
         db = self._get_db()
 
         user_id_clean = (user_id or "").strip()
@@ -1643,6 +1677,20 @@ class VaultKeysService:
         primary_wrapper_id: Optional[str] = None,
     ) -> bool:
         """Set default unlock method for UX prompt among enrolled wrappers."""
+        return await run_in_threadpool(
+            self._set_primary_method_sync,
+            user_id=user_id,
+            primary_method=primary_method,
+            primary_wrapper_id=primary_wrapper_id,
+        )
+
+    def _set_primary_method_sync(
+        self,
+        *,
+        user_id: str,
+        primary_method: str,
+        primary_wrapper_id: Optional[str] = None,
+    ) -> bool:
         db = self._get_db()
         user_id_clean = (user_id or "").strip()
         if not user_id_clean:
@@ -1698,6 +1746,26 @@ class VaultKeysService:
         fallback_primary_wrapper_id: Optional[str] = "default",
     ) -> bool:
         """Remove a non-passphrase wrapper after proving the caller has the vault key."""
+        return await run_in_threadpool(
+            self._delete_wrapper_sync,
+            user_id=user_id,
+            vault_key_hash=vault_key_hash,
+            method=method,
+            wrapper_id=wrapper_id,
+            fallback_primary_method=fallback_primary_method,
+            fallback_primary_wrapper_id=fallback_primary_wrapper_id,
+        )
+
+    def _delete_wrapper_sync(
+        self,
+        *,
+        user_id: str,
+        vault_key_hash: str,
+        method: str,
+        wrapper_id: Optional[str] = None,
+        fallback_primary_method: Optional[str] = "passphrase",
+        fallback_primary_wrapper_id: Optional[str] = "default",
+    ) -> bool:
         db = self._get_db()
         user_id_clean = (user_id or "").strip()
         if not user_id_clean:
@@ -1842,6 +1910,9 @@ class VaultKeysService:
 
     async def get_vault_status(self, user_id: str, consent_token: str) -> Dict[str, Any]:
         """Get status for all vault domains."""
+        return await run_in_threadpool(self._get_vault_status_sync, user_id, consent_token)
+
+    def _get_vault_status_sync(self, user_id: str, consent_token: str) -> Dict[str, Any]:
         # Validate consent token
         from hushh_mcp.consent.token import validate_token
         from hushh_mcp.constants import ConsentScope

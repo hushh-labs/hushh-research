@@ -1,6 +1,6 @@
 """Stage 2a verification: Unified Zero-Content Wake Coalescer, 6-surface prompt-injection
 quarantine, non-aggressive memory/wiki curation, Sentinel connector egress allowlist,
-and zero-PII Muse notifications across Personal Sandbox (ace), GCP BYOC, and Azure BYOC.
+and zero-PII background agency notifications across Personal Sandbox (ace), GCP BYOC, and Azure BYOC.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from hushh_mcp.operons.background_quarantine import (
     evaluate_background_curation_candidate,
     quarantine_tools_for_background_turn,
 )
-from hushh_mcp.services.feed_attention_push import build_muse_background_push
+from hushh_mcp.services.feed_attention_push import build_background_agency_push
 from hushh_mcp.services.pod_background_prep import run_pod_background_prep
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 from hushh_mcp.services.pod_config import PodConfig, apply_changes
@@ -382,25 +382,25 @@ async def test_wake_coalescer_zero_content_15m_batching_fast_sweep_and_multiclou
     ]
 
 
-def test_muse_background_notifications_carry_zero_pii_and_exact_deep_links() -> None:
-    drafts = build_muse_background_push("pod_drafts_ready", ref_id="wake_01", count=2)
+def test_background_agency_notifications_carry_zero_pii_and_exact_deep_links() -> None:
+    drafts = build_background_agency_push("pod_drafts_ready", ref_id="wake_01", count=2)
     assert drafts["title"] == "Hussh One"
     assert drafts["body"] == "One prepared 2 drafts for review"
     assert drafts["deep_link"] == "/?review=drafts"
     assert drafts["include_user_id"] is False
 
-    capped = build_muse_background_push("pod_drafts_ready", ref_id="wake_02", count=14)
+    capped = build_background_agency_push("pod_drafts_ready", ref_id="wake_02", count=14)
     assert capped["body"] == "One prepared 9+ drafts for review"
 
-    circle = build_muse_background_push("circle_rule_fulfilled", ref_id="rcpt_99", count=1)
+    circle = build_background_agency_push("circle_rule_fulfilled", ref_id="rcpt_99", count=1)
     assert circle["body"] == "Trusted circle rule fulfilled · 1 receipt"
     assert circle["deep_link"] == "/consents?tab=receipts"
 
-    req = build_muse_background_push("information_request_ready", ref_id="req_77")
+    req = build_background_agency_push("information_request_ready", ref_id="req_77")
     assert req["body"] == "Document request ready to allow"
     assert req["deep_link"] == "/consents?tab=requests"
 
-    brief = build_muse_background_push("pod_brief_updated", ref_id="brf_11")
+    brief = build_background_agency_push("pod_brief_updated", ref_id="brf_11")
     assert brief["body"] == "One updated your workspace brief"
     assert brief["deep_link"] == "/"
 
@@ -409,7 +409,7 @@ def test_muse_background_notifications_carry_zero_pii_and_exact_deep_links() -> 
         assert forbidden not in serialized
 
     with pytest.raises(ValueError):
-        build_muse_background_push("pod_drafts_ready", ref_id="secret subject line!")
+        build_background_agency_push("pod_drafts_ready", ref_id="secret subject line!")
 
 
 def test_pod_wake_signal_route_and_pod_tick_background_wiring(

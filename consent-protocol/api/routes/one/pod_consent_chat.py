@@ -1,5 +1,7 @@
 """Private chat adapters for the canonical consent continuation and receipt owners."""
 
+import uuid
+
 from ag_ui.core import RunAgentInput
 from fastapi import HTTPException
 
@@ -72,3 +74,25 @@ async def record_request(
         raise HTTPException(503, detail={"code": "POD_CONSENT_AUTHORITY_UNAVAILABLE"}) from None
     finally:
         await permit.release()
+
+
+async def find_request_conversation(
+    bundle_id: uuid.UUID,
+    owner: PodChatContext,
+    app_name: str,
+) -> dict:
+    from hushh_mcp.one_adk.history_descriptors import _record
+
+    await owner.require_access()
+    wanted = str(bundle_id)
+    response = await owner.sessions.list_sessions(app_name=app_name, user_id=owner.owner)
+    for session in sorted(response.sessions, key=lambda item: item.last_update_time, reverse=True):
+        for event in session.events:
+            metadata = _record(event.custom_metadata) or {}
+            card = _record(metadata.get("card")) or {}
+            if (
+                metadata.get("kind") == "information_request_submission_v1"
+                and str(card.get("bundleId") or "") == wanted
+            ):
+                return {"conversationId": session.id}
+    raise HTTPException(status_code=404, detail="Conversation not found.")

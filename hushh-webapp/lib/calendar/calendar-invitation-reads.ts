@@ -6,7 +6,9 @@ import {
 import { ApiService } from "@/lib/services/api-service";
 import { calendarError, scheduleRead } from "@/lib/services/google-calendar-transport";
 import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
-import type { InvitationCheck, InvitationClash, InvitationDayOpenings, InvitationHold } from "./calendar-invitation-model";
+import type { InvitationAccountRead, InvitationCheck, InvitationClash, InvitationDayOpenings, InvitationHold } from "./calendar-invitation-model";
+import type { InvitationDayColumn, InvitationDayView } from "./calendar-invitation-day";
+import type { ScheduleInterval } from "./calendar-schedule-model";
 
 /**
  * One typed read per Invitations question, whichever cloud holds the owner's Google login. The
@@ -54,10 +56,72 @@ export async function readInvitations(params: ReadAuth & InvitationWindow & { ti
 }
 
 type DecisionConflict = { title?: string; start?: CalendarEventTime; end?: CalendarEventTime; account_email?: string | null };
+type WireAccount = { account_id?: string; account_email?: string | null; status?: string; reason_code?: string | null; unchecked_calendars?: { id?: string; name?: string }[] };
 type DecisionResponse = {
   account_email?: string | null; conflicts: DecisionConflict[];
-  availability: CalendarInvitationAvailability & { openings_date?: string; openings_complete?: boolean; openings_limited?: boolean };
+  availability: CalendarInvitationAvailability & { openings_date?: string; openings_complete?: boolean; openings_limited?: boolean; openings_accounts?: WireAccount[] };
 };
+
+/** Which of the owner's accounts a day was read on and why one was not. A status the screen does not know is "unavailable", never "checked". */
+function accountsRead(items: WireAccount[] | undefined): InvitationAccountRead[] {
+  return (Array.isArray(items) ? items : []).map(item => ({
+    accountId: typeof item?.account_id === "string" ? item.account_id : "",
+    email: typeof item?.account_email === "string" && item.account_email ? item.account_email : null,
+    status: item?.status === "checked" || item?.status === "incomplete" ? item.status : "unavailable",
+    reason: typeof item?.reason_code === "string" && item.reason_code ? item.reason_code : null,
+    uncheckedCalendars: (Array.isArray(item?.unchecked_calendars) ? item.unchecked_calendars : []).flatMap(calendar => typeof calendar?.name === "string" && calendar.name ? [calendar.name] : []),
+  }));
+}
+
+type WireBusy = { start_at?: string; end_at?: string };
+type DayViewResponse = {
+  date?: string;
+  you?: { complete?: boolean; accounts?: WireAccount[]; busy?: WireBusy[]; original?: WireBusy };
+  people?: { key?: string; label?: string; organizer?: boolean; status?: string; reason?: string | null; busy?: WireBusy[] }[];
+};
+
+function spans(items: WireBusy[] | undefined): ScheduleInterval[] | null {
+  if (!Array.isArray(items)) return null;
+  const read: ScheduleInterval[] = [];
+  for (const item of items) {
+    const start = typeof item?.start_at === "string" ? Date.parse(item.start_at) : NaN, end = typeof item?.end_at === "string" ? Date.parse(item.end_at) : NaN;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+    read.push({ start, end });
+  }
+  return read;
+}
+
+/**
+ * One local day for proposing a new time: the owner's own busy time across every connected account
+ * and the other people's, with free/busy only. It carries no title, place or address of anyone's
+ * calendar. A person who could not be read is `unknown` with a hint, never free; an owner's account
+ * that could not be read is named. A malformed answer is an error, never an empty day.
+ */
+export async function readInvitationDayView(params: ReadAuth & InvitationWindow & {
+  event: CalendarInvitation; timeZone: string; custody: "private" | "shared"; accountId?: string; expectedAccountEmail?: string | null; date: string;
+}): Promise<InvitationDayView> {
+  const { event, date } = params;
+  const result = params.custody === "private"
+    ? await privateScheduleRead<DayViewResponse>("calendar/invitations/day-view", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, date }, params)
+    : await scheduleRead<DayViewResponse>("invitations/day-view", {
+      event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone, date,
+      ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
+      ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}),
+    }, params);
+  const you = spans(result?.you?.busy);
+  if (!result || result.date !== date || !result.you || typeof result.you.complete !== "boolean" || !you || !Array.isArray(result.people)) throw invalid("This day could not be checked.");
+  const original = result.you.original ? spans([result.you.original])?.[0] ?? null : null;
+  const people: InvitationDayColumn[] = [];
+  for (const person of result.people) {
+    const busy = person?.status === "known" ? spans(person.busy) : [];
+    if (!busy || typeof person?.key !== "string" || typeof person.label !== "string") throw invalid("This day could not be checked.");
+    people.push({
+      key: person.key, label: person.label, organizer: person.organizer === true, state: person.status === "known" ? "known" : "unknown",
+      reason: person.reason === "not_shared" || person.reason === "unavailable" ? person.reason : person.status === "known" ? null : "unavailable", busy,
+    });
+  }
+  return { date, you: { complete: result.you.complete, accounts: accountsRead(result.you.accounts), busy: you }, people, original };
+}
 
 /**
  * The times on one local day that fit the invitation's full length on every connected calendar. It
@@ -85,6 +149,7 @@ export async function readInvitationOpenings(params: ReadAuth & InvitationWindow
   return {
     date, complete: availability.openings_complete, limited: availability.openings_limited === true,
     openings: availability.suggested_openings.map(opening => ({ start_at: opening.start_at, end_at: opening.end_at })),
+    accounts: accountsRead(availability.openings_accounts),
   };
 }
 

@@ -18,7 +18,7 @@ Architectural invariants:
    cleanly to ``stage_for_owner_review``.
 3. Zero-PII Notifications & Master Vault Key Isolation:
    ``master_vault_key_touched`` is structurally ``False``. Notifications reuse
-   ``build_muse_background_push`` so zero names, subjects, or amounts ever reach
+   ``build_background_agency_push`` so zero names, subjects, or amounts ever reach
    Apple or Google push relays.
 """
 
@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from hushh_mcp.services.feed_attention_push import build_muse_background_push
+from hushh_mcp.services.feed_attention_push import build_background_agency_push
 
 DecisionKind = Literal["auto_approve", "stage_for_owner_review"]
 
@@ -550,7 +550,7 @@ def _stage_decision(
         "confidence": round(float(confidence), 4),
         "master_vault_key_touched": False,
     }
-    notification = build_muse_background_push(
+    notification = build_background_agency_push(
         "information_request_ready",
         ref_id=safe_ref,
         count=1,
@@ -681,7 +681,7 @@ def evaluate_circle_auto_approve(
             "confidence": nl_eval.confidence,
             "master_vault_key_touched": False,
         }
-        notification = build_muse_background_push(
+        notification = build_background_agency_push(
             "circle_rule_fulfilled",
             ref_id=safe_ref,
             count=1,

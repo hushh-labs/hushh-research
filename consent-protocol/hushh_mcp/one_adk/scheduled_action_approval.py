@@ -285,19 +285,14 @@ def admit_scheduled_action_receipt(
 
 
 async def _execute_sandbox_note(
-    owner_id: str, proposal_id: str, proposals: PodActionProposalStore
+    owner_id: str, proposal_id: str, port: ScheduledActionPort
 ) -> dict[str, Any]:
-    claimed = await proposals.claim(proposal_id=proposal_id, owner_id=owner_id, kind="sandbox_note")
-    if not claimed:
+    saved = await port.proposals.save_checkpoint_note(
+        proposal_id=proposal_id, owner_id=owner_id, occurrence_id=port.storage.occurrence_id
+    )
+    if saved is None:
         raise ActionDirectiveAuthorityError("Scheduled checkpoint note expired or already ran.")
-    status = "failed"
-    try:
-        note = str(claimed.get("note") or "").strip()
-        label = str(claimed.get("label") or "Verification").strip()
-        status = "executed"
-        return {"recorded": True, "label": label, "note": note}
-    finally:
-        await proposals.settle(proposal_id=proposal_id, status=status)
+    return {"recorded": True, "label": saved["label"], "note": saved["note"]}
 
 
 async def execute_resumed_scheduled_pod_action(
@@ -372,7 +367,7 @@ async def execute_resumed_scheduled_pod_action(
     await port.storage.begin_dispatch(pending_handle)
 
     if proposal_kind == "sandbox_note":
-        outcome = await _execute_sandbox_note(owner_id, proposal_id, port.proposals)
+        outcome = await _execute_sandbox_note(owner_id, proposal_id, port)
     else:
         from api.routes.one.pod_actions import _run as run_pod_proposal
 

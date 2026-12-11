@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import uuid
 from typing import Annotated, Any, Literal
 
 from ag_ui.core import RunAgentInput
@@ -1061,3 +1062,13 @@ async def record_information_request_submission(
     from api.routes.one.pod_consent_chat import record_request
 
     return await record_request(conversation_id, payload, owner, ONE_APP_NAME)
+
+
+@router.get("/information-requests/{bundle_id}/conversation")
+async def information_request_conversation(
+    bundle_id: uuid.UUID,
+    owner: PodChatContext = Depends(context),
+):
+    from api.routes.one.pod_consent_chat import find_request_conversation
+
+    return await find_request_conversation(bundle_id, owner, ONE_APP_NAME)

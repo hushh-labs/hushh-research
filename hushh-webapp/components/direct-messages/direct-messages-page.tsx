@@ -84,6 +84,7 @@ import {
   Search,
   Send,
   Smile,
+  DesktopIcon,
   MoonIcon,
   SunIcon,
   Plus,
@@ -449,7 +450,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const profileAvatarUrl = useEffectiveAvatarUrl({ fetchWhenCold: false });
   const ownerId = userId;
   const vault = useContext(VaultContext);
-  const { resolvedTheme, setTheme } = useTheme();
+  const { theme, resolvedTheme, setTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
   const router = useRouter();
   const requestedPersonRef = selection?.kind === "person" ? selection.ref : "";
@@ -1566,13 +1567,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setSettledReadScopes(handoffScopes);
       router.replace(href, { scroll: false });
     } catch (error) {
-      const definiteRefusal = error instanceof DirectMessagesServiceRequestError && [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status);
+      const preflightRefusal =
+        !attempt.unconfirmed ||
+        (error instanceof DirectMessagesServiceRequestError && error.preflight);
+      const definiteRefusal =
+        preflightRefusal ||
+        (error instanceof DirectMessagesServiceRequestError &&
+          [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status));
       if (error instanceof MessageDraftSessionExpiredError && generation === selectionGeneration.current
           && ownerRef.current === userId && selectionRef.current === routeSelection) {
         setComposerError(error.message); return;
       }
       if (!isCurrent()) {
-        if (!definiteRefusal) persistedDraft.preserve(content, retiredDraft ?? undefined);
+        if (preflightRefusal && sendAttempts.current.get(draftScope) === attempt) {
+          sendAttempts.current.delete(draftScope);
+        }
+        if (!definiteRefusal || preflightRefusal) {
+          persistedDraft.preserve(content, retiredDraft ?? undefined);
+        }
         return;
       }
       if (definiteRefusal && sendAttempts.current.get(draftScope) === attempt) sendAttempts.current.delete(draftScope);
@@ -1581,13 +1593,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setUnconfirmedDraft(definiteRefusal ? null : content);
       setDraft(content);
       setComposerError(
-        reply
-          ? "Couldn’t send this reply. Your message is ready to try again."
-          : "Couldn’t send this message. Your draft is ready to try again.",
+        error instanceof DirectMessagesServiceRequestError && error.preflight && error.message.trim()
+          ? error.message
+          : reply
+            ? "Couldn’t send this reply. Your message is ready to try again."
+            : "Couldn’t send this message. Your draft is ready to try again.",
       );
-      // A 403/409 is authoritative: redraw the thread as read-only instead of
-      // leaving a stale connected composer visible.
-      void loadThread({ preserveMessages: true });
+      if (!preflightRefusal) {
+        // A 403/409 is authoritative: redraw the thread as read-only instead of
+        // leaving a stale connected composer visible.
+        void loadThread({ preserveMessages: true });
+      }
     } finally {
       if (sendingSelections.current.get(draftScope) === sendLease) {
         sendingSelections.current.delete(draftScope);
@@ -1975,11 +1991,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ]}
     />
   );
+  const normalizedThemeMode: "light" | "system" | "dark" =
+    theme === "light" || theme === "dark" ? theme : "system";
+  const nextThemeMode: "light" | "system" | "dark" =
+    normalizedThemeMode === "light"
+      ? "system"
+      : normalizedThemeMode === "system"
+        ? "dark"
+        : "light";
   const themeToggle = (
-    <button type="button" className={styles.refreshButton}
-      aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
-      onClick={() => setTheme(isDark ? "light" : "dark")}>
-      {isDark ? <SunIcon className="h-5 w-5" aria-hidden="true" /> : <MoonIcon className="h-5 w-5" aria-hidden="true" />}
+    <button
+      type="button"
+      className={styles.refreshButton}
+      aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
+      onClick={() => setTheme(nextThemeMode)}
+    >
+      {normalizedThemeMode === "light" ? (
+        <SunIcon className="h-5 w-5" aria-hidden="true" />
+      ) : normalizedThemeMode === "dark" ? (
+        <MoonIcon className="h-5 w-5" aria-hidden="true" />
+      ) : (
+        <DesktopIcon className="h-5 w-5" aria-hidden="true" />
+      )}
     </button>
   );
   const profileAction = user ? <OpenProfileAction avatarUrl={profileAvatarUrl} displayName={user.displayName} /> : null;

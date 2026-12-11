@@ -108,6 +108,8 @@ class PodActionProposalStore:
                     state[proposal_id] = {"proposal": payload, "status": STATUS_PENDING}
             elif proposal_id in state:
                 state[proposal_id]["status"] = str(payload.get("status") or "")
+                if payload.get("status") == "executed" and payload.get("checkpoint_occurrence"):
+                    state[proposal_id]["checkpoint_occurrence"] = payload["checkpoint_occurrence"]
                 if isinstance(payload.get("calendar_reply"), dict):
                     state[proposal_id]["calendar_reply"] = payload["calendar_reply"]
                 if payload.get("status") == "executed" and isinstance(
@@ -257,6 +259,54 @@ class PodActionProposalStore:
                 continue
             return dict(proposal.get("payload") or {})
         return None
+
+    async def save_checkpoint_note(
+        self, *, proposal_id: str, owner_id: str, occurrence_id: str
+    ) -> dict | None:
+        """The settlement itself commits the approved note in the owner's journal."""
+        from hushh_mcp.services.pod_commit_log import PodLogConflict
+
+        log = self._log()
+        for _ in range(_ATTEMPTS):
+            state, last_seq = await self._snapshot(log)
+            held = state.get(proposal_id)
+            if held is None or held["status"] != STATUS_PENDING:
+                return None
+            proposal = held["proposal"]
+            if (
+                proposal.get("ownerId") != owner_id
+                or proposal.get("kind") != "sandbox_note"
+                or int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
+            ):
+                return None
+            try:
+                await log.append(
+                    SETTLED_KIND,
+                    {
+                        **self._settled(proposal_id, "executed"),
+                        "checkpoint_occurrence": occurrence_id,
+                    },
+                    expected_seq=last_seq,
+                )
+            except PodLogConflict:
+                continue
+            return dict(proposal["payload"])
+        return None
+
+    async def saved_checkpoint_notes(self, *, owner_id: str, occurrence_id: str) -> list[dict]:
+        state, _ = await self._snapshot(self._log())
+        return [
+            {
+                "id": proposal_id,
+                "label": held["proposal"]["payload"]["label"],
+                "note": held["proposal"]["payload"]["note"],
+            }
+            for proposal_id, held in state.items()
+            if held.get("checkpoint_occurrence") == occurrence_id
+            and held["status"] == "executed"
+            and held["proposal"].get("kind") == "sandbox_note"
+            and held["proposal"].get("ownerId") == owner_id
+        ]
 
     async def settle(
         self, *, proposal_id: str, status: str, calendar_event_id: str | None = None

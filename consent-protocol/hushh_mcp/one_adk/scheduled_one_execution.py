@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -11,6 +12,7 @@ from google.adk.apps import App, ResumabilityConfig
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.runners import Runner
 from google.genai import types
+from google.genai.errors import ClientError
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from hushh_mcp.hushh_adk.telemetry import private_telemetry
@@ -48,15 +50,74 @@ if TYPE_CHECKING:
 
 
 class _AccessPlugin(BasePlugin):
-    def __init__(self, check):
+    def __init__(self, check, *, gemini_model=None):
         super().__init__(name="scheduled_owner_access")
         self.check = check
+        self.gemini_model = gemini_model
+        self.recovered_forced_call = False
+
+    @staticmethod
+    def _allow_automatic_choice(request):
+        config = request.config
+        calling = (
+            config.tool_config.function_calling_config if config and config.tool_config else None
+        )
+        if not calling or calling.mode != "ANY" or calling.allowed_function_names:
+            return False
+        alternate = calling.model_copy(update={"mode": types.FunctionCallingConfigMode.AUTO})
+        tools = config.tool_config.model_copy(update={"function_calling_config": alternate})
+        request.config = config.model_copy(update={"tool_config": tools})
+        request.append_instructions(
+            [
+                "Use an available function for this scheduled step. Propose a requested change "
+                "for review before reporting it. Use finish_task to return the final result."
+            ]
+        )
+        return True
 
     async def before_model_callback(self, *, callback_context, llm_request):
         await self.check()
+        if self.recovered_forced_call and callback_context.agent_name == "one":
+            self._allow_automatic_choice(llm_request)
 
     async def before_tool_callback(self, *, tool, tool_args, tool_context):
         await self.check()
+
+    async def on_model_error_callback(self, *, callback_context, llm_request, error):
+        """Retry only a rejected, non-streaming inference. ADK still owns every tool call."""
+        from hushh_mcp.one_adk.scheduled_one_agent import admitted_scheduled_surface
+
+        if (
+            self.gemini_model is None
+            or self.recovered_forced_call
+            or not isinstance(error, ClientError)
+            or error.code != 400
+            or error.status != "INVALID_ARGUMENT"
+            or callback_context.agent_name != "one"
+            or not admitted_scheduled_surface(callback_context)
+        ):
+            return None
+        # An unrestricted forced-call grammar includes every declaration. Preserve the
+        # admitted roster and all per-tool permissions when Gemini rejects that grammar.
+        # Narrower callback-imposed allowlists must never take this fallback.
+        retry = llm_request.model_copy()
+        if not self._allow_automatic_choice(retry):
+            return None
+        await self.check()
+        # The runner charged the rejected request. Charge this inference against
+        # the same invocation budget before contacting the provider again.
+        callback_context._invocation_context.increment_llm_call_count()
+        self.recovered_forced_call = True
+        logging.getLogger(__name__).info("scheduled_model.rejected_forced_call_retry")
+        async with aclosing(
+            self.gemini_model.generate_content_async(retry, stream=False)
+        ) as responses:
+            async for response in responses:
+                if not response.partial and response.get_function_calls():
+                    await self.check()
+                    return response
+        # Prose is never evidence of an action or a native task completion.
+        return None
 
 
 @dataclass(frozen=True)
@@ -150,7 +211,10 @@ class _Segment:
                     root_agent=head,
                     resumability_config=ResumabilityConfig(is_resumable=True),
                     plugins=[
-                        _AccessPlugin(self.check),
+                        _AccessPlugin(
+                            self.check,
+                            gemini_model=model if resolved.binding.provider == "gemini" else None,
+                        ),
                         SafeSchemaRetryToolPlugin(),
                         *product_activity_plugins("agent_one"),
                     ],

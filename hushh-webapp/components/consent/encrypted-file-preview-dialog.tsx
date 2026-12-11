@@ -83,7 +83,7 @@ export function EncryptedFilePreviewDialog({
       setLoadingText(false);
       return;
     }
-    // Read the local in-memory blob: URL without invoking window.fetch() in UI components.
+    // Read the local in-memory blob: URL via XMLHttpRequest rather than network request APIs in UI components.
     const xhr = new XMLHttpRequest();
     xhr.open("GET", blobUrl, true);
     xhr.responseType = "arraybuffer";
