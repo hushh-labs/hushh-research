@@ -2470,13 +2470,22 @@ export class OneLocationService {
 
   static async stopEmergencySos(
     vaultOwnerToken: string,
+    options?: { grantIds?: readonly string[] },
   ): Promise<EmergencyStopResponse> {
+    const grantIds = options?.grantIds
+      ? Array.from(
+          new Set(
+            options.grantIds.map((id) => String(id).trim()).filter(Boolean),
+          ),
+        )
+      : undefined;
     const response = await apiJson<EmergencyStopResponse>(
       "/api/one/location/emergency-stop",
       {
         method: "POST",
         cache: "no-store",
         headers: jsonAuthHeaders(vaultOwnerToken),
+        ...(grantIds !== undefined ? { body: JSON.stringify({ grantIds }) } : {}),
       },
     );
     announceFeedActivity();

@@ -57,6 +57,7 @@ import {
   clearSosIncident,
   loadSosIncident,
   reconcileSosIncident,
+  removeSosIncidentGrants,
   saveSosIncident,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
@@ -558,15 +559,18 @@ export function SaveMySoul() {
     if (!vaultOwnerToken || busy) return;
     setBusy("stop");
     try {
-      await OneLocationService.stopEmergencySos(vaultOwnerToken);
-      clearSosIncident();
+      const stopped = await OneLocationService.stopEmergencySos(vaultOwnerToken);
+      const revoked = Array.isArray(stopped?.revokedGrantIds) ? stopped.revokedGrantIds : [];
+      const next = removeSosIncidentGrants(userId, revoked);
       morphyToast.success(
         "Save My Soul stopped. Your live location is no longer shared.",
       );
       if (!mountedRef.current) return;
-      setIncident(null);
-      setVoiceSos(null);
-      setTapDelivery(null);
+      setIncident(next);
+      if (!next) {
+        setVoiceSos(null);
+        setTapDelivery(null);
+      }
       await load({ invalidate: true });
     } catch (caught) {
       morphyToast.error(
@@ -577,7 +581,7 @@ export function SaveMySoul() {
     } finally {
       if (mountedRef.current) setBusy(null);
     }
-  }, [busy, load, vaultOwnerToken]);
+  }, [busy, load, userId, vaultOwnerToken]);
 
   return (
     <section className="space-y-5" data-testid="one-location-sos">

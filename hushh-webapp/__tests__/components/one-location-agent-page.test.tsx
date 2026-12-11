@@ -654,6 +654,7 @@ vi.mock("sonner", () => {
 
 import { OneLocationAgentPage } from "@/app/one/location/page";
 import { prepareLocalOnboardingAction, resolveLocalOnboardingHandler } from "@/lib/agent/local-onboarding-actions";
+import { loadSosIncident, saveSosIncident } from "@/lib/one-location/sos-incident";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchOneLocationStateChanged } from "@/lib/one-location/one-location-state-events";
@@ -5109,6 +5110,77 @@ describe("OneLocationAgentPage", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Stop SMS alert?" })).getByRole("button", { name: "Stop alert" }));
     await waitFor(() => expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull());
+  });
+
+  it("scopes confirmed voice stop_sos to prepared grant ids and keeps a newer alert active", async () => {
+    const baseState = locationState();
+    const aliceGrant = {
+      ...baseState.ownerGrants[0]!,
+      id: "grant_alice",
+      recipientUserId: "user_b",
+      shareKind: "sos",
+      expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
+    };
+    const bobGrant = {
+      ...baseState.ownerGrants[0]!,
+      id: "grant_bob",
+      recipientUserId: "user_c",
+      shareKind: "sos",
+      expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
+    };
+    let liveGrants = [aliceGrant];
+    saveSosIncident({
+      grantIds: [aliceGrant.id],
+      startedAt: new Date().toISOString(),
+      ownerUserId: "user_a",
+    });
+    mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: liveGrants }));
+    mockStopEmergencySos.mockImplementation(async (_token: string, options?: { grantIds?: string[] }) => {
+      const target = new Set(options?.grantIds ?? liveGrants.map((g) => g.id));
+      const revoked = liveGrants.filter((g) => target.has(g.id)).map((g) => g.id);
+      liveGrants = liveGrants.filter((g) => !target.has(g.id));
+      return {
+        status: "sos_stopped",
+        revokedCount: revoked.length,
+        revokedGrantIds: revoked,
+        notifiedRecipients: revoked.length,
+      };
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    fireEvent.click(screen.getByRole("button", { name: "Save My Soul emergency alert" }));
+    await screen.findByRole("button", { name: "Stop SMS alert" });
+
+    // Prepare voice stop while only Alice's share is active.
+    const prepared = await prepareLocalOnboardingAction("location.stop_sos", {});
+    expect(prepared).toMatchObject({
+      status: "ready",
+      binding: { grantIds: ["grant_alice"] },
+    });
+    if (prepared?.status !== "ready") throw new Error("Missing stop preparation");
+
+    // Alert B to Bob starts before the user confirms the prepared stop for A.
+    liveGrants = [aliceGrant, bobGrant];
+    saveSosIncident({
+      grantIds: [aliceGrant.id, bobGrant.id],
+      startedAt: new Date(Date.now() + 5_000).toISOString(),
+      ownerUserId: "user_a",
+    });
+
+    await act(async () => {
+      await resolveLocalOnboardingHandler("location.stop_sos")!({}, {
+        operationId: "voice-stop-alice",
+        preparedBinding: prepared.binding,
+      });
+    });
+
+    expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token", {
+      grantIds: ["grant_alice"],
+    });
+    expect(liveGrants.map((g) => g.id)).toEqual(["grant_bob"]);
+    expect(loadSosIncident("user_a")?.grantIds).toEqual(["grant_bob"]);
+    expect(screen.getByRole("button", { name: "Stop SMS alert" })).toBeInTheDocument();
   });
 
   it("resolves a fresh local emergency number as Save My Soul opens", async () => {
