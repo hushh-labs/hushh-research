@@ -116,6 +116,8 @@ export type OpenedOverviewMessage = {
   /** Readable text only. Never markup. */
   body: string;
   bodyTruncated: boolean;
+  /** The attachments by name and size in bytes (null when unknown). Absent when the reader gives none. */
+  files?: ReadonlyArray<{ name: string; size: number | null }>;
 };
 
 export type MailReplySource = {
@@ -387,8 +389,21 @@ export async function openMailMessage(
       unread: message.unread,
       body: message.body,
       bodyTruncated: message.body_truncated,
+      ...(sharedFiles(message.files).length ? { files: sharedFiles(message.files) } : {}),
     },
   };
+}
+
+/** The attachments a shared read lists, each by name and size in bytes; anything else is left out. */
+function sharedFiles(value: unknown): Array<{ name: string; size: number | null }> {
+  if (!Array.isArray(value)) return [];
+  const found: Array<{ name: string; size: number | null }> = [];
+  for (const entry of value.slice(0, 25)) {
+    const item = record(entry);
+    if (!item || typeof item.name !== "string" || !item.name) continue;
+    found.push({ name: item.name, size: typeof item.size === "number" && Number.isInteger(item.size) && item.size >= 0 ? item.size : null });
+  }
+  return found;
 }
 
 /** A fresh reply reference for this exact message; the body is the person's to write. */

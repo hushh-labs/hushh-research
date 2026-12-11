@@ -94,6 +94,8 @@ export const evidenceSchema = z.object({
   body: z.string(),
   body_truncated: z.boolean(),
   files: z.array(z.string()),
+  /** Each attachment's name and size in bytes (null when Gmail did not say). Absent from older pods. */
+  file_details: z.array(z.object({ name: z.string(), size: z.number().int().nonnegative().nullable() })).optional(),
 });
 
 /** What became of the follow-up the owner approved, read from its scheduled send. */

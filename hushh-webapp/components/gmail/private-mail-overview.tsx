@@ -392,7 +392,7 @@ export function PrivateMailOverview({
       if (known) return known;
       try {
         const opened = await withRetry(() => MailFollowupsService.open(from, sourceId, signal), signal);
-        const message: OpenedOverviewMessage = { sourceId, subject: opened.subject || null, sender: opened.sender || null, receivedAt: null, unread: false, body: opened.body, bodyTruncated: opened.body_truncated };
+        const message: OpenedOverviewMessage = { sourceId, subject: opened.subject || null, sender: opened.sender || null, receivedAt: null, unread: false, body: opened.body, bodyTruncated: opened.body_truncated, ...(opened.file_details?.length ? { files: opened.file_details } : {}) };
         remember(key, { message });
         return message;
       } catch (error) {
