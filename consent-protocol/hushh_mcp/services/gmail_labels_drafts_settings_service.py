@@ -930,6 +930,17 @@ _service: GmailLabelsDraftsSettingsService | None = None
 
 
 def get_gmail_labels_drafts_settings_service() -> GmailLabelsDraftsSettingsService:
+    from hushh_mcp.services.pod_owner_cloud import (  # noqa: PLC0415
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if personal_sandbox_workspace_runtime():
+        owner = pod_owner_user_id()
+        if owner:
+            from hushh_mcp.services.pod_gmail_local import PodGmailConnection  # noqa: PLC0415
+
+            return GmailLabelsDraftsSettingsService(gmail=PodGmailConnection(owner))
     global _service
     if _service is None:
         _service = GmailLabelsDraftsSettingsService()
