@@ -44,8 +44,21 @@ const PROCESSING_WATCH_MS = 120_000;
 
 export function IdentityVerificationPageClient() {
   const model = useIdentityVerificationStatus(true);
+  const unavailable = !isOneCapabilityEnabled("identity-verification") || model.loadFailed;
+  const dataState = unavailable ? "unavailable-valid" : !model.status ? "loading"
+    : model.status.status === "not_started" ? "empty-valid" : "loaded";
   return (
-    <AppPageShell as="main" width="reading" fitContent>
+    <AppPageShell
+      as="main"
+      width="reading"
+      fitContent
+      nativeTest={{
+        routeId: ROUTES.ONE_IDENTITY_VERIFICATION,
+        marker: "native-route-identity-verification",
+        authState: model.authState,
+        dataState,
+      }}
+    >
       <AppPageContentRegion>
         <VerificationPanel key={model.owner?.generation ?? "pending"} model={model} />
       </AppPageContentRegion>

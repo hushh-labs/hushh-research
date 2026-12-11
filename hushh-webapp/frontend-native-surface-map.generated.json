@@ -3684,7 +3684,20 @@
           "out_of_scope_behavior": "Keep government ID, selfie and Social Security number collection on Stripe. Do not request these in One."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/identity-verification",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fidentity-verification",
+        "expectedMarker": "native-route-identity-verification",
+        "expectedRoute": "/one/identity-verification",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded",
+          "empty-valid",
+          "unavailable-valid"
+        ]
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -11771,5 +11784,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "563a06ee8fe84f70d69d70a6e2d78a9df521f4c8940905dde628af2354c8891e"
+  "content_sha256": "fea948fd4dd618c86d36cebef8b8b71249343668f45f2045b66d9bbc1c334ff6"
 }

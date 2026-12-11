@@ -2220,7 +2220,7 @@
         "route_refresh_completed"
       ],
       "realtime_policy": "not realtime",
-      "reviewer_fixture": "/one/identity-verification",
+      "reviewer_fixture": "/login?redirect=%2Fone%2Fidentity-verification",
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
@@ -2236,9 +2236,7 @@
         "sse_or_streaming": false,
         "native_beacon": false
       },
-      "findings": [
-        "review native route beacon coverage"
-      ]
+      "findings": []
     },
     {
       "route": "/one/kai",
@@ -7608,5 +7606,5 @@
       ]
     }
   ],
-  "content_sha256": "14ef6ef1d2ca2f95e430722b97a2f317d1215b821e4e9bc83a7b4760815550ab"
+  "content_sha256": "2b3c7821991f228e3613ca8e02591b021db5c1c44c4816f7310bc598b5f42641"
 }

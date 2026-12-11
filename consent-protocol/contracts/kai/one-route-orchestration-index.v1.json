@@ -2249,7 +2249,7 @@
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "consent",
-      "native_surface_id": null
+      "native_surface_id": "native-route-identity-verification"
     },
     {
       "route_pattern": "/one/kai",
