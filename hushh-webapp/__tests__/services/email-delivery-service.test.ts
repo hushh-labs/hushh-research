@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const placement = vi.hoisted(() => vi.fn(async () => false));
+const owner = vi.hoisted(() => ({ uid: 'owner', providerData: [{ providerId: 'google.com', uid: 'google-owner', email: 'owner@example.com' }] }));
 vi.mock('@/lib/services/private-agent-specialist-chat', () => ({ ownerContentIsPrivate: placement }));
 
 
@@ -7,7 +8,7 @@ vi.mock("@/lib/services/api-service", () => ({
   ApiService: { apiFetch: vi.fn(), ownerPodRequest: vi.fn() },
 }));
 
-vi.mock('@/lib/services/auth-service', () => ({ AuthService: { getCurrentUser: () => ({ uid: 'owner' }) } }));
+vi.mock('@/lib/services/auth-service', () => ({ AuthService: { getCurrentUser: () => owner } }));
 
 import {
   EmailDeliveryError,
@@ -17,6 +18,7 @@ import {
   rememberPendingEmailSendAction,
 } from "@/lib/services/email-delivery-service";
 import { ApiService } from "@/lib/services/api-service";
+import * as ownerPod from '@/lib/services/owner-pod-endpoint';
 
 const AUTH = { firebaseIdToken: "firebase-token", vaultOwnerToken: "vault-owner-token" };
 const SOURCE_MAIL_REF = "rs1.nX4-qL9_c2VhbGVkLXJlcGx5LXNvdXJjZQ";
@@ -47,6 +49,28 @@ describe("EmailDeliveryService", () => {
       .rejects.toThrow("source-bound Gmail replies");
     expect(ApiService.ownerPodRequest).not.toHaveBeenCalled();
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['google-owner', 'pod-selected-other-account'])('witnesses only the independently signed-in Google account: %s', async googleSub => {
+    placement.mockResolvedValue(true);
+    const device = vi.spyOn(ownerPod, 'mailWitnessDeviceId').mockResolvedValue('device');
+    const signature = vi.spyOn(ownerPod, 'signMailWitnessIntent').mockResolvedValue({ intent: { kind: 'test' }, signature: 'owner-signature' });
+    const proposal = 'gmod_witnessabcdefghijklmnop';
+    const draft = { to: 'recipient@example.com', cc: '', bcc: '', subject: 'Reviewed', body: 'Private message' };
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(JSON.stringify({ status: 'confirmation_required', action: 'send_email', proposal_id: proposal, expires_at: new Date(Date.now()+60000).toISOString(), preview: { ...draft, to: ['recipient@example.com'], cc: [], bcc: [], html_body: '' }, sender: { google_sub: googleSub, credential_id: 'credential', email: 'owner@example.com' } })));
+    vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({ enabled: true, intent: { kind: 'test' } })));
+    const prepared = await EmailDeliveryService.prepare({ ...AUTH, draft, idempotencyKey: 'witness-review' });
+    if (googleSub === 'google-owner') {
+      expect(ApiService.apiFetch).toHaveBeenCalledOnce();
+      const body = String(vi.mocked(ApiService.apiFetch).mock.calls[0][1]?.body);
+      expect(body).not.toContain('Private message');
+      expect(body).not.toContain('recipient@example.com');
+    } else expect(ApiService.apiFetch).not.toHaveBeenCalled();
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(JSON.stringify({ proposalId: proposal, kind: 'gmail_mailbox', result: { status: 'sent', action: 'send_email', message_id: 'message' } })));
+    await EmailDeliveryService.send({ ...AUTH, actionId: prepared.actionId, draft });
+    expect(signature).toHaveBeenCalledTimes(googleSub === 'google-owner' ? 1 : 0);
+    device.mockRestore(); signature.mockRestore();
+    vi.mocked(ApiService.apiFetch).mockReset();
   });
 
   it('binds private sends to the exact reviewed proposal and refuses changed drafts or a hub fallback', async () => {

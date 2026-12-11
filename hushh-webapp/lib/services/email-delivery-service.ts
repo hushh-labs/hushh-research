@@ -2,6 +2,7 @@ import { ownerUsesPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { confirmPrivateGoogleAction, PrivateGoogleUnsupportedError } from './private-google-connections';
 import { AuthService } from './auth-service';
 import { ApiService } from "@/lib/services/api-service";
+import { canonicalJson, mailWitnessDeviceId, signMailWitnessIntent } from './owner-pod-endpoint';
 
 /**
  * The server owns normalization, confirmation hashes, and the send action.
@@ -340,7 +341,12 @@ async function readFailure(response: Response): Promise<EmailDeliveryError> {
 }
 
 // A reviewed-draft fingerprint is held only in memory, never mail contents.
-const privateSends = new Map<string, { owner: string; draftHash: string; expiresAt: number }>();
+type MailWitnessReview = { intent: Record<string, unknown>; requestDigest: string; accountHash: string; credentialId: string; reviewSalt: string };
+const privateSends = new Map<string, { owner: string; draftHash: string; expiresAt: number; witness?: MailWitnessReview }>();
+async function sha256(text: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('');
+}
 function privateEmailBody(draft: EmailDraft): Record<string, unknown> {
   if (draft.driveFileId || draft.sourceWorkflowId || draft.sourceMailRef) throw new PrivateGoogleUnsupportedError('Attachments and source-bound Gmail replies');
   return { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, body: draft.body, html_body: draft.htmlBody ?? '' };
@@ -349,7 +355,7 @@ async function reviewedDraftHash(draft: EmailDraft): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(privateEmailBody(draft))));
   return Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('');
 }
-async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'send_email'): Promise<{ proposalId: string; expiresAt: string; owner: string }> {
+async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'send_email'): Promise<{ proposalId: string; expiresAt: string; owner: string; sender?: Record<string, unknown>; preview: Record<string, unknown> }> {
   const owner = AuthService.getCurrentUser()?.uid;
   if (!owner) throw new Error('Sign in to connect your private agent.');
   const body = privateEmailBody(draft);
@@ -369,7 +375,35 @@ async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'se
   if (AuthService.getCurrentUser()?.uid !== owner) throw new Error('Your signed-in account changed. Review again.');
   if (value?.status !== 'confirmation_required' || value.action !== action || !/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId) || !exact || !(Date.parse(expiresAt) > Date.now()))
     throw new EmailDeliveryError('The prepared message differs from your review. Use plain email addresses and review again.', 409, 'PRIVATE_EMAIL_REVIEW_REQUIRED');
-  return { proposalId, expiresAt, owner };
+  return { proposalId, expiresAt, owner, sender: asRecord(value?.sender) ?? undefined, preview: preview! };
+}
+
+async function prepareMailWitness(auth: EmailDeliveryAuth, prepared: Awaited<ReturnType<typeof preparePrivateEmail>>): Promise<MailWitnessReview | undefined> {
+  const sender = prepared.sender;
+  if (!sender || typeof sender.google_sub !== 'string' || typeof sender.credential_id !== 'string' || typeof sender.email !== 'string') return;
+  // This bounded pilot covers only the owner's independently authenticated
+  // Google sign-in account. A pod cannot select another token it happens to hold.
+  const owner = AuthService.getCurrentUser();
+  const google = owner?.providerData?.find(provider => provider.providerId === 'google.com');
+  if (owner?.uid !== prepared.owner || !google || google.uid !== sender.google_sub ||
+      !google.email || google.email.toLowerCase() !== sender.email.trim().toLowerCase()) return;
+  const deviceId = await mailWitnessDeviceId(prepared.owner);
+  if (!deviceId) return;
+  const accountHash = await sha256(sender.google_sub);
+  const credentialId = sender.credential_id;
+  const reviewSalt = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, '0')).join('');
+  const requestDigest = await sha256(canonicalJson({ draft: prepared.preview, google_sub: sender.google_sub, credential_id: credentialId, sender_email: sender.email.trim().toLowerCase(), review_salt: reviewSalt }));
+  const response = await ApiService.apiFetch('/api/one/referrals/private-mail/prepare', {
+    method: 'POST', headers: emailHeaders(auth), body: JSON.stringify({ device_id: deviceId, proposal_id: prepared.proposalId, request_digest: requestDigest, account_hash: accountHash, credential_id: credentialId }),
+  });
+  // Production and owners without this explicit UAT opt-in keep their private route.
+  if (response.status === 404) return;
+  if (!response.ok) throw await readFailure(response);
+  const value = asRecord(await response.json());
+  if (value?.enabled === false) return;
+  const intent = asRecord(value?.intent);
+  if (value?.enabled !== true || !intent) throw new EmailDeliveryError('Review this message again.', 409, 'PRIVATE_EMAIL_REVIEW_REQUIRED');
+  return { intent, requestDigest, accountHash, credentialId, reviewSalt };
 }
 
 async function postJson<T>(
@@ -421,7 +455,7 @@ export class EmailDeliveryService {
       const record = asRecord(await response.json().catch(() => null));
       const state = stringValue(record, "state");
       if (stringValue(record, "proposalId") !== input.actionId || record?.kind !== "gmail_mailbox" ||
-          !["prepared", "sent", "expired", "outcome_unknown"].includes(state)) {
+          !["prepared", "sent", "failed", "expired", "outcome_unknown"].includes(state)) {
         throw new EmailDeliveryError("We could not confirm delivery. Check Sent Mail before trying again.", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN");
       }
       return { actionId: input.actionId, state: state as EmailSendStatus["state"] };
@@ -662,8 +696,10 @@ export class EmailDeliveryService {
     if (await ownerUsesPrivateConnectorCustody()) {
       const prepared = await preparePrivateEmail(input.draft, input.intent === "save_draft" ? "save_draft" : "send_email");
       for (const [id, held] of privateSends) if (held.expiresAt <= Date.now() || held.owner !== prepared.owner) privateSends.delete(id);
-      privateSends.set(prepared.proposalId, { owner: prepared.owner, draftHash: await reviewedDraftHash(input.draft), expiresAt: Date.parse(prepared.expiresAt) });
-      return { actionId: prepared.proposalId, expiresAt: prepared.expiresAt, driveAttachment: null, attachmentToken: null };
+      const witness = input.intent === 'save_draft' ? undefined : await prepareMailWitness(input, prepared);
+      if (AuthService.getCurrentUser()?.uid !== prepared.owner) throw new Error('Your account changed. Review again.');
+      privateSends.set(prepared.proposalId, { owner: prepared.owner, draftHash: await reviewedDraftHash(input.draft), expiresAt: Date.parse(prepared.expiresAt), witness });
+      return { actionId: prepared.proposalId, expiresAt: prepared.expiresAt, driveAttachment: null, attachmentToken: null, senderLabel: typeof prepared.sender?.email === 'string' ? prepared.sender.email : null };
     }
     const payload = await postJson<unknown>("/api/one/email/prepare", input, {
       to: input.draft.to,
@@ -711,7 +747,9 @@ export class EmailDeliveryService {
       const held = privateSends.get(input.actionId);
       if (!held || held.owner !== AuthService.getCurrentUser()?.uid || held.expiresAt <= Date.now() || input.attachmentToken || held.draftHash !== await reviewedDraftHash(input.draft)) throw new EmailDeliveryError('This message needs a new review before sending.', 409, 'PRIVATE_EMAIL_REVIEW_REQUIRED');
       privateSends.delete(input.actionId);
-      const result = await confirmPrivateGoogleAction(input.actionId, 'gmail_mailbox');
+      const assertCurrent = () => { if (AuthService.getCurrentUser()?.uid !== held.owner) throw new Error('Your account changed. Review again.'); };
+      const proof = held.witness ? { ...await signMailWitnessIntent(held.owner, held.witness.intent, { proposalId: input.actionId, ...held.witness }, assertCurrent), review_salt: held.witness.reviewSalt } : undefined;
+      const result = await confirmPrivateGoogleAction(input.actionId, 'gmail_mailbox', undefined, proof);
       if (result.status !== 'sent' || result.action !== 'send_email' || typeof result.message_id !== 'string') throw new EmailDeliveryError('Check Sent Mail before trying again.', 502, 'EMAIL_ACTION_OUTCOME_UNKNOWN');
       return { actionId: input.actionId, messageId: result.message_id, threadId: null, outcomeUnknown: false };
     }

@@ -1359,6 +1359,16 @@ class SentinelProxyRuntime:
                 if not self._authorized():
                     self._send_json(401, {"code": "SENTINEL_CONTROL_UNAUTHORIZED"})
                     return
+                if parsed.path == "/v1/connectors/gmail/receipt-key":
+                    from hushh_mcp.operons.referral_scoring.mail_witness import MailWitnessRefused
+
+                    from .sentinel_mail_gateway import configured_gateway
+
+                    try:
+                        self._send_json(200, configured_gateway(runtime).public_key())
+                    except MailWitnessRefused as exc:
+                        self._send_json(exc.status, {"code": exc.code})
+                    return
                 if parsed.path == "/v1/audit/verify":
                     qs = urllib.parse.parse_qs(parsed.query)
                     lease_values = qs.get("lease_id")
@@ -1725,6 +1735,45 @@ class SentinelProxyRuntime:
 
             def do_POST(self) -> None:  # noqa: N802
                 parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path == "/v1/connectors/gmail/send" and not parsed.query:
+                    from hushh_mcp.operons.referral_scoring.mail_witness import MailWitnessRefused
+
+                    from .sentinel_mail_gateway import configured_gateway
+
+                    grant = self._authorize_surrogate()
+                    if grant is None:
+                        return
+                    try:
+                        gateway = configured_gateway(runtime)
+                        length = int(self.headers.get("Content-Length") or "0")
+                        if not 0 < length <= _MAX_BODY_BYTES:
+                            raise MailWitnessRefused("MAIL_WITNESS_REQUEST_INVALID", 413)
+                        if (
+                            str(self.headers.get("Content-Type") or "").split(";", 1)[0]
+                            != "application/json"
+                        ):
+                            raise MailWitnessRefused("MAIL_WITNESS_REQUEST_INVALID", 422)
+                        payload = json.loads(self.rfile.read(length))
+                        if not isinstance(payload, dict):
+                            raise MailWitnessRefused("MAIL_WITNESS_REQUEST_INVALID", 422)
+                        token = (
+                            str(self.headers.get("Authorization") or "").partition(" ")[2].strip()
+                        )
+                        result = gateway.send(
+                            grant=grant,
+                            request=payload,
+                            reauthorize=lambda: runtime.authorize_model_surrogate(
+                                token, client_ip=self.client_address[0]
+                            ),
+                        )
+                        self._send_json(200, result, no_store=True)
+                    except (MailWitnessRefused, SentinelEgressError) as exc:
+                        self._send_json(exc.status, {"code": exc.code}, no_store=True)
+                    except (ValueError, TypeError, OSError):
+                        self._send_json(
+                            502, {"code": "MAIL_WITNESS_OUTCOME_UNKNOWN"}, no_store=True
+                        )
+                    return
                 if parsed.path in {"/v1/oauth/google/exchange", "/v1/plaid/proxy"}:
                     grant = self._authorize_surrogate()
                     if grant is None:

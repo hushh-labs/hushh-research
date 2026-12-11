@@ -204,6 +204,10 @@ GET /api/one/referrals/challenge
 GET /api/one/referrals/points
 GET /api/one/referrals/transactions
 POST /api/one/referrals/activity
+POST /api/one/referrals/private-mail/prepare
+POST /api/one/referrals/private-mail/claim
+POST /api/one/referrals/private-mail/receipts
+POST /api/one/referrals/private-mail/cancel-pending
 POST /api/one/referrals/app-open
 POST /api/one/referrals/rewards/claim
 GET /api/one/referrals/policy

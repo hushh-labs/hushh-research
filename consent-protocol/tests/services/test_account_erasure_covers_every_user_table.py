@@ -65,6 +65,8 @@ _CASCADE_PARENT = {
     "one_referral_completions": "actor_profiles",
     "one_referral_display_handles": "actor_profiles",
     "one_referral_leaderboard_snapshot_entries": "actor_profiles",
+    "one_referral_mail_witness_operations": "actor_profiles",
+    "one_referral_mail_witness_optins": "actor_profiles",
     "one_referral_milestone_entitlements": "actor_profiles",
     "one_referral_network_members": "actor_profiles",
     "one_referral_presence_progress": "actor_profiles",

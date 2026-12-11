@@ -417,7 +417,8 @@
     "484_strict_optin_email_preferences.sql",
     "485_mail_overview_scan_window.sql",
     "486_scheduled_run_notifications.sql",
-    "487_stripe_identity_profile_verification.sql"
+    "487_stripe_identity_profile_verification.sql",
+    "488_private_mail_completion_witness.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -894,6 +895,7 @@
     "484_strict_optin_email_preferences.sql": "rollback/484_strict_optin_email_preferences.rollback.sql",
     "485_mail_overview_scan_window.sql": "rollback/485_mail_overview_scan_window.rollback.sql",
     "486_scheduled_run_notifications.sql": "rollback/486_scheduled_run_notifications.rollback.sql",
-    "487_stripe_identity_profile_verification.sql": "rollback/487_stripe_identity_profile_verification.rollback.sql"
+    "487_stripe_identity_profile_verification.sql": "rollback/487_stripe_identity_profile_verification.rollback.sql",
+    "488_private_mail_completion_witness.sql": "rollback/488_private_mail_completion_witness.rollback.sql"
   }
 }

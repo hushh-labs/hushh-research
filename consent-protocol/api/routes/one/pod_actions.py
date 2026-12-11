@@ -80,6 +80,7 @@ class ActionConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     review_contract: StrictInt | None = Field(default=None, ge=1, le=1)
+    mail_witness: dict[str, Any] | None = None
 
 
 class CalendarCreateProposal(BaseModel):
@@ -407,6 +408,7 @@ async def _run(
     ports: dict[str, Any],
     client_review_contract: int | None = None,
     require_access: Callable[[], Awaitable[None]] | None = None,
+    mail_witness: dict[str, Any] | None = None,
 ) -> Any:
     if kind == "calendar":
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
@@ -430,6 +432,7 @@ async def _run(
             user_id=owner,
             proposal_id=proposal_id,
             require_access=require_access,
+            **({"mail_witness": mail_witness} if mail_witness is not None else {}),
         )
     from hushh_mcp.services.pod_drive import execute_drive_review
 
@@ -475,6 +478,7 @@ async def run_action_confirm(
     session: Optional[dict] = None,
     ports: Optional[dict[str, Any]] = None,
     client_review_contract: int | None = None,
+    mail_witness: dict[str, Any] | None = None,
 ) -> dict:
     """Admit the owner's own session, then claim and run the one prepared change."""
     from hushh_mcp.services.pod_action_proposals import kind_of
@@ -510,7 +514,13 @@ async def run_action_confirm(
 
     try:
         result = await _run(
-            kind, owner, proposal_id, ports or {}, client_review_contract, require_access
+            kind,
+            owner,
+            proposal_id,
+            ports or {},
+            client_review_contract,
+            require_access,
+            mail_witness,
         )
     except HTTPException:
         raise
@@ -631,7 +641,7 @@ async def pod_action_confirm_route(
     )
     raw = bytearray()
     async for chunk in request.stream():
-        if len(raw) + len(chunk) > 1024:
+        if len(raw) + len(chunk) > 8192:
             raise _refused(413, "ACTION_CONFIRMATION_TOO_LARGE")
         raw.extend(chunk)
     try:
@@ -639,7 +649,10 @@ async def pod_action_confirm_route(
     except ValidationError:
         raise _refused(422, "ACTION_CONFIRMATION_INVALID") from None
     return await run_action_confirm(
-        proposal_id, client_review_contract=payload.review_contract, **door
+        proposal_id,
+        client_review_contract=payload.review_contract,
+        mail_witness=payload.mail_witness,
+        **door,
     )
 
 

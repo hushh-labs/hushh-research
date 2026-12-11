@@ -24,6 +24,22 @@ from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 OWNER = "ha1_proposals"
 
 
+async def test_independent_mail_receipt_survives_courier_restart_without_dispatch(log):
+    book = PodActionProposalStore(log_resolver=lambda: log)
+    value = await book.issue(kind="gmail_mailbox", owner_id="uid", payload={"action": "send_email"})
+    pid = value["proposal_id"]
+    await book.claim(proposal_id=pid, owner_id="uid", kind="gmail_mailbox")
+    packet = {"signature": "synthetic-independent-signature", "message_id": "message"}
+    await book.settle(proposal_id=pid, status="executed", mail_witness_receipt=packet)
+    restarted = PodActionProposalStore(log_resolver=lambda: log)
+    assert await restarted.pending_mail_witness_receipts() == [(pid, packet)]
+    assert await restarted.claim(proposal_id=pid, owner_id="uid", kind="gmail_mailbox") is None
+    await restarted.ack_mail_witness_receipt(proposal_id=pid)
+    assert (
+        await PodActionProposalStore(log_resolver=lambda: log).pending_mail_witness_receipts() == []
+    )
+
+
 @pytest.fixture
 def log(monkeypatch, tmp_path):
     monkeypatch.setenv("HUSSH_ID", OWNER)

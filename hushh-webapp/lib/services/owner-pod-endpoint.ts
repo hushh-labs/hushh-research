@@ -796,6 +796,41 @@ export const signCommunicationCommand = serializeOwnerPodOperation(async (
   assertCurrent();
   return { ...proof, signature };
 });
+
+/** Only an enrolled app may confirm this exact, independently reviewed Mail operation. */
+export const mailWitnessDeviceId = serializeOwnerPodOperation(async (userId: string): Promise<string | null> =>
+  (await ensureAppKey(userId)).subjectId);
+
+export const signMailWitnessIntent = serializeOwnerPodOperation(async (
+  userId: string, intent: Record<string, unknown>,
+  reviewed: { proposalId: string; requestDigest: string; accountHash: string; credentialId: string },
+  assertCurrent: () => void,
+): Promise<{ intent: Record<string, unknown>; signature: string }> => {
+  assertCurrent();
+  const record = await ensureAppKey(userId);
+  const pin = await readPin(userId);
+  const fields = ["kind", "purpose", "environment", "owner_id", "operation_id", "proposal_id", "device_id", "hushh_id", "pod_key_id", "service_uid", "binding_version", "lease_id", "placement_epoch", "account_hash", "credential_id", "request_digest", "nonce", "expires_at", "witness_key_id"];
+  const numbers = ["binding_version", "placement_epoch", "expires_at"];
+  const expires = intent.expires_at;
+  if (Object.keys(intent).length !== fields.length || fields.some(key => !(key in intent)) ||
+      fields.filter(key => !numbers.includes(key)).some(key => typeof intent[key] !== "string" || !(intent[key] as string).length || (intent[key] as string).length > 256) ||
+      numbers.some(key => !Number.isSafeInteger(intent[key])) ||
+      intent.kind !== "ace_mail_send_confirmation_v1" || intent.purpose !== "owner-confirmed-gmail-send" || intent.environment !== "uat" ||
+      !pin.endpoint || pin.endpoint.environment !== "uat" || !pin.session ||
+      intent.owner_id !== userId || intent.device_id !== record.subjectId ||
+      intent.hushh_id !== pin.endpoint.hushhId || intent.pod_key_id !== pin.endpoint.podKeyId ||
+      intent.binding_version !== pin.session.version ||
+      intent.proposal_id !== reviewed.proposalId || intent.request_digest !== reviewed.requestDigest ||
+      intent.account_hash !== reviewed.accountHash || intent.credential_id !== reviewed.credentialId ||
+      typeof expires !== "number" || expires <= Math.floor(Date.now()/1000) || expires > Math.floor(Date.now()/1000)+120 ||
+      !/^[a-f0-9]{64}$/.test(String(intent.witness_key_id)) || !/^[A-Za-z0-9_-]{32,64}$/.test(String(intent.nonce))) {
+    throw new OwnerPodError("MAIL_WITNESS_REVIEW_CHANGED");
+  }
+  assertCurrent();
+  const signature = await signWithAppKey(record, canonicalJson(intent));
+  assertCurrent();
+  return { intent, signature };
+});
 export const openPodSession = serializeOwnerPodOperation(openPodSessionUnlocked);
 export const renewPodSession = serializeOwnerPodOperation(renewPodSessionUnlocked);
 export const currentPodSession = serializeOwnerPodOperation(currentPodSessionUnlocked);

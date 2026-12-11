@@ -908,7 +908,13 @@ def create_sandbox_edge_gateway_app(
 
     @gateway.get("/internal/leases/{hushh_id}")
     async def inspect_lease(hushh_id: str, request: Request) -> dict[str, Any]:
-        _authorize_admin(request, manager)
+        from .edge_mail_lease import verify
+
+        if not (
+            manager.deploy_env == "uat"
+            and verify(bytes(manager._master_seed), hushh_id, request.headers)
+        ):
+            _authorize_admin(request, manager)
         lease = manager.get_lease(hushh_id)
         if lease is None:
             raise HTTPException(status_code=404, detail={"code": "LEASE_NOT_FOUND"})

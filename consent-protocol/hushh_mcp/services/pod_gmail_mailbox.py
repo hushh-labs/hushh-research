@@ -206,6 +206,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "draft": exact,
                 "google_sub": bound.account_subject,
                 "credential_id": bound.credential_id,
+                "sender_email": bound.account_email,
             },
         )
         await require_access()
@@ -215,6 +216,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "proposal_id": issued["proposal_id"],
             "action": action,
             "preview": exact,
+            "sender": {
+                "google_sub": bound.account_subject,
+                "credential_id": bound.credential_id,
+                "email": bound.account_email,
+            },
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
         }
 
@@ -368,6 +374,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
         user_id: str,
         proposal_id: str,
         require_access: RequireAccess | None = None,
+        mail_witness: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         proposal = (
             await self._proposals().claim(proposal_id=proposal_id, owner_id=user_id, kind=KIND)
@@ -380,6 +387,10 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "That mailbox change is no longer available. Check Gmail before preparing another change.",
             )
         if "reply_fingerprint" in proposal:
+            if mail_witness is not None:
+                raise _error(
+                    "MAIL_WITNESS_REVIEW_INVALID", "Review a plain email before sending.", 422
+                )
             try:
                 result = await self._send_scoped_reply(proposal, require_access)
             except httpx.TransportError:
@@ -399,7 +410,25 @@ class PodGmailMailboxActions(GmailMailboxActions):
             )
             self._credential(bound.credential_id)
             if proposal["action"] in EMAIL_ACTIONS:
-                result = await self._deliver(token, proposal)
+                if mail_witness is not None:
+                    from hushh_mcp.services.pod_mail_witness import send
+
+                    result = await send(
+                        owner=user_id,
+                        proposal_id=proposal_id,
+                        proposal=proposal,
+                        token=token,
+                        proof=mail_witness,
+                    )
+                    await self._proposals().settle(
+                        proposal_id=proposal_id,
+                        status="executed" if result["status"] == "sent" else "failed",
+                        mail_witness_receipt=result["witness_receipt"],
+                    )
+                    if result["status"] != "sent":
+                        return result
+                else:
+                    result = await self._deliver(token, proposal)
             else:
                 outcome = await self._apply(
                     token, str(proposal["action"]), message_ids, proposal.get("label_id")
@@ -421,7 +450,16 @@ class PodGmailMailboxActions(GmailMailboxActions):
             await self._proposals().settle(proposal_id=proposal_id, status="failed")
             raise
         if proposal["action"] in EMAIL_ACTIONS or result["status"] == "executed":
-            await self._proposals().settle(proposal_id=proposal_id, status="executed")
+            receipt = result.get("witness_receipt")
+            if not receipt:
+                await self._proposals().settle(proposal_id=proposal_id, status="executed")
+            if receipt:
+                from hushh_mcp.services.pod_mail_witness import courier
+
+                try:
+                    await courier(self._proposals())
+                except Exception as exc:  # noqa: BLE001 - sealed packet retries independently
+                    logger.info("pod_mail_receipt_pending reason=%s", type(exc).__name__)
         return result
 
     async def linked_calendar_token(self, *, credential_id: str, account: str) -> str:
