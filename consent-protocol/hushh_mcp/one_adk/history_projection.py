@@ -297,6 +297,7 @@ _ACTIVITY_TOOLS = frozenset(
         "organize_file",
         "propose_file_schedule",
         "propose_pod_schedule",
+        "review_pod_schedule_control",
         "propose_goal_plan",
         "review_saved_goal_workspace",
         LOCATION_CHAT_TOOL_NAME,

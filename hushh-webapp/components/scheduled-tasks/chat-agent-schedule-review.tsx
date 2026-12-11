@@ -3,15 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/lib/morphy-ux/button";
 import type { PodScheduleProposal } from "@/lib/agent/pod-schedule-proposal";
-import { ONE_TASK_TEMPLATE, PodScheduledTasksClient, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
+import type { Goal } from "@/lib/goals/goal-model";
+import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
+import type { TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
+import { ONE_TASK_TEMPLATE, PodScheduleError, PodScheduledTasksClient, scheduledRunBlockMessage, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 
 type Terms = Parameters<PodScheduledTasksClient["scheduleOne"]>[0];
 
 export function ChatAgentScheduleReview({
-  proposal, ownerId, disabled, onReply, onDismiss, onScheduled,
+  proposal, ownerId, goalCredentials, disabled, onReply, onDismiss, onScheduled,
 }: {
   proposal: PodScheduleProposal;
   ownerId: string;
+  goalCredentials?: TodoWriteParams;
   disabled: boolean;
   onReply: (text: string) => void;
   onDismiss: () => void;
@@ -20,9 +24,28 @@ export function ChatAgentScheduleReview({
   const [client] = useState(() => new PodScheduledTasksClient(ownerId));
   const [acting, setActing] = useState(false);
   const [notice, setNotice] = useState("");
+  const [matchingGoals, setMatchingGoals] = useState<Goal[] | null>(null);
+  const [selectedGoalId, setSelectedGoalId] = useState("");
   const approved = useRef<Terms | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+  const goalTitle = proposal.goalTitle;
+  useEffect(() => {
+    if (!goalTitle || !goalCredentials || goalCredentials.userId !== ownerId) return;
+    let current = true;
+    const normalizeTitle = (title: string) => title.trim().replace(/\s+/gu, " ").toLocaleLowerCase();
+    const wanted = normalizeTitle(goalTitle);
+    void GoalsPkmService.loadWorkspace(goalCredentials, { fresh: true }).then(({ goals }) => {
+      if (current) setMatchingGoals(goals.filter(goal =>
+        goal.status === "active" && normalizeTitle(goal.title) === wanted));
+    }).catch(() => {
+      if (current) setMatchingGoals([]);
+    });
+    return () => { current = false; };
+  }, [goalCredentials, goalTitle, ownerId]);
+  const goal = matchingGoals?.find(item => item.id === selectedGoalId) ??
+    (matchingGoals?.length === 1 ? matchingGoals[0] : undefined);
+  const goalMissing = Boolean(goalTitle && !goal);
 
   const repeat = proposal.repeat === "weekdays" ? "weekly" : proposal.repeat;
   const repeating = repeat !== "once";
@@ -35,7 +58,7 @@ export function ChatAgentScheduleReview({
   const timeMissing = firstRun === null || expiry === null || expiry <= firstRun;
 
   async function confirm() {
-    if (request.current || disabled || timeMissing || firstRun === null || expiry === null) return;
+    if (request.current || disabled || timeMissing || goalMissing || firstRun === null || expiry === null) return;
     const operation = new AbortController();
     request.current = operation;
     setActing(true);
@@ -49,7 +72,11 @@ export function ChatAgentScheduleReview({
         const status = await client.status(operation.signal);
         if (operation.signal.aborted) return;
         if (!status.available || !status.templates.includes(ONE_TASK_TEMPLATE)) {
-          setNotice("Scheduled runs are unavailable on your private agent.");
+          setNotice(scheduledRunBlockMessage(status.code) ?? "Scheduled runs are unavailable on your private agent.");
+          return;
+        }
+        if (goal && !status.goal_links_available) {
+          setNotice("This private agent can’t link a run to a saved goal yet.");
           return;
         }
         if (repeating && !status.repeat_modes?.includes(repeat)) {
@@ -63,6 +90,7 @@ export function ChatAgentScheduleReview({
         approved.current = {
           title: proposal.title, goal: proposal.instruction, runAt: firstRun, expiresAt: expiry,
           timezone: proposal.timezone, requestId: crypto.randomUUID(),
+          ...(goal ? { goalId: goal.id } : {}),
           ...(repeating ? {
             recurrence: {
               repeat,
@@ -78,11 +106,12 @@ export function ChatAgentScheduleReview({
       } else {
         setNotice("Check Tasks for the current state of this run.");
       }
-    } catch {
+    } catch (error) {
       if (!operation.signal.aborted) {
-        setNotice(approved.current
+        const refusal = error instanceof PodScheduleError ? scheduledRunBlockMessage(error.code) : null;
+        setNotice(refusal ?? (approved.current
           ? "Scheduling couldn’t be confirmed. Check Tasks or retry this same request."
-          : "Couldn’t reach your private agent. Try again.");
+          : "Couldn’t reach your private agent. Try again."));
       }
     } finally {
       request.current = null;
@@ -99,9 +128,19 @@ export function ChatAgentScheduleReview({
       {repeating && !timeMissing && expiry !== null ? ` through ${displayTime(expiry)}` : ""}
     </p>
     {timeMissing && <p>{firstRun === null ? "When should it start?" : "When should the repeating run end?"}</p>}
+    {goal && <p className="text-muted-foreground">Linked goal · {goal.title}</p>}
+    {goalMissing && <div className="space-y-2">
+      <p role="status">{!matchingGoals && goalCredentials ? "Checking your saved goals…"
+        : matchingGoals?.length ? "Which saved goal should this run use?"
+        : "I couldn’t find that active goal. Check its name or ask to schedule this without a goal."}</p>
+      <div className="flex flex-wrap gap-2">
+        {matchingGoals?.map(item => <Button key={item.id} type="button" variant="plain" disabled={disabled}
+          onClick={() => setSelectedGoalId(item.id)}>{item.title} · {item.outcome}</Button>)}
+      </div>
+    </div>}
     {notice && <p role="status">{notice}</p>}
     <div className="flex flex-wrap gap-2">
-      {!timeMissing && <Button type="button" disabled={disabled || acting} onClick={() => void confirm()}>
+      {!timeMissing && !goalMissing && <Button type="button" disabled={disabled || acting} onClick={() => void confirm()}>
         {acting ? "Scheduling…" : approved.current ? "Retry scheduling" : "Confirm schedule"}
       </Button>}
       {!timeMissing && !approved.current && <Button type="button" variant="plain" disabled={disabled || acting}

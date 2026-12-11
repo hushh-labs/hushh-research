@@ -7,7 +7,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+from google.adk.tools.tool_context import ToolContext
+
 POD_SCHEDULE_TOOL = "propose_pod_schedule"
+POD_SCHEDULE_CONTROL_TOOL = "review_pod_schedule_control"
 _POD_SCHEDULE_REPEATS = frozenset({"once", "daily", "weekdays", "weekly", "monthly"})
 
 
@@ -18,6 +21,7 @@ def propose_pod_schedule(
     run_at: str = "",
     timezone_name: str = "UTC",
     ends_at: str = "",
+    goal_title: str = "",
 ) -> dict[str, Any]:
     """Propose a general scheduled or recurring private-pod task for owner review.
 
@@ -26,9 +30,10 @@ def propose_pod_schedule(
     pod. Resolve relative times with get_current_time first. Nothing runs on a
     schedule until the owner confirms the exact terms in Chat. For recurring
     work ask when it should end. Pass run_at and ends_at as ISO 8601 instants
-    with offsets. Leave ends_at empty for a one-time run.
+    with offsets. Leave ends_at empty for a one-time run. Pass goal_title
+    only when the owner explicitly wants to link to an existing saved goal.
     """
-    clean_title = " ".join(str(title or "").split()).strip()[:120]
+    clean_title = " ".join(str(title or "").split()).strip()[:80]
     clean_instruction = " ".join(str(instruction or "").split()).strip()[:360]
     if not clean_title or not clean_instruction:
         return {"status": "invalid_argument", "message": "title and instruction are required."}
@@ -37,6 +42,9 @@ def propose_pod_schedule(
     clean_tz = " ".join(str(timezone_name or "UTC").split()).strip()[:64] or "UTC"
     instant = _instant(run_at)
     end = _instant(ends_at) if repeat != "once" else None
+    linked_goal = " ".join(str(goal_title or "").split()).strip()
+    if len(linked_goal) > 240:
+        return {"status": "invalid_argument", "message": "Choose a saved goal by its title."}
     return {
         "status": "proposal_ready",
         "type": "pod.scheduled_task",
@@ -46,6 +54,7 @@ def propose_pod_schedule(
         "run_at": instant,
         "timezone": clean_tz,
         **({"ends_at": end} if end else {}),
+        **({"goal_title": linked_goal} if linked_goal else {}),
     }
 
 
@@ -59,6 +68,62 @@ def _instant(value: object) -> str | None:
     except (OverflowError, ValueError):
         pass
     return None
+
+
+def review_pod_schedule_control(
+    operation: Literal["view", "pause", "resume"],
+    query: str = "",
+    refer_to_last: bool = False,
+    tool_context: ToolContext | None = None,
+) -> dict[str, Any]:
+    """Show a saved run or review a pause or resume inside Dev Chat.
+
+    Pass a short title or phrase the owner gave. Set refer_to_last only when
+    the owner refers to a schedule just used in this conversation, such as
+    "resume it" or "pause the daily reminder" after scheduling it. Leave query
+    empty for that reference. Use view for the status, result, or pending
+    approval of a run. The review tool cannot inspect or change a schedule.
+    """
+    from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_enabled
+
+    if tool_context is None or not goal_conversation_enabled(tool_context.state.get):
+        return {"status": "invalid_proposal"}
+    offer = {
+        "status": "review_requested",
+        "type": "pod.schedule_control",
+        "operation": operation,
+        "query": query,
+        "refer_to_last": refer_to_last,
+    }
+    return pod_schedule_control_from_result(offer) or {"status": "invalid_proposal"}
+
+
+def pod_schedule_control_from_result(result: object) -> dict[str, Any] | None:
+    if not isinstance(result, dict):
+        return None
+    wrapped = result.get("result")
+    payload = wrapped if isinstance(wrapped, dict) else result
+    operation = payload.get("operation")
+    query = payload.get("query")
+    recent = payload.get("refer_to_last")
+    if (
+        payload.get("status") != "review_requested"
+        or payload.get("type") != "pod.schedule_control"
+        or operation not in ("view", "pause", "resume")
+        or not isinstance(query, str)
+        or len(query) > 160
+        or not all(ch.isprintable() for ch in query)
+        or not isinstance(recent, bool)
+        or (recent and query.strip())
+    ):
+        return None
+    return {
+        "status": "review_requested",
+        "type": "pod.schedule_control",
+        "operation": operation,
+        "query": query.strip(),
+        "refer_to_last": recent,
+    }
 
 
 def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
@@ -75,7 +140,7 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
     tz = payload.get("timezone", "UTC")
     if (
         not isinstance(title, str)
-        or not 0 < len(title.strip()) <= 120
+        or not 0 < len(title.strip()) <= 80
         or not isinstance(instruction, str)
         or not 0 < len(instruction.strip()) <= 360
         or not isinstance(repeat, str)
@@ -85,6 +150,13 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
     ):
         return None
     instant, end = payload.get("run_at"), payload.get("ends_at")
+    goal_title = payload.get("goal_title")
+    if goal_title is not None and (
+        not isinstance(goal_title, str)
+        or not 0 < len(goal_title.strip()) <= 240
+        or not all(ch.isprintable() for ch in goal_title)
+    ):
+        return None
     if (instant is not None and _instant(instant) != instant) or (
         end is not None and (_instant(end) != end or repeat == "once")
     ):
@@ -98,4 +170,5 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
         "run_at": instant,
         "timezone": tz.strip(),
         **({"ends_at": end} if end else {}),
+        **({"goal_title": goal_title.strip()} if goal_title else {}),
     }

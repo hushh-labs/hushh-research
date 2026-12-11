@@ -23,7 +23,9 @@ import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
+import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { GoalEditor } from "./goal-editor";
+import { GoalScheduledRuns } from "./goal-scheduled-runs";
 
 type Workspace = Awaited<ReturnType<typeof GoalsPkmService.loadWorkspace>>;
 type Draft = { id: string; goal: Goal | null; initial: GoalPlanInput; matchReview: GoalTaskReview | null };
@@ -112,6 +114,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     .filter(goal => goal.status !== "deleted")
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [workspace]);
   const selected = goals.find(goal => goal.id === selectedId);
+  const showGoalRuns = Boolean(selected) && resolveDiagnosticEnvironment() === "development";
   const tasks = useMemo(() => (workspace?.tasks ?? []).filter(task => task.status !== "deleted"), [workspace]);
   const tasksById = new Map(tasks.map(task => [task.id, task]));
 
@@ -258,6 +261,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 </ul>
               ) : <HelperText>No tasks linked yet.</HelperText>}
             </section>
+            {showGoalRuns ? <GoalScheduledRuns key={selected.id} goalId={selected.id} ownerId={credentials.userId} /> : null}
             {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
             <div className="grid gap-2 border-t border-border pt-4">
               {matchAvailable ? <HelperText>{GOAL_MATCH_DESCRIPTION}</HelperText> : null}
@@ -305,7 +309,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
 
   // The shared bridge admits at most 200 rows. Preserve the complete React
   // list or detail when the current view would exceed that limit.
-  const rich = Boolean(draft || !workspace || loadError || (selected
+  const rich = Boolean(draft || !workspace || loadError || showGoalRuns || (selected
     ? selected.taskIds.length + 5 > 200
     : goals.length + 2 > 200));
   const sections: NativeWorkspaceSurfaceSection[] = [];

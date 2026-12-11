@@ -58,6 +58,7 @@ _READ_ERROR_TYPES = frozenset(
 # identifiers and are redacted by the Pod's shared logging filter.
 _WORKER_DIAGNOSTICS = {
     "SCHEDULE_AUTHORITY_CHANGED": "authority_changed",
+    "SCHEDULE_CONTINUATION_CHANGED": "continuation_changed",
     "SCHEDULE_CHECKPOINT_BINDING_REFUSED": "binding_refused",
     "SCHEDULE_CHECKPOINT_CONTROL_UNSUPPORTED": "unsupported_control",
     "SCHEDULE_CHECKPOINT_LEASE_EXPIRED": "lease_expired",
@@ -68,6 +69,9 @@ _WORKER_DIAGNOSTICS = {
     "SCHEDULE_NOTICE_PUBLISH_UNAVAILABLE": "notice_publish_unavailable",
     "SCHEDULE_RECOVERY_INVALID": "invalid_recovery",
     "SCHEDULE_REVISION_CONFLICT": "revision_conflict",
+    "SCHEDULE_REVIEW_EXPIRED": "review_expired",
+    "SCHEDULE_REVIEW_TERMS_CHANGED": "review_terms_changed",
+    "SCHEDULE_GOAL_LINK_UNAVAILABLE": "goal_unavailable",
     "SCHEDULE_SESSION_REVISION_CONFLICT": "session_conflict",
     "SCHEDULE_TASK_OUTPUT_REFUSED": "output_refused",
     "SCHEDULE_TASK_TERMINAL_MISSING": "missing_terminal",
@@ -154,11 +158,23 @@ async def list_tasks(
     result_for: Annotated[str | None, Query(pattern=r"^schedule_[a-f0-9]{32}$")] = None,
     occurrence_id: Annotated[str | None, Query(pattern=r"^[a-f0-9]{32}$")] = None,
     occurrences_for: Annotated[str | None, Query(pattern=r"^schedule_[a-f0-9]{32}$")] = None,
+    goal_for: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")] = None,
 ):
     no_store(response)
     stage = "owner"
     try:
         runtime, claims, caller_check = owner(authorization)
+        if goal_for is not None:
+            stage = "goal_schedules"
+            if any(value is not None for value in (occurrences_for, result_for, occurrence_id)):
+                raise HTTPException(422, detail={"code": "SCHEDULE_REQUEST_INVALID"})
+            authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
+            if authority.environment != "dev":
+                raise HTTPException(404, detail={"code": "SCHEDULE_GOAL_LINK_UNAVAILABLE"})
+            tasks = await runtime.list(goal_id=goal_for)
+            await caller_check()
+            verified_session(authorization, role=ROLE_APP, scope="pkm.read")
+            return {"goal_id": goal_for, "tasks": tasks}
         if occurrences_for is not None:
             stage = "occurrence_options"
             if result_for is not None or occurrence_id is not None:
@@ -204,6 +220,11 @@ async def list_tasks(
         return {
             "available": code is None,
             "code": code,
+            **(
+                {"goal_links_available": True}
+                if os.getenv("HUSSH_DEPLOY_ENV", "").strip().lower() == "dev"
+                else {}
+            ),
             "templates": sorted(runtime.capabilities) if code is None else [],
             "repeat_modes": ["once", "daily", "weekly", "monthly"] if code is None else [],
             "run_now_available": code is None,
@@ -297,6 +318,11 @@ async def create_task(
             body,
             grant={"subject_id": claims["subject_id"], "version": claims["version"]},
             caller_check=caller_check,
+            **(
+                {"require_background_access": True}
+                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+                else {}
+            ),
         )
         await caller_check()
         return result
@@ -339,6 +365,11 @@ async def control_task(
         result = await runtime.control(
             **body.model_dump(exclude_none=True),
             caller_check=caller_check,
+            **(
+                {"require_background_access": True}
+                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+                else {}
+            ),
             caller_grant={"subject_id": claims["subject_id"], "version": claims["version"]},
         )
         await caller_check()
@@ -463,6 +494,13 @@ async def continue_task(
         await caller_check()
         return result
     except (ScheduleRefused, ActionDirectiveAuthorityError, ExternalMcpError) as exc:
+        if isinstance(exc, ScheduleRefused):
+            logger.warning(
+                "pod.schedule_continuation_refused reason=%s",
+                _WORKER_DIAGNOSTICS.get(exc.code, "other"),
+            )
+        elif isinstance(exc, ActionDirectiveAuthorityError):
+            logger.warning("pod.schedule_continuation_refused reason=action_authority_refused")
         raise review_refused(exc) from None
 
 

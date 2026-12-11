@@ -220,6 +220,7 @@ export type ScheduledTasksStatus = {
   monthly_last_day_available?: boolean;
   occurrence_options_available?: boolean;
   files_via_schedule?: boolean;
+  goal_links_available?: boolean;
   tasks: ScheduledTask[];
   authorization_limit_at: number | null;
 };
@@ -352,6 +353,31 @@ export class PodScheduleError extends Error {
   }
 }
 
+export function scheduledRunBlockMessage(code: string | null): string | null {
+  switch (code) {
+    case "SCHEDULE_GOAL_LINK_UNAVAILABLE":
+      return "This goal hasn’t reached your private agent. Open the saved goal and try again.";
+    case "SCHEDULE_LOCKDOWN_PAUSED":
+      return "Session-only lockdown is on. Background work can resume after lockdown is turned off in Hosting.";
+    case "SCHEDULE_TIME_REFUSED":
+      return "That time has passed or is outside the allowed period. Choose a new time.";
+    case "SCHEDULE_GRANT_REFUSED":
+    case "SCHEDULE_GRANT_REVOKED":
+    case "SCHEDULE_NEW_APPROVAL_REQUIRED":
+      return "This run needs current private-agent access. Check Hosting and review the schedule again.";
+    case "SCHEDULE_OWNER_POD_REQUIRED":
+    case "SCHEDULE_CALLER_CHANGED":
+      return "Connect and unlock your private agent, then try again.";
+    case "SCHEDULE_CLOUD_DELIVERY_UNQUALIFIED":
+    case "SCHEDULE_DELIVERY_NOT_CONFIGURED":
+      return "Background delivery is unavailable on this private agent. Check Hosting before scheduling.";
+    case "SCHEDULE_REVISION_CONFLICT":
+      return "This run changed since it was reviewed. Check its current state before confirming again.";
+    default:
+      return null;
+  }
+}
+
 /** Direct admitted pod only. No hub task contents, local timer, or Shared fallback. */
 export class PodScheduledTasksClient {
   private reviewedPodId: string | null = null;
@@ -453,6 +479,7 @@ export class PodScheduledTasksClient {
       (body.monthly_last_day_available !== undefined && typeof body.monthly_last_day_available !== "boolean") ||
       (body.occurrence_options_available !== undefined && typeof body.occurrence_options_available !== "boolean") ||
       (body.files_via_schedule !== undefined && typeof body.files_via_schedule !== "boolean") ||
+      (body.goal_links_available !== undefined && typeof body.goal_links_available !== "boolean") ||
       (body.repeat_modes !== undefined && (!Array.isArray(body.repeat_modes) ||
         body.repeat_modes.length > SCHEDULE_REPEATS.length ||
         body.repeat_modes.some(mode => !SCHEDULE_REPEATS.includes(mode)))) ||
@@ -474,9 +501,25 @@ export class PodScheduledTasksClient {
       ...(body.occurrence_options_available !== undefined
         ? { occurrence_options_available: body.occurrence_options_available } : {}),
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
+      ...(body.goal_links_available !== undefined ? { goal_links_available: body.goal_links_available } : {}),
       tasks,
       authorization_limit_at: body.authorization_limit_at,
     };
+  }
+
+  async listForGoal(goalId: string, signal: AbortSignal): Promise<ScheduledTask[]> {
+    const query = new URLSearchParams({ goal_for: goalId });
+    const body = await this.request(`tasks?${query}`, { method: "GET" }, signal) as {
+      goal_id?: string; tasks?: unknown[];
+    } | null;
+    if (!body || body.goal_id !== goalId || !Array.isArray(body.tasks) || body.tasks.length > 50) {
+      throw new Error("SCHEDULE_GOAL_LINK_UNAVAILABLE");
+    }
+    const tasks = body.tasks.map(parseTask);
+    if (new Set(tasks.map(task => task.id)).size !== tasks.length) {
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    }
+    return tasks;
   }
 
   async control(
@@ -557,7 +600,7 @@ export class PodScheduledTasksClient {
 
   async scheduleOne(
     terms: {
-      title: string; goal: string; runAt: number; expiresAt: number; requestId: string; timezone: string;
+      title: string; goal: string; goalId?: string; runAt: number; expiresAt: number; requestId: string; timezone: string;
       recurrence?: Omit<ScheduleRecurrence, "endsAt">;
     },
     signal: AbortSignal,
@@ -569,7 +612,7 @@ export class PodScheduledTasksClient {
         request_id: terms.requestId,
         title: terms.title,
         capability: ONE_TASK_TEMPLATE,
-        parameters: { goal: terms.goal },
+        parameters: { goal: terms.goal, ...(terms.goalId ? { goal_id: terms.goalId } : {}) },
         first_run_at: terms.runAt,
         repeat: terms.recurrence?.repeat ?? "once",
         ...(terms.recurrence?.weekdays ? { weekdays: terms.recurrence.weekdays } : {}),

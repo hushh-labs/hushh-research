@@ -528,7 +528,8 @@ async def test_sleeping_scheduled_run_hydrates_wiki_memory_and_goals_with_zero_c
                     "task_ids": ["todo_step_1", "todo_step_2"],
                     "revision": 2,
                     "updated_at": "2026-12-10T10:00:00Z",
-                }
+                },
+                {"id": "goal_unrelated", "title": "Order supplies for a different project"},
             ],
             "tasks": [
                 {
@@ -618,7 +619,17 @@ async def test_sleeping_scheduled_run_hydrates_wiki_memory_and_goals_with_zero_c
     )
     monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
 
-    created, delivery = await _create(world)
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_GOAL_LINK_UNAVAILABLE"):
+        await _create(world, parameters={"goal": "Prepare a brief.", "goal_id": "unknown_goal"})
+    created, delivery = await _create(
+        world, parameters={"goal": "Prepare a brief.", "goal_id": "goal_q1_launch"}
+    )
+    assert await world.task.runtime.list(goal_id="goal_unrelated") == []
+    [linked] = await world.task.runtime.list(goal_id="goal_q1_launch")
+    assert linked["id"] == created["id"]
+    assert "goal_id" not in linked
     result = await world.task.runtime.run(*delivery)
     assert result["last_run"]["state"] == "completed"
     assert len(captured_system_instructions) == 1
@@ -631,6 +642,7 @@ async def test_sleeping_scheduled_run_hydrates_wiki_memory_and_goals_with_zero_c
     assert "Prefers concise morning briefings before 8am." in prompt_seen
     assert "Close Q1 design partner pilot" in prompt_seen
     assert "Confirm Thursday walkthrough agenda" in prompt_seen
+    assert "Order supplies for a different project" not in prompt_seen
     assert "steps=1/2" in prompt_seen
 
     # Zero-residue proof: neither ephemeral request secrets nor decrypted digests persist in checkpoint.
@@ -856,6 +868,125 @@ async def test_provider_recovery_refuses_to_call_again_when_adk_budget_is_exhaus
         )
     count.assert_called_once_with()
     model.generate_content_async.assert_not_called()
+
+
+async def test_scheduled_gmail_send_requires_receipt_and_delivers_once(one_scheduler, monkeypatch):
+    from hushh_mcp.one_adk import workspace_mcp_tools
+    from hushh_mcp.services.pod_gmail_mailbox import PodGmailConnection, PodGmailMailboxActions
+    from hushh_mcp.services.pod_scheduled_authority import scheduled_tool_owner
+
+    world = one_scheduler
+
+    async def owner(context, provider):
+        assert provider == "gmail"
+        return await scheduled_tool_owner(context)
+
+    monkeypatch.setattr(workspace_mcp_tools, "_owner", owner)
+    monkeypatch.setattr(
+        PodGmailMailboxActions,
+        "_credential",
+        lambda self, *_: SimpleNamespace(credential_id="synthetic", account_subject="synthetic"),
+    )
+    monkeypatch.setattr(PodGmailMailboxActions, "assert_modify_ready", AsyncMock())
+    monkeypatch.setattr(
+        PodGmailConnection, "get_modify_access_token", AsyncMock(return_value="synthetic-token")
+    )
+    send = AsyncMock(return_value={"status": "sent", "message_id": "synthetic-send"})
+    monkeypatch.setattr(PodGmailMailboxActions, "_deliver", send)
+    draft = {
+        "to": ["review@example.test"],
+        "subject": "Meeting prep",
+        "body": "Review the project agenda.",
+    }
+    tool_name = "propose_scheduled_gmail_send"
+    model = _ScriptedModel(
+        [
+            LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                id="scheduled_gmail_send", name=tool_name, args=draft
+                            )
+                        )
+                    ],
+                )
+            ),
+            LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name="finish_task",
+                                args={
+                                    "outcome": "completed",
+                                    "summary": "Sent the approved email.",
+                                },
+                            )
+                        )
+                    ],
+                )
+            ),
+        ]
+    )
+    monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
+    created, delivery = await _create(
+        world,
+        parameters={"goal": "Send the meeting brief to review@example.test after one-time review."},
+    )
+    parked = await world.task.runtime.run(*delivery)
+    assert parked["state"] == "needs_review"
+    send.assert_not_awaited()
+    handle, marker, pending = await _retained_review(world, created, parked)
+    review_input = {
+        "schedule_id": parked["id"],
+        "revision": parked["revision"],
+        "occurrence_id": parked["last_run"]["id"],
+    }
+    approval = {
+        "proposalId": pending["review"]["proposalId"],
+        "connectorId": "gmail",
+        "toolName": tool_name,
+        "pendingHandle": handle,
+        "receipt": "a" * 43,
+    }
+    resume_input = {
+        **review_input,
+        "pending_handle": handle,
+        "confirmation_id": marker,
+        "approval": approval,
+    }
+    forged = await _owner_request(
+        world, world.task.session_token, monkeypatch, "continue", resume_input
+    )
+    assert forged.status_code == 409
+    send.assert_not_awaited()
+
+    reviewed = await _owner_request(
+        world, world.task.session_token, monkeypatch, "review", review_input
+    )
+    assert reviewed.status_code == 200
+    payload = reviewed.json()
+    assert payload["review"]["arguments"] == draft
+    approval["receipt"] = payload["review"]["receipt"]
+    resume_input["revision"] = payload["revision"]
+    approved = await _owner_request(
+        world, world.task.session_token, monkeypatch, "continue", resume_input
+    )
+    assert approved.status_code == 200
+    assert approved.json()["last_run"]["id"] == review_input["occurrence_id"]
+    assert approved.json()["state"] == "completed"
+    send.assert_awaited_once()
+    exact = send.await_args.args[1]["draft"]
+    assert {key: exact[key] for key in draft} == draft
+
+    replay = await _owner_request(
+        world, world.task.session_token, monkeypatch, "continue", resume_input
+    )
+    assert replay.status_code == 409
+    send.assert_awaited_once()
 
 
 async def test_first_party_scheduled_action_parks_rebinds_across_cold_restart_and_runs_once(

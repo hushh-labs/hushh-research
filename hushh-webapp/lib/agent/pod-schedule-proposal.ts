@@ -7,7 +7,26 @@ export type PodScheduleProposal = {
   timezone: string;
   runAt: number | null;
   endsAt: number | null;
+  goalTitle?: string;
 };
+
+export type PodScheduleControlOffer = {
+  operation: "view" | "pause" | "resume";
+  query: string;
+  referToLast: boolean;
+};
+
+export type PodScheduleReview = PodScheduleProposal | PodScheduleControlOffer;
+
+export function readPodScheduleControl(value: unknown): PodScheduleControlOffer | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { status, type, operation, query, refer_to_last: recent } = value as Record<string, unknown>;
+  if (status !== "review_requested" || type !== "pod.schedule_control" ||
+      (operation !== "view" && operation !== "pause" && operation !== "resume") ||
+      typeof query !== "string" || query.length > 160 || /[\p{C}\p{Zl}\p{Zp}]/u.test(query) ||
+      typeof recent !== "boolean" || (recent && query.trim())) return null;
+  return { operation, query: query.trim(), referToLast: recent };
+}
 
 function readInstant(value: unknown): number | null {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/.test(value)) return null;
@@ -34,5 +53,9 @@ export function readPodScheduleProposal(value: unknown): PodScheduleProposal | n
   } catch {
     return null;
   }
-  return { title: title.trim(), instruction: instruction.trim(), timezone, repeat, runAt, endsAt };
+  const goalTitle = result.goal_title;
+  if (goalTitle !== undefined && (typeof goalTitle !== "string" || !goalTitle.trim() ||
+      goalTitle.length > 240 || /[\p{C}\p{Zl}\p{Zp}]/u.test(goalTitle))) return null;
+  return { title: title.trim(), instruction: instruction.trim(), timezone, repeat, runAt, endsAt,
+    ...(goalTitle ? { goalTitle: goalTitle.trim() } : {}) };
 }

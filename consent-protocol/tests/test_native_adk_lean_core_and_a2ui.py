@@ -45,7 +45,11 @@ from hushh_mcp.one_adk.morphy_a2ui_toolset import (
     send_a2ui_json_to_client,
 )
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
-from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+from hushh_mcp.one_adk.pod_schedule_proposal import (
+    pod_schedule_control_from_result,
+    propose_pod_schedule,
+    review_pod_schedule_control,
+)
 from hushh_mcp.one_adk.skill_toolset import EXPECTED_ONE_SKILL_NAMES, load_one_domain_skills
 from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 from hushh_mcp.one_adk.workspace_toolsets import GmailToolset
@@ -224,6 +228,25 @@ def test_send_a2ui_json_to_client_validates_and_sanitizes_history() -> None:
     )
     descriptors = native_a2ui_history_descriptors(part)
     assert any(d.get("activityType") == "one.a2ui_surface.v1" for d in descriptors)
+
+
+def test_saved_schedule_control_can_offer_review_only_in_dev_typed_chat(monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    context = SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"})
+    preview = review_pod_schedule_control("resume", refer_to_last=True, tool_context=context)
+    assert preview == {
+        "status": "review_requested",
+        "type": "pod.schedule_control",
+        "operation": "resume",
+        "query": "",
+        "refer_to_last": True,
+    }
+    assert pod_schedule_control_from_result({**preview, "schedule_id": "untrusted"}) == preview
+    assert pod_schedule_control_from_result({**preview, "query": "a different run"}) is None
+    context.state["temp:one_execution_surface"] = "scheduled_task"
+    assert review_pod_schedule_control("pause", "Pending work", tool_context=context) == {
+        "status": "invalid_proposal"
+    }
 
 
 def test_dev_schedule_preview_delivers_reviewable_terms_without_a_standalone_card(monkeypatch):

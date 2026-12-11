@@ -2,7 +2,7 @@ import { parseSSEBlocks } from "../streaming/sse-parser";
 import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
 import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
-import { readPodScheduleProposal, type PodScheduleProposal } from "../agent/pod-schedule-proposal";
+import { readPodScheduleControl, readPodScheduleProposal, type PodScheduleReview } from "../agent/pod-schedule-proposal";
 import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
@@ -35,7 +35,7 @@ export type NativeAdkTurnOutput = {
   locationChatProposal?: MainLocationProposal;
   goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
-  podScheduleProposal?: PodScheduleProposal;
+  podScheduleProposal?: PodScheduleReview;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
 };
 
@@ -82,8 +82,9 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       goalPlanProposal ??= readGoalChatProposal(response.name, response.response) ?? undefined;
       continue;
     }
-    if (output.sessionId && response?.name === "propose_pod_schedule") {
-      podScheduleProposal ??= readPodScheduleProposal(response.response) ?? undefined;
+    if (output.sessionId && (response?.name === "propose_pod_schedule" || response?.name === "review_pod_schedule_control")) {
+      const readProposal = response.name === "review_pod_schedule_control" ? readPodScheduleControl : readPodScheduleProposal;
+      podScheduleProposal ??= readProposal(response.response) ?? undefined;
       continue;
     }
     if (output.sessionId && response?.name === "propose_file_schedule") {

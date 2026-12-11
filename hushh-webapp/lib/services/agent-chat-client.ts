@@ -82,7 +82,7 @@ import {
 } from "@/lib/agent/agui-structured-experiences";
 import { ownerStyleRequestField, type OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
 import type { FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
-import type { PodScheduleProposal } from "@/lib/agent/pod-schedule-proposal";
+import type { PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
 import { readGoalChatProposal, type GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
 import { ownerAiRunErrorMessage } from "@/lib/agent/owner-ai-turn-errors";
 import {
@@ -290,7 +290,7 @@ export type AgentChatStreamHandlers = {
   onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
   onGoalPlanProposal?: (proposal: GoalChatProposal) => void;
   onFileScheduleProposal?: (proposal: FileScheduleProposal) => void;
-  onPodScheduleProposal?: (proposal: PodScheduleProposal) => void;
+  onPodScheduleProposal?: (proposal: PodScheduleReview) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
@@ -1029,6 +1029,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Schedules",
     message: "Preparing a recurring schedule for your review.",
     activity: "Preparing a recurring schedule",
+  },
+  review_pod_schedule_control: {
+    label: "Scheduled runs",
+    message: "Preparing the scheduled run for your review.",
+    activity: "Reviewing a scheduled run",
   },
   review_saved_goal_workspace: {
     label: "Saved goals and tasks",
@@ -2951,7 +2956,7 @@ async function streamAgentChatAttempt(input: {
           return;
         }
       }
-      const safeArgs = toolCallName === "propose_file_schedule" || toolCallName === "propose_pod_schedule" || toolCallName === "propose_goal_plan" || toolCallName === "review_saved_goal_workspace" || toolCallName === "propose_location_action"
+      const safeArgs = toolCallName === "propose_file_schedule" || toolCallName === "propose_pod_schedule" || toolCallName === "review_pod_schedule_control" || toolCallName === "propose_goal_plan" || toolCallName === "review_saved_goal_workspace" || toolCallName === "propose_location_action"
         ? {} : privateToolProgressArgs(toolCallName, toolCallArgs);
       toolArgs.set(event.toolCallId, safeArgs);
       handlers.onToolWaiting?.(

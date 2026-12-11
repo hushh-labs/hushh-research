@@ -251,11 +251,16 @@ class ScheduledTaskJournal:
                     continue
             raise ScheduleRefused("SCHEDULE_REVISION_CONFLICT")
 
-    async def list(self) -> list[dict]:
+    async def list(self, *, goal_id: str | None = None) -> list[dict]:
         recent_runs: dict[str, dict[str, dict]] = {}
         rows, _ = await self.snapshot(recent_runs=recent_runs)
         result = []
         for row in rows.values():
+            if goal_id is not None and (
+                row["capability"] != "agent_one.execute_task.v1"
+                or row["terms"].get("goal_id") != goal_id
+            ):
+                continue
             view = await self._view(row)
             runs = recent_runs.get(row["id"], {})
             if runs:

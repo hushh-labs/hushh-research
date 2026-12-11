@@ -961,6 +961,7 @@ async def test_run_now_claims_a_distinct_occurrence_and_keeps_regular_due_time(s
 
 async def test_session_only_lockdown_pauses_due_work_after_runtime_recovery(scheduled_tasks):
     from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+    from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
 
     world = scheduled_tasks
     task = await world.runtime.create(
@@ -975,6 +976,23 @@ async def test_session_only_lockdown_pauses_due_work_after_runtime_recovery(sche
     paused = await world.build().run(*due[:3])
     assert paused["state"] == "paused" and paused["last_run"] is None
     world.capability.run.assert_not_awaited()
+    offers = world.delivery.offer.await_count
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_LOCKDOWN_PAUSED"):
+        await world.runtime.create(
+            schedule_request(request_id="second-request", first_run_at=world.clock[0] + 120),
+            grant={"subject_id": "browser", "version": 1},
+            require_background_access=True,
+        )
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_LOCKDOWN_PAUSED"):
+        await world.runtime.control(
+            task["id"],
+            paused["revision"],
+            "resume",
+            confirmed=True,
+            require_background_access=True,
+        )
+    assert world.delivery.offer.await_count == offers
+    assert (await world.runtime.get(task["id"]))["state"] == "paused"
 
     await world.log.append(
         POD_CONFIG_RECORD_KIND,

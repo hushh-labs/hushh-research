@@ -395,10 +395,22 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   authenticated turn. The proposal itself grants no authority. A separate
   owner confirmation calls the existing scheduler with the displayed terms
   and one request ID.
+- To view, pause, or resume a run, the private agent supplies only the operation
+  and a search phrase, or a request to refer to the last schedule changed in
+  that conversation. The app resolves the owner-scoped schedule from current
+  records. If there is more than one result, the owner chooses it in Chat.
+  The existing control checks the chosen ID and revision after confirmation.
+  Chat uses the same occurrence read and result as Tasks for a view request.
 - The scheduler admits the same private Pod and current grant, and
   deduplicates retries for those exact terms. A scheduled Calendar read
   has to pass the occurrence's own Calendar authorization. Completion and
   a saved result are verified from the occurrence in Tasks.
+- When an instruction requests an outbound email and names its recipients,
+  a Dev occurrence can prepare the exact Gmail envelope. It uses the private
+  agent's existing Gmail connection and stores the proposal in its sealed
+  journal. The separate Allow once receipt binds the occurrence and action.
+  The Gmail service claims that proposal once and rechecks access before
+  sending. A missing acknowledgement does not authorize another send.
 
 ### Declared: Saved task relevance for a goal
 

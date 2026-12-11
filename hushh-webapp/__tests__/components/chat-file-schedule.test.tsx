@@ -1,11 +1,15 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatScheduleControlReview } from "@/components/scheduled-tasks/chat-schedule-control-review";
 import { ChatAgentScheduleReview } from "@/components/scheduled-tasks/chat-agent-schedule-review";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
 import { snapshotActiveA2uiBridges } from "@/lib/a2ui/active-bridge-registry";
 import { readFileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { FILE_ORGANIZATION_TEMPLATE, ONE_TASK_TEMPLATE, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
+import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
+import type { Goal } from "@/lib/goals/goal-model";
+import { FILE_ORGANIZATION_TEMPLATE, ONE_TASK_TEMPLATE, PodScheduledTasksClient,
+  type ScheduledApprovalReview, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 
 const mocks = vi.hoisted(() => ({ hosting: "pod", settings: vi.fn(), list: vi.fn(), entry: vi.fn() }));
 vi.mock("@/lib/files/service", () => ({ FilesService: mocks }));
@@ -56,6 +60,135 @@ describe("private Files schedule review in Chat", () => {
     expect(schedule.mock.calls[0]?.[0]).toMatchObject({
       title: "Next meeting prep", goal: "Prepare a private brief.", expiresAt: runAt + 1800, runAt,
     });
+  });
+
+  it("requires an explicit match before scheduling against a duplicate goal title", async () => {
+    const runAt = scheduledAt / 1000;
+    const goal = { id: "goal_original", title: "Workshop", outcome: "Prepare materials", status: "active" } as Goal;
+    const revised = { ...goal, id: "goal_revised", outcome: "Confirm attendance" };
+    vi.spyOn(GoalsPkmService, "loadWorkspace").mockResolvedValue({
+      goals: [goal, revised, { ...goal, id: "goal_other", title: "Other plan" }], tasks: [],
+    });
+    vi.mocked(PodScheduledTasksClient.prototype.status).mockResolvedValue({
+      available: true, code: null, authorization_limit_at: runAt + 3600,
+      templates: [ONE_TASK_TEMPLATE], goal_links_available: true, tasks: [],
+    });
+    const schedule = vi.spyOn(PodScheduledTasksClient.prototype, "scheduleOne").mockResolvedValue({
+      id: taskId, title: "Workshop prep", state: "scheduled", revision: 1, capability: ONE_TASK_TEMPLATE,
+      repeat: "once", timezone: "UTC", next_run_at: runAt, authorization_expires_at: runAt + 1800,
+      last_run: null,
+    });
+    render(<ChatAgentScheduleReview ownerId={credentials.userId} goalCredentials={credentials} disabled={false}
+      proposal={{ title: "Workshop prep", instruction: "Read the current workshop plan.",
+        goalTitle: "Workshop", repeat: "once", timezone: "UTC", runAt, endsAt: null }}
+      onReply={vi.fn()} onDismiss={vi.fn()} onScheduled={vi.fn()} />);
+    const match = await screen.findByRole("button", { name: "Workshop · Confirm attendance" });
+    expect(screen.queryByRole("button", { name: "Confirm schedule" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Other plan")).not.toBeInTheDocument();
+    expect(schedule).not.toHaveBeenCalled();
+    fireEvent.click(match);
+    expect(schedule).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm schedule" }));
+    await waitFor(() => expect(schedule).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ goalId: "goal_revised" }), expect.any(AbortSignal),
+    ));
+  });
+
+  it("pauses and resumes the same reviewed schedule from inline Chat", async () => {
+    const runAt = scheduledAt / 1000;
+    const task = { id: taskId, title: "Pending work", state: "scheduled", revision: 1,
+      capability: ONE_TASK_TEMPLATE, repeat: "daily", timezone: "UTC",
+      next_run_at: runAt, authorization_expires_at: runAt + 3600, last_run: null } as const;
+    const paused = { ...task, state: "paused", revision: 2 } as const;
+    const unrelated = { ...paused, id: `schedule_${"b".repeat(32)}`, title: "Other run" };
+    const report = { available: true, code: null, authorization_limit_at: runAt + 3600,
+      templates: [ONE_TASK_TEMPLATE] };
+    vi.mocked(PodScheduledTasksClient.prototype.status)
+      .mockResolvedValueOnce({ ...report, tasks: [task] })
+      .mockResolvedValueOnce({ ...report, tasks: [unrelated, paused] });
+    const control = vi.spyOn(PodScheduledTasksClient.prototype, "control")
+      .mockResolvedValueOnce(paused).mockResolvedValueOnce({ ...task, revision: 3 });
+    const onSettled = vi.fn();
+    const view = render(<ChatScheduleControlReview key="pause" ownerId={credentials.userId}
+      offer={{ operation: "pause", query: "Pending work", referToLast: false }}
+      disabled={false} onSettled={onSettled} onDismiss={vi.fn()} />);
+    const pause = await screen.findByRole("button", { name: "Pause run" });
+    expect(control).not.toHaveBeenCalled();
+    fireEvent.click(pause);
+    await waitFor(() => expect(onSettled).toHaveBeenLastCalledWith(paused, "paused"));
+    view.rerender(<ChatScheduleControlReview key="resume" ownerId={credentials.userId}
+      offer={{ operation: "resume", query: "", referToLast: true }} recentScheduleId={taskId}
+      disabled={false} onSettled={onSettled} onDismiss={vi.fn()} />);
+    const resume = await screen.findByRole("button", { name: "Resume run" });
+    expect(screen.queryByText(unrelated.title)).not.toBeInTheDocument();
+    expect(control).toHaveBeenCalledTimes(1);
+    fireEvent.click(resume);
+    await waitFor(() => expect(onSettled).toHaveBeenLastCalledWith({ ...task, revision: 3 }, "scheduled"));
+    expect(control.mock.calls.map(([target, operation]) => [target.id, target.revision, operation]))
+      .toEqual([[taskId, 1, "pause"], [taskId, 2, "resume"]]);
+  });
+
+  it("continues the exact parked occurrence only after inline Allow once", async () => {
+    const runAt = scheduledAt / 1000;
+    const occurrenceId = "c".repeat(32);
+    const task: ScheduledTask = { id: taskId, title: "Send workshop reminder", state: "needs_review", revision: 2,
+      capability: ONE_TASK_TEMPLATE, repeat: "once", timezone: "UTC",
+      next_run_at: runAt, authorization_expires_at: runAt + 3600, review_available: true,
+      last_run: { id: occurrenceId, state: "needs_review", started_at: runAt } };
+    const completed: ScheduledTask = { ...task, revision: 4, state: "completed", review_available: false,
+      last_run: { id: occurrenceId, state: "completed", started_at: runAt } };
+    const approval = { proposalId: "test-proposal", pendingHandle: "test-pending", connectorId: "gmail",
+      toolName: "propose_scheduled_gmail_send", receipt: "r".repeat(32) };
+    const review: ScheduledApprovalReview = { scheduleId: taskId, occurrenceId, revision: 3,
+      confirmationId: "test-confirmation", preview: {
+        ...approval, kind: "pod_action_review", version: 1, reviewKind: "pod_action_v1",
+        connectorLabel: "Gmail", toolLabel: "Send mail", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        arguments: { subject: "Workshop reminder" },
+        podActionReview: { kind: "pod_action_review_v1", ownerId: credentials.userId, hushhId: "pod",
+          podKeyId: "test", environment: "dev", epoch: 1, conversationId: `scheduled_${occurrenceId}`,
+          connectorId: approval.connectorId, toolName: approval.toolName, callId: "test",
+          proposalId: approval.proposalId, proposalKind: "gmail_mailbox" },
+      } };
+    const status = { available: true, code: null, authorization_limit_at: runAt + 3600, templates: [ONE_TASK_TEMPLATE] };
+    vi.mocked(PodScheduledTasksClient.prototype.status)
+      .mockResolvedValueOnce({ ...status, tasks: [task] })
+      .mockResolvedValueOnce({ ...status, tasks: [completed] });
+    vi.spyOn(PodScheduledTasksClient.prototype, "reviewParkedRun").mockResolvedValue(review);
+    const resume = vi.spyOn(PodScheduledTasksClient.prototype, "continueParkedRun").mockResolvedValue(completed);
+    render(<ChatScheduleControlReview ownerId={credentials.userId} vaultOwnerToken={credentials.vaultOwnerToken}
+      offer={{ operation: "view", query: task.title, referToLast: false }} disabled={false}
+      onSettled={vi.fn()} onDismiss={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review action" }));
+    expect(await screen.findByText("Gmail · Send mail")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(resume).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await waitFor(() => expect(resume).toHaveBeenCalledExactlyOnceWith(review, approval, expect.any(AbortSignal)));
+    expect(await screen.findByText(/^Latest run: Completed/)).toBeVisible();
+  });
+
+  it("reads the same terminal result in Chat that is stored against the Tasks occurrence", async () => {
+    const occurrenceId = "c".repeat(32);
+    const runAt = scheduledAt / 1000;
+    const task = { id: taskId, title: "Next meeting prep", state: "completed", revision: 8,
+      capability: ONE_TASK_TEMPLATE, repeat: "once", timezone: "UTC",
+      next_run_at: runAt, authorization_expires_at: runAt + 3600,
+      last_run: { id: occurrenceId, state: "completed", started_at: runAt } } as const;
+    vi.mocked(PodScheduledTasksClient.prototype.status).mockResolvedValueOnce({
+      available: true, code: null, authorization_limit_at: runAt + 3600,
+      templates: [ONE_TASK_TEMPLATE], tasks: [task],
+    });
+    const readResult = vi.spyOn(PodScheduledTasksClient.prototype, "readRunResult").mockResolvedValueOnce({
+      outcome: "completed", summary: "Review the project agenda.",
+    });
+    const change = vi.spyOn(PodScheduledTasksClient.prototype, "control");
+    render(<ChatScheduleControlReview ownerId={credentials.userId}
+      offer={{ operation: "view", query: task.title, referToLast: false }}
+      disabled={false} onSettled={vi.fn()} onDismiss={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "View result" }));
+    expect(await screen.findByText("Review the project agenda.")).toBeVisible();
+    expect(readResult).toHaveBeenCalledExactlyOnceWith(task, expect.any(AbortSignal), occurrenceId);
+    expect(change).not.toHaveBeenCalled();
   });
 
   async function openReview() {

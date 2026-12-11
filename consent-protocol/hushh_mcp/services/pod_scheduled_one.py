@@ -17,6 +17,7 @@ from hushh_mcp.services.pod_scheduled_model import ScheduledModel, resolve_sched
 class ScheduledOneParameters(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     goal: str = Field(min_length=1, max_length=2000, repr=False)
+    goal_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,128}$", repr=False)
 
 
 class ScheduledOneTask:
@@ -42,11 +43,24 @@ class ScheduledOneTask:
             request = ScheduledOneParameters.model_validate(parameters)
         except ValueError:
             raise ScheduleRefused("SCHEDULE_PARAMETERS_REFUSED") from None
+        if request.goal_id is not None:
+            if self.grants.authority.environment != "dev":
+                raise ScheduleRefused("SCHEDULE_GOAL_LINK_UNAVAILABLE")
+            from hushh_mcp.services.pod_goals_projection import read_pod_goals_projection
+
+            goals, _ = await read_pod_goals_projection(
+                self.log,
+                hushh_id=self.grants.authority.hushh_id,
+                owner_user_id=self.grants.owner_id,
+            )
+            if goals is None or not any(item.id == request.goal_id for item in goals.goals):
+                raise ScheduleRefused("SCHEDULE_GOAL_LINK_UNAVAILABLE")
         model = await resolve_scheduled_model(
             self.log, pod_id=self.grants.authority.hushh_id, check=self.check
         )
         return {
             "goal": request.goal,
+            **({"goal_id": request.goal_id} if request.goal_id else {}),
             "agent_version": self._manifest_version(),
             "model_binding": model.binding.model_dump(),
         }
@@ -82,10 +96,13 @@ class ScheduledOneTask:
                 raise ScheduleRefused("SCHEDULE_REVIEW_REBIND_REQUIRED")
 
     async def model_for(self, terms: dict, check: Callable[[], Awaitable[None]]) -> ScheduledModel:
-        if set(terms) != {"goal", "agent_version", "model_binding"}:
+        required = {"goal", "agent_version", "model_binding"}
+        if not required <= terms.keys() or terms.keys() - required - {"goal_id"}:
             raise ScheduleRefused("SCHEDULE_TERMS_CHANGED")
         try:
-            ScheduledOneParameters.model_validate({"goal": terms["goal"]})
+            ScheduledOneParameters.model_validate(
+                {"goal": terms["goal"], "goal_id": terms.get("goal_id")}
+            )
             binding = ScheduledModelBinding.model_validate(terms["model_binding"])
         except ValueError:
             raise ScheduleRefused("SCHEDULE_TERMS_CHANGED") from None

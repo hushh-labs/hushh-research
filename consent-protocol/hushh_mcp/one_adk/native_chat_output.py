@@ -36,7 +36,9 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     validate_surface_message,
 )
 from hushh_mcp.one_adk.pod_schedule_proposal import (
+    POD_SCHEDULE_CONTROL_TOOL,
     POD_SCHEDULE_TOOL,
+    pod_schedule_control_from_result,
     pod_schedule_proposal_from_result,
 )
 from hushh_mcp.services.chat_key import current_chat_key_markers
@@ -533,14 +535,17 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 parts.append({"functionResponse": {"name": response.name, "response": proposal}})
             continue
         if (
-            response.name == POD_SCHEDULE_TOOL
+            response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL)
             and os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
         ):
-            proposal = pod_schedule_proposal_from_result(response.response)
+            project = (
+                pod_schedule_control_from_result
+                if response.name == POD_SCHEDULE_CONTROL_TOOL
+                else pod_schedule_proposal_from_result
+            )
+            proposal = project(response.response)
             if proposal:
-                parts.append(
-                    {"functionResponse": {"name": POD_SCHEDULE_TOOL, "response": proposal}}
-                )
+                parts.append({"functionResponse": {"name": response.name, "response": proposal}})
             continue
         if response.name == FILE_SCHEDULE_TOOL:
             schedule_proposal = file_schedule_proposal_from_result(response.response)

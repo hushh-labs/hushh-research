@@ -1112,6 +1112,14 @@ tools:
     description: Open saved goals or tasks for review in Dev Chat without reading or changing records.
     py_func: hushh_mcp.one_adk.goal_plan_proposal.review_saved_goal_workspace
     required_scope: cap.one.invoke
+  - name: propose_scheduled_gmail_send
+    description: Prepare an exact Gmail envelope for one-time owner approval during a Dev scheduled occurrence.
+    py_func: hushh_mcp.one_adk.scheduled_action_approval.propose_scheduled_gmail_send
+    required_scope: cap.one.invoke
+  - name: review_pod_schedule_control
+    description: Open a saved run for status, result, or owner-confirmed control in Dev Chat. Reads and changes nothing.
+    py_func: hushh_mcp.one_adk.pod_schedule_proposal.review_pod_schedule_control
+    required_scope: cap.one.invoke
   - name: propose_location_action
     description: Offer an owner-only review of a Location action in the main conversation. Reads and changes nothing.
     py_func: hushh_mcp.one_adk.location_chat_proposal.propose_location_action

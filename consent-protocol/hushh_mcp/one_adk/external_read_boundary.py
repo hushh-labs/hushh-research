@@ -295,11 +295,14 @@ def _reviewable_scheduled_mailbox_tool(tool: Any, args: dict | None, context: An
     from google.adk.tools import FunctionTool
 
     from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
+    from hushh_mcp.one_adk.scheduled_action_approval import propose_scheduled_gmail_send
     from hushh_mcp.one_adk.scheduled_one_agent import admitted_scheduled_surface
 
-    if not admitted_scheduled_surface(context):
+    if not admitted_scheduled_surface(context) or type(tool) is not FunctionTool:
         return False
-    if type(tool) is not FunctionTool or tool.func is not propose_gmail_mailbox_change:
+    if tool.func is propose_scheduled_gmail_send:
+        return True  # The admitted occurrence can prepare a review, never send from model output.
+    if tool.func is not propose_gmail_mailbox_change:
         return False
     raw_action = str((args or {}).get("action") or "").strip().lower()
     return raw_action != "untrash"

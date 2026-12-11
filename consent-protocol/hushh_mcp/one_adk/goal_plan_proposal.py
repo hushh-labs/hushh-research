@@ -83,7 +83,10 @@ def goal_conversation_instruction(state_get: Callable[..., object] | None) -> st
         "For a scheduled private-agent run, explain what will happen and when in plain Chat. "
         "Ask one question at a time about required missing details, including the end of "
         "a repeating schedule. Keep schedule titles to 80 characters. When the terms are "
-        "ready use propose_pod_schedule and refer to a confirmation in Chat."
+        "ready use propose_pod_schedule and refer to a confirmation in Chat. "
+        "If the owner asks to check, pause, or resume a saved run, call review_pod_schedule_control "
+        "instead of creating a new schedule. A reference such as 'resume it' can use the "
+        "run just reviewed in this conversation. Wait for the app to confirm any change."
     )
 
 
