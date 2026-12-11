@@ -35,9 +35,10 @@
 
 .thread > :global([data-one-chat-surface]) { min-height: 0; flex: 1; }
 .back { display: grid; }
-.placeholder, .empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: var(--chat-muted); font-size: 13px; }
+.placeholder, .empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: var(--chat-muted); font-size: 13px; text-align: center; }
 .placeholder { height: 100%; }
 .empty { padding: 40px 20px; }
+.emptyActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
 .empty a { color: var(--chat-accent); }
 .notice { padding: 20px; font-size: 13px; color: var(--chat-muted); }
 @media (min-width: 768px) and (min-height: 500px), (min-width: 1024px) {
