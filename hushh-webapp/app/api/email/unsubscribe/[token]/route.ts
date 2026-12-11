@@ -19,6 +19,8 @@ const NO_STORE_HEADERS = {
   "X-Robots-Tag": "noindex, nofollow, noarchive",
 };
 
+import { resolveAppEnvironment } from "@/lib/app-env";
+
 const PROD_DEFAULT_PLG_UPSTREAM_ORIGIN = "https://metrics.hussh.si";
 const PROD_ALLOWED_PLG_UPSTREAM_ORIGINS = new Set([
   "https://metrics.hussh.si",
@@ -31,9 +33,7 @@ const NON_PROD_ALLOWED_PLG_UPSTREAM_ORIGINS = new Set([
 ]);
 
 function resolveCanonicalOneOrigin(): string {
-  const appEnv = String(process.env.NEXT_PUBLIC_APP_ENV || "")
-    .trim()
-    .toLowerCase();
+  const appEnv = resolveAppEnvironment();
   if (appEnv === "production") return "https://one.hussh.ai";
   if (appEnv === "uat") return "https://uat.one.hussh.ai";
   return "https://dev.one.hussh.ai";

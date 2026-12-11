@@ -84,6 +84,7 @@ import {
   Search,
   Send,
   Smile,
+  DesktopIcon,
   MoonIcon,
   SunIcon,
   Plus,
@@ -449,7 +450,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const profileAvatarUrl = useEffectiveAvatarUrl({ fetchWhenCold: false });
   const ownerId = userId;
   const vault = useContext(VaultContext);
-  const { resolvedTheme, setTheme } = useTheme();
+  const { theme, resolvedTheme, setTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
   const router = useRouter();
   const requestedPersonRef = selection?.kind === "person" ? selection.ref : "";
@@ -1990,11 +1991,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ]}
     />
   );
+  const normalizedThemeMode: "light" | "system" | "dark" =
+    theme === "light" || theme === "dark" ? theme : "system";
+  const nextThemeMode: "light" | "system" | "dark" =
+    normalizedThemeMode === "light"
+      ? "system"
+      : normalizedThemeMode === "system"
+        ? "dark"
+        : "light";
   const themeToggle = (
-    <button type="button" className={styles.refreshButton}
-      aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
-      onClick={() => setTheme(isDark ? "light" : "dark")}>
-      {isDark ? <SunIcon className="h-5 w-5" aria-hidden="true" /> : <MoonIcon className="h-5 w-5" aria-hidden="true" />}
+    <button
+      type="button"
+      className={styles.refreshButton}
+      aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
+      onClick={() => setTheme(nextThemeMode)}
+    >
+      {normalizedThemeMode === "light" ? (
+        <SunIcon className="h-5 w-5" aria-hidden="true" />
+      ) : normalizedThemeMode === "dark" ? (
+        <MoonIcon className="h-5 w-5" aria-hidden="true" />
+      ) : (
+        <DesktopIcon className="h-5 w-5" aria-hidden="true" />
+      )}
     </button>
   );
   const profileAction = user ? <OpenProfileAction avatarUrl={profileAvatarUrl} displayName={user.displayName} /> : null;

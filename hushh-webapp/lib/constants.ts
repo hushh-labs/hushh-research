@@ -1,4 +1,6 @@
 // lib/constants.ts
+import { resolveAppEnvironment } from "@/lib/app-env";
+
 /**
  * Shared constants for Hussh PDA frontend
  */
@@ -65,7 +67,7 @@ export const API_CONFIG = {
     (process.env.NEXT_PUBLIC_BACKEND_URL || "").includes("localhost")
       ? (process.env.NEXT_PUBLIC_BACKEND_URL || "").replace("localhost", "10.0.2.2")
       : process.env.NEXT_PUBLIC_BACKEND_URL ||
-        (process.env.NEXT_PUBLIC_APP_ENV === "development"
+        (resolveAppEnvironment() === "development"
           ? "http://127.0.0.1:8000"
           : ""),
   /** SSE endpoint for consent notifications */

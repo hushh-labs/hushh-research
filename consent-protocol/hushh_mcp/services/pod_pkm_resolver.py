@@ -289,10 +289,18 @@ async def local_grounding(owner_user_id: str, *, log: Any = None) -> Optional[st
         return None
 
     lines: list[str] = []
+    model_blind_domains = {
+        "credentials",
+        "secrets",
+        "runtime_secrets",
+        "wallet",
+        "kyc_connector",
+        "kyc_workflow",
+    }
     for domain in domains:
-        # Saved sign-in information has a dedicated model-blind broker. Never
+        # Saved sign-in and secret domains have dedicated model-blind brokers. Never
         # reuse even a historical malformed plaintext index as agent grounding.
-        if str(domain).strip().lower() == "credentials":
+        if str(domain).strip().lower() in model_blind_domains:
             continue
         summary = (summaries.get(domain) or {}).get("readable_summary")
         if summary:
