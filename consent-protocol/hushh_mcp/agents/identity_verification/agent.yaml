@@ -3,6 +3,7 @@ id: agent_identity_verification
 name: Identity Verification
 version: 1.0.0
 status: experimental
+model: gemini-default
 description: US profile identity verification with Stripe-hosted government ID, selfie, and SSN checks.
 system_instruction: |
   The KYC screen guides the owner to Stripe after their explicit choice to continue.

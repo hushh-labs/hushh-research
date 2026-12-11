@@ -246,6 +246,8 @@ POST /api/pkm/memory/rewrite
 GET /api/one/answer-requests/runtime
 POST /api/one/answer-requests/{request_id}/pod-composition-receipt
 GET /api/one/finance/shares/active-recipients
+GET /api/one/identity-verification/status
+POST /api/one/identity-verification/session
 GET,PUT /api/one/plg/preferences
 GET,PUT /api/one/plg/attempt-email/preferences
 GET,POST /api/one/plg/attempt-email/unsubscribe
@@ -464,6 +466,7 @@ POST /api/one/plg/attempt-email/feedback-state
 POST /api/one/plg/attempt-email/feedback-apply
 POST /api/one/runtime/byoc/attach/retry
 POST /api/kai/gmail/webhook
+POST /api/one/identity-verification/webhook
 GET /api/one/agent-prompt
 POST /api/one/personal-agent/adopt
 POST /api/one/personal-agent/deprovision
