@@ -3,6 +3,7 @@
 # ruff: noqa: F811 -- existing isolated referral database fixture
 
 import base64
+import hashlib
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -36,6 +37,7 @@ WITNESS = "hussh-sentinel-vertex@hushh-pda-uat.iam.gserviceaccount.com"
 @pytest.fixture
 def witness(referral_database, monkeypatch):
     db = referral_database
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     _actor(db, "owner")
     key = ec.generate_private_key(ec.SECP256R1())
     public = base64.b64encode(
@@ -50,6 +52,7 @@ def witness(referral_database, monkeypatch):
         "pod_pubkey": "pod-public",
         "status": "provisioned",
         "deployment_target": "ace",
+        "backend": "ace",
         "placement_epoch": 2,
         "backend_metadata": {
             "serviceUid": "ace-pool-ha1_owner",
@@ -57,6 +60,19 @@ def witness(referral_database, monkeypatch):
         },
     }
     device = {"device_public_key": public, "platform": "web", "status": "active"}
+    row["backend_metadata"].update(
+        {
+            "tenancy": "hussh-hosted",
+            "hostedAceAdmission": {
+                "version": 1,
+                "environment": "uat",
+                "ownerId": "owner",
+                "ownerHash": "sha256:" + hashlib.sha256(b"owner").hexdigest(),
+                "hushhId": "ha1_owner",
+                "url": row["backend_metadata"]["url"],
+            },
+        }
+    )
     binding = make_pod_binding(
         row=row,
         user_id="owner",
@@ -81,11 +97,11 @@ def witness(referral_database, monkeypatch):
         c.connection.cursor().execute(
             (PROTOCOL_ROOT / "db/migrations/488_private_mail_completion_witness.sql").read_text()
         )
-        c.exec_driver_sql("""CREATE TABLE personal_agent_registry(user_id TEXT PRIMARY KEY,hushh_id TEXT,pod_key_id TEXT,pod_pubkey TEXT,status TEXT,deployment_target TEXT,placement_epoch BIGINT,backend_metadata JSONB);
+        c.exec_driver_sql("""CREATE TABLE personal_agent_registry(user_id TEXT PRIMARY KEY,hushh_id TEXT,pod_key_id TEXT,pod_pubkey TEXT,status TEXT,deployment_target TEXT,backend TEXT,placement_epoch BIGINT,backend_metadata JSONB);
         CREATE TABLE trusted_devices(user_id TEXT,device_id TEXT,device_public_key TEXT,platform TEXT,status TEXT,PRIMARY KEY(user_id,device_id));""")
         c.execute(
             text(
-                "INSERT INTO personal_agent_registry VALUES(:user_id,:hushh_id,:pod_key_id,:pod_pubkey,:status,:deployment_target,:placement_epoch,CAST(:metadata AS JSONB))"
+                "INSERT INTO personal_agent_registry VALUES(:user_id,:hushh_id,:pod_key_id,:pod_pubkey,:status,:deployment_target,:backend,:placement_epoch,CAST(:metadata AS JSONB))"
             ),
             {**row, "metadata": json.dumps(row["backend_metadata"])},
         )
