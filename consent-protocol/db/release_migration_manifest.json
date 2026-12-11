@@ -415,7 +415,8 @@
     "480_one_referral_activity_period.sql",
     "481_one_referral_presence.sql",
     "484_strict_optin_email_preferences.sql",
-    "485_mail_overview_scan_window.sql"
+    "485_mail_overview_scan_window.sql",
+    "486_scheduled_run_notifications.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -890,6 +891,7 @@
     "481_one_referral_presence.sql": "rollback/481_one_referral_presence.rollback.sql",
     "483_one_matrix_referral_period_reader.sql": "rollback/483_one_matrix_referral_period_reader.rollback.sql",
     "484_strict_optin_email_preferences.sql": "rollback/484_strict_optin_email_preferences.rollback.sql",
-    "485_mail_overview_scan_window.sql": "rollback/485_mail_overview_scan_window.rollback.sql"
+    "485_mail_overview_scan_window.sql": "rollback/485_mail_overview_scan_window.rollback.sql",
+    "486_scheduled_run_notifications.sql": "rollback/486_scheduled_run_notifications.rollback.sql"
   }
 }

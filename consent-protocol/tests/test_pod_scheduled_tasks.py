@@ -77,6 +77,21 @@ def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
         "revision": 3,
         "occurrence_id": occurrence,
     }
+    repair = SandboxScheduleOffer(
+        schedule_id=schedule_id,
+        revision=4,
+        occurrence_id=occurrence,
+        due_at=now + 60,
+        notice_only=True,
+    )
+    _, repair_task = sandbox_cloud_task(repair, placement=placement, now=now)
+    assert repair_task["name"].endswith(f"{occurrence}-notice-4")
+    assert json.loads(base64.b64decode(repair_task["httpRequest"]["body"])) == {
+        "schedule_id": schedule_id,
+        "revision": 4,
+        "occurrence_id": occurrence,
+        "notice_only": True,
+    }
     placement.url = edge + "/u/owner-b"
     with pytest.raises(ScheduleRefused, match="SCHEDULE_DELIVERY_REFUSED"):
         sandbox_cloud_task(offer, placement=placement, now=now)
@@ -292,6 +307,94 @@ def schedule_request(**changes):
     )
 
 
+@pytest.mark.parametrize("later_runs", [0, 5])
+async def test_lost_notice_ack_replays_the_notice_without_replaying_the_work(
+    scheduled_tasks,
+    monkeypatch,
+    later_runs,
+):
+    from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+    from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
+    from hushh_mcp.services.scheduled_run_notice import NOTICE_PATH
+
+    world = scheduled_tasks
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    monkeypatch.setenv("HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED", "true")
+    task = await world.runtime.create(
+        schedule_request(repeat="daily", authorization_expires_at=100000),
+        grant={"subject_id": "browser", "version": 1},
+    )
+    delivery = world.delivery.offer.await_args.args
+    publisher = ScheduledRunNotices(world.runtime.journal, world.delivery)
+    world.runtime.notices = publisher
+    payloads = []
+
+    def publish(self, path, **kwargs):
+        assert path == NOTICE_PATH
+        payloads.append(kwargs["json"])
+        return SimpleNamespace(status_code=503 if len(payloads) == 1 else 204)
+
+    monkeypatch.setattr(PodHubClient, "post", publish)
+    world.clock[0] = 1101
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def run_once(terms, occurrence, check):
+        entered.set()
+        await release.wait()
+        return "completed"
+
+    world.capability.run.side_effect = run_once
+    claimed = asyncio.create_task(world.runtime.run(*delivery[:3]))
+    await asyncio.wait_for(entered.wait(), 2)
+    try:
+        with pytest.raises(ScheduleRefused, match="SCHEDULE_NOTICE_AWAITING_SETTLEMENT"):
+            await world.runtime.run(*delivery[:3])
+        assert not payloads
+    finally:
+        release.set()
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_NOTICE_PUBLISH_UNAVAILABLE"):
+        await claimed
+    assert (await world.runtime.get(task["id"]))["last_run"]["state"] == "completed"
+    world.runtime.notices = None
+    for _ in range(later_runs):
+        world.clock[0] += 120
+        current = await world.runtime.get(task["id"])
+        await world.runtime.control(task["id"], current["revision"], "run_now", confirmed=True)
+        await world.runtime.run(*world.delivery.offer.await_args.args[:3])
+    if later_runs:
+        [current] = await world.runtime.list()
+        assert all(run["id"] != delivery[2] for run in current["recent_runs"])
+    world.runtime.notices = publisher
+    await world.log.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": "pod", "config": {"session_only_lockdown": True}},
+    )
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_LOCKDOWN_PAUSED"):
+        await world.runtime.run(task["id"], task["revision"], delivery[2], notice_only=True)
+    assert len(payloads) == 1
+    await world.log.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": "pod", "config": {"session_only_lockdown": False}},
+    )
+    await world.runtime.run(task["id"], task["revision"], delivery[2], notice_only=True)
+    assert world.capability.run.await_count == 1 + later_runs
+    assert (
+        payloads
+        == [
+            dict(
+                schedule_id=task["id"],
+                occurrence_id=delivery[2],
+                transition_id=delivery[2],
+                transition="finished",
+                settled_at=1101,
+            )
+        ]
+        * 2
+    )
+
+
 @pytest.mark.asyncio
 async def test_schedule_recovers_outbox_and_claims_once_before_effect(scheduled_tasks):
     from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
@@ -467,14 +570,30 @@ def test_schedule_calendar_coalesces_dst_and_missed_runs():
 
 
 @pytest.mark.parametrize(
-    ("repeat", "first", "weekdays", "following"),
+    ("repeat", "first", "weekdays", "following", "timezone", "monthly_rule"),
     [
-        ("weekly", "1970-01-02T09:00:00+00:00", [0, 4], "1970-01-05T09:00:00+00:00"),
-        ("monthly", "1970-01-31T09:00:00+00:00", None, "1970-03-31T09:00:00+00:00"),
+        ("weekly", "1970-01-02T09:00:00+00:00", [0, 4], "1970-01-05T09:00:00+00:00", "UTC", None),
+        ("monthly", "1970-01-31T09:00:00+00:00", None, "1970-03-31T09:00:00+00:00", "UTC", None),
+        (
+            "monthly",
+            "2027-01-31T09:00:00+00:00",
+            None,
+            "2027-02-28T09:00:00+00:00",
+            "UTC",
+            "last_day",
+        ),
+        (
+            "monthly",
+            "2028-01-31T23:15:00-08:00",
+            None,
+            "2028-02-29T23:15:00-08:00",
+            "America/Los_Angeles",
+            "last_day",
+        ),
     ],
 )
 async def test_recurring_schedule_retains_its_calendar_after_recovery(
-    scheduled_tasks, repeat, first, weekdays, following
+    scheduled_tasks, repeat, first, weekdays, following, timezone, monthly_rule
 ):
     from datetime import datetime
 
@@ -482,14 +601,22 @@ async def test_recurring_schedule_retains_its_calendar_after_recovery(
     following_at = int(datetime.fromisoformat(following).timestamp())
     world = scheduled_tasks
     world.clock[0] = first_at - 3600
+    world.check_grant.return_value = following_at + 3600
     request = schedule_request(
         repeat=repeat,
         weekdays=weekdays,
-        timezone="UTC",
+        timezone=timezone,
         first_run_at=first_at,
         authorization_expires_at=following_at + 3600,
     )
     task = await world.runtime.create(request, grant={"subject_id": "browser", "version": 1})
+    if monthly_rule:
+        # Exercise a future writer's sealed row before the create API accepts this rule.
+        def with_monthly_rule(rows):
+            row = rows[task["id"]]
+            return {**row, "revision": row["revision"] + 1, "monthly_rule": monthly_rule}
+
+        await world.runtime.journal.change(with_monthly_rule)
     delivery = world.delivery.offer.await_args.args
     world.clock[0] = first_at
     result = await world.build().run(*delivery[:3])
@@ -537,17 +664,17 @@ async def test_missed_delivery_recovers_only_the_approved_slot(
     world = scheduled_tasks
     first = 1100
     task = await world.runtime.create(
-        schedule_request(repeat=repeat, timezone="UTC", authorization_expires_at=900000),
+        schedule_request(
+            repeat=repeat,
+            timezone="UTC",
+            authorization_expires_at=900000,
+            missed_run_policy=policy,
+        ),
         grant={"subject_id": "browser", "version": 1},
     )
     original_delivery = world.delivery.offer.await_args.args
 
-    def persist_policy(rows):
-        row = rows[task["id"]]
-        row.update(missed_run_policy=policy, revision=row["revision"] + 1)
-        return row
-
-    await world.runtime.journal.change(persist_policy)
+    assert task["missed_run_policy"] == policy
     world.clock[0] = first + late_by
     recovered = world.build()
     result = await recovered.run(*original_delivery[:3])
@@ -567,6 +694,8 @@ async def test_missed_delivery_recovers_only_the_approved_slot(
 
 
 async def test_recovered_future_exceptions_preserve_preceding_and_following_runs(scheduled_tasks):
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
     world = scheduled_tasks
     day = 86400
     first = 1100
@@ -577,18 +706,48 @@ async def test_recovered_future_exceptions_preserve_preceding_and_following_runs
     )
     initial_delivery = world.delivery.offer.await_args.args
 
-    def persist_exceptions(rows):
-        row = rows[task["id"]]
-        row.update(
-            occurrence_overrides=[
-                {"original_run_at": first + day, "run_at": None},
-                {"original_run_at": first + 2 * day, "run_at": shifted},
-            ],
-            revision=row["revision"] + 1,
+    skipped = await world.runtime.control(
+        task["id"],
+        task["revision"],
+        "skip_occurrence",
+        confirmed=True,
+        original_run_at=first + day,
+    )
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_REVISION_CONFLICT"):
+        await world.runtime.control(
+            task["id"],
+            task["revision"],
+            "reschedule_occurrence",
+            confirmed=True,
+            original_run_at=first + 2 * day,
+            run_at=shifted,
         )
-        return row
-
-    await world.runtime.journal.change(persist_exceptions)
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_RESCHEDULE_OUTSIDE_OCCURRENCE"):
+        await world.runtime.control(
+            task["id"],
+            skipped["revision"],
+            "reschedule_occurrence",
+            confirmed=True,
+            original_run_at=first + 2 * day,
+            run_at=first + 3 * day,
+        )
+    edited = await world.runtime.control(
+        task["id"],
+        skipped["revision"],
+        "reschedule_occurrence",
+        confirmed=True,
+        original_run_at=first + 2 * day,
+        run_at=shifted,
+    )
+    assert edited["next_run_at"] == first
+    world.delivery.offer.assert_awaited_once()
+    options = await world.build().occurrence_options(task["id"])
+    assert options["revision"] == edited["revision"]
+    assert options["slots"][:3] == [
+        {"original_at": first, "effective_at": first},
+        {"original_at": first + 2 * day, "effective_at": shifted},
+        {"original_at": first + 3 * day, "effective_at": first + 3 * day},
+    ]
     world.clock[0] = first
     result = await world.build().run(*initial_delivery[:3])
     assert result["next_run_at"] == shifted
@@ -599,6 +758,23 @@ async def test_recovered_future_exceptions_preserve_preceding_and_following_runs
     assert result["next_run_at"] == first + 3 * day
     assert result["last_run"]["id"] == edited_delivery[2]
     assert world.capability.run.await_count == 2
+
+
+async def test_occurrence_options_include_every_authorized_day_across_dst(scheduled_tasks):
+    world = scheduled_tasks
+    first = int(datetime.fromisoformat("2025-03-08T09:00:00-08:00").timestamp())
+    world.clock[0] = first - 120
+    end = world.clock[0] + 366 * 86400
+    world.check_grant.return_value = end
+    task = await world.runtime.create(
+        schedule_request(repeat="daily", first_run_at=first, authorization_expires_at=end),
+        grant={"subject_id": "browser", "version": 1},
+    )
+    options = await world.build().occurrence_options(task["id"])
+    assert len(options["slots"]) == 367
+    assert options["slots"][-1]["effective_at"] == int(
+        datetime.fromisoformat("2026-03-09T09:00:00-07:00").timestamp()
+    )
 
 
 async def test_skip_next_fences_previous_delivery_and_preserves_the_series(scheduled_tasks):

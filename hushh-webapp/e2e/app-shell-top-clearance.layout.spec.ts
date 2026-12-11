@@ -312,8 +312,11 @@ test.describe("app shell top clearance", () => {
 async function writeLocationScrollFixture(params: {
   htmlClass: string;
   topInsetPx: number;
+  hasExtensionTabs?: boolean;
 }): Promise<string> {
   const css = await buildStylesheet(CANDIDATES);
+  const hasTabs = Boolean(params.hasExtensionTabs);
+  const extensionHeightPx = hasTabs ? 36 : 0;
   const offset = resolveSignedInShellContentOffset({
     shellVisible: true,
     routeLayoutMode: "standard",
@@ -329,12 +332,13 @@ async function writeLocationScrollFixture(params: {
   fs.writeFileSync(path.join(dir, "fixture.css"), css);
   fs.writeFileSync(
     path.join(dir, "fixture.html"),
-    `<!doctype html><html class="${params.htmlClass}" data-ambient-chrome-primed="true"><head><meta charset="utf-8">
+    `<!doctype html><html class="${params.htmlClass}" data-ambient-chrome-primed="true"${hasTabs ? ' data-top-shell-has-extension="true"' : ""}><head><meta charset="utf-8">
 <style>${productFontStyle()}</style>
 <link rel="stylesheet" href="fixture.css">
 <style>
   html {
     --top-chrome-collapse-px: 0px;
+    --top-shell-extension-h: ${extensionHeightPx}px;
     --app-system-safe-area-top: ${params.topInsetPx}px;
     --app-safe-area-top-effective: ${params.topInsetPx}px;
     --top-shell-safe-area: ${params.topInsetPx}px;
@@ -350,7 +354,7 @@ async function writeLocationScrollFixture(params: {
     <div data-app-top-bar style="position:fixed;inset-inline:0;top:0;z-index:50;">
       <div data-testid="app-top-shell-layout" style="position:relative;width:100%;min-height:var(--top-shell-reserved-height);">
         <div style="position:absolute;inset-inline:0;top:0;height:var(--top-shell-mask-visible-height);">
-          <div data-top-mask class="ambient-chrome-mask ambient-chrome-mask--top" style="height:100%;width:100%;"></div>
+          <div data-top-mask class="ambient-chrome-mask ambient-chrome-mask--top${hasTabs ? " ambient-chrome-mask--top-with-tabs" : ""}" style="height:100%;width:100%;"></div>
         </div>
       </div>
     </div>
@@ -358,7 +362,7 @@ async function writeLocationScrollFixture(params: {
       <div data-app-shell-top-spacer="true" aria-hidden></div>
       <main data-location-page class="app-page-shell" data-app-shell-width="reading">
         <div data-eyebrow-probe style="height:12px;width:100%;background:#ff00aa;"></div>
-        <div data-heavy-heading-probe style="margin-top:8px;height:40px;width:100%;background:#ff00aa;"></div>
+        <div data-heavy-heading-probe style="margin-top:8px;height:140px;width:100%;background:#ff00aa;"></div>
         <div style="height:1600px;"></div>
       </main>
     </div>
@@ -387,14 +391,21 @@ async function sampleScreenshotPixel(
       canvas.height = img.height;
       const ctx = canvas.getContext("2d")!;
       ctx.drawImage(img, 0, 0);
-      const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
+      const scaleX = img.width / window.innerWidth;
+      const scaleY = img.height / window.innerHeight;
+      const [r, g, b] = ctx.getImageData(
+        Math.round(px * scaleX),
+        Math.round(py * scaleY),
+        1,
+        1,
+      ).data;
       return [r, g, b] as [number, number, number];
     },
-    { base64: pngBase64, px: Math.round(x), py: Math.round(y) },
+    { base64: pngBase64, px: x, py: y },
   );
 }
 
-test.describe("top chrome scroll occlusion across web, iOS, and Android", () => {
+test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
   const PROFILES = [
     { name: "web light", htmlClass: "", topInsetPx: 0, width: 390 },
     { name: "web dark", htmlClass: "dark", topInsetPx: 0, width: 1280 },
@@ -404,88 +415,230 @@ test.describe("top chrome scroll occlusion across web, iOS, and Android", () => 
     { name: "Android blur-free dark", htmlClass: "native-android dark", topInsetPx: 36, width: 412 },
   ] as const;
 
+  for (const hasExtensionTabs of [false, true] as const) {
+    const shellLabel = hasExtensionTabs ? "attached-tab shell" : "plain shell";
+    for (const profile of PROFILES) {
+      test(`renders uniform 44px pixel-anchored dissolve on ${shellLabel} (${profile.name})`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width: profile.width, height: 844 });
+        await page.goto(
+          await writeLocationScrollFixture({
+            htmlClass: profile.htmlClass,
+            topInsetPx: profile.topInsetPx,
+            hasExtensionTabs,
+          }),
+        );
+        await awaitProductFont(page);
+
+        const geometry = await page.evaluate(() => {
+          const scrollRoot = document.querySelector<HTMLElement>('[data-app-scroll-root="true"]')!;
+          const eyebrow = document.querySelector<HTMLElement>("[data-eyebrow-probe]")!;
+          const heading = document.querySelector<HTMLElement>("[data-heavy-heading-probe]")!;
+          const mask = document.querySelector<HTMLElement>("[data-top-mask]")!;
+          const probe = document.createElement("div");
+          probe.style.cssText =
+            "position:absolute;visibility:hidden;background:var(--app-layout-surface,var(--background));height:var(--top-shell-mask-solid-height);";
+          document.querySelector("[data-app-shell-root]")!.appendChild(probe);
+          const solidHeight = probe.getBoundingClientRect().height;
+          const canvasBg = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          const rgbMatch = canvasBg.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
+          return {
+            solidHeight,
+            maskHeight: mask.getBoundingClientRect().height,
+            eyebrowTop: eyebrow.getBoundingClientRect().top,
+            headingTop: heading.getBoundingClientRect().top,
+            scrollRootMask: getComputedStyle(scrollRoot).maskImage,
+            canvasRgb: [rgbMatch[0] ?? 0, rgbMatch[1] ?? 0, rgbMatch[2] ?? 0] as [number, number, number],
+          };
+        });
+
+        // Scroll root must stay unmasked (render-performance contract).
+        expect(geometry.scrollRootMask).toBe("none");
+        // Both plain and attached-tab shells reserve the exact 22px trailing fade skirt.
+        expect(geometry.maskHeight).toBeCloseTo(geometry.solidHeight + 22, 1);
+
+        // At rest (scrollY = 0), the first row starts cleanly below the 22px skirt
+        // and renders at full magenta contrast with zero veil washout.
+        const restingEyebrowRgb = await sampleScreenshotPixel(
+          page,
+          profile.width / 2,
+          geometry.eyebrowTop + 6,
+        );
+        expect(restingEyebrowRgb[0]).toBeGreaterThan(245);
+        expect(restingEyebrowRgb[1]).toBeLessThan(15);
+        expect(restingEyebrowRgb[2]).toBeGreaterThan(160);
+
+        // Scroll the 140px magenta block so it spans continuously from above
+        // the dissolve start (`maskHeight - 44`) past the bottom of the skirt (`maskHeight`).
+        const dissolveStartY = Math.max(profile.topInsetPx, geometry.maskHeight - 44);
+        await page.evaluate(
+          ({ headingTop, targetTop }) => {
+            const scrollRoot = document.querySelector<HTMLElement>('[data-app-scroll-root="true"]')!;
+            scrollRoot.scrollTop = Math.max(0, headingTop - targetTop);
+          },
+          { headingTop: geometry.headingTop, targetTop: Math.max(0, dissolveStartY - 36) },
+        );
+
+        // 1. Above the 44px dissolve window (status-bar safe area and upper header),
+        //    zero magenta pixels may bleed through on Web, iOS, or blur-free Android.
+        const upperOpaqueY = Math.max(4, dissolveStartY - 8);
+        const upperRgb = await sampleScreenshotPixel(
+          page,
+          profile.width / 2,
+          upperOpaqueY,
+        );
+        for (const ch of [0, 1, 2] as const) {
+          expect(
+            Math.abs(upperRgb[ch] - geometry.canvasRgb[ch]),
+            `${shellLabel} ${profile.name} channel ${ch} bled through at y=${upperOpaqueY} (got ${upperRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
+          ).toBeLessThanOrEqual(3);
+        }
+
+        // 2. At the bottom edge of the active control/tab row (midpoint of the 44px
+        //    dissolve window), the pixel must be smoothly mid-dissolve (neither a
+        //    100% opaque hard cutoff nor raw unmasked #ff00aa).
+        const midDissolveRgb = await sampleScreenshotPixel(
+          page,
+          profile.width / 2,
+          geometry.solidHeight,
+        );
+        const redDeltaFromCanvas = Math.abs(midDissolveRgb[0] - geometry.canvasRgb[0]);
+        const greenDeltaFromCanvas = Math.abs(midDissolveRgb[1] - geometry.canvasRgb[1]);
+        const maxChannelShift = Math.max(redDeltaFromCanvas, greenDeltaFromCanvas);
+        expect(
+          maxChannelShift,
+          `${shellLabel} ${profile.name} had a hard opaque wall instead of mid-dissolve at y=${geometry.solidHeight} (got ${midDissolveRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
+        ).toBeGreaterThan(25);
+        // In light mode green shifts from ~247 toward 0; in dark mode red shifts from ~14 toward 255.
+        const distanceFromRawMagenta =
+          Math.abs(midDissolveRgb[0] - 255) + Math.abs(midDissolveRgb[1] - 0);
+        expect(
+          distanceFromRawMagenta,
+          `${shellLabel} ${profile.name} was completely unmasked at y=${geometry.solidHeight} (got ${midDissolveRgb.join(",")})`,
+        ).toBeGreaterThan(45);
+
+        // 3. Immediately past the 22px trailing skirt, content is 100% un-occluded.
+        const belowSkirtRgb = await sampleScreenshotPixel(
+          page,
+          profile.width / 2,
+          geometry.maskHeight + 6,
+        );
+        expect(belowSkirtRgb[0]).toBeGreaterThan(245);
+        expect(belowSkirtRgb[1]).toBeLessThan(15);
+        expect(belowSkirtRgb[2]).toBeGreaterThan(160);
+      });
+    }
+  }
+
   for (const profile of PROFILES) {
-    test(`occludes scrolled Location heading behind top chrome on ${profile.name}`, async ({
+    test(`Agent One Chat header matches compact top-bar dissolve length without character-height overshoot (${profile.name})`, async ({
       page,
     }) => {
-      await page.setViewportSize({ width: profile.width, height: 844 });
-      await page.goto(
-        await writeLocationScrollFixture({
-          htmlClass: profile.htmlClass,
-          topInsetPx: profile.topInsetPx,
-        }),
+      const css = await buildStylesheet(CANDIDATES);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "one-chat-top-dissolve-"));
+      fs.writeFileSync(path.join(dir, "fixture.css"), css);
+      fs.writeFileSync(
+        path.join(dir, "fixture.html"),
+        `<!doctype html><html class="${profile.htmlClass}"><head><meta charset="utf-8">
+<style>${productFontStyle()}</style>
+<link rel="stylesheet" href="fixture.css">
+<style>
+  :root {
+    --app-safe-area-top-effective: ${profile.topInsetPx}px;
+    --one-chat-canvas: var(--app-layout-surface, var(--background));
+  }
+  body {
+    margin: 0;
+    background: var(--one-chat-canvas);
+  }
+</style></head>
+<body>
+  <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:fixed;inset:0;overflow:hidden;">
+    <header class="agent-chat-header" data-one-centered-header="true"></header>
+    <div data-one-transcript-viewport="true" style="height:100%;overflow-y:auto;">
+      <div role="region">
+        <div data-chat-probe style="height:180px;width:100%;background:#ff00aa;"></div>
+        <div style="height:1600px;"></div>
+      </div>
+    </div>
+  </section>
+</body></html>`,
       );
+      await page.setViewportSize({ width: profile.width, height: 844 });
+      await page.goto(`file://${path.join(dir, "fixture.html")}`);
       await awaitProductFont(page);
 
       const geometry = await page.evaluate(() => {
-        const scrollRoot = document.querySelector<HTMLElement>('[data-app-scroll-root="true"]')!;
-        const eyebrow = document.querySelector<HTMLElement>("[data-eyebrow-probe]")!;
-        const heading = document.querySelector<HTMLElement>("[data-heavy-heading-probe]")!;
-        const topShell = document.querySelector<HTMLElement>('[data-testid="app-top-shell-layout"]')!;
-        const probe = document.createElement("div");
-        probe.style.cssText =
-          "position:absolute;visibility:hidden;background:var(--app-layout-surface,var(--background));height:var(--top-shell-mask-solid-height);";
-        document.querySelector("[data-app-shell-root]")!.appendChild(probe);
-        const solidHeight = probe.getBoundingClientRect().height;
-        const canvasBg = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        const rgbMatch = canvasBg.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
+        const header = document.querySelector<HTMLElement>(".agent-chat-header")!;
+        const viewport = document.querySelector<HTMLElement>('[data-one-transcript-viewport="true"]')!;
+        const chatProbe = document.querySelector<HTMLElement>("[data-chat-probe]")!;
+        const beforeStyle = getComputedStyle(header, "::before");
+        const afterStyle = getComputedStyle(header, "::after");
+        const canvasProbe = document.createElement("div");
+        canvasProbe.style.cssText =
+          "position:absolute;visibility:hidden;background:var(--one-chat-canvas);";
+        document.body.appendChild(canvasProbe);
+        const rgbMatch =
+          getComputedStyle(canvasProbe).backgroundColor.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
+        canvasProbe.remove();
         return {
-          solidHeight,
-          topShellHeight: topShell.getBoundingClientRect().height,
-          eyebrowTop: eyebrow.getBoundingClientRect().top,
-          headingTop: heading.getBoundingClientRect().top,
-          scrollRootMask: getComputedStyle(scrollRoot).maskImage,
+          headerHeight: header.getBoundingClientRect().height,
+          maskHeight: parseFloat(beforeStyle.height),
+          afterContent: afterStyle.content,
+          probeTop: chatProbe.getBoundingClientRect().top,
+          scrollTop: viewport.scrollTop,
           canvasRgb: [rgbMatch[0] ?? 0, rgbMatch[1] ?? 0, rgbMatch[2] ?? 0] as [number, number, number],
         };
       });
 
-      // Scroll root must stay unmasked (render-performance contract).
-      expect(geometry.scrollRootMask).toBe("none");
+      const expectedBarHeight = profile.width >= 640 ? 63 : 56;
+      const expectedSafeTop = profile.htmlClass.includes("native-ios")
+        ? Math.max(64, profile.topInsetPx)
+        : profile.topInsetPx;
+      expect(geometry.headerHeight).toBeCloseTo(expectedBarHeight + expectedSafeTop, 1);
+      // Must equal compact top-bar + 22px skirt (never 156px or 168px character height).
+      expect(geometry.maskHeight).toBeCloseTo(expectedBarHeight + 22 + expectedSafeTop, 1);
+      expect(geometry.afterContent === "none" || geometry.afterContent === '""' === false).toBe(true);
 
-      // At rest (scrollY = 0), Location's compact eyebrow starts cleanly below
-      // the feather and must render at full magenta contrast with zero veil washout.
-      const restingEyebrowRgb = await sampleScreenshotPixel(
+      const dissolveStartY = Math.max(expectedSafeTop, geometry.maskHeight - 44);
+      await page.evaluate(
+        ({ probeTop, targetTop }) => {
+          const viewport = document.querySelector<HTMLElement>('[data-one-transcript-viewport="true"]')!;
+          viewport.scrollTop = Math.max(0, probeTop - targetTop);
+        },
+        { probeTop: geometry.probeTop, targetTop: Math.max(0, dissolveStartY - 36) },
+      );
+
+      const upperOpaqueY = Math.max(4, dissolveStartY - 8);
+      const upperRgb = await sampleScreenshotPixel(page, profile.width / 2, upperOpaqueY);
+      for (const ch of [0, 1, 2] as const) {
+        expect(Math.abs(upperRgb[ch] - geometry.canvasRgb[ch])).toBeLessThanOrEqual(3);
+      }
+
+      const midDissolveRgb = await sampleScreenshotPixel(
         page,
         profile.width / 2,
-        geometry.eyebrowTop + 6,
+        geometry.headerHeight,
       );
-      expect(restingEyebrowRgb[0]).toBeGreaterThan(245);
-      expect(restingEyebrowRgb[1]).toBeLessThan(15);
-      expect(restingEyebrowRgb[2]).toBeGreaterThan(160);
-
-      // Scroll the heavy heading directly behind the middle of the top header
-      // row (where "Location > Share location" sits).
-      const headerRowMidY = geometry.solidHeight - 28;
-      await page.evaluate(
-        ({ headingTop, targetY }) => {
-          const scrollRoot = document.querySelector<HTMLElement>('[data-app-scroll-root="true"]')!;
-          scrollRoot.scrollTop = Math.max(0, headingTop - targetY + 12);
-        },
-        { headingTop: geometry.headingTop, targetY: headerRowMidY },
+      const maxChannelShift = Math.max(
+        Math.abs(midDissolveRgb[0] - geometry.canvasRgb[0]),
+        Math.abs(midDissolveRgb[1] - geometry.canvasRgb[1]),
       );
+      expect(maxChannelShift).toBeGreaterThan(25);
+      expect(
+        Math.abs(midDissolveRgb[0] - 255) + Math.abs(midDissolveRgb[1] - 0),
+      ).toBeGreaterThan(45);
 
-      // Sample directly over the breadcrumb band and near the bottom of the
-      // interactive controls: zero magenta heading pixels may bleed through.
-      for (const sampleY of [headerRowMidY, geometry.solidHeight - 8]) {
-        const renderedRgb = await sampleScreenshotPixel(
-          page,
-          profile.width / 2,
-          sampleY,
-        );
-        expect(
-          Math.abs(renderedRgb[0] - geometry.canvasRgb[0]),
-          `${profile.name} red channel bled through at y=${sampleY} (got ${renderedRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
-        ).toBeLessThanOrEqual(2);
-        expect(
-          Math.abs(renderedRgb[1] - geometry.canvasRgb[1]),
-          `${profile.name} green channel bled through at y=${sampleY} (got ${renderedRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
-        ).toBeLessThanOrEqual(2);
-        expect(
-          Math.abs(renderedRgb[2] - geometry.canvasRgb[2]),
-          `${profile.name} blue channel bled through at y=${sampleY} (got ${renderedRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
-        ).toBeLessThanOrEqual(2);
-      }
+      const belowSkirtRgb = await sampleScreenshotPixel(
+        page,
+        profile.width / 2,
+        geometry.maskHeight + 6,
+      );
+      expect(belowSkirtRgb[0]).toBeGreaterThan(245);
+      expect(belowSkirtRgb[1]).toBeLessThan(15);
+      expect(belowSkirtRgb[2]).toBeGreaterThan(160);
     });
   }
 });

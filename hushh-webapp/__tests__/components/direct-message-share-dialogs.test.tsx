@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Hussh
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  DirectMessageInfoRequestLauncher,
+  DirectMessageLocationShareDialog,
+  DirectMessageWalletShareDialog,
+} from "@/components/direct-messages/direct-message-share-request-dialogs";
+import {
+  formatInfoRequestReference,
+  formatLocationShareReference,
+} from "@/lib/direct-messages/shared-content-contract";
+import { PersonProfileService } from "@/lib/services/person-profile-service";
+import { OneLocationService } from "@/lib/one-location/service";
+import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
+import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
+import { WalletService, type WalletCardSummary } from "@/lib/services/wallet-service";
+import { WalletCardAccessService } from "@/lib/services/wallet-card-access-service";
+import { prepareTemporaryCardShares } from "@/lib/services/wallet-card-share-service";
+
+const mockAuthState = vi.hoisted(() => ({
+  user: { getIdToken: vi.fn(async () => "firebase-id-token") },
+  userId: "user-owner",
+}));
+
+const mockVaultState = vi.hoisted(() => ({
+  isVaultUnlocked: true,
+  vaultKey: "test-vault-key",
+  vaultOwnerToken: "test-vault-token",
+}));
+
+const mockInfoRequestHook = vi.hoisted(() => ({
+  available: true,
+  pending: false,
+  error: null as string | null,
+  submitWithReceipt: vi.fn(),
+}));
+
+const mockLocationSettings = vi.hoisted(() => ({
+  settings: {
+    precision: "approximate" as "precise" | "approximate",
+    sharing_state: "on" as "on" | "off" | "paused",
+  },
+}));
+
+vi.mock("@/hooks/use-auth", () => ({
+  useAuth: () => mockAuthState,
+}));
+
+vi.mock("@/lib/vault/vault-context", () => ({
+  useVault: () => mockVaultState,
+}));
+
+vi.mock("@/lib/consent/use-person-information-request", () => ({
+  usePersonInformationRequest: () => mockInfoRequestHook,
+}));
+
+vi.mock("@/components/consent/information-request-price", () => ({
+  InformationRequestPriceReview: () => null,
+}));
+
+vi.mock("@/lib/location/account-settings", () => ({
+  useLocationAccountSettings: () => mockLocationSettings,
+}));
+
+vi.mock("@/lib/one-location/encryption", () => ({
+  encryptLocationForRecipient: vi.fn(async () => ({
+    ciphertext: "enc-loc-ciphertext",
+    iv: "enc-iv",
+    tag: "enc-tag",
+    ephemeralPublicKeyJwk: { kty: "EC", crv: "P-256", x: "x", y: "y" },
+    recipientKeyId: "peer-key-1",
+    algorithm: "ECDH-ES+A256GCM",
+    version: 1,
+    capturedAt: "2026-12-10T08:00:00Z",
+    metadata: {},
+  })),
+}));
+
+vi.mock("@/lib/services/wallet-card-share-service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/services/wallet-card-share-service")>();
+  return {
+    ...actual,
+    prepareTemporaryCardShares: vi.fn(),
+  };
+});
+
+const UUID_V7_BUNDLE = "0194f1a2-7b3c-7def-8123-456789abcdef";
+const UUID_V7_GRANT = "0194f1a2-7b3c-7def-9456-456789abcdef";
+
+function buildCardSummary(overrides: Partial<WalletCardSummary> & { cardId: string }): WalletCardSummary {
+  return {
+    nickname: "Test Card",
+    brand: "visa",
+    last4: "4242",
+    expiryMonth: 12,
+    expiryYear: 2028,
+    issuingRegion: "US",
+    createdAt: "2026-12-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    OneLocationStateResource.discardAll();
+    mockVaultState.isVaultUnlocked = true;
+    mockVaultState.vaultKey = "test-vault-key";
+    mockVaultState.vaultOwnerToken = "test-vault-token";
+    mockInfoRequestHook.available = true;
+    mockInfoRequestHook.pending = false;
+    mockInfoRequestHook.error = null;
+    mockLocationSettings.settings = {
+      precision: "approximate",
+      sharing_state: "on",
+    };
+  });
+
+  afterEach(() => {
+    cleanup();
+    OneLocationStateResource.discardAll();
+  });
+
+  it("reuses the created info-request bundle on retry and displays a visible error when posting the chat card fails", async () => {
+    vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({
+      personRef: "peer-ref-1",
+      displayName: "Bob",
+      requestableScopes: [
+        {
+          scopeRef: "profile.email",
+          label: "Work email",
+          sensitivity: "Standard",
+          wildcard: false,
+        },
+      ],
+    } as Awaited<ReturnType<typeof PersonProfileService.getViewer>>);
+
+    mockInfoRequestHook.submitWithReceipt.mockResolvedValue({
+      bundle: { bundleId: UUID_V7_BUNDLE },
+    });
+
+    const onSendOpaqueMessage = vi
+      .fn<(content: string, clientMessageId: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("Temporary thread delivery failure"))
+      .mockResolvedValueOnce(undefined);
+    const onOpenChange = vi.fn();
+
+    render(
+      <DirectMessageInfoRequestLauncher
+        open={true}
+        onOpenChange={onOpenChange}
+        peerPersonRef="peer-ref-1"
+        peerDisplayName="Bob"
+        onSendOpaqueMessage={onSendOpaqueMessage}
+      />,
+    );
+
+    const purposeInput = await screen.findByTestId("dm-info-request-purpose");
+    await screen.findByTestId("dm-info-request-scope-row-profile.email");
+
+    fireEvent.change(purposeInput, {
+      target: { value: "Need your work email to send the signed agreement." },
+    });
+
+    const submitButton = screen.getByRole("button", { name: /Send request/i });
+    await waitFor(() => {
+      expect((submitButton as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    // Attempt 1: bundle creation succeeds, opaque DM post fails -> visible error shown, dialog stays open.
+    fireEvent.click(submitButton);
+    await waitFor(() => {
+      expect(screen.getByTestId("dm-info-request-send-error").textContent).toContain(
+        "Temporary thread delivery failure",
+      );
+    });
+    expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledTimes(1);
+    expect(onSendOpaqueMessage).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    const [firstToken, firstClientMsgId] = onSendOpaqueMessage.mock.calls[0]!;
+    expect(firstToken).toBe(formatInfoRequestReference(UUID_V7_BUNDLE));
+
+    // Attempt 2 (retry with unchanged draft): MUST NOT create a duplicate bundle; reuses bundleId + clientMessageId.
+    fireEvent.click(submitButton);
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+    expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledTimes(1);
+    expect(onSendOpaqueMessage).toHaveBeenCalledTimes(2);
+    expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
+  });
+
+  it("shares encrypted live location in-thread with persisted precision and idempotent retry without redirecting", async () => {
+    vi.spyOn(OneLocationService, "listRecipientsPage").mockResolvedValue({
+      items: [
+        {
+          userId: "user-peer",
+          publicPersonRef: "peer-ref-1",
+          displayName: "Bob",
+          canReceiveLocation: true,
+          keyId: "peer-key-1",
+          publicKeyJwk: { kty: "EC", crv: "P-256", x: "x", y: "y" },
+        },
+      ],
+      page: 1,
+      limit: 50,
+      hasMore: false,
+      total: 1,
+    } as Awaited<ReturnType<typeof OneLocationService.listRecipientsPage>>);
+
+    vi.spyOn(OneLocationService, "captureCurrentPosition").mockResolvedValue({
+      latitude: 37.7749,
+      longitude: -122.4194,
+      accuracyMeters: 12,
+      capturedAt: "2026-12-10T08:00:00Z",
+    });
+
+    const createGrantSpy = vi
+      .spyOn(OneLocationService, "createGrantWithEnvelope")
+      .mockResolvedValue({
+        grant: {
+          id: UUID_V7_GRANT,
+          ownerUserId: "user-owner",
+          recipientUserId: "user-peer",
+          recipientKeyId: "peer-key-1",
+          status: "active",
+          consentScope: "location.live",
+          capabilityScopes: [],
+          durationMode: "timed",
+          durationHours: 1,
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+      } as Awaited<ReturnType<typeof OneLocationService.createGrantWithEnvelope>>);
+
+    const onSendOpaqueMessage = vi
+      .fn<(content: string, clientMessageId: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("Message post dropped"))
+      .mockResolvedValueOnce(undefined);
+    const onOpenChange = vi.fn();
+
+    render(
+      <DirectMessageLocationShareDialog
+        open={true}
+        onOpenChange={onOpenChange}
+        peerPersonRef="peer-ref-1"
+        peerDisplayName="Bob"
+        onSendOpaqueMessage={onSendOpaqueMessage}
+      />,
+    );
+
+    const submitButton = await screen.findByTestId("dm-location-share-submit");
+    await waitFor(() => {
+      expect((submitButton as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    fireEvent.click(submitButton);
+    await waitFor(() => {
+      expect(screen.getByTestId("dm-location-share-error").textContent).toContain(
+        "Message post dropped",
+      );
+    });
+    expect(encryptLocationForRecipient).toHaveBeenCalledTimes(1);
+    expect(createGrantSpy).toHaveBeenCalledTimes(1);
+    expect(createGrantSpy.mock.calls[0]![0]).toMatchObject({
+      recipientUserId: "user-peer",
+      recipientKeyId: "peer-key-1",
+      shareKind: "share",
+      durationMode: "timed",
+      durationHours: 1,
+      envelope: expect.objectContaining({
+        publicationContext: "private_foreground",
+        metadata: expect.objectContaining({ precision: "approximate" }),
+      }),
+    });
+
+    const [firstToken, firstClientMsgId] = onSendOpaqueMessage.mock.calls[0]!;
+    expect(firstToken).toBe(formatLocationShareReference(UUID_V7_GRANT));
+
+    // Retry reuses grantId and clientMessageId without calling createGrantWithEnvelope again.
+    fireEvent.click(submitButton);
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+    expect(createGrantSpy).toHaveBeenCalledTimes(1);
+    expect(onSendOpaqueMessage).toHaveBeenCalledTimes(2);
+    expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
+  });
+
+  it("enforces Plane C VaultItemGovernance.shareable === true in Wallet share dialog and never offers private cards", async () => {
+    vi.spyOn(WalletService, "listCardSummaries").mockResolvedValue([
+      buildCardSummary({
+        cardId: "card-default-private",
+        nickname: "Private Corporate Amex",
+        brand: "amex",
+        last4: "1001",
+        governance: undefined,
+      }),
+      buildCardSummary({
+        cardId: "card-explicit-private",
+        nickname: "Secret Debit Card",
+        brand: "mastercard",
+        last4: "2002",
+        governance: {
+          shareable: false,
+          retention: "forever",
+          updatedAt: "2026-12-01T00:00:00Z",
+        },
+      }),
+      buildCardSummary({
+        cardId: "card-shareable-1",
+        nickname: "Shared Travel Visa",
+        brand: "visa",
+        last4: "4242",
+        governance: {
+          shareable: true,
+          retention: "forever",
+          updatedAt: "2026-12-01T00:00:00Z",
+        },
+      }),
+    ]);
+
+    vi.spyOn(WalletCardAccessService, "state").mockResolvedValue({
+      eligible: true,
+      grants: [],
+    } as unknown as Awaited<ReturnType<typeof WalletCardAccessService.state>>);
+
+    const encryptedPayload = {
+      "peer-ref-1": {
+        recipientKeyId: "k1",
+        ciphertext: "enc-card",
+        iv: "iv",
+        tag: "tag",
+        wrappedKey: "wk",
+        algorithm: "AES-256-GCM",
+        version: 1,
+      },
+    };
+    vi.mocked(prepareTemporaryCardShares).mockResolvedValue(
+      encryptedPayload as unknown as Awaited<ReturnType<typeof prepareTemporaryCardShares>>,
+    );
+
+    const shareSpy = vi.spyOn(WalletCardAccessService, "share").mockResolvedValue({
+      grants: [{ id: UUID_V7_GRANT }],
+    } as unknown as Awaited<ReturnType<typeof WalletCardAccessService.share>>);
+
+    const onShared = vi.fn();
+    const onOpenChange = vi.fn();
+
+    render(
+      <DirectMessageWalletShareDialog
+        open={true}
+        onOpenChange={onOpenChange}
+        peerPersonRef="peer-ref-1"
+        peerDisplayName="Bob"
+        onShared={onShared}
+      />,
+    );
+
+    await screen.findByTestId("dm-wallet-share-card-card-shareable-1");
+
+    // Non-shareable cards MUST never be rendered or offered.
+    expect(screen.queryByTestId("dm-wallet-share-card-card-default-private")).toBeNull();
+    expect(screen.queryByTestId("dm-wallet-share-card-card-explicit-private")).toBeNull();
+    expect(screen.queryByText("Private Corporate Amex")).toBeNull();
+    expect(screen.queryByText("Secret Debit Card")).toBeNull();
+
+    const submitButton = screen.getByTestId("dm-wallet-share-submit");
+    expect((submitButton as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(submitButton);
+    await waitFor(() => {
+      expect(onShared).toHaveBeenCalledWith(UUID_V7_GRANT);
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
+    expect(prepareTemporaryCardShares).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-owner" }),
+      "card-shareable-1",
+      ["peer-ref-1"],
+    );
+    expect(shareSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-owner" }),
+      "card-shareable-1",
+      ["peer-ref-1"],
+      15,
+      expect.any(String),
+      encryptedPayload,
+    );
+  });
+
+  it("blocks Wallet sharing fail-closed when all saved cards are private (shareable: false)", async () => {
+    vi.spyOn(WalletService, "listCardSummaries").mockResolvedValue([
+      buildCardSummary({
+        cardId: "card-only-private",
+        nickname: "Personal Visa",
+        last4: "9999",
+        governance: {
+          shareable: false,
+          retention: "forever",
+          updatedAt: "2026-12-01T00:00:00Z",
+        },
+      }),
+    ]);
+
+    const shareSpy = vi.spyOn(WalletCardAccessService, "share");
+
+    render(
+      <DirectMessageWalletShareDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        peerPersonRef="peer-ref-1"
+        peerDisplayName="Bob"
+        onShared={vi.fn()}
+      />,
+    );
+
+    const emptyNotice = await screen.findByTestId("dm-wallet-share-empty");
+    expect(emptyNotice.textContent).toContain("private by default");
+    expect(screen.queryByText("Personal Visa")).toBeNull();
+
+    const submitButton = screen.getByTestId("dm-wallet-share-submit") as HTMLButtonElement;
+    expect(submitButton.disabled).toBe(true);
+    expect(shareSpy).not.toHaveBeenCalled();
+  });
+});

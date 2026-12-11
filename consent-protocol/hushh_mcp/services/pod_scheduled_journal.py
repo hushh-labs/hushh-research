@@ -30,6 +30,7 @@ class SettledOccurrence:
     occurrence_id: str
     checkpoint_row: dict | None = field(default=None, repr=False)
     state: str | None = None
+    receipt: dict | None = field(default=None, repr=False)
 
 
 class ScheduledTaskJournal:
@@ -45,6 +46,16 @@ class ScheduledTaskJournal:
     async def check(self) -> None:
         await self.access.check()
         await self.log.require_open()
+
+    def _require_background_access(self, records: list[dict]) -> None:
+        if config_from_records(records, hushh_id=self.access.pod_id).session_only_lockdown:
+            raise ScheduleRefused(LOCKDOWN_PAUSED)
+
+    async def check_background(self) -> None:
+        await self.check()
+        records, _ = await self._read_history()
+        self._require_background_access(records)
+        await self.check()
 
     async def _read_history(self) -> tuple[list[dict], int]:
         # Every read still verifies the live head and any new records. Retain
@@ -82,11 +93,8 @@ class ScheduledTaskJournal:
     ) -> tuple[dict[str, dict], int]:
         await self.check()
         records, sequence = await self._read_history()
-        if (
-            background
-            and config_from_records(records, hushh_id=self.access.pod_id).session_only_lockdown
-        ):
-            raise ScheduleRefused(LOCKDOWN_PAUSED)
+        if background:
+            self._require_background_access(records)
         rows: dict[str, dict] = {}
         for record in records:
             if record.get("kind") != KIND:
@@ -108,6 +116,14 @@ class ScheduledTaskJournal:
                 raise ScheduleRefused("SCHEDULE_RECOVERY_INVALID")
             rows[row["id"]] = row
             run = row["last_run"]
+            if (
+                settled_occurrence
+                and row["id"] == settled_occurrence.schedule_id
+                and run
+                and run["id"] == settled_occurrence.occurrence_id
+                and row["incarnation"] == self.access.incarnation
+            ):
+                settled_occurrence.receipt = run
             if settled_occurrence and row["id"] == settled_occurrence.schedule_id and previous:
                 before = previous["last_run"]
                 if (
@@ -221,6 +237,8 @@ class ScheduledTaskJournal:
         }
         if row.get("weekdays") is not None:
             result["weekdays"] = row["weekdays"]
+        if row.get("missed_run_policy") is not None:
+            result["missed_run_policy"] = row["missed_run_policy"]
         result["run_now_pending"] = row.get("regular_run_at") is not None and row["state"] in {
             "pending_delivery",
             "scheduled",

@@ -8,7 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
-import { ONE_TASK_TEMPLATE, SCHEDULE_WEEKDAYS, type PodScheduledTasksClient, type ScheduleRepeat, type ScheduledTask, type ScheduledTasksStatus } from "@/lib/services/pod-scheduled-tasks";
+import { ONE_TASK_TEMPLATE, SCHEDULE_WEEKDAYS, type MissedRunPolicy, type PodScheduledTasksClient, type ScheduleRepeat, type ScheduledTask, type ScheduledTasksStatus } from "@/lib/services/pod-scheduled-tasks";
+import { MissedRunField } from "./missed-run-field";
 
 type Terms = Parameters<PodScheduledTasksClient["scheduleOne"]>[0];
 type RepeatChoice = ScheduleRepeat | "selected-weekdays";
@@ -24,6 +25,7 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
   const [when, setWhen] = useState("");
   const repeatId = useId();
   const [repeat, setRepeat] = useState<RepeatChoice>("once");
+  const [missedRunPolicy, setMissedRunPolicy] = useState<MissedRunPolicy>("skip");
   const [weekdays, setWeekdays] = useState([0, 1, 2, 3, 4]);
   const [ends, setEnds] = useState("");
   const [message, setMessage] = useState("");
@@ -77,7 +79,11 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
       approved.current = {
         title: title.trim(), goal: goal.trim(), runAt, expiresAt, timezone, requestId: crypto.randomUUID(),
         ...(cadence !== "once" ? {
-          recurrence: { repeat: cadence, ...(selectedWeekdays ? { weekdays } : {}) },
+          recurrence: {
+            repeat: cadence,
+            ...(selectedWeekdays ? { weekdays } : {}),
+            ...(status.recurrence_controls_available ? { missedRunPolicy } : {}),
+          },
         } : {}),
       };
     }
@@ -156,6 +162,9 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
                 <span className="text-xs text-muted-foreground">Approved access ends {new Date(status.authorization_limit_at * 1000).toLocaleString()}.</span>
               ) : null}
             </label>
+          )}
+          {repeating && status.recurrence_controls_available && (
+            <MissedRunField value={missedRunPolicy} onChange={setMissedRunPolicy} disabled={busy || retrying} />
           )}
           {message && <p role="alert" className="text-sm text-muted-foreground">{message}</p>}
           <DialogFooter>

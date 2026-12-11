@@ -187,6 +187,7 @@ describe("TodoListPage row actions", () => {
       const available = {
         available: true, code: null, authorization_limit_at: 2_200_000_000,
         templates: [ONE_TASK_TEMPLATE], repeat_modes: ["once", "daily", "monthly"] as ("once" | "daily" | "monthly")[],
+        recurrence_controls_available: repeat === "monthly",
       };
       status.mockResolvedValueOnce({ ...available, tasks: [] }).mockResolvedValue({ ...available, tasks: [task] });
       const schedule = vi.spyOn(PodScheduledTasksClient.prototype, "scheduleOne")
@@ -204,6 +205,8 @@ describe("TodoListPage row actions", () => {
         fireEvent.click(await screen.findByRole("option", { name: repeat === "daily" ? "Daily" : "Monthly" }));
         if (repeat === "monthly") {
           expect(within(dialog).getByText("Months without the selected date are skipped.")).toBeVisible();
+          fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Missed runs" }), { key: "ArrowDown" });
+          fireEvent.click(await screen.findByRole("option", { name: "Run latest once" }));
         }
         fireEvent.change(within(dialog).getByLabelText(/End at/), { target: { value: "2031-01-18T12:00" } });
       }
@@ -217,7 +220,7 @@ describe("TodoListPage row actions", () => {
       expect(schedule.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ title: task.title, goal: "Draft three rehearsal steps." }));
       if (repeat !== "once") {
         expect(schedule.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
-          recurrence: { repeat },
+          recurrence: { repeat, ...(repeat === "monthly" ? { missedRunPolicy: "run_latest_once" } : {}) },
           expiresAt: new Date("2031-01-18T12:00").getTime() / 1000,
         }));
       }
@@ -225,6 +228,48 @@ describe("TodoListPage row actions", () => {
       fireEvent.click(await within(details).findByRole("button", { name: "View result" }));
       expect(await within(details).findByText(/Time one practice run/)).toBeVisible();
       expect(read).toHaveBeenCalledWith(task, expect.any(AbortSignal), task.last_run!.id);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([true, false])("opens only the retained occurrence from a run link (retained: %s)", async retained => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+    try {
+      const id = `schedule_${"a".repeat(32)}`;
+      const occurrence = "b".repeat(32);
+      mocks.search = `scheduled=${id}&occurrence=${occurrence}`;
+      vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
+      vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
+        hostingMode: "hussh_pods",
+      } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>);
+      const task: ScheduledTask = {
+        id, title: "Recurring checklist", capability: ONE_TASK_TEMPLATE, revision: 8,
+        state: "needs_review", repeat: "daily", timezone: "UTC",
+        next_run_at: 1_900_000_100, authorization_expires_at: 2_000_000_000,
+        review_available: true, last_run: { id: "c".repeat(32), state: "needs_review", started_at: 1_900_000_100 },
+        recent_runs: retained ? [{ id: occurrence, state: "completed", started_at: 1_900_000_000 }] : [],
+      };
+      vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue({
+        available: true, code: null, authorization_limit_at: 2_000_000_000,
+        templates: [ONE_TASK_TEMPLATE], tasks: [task],
+      });
+      const read = vi.spyOn(PodScheduledTasksClient.prototype, "readRunResult")
+        .mockResolvedValue({ outcome: "completed", summary: "The linked occurrence." });
+      render(<TodoListPage />);
+      const details = await screen.findByRole("region", { name: "Scheduled run details" });
+      await within(details).findByText(task.title);
+      expect(within(details).queryByRole("button", { name: "Review action" })).not.toBeInTheDocument();
+      if (retained) {
+        fireEvent.click(within(details).getByRole("button", { name: "View result" }));
+        expect(await within(details).findByText("The linked occurrence.")).toBeVisible();
+        expect(read).toHaveBeenCalledExactlyOnceWith(task, expect.any(AbortSignal), occurrence);
+      } else {
+        expect(within(details).getByText("This run is no longer available.")).toBeVisible();
+        expect(read).not.toHaveBeenCalled();
+      }
+      await act(async () => { expect(unwindBackLayer("/one/tasks")).toBe(true); });
+      expect(screen.queryByRole("region", { name: "Scheduled run details" })).not.toBeInTheDocument();
     } finally {
       vi.unstubAllEnvs();
     }
@@ -356,10 +401,13 @@ describe("TodoListPage row actions", () => {
     }
   });
 
-  it("changes a recurring run time only after confirmation", async () => {
+  it.each([false, true])("changes a recurring run time only after confirmation (later runs available: %s)", async canEditLater => {
     const id = `schedule_${"a".repeat(32)}`;
     const due = Math.floor(new Date(2030, 0, 15, 12).getTime() / 1000);
-    const moved = Math.floor(new Date(2030, 0, 15, 13).getTime() / 1000);
+    const later = Math.floor(new Date(2030, 1, 15, 12).getTime() / 1000);
+    const moved = Math.floor(new Date(2030, canEditLater ? 1 : 0, 15, 13).getTime() / 1000);
+    const trigger = canEditLater ? "Manage a run" : "Change next run time";
+    const dialogName = canEditLater ? "Manage a scheduled run" : "Change next run time";
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     try {
       vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
@@ -370,29 +418,46 @@ describe("TodoListPage row actions", () => {
       vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue({
         available: true, code: null, authorization_limit_at: 2_000_000_000,
         templates: [FILE_ORGANIZATION_TEMPLATE], reschedule_next_available: true,
+        recurrence_controls_available: true,
+        occurrence_options_available: canEditLater,
         tasks: [{ id, title: "Organize sample notes", capability: FILE_ORGANIZATION_TEMPLATE,
           revision: 3, state: "scheduled", repeat: "monthly", timezone: "UTC",
           next_run_at: due, authorization_expires_at: 2_000_000_000, last_run: null }],
       });
+      vi.spyOn(PodScheduledTasksClient.prototype, "occurrenceOptions").mockResolvedValue([
+        { original_at: due, effective_at: due },
+        { original_at: later, effective_at: later },
+      ]);
       const control = vi.spyOn(PodScheduledTasksClient.prototype, "control")
-        .mockImplementation(async task => ({ ...task, revision: 4, next_run_at: moved }));
+        .mockImplementation(async task => ({ ...task, revision: 4, next_run_at: canEditLater ? due : moved }));
       render(<TodoListPage />);
       fireEvent.click(await screen.findByRole("button", { name: /Organize sample notes Scheduled run/ }));
-      fireEvent.click(screen.getByRole("button", { name: "Change next run time" }));
-      await screen.findByRole("dialog", { name: "Change next run time" });
+      fireEvent.click(screen.getByRole("button", { name: trigger }));
+      await screen.findByRole("dialog", { name: dialogName });
       await act(async () => { expect(unwindBackLayer("/one/tasks")).toBe(true); });
-      expect(screen.queryByRole("dialog", { name: "Change next run time" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument();
       expect(control).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByRole("button", { name: trigger })).toHaveFocus());
 
-      fireEvent.click(screen.getByRole("button", { name: "Change next run time" }));
-      const dialog = await screen.findByRole("dialog", { name: "Change next run time" });
-      fireEvent.change(within(dialog).getByLabelText(/^Run at/), { target: { value: "2030-01-15T13:00" } });
+      fireEvent.click(screen.getByRole("button", { name: trigger }));
+      const dialog = await screen.findByRole("dialog", { name: dialogName });
+      if (canEditLater) {
+        fireEvent.change(await within(dialog).findByRole("combobox", { name: /^Scheduled run/ }), {
+          target: { value: String(later) },
+        });
+        fireEvent.click(within(dialog).getByRole("radio", { name: "Move" }));
+      }
+      fireEvent.change(within(dialog).getByLabelText(canEditLater ? /^New time/ : /^Run at/), {
+        target: { value: canEditLater ? "2030-02-15T13:00" : "2030-01-15T13:00" },
+      });
       expect(control).not.toHaveBeenCalled();
       fireEvent.click(within(dialog).getByRole("button", { name: "Confirm new time" }));
       await waitFor(() => expect(control).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ id, revision: 3 }), "reschedule_next", expect.any(AbortSignal), moved,
+        expect.objectContaining({ id, revision: 3 }),
+        canEditLater ? "reschedule_occurrence" : "reschedule_next", expect.any(AbortSignal), moved,
+        ...(canEditLater ? [later] : []),
       ));
-      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change next run time" })).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument());
     } finally {
       vi.unstubAllEnvs();
     }
