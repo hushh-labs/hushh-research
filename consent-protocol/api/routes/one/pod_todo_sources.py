@@ -202,6 +202,8 @@ async def run_mail_todos(**door: Any) -> dict:
             "scope": "recent_threads",
         }
     except GmailMetadataError as exc:
+        if exc.code in {"connect_required", "reconnect_required"}:
+            raise _refuse(409, "MAIL_CONNECTION_REQUIRED") from None
         raise _refuse(503 if exc.code == "retryable" else 409, "MAIL_READ_UNAVAILABLE") from None
 
 

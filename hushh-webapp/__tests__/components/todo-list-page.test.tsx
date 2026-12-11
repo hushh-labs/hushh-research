@@ -1134,4 +1134,95 @@ describe("TodoListPage row actions", () => {
       finishWrite({ success: true, saveState: "saved", fullBlob: {} });
     });
   });
+
+  it("hydrates Scheduled runs and read-only projected tasks from Private Pod Agent-Custody on cold open before vault unlock", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+    try {
+      mocks.unlocked = false;
+      vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(
+        mocks.user as ReturnType<typeof AuthService.getCurrentUser>,
+      );
+      vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
+        hostingMode: "hussh_pods",
+      } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>);
+      vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (route: string) => {
+        if (route === "goals-plan") {
+          return new Response(
+            JSON.stringify({
+              goals: [],
+              tasks: [
+                {
+                  id: "pod-task-1",
+                  title: "Review quarterly allocation notes",
+                  status: "pending",
+                  due_at: null,
+                  revision: 2,
+                  updated_at: "2026-12-11T10:00:00.000Z",
+                },
+              ],
+              sourceUpdatedAt: "2026-12-11T10:00:00.000Z",
+              recordedAtMs: 1_765_447_200_000,
+              sessionOnlyLockdown: false,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected pod route: ${route}`);
+      });
+      const scheduleId = `schedule_${"e".repeat(32)}`;
+      const occurrenceId = "f".repeat(32);
+      const scheduledTask: ScheduledTask = {
+        id: scheduleId,
+        title: "Morning briefing check",
+        capability: ONE_TASK_TEMPLATE,
+        revision: 2,
+        state: "needs_review",
+        repeat: "daily",
+        timezone: "UTC",
+        review_available: true,
+        next_run_at: 1_900_000_000,
+        authorization_expires_at: 2_200_000_000,
+        last_run: { id: occurrenceId, state: "needs_review", started_at: 1_899_999_900 },
+      };
+      const statusSpy = vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue({
+        available: true,
+        code: null,
+        authorization_limit_at: 2_200_000_000,
+        templates: [ONE_TASK_TEMPLATE],
+        repeat_modes: ["once", "daily"],
+        recurrence_controls_available: false,
+        monthly_last_day_available: false,
+        tasks: [scheduledTask],
+      });
+
+      const view = render(<TodoListPage />);
+      expect(
+        await screen.findByText("Review quarterly allocation notes"),
+      ).toBeVisible();
+      expect(
+        screen.getByText(
+          "Synced from your private agent. Unlock your vault to add or edit items.",
+        ),
+      ).toBeVisible();
+      expect(TodoListPkmService.load).not.toHaveBeenCalled();
+      expect(statusSpy).toHaveBeenCalled();
+      expect(await screen.findByText("Morning briefing check")).toBeVisible();
+      expect(
+        screen.getByRole("checkbox", {
+          name: "Mark Review quarterly allocation notes as completed",
+        }),
+      ).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Add item" })).toBeDisabled();
+
+      // Deep-link occurrence opening works on cold open without vault unlock.
+      view.unmount();
+      mocks.search = `scheduled=${scheduleId}&occurrence=${occurrenceId}`;
+      render(<TodoListPage />);
+      expect(
+        await screen.findByRole("button", { name: "Review action" }),
+      ).toBeEnabled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
