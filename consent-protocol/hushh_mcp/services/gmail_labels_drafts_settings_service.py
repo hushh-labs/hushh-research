@@ -149,6 +149,13 @@ class GmailLabelsDraftsSettingsService:
                     "Allow Gmail settings permission before managing filters, signatures, or vacation responder.",
                 )
             raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.")
+        from hushh_mcp.services.pod_gmail_local import PodGmailConnection  # noqa: PLC0415
+
+        if isinstance(self._gmail, PodGmailConnection) and required_scope != _GMAIL_READONLY_SCOPE:
+            return await self._gmail.get_modify_access_token(
+                user_id=user_id,
+                expected_google_sub=str(row.get("google_sub") or ""),
+            )
         token, refreshed_row = await self._gmail._ensure_access_token(user_id=user_id)
         if required_scope not in self._gmail._granted_scopes(refreshed_row):
             raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.")
@@ -930,6 +937,17 @@ _service: GmailLabelsDraftsSettingsService | None = None
 
 
 def get_gmail_labels_drafts_settings_service() -> GmailLabelsDraftsSettingsService:
+    from hushh_mcp.services.pod_owner_cloud import (  # noqa: PLC0415
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if personal_sandbox_workspace_runtime():
+        owner = pod_owner_user_id()
+        if owner:
+            from hushh_mcp.services.pod_gmail_local import PodGmailConnection  # noqa: PLC0415
+
+            return GmailLabelsDraftsSettingsService(gmail=PodGmailConnection(owner))
     global _service
     if _service is None:
         _service = GmailLabelsDraftsSettingsService()

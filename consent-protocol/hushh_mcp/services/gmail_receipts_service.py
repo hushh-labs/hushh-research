@@ -5310,6 +5310,17 @@ _gmail_receipts_service: GmailReceiptsService | None = None
 
 
 def get_gmail_receipts_service() -> GmailReceiptsService:
+    from hushh_mcp.services.pod_owner_cloud import (  # noqa: PLC0415
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if personal_sandbox_workspace_runtime():
+        owner = pod_owner_user_id()
+        if owner:
+            from hushh_mcp.services.pod_gmail_local import PodGmailConnection  # noqa: PLC0415
+
+            return PodGmailConnection(owner)
     global _gmail_receipts_service
     if _gmail_receipts_service is None:
         _gmail_receipts_service = GmailReceiptsService()
