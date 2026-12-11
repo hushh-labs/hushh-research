@@ -11,12 +11,21 @@ from hushh_mcp.services.pod_scheduled_checkpoint import ScheduledOneResult
 
 
 def build_scheduled_one_agent(
-    *, model: Any, consent_bundle_lookup=None, require_function_call: bool = False
+    *,
+    model: Any,
+    consent_bundle_lookup=None,
+    require_function_call: bool = False,
+    memory_available: bool | None = None,
+    environment: str | None = None,
 ) -> LlmAgent:
     # Keep import-time registration and route composition independent of this
     # optional task execution head. The ordinary constructor owns every tool,
     # instruction and callback; task mode omits unbound client-only receipt tools.
     from hushh_mcp.one_adk.agent_tree import build_one_text_agent
+    from hushh_mcp.one_adk.scheduled_action_approval import (
+        propose_scheduled_checkpoint_note,
+        scheduled_verification_tools_enabled,
+    )
 
     head = build_one_text_agent(
         model=model,
@@ -24,7 +33,16 @@ def build_scheduled_one_agent(
         execution_mode="task",
         output_schema=ScheduledOneResult,
         consent_bundle_lookup=consent_bundle_lookup,
+        memory_available=memory_available,
     )
+    if scheduled_verification_tools_enabled(environment):
+        existing_names = {
+            getattr(t, "name", None) or getattr(t, "__name__", "") for t in head.tools
+        }
+        if "propose_scheduled_checkpoint_note" not in existing_names:
+            from google.adk.tools import FunctionTool
+
+            head.tools = [*head.tools, FunctionTool(propose_scheduled_checkpoint_note)]
     if require_function_call:
         # Task-mode prose ends the Gemini turn without an ADK result. Keep every
         # admitted tool available, including the native, schema-validated finish.

@@ -97,6 +97,18 @@ class _ReviewOwner:
         if pending is None or pending_handle not in markers:
             raise ScheduleRefused("SCHEDULE_NATIVE_CONFIRMATION_CHANGED")
         review = pending["review"]
+        if review.get("reviewKind") == "pod_action_v1":
+            from hushh_mcp.one_adk.scheduled_action_approval import (
+                prepare_scheduled_pod_action_review,
+            )
+
+            result = await prepare_scheduled_pod_action_review(self, pending_handle, pending)
+            _, revision = await self.storage.checkpoint()
+            return {
+                "review": result,
+                "revision": revision,
+                "confirmation_id": markers[pending_handle],
+            }
         records = await custody_configurations()
         records = [r for r in records if r["connectorId"] == review["connectorId"]]
         if len(records) != 1:

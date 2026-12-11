@@ -13,7 +13,11 @@ from hushh_mcp.services.pod_scheduled_contracts import (
     ScheduleRefused,
     occurrence_id,
 )
-from hushh_mcp.services.pod_scheduled_journal import LOCKDOWN_PAUSED, ScheduledTaskJournal
+from hushh_mcp.services.pod_scheduled_journal import (
+    LOCKDOWN_PAUSED,
+    WAKE_BUDGET_PAUSED,
+    ScheduledTaskJournal,
+)
 from hushh_mcp.services.pod_scheduled_lease import LEASE_SECONDS, ScheduledExecutionLease
 from hushh_mcp.services.pod_scheduled_recurrence import (
     following_slot,
@@ -107,9 +111,10 @@ class ScheduledTaskRunner:
         lease = None
         try:
             try:
+                await self.journal.require_background_wake_budget()
                 claimed = await self._claim(schedule_id, revision, occurrence, limit)
             except ScheduleRefused as exc:
-                if exc.code != LOCKDOWN_PAUSED:
+                if exc.code not in {LOCKDOWN_PAUSED, WAKE_BUDGET_PAUSED}:
                     raise
                 return await self._pause_locked_occurrence(schedule_id, revision)
             if claimed["state"] != "running":

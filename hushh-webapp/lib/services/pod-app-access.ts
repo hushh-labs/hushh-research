@@ -112,6 +112,7 @@ const OWNER_POD_ROUTES = new Set([
   "agent-chat/browser-activity",
   "circle-rules",
   "circle-rules/preview",
+  "goals-plan",
   "turn/stream",
   "turn/cancel",
   "agent-chat/migration/import",
@@ -524,6 +525,18 @@ export async function ownerPodRequest(
       !session.scopes.includes(requiredScope)
     ) {
       throw new Error("POD_CIRCLE_RULES_REQUEST_REFUSED");
+    }
+  }
+  if (route === "goals-plan") {
+    const isRead = method === "GET";
+    const isWrite = method === "PUT" || method === "DELETE";
+    const requiredScope = isRead ? "pkm.read" : "pod.config";
+    if (
+      (!isRead && !isWrite) ||
+      session.role !== "app" ||
+      !session.scopes.includes(requiredScope)
+    ) {
+      throw new Error("POD_GOALS_PLAN_REQUEST_REFUSED");
     }
   }
   if (/^connectors\/(gmail|calendar|drive|contacts)$/.test(route)) {

@@ -736,7 +736,16 @@ def redact_drive_session_json(serialized: str) -> str:
     Keep safe outcomes only, never approval authority, private call arguments,
     result bodies or blocked downstream payloads. The live turn is unchanged.
     """
-    if "mcp_" not in serialized and not any(name in serialized for name in _PRIVATE_TOOLS):
+    from hushh_mcp.one_adk.scheduled_action_approval import SCHEDULED_POD_ACTION_TOOLS
+
+    has_scheduled_confirmation = "adk_request_confirmation" in serialized and any(
+        name in serialized for name in SCHEDULED_POD_ACTION_TOOLS
+    )
+    if (
+        "mcp_" not in serialized
+        and not any(name in serialized for name in _PRIVATE_TOOLS)
+        and not has_scheduled_confirmation
+    ):
         return serialized
     document: dict[str, Any] = json.loads(serialized)
     changed = False
@@ -771,7 +780,10 @@ def redact_drive_session_json(serialized: str) -> str:
             original = (
                 arguments.get("originalFunctionCall") if isinstance(arguments, dict) else None
             )
-            if isinstance(original, dict) and _private_tool_name(original.get("name")):
+            if isinstance(original, dict) and (
+                _private_tool_name(original.get("name"))
+                or original.get("name") in SCHEDULED_POD_ACTION_TOOLS
+            ):
                 if isinstance(original.get("id"), str):
                     private_ids.add(original["id"])
                 if isinstance(call.get("id"), str):

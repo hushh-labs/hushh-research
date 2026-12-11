@@ -1,4 +1,4 @@
-"""Opaque Dev scheduled-run notices in the existing durable push outbox."""
+"""Opaque Confidential Sandbox scheduled-run notices in the existing durable push outbox."""
 
 from __future__ import annotations
 
@@ -25,10 +25,12 @@ NOTICE_TTL_SECONDS = 86400
 
 
 def scheduled_run_notices_enabled() -> bool:
-    from hushh_mcp.services.dev_simulation_guard import deploy_lane
+    from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+        sandbox_scheduled_delivery_enabled,
+    )
 
     return (
-        deploy_lane() == "dev"
+        sandbox_scheduled_delivery_enabled()
         and os.getenv("HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED", "").lower() == "true"
     )
 
@@ -43,6 +45,14 @@ class ScheduledRunNotice(BaseModel):
 
 
 def _current_dev_placement(conn, user_id: str, pod_id: str, key_id: str | None = None) -> bool:
+    from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+        normalize_sandbox_environment,
+        sandbox_scheduled_delivery_enabled,
+    )
+
+    lane = normalize_sandbox_environment()
+    if not sandbox_scheduled_delivery_enabled(lane):
+        return False
     row = (
         conn.execute(
             text("""SELECT * FROM personal_agent_registry
@@ -55,7 +65,11 @@ def _current_dev_placement(conn, user_id: str, pod_id: str, key_id: str | None =
         .first()
     )
     placement = retained_hosted_ace_placement(dict(row)) if row else None
-    return bool(placement and placement.environment == "dev" and placement.hushh_id == pod_id)
+    return bool(
+        placement
+        and normalize_sandbox_environment(placement.environment) == lane
+        and placement.hushh_id == pod_id
+    )
 
 
 def enqueue_scheduled_run_notice(
