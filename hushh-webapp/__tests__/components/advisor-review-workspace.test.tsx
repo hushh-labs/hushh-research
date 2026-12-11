@@ -42,14 +42,21 @@ vi.mock("@/components/app-ui/kai-control-surface", () => ({
     children,
     footer,
     open = true,
+    onOpenChange,
   }: {
     title: ReactNode;
     children: ReactNode;
     footer?: ReactNode;
     open?: boolean;
+    onOpenChange?: (open: boolean) => void;
   }) => open ? (
     <section role="dialog" aria-label="Advisor review">
       <h1>{title}</h1>
+      {onOpenChange ? (
+        <button type="button" aria-label="Dismiss dialog" onClick={() => onOpenChange(false)}>
+          Close
+        </button>
+      ) : null}
       {children}
       {footer}
     </section>
@@ -264,6 +271,63 @@ it("filters recommendations on the server, surfaces available verified fallback 
   await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(context, "/candidates", "POST",
     { scope: "recommended", service: "estate_planning", query: "Late advisor" }, expect.any(AbortSignal)));
   await waitFor(() => expect(screen.queryByText(suggested.name)).toBeNull());
+});
+
+it("deduplicates same-CRD network and directory profiles, matches network services directly, keeps primary match on name search, and preserves active state when Change choice is dismissed", async () => {
+  const dirKirkland = {
+    ...suggested,
+    userId: "dir-kirkland",
+    personRef: "88888888-8888-4888-8888-888888888881",
+    name: "Andrew Garrett Kirkland",
+    crd: "7413463",
+    servicesOffered: ["Portfolio Management"],
+  };
+  const netKirkland = {
+    ...suggested,
+    userId: "net-kirkland",
+    personRef: "88888888-8888-4888-8888-888888888882",
+    name: "Andrew Garrett Kirkland",
+    crd: "7413463",
+    bio: "Official IAPD records list Andrew Garrett Kirkland under CRD 7413463.",
+    servicesOffered: ["Tax Planning", "Portfolio Management"],
+  };
+  mocks.profile.mockResolvedValue({ preferences: { ...preferences, advisor_service: "tax_planning" } });
+  mocks.request.mockImplementation(async (_ctx, _path, _method, body) => {
+    if (body.scope === "recommended") {
+      // Simulate directory recommended missing non-public network account & name query miss
+      return { items: body.service === "portfolio_management" && !body.query ? [dirKirkland] : [], directory: null, hasMore: false };
+    }
+    if (body.scope === "connections") {
+      return { items: [netKirkland], directory: null, hasMore: false };
+    }
+    return { items: [dirKirkland], directory: null, hasMore: false };
+  });
+
+  await openAll();
+  fireEvent.click(screen.getByRole("button", { name: "Recommend advisor" }));
+
+  // Tax Planning matches netKirkland directly as a primary match (no false fallback banner!)
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+  expect(screen.queryByTestId("advisor-recommend-fallback-notice")).toBeNull();
+  expect(screen.getByText(/In your network · Lists Tax Planning among their services\./)).toBeVisible();
+
+  // Opening Change choice and dismissing it keeps Recommend advisor ON with Tax Planning active
+  fireEvent.click(screen.getByRole("button", { name: "Change choice" }));
+  await screen.findByText("What do you need help with?");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss dialog" }));
+  expect(screen.getByRole("button", { name: "Recommend advisor" })).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+
+  // Switching to Portfolio Management via Change choice deduplicates same-CRD into 1 row
+  fireEvent.click(screen.getByRole("button", { name: "Change choice" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Managing my investments" }));
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+  expect(screen.queryByText("Other verified advisors available")).toBeNull();
+
+  // Typing "Andrew" in Filter matched advisors keeps Andrew as the primary match
+  fireEvent.change(screen.getByRole("textbox", { name: "Advisor name" }), { target: { value: "Andrew" } });
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+  expect(screen.queryByTestId("advisor-recommend-fallback-notice")).toBeNull();
 });
 
 afterEach(() => {
