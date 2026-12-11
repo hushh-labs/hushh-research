@@ -1,8 +1,8 @@
 # The deployment standard
 
-**Status:** GCP-only scope updated 2026-09-25; original decision 2026-08-13 ·
-**Scope:** managed GCP and user-owned GCP · **Supersedes:**
-`deployment-abstraction-boundary.md` (2026-08-12), retired — its central argument does
+**Status:** Multi-cloud ComputeBackend standard updated 2026-12-11; original decision 2026-08-13 ·
+**Scope:** Confidential Sandbox (`ace`), managed GCP/Azure adapters, and user-owned BYOC (`user_gcp`, `user_azure`, `user_aws` source-wired) · **Supersedes:**
+`deployment-abstraction-boundary.md` (2026-08-12), retired: its central argument does
 not survive, and the section *Why the earlier answer was wrong* below says exactly how.
 
 ## Visual Context
@@ -14,16 +14,17 @@ previewed).
 
 ```mermaid
 flowchart TB
-  subgraph L1["LAYER 1 — identity, consent and lifecycle coordination"]
+  subgraph L1["LAYER 1: identity, consent and lifecycle coordination"]
     direction LR
     spec["PodSpec · BackendHandle · BackendStatus"]
     orch["provisioning orchestrator<br/>lifecycle · consent grants · journey trace"]
   end
-  subgraph L2["LAYER 2 — ComputeBackend · per-person instance"]
-    gcp["GcpBackend<br/>Cloud Run"]
-    byoc["UserGcpBackend<br/>BYOC"]
+  subgraph L2["LAYER 2: ComputeBackend · per-person instance"]
+    ace["Confidential Sandbox (ace)<br/>GKE Autopilot"]
+    gcp["GcpBackend / AzureBackend<br/>Managed Cloud Run / ACA"]
+    byoc["UserGcpBackend / UserAzureBackend<br/>BYOC"]
   end
-  subgraph L3["LAYER 3 — SubstrateEnsurer · per-tenant, once"]
+  subgraph L3["LAYER 3: SubstrateEnsurer · per-tenant, once"]
     none["NoSubstrateRequired"]
     fed["HushhFederatedSubstrate<br/>900s token · writes a RECEIPT"]
   end
@@ -36,11 +37,12 @@ flowchart TB
 
 ## One private image, explicit GCP hosting authority
 
-The October 26 hosted-pod decision retains Shared, user-owned GCP and
-Hussh-hosted as separate choices. Both private GCP placements use the same
-immutable pod image and common renderer. A destination registry may differ;
-the executable digest must remain identical. Build once per source candidate,
-then copy or promote verified bytes through the existing release contract.
+`One` chat executes exclusively inside Private Pods (`Confidential Sandbox` on GKE
+Autopilot and owner-cloud BYOC across Google Cloud and Microsoft Azure), while the
+zero-knowledge Hub coordinates identity, consent, and pod routing. Private GCP
+placements use the same immutable pod image and common renderer. A destination
+registry may differ; the executable digest must remain identical. Build once per
+source candidate, then copy or promote verified bytes through the existing release contract.
 
 `PrivateGcpDeployment` binds owner, hosting mode, environment, project, region,
 runtime identity, image, custody locations and optional service incarnation.
@@ -61,7 +63,7 @@ It uses no hub key, does not change custody coordinates and does not widen the
 separate exact-owner BYOC bridge. Native owner-project Vertex remains BYOC's
 default. Memory Bank, Live and connector access retain their separate gates.
 
-An unbound hosted adapter is planning-only. The internal pilot adapter composes
+An unbound hosted adapter fails closed and cannot provision a pod. The internal pilot adapter composes
 the existing GCP lifecycle with a typed, retained admission binding, a separately
 frozen publication source and the assigned bootstrap identity. Bootstrap resumes
 only its durably observed prefix; uncertain outcomes refuse further mutation.
@@ -77,17 +79,17 @@ shared-model response cannot qualify the tier. The
 [dev runbook](../operations/hosting/dev-pod-first-light-runbook.md#hosted-private-pod-pilot)
 owns the operational evidence and spending boundary.
 
-# DECISION — No Terraform. Anywhere.
+# DECISION: No Terraform. Anywhere.
 
-**Terraform is not adopted — not as the abstraction, not as an applier — because
+**Terraform is not adopted, neither as the abstraction nor as an applier, because
 Terraform's product is a durable file describing someone's cloud account, and on this
 platform we are either not permitted to hold that file (the customer's project) or we
 already hold it (our own).**
 
-## The reason — one idea, not a list
+## The reason: one idea, not a list
 
 Terraform is not a way of calling cloud APIs. The calls are the cheap part and we
-already make them. Terraform is a **bookkeeper**: it maintains *state* — a file
+already make them. Terraform is a **bookkeeper**: it maintains *state*, a file
 recording every resource it created and every attribute of each one. Plan, drift
 detection, dependency ordering and destroy are all queries against that file. Nothing
 else Terraform does is unique to it.
@@ -95,59 +97,59 @@ else Terraform does is unique to it.
 So one question decides Terraform: **who holds the file, and is holding it both
 permitted and useful?** This platform supports two GCP account placements.
 
-**1. The customer's own GCP project (BYOC — a production path). Not permitted.**
+**1. The customer's own GCP project (BYOC, a production path). Not permitted.**
 The entire BYOC design is that hushh mints a 900-second impersonated token
 (`hushh_mcp/services/user_gcp_bootstrap.py`, with no fallback to hushh identity) and
 holds nothing afterward. A state file is the precise inverse: a permanent, hushh-held
 mirror of a sovereign project's configuration. And because Terraform state records
-resource attributes **verbatim**, it would contain the customer's own pod signing key —
+resource attributes **verbatim**, it would contain the customer's own pod signing key:
 the very value `_seed_secret_version` goes out of its way never even to echo. Adopting
 Terraform here does not add bookkeeping. It deletes the product promise.
 
-**2. Hussh's own projects. Permitted — and we already hold it.**
+**2. Hussh's own projects. Permitted, and we already hold it.**
 The record is in git: `config/ci-governance.json`, and the literals at the top of the
 setup scripts (`deploy/iam/setup_production_github_wif.sh` *is* the attribute mapping
 and condition, verbatim). What was missing was never a record. It was a **comparison**
-of that record against reality — now `scripts/ci/verify-deploy-identity-provenance.py`,
+of that record against reality: now `scripts/ci/verify-deploy-identity-provenance.py`,
 which parses the setup script and compares it to live GCP.
 
 ## Why the earlier answer was wrong
 
-The retired ADR argued from **resource properties** — cattle vs pets, one resource vs
-seven, lock contention, latency. Those criteria do not discriminate, which is why its
+The retired ADR argued from **resource properties** (cattle vs pets, one resource vs
+seven, lock contention, latency). Those criteria do not discriminate, which is why its
 conclusion never felt earned:
 
 | The earlier argument | Why it failed |
 |---|---|
-| "State locking serialises what must be concurrent" | False — per-person state files do not contend |
-| "`apply` needs a runner we don't have" | False — Cloud Build is already driven programmatically (`scripts/ops/cloudbuild_release.sh`) |
-| "Would you create it while a person is waiting?" | Self-contradictory — says *never Terraform* for the instance path, then hands BYOC substrate to Terraform |
-| "7 interdependent resources vs 1" | Doesn't discriminate — graph complexity is irrelevant if you may not hold the record |
+| "State locking serialises what must be concurrent" | False: per-person state files do not contend |
+| "`apply` needs a runner we don't have" | False: Cloud Build is already driven programmatically (`scripts/ops/cloudbuild_release.sh`) |
+| "Would you create it while a person is waiting?" | Self-contradictory: says *never Terraform* for the instance path, then hands BYOC substrate to Terraform |
+| "7 interdependent resources vs 1" | Doesn't discriminate: graph complexity is irrelevant if you may not hold the record |
 
 Argue from **custody of the record** and the answer is one-sided everywhere. That is
 what makes it a decision rather than a preference.
 
-## BYOC state residency — resolved, not deferred
+## BYOC state residency: resolved, not deferred
 
 **BYOC substrate stays non-Terraform.** `render_bootstrap_plan` is the declarative
 contract; `UserGcpBootstrap` is the applier.
 
 The residency problem is not solved by choosing a bucket. It is solved by **changing the
-artifact: hushh keeps a receipt, not a state file** —
-`hushh_mcp/services/byoc_substrate.py`, `SubstrateReceipt`, version
-`byoc.substrate.receipt.v1`.
+artifact: hushh keeps a receipt, not a state file**
+(`hushh_mcp/services/byoc_substrate.py`, `SubstrateReceipt`, version
+`byoc.substrate.receipt.v1`).
 
-- State records **attributes** — which is exactly why secrets land in it.
+- State records **attributes**, which is exactly why secrets land in it.
 - A receipt records **identifiers**, the plan digest, and the consent grant that
   authorised it. No configuration, no key material.
 - Every BYOC resource name is already derived from `hushh_id`, so the receipt is a short
-  name list plus a plan digest — recomputable, not a mirror.
+  name list plus a plan digest: recomputable, not a mirror.
 
 | Want | How the receipt gives it |
 |---|---|
 | Teardown inventory | List the names, delete them |
 | Audit evidence | Which plan version, which tenant, when, under which grant |
-| Drift | Re-impersonate with a fresh 900s token, list, diff existence — a consent-gated read |
+| Drift | Re-impersonate with a fresh 900s token, list, diff existence (a consent-gated read) |
 
 Storage is `personal_agent_registry.backend_metadata` (JSONB) for the live record, and
 `personal_agent_deletion_tombstones` so teardown stays auditable once the person's rows
@@ -155,7 +157,7 @@ are gone.
 
 **The residual, stated plainly:** hushh gets per-tenant, consent-gated drift, never
 fleet-wide drift. That is a genuine capability loss against Terraform-with-hushh-held-
-state, and it is the correct loss — fleet-wide drift across customer projects requires
+state, and it is the correct loss: fleet-wide drift across customer projects requires
 exactly the standing credential this tier promises not to have.
 
 Guarded by `tests/test_byoc_substrate.py`, which asserts the receipt/state boundary
@@ -185,13 +187,13 @@ Terraform *for this system as it stands*, not a claim that Terraform is bad.
 ## The abstraction boundary
 
 `ComputeBackend` is the core infrastructure abstraction. The line that matters is
-**substrate vs instance** — a split by *lifecycle*, not by provider.
+**substrate vs instance**: a split by *lifecycle*, not by provider.
 
 | | **Substrate** (per tenant) | **Instance** (per person) |
 |---|---|---|
 | What | KMS key, bucket, service account, IAM, Pub/Sub, scheduler | the pod service itself |
 | Cardinality | one per tenant | one per person, and it churns |
-| Frequency | once at onboarding, then rare | constant — wake, reap, recreate |
+| Frequency | once at onboarding, then rare | constant (wake, reap, recreate) |
 | Latency budget | minutes | ~150s, on the signup path |
 | Human review | wants a reviewable plan | must be unattended |
 | Blast radius | one tenant mis-provisioned | one person's pod, retried |
@@ -212,25 +214,27 @@ identity, credentials, storage and model access scoped to their owning project.
 
 ## Adding a provider
 
-GCP and owner-cloud Azure (`user_azure`, `docs/architecture/byoc-azure.md`)
-are the implemented deployment providers; AWS is outside the current scope. A provider
-adapter must prove identity, encrypted recovery, lifecycle and capability parity
-before it can be selected, and Azure is held to those four gates with live evidence
-before it is offered beyond dev. A portable image alone does not establish provider
-support.
+`provider_capability_registry.py` tracks six deployment targets: pooled Confidential
+Sandbox (`ace`), managed GCP/Azure adapters (`gcp`, `azure`), SQL-admitted owner-cloud
+GCP and Azure (`user_gcp`, `user_azure`, see `docs/architecture/byoc-azure.md`), and
+source-wired owner-cloud AWS (`user_aws`, gated on Tier-1.5 Floci wire checks while
+`registry_sql_admitted=False` and `execution_qualified=False`). A provider adapter must
+prove identity, encrypted recovery, lifecycle, and capability parity before live
+selection beyond dev. A portable image alone does not establish provider support.
 
-## The three per-person axes
+## The five per-person axes
 
-`PodSpec` carries what must be true of **one person's** pod rather than of a whole
-deployment. Each of the three was a process-wide environment variable first, and each
-was promoted for the same reason: a value that can only be set for the fleet cannot
-express a fact about a person.
+`PodSpec` (`hushh_mcp/services/compute_backend.py`) carries what must be true of
+**one person's** pod rather than of a whole deployment. A value that can only be set
+for the fleet cannot express a fact about a person.
 
 | Axis | Field | `None` means |
 |---|---|---|
 | Where the pod runs | `deployment_target` | the deployment default backend |
 | Whose model credential it uses | `model_credential_mode` | the deployment default |
 | How warm it is kept | `resource_tier` (`economy` / `warm`) | `HUSSH_POD_MIN_INSTANCES` |
+| How requests reach the pod | `ingress` | backend-resolved ingress posture |
+| Custody authority mode | `custody_mode` | backend-resolved custody posture |
 
 `resource_tier` is not a cost knob. `pod_liveness_service` reads a **warm** pod's
 silence as a fault and an **economy** pod's silence as its healthy steady state, so the
@@ -239,7 +243,7 @@ tier decides whether auto-heal restarts a pod that is working perfectly. That is
 recording `economy` for a pod that actually holds a paid instance would make that
 person's silence read as healthy forever, and the fleet would look fine throughout.
 
-An unrecognised tier falls back to the deployment default rather than guessing —
+An unrecognised tier falls back to the deployment default rather than guessing:
 guessing `warm` bills for an instance nobody asked for, guessing `economy` stops
 watching a pod that needed watching. Guard:
 `tests/test_pod_resource_tier_is_per_person.py`.
@@ -247,13 +251,15 @@ watching a pod that needed watching. Guard:
 ## Open debt
 
 **`backend_metadata` is an untyped dict read by magic key in the common layer.**
-`personal_agent_provisioning_service.py:459` reads
+`personal_agent_provisioning_service.py` reads
 `(handle.backend_metadata or {}).get("livenessMode")` to decide how a pod's silence
-should be interpreted, and `gcp_backend.py` is the only writer. Every new backend must
-know that key exists and spell it identically, and nothing catches a miss — a provider
-spelling it `liveness_mode` gets `None` and its pods are misread as a tier they are not.
-Promote the fields Layer 1 actually reads onto `BackendHandle` as typed optionals; keep
-`backend_metadata` for genuinely provider-specific extras Layer 1 never inspects.
+should be interpreted across four backend writers (`gcp_backend.py`,
+`user_gcp_backend.py`, `user_azure_backend.py`, and `user_aws_backend.py`). Every new
+backend must know that key exists and spell it identically, and nothing catches a miss
+at type-check time: a provider spelling it `liveness_mode` gets `None` and its pods are
+misread as a tier they are not. Promote the fields Layer 1 actually reads onto
+`BackendHandle` as typed optionals; keep `backend_metadata` for genuinely
+provider-specific extras Layer 1 never inspects.
 
 ## Closed since the retired ADR
 

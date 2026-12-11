@@ -4,7 +4,7 @@ Use this reference when changing repo-scoped custom agents or the orchestration 
 
 The shared truth-first reasoning contract lives at `.agents/skills/skill-authoring/references/truth-first-operating-kernel.md`. Delegation uses that kernel for claim labels, evidence order, domain probes, and child handoff shape.
 
-Product-agent delegation (One delegating to Kai/Nav/KYC/email/location specialists at runtime) is governed by the Project-Wide Agent Architecture Doctrine in `.agents/instructions.md` (loaded by `AGENTS.md`). Shared-runtime context comes from owner-scoped, consented turn/session state, A2A task payloads, and scoped encrypted exports; the private pod has separate owner-isolated encrypted recovery and explicit recall. Delegation wraps the existing dispatch contract without breaking it. The doctrine specifies ADK modes within a runtime, official A2A Tasks across process or deployment boundaries, MCP for consented tools and resources, subsystem-owned shared state behind replaceable seams, and one routing authority per surface. This file governs ENGINEERING delegation lanes (coding-agent subagents); do not conflate them with product agents.
+Product-agent delegation (One delegating to Kai/Nav/KYC/email/location specialists at runtime) is governed by the Project-Wide Agent Architecture Doctrine in `.agents/instructions.md` (loaded by `AGENTS.md`). `One` chat executes exclusively inside the owner's Private Pod (`Confidential Sandbox` or `Deploy to Your Own Cloud`) with owner-isolated encrypted recovery and explicit recall, while any control-plane or stateless task endpoint supplies context strictly from owner-scoped turn state, A2A task payloads, and scoped encrypted exports. Delegation wraps the existing dispatch contract without breaking it. The doctrine specifies ADK modes within a runtime, official A2A Tasks across process or deployment boundaries, MCP for consented tools and resources, subsystem-owned shared state behind replaceable seams, and one routing authority per surface. This file governs ENGINEERING delegation lanes (coding-agent subagents); do not conflate them with product agents.
 
 ## Baseline policy
 
@@ -41,22 +41,7 @@ Before routing to an agent lane, the parent must extract the important claims in
 
 Use specialist agents to inspect claims when the surface is high-risk or cross-domain, but keep the final classification with the parent or `governor`.
 
-Delegated prompts should ask for evidence in this shape:
-
-1. `claim_inspected`
-2. `classification`
-3. `evidence_checked`
-4. `current_repo_truth`
-5. `real_gap`
-6. `suggested_boundary`
-7. `risk_if_prompt_is_accepted_blindly`
-8. `scope_covered`
-9. `inspected_surfaces`
-10. `assumptions`
-11. `validations_run`
-12. `unresolved_risks`
-
-Do not ask a child agent only "is this okay?" or "summarize this." That creates agreeable but weak evidence.
+Delegated prompts must request the 12-field evidence structure defined in [Required child handoff shape](#required-child-handoff-shape) below. Do not ask a child agent only "is this okay?" or "summarize this." That creates agreeable but weak evidence.
 
 ## Subagent suitability checkpoint
 

@@ -241,6 +241,8 @@ class PodGmailConnection(GmailReceiptsService):
             "scope_csv": " ".join(scopes),
             "credential_id": credential.credential_id,
             "generation": credential.generation,
+            "send_enabled": _SEND in scopes,
+            "send_grant_generation": credential.generation,
         }
 
     @staticmethod

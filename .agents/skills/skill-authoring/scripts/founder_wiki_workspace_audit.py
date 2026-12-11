@@ -14,7 +14,7 @@ from urllib import request
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_MCP_URL = "https://mcp.hushh.ai/mcp"
+DEFAULT_MCP_URL = "https://mcp.hussh.si/mcp"
 TOKEN_ENV = "HUSHH_FOUNDER_WIKI_MCP_TOKEN"
 ANONYMOUS_PUBLIC_PAGE_COUNT = 77
 ANONYMOUS_TOOL_COUNT = 8
