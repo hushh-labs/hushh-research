@@ -116,6 +116,71 @@ function formatFallbackReason(
   return details.join(" · ") || "Verified advisor";
 }
 
+type PooledCandidate = {
+  advisor: AdvisorCandidate;
+  inNetwork: boolean;
+  isNearby: boolean;
+};
+
+function candidateQualityScore(entry: PooledCandidate): number {
+  return (
+    (entry.inNetwork ? 8 : 0) +
+    (entry.isNearby ? 4 : 0) +
+    (entry.advisor.ready ? 2 : 0) +
+    ((entry.advisor.bio?.trim().length ?? 0) > 0 ? 1 : 0)
+  );
+}
+
+function mergeServicesOffered(a?: string[], b?: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [...(a ?? []), ...(b ?? [])]) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function dedupeAdvisorPool(
+  candidates: AdvisorCandidate[],
+  networkRefs: ReadonlySet<string>,
+  nearbyRefs: ReadonlySet<string>,
+): PooledCandidate[] {
+  const byIdentity = new Map<string, PooledCandidate>();
+  for (const person of candidates) {
+    const crdKey = String(person.crd || "").trim().toLowerCase();
+    const identityKey = crdKey ? `crd:${crdKey}` : `ref:${person.personRef.toLowerCase()}`;
+    const nextEntry: PooledCandidate = {
+      advisor: person,
+      inNetwork: networkRefs.has(person.personRef),
+      isNearby: nearbyRefs.has(person.personRef),
+    };
+    const existing = byIdentity.get(identityKey);
+    if (!existing) {
+      byIdentity.set(identityKey, nextEntry);
+      continue;
+    }
+    const preferNext = candidateQualityScore(nextEntry) > candidateQualityScore(existing);
+    const chosen = preferNext ? nextEntry.advisor : existing.advisor;
+    const other = preferNext ? existing.advisor : nextEntry.advisor;
+    const mergedServices = mergeServicesOffered(chosen.servicesOffered, other.servicesOffered);
+    byIdentity.set(identityKey, {
+      advisor: {
+        ...chosen,
+        bio: chosen.bio?.trim() ? chosen.bio : other.bio,
+        servicesOffered: mergedServices,
+      },
+      inNetwork: existing.inNetwork || nextEntry.inNetwork,
+      isNearby: existing.isNearby || nextEntry.isNearby,
+    });
+  }
+  return [...byIdentity.values()];
+}
+
 export function useAdvisorRecommendations(context: FinanceShareContext, query: string) {
   const pathname = usePathname();
   const [enabled, setEnabled] = useState(false);
@@ -164,6 +229,16 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
     setBusy(false);
     return true;
   }, []);
+
+  const dismissChooser = useCallback(() => {
+    if (saving.current) return false;
+    if (service !== null) {
+      setChoosing(false);
+      setError(null);
+      return true;
+    }
+    return clear();
+  }, [clear, service]);
 
   useBackLayer(pathname, enabled ? 2 : 0, () => {
     clear();
@@ -302,7 +377,12 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
       setChoosing(false);
     } catch {
       if (ticket === sequence.current && context.isCurrent()) {
-        setError("Your choice could not be saved. Please try again.");
+        if (service !== null) {
+          setService(selected);
+          setChoosing(false);
+        } else {
+          setError("Your choice could not be saved. Please try again.");
+        }
       }
     } finally {
       saving.current = false;
@@ -400,6 +480,9 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
           throw new Error("Invalid advisor response");
         }
 
+        const validRecommended = recommendedResult.items.filter(
+          (person) => isValidCandidateShape(person) && person.userId !== context.userId,
+        );
         const validConnections = (Array.isArray(connectionsResult.items)
           ? connectionsResult.items
           : []
@@ -413,20 +496,30 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
           : []
         ).filter((person) => isValidCandidateShape(person) && person.userId !== context.userId);
 
-        const networkRefs = new Set(validConnections.map((person) => person.personRef));
-        const nearbyRefs = new Set(validNearby.map((person) => person.personRef));
-        setNetworkCount(networkRefs.size);
-        setNearbyCount(nearbyRefs.size);
+        const rawNetworkRefs = new Set(validConnections.map((person) => person.personRef));
+        const rawNearbyRefs = new Set(validNearby.map((person) => person.personRef));
+        const unifiedPool = dedupeAdvisorPool(
+          [...validConnections, ...validNearby, ...validRecommended, ...validGlobal],
+          rawNetworkRefs,
+          rawNearbyRefs,
+        );
+        setNetworkCount(unifiedPool.filter((entry) => entry.inNetwork).length);
+        setNearbyCount(unifiedPool.filter((entry) => entry.isNearby).length);
 
+        const poolByRef = new Map(unifiedPool.map((entry) => [entry.advisor.personRef, entry]));
+        const queryFilteredPool = unifiedPool.filter((entry) =>
+          matchesSearchFilter(entry.advisor, query),
+        );
         const directServiceMatches = matchAdvisorServices(
-          recommendedResult.items,
+          queryFilteredPool.map((entry) => entry.advisor),
           service,
           context.userId,
         );
         const enrichedPrimary: EnrichedAdvisorMatch[] = directServiceMatches
           .map((item) => {
-            const inNetwork = networkRefs.has(item.advisor.personRef);
-            const isNearby = nearbyRefs.has(item.advisor.personRef);
+            const meta = poolByRef.get(item.advisor.personRef);
+            const inNetwork = Boolean(meta?.inNetwork);
+            const isNearby = Boolean(meta?.isNearby);
             const tags: string[] = [];
             if (inNetwork) tags.push("In your network");
             if (isNearby) tags.push("Nearby match");
@@ -444,26 +537,17 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
           });
 
         const matchedRefs = new Set(enrichedPrimary.map((item) => item.advisor.personRef));
-        const combinedPool = [...validConnections, ...validNearby, ...validGlobal];
-        const seenFallback = new Set<string>();
         const secondary: EnrichedAdvisorMatch[] = [];
 
-        for (const person of combinedPool) {
-          if (
-            matchedRefs.has(person.personRef) ||
-            seenFallback.has(person.personRef) ||
-            !matchesSearchFilter(person, query)
-          ) {
+        for (const entry of queryFilteredPool) {
+          if (matchedRefs.has(entry.advisor.personRef)) {
             continue;
           }
-          seenFallback.add(person.personRef);
-          const inNetwork = networkRefs.has(person.personRef);
-          const isNearby = nearbyRefs.has(person.personRef);
           secondary.push({
-            advisor: person,
-            reason: formatFallbackReason(person, inNetwork, isNearby),
-            inNetwork,
-            isNearby,
+            advisor: entry.advisor,
+            reason: formatFallbackReason(entry.advisor, entry.inNetwork, entry.isNearby),
+            inNetwork: entry.inNetwork,
+            isNearby: entry.isNearby,
           });
         }
 
@@ -538,6 +622,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
     networkCount,
     nearbyCount,
     clear,
+    dismissChooser,
     choose,
     toggle: () => (enabled ? clear() : void start()),
     retry: () => (service && !choosing ? setAttempt((value) => value + 1) : void start()),
@@ -563,7 +648,7 @@ export function AdvisorRecommendations({
     <KaiControlSurface
       open={controller.enabled && controller.choosing}
       onOpenChange={(open) => {
-        if (!open) controller.clear();
+        if (!open) controller.dismissChooser();
       }}
       title="What do you need help with?"
       description="Choose one area and optionally add your location. We scan your network, nearby directory, and verified advisors."
