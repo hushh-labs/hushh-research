@@ -245,10 +245,16 @@ export function DirectMessageInfoRequestCard({
   }, [loadOwnerBundle, sharedConsentRevision, sharedLedger, useOwnerEndpoint]);
 
   // Recipient / locked requester card: trigger shared cached Consent Center load.
+  const ensureBundleLoaded = sharedLedger?.consent.ensureBundleLoaded;
+  const ensureConsentLoaded = sharedLedger?.consent.ensureLoaded;
   useEffect(() => {
     if (useOwnerEndpoint) return;
-    if (sharedLedger) {
-      void sharedLedger.consent.ensureLoaded();
+    if (ensureBundleLoaded) {
+      void ensureBundleLoaded(bundleId);
+      return;
+    }
+    if (ensureConsentLoaded) {
+      void ensureConsentLoaded();
       return;
     }
     void loadStandaloneConsent();
@@ -263,7 +269,13 @@ export function DirectMessageInfoRequestCard({
       sequenceRef.current += 1;
       window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
     };
-  }, [loadStandaloneConsent, sharedLedger, useOwnerEndpoint]);
+  }, [
+    bundleId,
+    ensureBundleLoaded,
+    ensureConsentLoaded,
+    loadStandaloneConsent,
+    useOwnerEndpoint,
+  ]);
 
   const sharedView = useMemo(
     () =>

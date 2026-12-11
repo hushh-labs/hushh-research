@@ -50,6 +50,7 @@ export type SharedConsentLedgerValue = {
   error: string | null;
   revision: number;
   ensureLoaded: () => Promise<void>;
+  ensureBundleLoaded: (bundleId: string) => Promise<void>;
   refresh: () => Promise<void>;
   getOwnerBundle: (bundleId: string) => Promise<InformationRequestBundle | null>;
   invalidateOwnerBundle: (bundleId: string) => void;
@@ -91,7 +92,11 @@ export function DirectMessageSharedLedgerProvider({
   const [consentRevision, setConsentRevision] = useState(0);
   const consentGenerationRef = useRef(0);
   const consentInFlightRef = useRef<Promise<void> | null>(null);
+  const inFlightConsentForceRef = useRef(false);
   const consentDemandedRef = useRef(false);
+  const consentLoadedRef = useRef(false);
+  const consentEntriesRef = useRef<ConsentCenterEntry[]>([]);
+  const checkedBundleMissesRef = useRef<Set<string>>(new Set());
   const ownerBundlesRef = useRef<Map<string, InformationRequestBundle>>(new Map());
   const ownerBundleInFlightRef = useRef<
     Map<string, Promise<InformationRequestBundle | null>>
@@ -110,12 +115,23 @@ export function DirectMessageSharedLedgerProvider({
   const locationGenerationRef = useRef(0);
   const locationInFlightRef = useRef<Promise<void> | null>(null);
   const locationDemandedRef = useRef(false);
+  const ownerScopeKey = `${userId ?? ""}|${vaultOwnerToken ?? ""}|${isVaultUnlocked}`;
+  const prevConsentScopeRef = useRef(ownerScopeKey);
+  const prevLocationScopeRef = useRef(ownerScopeKey);
 
-  // Reset owner-scoped caches when auth or vault posture changes.
+  // Reset owner-scoped caches only when auth or vault posture actually changes
+  // (child effects run before parent effects on initial mount and must not be
+  // cancelled/duplicated by a redundant mount-time reset).
   useEffect(() => {
+    if (prevConsentScopeRef.current === ownerScopeKey) return;
+    prevConsentScopeRef.current = ownerScopeKey;
     consentGenerationRef.current += 1;
     consentInFlightRef.current = null;
+    inFlightConsentForceRef.current = false;
     consentDemandedRef.current = false;
+    consentLoadedRef.current = false;
+    consentEntriesRef.current = [];
+    checkedBundleMissesRef.current.clear();
     ownerBundlesRef.current.clear();
     ownerBundleInFlightRef.current.clear();
     ownerBundleVersionsRef.current.clear();
@@ -124,9 +140,11 @@ export function DirectMessageSharedLedgerProvider({
     setConsentLoading(false);
     setConsentError(null);
     setConsentRevision((rev) => rev + 1);
-  }, [userId, vaultOwnerToken, isVaultUnlocked]);
+  }, [ownerScopeKey]);
 
   useEffect(() => {
+    if (prevLocationScopeRef.current === ownerScopeKey) return;
+    prevLocationScopeRef.current = ownerScopeKey;
     locationGenerationRef.current += 1;
     locationInFlightRef.current = null;
     locationDemandedRef.current = false;
@@ -141,18 +159,26 @@ export function DirectMessageSharedLedgerProvider({
     setLocationState(presentation);
     setLocationLoaded(Boolean(presentation));
     setLocationError(null);
-  }, [userId, vaultOwnerToken, isVaultUnlocked]);
+  }, [isVaultUnlocked, ownerScopeKey, userId, vaultOwnerToken]);
 
   const loadConsent = useCallback(
     async (options?: { force?: boolean }) => {
       if (!user || !userId) return;
       consentDemandedRef.current = true;
-      if (!options?.force && consentInFlightRef.current) {
-        return consentInFlightRef.current;
+      const force = Boolean(options?.force);
+      if (force) {
+        consentGenerationRef.current += 1;
+        consentInFlightRef.current = null;
+        inFlightConsentForceRef.current = false;
+      } else {
+        if (consentInFlightRef.current) {
+          return consentInFlightRef.current;
+        }
+        if (consentLoadedRef.current) return;
       }
-      if (!options?.force && consentLoaded) return;
 
       const gen = consentGenerationRef.current;
+      inFlightConsentForceRef.current = force;
       let run: Promise<void> | null = null;
       run = (async () => {
         setConsentLoading(true);
@@ -166,12 +192,14 @@ export function DirectMessageSharedLedgerProvider({
               userId,
               actor: "investor",
               view: "incoming",
+              force,
             }).catch(() => null),
             ConsentCenterService.getCenter({
               idToken,
               userId,
               actor: "investor",
               view: "history",
+              force,
             }).catch(() => null),
           ]);
           if (gen !== consentGenerationRef.current) return;
@@ -179,11 +207,14 @@ export function DirectMessageSharedLedgerProvider({
             setConsentError("Live status is temporarily unavailable.");
             return;
           }
-          setConsentEntries([
+          const nextEntries = [
             ...(incoming?.incoming_requests ?? []),
             ...(incoming?.active_grants ?? []),
             ...(history?.history ?? []),
-          ]);
+          ];
+          consentEntriesRef.current = nextEntries;
+          consentLoadedRef.current = true;
+          setConsentEntries(nextEntries);
           setConsentLoaded(true);
         } catch {
           if (gen === consentGenerationRef.current) {
@@ -194,6 +225,7 @@ export function DirectMessageSharedLedgerProvider({
             setConsentLoading(false);
             if (consentInFlightRef.current === run) {
               consentInFlightRef.current = null;
+              inFlightConsentForceRef.current = false;
             }
           }
         }
@@ -201,7 +233,7 @@ export function DirectMessageSharedLedgerProvider({
       consentInFlightRef.current = run;
       return run;
     },
-    [consentLoaded, user, userId],
+    [user, userId],
   );
 
   const ensureConsentLoaded = useCallback(
@@ -209,12 +241,45 @@ export function DirectMessageSharedLedgerProvider({
     [loadConsent],
   );
 
+  const ensureBundleLoaded = useCallback(
+    async (bundleId: string) => {
+      if (!user || !userId) return;
+      consentDemandedRef.current = true;
+      if (!consentLoadedRef.current) {
+        await loadConsent({ force: false });
+        return;
+      }
+      const normalized = String(bundleId || "").trim();
+      if (consentInFlightRef.current) {
+        const inFlightWasForce = inFlightConsentForceRef.current;
+        await consentInFlightRef.current;
+        if (inFlightWasForce && normalized) {
+          checkedBundleMissesRef.current.add(normalized);
+          return;
+        }
+      }
+      if (!normalized) return;
+      const hasBundle = consentEntriesRef.current.some(
+        (entry) =>
+          entry.bundle_id === normalized || entry.request_id === normalized,
+      );
+      if (hasBundle || checkedBundleMissesRef.current.has(normalized)) {
+        return;
+      }
+      checkedBundleMissesRef.current.add(normalized);
+      await loadConsent({ force: true });
+    },
+    [loadConsent, user, userId],
+  );
+
   const refreshConsent = useCallback(async () => {
     consentGenerationRef.current += 1;
+    checkedBundleMissesRef.current.clear();
     ownerBundlesRef.current.clear();
     ownerBundleInFlightRef.current.clear();
     ownerBundleVersionsRef.current.clear();
     consentInFlightRef.current = null;
+    inFlightConsentForceRef.current = false;
     setConsentRevision((rev) => rev + 1);
     await loadConsent({ force: true });
   }, [loadConsent]);
@@ -375,10 +440,12 @@ export function DirectMessageSharedLedgerProvider({
     if (typeof window === "undefined") return;
     const onConsentChanged = () => {
       consentGenerationRef.current += 1;
+      checkedBundleMissesRef.current.clear();
       ownerBundlesRef.current.clear();
       ownerBundleInFlightRef.current.clear();
       ownerBundleVersionsRef.current.clear();
       consentInFlightRef.current = null;
+      inFlightConsentForceRef.current = false;
       setConsentRevision((rev) => rev + 1);
       if (consentDemandedRef.current) {
         void loadConsent({ force: true });
@@ -417,6 +484,7 @@ export function DirectMessageSharedLedgerProvider({
         error: consentError,
         revision: consentRevision,
         ensureLoaded: ensureConsentLoaded,
+        ensureBundleLoaded,
         refresh: refreshConsent,
         getOwnerBundle,
         invalidateOwnerBundle,
@@ -438,6 +506,7 @@ export function DirectMessageSharedLedgerProvider({
       consentLoaded,
       consentLoading,
       consentRevision,
+      ensureBundleLoaded,
       ensureConsentLoaded,
       ensureLocationLoaded,
       getOwnerBundle,
