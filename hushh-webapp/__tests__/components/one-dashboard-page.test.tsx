@@ -55,22 +55,33 @@ describe("Scheduled tasks placement", () => {
     schedule.status.mockReset();
     schedule.status.mockResolvedValue({ available: true, tasks: [] });
   });
-  it("hides production scheduling without reading hosting or admitting a pod", () => {
+  it("hides production Goals and scheduling without reading hosting or admitting a pod", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     render(<OneDashboardPage userId="owner" />);
+    expect(screen.queryByRole("link", { name: "Open Goals" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Scheduled tasks" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Open KYC" })).toBeNull();
     expect(schedule.hosting).not.toHaveBeenCalled();
     expect(schedule.status).not.toHaveBeenCalled();
   });
-  it("shows KYC and hides Goals and Scheduled tasks on UAT", () => {
+  it("exposes Goals on UAT without restoring the retired Scheduled tasks button beside the view toggle", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
     render(<OneDashboardPage userId="owner" />);
-    expect(screen.queryByRole("link", { name: "Open Goals" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Goals" })).toHaveAttribute("href", "/one/goals");
     expect(screen.queryByRole("button", { name: "Scheduled tasks" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Location" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open KYC" })).toHaveAttribute("href", "/one/identity-verification");
     expect(schedule.status).not.toHaveBeenCalled();
+  });
+  it("shows the KYC route on UAT", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    render(<OneDashboardPage userId="owner" />);
+    expect(screen.getByRole("link", { name: "Open KYC" })).toHaveAttribute(
+      "href", ROUTES.ONE_IDENTITY_VERIFICATION,
+    );
+  });
+  it("hides the KYC route in production", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    render(<OneDashboardPage userId="owner" />);
+    expect(screen.queryByRole("link", { name: "Open KYC" })).toBeNull();
   });
   it("uses Goals as the dashboard entry on Dev without opening the legacy schedule panel", () => {
     render(<OneDashboardPage userId="owner" />);

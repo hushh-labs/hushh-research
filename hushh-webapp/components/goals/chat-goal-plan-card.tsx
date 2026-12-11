@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { GoalEditor } from "./goal-editor";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { areGoalsAvailable } from "@/lib/goals/availability";
 import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { Button } from "@/lib/morphy-ux/button";
@@ -29,7 +29,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
   const { approaches, ...basePlan } = proposal;
   const [open, setOpen] = useState(false);
   const [matchReview, setMatchReview] = useState<GoalTaskReview | null>(null);
-  const matchAvailable = resolveAppEnvironment() === "development";
+  const matchAvailable = areGoalsAvailable();
   const [selection, setSelection] = useState("");
   const [draft, setDraft] = useState<GoalPlanInput | null>(null);
   const [submitted, setSubmitted] = useState<GoalPlanInput | null>(null);
