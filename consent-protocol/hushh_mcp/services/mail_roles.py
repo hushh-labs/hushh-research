@@ -162,7 +162,12 @@ class HandOver:
             base["rule"] = (
                 "The owner owes the follow-up. recipients.to is the waiting person. Write to them as the owner: "
                 "say you are taking over, then do the next step or propose how it happens. Never write to the "
-                "person who handed it over, and never ask the waiting person for an update on what the owner owes."
+                "person who handed it over, and never ask the waiting person for an update on what the owner owes. "
+                "Shape: (1) introduce yourself to the waiting person by first name, because they may not know you; "
+                "(2) say that handed_over_by asked you to pick this up, and why only when the thread states the "
+                "reason (for example leave); (3) say what you will do, in the first person; (4) propose one concrete "
+                "next step. When it is about a call or meeting, say you will get it rescheduled and ask for a couple "
+                "of times that suit them, or offer to confirm one. Use only facts in the thread. Two short paragraphs."
             )
         else:
             base["owner_is"] = "only copied, or possibly the colleague who takes this over"

@@ -1485,7 +1485,10 @@ subagents:
       Cite the message that creates the obligation as the first evidence item;
       it must be a message the owner received. Write the title as a short plain
       task (60 characters at most, for example "Get the signed document" or
-      "Choose the payment term"), and one reason sentence (140 characters at
+      "Choose the payment term"). When the mail does not say what is wanted,
+      the title names the person and the unknown, for example "Find out what
+      Priya needs done", never a vague one such as "Handle the request" and never
+      the subject line. Then one reason sentence (140 characters at
       most). summary is one plain sentence (140 characters at most) that says
       who asked the owner, what is owed and by when, with the amount and the
       date when the message states them, for example "Acme Corp asks you to
