@@ -225,12 +225,17 @@ class DebateEngine:
         # =========================================================================
         # ROUND 1: Initial Presentation
         # =========================================================================
+        short_circuit_round2 = self._should_short_circuit_round2(
+            fundamental_insight=fundamental_insight,
+            sentiment_insight=sentiment_insight,
+            valuation_insight=valuation_insight,
+        )
         yield {
             "event": "round_start",
             "data": {
                 "round": 1,
                 "description": "Round 1: Agents present their initial findings.",
-                "is_final_round": False,
+                "is_final_round": short_circuit_round2,
             },
         }
 
@@ -259,9 +264,34 @@ class DebateEngine:
                 "round": 1,
                 "statements": round1_statements,
                 "context": "presenting initial findings",
-                "is_final_round": False,
+                "is_final_round": short_circuit_round2,
             },
         }
+
+        if short_circuit_round2:
+            logger.info(
+                "[Debate Stream] Unanimous high-conviction Round 1 alignment; skipping Round 2 LLM calls"
+            )
+            yield {
+                "event": "kai_thinking",
+                "data": {
+                    "phase": "round1",
+                    "message": (
+                        "All 3 specialist desks reached unanimous high-conviction alignment in "
+                        "Round 1; fast-tracking final synthesis."
+                    ),
+                    "tokens": [
+                        "Unanimous",
+                        "Round",
+                        "1",
+                        "alignment",
+                        "verified;",
+                        "fast-tracking",
+                        "verdict.",
+                    ],
+                },
+            }
+            return
 
         # =========================================================================
         # ROUND 2: Rebuttal & Consensus Building
@@ -1103,6 +1133,37 @@ class DebateEngine:
             dissenting_opinions=dissenting_opinions,
             final_statement=final_statement,
         )
+
+    def _should_short_circuit_round2(
+        self,
+        *,
+        fundamental_insight: FundamentalInsight,
+        sentiment_insight: SentimentInsight,
+        valuation_insight: ValuationInsight,
+    ) -> bool:
+        """Skip Round 2 LLM rebuttal calls when all 3 Round 1 specialists agree with high conviction."""
+        ctx = self.user_context if isinstance(self.user_context, dict) else {}
+        req_ctx = ctx.get("request_context") if isinstance(ctx.get("request_context"), dict) else {}
+        if bool(ctx.get("deep_debate") or req_ctx.get("deep_debate")):
+            return False
+        if isinstance(self.renaissance_context, dict) and self.renaissance_context.get(
+            "advisor_thesis"
+        ):
+            return False
+
+        insights = (fundamental_insight, sentiment_insight, valuation_insight)
+        if any(bool(getattr(item, "analysis_degraded", False)) for item in insights):
+            return False
+
+        votes = {
+            self._recommendation_to_decision(str(getattr(item, "recommendation", "") or ""))
+            for item in insights
+        }
+        if len(votes) != 1:
+            return False
+
+        min_confidence = min(float(getattr(item, "confidence", 0.0) or 0.0) for item in insights)
+        return min_confidence >= 0.65
 
     def _recommendation_to_decision(self, recommendation: str) -> DecisionType:
         """Convert agent recommendation to decision type."""

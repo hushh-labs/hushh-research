@@ -44,6 +44,11 @@ const WELCOME_PROMPT_DECK: readonly (readonly AgentWelcomePrompt[])[] = [
     "What did I spend last month?",
     "Any overdue invoices?",
   ],
+  [
+    "How are US markets moving today?",
+    "Check live quotes for AAPL, MSFT, and NVDA",
+    "What's the latest news moving NVDA?",
+  ],
 ] as const;
 
 export function getWelcomePromptSetIndex(

@@ -925,6 +925,104 @@ export function buildAgentPkmContextFromMetadata(
  * clipped, when Soul leaves too little room, and a mirror fault only omits
  * the packet: it never costs the turn its Soul.
  */
+function formatConsentedFinancialSummary(rawFinancial: unknown): string {
+  if (!rawFinancial || typeof rawFinancial !== "object" || Array.isArray(rawFinancial)) {
+    return "";
+  }
+  const fin = rawFinancial as Record<string, unknown>;
+  const lines: string[] = [];
+
+  // 1. Device-computed derived_v1 totals (monthly cash flow / recurring bills / net worth)
+  const derived =
+    fin.derived_v1 && typeof fin.derived_v1 === "object" && !Array.isArray(fin.derived_v1)
+      ? (fin.derived_v1 as Record<string, unknown>)
+      : null;
+  if (derived) {
+    const monthlyCashFlow =
+      derived.monthly_cash_flow &&
+      typeof derived.monthly_cash_flow === "object" &&
+      !Array.isArray(derived.monthly_cash_flow)
+        ? (derived.monthly_cash_flow as Record<string, unknown>)
+        : null;
+    if (monthlyCashFlow) {
+      const inflow = typeof monthlyCashFlow.inflow === "number" ? monthlyCashFlow.inflow : monthlyCashFlow.total_inflow;
+      const outflow = typeof monthlyCashFlow.outflow === "number" ? monthlyCashFlow.outflow : monthlyCashFlow.total_outflow;
+      const net = typeof monthlyCashFlow.net === "number" ? monthlyCashFlow.net : monthlyCashFlow.net_cash_flow;
+      const parts = [
+        typeof inflow === "number" && Number.isFinite(inflow) ? `inflow $${Math.round(inflow).toLocaleString("en-US")}` : null,
+        typeof outflow === "number" && Number.isFinite(outflow) ? `outflow $${Math.round(Math.abs(outflow)).toLocaleString("en-US")}` : null,
+        typeof net === "number" && Number.isFinite(net) ? `net ${net >= 0 ? "+" : "-"}$${Math.round(Math.abs(net)).toLocaleString("en-US")}` : null,
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        lines.push(`- Financial > Derived V1 > Monthly Cash Flow: ${parts.join(", ")}`);
+      }
+    }
+    if (Array.isArray(derived.recurring_bills) && derived.recurring_bills.length > 0) {
+      lines.push(`- Financial > Derived V1 > Recurring Bills Count: ${derived.recurring_bills.length}`);
+    }
+  }
+
+  // 2. Compact active holdings & total value summary (zero account numbers or raw transaction rows)
+  const directHoldings = Array.isArray(fin.holdings) ? fin.holdings : null;
+  const nestedPortfolio =
+    fin.portfolio && typeof fin.portfolio === "object" && !Array.isArray(fin.portfolio)
+      ? (fin.portfolio as Record<string, unknown>)
+      : null;
+  const holdingsRaw =
+    directHoldings ??
+    (nestedPortfolio && Array.isArray(nestedPortfolio.holdings) ? nestedPortfolio.holdings : []);
+  const cleanHoldings = holdingsRaw
+    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
+    .map((row) => ({
+      symbol: String(row.symbol ?? row.ticker ?? "").trim().toUpperCase(),
+      value: typeof row.market_value === "number" && Number.isFinite(row.market_value) ? row.market_value : 0,
+    }))
+    .filter((row) => /^[A-Z0-9.\-]{1,10}$/.test(row.symbol));
+
+  const totalValue =
+    typeof fin.total_value === "number" && Number.isFinite(fin.total_value)
+      ? fin.total_value
+      : typeof nestedPortfolio?.total_value === "number" && Number.isFinite(nestedPortfolio.total_value)
+        ? nestedPortfolio.total_value
+        : cleanHoldings.reduce((acc, row) => acc + Math.max(0, row.value), 0);
+
+  if (cleanHoldings.length > 0 || totalValue > 0) {
+    const topTickers = cleanHoldings
+      .slice()
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 6)
+      .map((row) =>
+        totalValue > 0 && row.value > 0
+          ? `${row.symbol} (${((row.value / totalValue) * 100).toFixed(1)}%)`
+          : row.symbol,
+      );
+    const totalLabel = totalValue > 0 ? `$${Math.round(totalValue).toLocaleString("en-US")}` : "value unavailable";
+    lines.push(
+      `- Financial > Portfolio Snapshot: ${cleanHoldings.length} holdings, total ${totalLabel}${topTickers.length > 0 ? `, top holdings: ${topTickers.join(", ")}` : ""}`,
+    );
+  }
+
+  if (lines.length === 0) return "";
+  return `## Consented Financial Summary\n${lines.join("\n").slice(0, 1000)}`;
+}
+
+function withConsentedFinancialSummary(userId: string, context: AgentPkmContext): AgentPkmContext {
+  try {
+    const peekedFinancial = PkmDomainResourceService.peek({
+      userId,
+      domain: "financial",
+    })?.data?.data;
+    const block = formatConsentedFinancialSummary(peekedFinancial);
+    if (!block) return context;
+    return {
+      ...context,
+      text: context.text ? `${context.text}\n\n${block}` : block,
+    };
+  } catch {
+    return context;
+  }
+}
+
 function withLiveMirrorFacts(userId: string, vaultEpoch: number, context: AgentPkmContext): AgentPkmContext {
   let packet: LiveMirrorFactsPacket;
   try {
@@ -1003,7 +1101,9 @@ export async function loadAgentPkmContext(params: {
           ...markdownMemoryToAgentContext(peekMarkdownMemory(params.userId) ?? markdownMemory),
           communicationPreferences: ownerStyleRequestField(ownerStyleFromIdentityDomain(style?.data)),
         };
-        const context = params.markdownOnly ? base : withLiveMirrorFacts(params.userId, vaultEpoch, base);
+        const context = params.markdownOnly
+          ? base
+          : withLiveMirrorFacts(params.userId, vaultEpoch, withConsentedFinancialSummary(params.userId, base));
         if (!isVaultSessionEpochCurrent(vaultEpoch) || !isMarkdownMemoryGenerationCurrent(memoryGeneration))
           return { text: "", domains: [], totalAttributes: 0, updatedAt: null };
         return context;
@@ -1069,7 +1169,9 @@ export function peekAgentPkmContext(params: {
       PkmDomainResourceService.peek({ userId: params.userId, domain: OWNER_STYLE_DOMAIN })?.data?.data,
     )),
   };
-  const context = params.markdownOnly ? base : withLiveMirrorFacts(params.userId, vaultEpoch, base);
+  const context = params.markdownOnly
+    ? base
+    : withLiveMirrorFacts(params.userId, vaultEpoch, withConsentedFinancialSummary(params.userId, base));
   return isVaultSessionEpochCurrent(vaultEpoch) ? context : null;
 }
 

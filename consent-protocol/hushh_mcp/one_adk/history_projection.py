@@ -243,6 +243,8 @@ _ACTIVITY_TOOLS = frozenset(
         "show_portfolio_card",
         "show_portfolio_upload",
         "show_stock_preview",
+        "get_market_quotes",
+        "get_ticker_news",
         "wallet",
         "ask_memory_agent",
         "read_my_pkm_domain_summary",
