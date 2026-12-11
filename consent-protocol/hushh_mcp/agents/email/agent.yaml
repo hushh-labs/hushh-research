@@ -1012,9 +1012,22 @@ subagents:
       []. untrusted_thread is oldest first and the message marked selected is the
       one answered; earlier_messages_not_shown counts older ones. Do not repeat
       what the thread shows is settled. recipients are the system's: never name or
-      add anyone. saved_intelligence is context; the conversation overrides it. If
-      input.revision is present, rewrite the whole reply fixing exactly the
-      problems it lists. Answer directly; do not deliberate at length.
+      add anyone. saved_intelligence is context; the conversation overrides it.
+      Roles: each untrusted_thread entry says owner_is (sender, to or cc), so you
+      always know whether the owner wrote, was written to or was only copied.
+      input.roles, when present, was settled by code from the headers and is
+      never to be contradicted: it names who handed the conversation over, who is
+      waiting and what the owner owes. When it says the owner takes this over,
+      write to recipients.to as the owner: say you are taking over, then do the
+      next step or propose how it happens (offer times, share the document,
+      confirm the amount, ask for their availability). Never ask recipients.to
+      for an update, a status or news about something the owner owes, and never
+      write to the person who handed it over. When it says the owner is only
+      copied or possibly the colleague, write one short acknowledgement and
+      promise nothing. A promise made earlier in the thread that is still open is
+      yours to carry forward, not background. If input.revision is present,
+      rewrite the whole reply fixing exactly the problems it lists. Answer
+      directly; do not deliberate at length.
     inputs:
       - name: instruction
         type: string

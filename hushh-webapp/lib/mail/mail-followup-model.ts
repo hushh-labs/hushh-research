@@ -69,6 +69,8 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
       bcc: z.array(z.string().email()).max(20).optional(),
       /** The owner chose Reply all, so the people on the email are re-read from it when it is sent. */
       replyAll: z.boolean().optional(),
+      /** Someone handed the conversation to the owner: the reply goes to the person waiting, re-read from the email when sent. */
+      handOver: z.boolean().optional(),
       /** When the writer produced this text, so an old draft is never mistaken for a fresh one. */
       draftedAt: z.string().datetime().optional(),
       /** Files the owner attached: named here by digest only. The pod holds the bytes until it is sent. */
@@ -94,6 +96,8 @@ export const evidenceSchema = z.object({
   body: z.string(),
   body_truncated: z.boolean(),
   files: z.array(z.string()),
+  /** Each attachment's name and size in bytes (null when Gmail did not say). Absent from older pods. */
+  file_details: z.array(z.object({ name: z.string(), size: z.number().int().nonnegative().nullable() })).optional(),
 });
 
 /** What became of the follow-up the owner approved, read from its scheduled send. */

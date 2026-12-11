@@ -107,7 +107,7 @@ export type KnownPromise = {
 const DRAFT_MEMORY_MS = 10 * 60_000;
 const DRAFT_MEMORY_MAX = 24;
 const draftMemory = (() => {
-  const held = new Map<string, { at: number; source: string; value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean }; notes: DraftNotes } }>();
+  const held = new Map<string, { at: number; source: string; value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean }; notes: DraftNotes } }>();
   return {
     recall(key: string) {
       const entry = held.get(key);
@@ -115,7 +115,7 @@ const draftMemory = (() => {
       if (Date.now() - entry.at > DRAFT_MEMORY_MS) { held.delete(key); return undefined; }
       return { draft: { ...entry.value.draft }, notes: { ...entry.value.notes } };
     },
-    remember(key: string, source: string, value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean }; notes: DraftNotes }) {
+    remember(key: string, source: string, value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean }; notes: DraftNotes }) {
       held.delete(key);
       held.set(key, { at: Date.now(), source, value });
       while (held.size > DRAFT_MEMORY_MAX) held.delete(held.keys().next().value as string);
@@ -125,6 +125,37 @@ const draftMemory = (() => {
     },
   };
 })();
+type DraftExtra = {
+  obligations?: DraftObligation[];
+  onNotes?: (notes: DraftNotes) => void;
+  replyAll?: boolean;
+  /** The owner's own account name, for the sign-off. The pod uses it only if it is a real name. */
+  signer?: string;
+  /** Ask the writer again even if the same draft was written a moment ago. */
+  fresh?: boolean;
+};
+type WrittenDraft = { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean }; notes: DraftNotes };
+
+function draftKey(box: FollowupMailbox, source: string, expectation: string, extra: DraftExtra): string {
+  return JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? ""]);
+}
+
+/** Drafts the owner's reaching for a Draft button started early, by the same key a click uses. */
+const draftsAhead = new Map<string, Promise<WrittenDraft>>();
+const MAX_DRAFTS_AHEAD = 2;
+
+/** The answer of a shared request, or this caller's own cancellation, whichever comes first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(
+      (value) => { signal.removeEventListener("abort", stop); resolve(value); },
+      (error) => { signal.removeEventListener("abort", stop); reject(error); },
+    );
+  });
+}
 const OLDER_POD_MEMORY_MS = 10 * 60_000;
 
 function mailFollowupsClient() {
@@ -184,6 +215,58 @@ function mailFollowupsClient() {
     account,
     connection,
   });
+  /** Asks the writer for one draft and remembers it; the same for a click and for reaching ahead. */
+  async function produceDraft(
+    box: FollowupMailbox,
+    source: string,
+    expectation: string,
+    signal: AbortSignal,
+    extra: DraftExtra,
+    memoKey: string,
+  ): Promise<WrittenDraft> {
+    const full = {
+      ...selection(box),
+      source,
+      expectation,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(extra.obligations?.length ? { obligations: extra.obligations } : {}),
+      ...(extra.replyAll ? { reply_all: true } : {}),
+      ...(extra.signer?.trim() ? { signer: extra.signer.trim().slice(0, 80) } : {}),
+    };
+    const answer = z.object({
+      to: z.string().email(),
+      from: z.string().email().optional(),
+      subject: z.string().max(998),
+      body: z.string().max(12000),
+      cc: z.array(z.string().email()).max(20).optional(),
+      reply_all_cc: z.array(z.string().email()).max(20).optional(),
+      hand_over: z.boolean().optional(),
+      suggestions: z.array(z.object({ label: z.string().min(1).max(40), body: z.string().min(1).max(12000) })).max(3).optional(),
+      missing: z.array(z.string().max(240)).max(3).optional(),
+    });
+    let result;
+    try {
+      // An older pod refuses fields it does not know; the draft is then asked for as it always was,
+      // and that is remembered for a while so mixed revisions never cost the owner a failed draft.
+      result = await read("draft", Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal);
+    } catch (error) {
+      if (!(error instanceof OlderPodRefusedRequest) || Date.now() < olderPodUntil) throw error;
+      olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
+      result = await read("draft", { ...selection(box), source, expectation }, answer, signal);
+    }
+    const notes = { missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] };
+    const written = {
+      to: result.to,
+      subject: result.subject,
+      body: result.body,
+      ...(extra.replyAll ? { cc: result.cc ?? [], replyAll: true } : {}),
+      // The pod found that the owner is taking over: the reply goes to the person waiting, with the
+      // people already on the email, and is sent the same way.
+      ...(result.hand_over ? { cc: result.cc ?? [], handOver: true } : {}),
+    };
+    draftMemory.remember(memoKey, source, { draft: written, notes });
+    return { draft: written, notes };
+  }
   async function attachFile(file: File, signal: AbortSignal): Promise<MailAttachment> {
     const content = await fileToBase64(file);
     signal.throwIfAborted();
@@ -243,6 +326,7 @@ function mailFollowupsClient() {
           connection: box.connection,
           source: input.source,
           ...(draft.replyAll ? { reply_all: true } : {}),
+          ...(draft.handOver ? { hand_over: true } : {}),
         },
       }),
     }).catch(() => { throw new SendRefused(NOT_SENT); });
@@ -413,61 +497,39 @@ function mailFollowupsClient() {
       source: string,
       expectation: string,
       signal: AbortSignal,
-      extra: {
-        obligations?: DraftObligation[];
-        onNotes?: (notes: DraftNotes) => void;
-        replyAll?: boolean;
-        /** The owner's own account name, for the sign-off. The pod uses it only if it is a real name. */
-        signer?: string;
-        /** Ask the writer again even if the same draft was written a moment ago. */
-        fresh?: boolean;
-      } = {},
+      extra: DraftExtra = {},
     ) => {
-      const memoKey = JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? ""]);
+      const memoKey = draftKey(box, source, expectation, extra);
       const remembered = extra.fresh ? undefined : draftMemory.recall(memoKey);
       if (remembered) {
         extra.onNotes?.(remembered.notes);
         return remembered.draft;
       }
-      const full = {
-        ...selection(box),
-        source,
-        expectation,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        ...(extra.obligations?.length ? { obligations: extra.obligations } : {}),
-        ...(extra.replyAll ? { reply_all: true } : {}),
-        ...(extra.signer?.trim() ? { signer: extra.signer.trim().slice(0, 80) } : {}),
-      };
-      const answer = z.object({
-        to: z.string().email(),
-        from: z.string().email().optional(),
-        subject: z.string().max(998),
-        body: z.string().max(12000),
-        cc: z.array(z.string().email()).max(20).optional(),
-        reply_all_cc: z.array(z.string().email()).max(20).optional(),
-        suggestions: z.array(z.object({ label: z.string().min(1).max(40), body: z.string().min(1).max(12000) })).max(3).optional(),
-        missing: z.array(z.string().max(240)).max(3).optional(),
-      });
-      let result;
-      try {
-        // An older pod refuses fields it does not know; the draft is then asked for as it always was,
-        // and that is remembered for a while so mixed revisions never cost the owner a failed draft.
-        result = await read("draft", Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal);
-      } catch (error) {
-        if (!(error instanceof OlderPodRefusedRequest) || Date.now() < olderPodUntil) throw error;
-        olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
-        result = await read("draft", { ...selection(box), source, expectation }, answer, signal);
+      // The owner reached for Draft a moment ago and the writer is already working on it: wait for that
+      // one instead of asking again. Cancelling this click never cancels it; the next click can still use it.
+      const ahead = extra.fresh ? undefined : draftsAhead.get(memoKey);
+      if (ahead) {
+        const value = await untilAborted(ahead, signal);
+        extra.onNotes?.(value.notes);
+        return { ...value.draft };
       }
-      const notes = { missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] };
-      extra.onNotes?.(notes);
-      const written = {
-        to: result.to,
-        subject: result.subject,
-        body: result.body,
-        ...(extra.replyAll ? { cc: result.cc ?? [], replyAll: true } : {}),
-      };
-      draftMemory.remember(memoKey, source, { draft: written, notes });
-      return written;
+      const value = await produceDraft(box, source, expectation, signal, extra, memoKey);
+      extra.onNotes?.(value.notes);
+      return { ...value.draft };
+    },
+    /**
+     * Starts writing the draft when the owner reaches for a Draft button, so the click finds it ready.
+     * It only ever writes a draft (nothing is sent or saved), asks for at most two at once, never asks
+     * twice for the same email and ask, and its failure is silent: the click asks again as it always did.
+     */
+    draftAhead: (box: FollowupMailbox, source: string, expectation: string, extra: Omit<DraftExtra, "onNotes" | "fresh"> = {}) => {
+      const memoKey = draftKey(box, source, expectation, extra);
+      if (draftMemory.recall(memoKey) || draftsAhead.has(memoKey) || draftsAhead.size >= MAX_DRAFTS_AHEAD) return;
+      const controller = new AbortController();
+      const run = produceDraft(box, source, expectation, controller.signal, extra, memoKey);
+      draftsAhead.set(memoKey, run);
+      const finish = () => { if (draftsAhead.get(memoKey) === run) draftsAhead.delete(memoKey); };
+      run.then(finish, finish);
     },
     /** Forget what was written for this email, so the next draft asks the writer again (after a send). */
     forgetDrafts: (source: string) => draftMemory.forget(source),
