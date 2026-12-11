@@ -2433,6 +2433,7 @@ function MailPageContent({
   }] });
   const briefProps = {
     brief: mailBrief.brief,
+    stage: mailBrief.stage,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
     draftBusy,
     draftFailure,
@@ -2690,6 +2691,7 @@ function MailPageContent({
                         onDraft={briefProps.onDraft}
                         onDraftIntent={briefProps.onDraftIntent}
                         onOpenIntent={briefProps.onOpenIntent}
+                        stage={briefProps.stage}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
@@ -2704,6 +2706,7 @@ function MailPageContent({
                         onDraft={briefProps.onDraft}
                         onDraftIntent={briefProps.onDraftIntent}
                         onOpenIntent={briefProps.onOpenIntent}
+                        stage={briefProps.stage}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
