@@ -174,6 +174,7 @@ async def list_tasks(
             "run_now_available": code is None,
             "reschedule_next_available": code is None,
             "recurrence_controls_available": recurrence_available,
+            "monthly_last_day_available": recurrence_available,
             "occurrence_options_available": recurrence_available
             and "pkm.read" in claims.get("scopes", ()),
             "files_via_schedule": code is None
@@ -218,9 +219,9 @@ async def create_task(
     no_store(response)
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
-        if body.missed_run_policy is not None and not recurrence_controls_available(
-            runtime, authorization, write=True
-        ):
+        if (
+            body.missed_run_policy is not None or body.monthly_rule is not None
+        ) and not recurrence_controls_available(runtime, authorization, write=True):
             raise ScheduleRefused("SCHEDULE_OCCURRENCE_UNAVAILABLE")
         result = await runtime.create(
             body,

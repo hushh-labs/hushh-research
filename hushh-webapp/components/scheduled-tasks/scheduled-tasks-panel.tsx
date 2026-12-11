@@ -255,7 +255,8 @@ export function ScheduledRunInformation({ task, renderResult }: {
   renderResult?: (run: ScheduledRun) => ReactNode;
 }) {
   const earlierRuns = task.recent_runs?.filter(run => run.id !== task.last_run?.id);
-  const repeat = task.weekdays?.map(day => SCHEDULE_WEEKDAYS[day]).join(", ") ?? repeatLabels[task.repeat];
+  const repeat = task.monthly_rule === "last_day" ? "Last day of each month" :
+    task.weekdays?.map(day => SCHEDULE_WEEKDAYS[day]).join(", ") ?? repeatLabels[task.repeat];
   return (
     <div className="space-y-1">
       <p role="status">{scheduledStateLabel(task)}</p>

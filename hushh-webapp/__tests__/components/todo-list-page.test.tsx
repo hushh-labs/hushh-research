@@ -172,14 +172,18 @@ describe("TodoListPage row actions", () => {
     });
   });
 
-  it.each(["once", "daily", "monthly"] as const)("confirms a %s agent run and reads its completed result from the details", async repeat => {
+  it.each(["once", "daily", "monthly", "last-day-of-month"] as const)("confirms a %s agent run and reads its completed result from the details", async choice => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     try {
+      const lastDay = choice === "last-day-of-month";
+      const repeat = lastDay ? "monthly" : choice;
+      const ends = lastDay ? "2031-03-01T12:00" : "2031-01-18T12:00";
       vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
       vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({ hostingMode: "hussh_pods" } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>);
       const task: ScheduledTask = {
         id: `schedule_${"b".repeat(32)}`, title: "Rehearsal checklist", capability: ONE_TASK_TEMPLATE,
         revision: 3, state: "completed", repeat, timezone: "UTC",
+        ...(lastDay ? { monthly_rule: "last_day" as const } : {}),
         next_run_at: 1_900_000_000, authorization_expires_at: 2_200_000_000,
         last_run: { id: "c".repeat(32), state: "completed", started_at: 1_900_000_000 },
       };
@@ -188,6 +192,7 @@ describe("TodoListPage row actions", () => {
         available: true, code: null, authorization_limit_at: 2_200_000_000,
         templates: [ONE_TASK_TEMPLATE], repeat_modes: ["once", "daily", "monthly"] as ("once" | "daily" | "monthly")[],
         recurrence_controls_available: repeat === "monthly",
+        monthly_last_day_available: lastDay,
       };
       status.mockResolvedValueOnce({ ...available, tasks: [] }).mockResolvedValue({ ...available, tasks: [task] });
       const schedule = vi.spyOn(PodScheduledTasksClient.prototype, "scheduleOne")
@@ -202,15 +207,20 @@ describe("TodoListPage row actions", () => {
       fireEvent.change(within(dialog).getByLabelText("What should your agent do?"), { target: { value: "Draft three rehearsal steps." } });
       if (repeat !== "once") {
         fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Repeat" }), { key: "ArrowDown" });
-        fireEvent.click(await screen.findByRole("option", { name: repeat === "daily" ? "Daily" : "Monthly" }));
+        const label = lastDay ? "Last day of each month" : repeat === "daily" ? "Daily" : "Monthly";
+        fireEvent.click(await screen.findByRole("option", { name: label }));
         if (repeat === "monthly") {
-          expect(within(dialog).getByText("Months without the selected date are skipped.")).toBeVisible();
+          expect(within(dialog).getByText(lastDay
+            ? "Choose the last day of a month for the first run."
+            : "Months without the selected date are skipped.")).toBeVisible();
           fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Missed runs" }), { key: "ArrowDown" });
           fireEvent.click(await screen.findByRole("option", { name: "Run latest once" }));
         }
-        fireEvent.change(within(dialog).getByLabelText(/End at/), { target: { value: "2031-01-18T12:00" } });
+        fireEvent.change(within(dialog).getByLabelText(/End at/), { target: { value: ends } });
       }
-      fireEvent.change(within(dialog).getByLabelText(/Run at|First run/), { target: { value: "2031-01-15T12:00" } });
+      fireEvent.change(within(dialog).getByLabelText(/Run at|First run/), {
+        target: { value: lastDay ? "2031-01-31T12:00" : "2031-01-15T12:00" },
+      });
       fireEvent.click(within(dialog).getByRole("button", { name: "Confirm run" }));
       expect(await within(dialog).findByRole("alert")).toHaveTextContent("couldn’t be confirmed");
       expect(within(dialog).getByLabelText("What should your agent do?")).toBeDisabled();
@@ -220,8 +230,12 @@ describe("TodoListPage row actions", () => {
       expect(schedule.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ title: task.title, goal: "Draft three rehearsal steps." }));
       if (repeat !== "once") {
         expect(schedule.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
-          recurrence: { repeat, ...(repeat === "monthly" ? { missedRunPolicy: "run_latest_once" } : {}) },
-          expiresAt: new Date("2031-01-18T12:00").getTime() / 1000,
+          recurrence: {
+            repeat,
+            ...(lastDay ? { monthlyRule: "last_day" } : {}),
+            ...(repeat === "monthly" ? { missedRunPolicy: "run_latest_once" } : {}),
+          },
+          expiresAt: new Date(ends).getTime() / 1000,
         }));
       }
       expect(schedule.mock.calls[1]?.[0]).toEqual(schedule.mock.calls[0]?.[0]);
