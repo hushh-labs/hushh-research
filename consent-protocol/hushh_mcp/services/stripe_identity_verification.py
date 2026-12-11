@@ -40,12 +40,6 @@ _LAST_ERRORS = {
 }
 _EVENT_PREFIX = "identity.verification_session."
 _STATES = frozenset({"requires_input", "processing", "verified", "canceled"})
-_FIELDS = """
-    user_id, stripe_identity_mode AS mode, stripe_identity_session_id AS session_id,
-    stripe_identity_status AS status, stripe_identity_error_code AS error_code,
-    stripe_identity_verified_at AS verified_at
-"""
-_ACTIVE_PROFILE = "NOT public.account_provider_cleanup_pending(user_id)"
 
 
 class IdentityVerificationError(RuntimeError):
@@ -179,8 +173,13 @@ async def _save(
 
 async def verification_status(uid: str, cfg: IdentityConfig) -> dict[str, str | datetime | None]:
     row = await (await get_pool()).fetchrow(
-        f"SELECT {_FIELDS} FROM public.actor_profiles "
-        f"WHERE user_id = $1 AND stripe_identity_mode = $2 AND {_ACTIVE_PROFILE}",
+        """
+        SELECT stripe_identity_status AS status, stripe_identity_error_code AS error_code,
+               stripe_identity_verified_at AS verified_at
+        FROM public.actor_profiles
+        WHERE user_id = $1 AND stripe_identity_mode = $2
+          AND NOT public.account_provider_cleanup_pending(user_id)
+        """,
         uid,
         cfg.mode,
     )
@@ -195,7 +194,13 @@ async def start_verification(uid: str, cfg: IdentityConfig) -> str | None:
     pool = await get_pool()
     async with pool.acquire() as conn, conn.transaction(), _stripe_client(cfg) as client:
         row = await conn.fetchrow(
-            f"SELECT {_FIELDS} FROM public.actor_profiles WHERE user_id = $1 AND {_ACTIVE_PROFILE} FOR UPDATE",
+            """
+            SELECT stripe_identity_mode AS mode, stripe_identity_session_id AS session_id,
+                   stripe_identity_status AS status, stripe_identity_error_code AS error_code
+            FROM public.actor_profiles
+            WHERE user_id = $1 AND NOT public.account_provider_cleanup_pending(user_id)
+            FOR UPDATE
+            """,
             uid,
         )
         if row is None:
@@ -271,8 +276,13 @@ async def receive_webhook(payload: bytes, signature: str, cfg: IdentityConfig) -
     pool = await get_pool()
     async with pool.acquire() as conn, conn.transaction():
         row = await conn.fetchrow(
-            f"SELECT {_FIELDS} FROM public.actor_profiles WHERE stripe_identity_session_id = $1 "
-            f"AND stripe_identity_mode = $2 AND {_ACTIVE_PROFILE} FOR UPDATE",
+            """
+            SELECT user_id, stripe_identity_status AS status, stripe_identity_error_code AS error_code
+            FROM public.actor_profiles
+            WHERE stripe_identity_session_id = $1 AND stripe_identity_mode = $2
+              AND NOT public.account_provider_cleanup_pending(user_id)
+            FOR UPDATE
+            """,
             session_id,
             cfg.mode,
         )
