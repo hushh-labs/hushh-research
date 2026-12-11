@@ -923,3 +923,85 @@ it("shows starter quick actions on an empty or newly initiated Circle chat and B
   fireEvent.click(screen.getByRole("button", { name: "Back to circles" }));
   expect(onBackToCircles).toHaveBeenCalledOnce();
 });
+
+it.each([
+  {
+    label: "document",
+    testId: "circle-attachment-document",
+    fileName: "report.pdf",
+    mimeType: "application/pdf",
+    bytes: new TextEncoder().encode("%PDF-1.4\nfixture"),
+  },
+  {
+    label: "video",
+    testId: "circle-attachment-video",
+    fileName: "clip.mp4",
+    mimeType: "video/mp4",
+    bytes: new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]),
+  },
+])(
+  "clears pending composer lock when background reconciliation confirms an uncertain captionless $label send",
+  async ({ label, testId, fileName, mimeType, bytes }) => {
+    api.prepare.mockImplementation(async (_session, _text, _file, preview) => ({
+      clientMessageId: preview.clientMessageId,
+      ciphertext: "sealed",
+    }));
+    let rejectPost!: (error: unknown) => void;
+    api.send.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectPost = reject;
+        }),
+    );
+
+    render(<CircleChat session={session} circleName="Family" initialOpen />);
+    await screen.findByText("Incoming private message");
+
+    const file = new File([bytes], fileName, { type: mimeType });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+    const input = screen.getByTestId(testId);
+    fireEvent.change(input, { target: { files: [file] } });
+    await screen.findByText(fileName);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(rejectPost).toBeDefined());
+    const clientMessageId = api.prepare.mock.calls[0]![3].clientMessageId as string;
+    expect(screen.getByRole("log")).toHaveTextContent(fileName);
+    expect(screen.getByText("Sending…")).toBeInTheDocument();
+
+    await act(async () => rejectPost(new ApiError("Timed out", 504)));
+    await screen.findByText("Delivery unconfirmed");
+    expect(screen.getByRole("button", { name: "Retry message" })).toBeInTheDocument();
+    expect(screen.getByText(/Delivery is unconfirmed/)).toBeInTheDocument();
+
+    const committed = {
+      ...message,
+      id: `confirmed-${label}`,
+      clientMessageId,
+      sequence: 2,
+      senderUserId: "alice",
+    };
+    api.open.mockResolvedValueOnce({
+      text: "",
+      attachment: { kind: label, type: mimeType, name: fileName },
+    });
+    api.messages.mockResolvedValueOnce({ items: [committed], hasMore: false });
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("hushh:circle-chat-changed", {
+          detail: { userId: session.userId, circleId: session.circleId },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText("Delivery unconfirmed")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Retry message" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Send message" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveAttribute("readonly");
+    expect(
+      screen.getByRole("button", { name: "Attach photo, video, or document" }),
+    ).toBeEnabled();
+  },
+);
