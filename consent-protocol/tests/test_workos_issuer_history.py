@@ -1062,3 +1062,182 @@ def test_review_history_resolves_autonamed_request_via_validated_completion_nonc
                 make_comp("sys-2", 378, "consent-protocol-00212-xyz", sha),
             ],
         )
+
+
+def test_retired_v1_metadata_noop_bracketed_by_consecutive_generation_and_audit_bound(
+    monkeypatch,
+):
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
+    qi = importlib.import_module("qualify_image")
+    wr = importlib.import_module("workos_rollout")
+
+    # 1. Default 1 MB cap remains enforced on qualify_image.run while workos_rollout._document
+    # explicitly uses its bounded 16 MB audit history cap.
+    import sys
+
+    oversized_json = b"[" + (b'"' + b"x" * 1024 + b'",') * 1040 + b'"end"]'
+    assert len(oversized_json) > 1024 * 1024
+    with pytest.raises(ValueError, match="phone_image_evidence_exceeds_bound"):
+        qi.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys, time; sys.stdout.buffer.write(sys.stdin.buffer.read()); sys.stdout.flush(); time.sleep(5)",
+            ],
+            data=oversized_json,
+        )
+    monkeypatch.setattr(
+        wr,
+        "run",
+        lambda cmd, *, data=None, timeout=120, max_bytes=1024 * 1024: qi.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())",
+            ],
+            data=oversized_json,
+            timeout=timeout,
+            max_bytes=max_bytes,
+        ),
+    )
+    parsed = wr._document(["gcloud", "logging", "read"])
+    assert isinstance(parsed, list) and parsed[-1] == "end"
+
+    # 2. Retired dark-stage revision with a post-completion service-metadata v1 ReplaceService
+    # passes only when bracketed by consecutive validated completions G and G+1.
+    sha = "39a46ef2c0a1862a70fa2187868e9fd81f068b1f"
+    next_sha = "f99e44f4c7170448085de70e24aad5e3e76bd257"
+    retired_rev = "consent-protocol-00415-toz"
+    next_rev = "consent-protocol-00417-xev"
+    start = "2026-12-10T11:00:00Z"
+    until = "2026-12-10T22:00:00Z"
+
+    def v1_req(ts: str, rev_name: str, rev_sha: str, gen: int | None) -> dict:
+        svc_meta = {"name": "consent-protocol"}
+        if gen is not None:
+            svc_meta["generation"] = gen
+        return {
+            "timestamp": ts,
+            "logName": "projects/hushh-pda/logs/cloudaudit.googleapis.com%2Factivity",
+            "resource": {"labels": {"service_name": "consent-protocol"}},
+            "protoPayload": {
+                "serviceName": "run.googleapis.com",
+                "methodName": "google.cloud.run.v1.Services.ReplaceService",
+                "request": {
+                    "@type": "type.googleapis.com/google.cloud.run.v1.ReplaceServiceRequest",
+                    "name": "namespaces/hushh-pda/services/consent-protocol",
+                    "service": {
+                        "metadata": svc_meta,
+                        "spec": {
+                            "template": {
+                                "metadata": {
+                                    "name": rev_name,
+                                    "labels": {"deploy-sha": rev_sha},
+                                },
+                                "spec": {"containers": [{"env": []}]},
+                            }
+                        },
+                    },
+                },
+            },
+        }
+
+    def sys_comp(
+        insert_id: str, ts: str, rev_name: str, rev_sha: str, gen: int, flag: str = "false"
+    ) -> dict:
+        return {
+            "insertId": insert_id,
+            "timestamp": ts,
+            "logName": "projects/hushh-pda/logs/cloudaudit.googleapis.com%2Fsystem_event",
+            "resource": {
+                "labels": {
+                    "project_id": "hushh-pda",
+                    "location": "us-central1",
+                    "service_name": "consent-protocol",
+                }
+            },
+            "protoPayload": {
+                "serviceName": "run.googleapis.com",
+                "methodName": "/Services.ReplaceService",
+                "resourceName": "namespaces/hushh-pda/services/consent-protocol",
+                "response": {
+                    "kind": "Service",
+                    "metadata": {
+                        "name": "consent-protocol",
+                        "uid": "35918680-6774-4fa5-8d01-d1f32895cc26",
+                        "generation": gen,
+                    },
+                    "status": {"latestCreatedRevisionName": rev_name},
+                    "spec": {
+                        "template": {
+                            "metadata": {"name": rev_name, "labels": {"deploy-sha": rev_sha}},
+                            "spec": {
+                                "containers": [
+                                    {"env": [{"name": "WORKOS_SSO_ENABLED", "value": flag}]}
+                                ]
+                            },
+                        }
+                    },
+                },
+            },
+        }
+
+    events = [
+        v1_req("2026-12-10T11:26:04Z", retired_rev, sha, 414),
+        v1_req("2026-12-10T11:27:39Z", retired_rev, sha, 415),
+        v1_req("2026-12-10T11:28:07Z", retired_rev, sha, 416),
+    ]
+    comp_415 = sys_comp("c-415", "2026-12-10T11:27:24Z", retired_rev, sha, 415)
+    comp_416 = sys_comp("c-416", "2026-12-10T11:27:39.500000Z", retired_rev, sha, 416)
+    comp_417 = sys_comp("c-417", "2026-12-10T20:35:44Z", next_rev, next_sha, 417)
+
+    assert (
+        wr.review_history(
+            events,
+            {},
+            project="hushh-pda",
+            start=start,
+            until=until,
+            check=lambda _s: True,
+            service_completions=[comp_415, comp_416, comp_417],
+        )
+        == 3
+    )
+
+    # Negative controls: missing G+1, request timestamp after G+1, or open flag at G all fail closed.
+    with pytest.raises(ValueError, match="workos_historical_issuer_not_proven_closed"):
+        wr.review_history(
+            events,
+            {},
+            project="hushh-pda",
+            start=start,
+            until=until,
+            check=lambda _s: True,
+            service_completions=[comp_415, comp_416],
+        )
+    with pytest.raises(ValueError, match="workos_historical_issuer_not_proven_closed"):
+        wr.review_history(
+            [*events, v1_req("2026-12-10T20:36:00Z", retired_rev, sha, 416)],
+            {},
+            project="hushh-pda",
+            start=start,
+            until=until,
+            check=lambda _s: True,
+            service_completions=[comp_415, comp_416, comp_417],
+        )
+    with pytest.raises(ValueError, match="workos_historical_issuer_not_proven_closed"):
+        wr.review_history(
+            events,
+            {},
+            project="hushh-pda",
+            start=start,
+            until=until,
+            check=lambda _s: True,
+            service_completions=[
+                sys_comp("c-415-open", "2026-12-10T11:27:24Z", retired_rev, sha, 415, "true"),
+                sys_comp(
+                    "c-416-open", "2026-12-10T11:27:39.500000Z", retired_rev, sha, 416, "true"
+                ),
+                comp_417,
+            ],
+        )
