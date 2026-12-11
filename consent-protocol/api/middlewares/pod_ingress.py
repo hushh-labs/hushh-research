@@ -125,6 +125,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/agent-chat/search",
         "/api/one/pod/agent-chat/browser-activity",
         "/api/one/pod/agent-chat/portfolio-context",
+        "/api/one/pod/agent-chat/plaid-context",
         "/api/one/pod/agent-chat/migration/import",
         # The owner's ratings, and voice command proposals validated and
         # checkpointed in the agent (pod_command_proposals.py). Same owner app
@@ -246,7 +247,7 @@ APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         rf"/api/one/pod/agent-chat/runs/{_CONVERSATION}/queue/[A-Za-z0-9_-]{{8,64}}",
         rf"/api/one/pod/agent-chat/proposals/{_UUID}(?:/(?:settle|dispatch))?",
         r"/api/one/pod/connectors/(?:gmail|calendar|drive|contacts)",
-        r"/api/one/pod/connectors/gmail/accounts(?:/[a-f0-9]{32})?",
+        r"/api/one/pod/connectors/(?:gmail|calendar|drive|contacts)/accounts(?:/[a-f0-9]{32})?",
         r"/api/one/pod/connectors/gmail/accounts/[a-f0-9]{32}/receipts/(?:scan|detail|notice|notice-source|resolve|sync-hint)",
         r"/api/one/pod/connectors/gmail/accounts/[a-f0-9]{32}/state/(?:tracking|topics|receipt_prefs)/(?:read|write)",
         r"/api/one/pod/circle-rules/rule_[a-z0-9][a-z0-9_-]{7,63}(?:/toggle)?",

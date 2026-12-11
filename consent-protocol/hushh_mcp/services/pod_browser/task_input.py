@@ -45,7 +45,7 @@ async def submit_owner_input(
         task.revision += 1
     # Fast inputs normally settle in this request. A review/slow page must
     # return promptly so another owner request can inspect and approve it.
-    await asyncio.wait({task.input_worker}, timeout=0.15)
+    await asyncio.wait({task.input_worker}, timeout=0.35)
     return runtime._snapshot(task)
 
 
@@ -96,6 +96,31 @@ async def _run_input(
             task.revision += 1
 
 
+_DEBOUNCED_CHECKPOINTS: dict[str, asyncio.Task[None]] = {}
+
+
+def _schedule_debounced_checkpoint(runtime: BrowserTaskRuntime, task: BrowserTaskState) -> None:
+    key = task.binding.task_id
+    prev = _DEBOUNCED_CHECKPOINTS.pop(key, None)
+    if prev is not None and not prev.done():
+        prev.cancel()
+
+    async def _flush() -> None:
+        try:
+            await asyncio.sleep(0.25)
+            if not task.closed and task.closing is None:
+                await runtime._checkpoint(task)
+        except (asyncio.CancelledError, Exception):
+            return
+        finally:
+            if _DEBOUNCED_CHECKPOINTS.get(key) is asyncio.current_task():
+                _DEBOUNCED_CHECKPOINTS.pop(key, None)
+
+    _DEBOUNCED_CHECKPOINTS[key] = asyncio.create_task(
+        _flush(), name="owner-browser-debounced-checkpoint"
+    )
+
+
 async def execute_owner_input(
     runtime: BrowserTaskRuntime, access: BrowserOwnerAccess, task_id: str, action: BrowserAction
 ) -> BrowserTaskSnapshot:
@@ -110,7 +135,8 @@ async def execute_owner_input(
     # Do not hold task metadata/review coordination while a website waits.
     try:
         await control.execute(action, actor="owner")
-        await runtime._harvest_owner_login(task, promote_pending=False)
+        if action.operation in {"click", "navigate", "keys", "type"}:
+            await runtime._harvest_owner_login(task, promote_pending=False)
     except BaseException:
         if not task.closed and task.closing is None:
             if control.outcome_uncertain:
@@ -119,5 +145,12 @@ async def execute_owner_input(
                 await runtime._lifecycle.close(task)
         raise
     if not task.closed and task.closing is None:
-        await runtime._checkpoint(task)
+        if action.operation in {"type", "scroll", "hover", "drag"} and not action.press_enter:
+            task.notify_observers()
+            _schedule_debounced_checkpoint(runtime, task)
+        else:
+            pending_cp = _DEBOUNCED_CHECKPOINTS.pop(task.binding.task_id, None)
+            if pending_cp is not None and not pending_cp.done():
+                pending_cp.cancel()
+            await runtime._checkpoint(task)
     return runtime._snapshot(task)

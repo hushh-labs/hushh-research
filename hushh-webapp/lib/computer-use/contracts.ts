@@ -79,7 +79,14 @@ export type ComputerUseSnapshot = Readonly<{
   publicResearchOnly?: boolean;
   viewport?: Readonly<{ width: number; height: number }>;
   tabs?: readonly BrowserTabInfo[];
-  downloads?: readonly Readonly<{ id: string; name: string; size: number; sha256: string }>[];
+  downloads?: readonly Readonly<{
+    id: string;
+    name: string;
+    size: number;
+    sha256: string;
+    mimeType?: string;
+    stagedFileId?: string;
+  }>[];
 }>;
 
 export type ComputerUseReview = Readonly<{
@@ -93,13 +100,43 @@ export type ComputerUseReview = Readonly<{
   details: Array<{ label: string; value: string }>;
 }>;
 
+export type BrowserCursorKind = "default" | "pointer" | "text" | "not-allowed" | "grab";
+
+export type BrowserFocusedInput = Readonly<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kind: "text" | "password" | "textarea" | "search";
+}>;
+
+export type BrowserInteractiveRegion = Readonly<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cursor: "text" | "pointer" | "not-allowed" | "grab";
+  inputKind?: "text" | "password" | "textarea" | "search" | null;
+}>;
+
+export type ComputerUseUiFeedback = Readonly<{
+  cursor?: BrowserCursorKind;
+  focusedInput?: BrowserFocusedInput | null;
+  interactiveRegions?: readonly BrowserInteractiveRegion[];
+}>;
+
 export type ComputerUseFrame = Readonly<{
   binding: ComputerUseBinding;
   controlEpoch: number;
   sequence: number;
+  screencastSeq?: number;
+  mimeType?: "image/png" | "image/jpeg";
   width: number;
   height: number;
   png: Uint8Array;
+  cursor?: BrowserCursorKind;
+  focusedInput?: BrowserFocusedInput | null;
+  interactiveRegions?: readonly BrowserInteractiveRegion[];
 }>;
 
 export type ManualBrowserInput =
@@ -164,7 +201,10 @@ export interface ComputerUseTransport {
     binding: ComputerUseBinding,
     signal: AbortSignal,
     receive: (frame: ComputerUseFrame) => void,
+    onUiFeedback?: (feedback: ComputerUseUiFeedback) => void,
   ): Promise<void>;
+  /** Non-mutating hover cursor probe over an active preview stream when supported. */
+  sendHover?(binding: ComputerUseBinding, x: number, y: number): void;
 }
 
 export function sameComputerUseBinding(a: ComputerUseBinding, b: ComputerUseBinding): boolean {

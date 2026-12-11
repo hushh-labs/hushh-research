@@ -125,9 +125,18 @@ class TaskConsent(BrowserConsentPort):
 
 class TaskAuthority(BrowserAuthorityPort):
     def __init__(
-        self, binding: BrowserBinding, consent: TaskConsent, authority: BrowserAuthorityPort
+        self,
+        binding: BrowserBinding,
+        consent: TaskConsent,
+        authority: BrowserAuthorityPort,
+        *,
+        has_private_context: Callable[[], bool] | None = None,
     ) -> None:
         self._binding, self._consent, self._authority = binding, consent, authority
+        self._has_private_context = has_private_context
+
+    def has_private_context(self) -> bool:
+        return True if self._has_private_context is None else bool(self._has_private_context())
 
     async def consume_credential_nonce(self, binding, nonce: str) -> None:
         await self.check_binding(binding)
@@ -207,17 +216,30 @@ async def prepare_task(
         if not current.available:
             raise BrowserRefused(current.code)
 
+    def task_has_private_context() -> bool:
+        return bool(
+            (task.request is not None and len(task.request.fields) > 0)
+            or runtime._has_private_context(task)
+        )
+
     task.consent = TaskConsent(
         binding, access, runtime._reviews, pending, runtime._clock, check_runtime, wait_for_review
     )
     authority = runtime._authority_factory(binding, task.consent)
+    if hasattr(authority, "_has_private_context"):
+        authority._has_private_context = task_has_private_context
     pending_check = getattr(authority, "check_no_pending_dispatch", None)
     try:
         if not callable(pending_check):
             raise BrowserRefused("BROWSER_DISPATCH_RECOVERY_UNAVAILABLE")
         await task.consent.check_binding(binding)
         await pending_check(binding)
-        task.authority = TaskAuthority(binding, task.consent, authority)
+        task.authority = TaskAuthority(
+            binding,
+            task.consent,
+            authority,
+            has_private_context=task_has_private_context,
+        )
         task.processing = BrowserModelProcessing(
             information=BrowserInformation(runtime._source, task.consent),
             binding=binding,

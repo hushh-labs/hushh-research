@@ -315,6 +315,20 @@ class _AdditionalHubGmailAccount(GmailReceiptsService):
         return token, row
 
 
+async def _resolve_offer_gmail_service(
+    user_id: str, offer: Any, ordinal: int
+) -> tuple[GmailReceiptsService, str | None] | None:
+    acct_key = offer.account_id_at(ordinal) or "default"
+    if acct_key == "default":
+        expect_acct: str | None = None if offer.ordinal_accounts else offer.account
+        return get_gmail_receipts_service(), expect_acct
+    extra_by_id = {str(a["account_id"]): a for a in await _additional_gmail_accounts(user_id)}
+    meta = extra_by_id.get(acct_key)
+    if meta is None:
+        return None
+    return _make_additional_gmail_service(user_id, meta), None
+
+
 def _make_additional_gmail_service(user_id: str, acct: dict[str, Any]) -> GmailReceiptsService:
     """Build the appropriate Gmail reader service for an additional connected account."""
     pod_cred = acct.get("_pod_credential")
@@ -1492,11 +1506,15 @@ async def gmail_read_attachment(
             "message": f"Only {len(offer.message_ids)} email(s) were shown.",
         }
 
+    resolved_svc = await _resolve_offer_gmail_service(user_id, offer, ordinal)
+    if resolved_svc is None:
+        return _error_payload("reconnect_required", tool_context)
+    gmail_svc, expect_acct = resolved_svc
     reader = GmailMetadataReader(
-        gmail=get_gmail_receipts_service(),
+        gmail=gmail_svc,
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
-        expect_account=offer.account,
+        expect_account=expect_acct,
     )
     try:
         downloaded = await reader.get_attachment_bytes(
@@ -1686,7 +1704,11 @@ async def gmail_mailbox_insights(
         connected = status_payload.get("connected") is True
         extra_accounts = await _additional_gmail_accounts(user_id)
         connected_accounts: list[dict[str, Any]] = []
+        seen_emails: set[str] = set()
         if connected:
+            primary_email = str(status_payload.get("google_email") or "").strip()
+            if primary_email:
+                seen_emails.add(primary_email.casefold())
             connected_accounts.append(
                 {
                     "account_id": "default",
@@ -1695,11 +1717,16 @@ async def gmail_mailbox_insights(
                 }
             )
         for acct in extra_accounts:
+            acct_email = str(acct.get("google_email") or "").strip()
+            if acct_email and acct_email.casefold() in seen_emails:
+                continue
+            if acct_email:
+                seen_emails.add(acct_email.casefold())
             connected_accounts.append(
                 {
                     "account_id": acct.get("account_id"),
                     "google_email": acct.get("google_email"),
-                    "primary": False,
+                    "primary": not connected and len(connected_accounts) == 0,
                 }
             )
         any_connected = connected or bool(extra_accounts)
@@ -2004,12 +2031,65 @@ async def gmail_list_needs_reply(
         return _error_payload("retryable", tool_context)
 
     items = list(result.get("untrusted_external_content") or [])
+    ordinal_accounts: list[str] = ["default"] * len(items)
+    extra_accounts = await _additional_gmail_accounts(user_id)
+    if extra_accounts and len(items) < bounded_limit:
+        primary_email = resolve_owner_gmail_address(user_id)
+        if primary_email:
+            for item in items:
+                item.setdefault("account_email", primary_email)
+        extra_msg_ids: list[str] = []
+        extra_thread_ids: list[str] = []
+        for acct in extra_accounts:
+            if len(items) >= bounded_limit:
+                break
+            extra_svc = _make_additional_gmail_service(user_id, acct)
+            extra_reader = GmailMetadataReader(
+                gmail=extra_svc,
+                user_id=user_id,
+                require_access=_make_require_access(tool_context, user_id),
+                timezone_name=tz_name,
+            )
+            try:
+                extra_res = await extra_reader.read(
+                    "list_needs_reply",
+                    {**read_args, "limit": max(1, bounded_limit - len(items))},
+                )
+            except Exception:  # noqa: BLE001
+                continue
+            acct_id = str(acct["account_id"])
+            acct_email = str(acct.get("google_email") or "").strip()
+            for item, mid, tid in zip(
+                list(extra_res.get("untrusted_external_content") or []),
+                extra_reader.offered_message_ids(),
+                extra_reader.offered_thread_ids(),
+                strict=False,
+            ):
+                if len(items) >= bounded_limit:
+                    break
+                tagged = dict(item)
+                if acct_email:
+                    tagged["account_email"] = acct_email
+                items.append(tagged)
+                ordinal_accounts.append(acct_id)
+                extra_msg_ids.append(mid)
+                extra_thread_ids.append(tid)
+        if extra_msg_ids:
+            reader._offered_messages = [*reader.offered_message_ids(), *extra_msg_ids][
+                :bounded_limit
+            ]  # noqa: SLF001
+            reader._offered_threads = [*reader.offered_thread_ids(), *extra_thread_ids][
+                :bounded_limit
+            ]  # noqa: SLF001
     _remember_mail_offer(
         tool_context,
         reader=reader,
         owner_id=user_id,
         conversation_id=conversation_id,
         mailbox="inbox",
+        ordinal_accounts=ordinal_accounts
+        if any(a != "default" for a in ordinal_accounts)
+        else None,
     )
     return {
         "status": "ok",
@@ -2103,26 +2183,30 @@ async def open_gmail_reply_draft(
             ),
         }
 
+    resolved_svc = await _resolve_offer_gmail_service(user_id, offer, ordinal)
+    if resolved_svc is None:
+        return _error_payload("reconnect_required", tool_context)
+    reply_gmail_svc, reply_expect_acct = resolved_svc
     reply_mode: reply_source_service.ReplyMode = (
         "reply_all" if reply_all else ("follow_up" if follow_up else "reply")
     )
     try:
         try:
             source = await reply_source_service.read_reply_source(
-                gmail=get_gmail_receipts_service(),
+                gmail=reply_gmail_svc,
                 user_id=user_id,
                 message_id=message_id,
-                expected_account=offer.account,
+                expected_account=reply_expect_acct,
                 require_access=_make_require_access(tool_context, user_id),
                 mode=reply_mode,
             )
         except GmailDeliveryError as first_exc:
             if reply_mode == "reply" and first_exc.code == reply_source_service.TARGET_IS_OWNER:
                 source = await reply_source_service.read_reply_source(
-                    gmail=get_gmail_receipts_service(),
+                    gmail=reply_gmail_svc,
                     user_id=user_id,
                     message_id=message_id,
-                    expected_account=offer.account,
+                    expected_account=reply_expect_acct,
                     require_access=_make_require_access(tool_context, user_id),
                     mode="follow_up",
                 )
@@ -2269,11 +2353,15 @@ async def open_gmail_forward_draft(
             "message": f"Only {len(offer.message_ids)} email(s) were shown.",
         }
 
+    resolved_svc = await _resolve_offer_gmail_service(user_id, offer, ordinal)
+    if resolved_svc is None:
+        return _error_payload("reconnect_required", tool_context)
+    fwd_gmail_svc, fwd_expect_acct = resolved_svc
     reader = GmailMetadataReader(
-        gmail=get_gmail_receipts_service(),
+        gmail=fwd_gmail_svc,
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
-        expect_account=offer.account,
+        expect_account=fwd_expect_acct,
         timezone_name=tz_name,
     )
     try:

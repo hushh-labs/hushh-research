@@ -86,7 +86,7 @@ class BrowserTaskSnapshot(StrictContract):
     viewport: BrowserViewport | None = None
     tabs: tuple[BrowserTabInfo, ...] = Field(default=(), max_length=6, repr=False)
     input_pending: bool = False
-    downloads: tuple[BrowserDownloadOffer, ...] = Field(default=(), max_length=1, repr=False)
+    downloads: tuple[BrowserDownloadOffer, ...] = Field(default=(), max_length=10, repr=False)
     goal_completed: bool = False
     activity_receipt: dict | None = None
     credential_entry_active: bool = False

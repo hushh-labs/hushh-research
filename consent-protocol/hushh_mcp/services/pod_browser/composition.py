@@ -99,8 +99,13 @@ class PodBrowserComposition:
     def _network(self, binding, consent, authority):
         if self._journal is None:
             raise BrowserRefused("BROWSER_RECOVERY_UNAVAILABLE")
+        private_check = getattr(authority, "has_private_context", None)
         return PublicResearchNetworkAuthority(
-            binding, consent, self._journal, self._deployment.public_policy
+            binding,
+            consent,
+            self._journal,
+            self._deployment.public_policy,
+            has_private_context=private_check if callable(private_check) else None,
         )
 
     async def _held(self) -> None:

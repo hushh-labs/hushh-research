@@ -19,6 +19,7 @@ export function createComputerUseCanvas(
   let decoding = false;
   let latest: ComputerUseFrame | null = null;
   let sequence = -1;
+  let screencastSeq = 0;
   let epoch = -1;
   let closed = false;
 
@@ -26,13 +27,25 @@ export function createComputerUseCanvas(
     generation += 1;
     latest = null;
     sequence = -1;
+    screencastSeq = 0;
     epoch = -1;
     canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
   };
 
+  const isStaleFrame = (f: ComputerUseFrame): boolean => {
+    if (f.controlEpoch !== epoch) return false;
+    if (f.sequence < sequence) return true;
+    if (f.sequence > sequence) return false;
+    const fSc = f.screencastSeq ?? 0;
+    if (fSc > 0) return fSc <= screencastSeq;
+    // Authoritative PNG frame for this sequence supersedes prior sub-frames once,
+    // while ignoring duplicate HTTP polls for the exact same sequence.
+    return screencastSeq === 0 && sequence === f.sequence;
+  };
+
   const paint = async (frame: ComputerUseFrame): Promise<void> => {
     if (closed || !accepts(frame)) return;
-    if (frame.controlEpoch === epoch && frame.sequence <= sequence) return;
+    if (isStaleFrame(frame)) return;
     latest = frame;
     if (decoding) return;
     decoding = true;
@@ -40,11 +53,12 @@ export function createComputerUseCanvas(
       while (latest && !closed) {
         const pending = latest;
         latest = null;
-        if (pending.controlEpoch === epoch && pending.sequence <= sequence) continue;
+        if (isStaleFrame(pending)) continue;
         const observed = generation;
         // A fresh bounded copy lets the transport release its buffer while the
         // decoder is active. Never create a browser-visible object URL.
-        const image = await createImageBitmap(new Blob([new Uint8Array(pending.png)], { type: "image/png" }));
+        const mimeType = pending.mimeType === "image/jpeg" ? "image/jpeg" : "image/png";
+        const image = await createImageBitmap(new Blob([new Uint8Array(pending.png)], { type: mimeType }));
         try {
           if (closed || generation !== observed || !accepts(pending)) continue;
           const isPasswordSafePlaceholder = image.width === 1 && image.height === 1;
@@ -66,6 +80,11 @@ export function createComputerUseCanvas(
             context.fillRect(0, 0, canvas.width, canvas.height);
           } else {
             context.drawImage(image, 0, 0);
+          }
+          if (pending.controlEpoch !== epoch || pending.sequence > sequence) {
+            screencastSeq = pending.screencastSeq ?? 0;
+          } else if ((pending.screencastSeq ?? 0) > screencastSeq) {
+            screencastSeq = pending.screencastSeq ?? 0;
           }
           sequence = pending.sequence;
           epoch = pending.controlEpoch;

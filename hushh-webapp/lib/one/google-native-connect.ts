@@ -22,7 +22,7 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from '@/lib/services/auth-service';
-import { notifyMailGrantsChanged, ownerPodConnectorGetWithWake } from '@/lib/services/private-google-connections';
+import { notifyPrivateGoogleConnectorChanged, ownerPodConnectorGetWithWake } from '@/lib/services/private-google-connections';
 import { isHostedWebOAuthOrigin, requestHostedBrowserGoogleCode } from './google-mail-browser-connect';
 import { openGoogleConnectorAuth } from './google-connector-auth';
 import { base64UrlEncode } from "./ai-selection-seal";
@@ -117,10 +117,14 @@ export function nativeGoogleClient(platform: string = Capacitor.getPlatform()): 
   }
   if (platform === "android") {
     const clientId = (process.env.NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID ?? "").trim();
-    const redirectUri = (process.env.NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI ?? "").trim();
-    if (!clientId || redirectUri !== 'com.hussh.app:/oauth2redirect' ||
-        !['dev', 'development', 'uat'].includes(process.env.NEXT_PUBLIC_APP_ENV ?? '') ||
-        process.env.NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED !== 'true') return null;
+    if (!clientId || !/^[0-9]{4,32}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com$/.test(clientId)) return null;
+    const configuredRedirect = (process.env.NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI ?? "").trim();
+    const scheme = `com.googleusercontent.apps.${clientId.replace(/\.apps\.googleusercontent\.com$/, "")}`;
+    const reversedRedirect = `${scheme}:/oauth2redirect`;
+    if (configuredRedirect && configuredRedirect !== "com.hussh.app:/oauth2redirect" && configuredRedirect !== reversedRedirect) {
+      return null;
+    }
+    const redirectUri = configuredRedirect || reversedRedirect;
     return { profile: "hussh_android", clientId, redirectUri };
   }
   return null;
@@ -235,7 +239,7 @@ export async function sendConnectorCredentialToAgent(
 
 /** Intent only: the phone resolves its own owner and agent, never a QR-supplied endpoint. */
 export function phoneHandoff(connector: GoogleConnector, includeOtherContacts?: boolean, includeCalendarList?: boolean, addMailbox = false): PhoneHandoff {
-  const suffix = connector === 'gmail' && addMailbox ? '/add' : connector === 'contacts' && includeOtherContacts ? '/other' : connector === 'calendar' && includeCalendarList ? '/list' : '';
+  const suffix = addMailbox ? '/add' : connector === 'contacts' && includeOtherContacts ? '/other' : connector === 'calendar' && includeCalendarList ? '/list' : '';
   return { connector, deepLink: `hushh://one/connect/google/${connector}${suffix}` };
 }
 
@@ -267,7 +271,7 @@ export async function connectGoogleConnector(
   if (platform === 'web' && !browserSupported && deps.mailAccount?.mode === 'reconnect') return { ok: false, code: 'MAIL_RECONNECT_ON_PHONE' };
   if (platform === 'web' && !browserSupported) return { ok: false, code: "PHONE_HANDOFF_REQUIRED", handoff: phoneHandoff(connector, deps.includeOtherContacts, deps.includeCalendarList, deps.mailAccount?.mode === 'add') };
   let client = nativeGoogleClient(platform);
-  if (!client && !browserSupported) return { ok: false, code: platform === 'android' ? 'ANDROID_CONNECTOR_DEV_REQUIRED' : 'NATIVE_CLIENT_NOT_CONFIGURED' };
+  if (!client && !browserSupported) return { ok: false, code: 'NATIVE_CLIENT_NOT_CONFIGURED' };
   const vaultEpoch = snapshotVaultSessionEpoch();
   const principal = snapshotValidatedAuthSessionPrincipal();
   const isNativePlatform = platform === "ios" || platform === "android";
@@ -381,7 +385,9 @@ export async function connectGoogleConnector(
       transition,
     }, firebaseUid, current, allowNativePrincipalFallback);
     if (!current()) return { ok: false, code: changedCode() };
-    if (connector === "gmail" && (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED")) notifyMailGrantsChanged();
+    if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
+      notifyPrivateGoogleConnectorChanged(connector);
+    }
     return delivered;
   }
   return authorize();
@@ -392,10 +398,10 @@ export function connectRefusalMessage(code: string, connectorName: string): stri
   switch (code) {
     case "GOOGLE_POPUP_BLOCKED": return "Google sign-in was blocked. Try the same Mail action again, or allow pop-ups for this site.";
     case 'MAIL_BROWSER_NOT_CONFIGURED': return 'Browser sign-in is not configured on this private agent yet.';
-    case 'MAIL_ACCOUNT_ALREADY_CONNECTED': return 'This mailbox is already connected. Choose another Google account.';
-    case 'MAIL_ACCOUNT_MISMATCH': return 'Choose the same Google account to reconnect this mailbox.';
-    case 'MAIL_ACCOUNT_CHANGED': return 'This mailbox changed. Refresh Mail before reconnecting.';
-    case 'MAIL_ACCOUNT_LIMIT': return 'You can connect up to 20 mailboxes. Disconnect one before adding another.';
+    case 'MAIL_ACCOUNT_ALREADY_CONNECTED': return `This ${connectorName} account is already connected. Choose another Google account.`;
+    case 'MAIL_ACCOUNT_MISMATCH': return `Choose the same Google account to reconnect this ${connectorName} account.`;
+    case 'MAIL_ACCOUNT_CHANGED': return `This ${connectorName} connection changed. Refresh before reconnecting.`;
+    case 'MAIL_ACCOUNT_LIMIT': return `You can connect up to 20 accounts per connector. Disconnect one before adding another.`;
     case 'MAIL_RECONNECT_ON_PHONE': return 'Open Mail on your phone to reconnect this mailbox.';
     case "PHONE_HANDOFF_REQUIRED": return `Finish connecting ${connectorName} on your phone. Scan the code with the Hussh app.`;
     case "SIGN_IN_CANCELLED": return `${connectorName} was not connected. You can try again any time.`;

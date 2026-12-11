@@ -11,6 +11,7 @@ from hushh_mcp.one_adk.multimodal_attachments import (
 
 ForwardedKey = Literal[
     "timezone",
+    "pkmContext",
     "runtimeCredential",
     "runtimeCredentialTransport",
     "runtimeProvider",
@@ -30,6 +31,18 @@ ForwardedKey = Literal[
     "locationChatTimedApproval",
     "locationChatContinuation",
     "chatAttachments",
+    "connectorContinuation",
+    "nwsReport",
+    "plaidPosture",
+    "wikiHotDigest",
+    "personSelectionHandle",
+    "emailDraftContract",
+    "calendarReviewContract",
+    "emailReadReceiptContract",
+    "portfolioSwitchContract",
+    "consentContinuation",
+    "financeShare",
+    "feedAttention",
 ]
 RunIdentity = Annotated[str, Field(min_length=1, max_length=128)]
 
@@ -47,6 +60,7 @@ class NativePodChatRequest(BaseModel):
     transport: Literal["native-adk-v1"]
     visual_mode: Literal["finance-dev"] | None = Field(default=None, alias="visualMode")
     portfolio_context: StrictBool = Field(default=False, alias="portfolioContext")
+    plaid_context: StrictBool = Field(default=False, alias="plaidContext")
     thread_id: RunIdentity = Field(alias="threadId")
     run_id: RunIdentity = Field(alias="runId")
     message: str | None = Field(default=None, min_length=1, max_length=8000)
@@ -68,8 +82,8 @@ class NativePodChatRequest(BaseModel):
         confirmed = bool(self.decision and self.decision.confirmed)
         if confirmed != ("mcpApproval" in self.forwarded_props):
             raise ValueError("An approval is required only for a confirmed connector decision.")
-        if self.portfolio_context and (
-            self.visual_mode != "finance-dev" or self.decision is not None
-        ):
+        if self.portfolio_context and self.decision is not None:
             raise ValueError("Portfolio reads require a fresh Finance turn.")
+        if self.plaid_context and self.decision is not None:
+            raise ValueError("Plaid reads require a fresh Finance turn.")
         return self

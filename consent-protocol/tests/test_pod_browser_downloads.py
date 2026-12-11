@@ -146,3 +146,137 @@ async def test_completed_download_parks_without_replay_and_save_is_joined(
         assert len((await library.list_folder())["entries"]) == 1
     assert task.closed and fixture.admission._states["epoch"].active == 0
     assert not downloads.offers
+
+
+async def test_multi_file_50mb_chunked_encrypted_staging_and_o1_promotion(tmp_path):
+    from contextlib import asynccontextmanager
+
+    from hushh_mcp.services.pod_browser.contracts import BrowserRefused, BrowserResponse
+    from hushh_mcp.services.pod_browser.downloads import (
+        MAX_BROWSER_DOWNLOAD_BYTES,
+        MAX_BROWSER_DOWNLOADS,
+        BrowserDownloads,
+    )
+    from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker
+    from hushh_mcp.services.pod_files import runtime as files_runtime
+    from hushh_mcp.services.pod_files.library import FilesLibrary
+    from hushh_mcp.services.pod_files.storage import FilesLocalStore
+
+    assert MAX_BROWSER_DOWNLOADS == 10
+    assert MAX_BROWSER_DOWNLOAD_BYTES == 50 * 1024 * 1024
+
+    async def noop_check() -> None:
+        return None
+
+    library = FilesLibrary(
+        owner="owner_multi",
+        key=b"m" * 32,
+        store=FilesLocalStore(str(tmp_path)),
+        check=noop_check,
+    )
+
+    class _FakeStreamResponse:
+        def __init__(self, headers, chunks, status: int = 200):
+            self.headers = headers
+            self._chunks = chunks
+            self.status = status
+
+        async def aiter_stream(self):
+            for chunk in self._chunks:
+                yield chunk
+
+    # 1. A > 4 MiB PDF attachment (6 MiB, spanning two 4 MiB encrypted chunks) streams cleanly
+    # through BrowserNetworkBroker._read_response up to the 50 MiB download ceiling.
+    large_pdf = b"%PDF-1.7\n" + (b"0123456789abcdef" * ((6 * 1024 * 1024) // 16))
+    net_resp = await BrowserNetworkBroker._read_response(
+        _FakeStreamResponse(
+            [
+                (b"Content-Type", b"application/pdf"),
+                (b"Content-Disposition", b'attachment; filename="schwab-annual-2026.pdf"'),
+            ],
+            [large_pdf[: 3 * 1024 * 1024], large_pdf[3 * 1024 * 1024 :]],
+        )
+    )
+    assert len(net_resp.body) == len(large_pdf)
+
+    downloads = BrowserDownloads()
+    ack_pdf = downloads.capture(net_resp)
+    assert ack_pdf.status == 204 and ack_pdf.download_id is not None
+
+    # 2. Capture additional files across CSV, XLSX, PNG, and ZIP in the same browser session.
+    extra_specs = [
+        ("statement-q1.csv", "text/csv", b"date,amount\n2026-01-01,1250.00\n"),
+        (
+            "holdings.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            b"PK\x03\x04fake-xlsx-payload",
+        ),
+        ("receipt.png", "image/png", b"\x89PNG\r\n\x1a\nfake-png"),
+        ("tax-pack.zip", "application/zip", b"PK\x03\x04fake-zip-archive"),
+    ]
+    for fname, ctype, payload in extra_specs:
+        ack = downloads.capture(
+            BrowserResponse(
+                status=200,
+                headers=(
+                    ("Content-Type", ctype),
+                    ("Content-Disposition", f'attachment; filename="{fname}"'),
+                ),
+                body=payload,
+            )
+        )
+        assert ack.status == 204
+
+    assert len(downloads.offers) == 5
+
+    # 3. Auto-stage into encrypted pod chat_staging: evicts raw bytes from volatile RAM
+    # while keeping root One Files empty until owner explicitly saves/promotes.
+    staged_offers = await downloads.stage_pending(library=library, thread_id="thread_cu_50mb")
+    assert len(staged_offers) == 5
+    assert all(offer.staged_file_id is not None for offer in staged_offers)
+    assert downloads._data == {}
+    assert (await library.list_folder())["entries"] == []
+
+    # 4. Owner saves the 6 MiB multi-chunk PDF -> O(1) promotion into root Files with full
+    # multi-chunk SHA-256 integrity verification.
+    @asynccontextmanager
+    async def patched_op(**_):
+        await files_runtime.require_files_access()
+        yield library
+
+    orig_op = files_runtime.operation
+    files_runtime.operation = patched_op
+    try:
+        pdf_offer = staged_offers[0]
+        saved = await downloads.save(
+            pdf_offer.download_id,
+            name=pdf_offer.name,
+            parent="root",
+            check=noop_check,
+        )
+        assert saved["verified"] is True
+        assert saved["file_id"] == pdf_offer.staged_file_id
+        assert saved["bytes"] == len(large_pdf)
+        assert len(downloads.offers) == 4
+        root_entries = (await library.list_folder())["entries"]
+        assert [e["name"] for e in root_entries] == ["schwab-annual-2026.pdf"]
+    finally:
+        files_runtime.operation = orig_op
+
+    # 5. Enforces the 10-file session cap cleanly on the 11th file.
+    for idx in range(5, 10):
+        downloads.capture(
+            BrowserResponse(
+                status=200,
+                headers=(("Content-Disposition", f'attachment; filename="extra-{idx}.csv"'),),
+                body=b"a,b\n1,2\n",
+            )
+        )
+    with pytest.raises(BrowserRefused, match="BROWSER_DOWNLOAD_LIMIT"):
+        downloads.capture(
+            BrowserResponse(
+                status=200,
+                headers=(("Content-Disposition", 'attachment; filename="overflow-11.csv"'),),
+                body=b"a,b\n1,2\n",
+            )
+        )
