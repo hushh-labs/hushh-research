@@ -122,55 +122,56 @@ class KaiA2AServer(A2AServer):
         """Runs the full agent pipeline: Fundamental -> Sentiment -> Valuation -> Debate."""
 
         async def _execute():
-            # Set Context
-            HushhContext(user_id=user_id, consent_token=token)
+            # Activate HushhContext via context manager so downstream @hushh_tool calls see user_id + consent_token
+            with HushhContext(user_id=user_id, consent_token=token):
+                # 1. Run Parallel Agent Analysis
+                logger.info("Running sub-agents...")
+                f_task = self.fundamental_agent.analyze(
+                    ticker=ticker, user_id=user_id, consent_token=token
+                )
+                s_task = self.sentiment_agent.analyze(
+                    ticker=ticker, user_id=user_id, consent_token=token
+                )
+                v_task = self.valuation_agent.analyze(
+                    ticker=ticker, user_id=user_id, consent_token=token
+                )
 
-            # 1. Run Parallel Agent Analysis
-            logger.info("Running sub-agents...")
-            f_task = self.fundamental_agent.analyze(
-                ticker=ticker, user_id=user_id, consent_token=token
-            )
-            s_task = self.sentiment_agent.analyze(
-                ticker=ticker, user_id=user_id, consent_token=token
-            )
-            v_task = self.valuation_agent.analyze(
-                ticker=ticker, user_id=user_id, consent_token=token
-            )
+                # Gather results
+                fundamental, sentiment, valuation = await asyncio.gather(f_task, s_task, v_task)
 
-            # Gather results
-            fundamental, sentiment, valuation = await asyncio.gather(f_task, s_task, v_task)
+                # 2. Run Debate Orchestration
+                logger.info("Starting Debate...")
+                acc_text = f"# Analysis for {ticker}\n\n"
+                acc_text += f"**Fundamental**: {fundamental.recommendation} ({fundamental.confidence:.0%})\n"
+                acc_text += (
+                    f"**Sentiment**: {sentiment.recommendation} ({sentiment.confidence:.0%})\n"
+                )
+                acc_text += (
+                    f"**Valuation**: {valuation.recommendation} ({valuation.confidence:.0%})\n\n"
+                )
+                acc_text += "## Debate Transcript\n\n"
 
-            # 2. Run Debate Orchestration
-            logger.info("Starting Debate...")
-            acc_text = f"# Analysis for {ticker}\n\n"
-            acc_text += (
-                f"**Fundamental**: {fundamental.recommendation} ({fundamental.confidence:.0%})\n"
-            )
-            acc_text += f"**Sentiment**: {sentiment.recommendation} ({sentiment.confidence:.0%})\n"
-            acc_text += (
-                f"**Valuation**: {valuation.recommendation} ({valuation.confidence:.0%})\n\n"
-            )
-            acc_text += "## Debate Transcript\n\n"
+                async for event in self.debate_engine.orchestrate_debate_stream(
+                    fundamental_insight=fundamental,
+                    sentiment_insight=sentiment,
+                    valuation_insight=valuation,
+                ):
+                    if event["event"] == "agent_token":
+                        pass
+                    elif event["event"] == "agent_complete":
+                        data = event["data"]
+                        acc_text += f"\n**{data['agent_name']}**: {data['summary']}\n"
+                    elif event["event"] == "decision":
+                        acc_text += f"\n## Final Decision: {event['decision'].upper()}\n"
+                        acc_text += event["final_statement"]
 
-            async for event in self.debate_engine.orchestrate_debate_stream(
-                fundamental_insight=fundamental,
-                sentiment_insight=sentiment,
-                valuation_insight=valuation,
-            ):
-                if event["event"] == "agent_token":
-                    pass
-                elif event["event"] == "agent_complete":
-                    data = event["data"]
-                    acc_text += f"\n**{data['agent_name']}**: {data['summary']}\n"
-                elif event["event"] == "decision":
-                    acc_text += f"\n## Final Decision: {event['decision'].upper()}\n"
-                    acc_text += event["final_statement"]
+                # 3. Final Decision Logic
+                result = await self.debate_engine._build_consensus(
+                    fundamental, sentiment, valuation
+                )
+                acc_text += f"\n\n## Conclusion\n{result.final_statement}"
 
-            # 3. Final Decision Logic
-            result = await self.debate_engine._build_consensus(fundamental, sentiment, valuation)
-            acc_text += f"\n\n## Conclusion\n{result.final_statement}"
-
-            return acc_text
+                return acc_text
 
         return self._run_async(_execute())
 

@@ -96,28 +96,33 @@ function resolveWarmPriority(routePath?: string | null): WarmPriority {
   if (path === ROUTES.HOME || path === "/chat") return "chat";
   if (!path) return "default";
   if (
-    path === KAI_MARKET_PATH ||
-    path.startsWith(`${KAI_MARKET_PATH}?`) ||
-    path === ROUTES.LEGACY_KAI_HOME ||
-    path.startsWith(`${ROUTES.LEGACY_KAI_HOME}?`)
-  ) {
-    return "market";
-  }
-  if (
     path.startsWith("/one/kai/dashboard/analysis") ||
     path.startsWith("/kai/dashboard/analysis") ||
     path.startsWith(ROUTES.KAI_ANALYSIS) ||
-    path.startsWith("/kai/analysis")
+    path.startsWith("/kai/analysis") ||
+    ((path.startsWith(`${KAI_MARKET_PATH}?`) || path.startsWith(`${ROUTES.LEGACY_KAI_HOME}?`)) &&
+      /[?&]tab=(analysis|stocks)(?:&|$)/.test(path))
   ) {
     return "analysis";
   }
   if (
     path.startsWith(ROUTES.KAI_PORTFOLIO) ||
     path.startsWith(ROUTES.LEGACY_KAI_PORTFOLIO) ||
+    path.startsWith("/one/kai/portfolio") ||
     path.startsWith("/one/kai/dashboard") ||
-    path.startsWith("/kai/dashboard")
+    path.startsWith("/kai/dashboard") ||
+    ((path.startsWith(`${KAI_MARKET_PATH}?`) || path.startsWith(`${ROUTES.LEGACY_KAI_HOME}?`)) &&
+      /[?&]tab=(portfolio|optimize)(?:&|$)/.test(path))
   ) {
     return "dashboard";
+  }
+  if (
+    path === KAI_MARKET_PATH ||
+    path.startsWith(`${KAI_MARKET_PATH}?`) ||
+    path === ROUTES.LEGACY_KAI_HOME ||
+    path.startsWith(`${ROUTES.LEGACY_KAI_HOME}?`)
+  ) {
+    return "market";
   }
   if (
     path.startsWith(ROUTES.CONSENTS) ||

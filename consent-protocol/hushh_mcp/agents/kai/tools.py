@@ -68,10 +68,12 @@ async def perform_sentiment_analysis(ticker: str) -> Dict[str, Any]:
         return {
             "summary": insight.summary,
             "sentiment_score": insight.sentiment_score,
-            "market_consensus": insight.market_consensus,
+            "key_catalysts": list(insight.key_catalysts or []),
             "recommendation": insight.recommendation,
             "confidence": insight.confidence,
-            "news_highlights": insight.key_news[:3] if hasattr(insight, "key_news") else [],
+            "news_highlights": list(insight.news_highlights or [])[:3],
+            "sources": list(insight.sources or []),
+            "analysis_degraded": bool(getattr(insight, "analysis_degraded", False)),
         }
     except Exception as e:
         return {"error": f"Sentiment analysis failed: {str(e)}"}
@@ -95,11 +97,15 @@ async def perform_valuation_analysis(ticker: str) -> Dict[str, Any]:
 
         return {
             "summary": insight.summary,
-            "fair_value": insight.fair_value,
-            "upside_potential": insight.upside_potential,
-            "risk_assessment": insight.risk_assessment,
+            "valuation_metrics": dict(insight.valuation_metrics or {}),
+            "peer_comparison": dict(insight.peer_comparison or {}),
+            "price_targets": dict(insight.price_targets or {}),
+            "peer_ranking": getattr(insight, "peer_ranking", None),
+            "price_target_consensus": getattr(insight, "price_target_consensus", None),
             "recommendation": insight.recommendation,
             "confidence": insight.confidence,
+            "sources": list(insight.sources or []),
+            "analysis_degraded": bool(getattr(insight, "analysis_degraded", False)),
         }
     except Exception as e:
         return {"error": f"Valuation analysis failed: {str(e)}"}

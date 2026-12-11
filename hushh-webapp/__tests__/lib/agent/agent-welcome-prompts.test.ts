@@ -26,6 +26,9 @@ describe("agent welcome prompts", () => {
       "Brief me on my mail",
       "What did I spend last month?",
       "Any overdue invoices?",
+      "How are US markets moving today?",
+      "Check live quotes for AAPL, MSFT, and NVDA",
+      "What's the latest news moving NVDA?",
     ]);
   });
 
