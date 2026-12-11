@@ -160,13 +160,14 @@ export function useTodoLiveTasks({ userId, vaultOwnerToken, idTokenProvider, ena
   const calendar = useCalendarConnectionStatus({ userId: calendarEnabled ? userId : null, idTokenProvider: calendarEnabled ? idTokenProvider : null });
   const upcoming = useCalendarUpcomingEvents({ userId: calendarEnabled ? userId : null, vaultOwnerToken: calendarEnabled ? vaultOwnerToken : null, isConnected: calendarEnabled && calendar.connected, windowHours: 168 });
   const gmail = useGmailConnectorStatus({ userId: mailEnabled ? userId : null, idTokenProvider: mailEnabled ? idTokenProvider : null });
-  const extra = useTodoCapabilitySources({ enabled, userId, vaultOwnerToken, idTokenProvider, mailConnected: gmail.status?.connected === true && gmail.status.needs_reauth !== true, calendarConnected: calendar.connected, mailStatusKnown: Boolean(gmail.status) && !gmail.statusError, calendarStatusKnown: calendar.loaded && !calendar.error, selectedCapabilities });
+  const mailStatusKnown = Boolean(gmail.status) && !gmail.statusError;
+  const extra = useTodoCapabilitySources({ enabled, userId, vaultOwnerToken, idTokenProvider, mailConnected: gmail.status?.connected === true && gmail.status.needs_reauth !== true, calendarConnected: calendar.connected, mailStatusKnown, calendarStatusKnown: calendar.loaded && !calendar.error, selectedCapabilities });
   const evidence = useMemo(() => extra.reads.flatMap(read => read.evidence), [extra.reads]);
   const agentLoadError = agentFeed.error || agentFeed.progressError || kycError;
   const agentLoading = agentFeed.loading || agentFeed.progressLoading || kycLoading;
   const calendarReadLoading = calendarEnabled && (!calendar.loaded || calendar.loading || (calendar.connected && (!upcoming.loaded || upcoming.loading)));
   const calendarReadError = calendarEnabled && Boolean(calendar.error || upcoming.error);
-  const emailReadLoading = mailEnabled && (gmail.loadingStatus || extra.loading);
+  const emailReadLoading = mailEnabled && ((!mailStatusKnown && !gmail.statusError) || gmail.loadingStatus || extra.loading);
   const emailReadError = mailEnabled && !emailReadLoading && Boolean(gmail.statusError || extra.error ||
     extra.reads.some(read => read.coverage.capability === "gmail" && read.coverage.status === "unavailable"));
   const pending = useMemo(

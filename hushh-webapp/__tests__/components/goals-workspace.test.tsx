@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import GoalsPage from "@/app/one/goals/page";
 import { GoalsWorkspace } from "@/components/goals/goals-workspace";
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
-import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { readGoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
+import { ApiService } from "@/lib/services/api-service";
+import { AuthService } from "@/lib/services/auth-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -406,5 +408,78 @@ describe("Goals workspace", () => {
     expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
     expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).not.toBeChecked();
+  });
+
+  it("hydrates read-only projected goals and linked step progress from Private Pod Agent-Custody on cold open before vault unlock", async () => {
+    mocks.unlocked = false;
+    publishValidatedAuthSessionPrincipal({
+      ownerId: mocks.owner,
+      firebaseUid: mocks.owner,
+      accountGeneration: 1,
+    });
+    const authSpy = vi
+      .spyOn(AuthService, "getCurrentUser")
+      .mockReturnValue({ uid: mocks.owner } as ReturnType<typeof AuthService.getCurrentUser>);
+    const statusSpy = vi
+      .spyOn(ApiService, "getPersonalAgentStatus")
+      .mockResolvedValue({ hostingMode: "hussh_pods" } as Awaited<
+        ReturnType<typeof ApiService.getPersonalAgentStatus>
+      >);
+    const podSpy = vi
+      .spyOn(ApiService, "ownerPodRequest")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            goals: [
+              {
+                id: "goal-cold-1",
+                title: "Ship autonomous pod readiness",
+                outcome: "Cold opens read agent-custody state without foreground unlock.",
+                status: "active",
+                target_date: "2028-02-29",
+                task_ids: ["task-cold-1"],
+                revision: 2,
+                updated_at: "2026-12-11T10:00:00.000Z",
+              },
+            ],
+            tasks: [
+              {
+                id: "task-cold-1",
+                title: "Verify cold open readback",
+                status: "done",
+                due_at: null,
+                revision: 1,
+                updated_at: "2026-12-11T10:00:00.000Z",
+              },
+            ],
+            sourceUpdatedAt: "2026-12-11T10:00:00.000Z",
+            recordedAtMs: 1_765_447_200_000,
+            sessionOnlyLockdown: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    try {
+      render(<GoalsWorkspace />);
+      const card = await screen.findByRole("button", {
+        name: /Ship autonomous pod readiness/,
+      });
+      expect(
+        screen.getByText(
+          "Synced from your private agent. Unlock your vault to add or edit goals.",
+        ),
+      ).toBeVisible();
+      expect(mocks.loadWorkspace).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "New goal" })).toBeDisabled();
+
+      fireEvent.click(card);
+      expect(await screen.findByText("1 of 1 done")).toBeVisible();
+      expect(screen.getByText("Verify cold open readback")).toBeVisible();
+      expect(screen.getByText("Done")).toBeVisible();
+    } finally {
+      authSpy.mockRestore();
+      statusSpy.mockRestore();
+      podSpy.mockRestore();
+    }
   });
 });

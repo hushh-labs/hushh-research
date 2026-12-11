@@ -215,7 +215,7 @@ export function isOwnerPodRoute(route: string): boolean {
   return OWNER_POD_ROUTE_PATTERNS.some((pattern) => pattern.test(route));
 }
 
-function isStalePinnedEndpointAdmissionError(error: unknown): boolean {
+export function isStalePinnedEndpointAdmissionError(error: unknown): boolean {
   const code =
     typeof (error as { code?: unknown })?.code === "string"
       ? String((error as { code: string }).code)
@@ -651,6 +651,17 @@ export async function ownerPodRequest(
           throw new Error("POD_OWNER_CHANGED");
       })
     : await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
+  if (!chatTurn && method === "GET" && isAgentStillWaking(response)) {
+    await untilCancelled(
+      new Promise<void>((resolve) => setTimeout(resolve, 1_200)),
+      init.signal,
+    );
+    refuseCancelled();
+    refuseRetiredOwner(ports.isCurrent);
+    if (!podOwnerIsCurrent(admittedOwner)) throw new Error("POD_OWNER_CHANGED");
+    if (!isVaultSessionEpochCurrent(vaultEpoch)) throw new Error("POD_VAULT_SESSION_CHANGED");
+    response = await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
+  }
   const staleForgetEpoch =
     route === "browser/sessions/forget" && response.status === 403;
   const isOptionalCapabilityProbe =
