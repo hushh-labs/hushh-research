@@ -3,6 +3,7 @@
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { memo, startTransition, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ProfilePaneDrag } from "@/components/app-ui/profile-pane-drag";
+import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-presentation";
@@ -225,11 +226,17 @@ const RetainedProfilePaneSurface = memo(function RetainedProfilePaneSurface({
   location: ProfilePaneLocation;
 }) {
   return (
-    <ProfilePage
-      presentation="pane"
-      paneLocation={location}
-      nativeControlsEligible={false}
-    />
+    <WorkspaceSurfaceErrorBoundary
+      surfaceId="profile-pane"
+      surfaceLabel="Profile"
+      resetKey={profilePaneLocationKey(location)}
+    >
+      <ProfilePage
+        presentation="pane"
+        paneLocation={location}
+        nativeControlsEligible={false}
+      />
+    </WorkspaceSurfaceErrorBoundary>
   );
 });
 

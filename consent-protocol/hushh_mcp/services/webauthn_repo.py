@@ -8,6 +8,7 @@ short TTL. Gated by ``WEBAUTHN_ENABLED`` at the route; nothing here runs otherwi
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -27,11 +28,14 @@ class WebAuthnCredentialRepo:
     def _db(self) -> Any:
         return self._client if self._client is not None else get_db()
 
-    async def add(self, cred: dict[str, Any]) -> None:
-        data = {k: v for k, v in cred.items() if v is not None}
+    def _add_sync(self, data: dict[str, Any]) -> None:
         self._db().table(_CREDENTIALS).insert(data).execute()
 
-    async def get_by_credential_id(self, credential_id: str) -> Optional[dict]:
+    async def add(self, cred: dict[str, Any]) -> None:
+        data = {k: v for k, v in cred.items() if v is not None}
+        await asyncio.to_thread(self._add_sync, data)
+
+    def _get_by_credential_id_sync(self, credential_id: str) -> Optional[dict]:
         resp = (
             self._db()
             .table(_CREDENTIALS)
@@ -43,7 +47,10 @@ class WebAuthnCredentialRepo:
         rows = resp.data or []
         return rows[0] if rows else None
 
-    async def list_by_user(self, user_id: str) -> list[dict]:
+    async def get_by_credential_id(self, credential_id: str) -> Optional[dict]:
+        return await asyncio.to_thread(self._get_by_credential_id_sync, credential_id)
+
+    def _list_by_user_sync(self, user_id: str) -> list[dict]:
         resp = (
             self._db()
             .table(_CREDENTIALS)
@@ -53,12 +60,25 @@ class WebAuthnCredentialRepo:
         )
         return list(resp.data or [])
 
-    async def update_sign_count(
+    async def list_by_user(self, user_id: str) -> list[dict]:
+        return await asyncio.to_thread(self._list_by_user_sync, user_id)
+
+    def _update_sign_count_sync(
         self, credential_id: str, *, sign_count: int, last_used_at: str
     ) -> None:
         self._db().table(_CREDENTIALS).update(
             {"sign_count": sign_count, "last_used_at": last_used_at}
         ).eq("credential_id", credential_id).execute()
+
+    async def update_sign_count(
+        self, credential_id: str, *, sign_count: int, last_used_at: str
+    ) -> None:
+        await asyncio.to_thread(
+            self._update_sign_count_sync,
+            credential_id,
+            sign_count=sign_count,
+            last_used_at=last_used_at,
+        )
 
 
 class WebAuthnChallengeStore:
@@ -69,6 +89,9 @@ class WebAuthnChallengeStore:
 
     def _db(self) -> Any:
         return self._client if self._client is not None else get_db()
+
+    def _save_sync(self, data: dict[str, Any]) -> None:
+        self._db().table(_CHALLENGES).insert(data).execute()
 
     async def save(
         self, *, user_id: Optional[str], challenge: str, ceremony: str, rp_id: str, ttl_s: int
@@ -82,9 +105,9 @@ class WebAuthnChallengeStore:
         }
         if user_id is not None:
             data["user_id"] = user_id
-        self._db().table(_CHALLENGES).insert(data).execute()
+        await asyncio.to_thread(self._save_sync, data)
 
-    async def consume(self, challenge: str) -> Optional[dict]:
+    def _consume_sync(self, challenge: str) -> Optional[dict]:
         resp = (
             self._db().table(_CHALLENGES).select("*").eq("challenge", challenge).limit(1).execute()
         )
@@ -97,6 +120,9 @@ class WebAuthnChallengeStore:
         if _is_expired(str(row.get("expires_at") or "")):
             return None
         return dict(row)
+
+    async def consume(self, challenge: str) -> Optional[dict]:
+        return await asyncio.to_thread(self._consume_sync, challenge)
 
 
 def _is_expired(expires_at: str) -> bool:
