@@ -6,8 +6,10 @@ import asyncio
 import copy
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfoNotFoundError
 
+from hushh_mcp.services.pod_background_prep import WAKE_BUDGET_RECORD_KIND
 from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND, config_from_records
 from hushh_mcp.services.pod_log_replay import PodLogConflict, PodLogCursor
 from hushh_mcp.services.pod_scheduled_contracts import (
@@ -22,6 +24,7 @@ MAX_RECENT_RUNS = 5
 MAX_LOG_RECORDS = 30_000
 MAX_LOG_BYTES = 64 * 1024 * 1024
 LOCKDOWN_PAUSED = "SCHEDULE_LOCKDOWN_PAUSED"
+WAKE_BUDGET_PAUSED = "SCHEDULE_DAILY_WAKE_CAP_EXHAUSTED"
 
 
 @dataclass
@@ -51,6 +54,48 @@ class ScheduledTaskJournal:
         if config_from_records(records, hushh_id=self.access.pod_id).session_only_lockdown:
             raise ScheduleRefused(LOCKDOWN_PAUSED)
 
+    def _count_wakes_for_day(self, records: list[dict], day_key: str) -> int:
+        prep_wakes = 0
+        scheduled_claims: set[tuple[str, str]] = set()
+        for record in records:
+            kind = record.get("kind")
+            payload = record.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            if kind == WAKE_BUDGET_RECORD_KIND:
+                if (
+                    str(payload.get("hushh_id") or "") == self.access.pod_id
+                    and str(payload.get("day") or "") == day_key
+                ):
+                    prep_wakes += 1
+            elif kind == KIND and not payload.get("checkpoint"):
+                if (payload.get("owner_id"), payload.get("pod_id")) != (
+                    self.access.owner_id,
+                    self.access.pod_id,
+                ):
+                    continue
+                run = payload.get("last_run")
+                if not isinstance(run, dict) or run.get("state") != "running":
+                    continue
+                claim_id = str(run.get("claim_id") or "")
+                started_at = run.get("started_at")
+                if not claim_id or type(started_at) is not int:
+                    continue
+                claim_day = datetime.fromtimestamp(float(started_at), tz=UTC).strftime("%Y-%m-%d")
+                if claim_day == day_key:
+                    scheduled_claims.add((str(payload.get("id") or ""), claim_id))
+        return prep_wakes + len(scheduled_claims)
+
+    async def require_background_wake_budget(self) -> None:
+        await self.check()
+        records, _ = await self._read_history()
+        self._require_background_access(records)
+        cfg = config_from_records(records, hushh_id=self.access.pod_id)
+        day_key = datetime.fromtimestamp(float(self.clock()), tz=UTC).strftime("%Y-%m-%d")
+        if self._count_wakes_for_day(records, day_key) >= cfg.background_daily_wake_cap:
+            raise ScheduleRefused(WAKE_BUDGET_PAUSED)
+        await self.check()
+
     async def check_background(self) -> None:
         await self.check()
         records, _ = await self._read_history()
@@ -73,7 +118,9 @@ class ScheduledTaskJournal:
                 else []
             )
             additions = [
-                row for row in records if row.get("kind") in {KIND, POD_CONFIG_RECORD_KIND}
+                row
+                for row in records
+                if row.get("kind") in {KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND}
             ]
             if additions:
                 history.extend(additions)

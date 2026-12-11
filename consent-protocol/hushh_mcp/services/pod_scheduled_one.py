@@ -52,12 +52,22 @@ class ScheduledOneTask:
         }
 
     async def check_continuation(self, row: dict) -> None:
+        from hushh_mcp.one_adk.scheduled_action_approval import (
+            POD_ACTION_REVIEW_KIND,
+            PodActionReviewTerms,
+        )
         from hushh_mcp.services.pod_mcp_approval import PodMcpTerms
 
         await self.model_for(row["terms"], self.check)
         for pending in (row.get("checkpoint") or {}).get("pending", {}).values():
+            raw_review = pending.get("review") or {}
             try:
-                review = PodMcpTerms.model_validate((pending.get("review") or {}).get("podReview"))
+                if raw_review.get("reviewKind") == POD_ACTION_REVIEW_KIND:
+                    review: Any = PodActionReviewTerms.model_validate(
+                        raw_review.get("podActionReview")
+                    )
+                else:
+                    review = PodMcpTerms.model_validate(raw_review.get("podReview"))
             except ValueError:
                 raise ScheduleRefused("SCHEDULE_REVIEW_BINDING_REFUSED") from None
             authority = self.grants.authority

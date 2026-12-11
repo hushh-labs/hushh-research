@@ -478,6 +478,17 @@ Tasks planning records into `pod_goals_projection_v1` inside the Pod's encrypted
 log, reject Plane C secret markers and card numbers fail-closed, and suppress background
 reads immediately whenever `session_only_lockdown` is enabled or `background_prep_enabled`
 is off.
+
+`POST /api/one/pod/tasks/review` and `POST /api/one/pod/tasks/continue` support both
+external private MCP approvals (`directiveId` with `mcp_*` tools) and first-party
+Private Pod action proposals (`proposalId` with `gcal_*` Calendar, `gmod_*` Gmail
+mailbox, `gdrv_*` Drive, and non-production `gsbx_*` verification proposals). First-party
+proposals mint an epoch-bound one-time receipt inside the Pod's AEAD-sealed schedule
+checkpoint on `/review`, transition the checkpoint to `dispatching` before executing
+the side effect on `/continue`, and claim the `PodActionProposalStore` entry once with
+zero central Hub database dependency. Unattended scheduled claims and offline `/pod/tick`
+preparation wakes share the Pod's durable daily wakeup budget (`background_daily_wake_cap`),
+pausing excess unattended wakes cleanly when the daily cap is reached.
 Recurring Files and private-agent schedules accept `missed_run_policy`
 (`skip` or `run_latest_once`) on creation. The accepted value is returned with
 the schedule and is part of the immutable confirmation. Existing schedules

@@ -810,3 +810,291 @@ def test_staging_admits_scheduled_worker_while_production_stays_off_by_default(m
         )
         assert uat_res.status_code == 503
         uat_wake.assert_awaited_once_with("owner-a")
+
+
+async def test_first_party_scheduled_action_parks_rebinds_across_cold_restart_and_runs_once(
+    one_scheduler, monkeypatch
+):
+    from hushh_mcp.one_adk.scheduled_one_agent import build_scheduled_one_agent
+
+    world = one_scheduler
+    monkeypatch.delenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", raising=False)
+    prod_agent = build_scheduled_one_agent(model=_ScriptedModel([]), environment="production")
+    assert not any(
+        (getattr(t, "name", None) or getattr(t, "__name__", ""))
+        == "propose_scheduled_checkpoint_note"
+        for t in prod_agent.tools
+    )
+
+    secret_note = "Confirm Thursday pilot design walkthrough milestones"
+    model = _ScriptedModel(
+        [
+            LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                id="call_checkpoint_note_1",
+                                name="propose_scheduled_checkpoint_note",
+                                args={
+                                    "note": secret_note,
+                                    "label": "Morning Goal Check",
+                                },
+                            )
+                        )
+                    ],
+                )
+            ),
+            LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name="finish_task",
+                                args={
+                                    "outcome": "completed",
+                                    "summary": "Recorded the approved Morning Goal Check note.",
+                                },
+                            )
+                        )
+                    ],
+                )
+            ),
+        ]
+    )
+    monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
+    created, delivery = await _create(
+        world,
+        parameters={"goal": "Prepare a reviewed Morning Goal Check note for one-time approval."},
+    )
+    parked = await world.task.runtime.run(*delivery)
+    assert parked["state"] == parked["last_run"]["state"] == "needs_review"
+    assert parked["review_available"] is True
+
+    handle, marker, pending = await _retained_review(world, created, parked)
+    rows, _ = await world.task.runtime.journal.snapshot()
+    # Session event projection redacts raw tool arguments; only sealed pending holds them.
+    assert secret_note not in str(rows[created["id"]]["checkpoint"]["session"])
+    assert pending["review"]["reviewKind"] == "pod_action_v1"
+    proposal_id = pending["review"]["proposalId"]
+    assert proposal_id.startswith("gsbx_")
+
+    # Negative control 1: /continue without calling /review first fails closed (no receipt minted).
+    forged_continue = await _owner_request(
+        world,
+        world.task.session_token,
+        monkeypatch,
+        "continue",
+        {
+            "schedule_id": parked["id"],
+            "revision": parked["revision"],
+            "occurrence_id": parked["last_run"]["id"],
+            "pending_handle": handle,
+            "confirmation_id": marker,
+            "approval": {
+                "proposalId": proposal_id,
+                "connectorId": "hussh_sandbox",
+                "toolName": "propose_scheduled_checkpoint_note",
+                "pendingHandle": handle,
+                "receipt": "a" * 43,
+            },
+        },
+    )
+    assert forged_continue.status_code == 409
+
+    # Authenticated /review mints the initial epoch-bound receipt.
+    review_req = {
+        "schedule_id": parked["id"],
+        "revision": parked["revision"],
+        "occurrence_id": parked["last_run"]["id"],
+    }
+    first_review_res = await _owner_request(
+        world, world.task.session_token, monkeypatch, "review", review_req
+    )
+    assert first_review_res.status_code == 200, first_review_res.text
+    first_review = first_review_res.json()
+    assert first_review["review"]["reviewKind"] == "pod_action_v1"
+    assert first_review["review"]["proposalId"] == proposal_id
+    assert first_review["review"]["arguments"] == {
+        "label": "Morning Goal Check",
+        "note": secret_note,
+    }
+    pre_restart_receipt = first_review["review"]["receipt"]
+    pre_restart_revision = first_review["revision"]
+
+    # Negative control 2: Cold restart advances epoch and invalidates pre-restart receipt.
+    token, _claims = await _cold_restart(world)
+    monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
+    stale_continue = await _owner_request(
+        world,
+        token,
+        monkeypatch,
+        "continue",
+        {
+            "schedule_id": parked["id"],
+            "revision": pre_restart_revision,
+            "occurrence_id": parked["last_run"]["id"],
+            "pending_handle": handle,
+            "confirmation_id": marker,
+            "approval": {
+                "proposalId": proposal_id,
+                "connectorId": "hussh_sandbox",
+                "toolName": "propose_scheduled_checkpoint_note",
+                "pendingHandle": handle,
+                "receipt": pre_restart_receipt,
+            },
+        },
+    )
+    assert stale_continue.status_code == 409
+    assert stale_continue.json()["detail"]["code"] == "SCHEDULE_REVIEW_REBIND_REQUIRED"
+
+    # Re-opening /review at the new epoch rebinds without extending expiresAt.
+    rebound_res = await _owner_request(
+        world,
+        token,
+        monkeypatch,
+        "review",
+        {**review_req, "revision": pre_restart_revision},
+    )
+    assert rebound_res.status_code == 200, rebound_res.text
+    rebound = rebound_res.json()
+    assert rebound["review"]["expiresAt"] == pending["review"]["expiresAt"]
+    assert rebound["review"]["receipt"] != pre_restart_receipt
+
+    # Allow once resumes and completes the exact occurrence once.
+    continue_body = {
+        "schedule_id": parked["id"],
+        "revision": rebound["revision"],
+        "occurrence_id": parked["last_run"]["id"],
+        "pending_handle": handle,
+        "confirmation_id": marker,
+        "approval": {
+            "proposalId": proposal_id,
+            "connectorId": "hussh_sandbox",
+            "toolName": "propose_scheduled_checkpoint_note",
+            "pendingHandle": handle,
+            "receipt": rebound["review"]["receipt"],
+        },
+    }
+    done_res = await _owner_request(world, token, monkeypatch, "continue", continue_body)
+    assert done_res.status_code == 200, done_res.text
+    settled = done_res.json()
+    assert settled["state"] == "completed"
+    assert settled["last_run"]["id"] == parked["last_run"]["id"]
+
+    # Replay of the consumed receipt fails closed.
+    replay_res = await _owner_request(world, token, monkeypatch, "continue", continue_body)
+    assert replay_res.status_code == 409
+
+    result_res = await _owner_request(
+        world,
+        token,
+        monkeypatch,
+        "",
+        {"result_for": parked["id"], "occurrence_id": parked["last_run"]["id"]},
+        method="GET",
+    )
+    assert result_res.status_code == 200
+    assert result_res.json() == {
+        "result": {
+            "outcome": "completed",
+            "summary": "Recorded the approved Morning Goal Check note.",
+        }
+    }
+
+
+async def test_shared_daily_background_wake_budget_pauses_excess_unattended_runs_and_resets_next_utc_day(
+    one_scheduler, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from hushh_mcp.services import pod_specialist_runtime
+    from hushh_mcp.services.pod_background_prep import (
+        SCHEDULED_GOAL_SURFACE,
+        count_wakes_for_day,
+        record_wake_budget_spend,
+    )
+    from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND, PodConfig
+
+    world = one_scheduler
+    monkeypatch.setattr(
+        pod_specialist_runtime, "time", SimpleNamespace(time=lambda: float(world.task.clock[0]))
+    )
+    log = world.task.world.log
+    pod_id = world.task.runtime.access.pod_id
+
+    day_1 = datetime.fromtimestamp(float(world.task.clock[0]), tz=UTC).strftime("%Y-%m-%d")
+    baseline = await count_wakes_for_day(log, hushh_id=pod_id, day_key=day_1)
+    cap = baseline + 2
+    await log.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": pod_id, "config": PodConfig(background_daily_wake_cap=cap).as_dict()},
+    )
+    await record_wake_budget_spend(
+        log,
+        hushh_id=pod_id,
+        day_key=day_1,
+        surfaces=(SCHEDULED_GOAL_SURFACE,),
+        now_s=float(world.task.clock[0]),
+    )
+    assert await count_wakes_for_day(log, hushh_id=pod_id, day_key=day_1) == baseline + 1
+
+    model = _ScriptedModel(
+        [
+            LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name="finish_task",
+                                args={"outcome": "completed", "summary": "Run 1 done."},
+                            )
+                        )
+                    ],
+                )
+            ),
+            LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name="finish_task",
+                                args={"outcome": "completed", "summary": "Next UTC day run done."},
+                            )
+                        )
+                    ],
+                )
+            ),
+        ]
+    )
+    monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
+
+    # Next wake of the UTC day reaches cap (baseline + 2) and completes.
+    _, first_delivery = await _create(world, request_id="wake-cap-1")
+    first_out = await world.task.runtime.run(*first_delivery)
+    assert first_out["state"] == "completed"
+    assert model._calls == 1
+    assert await count_wakes_for_day(log, hushh_id=pod_id, day_key=day_1) == cap
+
+    # Subsequent wake on the same UTC day exceeds cap and pauses cleanly without calling the model.
+    capped_task, capped_delivery = await _create(world, request_id="wake-cap-2")
+    capped_out = await world.task.runtime.run(*capped_delivery)
+    assert capped_out["state"] == "paused"
+    assert model._calls == 1
+
+    # Advancing to the next UTC day (+86,400s) resets the daily budget cleanly.
+    world.task.clock[0] += 86_400
+    next_day_task, next_delivery = await _create(
+        world,
+        request_id="wake-cap-next-day",
+        first_run_at=world.task.clock[0] + 1,
+        authorization_expires_at=world.task.clock[0] + 500,
+    )
+    next_out = await world.task.runtime.run(*next_delivery)
+    assert next_out["id"] == next_day_task["id"]
+    assert next_out["state"] == "completed"
+    assert model._calls == 2

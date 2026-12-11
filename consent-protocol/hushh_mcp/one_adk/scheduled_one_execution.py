@@ -26,6 +26,12 @@ from hushh_mcp.one_adk.request_secrets import (
     resolve_request_secret,
     store_request_secret,
 )
+from hushh_mcp.one_adk.scheduled_action_approval import (
+    STATE_SCHEDULED_ACTION_APPROVAL,
+    ScheduledActionPort,
+    admit_scheduled_action_receipt,
+    bind_scheduled_action_port,
+)
 from hushh_mcp.one_adk.scheduled_one_agent import build_scheduled_one_agent
 from hushh_mcp.one_adk.scheduled_one_result import native_task_outputs
 from hushh_mcp.one_adk.scheduled_session_service import ScheduledSessionService
@@ -130,6 +136,7 @@ class _Segment:
             consent_bundle_lookup=PodConsentReadPort(self.owner).lookup,
             require_function_call=resolved.binding.provider == "gemini",
             memory_available=memory is not None,
+            environment=self.owner.authority.environment,
         )
         chat_memory = (
             PodChatMemory(self.owner, memory, wiki_library=wiki_lib)
@@ -252,16 +259,28 @@ class _Segment:
 
     async def run(self, runner, reference: str, continuation: ScheduledContinuation | None) -> str:
         message = await self._message(continuation)
+        is_pod_action_resume = bool(
+            continuation
+            and isinstance(continuation.approval, dict)
+            and "proposalId" in continuation.approval
+        )
         receipt = admit_resume_receipt(
-            {"mcpApproval": continuation.approval} if continuation else {},
+            {"mcpApproval": continuation.approval}
+            if (continuation and not is_pod_action_resume)
+            else {},
             owner_id=self.owner.owner,
             conversation_id=self.storage.session_id,
         )
-        ephemeral_refs: list[str] = [receipt]
+        action_receipt = admit_scheduled_action_receipt(
+            continuation.approval if (continuation and is_pod_action_resume) else None,
+            owner_id=self.owner.owner,
+            conversation_id=self.storage.session_id,
+        )
+        ephemeral_refs: list[str] = [ref for ref in (receipt, action_receipt) if ref]
         try:
             background_delta, extra_refs = await self._background_state_delta()
             ephemeral_refs.extend(extra_refs)
-            async with pending_resume_scope(receipt):
+            async with pending_resume_scope(action_receipt or receipt):
                 async with aclosing(
                     runner.run_async(
                         user_id=self.owner.owner,
@@ -273,6 +292,7 @@ class _Segment:
                             "hussh:consent_token": reference,
                             "temp:one_execution_surface": "scheduled_task",
                             STATE_MCP_APPROVAL: receipt,
+                            STATE_SCHEDULED_ACTION_APPROVAL: action_receipt,
                         },
                         run_config=RunConfig(max_llm_calls=60, telemetry=private_telemetry()),
                     )
@@ -322,6 +342,7 @@ async def execute_scheduled_one(
                 bind_specialist_runtime(segment.specialists),
                 bind_mcp_turn(segment.scope),
                 bind_mcp_approval_port(ScheduledMcpApprovalPort(segment.owner, segment.storage)),
+                bind_scheduled_action_port(ScheduledActionPort(segment.owner, segment.storage)),
                 private_pending_call_scope(segment.pending),
                 files_access(segment.check),
             ):

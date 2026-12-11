@@ -59,4 +59,91 @@ describe("a refused schedule request", () => {
       expect(await refusedWith(response)).toMatchObject({ code: "SCHEDULE_REQUEST_FAILED" });
     }
   });
+
+  it("reviews and continues a parked first-party pod action on Staging (uat) without Hub MCP confirmation", async () => {
+    const occurrenceId = "b".repeat(32);
+    const pendingHandle = `one_secret_ref:${"C".repeat(32)}`;
+    const proposalId = `gcal_${"d".repeat(24)}`;
+    const receipt = "R".repeat(43);
+    const parkedTask = {
+      id: SCHEDULE,
+      title: "Morning Calendar Briefing",
+      capability: "agent_one.execute_task.v1",
+      revision: 3,
+      state: "needs_review" as const,
+      repeat: "daily" as const,
+      timezone: "UTC",
+      next_run_at: 1_800_000_000,
+      review_available: true,
+      authorization_expires_at: 1_800_086_400,
+      last_run: { id: occurrenceId, state: "needs_review", started_at: 1_799_999_900 },
+    };
+
+    api.pod
+      .mockResolvedValueOnce(
+        answer(200, {
+          revision: 4,
+          confirmation_id: "confirm_1",
+          review: {
+            status: "review_required",
+            reviewKind: "pod_action_v1",
+            proposalId,
+            pendingHandle,
+            connectorId: "google_calendar",
+            toolName: "propose_calendar_event",
+            connectorLabel: "Calendar",
+            toolLabel: "Schedule meeting",
+            expiresAt: "2027-01-01T00:00:00Z",
+            arguments: { title: "Design Partner Sync", startAt: "2026-12-12T17:00:00Z" },
+            receipt,
+            podActionReview: {
+              kind: "pod_action_review_v1",
+              ownerId: "owner",
+              hushhId: "pod-1",
+              podKeyId: "key-1",
+              environment: "uat",
+              epoch: 2,
+              conversationId: `scheduled_${occurrenceId}`,
+              connectorId: "google_calendar",
+              toolName: "propose_calendar_event",
+              callId: "call_1",
+              proposalId,
+              proposalKind: "calendar",
+            },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        answer(200, {
+          ...parkedTask,
+          revision: 5,
+          state: "scheduled",
+          review_available: false,
+          last_run: { id: occurrenceId, state: "completed", started_at: 1_799_999_900, finished_at: 1_799_999_950 },
+        }),
+      );
+
+    const client = new PodScheduledTasksClient("owner");
+    const controller = new AbortController();
+    const review = await client.reviewParkedRun(parkedTask, controller.signal);
+    expect(review.preview.kind).toBe("pod_action_review");
+    if (review.preview.kind !== "pod_action_review") throw new Error("expected pod_action_review");
+    expect(review.preview.proposalId).toBe(proposalId);
+    expect(review.preview.connectorLabel).toBe("Calendar");
+
+    const updated = await client.continueParkedRun(
+      review,
+      {
+        proposalId,
+        pendingHandle,
+        connectorId: "google_calendar",
+        toolName: "propose_calendar_event",
+        receipt,
+      },
+      controller.signal,
+    );
+    expect(updated.state).toBe("scheduled");
+    expect(updated.revision).toBe(5);
+    expect(api.pod).toHaveBeenCalledTimes(2);
+  });
 });

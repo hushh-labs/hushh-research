@@ -51,7 +51,7 @@ async function loadDomain({ userId, vaultKey, vaultOwnerToken }: TodoWriteParams
 }
 
 /** Existing task writers preserve this sibling, unlike new fields on task rows. */
-async function writeGoals(
+function writeGoals(
   params: GoalWriteParams,
   operationId: string,
   mutate: (goals: Goal[], domain: Record<string, unknown>, now: string) => Goal[],
@@ -60,7 +60,7 @@ async function writeGoals(
   if (params.confirmedByUser !== true) throw new GoalContractError("confirmation_required");
   const now = new Date().toISOString();
   let projectedDomain: Record<string, unknown> | null = null;
-  const saved = await PkmWriteCoordinator.saveMergedDomain({
+  return PkmWriteCoordinator.saveMergedDomain({
     userId: params.userId,
     vaultKey: params.vaultKey,
     vaultOwnerToken: params.vaultOwnerToken,
@@ -104,16 +104,17 @@ async function writeGoals(
         },
       };
     },
+  }).then((saved) => {
+    if (projectedDomain) {
+      const snapshot = projectedDomain;
+      void import("@/lib/services/pod-goals-plan-sync")
+        .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
+          syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot }),
+        )
+        .catch(() => undefined);
+    }
+    return saved;
   });
-  if (projectedDomain) {
-    const snapshot = projectedDomain;
-    void import("@/lib/services/pod-goals-plan-sync")
-      .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
-        syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot }),
-      )
-      .catch(() => undefined);
-  }
-  return saved;
 }
 
 function editGoal(
