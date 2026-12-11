@@ -39,13 +39,139 @@ export type ScheduleRecurrence = {
 };
 export type ScheduledRun = { id?: string; state: string; started_at: number; finished_at?: number };
 export type ScheduledRunResult = { outcome: "completed" | "blocked"; summary: string };
+export type PodActionScheduledPreview = {
+  kind: "pod_action_review";
+  version: 1;
+  reviewKind: "pod_action_v1";
+  proposalId: string;
+  pendingHandle: string;
+  connectorId: string;
+  toolName: string;
+  connectorLabel: string;
+  toolLabel: string;
+  expiresAt: string;
+  arguments: Record<string, unknown>;
+  receipt: string;
+  podActionReview: {
+    kind: "pod_action_review_v1";
+    ownerId: string;
+    hushhId: string;
+    podKeyId: string;
+    environment: string;
+    epoch: number;
+    conversationId: string;
+    connectorId: string;
+    toolName: string;
+    callId: string;
+    proposalId: string;
+    proposalKind: "calendar" | "gmail_mailbox" | "drive" | "sandbox_note";
+  };
+};
+export type ScheduledReviewPreview = McpCallPreview | PodActionScheduledPreview;
+export type PodActionContinuationApproval = {
+  proposalId: string;
+  pendingHandle: string;
+  connectorId: string;
+  toolName: string;
+  receipt: string;
+};
+export type ScheduledRunContinuationApproval = McpCallApproval | PodActionContinuationApproval;
 export type ScheduledApprovalReview = {
   scheduleId: string;
   occurrenceId: string;
   revision: number;
   confirmationId: string;
-  preview: McpCallPreview;
+  preview: ScheduledReviewPreview;
 };
+
+const SCHEDULED_POD_ACTION_TOOLS = new Set([
+  "propose_calendar_event",
+  "propose_calendar_reschedule",
+  "propose_calendar_cancellation",
+  "propose_gmail_mailbox_change",
+  "propose_drive_file_share",
+  "propose_drive_file_trash",
+  "propose_scheduled_checkpoint_note",
+]);
+
+function parsePodActionScheduledPreview(value: unknown): PodActionScheduledPreview | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (
+    raw.status !== "review_required" ||
+    raw.reviewKind !== "pod_action_v1" ||
+    typeof raw.proposalId !== "string" ||
+    !/^(?:gcal|gmod|gdrv|gsbx)_[A-Za-z0-9_-]{16,64}$/.test(raw.proposalId) ||
+    typeof raw.pendingHandle !== "string" ||
+    !/^one_secret_ref:[A-Za-z0-9_-]{32}$/.test(raw.pendingHandle) ||
+    typeof raw.connectorId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(raw.connectorId) ||
+    typeof raw.toolName !== "string" ||
+    !SCHEDULED_POD_ACTION_TOOLS.has(raw.toolName) ||
+    typeof raw.connectorLabel !== "string" ||
+    !raw.connectorLabel.trim() ||
+    raw.connectorLabel.length > 100 ||
+    typeof raw.toolLabel !== "string" ||
+    !raw.toolLabel.trim() ||
+    raw.toolLabel.length > 256 ||
+    typeof raw.expiresAt !== "string" ||
+    raw.expiresAt.length > 64 ||
+    !Number.isFinite(Date.parse(raw.expiresAt)) ||
+    typeof raw.receipt !== "string" ||
+    !/^[A-Za-z0-9_-]{32,128}$/.test(raw.receipt) ||
+    !raw.arguments ||
+    typeof raw.arguments !== "object" ||
+    Array.isArray(raw.arguments)
+  ) {
+    return null;
+  }
+  try {
+    if (new TextEncoder().encode(JSON.stringify(raw.arguments)).length > 32_768) return null;
+  } catch {
+    return null;
+  }
+  const binding = raw.podActionReview;
+  if (!binding || typeof binding !== "object" || Array.isArray(binding)) return null;
+  const terms = binding as Record<string, unknown>;
+  if (
+    terms.kind !== "pod_action_review_v1" ||
+    typeof terms.ownerId !== "string" ||
+    !terms.ownerId ||
+    typeof terms.hushhId !== "string" ||
+    !terms.hushhId ||
+    typeof terms.podKeyId !== "string" ||
+    !terms.podKeyId ||
+    typeof terms.environment !== "string" ||
+    !terms.environment ||
+    !Number.isSafeInteger(terms.epoch) ||
+    Number(terms.epoch) < 1 ||
+    typeof terms.conversationId !== "string" ||
+    !terms.conversationId ||
+    terms.connectorId !== raw.connectorId ||
+    terms.toolName !== raw.toolName ||
+    typeof terms.callId !== "string" ||
+    !terms.callId ||
+    terms.proposalId !== raw.proposalId ||
+    !["calendar", "gmail_mailbox", "drive", "sandbox_note"].includes(String(terms.proposalKind))
+  ) {
+    return null;
+  }
+  return {
+    kind: "pod_action_review",
+    version: 1,
+    reviewKind: "pod_action_v1",
+    proposalId: raw.proposalId,
+    pendingHandle: raw.pendingHandle,
+    connectorId: raw.connectorId,
+    toolName: raw.toolName,
+    connectorLabel: raw.connectorLabel,
+    toolLabel: raw.toolLabel,
+    expiresAt: raw.expiresAt,
+    arguments: raw.arguments as Record<string, unknown>,
+    receipt: raw.receipt,
+    podActionReview: terms as PodActionScheduledPreview["podActionReview"],
+  };
+}
 type RecentScheduledRun = ScheduledRun & { id: string };
 export type ScheduleControl = "pause" | "resume" | "cancel" | "skip_next" | "run_now" |
   "reschedule_next" | "skip_occurrence" | "reschedule_occurrence";
@@ -464,7 +590,7 @@ export class PodScheduledTasksClient {
 
   async reviewParkedRun(task: ScheduledTask, signal: AbortSignal): Promise<ScheduledApprovalReview> {
     const occurrenceId = task.last_run?.id;
-    if (resolveAppEnvironment() !== "development" || task.capability !== ONE_TASK_TEMPLATE ||
+    if (!areScheduledTasksAvailable() || task.capability !== ONE_TASK_TEMPLATE ||
         task.state !== "needs_review" || task.last_run?.state !== "needs_review" ||
         !task.review_available || !isScheduledTaskId(task.id) ||
         !occurrenceId || !/^[a-f0-9]{32}$/.test(occurrenceId)) {
@@ -475,11 +601,31 @@ export class PodScheduledTasksClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ schedule_id: task.id, revision: task.revision, occurrence_id: occurrenceId }),
     }, signal) as { review?: Record<string, unknown>; revision?: number; confirmation_id?: string } | null;
-    const reference = parseMcpCallReviewReference({ ...body?.review, kind: "mcp_call_review", version: 1 });
-    const preview = reference && parseMcpCallPreview(body?.review, reference);
     if (!body || typeof body.revision !== "number" || !Number.isSafeInteger(body.revision) ||
         body.revision < task.revision || typeof body.confirmation_id !== "string" ||
-        !body.confirmation_id || body.confirmation_id.length > 256 || !preview?.podReview ||
+        !body.confirmation_id || body.confirmation_id.length > 256) {
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    }
+    const podActionPreview = parsePodActionScheduledPreview(body.review);
+    if (podActionPreview) {
+      if (
+        podActionPreview.podActionReview.ownerId !== this.ownerId ||
+        podActionPreview.podActionReview.hushhId !== this.reviewedPodId ||
+        podActionPreview.podActionReview.conversationId !== `scheduled_${occurrenceId}`
+      ) {
+        throw new Error("SCHEDULE_RESPONSE_REFUSED");
+      }
+      return {
+        scheduleId: task.id,
+        occurrenceId,
+        revision: body.revision,
+        confirmationId: body.confirmation_id,
+        preview: podActionPreview,
+      };
+    }
+    const reference = parseMcpCallReviewReference({ ...body.review, kind: "mcp_call_review", version: 1 });
+    const preview = reference && parseMcpCallPreview(body.review, reference);
+    if (!preview?.podReview ||
         preview.podReview.ownerId !== this.ownerId || preview.podReview.hushhId !== this.reviewedPodId ||
         preview.podReview.conversationId !== `scheduled_${occurrenceId}`) {
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
@@ -487,12 +633,36 @@ export class PodScheduledTasksClient {
     return { scheduleId: task.id, occurrenceId, revision: body.revision, confirmationId: body.confirmation_id, preview };
   }
 
-  async continueParkedRun(review: ScheduledApprovalReview, approval: McpCallApproval, signal: AbortSignal): Promise<ScheduledTask> {
+  async continueParkedRun(review: ScheduledApprovalReview, approval: ScheduledRunContinuationApproval, signal: AbortSignal): Promise<ScheduledTask> {
     const { preview } = review;
-    if (resolveAppEnvironment() !== "development" || approval.directiveId !== preview.directiveId ||
+    if (!areScheduledTasksAvailable() ||
         approval.pendingHandle !== preview.pendingHandle || approval.connectorId !== preview.connectorId ||
         approval.toolName !== preview.toolName || !/^[A-Za-z0-9_-]{32,128}$/.test(approval.receipt)) {
       throw new Error("SCHEDULE_REVIEW_UNAVAILABLE");
+    }
+    let approvalPayload: Record<string, string>;
+    if (preview.kind === "pod_action_review") {
+      if (!("proposalId" in approval) || approval.proposalId !== preview.proposalId) {
+        throw new Error("SCHEDULE_REVIEW_UNAVAILABLE");
+      }
+      approvalPayload = {
+        proposalId: approval.proposalId,
+        pendingHandle: approval.pendingHandle,
+        connectorId: approval.connectorId,
+        toolName: approval.toolName,
+        receipt: approval.receipt,
+      };
+    } else {
+      if (!("directiveId" in approval) || approval.directiveId !== preview.directiveId) {
+        throw new Error("SCHEDULE_REVIEW_UNAVAILABLE");
+      }
+      approvalPayload = {
+        directiveId: approval.directiveId,
+        pendingHandle: approval.pendingHandle,
+        connectorId: approval.connectorId,
+        toolName: approval.toolName,
+        receipt: approval.receipt,
+      };
     }
     const task = parseTask(await this.request("tasks/continue", {
       method: "POST",
@@ -500,10 +670,7 @@ export class PodScheduledTasksClient {
       body: JSON.stringify({
         schedule_id: review.scheduleId, revision: review.revision, occurrence_id: review.occurrenceId,
         pending_handle: approval.pendingHandle, confirmation_id: review.confirmationId,
-        approval: {
-          directiveId: approval.directiveId, pendingHandle: approval.pendingHandle,
-          connectorId: approval.connectorId, toolName: approval.toolName, receipt: approval.receipt,
-        },
+        approval: approvalPayload,
       }),
     }, signal));
     if (task.id !== review.scheduleId || task.capability !== ONE_TASK_TEMPLATE ||

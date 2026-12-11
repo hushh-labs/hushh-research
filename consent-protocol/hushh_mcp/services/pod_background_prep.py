@@ -55,21 +55,37 @@ def _utc_day_key(now_s: float) -> str:
 
 
 async def count_wakes_for_day(log: Any, *, hushh_id: str, day_key: str) -> int:
-    """Count durable background prep wakes recorded in ``log`` for ``day_key``."""
+    """Count durable background prep wakes and unattended scheduled claims for ``day_key``."""
     if log is None or not hushh_id:
         return 0
     count = 0
+    scheduled_claims: set[tuple[str, str]] = set()
     for record in await log.replay():
-        if str((record or {}).get("kind") or "") != WAKE_BUDGET_RECORD_KIND:
-            continue
+        kind = str((record or {}).get("kind") or "")
         payload = (record or {}).get("payload") or {}
-        if (
-            isinstance(payload, Mapping)
-            and str(payload.get("hushh_id") or "") == hushh_id
-            and str(payload.get("day") or "") == day_key
+        if not isinstance(payload, Mapping):
+            continue
+        if kind == WAKE_BUDGET_RECORD_KIND:
+            if (
+                str(payload.get("hushh_id") or "") == hushh_id
+                and str(payload.get("day") or "") == day_key
+            ):
+                count += 1
+        elif (
+            kind == "pod_scheduled_task_v1"
+            and not payload.get("checkpoint")
+            and str(payload.get("pod_id") or "") == hushh_id
         ):
-            count += 1
-    return count
+            run = payload.get("last_run")
+            if not isinstance(run, Mapping) or run.get("state") != "running":
+                continue
+            claim_id = str(run.get("claim_id") or "")
+            started_at = run.get("started_at")
+            if not claim_id or type(started_at) is not int:
+                continue
+            if _utc_day_key(float(started_at)) == day_key:
+                scheduled_claims.add((str(payload.get("id") or ""), claim_id))
+    return count + len(scheduled_claims)
 
 
 async def record_wake_budget_spend(

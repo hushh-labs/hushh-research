@@ -1,4 +1,4 @@
-"""Due-time delivery for the Dev Confidential Sandbox through its signed Hub door."""
+"""Due-time delivery for the Confidential Sandbox through its signed Hub door."""
 
 from __future__ import annotations
 
@@ -21,20 +21,51 @@ WORKER_PATH = "/api/one/pod/tasks/worker"
 DISPATCH_DEADLINE_SECONDS = 1000
 WORKER_EMAIL_ENV = "HUSSH_SANDBOX_TASK_WORKER_EMAIL"
 QUEUE_ENV = "HUSSH_SANDBOX_TASK_QUEUE"
+SCHEDULED_DELIVERY_ENABLED_ENV = "HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED"
 _DEV_PROJECT = "hushh-pda-dev"
 _PROJECT_BY_LANE: dict[str, str] = {
     "dev": _DEV_PROJECT,
     "uat": "hushh-pda-uat",
     "production": "hushh-pda",
 }
+_DEFAULT_SCHEDULED_DELIVERY_LANES = frozenset({"dev", "uat"})
 _CHECKPOINT_SECONDS = 28 * 86400
 
 
-def _normalized_sandbox_lane() -> str:
-    from hushh_mcp.services.dev_simulation_guard import deploy_lane
+def normalize_sandbox_environment(environment: str | None = None) -> str:
+    if environment is None:
+        from hushh_mcp.services.dev_simulation_guard import deploy_lane
 
-    lane = deploy_lane()
-    return "production" if lane == "prod" else lane
+        raw = deploy_lane()
+    else:
+        raw = str(environment).strip().lower()
+    if raw in {"dev", "development"}:
+        return "dev"
+    if raw == "uat":
+        return "uat"
+    if raw in {"prod", "production"}:
+        return "production"
+    return ""
+
+
+def _normalized_sandbox_lane() -> str:
+    return normalize_sandbox_environment()
+
+
+def sandbox_scheduled_delivery_enabled(environment: str | None = None) -> bool:
+    """Per-environment rollout switch: Dev and UAT on by default, Production off by default."""
+    lane = normalize_sandbox_environment(environment)
+    if lane not in _PROJECT_BY_LANE:
+        return False
+    override = os.getenv(SCHEDULED_DELIVERY_ENABLED_ENV)
+    if override is not None and override.strip() != "":
+        clean = override.strip().lower()
+        if clean in {"1", "true", "yes", "on"}:
+            return True
+        if clean in {"0", "false", "no", "off"}:
+            return False
+        return False
+    return lane in _DEFAULT_SCHEDULED_DELIVERY_LANES
 
 
 class SandboxScheduleOffer(BaseModel):
@@ -48,6 +79,8 @@ class SandboxScheduleOffer(BaseModel):
 
 def sandbox_worker_email() -> str:
     lane = _normalized_sandbox_lane()
+    if not sandbox_scheduled_delivery_enabled(lane):
+        raise ScheduleRefused("SCHEDULE_CLOUD_DELIVERY_UNQUALIFIED")
     project = _PROJECT_BY_LANE.get(lane, "")
     worker = os.getenv(WORKER_EMAIL_ENV, "")
     if not project or not re.fullmatch(
@@ -141,17 +174,16 @@ def sandbox_cloud_task(offer: SandboxScheduleOffer, *, placement, now: int) -> t
     ):
         raise ScheduleRefused("SCHEDULE_DELIVERY_NOT_CONFIGURED")
     base = _edge_public_base_url()
-    placement_env = (
-        "production"
-        if getattr(placement, "environment", "") == "prod"
-        else getattr(placement, "environment", "")
-    )
+    placement_env = normalize_sandbox_environment(getattr(placement, "environment", ""))
     if (
         not base
         or placement_env != lane
         or placement.url != f"{base}/u/{quote(placement.hushh_id, safe='')}"
         or offer.due_at > now + 366 * 86400
-        or (offer.notice_only and (lane != "dev" or offer.due_at > now + 900))
+        or (
+            offer.notice_only
+            and (not sandbox_scheduled_delivery_enabled(lane) or offer.due_at > now + 900)
+        )
         or (
             not offer.notice_only
             and offer.occurrence_id

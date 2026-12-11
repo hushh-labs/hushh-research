@@ -8,8 +8,7 @@ import { CalendarClock, CalendarDays, ChevronLeft, ClipboardList, RefreshCw } fr
 import { Button } from "@/components/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
-import { ONE_TASK_TEMPLATE, type PodScheduledTasksClient, type ScheduledRun, type ScheduledRunResult, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { ONE_TASK_TEMPLATE, areScheduledTasksAvailable, type PodScheduledTasksClient, type ScheduledRun, type ScheduledRunResult, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 import { normalizeTodoDate, TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { groupByDate } from "./todo-list-presentation";
@@ -75,8 +74,8 @@ export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerTo
   const canReview = task?.capability === ONE_TASK_TEMPLATE && task.state === "needs_review" &&
     task.last_run?.state === "needs_review" && task.review_available &&
     (!occurrenceId || occurrenceId === task.last_run.id) &&
-    resolveAppEnvironment() === "development";
-  const renderResult = task?.capability === ONE_TASK_TEMPLATE && client && resolveAppEnvironment() === "development"
+    areScheduledTasksAvailable();
+  const renderResult = task?.capability === ONE_TASK_TEMPLATE && client && areScheduledTasksAvailable()
     ? (run: ScheduledRun) => run.id && (run.state === "completed" || run.state === "failed") && (
       <AgentRunResult key={run.id} client={client} task={task} occurrenceId={run.id} />
     ) : undefined;

@@ -217,6 +217,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/ai-selection/deactivate",
         "/api/one/pod/circle-rules",
         "/api/one/pod/circle-rules/preview",
+        "/api/one/pod/goals-plan",
     }
 )
 APP_SURFACE_PREFIXES: tuple[str, ...] = (
