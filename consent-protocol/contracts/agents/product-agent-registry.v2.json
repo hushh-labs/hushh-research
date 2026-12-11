@@ -5868,6 +5868,12 @@
           "required_scope": "cap.one.invoke"
         },
         {
+          "description": "Open saved goals or tasks for review in Dev Chat without reading or changing records.",
+          "name": "review_saved_goal_workspace",
+          "py_func": "hushh_mcp.one_adk.goal_plan_proposal.review_saved_goal_workspace",
+          "required_scope": "cap.one.invoke"
+        },
+        {
           "description": "Offer an owner-only review of a Location action in the main conversation. Reads and changes nothing.",
           "name": "propose_location_action",
           "py_func": "hushh_mcp.one_adk.location_chat_proposal.propose_location_action",

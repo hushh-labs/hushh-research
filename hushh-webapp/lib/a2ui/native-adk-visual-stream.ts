@@ -2,7 +2,8 @@ import { parseSSEBlocks } from "../streaming/sse-parser";
 import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
 import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
-import { readGoalPlanProposal, type GoalPlanProposal } from "../goals/goal-plan-proposal";
+import { readPodScheduleProposal, type PodScheduleProposal } from "../agent/pod-schedule-proposal";
+import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
 const ONE_ROOT = "one";
@@ -32,8 +33,9 @@ export type NativeAdkTurnOutput = {
   serverMessageId?: string;
   activity?: string[];
   locationChatProposal?: MainLocationProposal;
-  goalPlanProposal?: GoalPlanProposal;
+  goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
+  podScheduleProposal?: PodScheduleProposal;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
 };
 
@@ -73,10 +75,15 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let locationChatProposal = output.locationChatProposal;
   let goalPlanProposal = output.goalPlanProposal;
   let fileScheduleProposal = output.fileScheduleProposal;
+  let podScheduleProposal = output.podScheduleProposal;
   for (const part of projected) {
     const response = object(part?.functionResponse);
-    if (output.sessionId && response?.name === "propose_goal_plan") {
-      goalPlanProposal ??= readGoalPlanProposal(response.response) ?? undefined;
+    if (output.sessionId && (response?.name === "propose_goal_plan" || response?.name === "review_saved_goal_workspace")) {
+      goalPlanProposal ??= readGoalChatProposal(response.name, response.response) ?? undefined;
+      continue;
+    }
+    if (output.sessionId && response?.name === "propose_pod_schedule") {
+      podScheduleProposal ??= readPodScheduleProposal(response.response) ?? undefined;
       continue;
     }
     if (output.sessionId && response?.name === "propose_file_schedule") {
@@ -93,8 +100,9 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     for (const message of messages) surfaces = applyA2uiMessage(surfaces, message);
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
-      goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal) return output;
-  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal, fileScheduleProposal };
+      goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
+      podScheduleProposal === output.podScheduleProposal) return output;
+  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal, fileScheduleProposal, podScheduleProposal };
   if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its
   // provisional chunks instead of appending the same answer twice.

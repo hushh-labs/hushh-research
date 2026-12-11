@@ -236,14 +236,16 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
     if type(tool) is not FunctionTool:
         return False
     name = getattr(tool, "name", None)
-    if name == "propose_goal_plan":
+    if name in {"propose_goal_plan", "propose_pod_schedule"}:
         from hushh_mcp.one_adk.goal_plan_proposal import (
             goal_conversation_enabled,
             propose_goal_plan,
         )
+        from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
 
+        exact_draft = propose_goal_plan if name == "propose_goal_plan" else propose_pod_schedule
         return (
-            tool.func is propose_goal_plan
+            tool.func is exact_draft
             and goal_conversation_enabled(context.state.get)
             and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
         )

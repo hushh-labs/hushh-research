@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 from uuid import uuid4
@@ -16,7 +17,11 @@ from hushh_mcp.one_adk.file_schedule_proposal import (
     FILE_SCHEDULE_TOOL,
     file_schedule_proposal_from_result,
 )
-from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, goal_plan_proposal_from_result
+from hushh_mcp.one_adk.goal_plan_proposal import (
+    GOAL_PLAN_TOOL,
+    SAVED_GOALS_TOOL,
+    goal_plan_proposal_from_result,
+)
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
     build_calendar_proposal_surface,
@@ -520,10 +525,22 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             if proposal:
                 parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
             continue
-        if response.name == GOAL_PLAN_TOOL:
-            proposal = goal_plan_proposal_from_result(response.response)
+        if response.name in (GOAL_PLAN_TOOL, SAVED_GOALS_TOOL):
+            proposal = goal_plan_proposal_from_result(
+                response.response, workspace=response.name == SAVED_GOALS_TOOL
+            )
             if proposal:
-                parts.append({"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}})
+                parts.append({"functionResponse": {"name": response.name, "response": proposal}})
+            continue
+        if (
+            response.name == POD_SCHEDULE_TOOL
+            and os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+        ):
+            proposal = pod_schedule_proposal_from_result(response.response)
+            if proposal:
+                parts.append(
+                    {"functionResponse": {"name": POD_SCHEDULE_TOOL, "response": proposal}}
+                )
             continue
         if response.name == FILE_SCHEDULE_TOOL:
             schedule_proposal = file_schedule_proposal_from_result(response.response)

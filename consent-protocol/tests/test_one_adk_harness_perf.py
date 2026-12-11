@@ -994,6 +994,45 @@ def test_goal_plan_tool_offers_two_approaches_with_a_legacy_checklist():
     }
 
 
+def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        goal_plan_proposal_from_result,
+        review_saved_goal_workspace,
+    )
+
+    context = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    workspace = {"target": "goal", "intent": "complete", "query": "Plan launch"}
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    offer = review_saved_goal_workspace(**workspace, tool_context=context)
+    assert offer == {
+        "status": "workspace_requested",
+        "type": "goals.workspace",
+        "workspace": workspace,
+    }
+    assert (
+        goal_plan_proposal_from_result(
+            {**offer, "workspace": {**workspace, "goal_id": "ignored", "revision": 99}},
+            workspace=True,
+        )
+        == offer
+    )
+    assert goal_plan_proposal_from_result(offer) is None
+    assert review_saved_goal_workspace(
+        "goal", "edit", "Plan launch", updates={"title": "Launch checklist"}, tool_context=context
+    )["workspace"]["updates"] == {"title": "Launch checklist"}
+    assert review_saved_goal_workspace(
+        "goal", "complete", updates={"title": "Do not change"}, tool_context=context
+    ) == {"status": "invalid_proposal"}
+    assert review_saved_goal_workspace("task", "edit", tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert review_saved_goal_workspace(**workspace, tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+
+
 def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
     from hushh_mcp.one_adk.goal_plan_proposal import (

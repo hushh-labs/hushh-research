@@ -1108,6 +1108,10 @@ tools:
     description: Draft a goal and task steps for the owner to review. Saves and schedules nothing.
     py_func: hushh_mcp.one_adk.goal_plan_proposal.propose_goal_plan
     required_scope: cap.one.invoke
+  - name: review_saved_goal_workspace
+    description: Open saved goals or tasks for review in Dev Chat without reading or changing records.
+    py_func: hushh_mcp.one_adk.goal_plan_proposal.review_saved_goal_workspace
+    required_scope: cap.one.invoke
   - name: propose_location_action
     description: Offer an owner-only review of a Location action in the main conversation. Reads and changes nothing.
     py_func: hushh_mcp.one_adk.location_chat_proposal.propose_location_action

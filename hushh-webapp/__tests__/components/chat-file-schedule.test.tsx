@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatAgentScheduleReview } from "@/components/scheduled-tasks/chat-agent-schedule-review";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
 import { snapshotActiveA2uiBridges } from "@/lib/a2ui/active-bridge-registry";
 import { readFileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { FILE_ORGANIZATION_TEMPLATE, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
+import { FILE_ORGANIZATION_TEMPLATE, ONE_TASK_TEMPLATE, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
 
 const mocks = vi.hoisted(() => ({ hosting: "pod", settings: vi.fn(), list: vi.fn(), entry: vi.fn() }));
 vi.mock("@/lib/files/service", () => ({ FilesService: mocks }));
@@ -27,6 +28,33 @@ describe("private Files schedule review in Chat", () => {
     vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue({
       available: true, code: null, authorization_limit_at: Math.floor(Date.now() / 1000) + 172800,
       templates: [FILE_ORGANIZATION_TEMPLATE], repeat_modes: ["once", "daily", "weekly", "monthly"], tasks: [],
+    });
+  });
+
+  it("schedules the explicitly confirmed inline request once under an uncertain acknowledgement", async () => {
+    const runAt = scheduledAt / 1000;
+    vi.mocked(PodScheduledTasksClient.prototype.status).mockResolvedValue({
+      available: true, code: null, authorization_limit_at: runAt + 3600,
+      templates: [ONE_TASK_TEMPLATE], tasks: [],
+    });
+    const schedule = vi.spyOn(PodScheduledTasksClient.prototype, "scheduleOne")
+      .mockRejectedValueOnce(new Error("connection closed"))
+      .mockResolvedValueOnce({ id: taskId, title: "Next meeting prep", state: "scheduled",
+        revision: 1, capability: ONE_TASK_TEMPLATE, repeat: "once", timezone: "UTC",
+        next_run_at: runAt, authorization_expires_at: runAt + 1800, last_run: null });
+    const onScheduled = vi.fn();
+    render(<ChatAgentScheduleReview ownerId={credentials.userId} disabled={false}
+      proposal={{ title: "Next meeting prep", instruction: "Prepare a private brief.",
+        repeat: "once", timezone: "UTC", runAt, endsAt: null }}
+      onReply={vi.fn()} onDismiss={vi.fn()} onScheduled={onScheduled} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(schedule).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm schedule" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry scheduling" }));
+    await waitFor(() => expect(onScheduled).toHaveBeenCalledExactlyOnceWith("scheduled", taskId));
+    expect(schedule.mock.calls[0]?.[0]).toEqual(schedule.mock.calls[1]?.[0]);
+    expect(schedule.mock.calls[0]?.[0]).toMatchObject({
+      title: "Next meeting prep", goal: "Prepare a private brief.", expiresAt: runAt + 1800, runAt,
     });
   });
 

@@ -1511,9 +1511,11 @@ async def test_receipt_questions_run_the_real_one_email_path_and_never_read_gmai
         await runner.close()
 
 
-def test_dev_goal_draft_is_the_only_goal_tool_admitted_after_connector_read(monkeypatch):
+@pytest.mark.parametrize("draft", ["propose_goal_plan", "propose_pod_schedule"])
+def test_dev_reviewable_draft_admits_only_exact_tool_after_connector_read(monkeypatch, draft):
     from hushh_mcp.one_adk.external_read_boundary import STATE_PROBE_UNTRUSTED
     from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+    from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
 
     context = SimpleNamespace(
         invocation_id="read",
@@ -1523,12 +1525,14 @@ def test_dev_goal_draft_is_the_only_goal_tool_admitted_after_connector_read(monk
             STATE_EXTERNAL_READ_CONTINUATION: "read",
         },
     )
-    exact = FunctionTool(propose_goal_plan)
+    exact = FunctionTool(
+        propose_goal_plan if draft == "propose_goal_plan" else propose_pod_schedule
+    )
 
     def same_name():
         raise AssertionError("Never executed")
 
-    same_name.__name__ = "propose_goal_plan"
+    same_name.__name__ = draft
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
     assert before_external_read_tool(exact, {}, context) is None
     assert before_external_read_tool(FunctionTool(same_name), {}, context)["status"] == "blocked"

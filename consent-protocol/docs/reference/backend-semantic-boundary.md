@@ -371,6 +371,35 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   spending limit. Expect differentiated tasks with known facts, one question
   for a material unknown, and no sensitive financial details saved by default.
 
+### Declared: Saved goals and tasks in Chat
+
+- The private agent identifies an explicit request to view, edit, or complete
+  a saved item. Its Dev typed Chat tool returns a review intent and a short
+  search phrase supplied by the owner. The tool never returns record IDs or
+  reads or writes an item.
+- The Chat review loads a fresh encrypted-workspace snapshot for the active
+  owner. Matching happens in the browser. The owner selects a row if there
+  are multiple matches and confirms an edit or completion in Chat.
+- The existing Goals and Tasks writers check the reviewed revision during each
+  merge attempt. The active session must still own the review at effect time.
+  An uncertain response requires a fresh read before another change.
+- Dev acceptance covers duplicate titles, editing a saved goal without
+  creating a second one, and explicit completion of a goal and linked task.
+
+### Declared: Scheduled private-agent runs in Dev Chat
+
+- The private agent decides what the owner wants to run and which details are
+  missing. It returns typed terms through `propose_pod_schedule` and can ask
+  for the first run or the end of a repeating schedule.
+- Chat displays the terms and an inline confirmation for the current
+  authenticated turn. The proposal itself grants no authority. A separate
+  owner confirmation calls the existing scheduler with the displayed terms
+  and one request ID.
+- The scheduler admits the same private Pod and current grant, and
+  deduplicates retries for those exact terms. A scheduled Calendar read
+  has to pass the occurrence's own Calendar authorization. Completion and
+  a saved result are verified from the occurrence in Tasks.
+
 ### Declared: Saved task relevance for a goal
 
 - Owner: the existing `one_todo_suggestions` single-turn agent in

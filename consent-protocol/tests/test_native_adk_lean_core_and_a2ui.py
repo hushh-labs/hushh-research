@@ -226,7 +226,43 @@ def test_send_a2ui_json_to_client_validates_and_sanitizes_history() -> None:
     assert any(d.get("activityType") == "one.a2ui_surface.v1" for d in descriptors)
 
 
-def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions() -> None:
+def test_dev_schedule_preview_delivers_reviewable_terms_without_a_standalone_card(monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    proposal = propose_pod_schedule(
+        "Next meeting prep",
+        "Prepare for the next meeting on Calendar.",
+        "weekly",
+        "2026-12-14T07:30:00-08:00",
+        "America/Los_Angeles",
+        "2026-12-28T07:30:00-08:00",
+    )
+    event = SimpleNamespace(
+        id="evt_1",
+        invocation_id="inv_1",
+        author="one",
+        partial=False,
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="propose_pod_schedule",
+                    response={**proposal, "request_id": "untrusted"},
+                )
+            ],
+        ),
+    )
+    raw = encode_native_chat_output(event)
+    decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
+    assert decoded["content"]["parts"] == [
+        {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
+    ]
+    assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
+
+
+def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     cases = [
         (
             "manage_connector",

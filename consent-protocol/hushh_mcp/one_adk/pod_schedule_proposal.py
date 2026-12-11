@@ -17,37 +17,48 @@ def propose_pod_schedule(
     repeat: Literal["once", "daily", "weekdays", "weekly", "monthly"] = "daily",
     run_at: str = "",
     timezone_name: str = "UTC",
+    ends_at: str = "",
 ) -> dict[str, Any]:
     """Propose a general scheduled or recurring private-pod task for owner review.
 
     Use when the owner asks One to run a recurring briefing, inbox digest,
     calendar prep, portfolio check, or scheduled reminder inside their private
     pod. Resolve relative times with get_current_time first. Nothing runs on a
-    schedule until the owner confirms the proposal card in Chat.
+    schedule until the owner confirms the exact terms in Chat. For recurring
+    work ask when it should end. Pass run_at and ends_at as ISO 8601 instants
+    with offsets. Leave ends_at empty for a one-time run.
     """
     clean_title = " ".join(str(title or "").split()).strip()[:120]
     clean_instruction = " ".join(str(instruction or "").split()).strip()[:360]
     if not clean_title or not clean_instruction:
         return {"status": "invalid_argument", "message": "title and instruction are required."}
-    chosen_repeat = repeat if repeat in _POD_SCHEDULE_REPEATS else "daily"
+    if repeat not in _POD_SCHEDULE_REPEATS:
+        return {"status": "invalid_argument", "message": "Choose a supported recurrence."}
     clean_tz = " ".join(str(timezone_name or "UTC").split()).strip()[:64] or "UTC"
-    instant: str | None = None
-    if isinstance(run_at, str) and 0 < len(run_at.strip()) <= 40:
-        try:
-            parsed = datetime.fromisoformat(run_at.strip())
-            if parsed.utcoffset() is not None:
-                instant = parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
-        except (ValueError, OverflowError):
-            instant = None
+    instant = _instant(run_at)
+    end = _instant(ends_at) if repeat != "once" else None
     return {
         "status": "proposal_ready",
         "type": "pod.scheduled_task",
         "title": clean_title,
         "instruction": clean_instruction,
-        "repeat": chosen_repeat,
+        "repeat": repeat,
         "run_at": instant,
         "timezone": clean_tz,
+        **({"ends_at": end} if end else {}),
     }
+
+
+def _instant(value: object) -> str | None:
+    if not isinstance(value, str) or not 0 < len(value.strip()) <= 40:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+        if parsed.utcoffset() is not None:
+            return parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
+    except (OverflowError, ValueError):
+        pass
+    return None
 
 
 def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
@@ -73,19 +84,11 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
         or not 0 < len(tz.strip()) <= 64
     ):
         return None
-    instant = payload.get("run_at")
-    if instant is not None:
-        if not isinstance(instant, str) or len(instant) != 25:
-            return None
-        try:
-            parsed = datetime.fromisoformat(instant)
-            if (
-                parsed.utcoffset() is None
-                or parsed.astimezone(timezone.utc).isoformat(timespec="seconds") != instant
-            ):
-                return None
-        except (ValueError, OverflowError):
-            return None
+    instant, end = payload.get("run_at"), payload.get("ends_at")
+    if (instant is not None and _instant(instant) != instant) or (
+        end is not None and (_instant(end) != end or repeat == "once")
+    ):
+        return None
     return {
         "status": "proposal_ready",
         "type": "pod.scheduled_task",
@@ -94,4 +97,5 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
         "repeat": repeat,
         "run_at": instant,
         "timezone": tz.strip(),
+        **({"ends_at": end} if end else {}),
     }
