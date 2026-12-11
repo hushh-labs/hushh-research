@@ -948,12 +948,16 @@ class Elsewhere:
 
 
 @pytest.mark.asyncio
-async def test_a_promised_document_that_arrives_in_another_conversation_settles_the_promise(
+async def test_a_promised_document_that_arrives_in_another_conversation_is_shown_not_settled(
     monkeypatch,
 ):
     world = Elsewhere(monkeypatch, [elsewhere_row()])
     result = await world.check()
-    assert result["source"] and result["filename"] == "agreement.pdf"
+    # A look-alike in a different conversation (a thread fork, a new subject) never closes the promise by
+    # itself: it is reported as arrived, for the owner to confirm. Only the exact expected mail in the
+    # promise's own conversation, or a link the mailbox's ledger proved, settles it.
+    assert result["source"] is None and result["filename"] is None
+    assert result["arrived"]["filename"] == "agreement.pdf" and result["arrived"]["source"]
     # The search asks for exactly the debtor, a file, and the time after the promise.
     [query] = world.search.await_args.kwargs["queries"]
     assert query.startswith("from:lab@example.test has:attachment after:")
