@@ -1778,6 +1778,35 @@ async def _specialist_turn(
     except PodSpecialistAdapterUnavailable:
         logger.info("one_adk.specialist_adapter_unavailable agent_id=%s", agent_id)
         if agent_id == "agent_documents":
+            drive_connected = False
+            try:
+                from hushh_mcp.services import pod_connector_credentials as pod_creds
+
+                held_drive = pod_creds.active_connector_credential("drive")
+                drive_connected = (
+                    held_drive is not None and held_drive.status == pod_creds.STATUS_CONNECTED
+                )
+            except Exception:  # noqa: BLE001 - fall back to unavailable message
+                drive_connected = False
+            if drive_connected:
+                direct_msg = (
+                    "Google Drive is connected directly in this private sandbox. "
+                    "Use read_google_drive (or discover_google_drive_tools / create_drive_file / "
+                    "move_drive_file / comment_on_drive_file / propose_drive_file_trash) directly "
+                    "instead of ask_documents_agent."
+                )
+                return _with_dependency(
+                    {
+                        "status": "use_direct_tool",
+                        "reason": "use_drive_toolset",
+                        "availability": availability_payload,
+                        "structured": {"connector": "drive", "status": "connected"},
+                        "text": direct_msg,
+                        "message": direct_msg,
+                        "is_complete": False,
+                    },
+                    trace,
+                )
             unavailable_msg = (
                 "Google Drive isn't connected in this private sandbox right now. "
                 "If you meant a file you uploaded in Files (/one/files), check your private "

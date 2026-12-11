@@ -246,3 +246,66 @@ async def test_a_folder_review_says_everything_in_it_goes_too(drive_review):
     assert result["directive"]["payload"]["summary"] == (
         "Move the folder “Taxes” and everything in it to trash"
     )
+
+
+async def test_drive_write_adapter_uses_egress_proxy_only_in_pod_mode(monkeypatch):
+    import httpx
+
+    from hushh_mcp.services.google_drive_write_adapter import GoogleDriveWriteAdapter
+
+    observed: list[bool] = []
+
+    class _FakeResponse:
+        status_code = 200
+        headers = {"Content-Encoding": "identity"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def aiter_raw(self):
+            yield b'{"id":"file_123","name":"Demo","mimeType":"application/vnd.google-apps.document"}'
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            observed.append(bool(kwargs.get("trust_env")))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, *args, **kwargs):
+            return _FakeResponse()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    adapter = GoogleDriveWriteAdapter()
+
+    # Inside pod_mode(), trust_env=True routes through sentinel-egress-proxy (HTTPS_PROXY).
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    await adapter._send_private(
+        "POST",
+        "https://www.googleapis.com/drive/v3/files",
+        access_token="tok",  # noqa: S106 - test fixture
+        params={},
+        json_body={"name": "Demo"},
+        raw_body=None,
+        content_type=None,
+    )
+    assert observed[-1] is True
+
+    # Negative control: outside pod_mode() (shared hub), trust_env remains False.
+    monkeypatch.delenv("HUSSH_POD_MODE", raising=False)
+    await adapter._send_private(
+        "POST",
+        "https://www.googleapis.com/drive/v3/files",
+        access_token="tok",  # noqa: S106 - test fixture
+        params={},
+        json_body={"name": "Demo"},
+        raw_body=None,
+        content_type=None,
+    )
+    assert observed[-1] is False
