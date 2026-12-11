@@ -187,6 +187,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
+  new RegExp(`^agent-chat/information-requests/${UUID}/conversation$`),
   /^agent-chat\/connectors\/[A-Za-z0-9_-]{1,128}\/mcp\/review$/,
   // Settings' tool refresh and connector login, for owner-registered connectors only.
   /^agent-chat\/connectors\/custom_[0-9a-f]{32}\/mcp\/(catalog|verify|oauth\/(begin|complete|cancel))$/,

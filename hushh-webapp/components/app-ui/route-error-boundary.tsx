@@ -4,6 +4,12 @@ import { Component, createRef, type ErrorInfo, type ReactNode } from "react";
 import { Button } from "@/lib/morphy-ux/button";
 import { Card } from "@/lib/morphy-ux/card";
 import { AlertTriangle } from "@/components/icons";
+import {
+  isChunkLoadError,
+  safeErrorClass,
+  safeReactErrorCode,
+  tryOneShotChunkReload,
+} from "@/lib/errors/chunk-load-recovery";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 interface Props {
@@ -18,7 +24,8 @@ interface State {
 
 /**
  * Route-level error boundary for KAI/RIA layouts.
- * Catches render errors and shows a morphy-styled recovery UI.
+ * Catches render errors, triggers one-shot reload on stale deploy chunks,
+ * and shows a morphy-styled recovery UI without logging sensitive payloads.
  */
 export class RouteErrorBoundary extends Component<Props, State> {
   private errorContainerRef = createRef<HTMLDivElement>();
@@ -38,12 +45,16 @@ export class RouteErrorBoundary extends Component<Props, State> {
     }
   }
 
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error(
-      "[RouteErrorBoundary] Uncaught error:",
-      error,
-      errorInfo.componentStack,
-    );
+  componentDidCatch(error: Error, _errorInfo: ErrorInfo) {
+    const isChunkError = isChunkLoadError(error);
+    console.error("[RouteErrorBoundary]", {
+      errorClass: safeErrorClass(error),
+      reactCode: safeReactErrorCode(error) || undefined,
+      isChunkError,
+    });
+    if (isChunkError) {
+      tryOneShotChunkReload("route-boundary");
+    }
   }
 
   private handleRetry = () => {
@@ -113,5 +124,104 @@ export class RouteErrorBoundary extends Component<Props, State> {
     }
 
     return this.props.children;
+  }
+}
+
+type WorkspaceSurfaceErrorBoundaryProps = {
+  children: ReactNode;
+  surfaceId: string;
+  surfaceLabel: string;
+  resetKey?: string | number | null;
+};
+
+type WorkspaceSurfaceBoundaryState = {
+  hasError: boolean;
+};
+
+/**
+ * Isolates render exceptions inside one retained primary workspace tab or side
+ * drawer so a malformed record or transient chunk failure never tears down
+ * sibling tabs or wipes unlocked in-memory vault keys.
+ */
+export class WorkspaceSurfaceErrorBoundary extends Component<
+  WorkspaceSurfaceErrorBoundaryProps,
+  WorkspaceSurfaceBoundaryState
+> {
+  state: WorkspaceSurfaceBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): WorkspaceSurfaceBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown, _errorInfo: ErrorInfo): void {
+    const isChunkError = isChunkLoadError(error);
+    const cleanSurface = String(this.props.surfaceId || "workspace").slice(0, 48);
+    console.error("[WorkspaceSurfaceErrorBoundary]", {
+      surfaceId: cleanSurface,
+      errorClass: safeErrorClass(error),
+      reactCode: safeReactErrorCode(error) || undefined,
+      isChunkError,
+    });
+    if (isChunkError) {
+      tryOneShotChunkReload(`surface-${cleanSurface}`);
+    }
+  }
+
+  componentDidUpdate(prevProps: WorkspaceSurfaceErrorBoundaryProps): void {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  private handleRetry = () => {
+    this.setState({ hasError: false });
+  };
+
+  render(): ReactNode {
+    if (!this.state.hasError) {
+      return this.props.children;
+    }
+    return (
+      <div
+        role="alert"
+        aria-atomic="true"
+        data-testid={`workspace-surface-error-${this.props.surfaceId}`}
+        className="flex min-h-[40vh] flex-col items-center justify-center px-6 py-10"
+      >
+        <Card
+          preset="default"
+          effect="glass"
+          glassAccent="soft"
+          className="mx-auto w-full max-w-sm text-center"
+        >
+          <div className="flex flex-col items-center gap-3.5">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-red-500/12 to-orange-500/12 dark:from-red-400/16 dark:to-orange-400/16">
+              <AlertTriangle
+                className="h-6 w-6 text-red-500 dark:text-red-400"
+                aria-hidden="true"
+              />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold tracking-tight">
+                {this.props.surfaceLabel} ran into an issue
+              </h2>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Your session and other workspaces remain intact. Try reloading this view.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="muted"
+              effect="glass"
+              size="sm"
+              className="min-h-[44px]"
+              onClick={this.handleRetry}
+            >
+              Try again
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
   }
 }

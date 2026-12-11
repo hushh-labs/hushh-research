@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hushh
-"""Muse-style stateful process session manager (`start`, `poll`, `write`, `stop`) (#9744)."""
+"""Stateful sandbox process session manager (`start`, `poll`, `write`, `stop`) (#9744)."""
 
 from __future__ import annotations
 
