@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import traceback
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
@@ -24,6 +25,34 @@ from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused, ScheduleRequ
 from hushh_mcp.services.pod_session_authority import ROLE_APP
 
 logger = logging.getLogger(__name__)
+_READ_SOURCES = {
+    __name__: "tasks_route",
+    "api.routes.one.pod_session": "session_route",
+    "hushh_mcp.services.pod_session_authority": "session_authority",
+    "hushh_mcp.services.pod_scheduled_authority": "scheduled_grant",
+    "hushh_mcp.services.pod_scheduled_runtime": "scheduled_runtime",
+    "hushh_mcp.services.pod_scheduled_tasks": "scheduled_tasks",
+    "hushh_mcp.services.pod_scheduled_journal": "scheduled_journal",
+    "hushh_mcp.services.pod_commit_log": "commit_log",
+    "hushh_mcp.services.pod_log_replay": "log_replay",
+    "hushh_mcp.services.pod_s3_object_store": "object_store",
+    "hushh_mcp.services.pod_role": "pod_role",
+}
+_READ_ERROR_TYPES = frozenset(
+    {
+        "ImportError",
+        "ModuleNotFoundError",
+        "KeyError",
+        "TypeError",
+        "ValueError",
+        "TimeoutError",
+        "ValidationError",
+        "PodLogConflict",
+        "PodLogFenced",
+        "PodLogTampered",
+        "PodMultiCloudStorageError",
+    }
+)
 # Only these fixed diagnostics are safe to include in shared Dev worker logs.
 # Fixed labels contain no owner information. Full internal codes resemble owner
 # identifiers and are redacted by the Pod's shared logging filter.
@@ -127,9 +156,11 @@ async def list_tasks(
     occurrences_for: Annotated[str | None, Query(pattern=r"^schedule_[a-f0-9]{32}$")] = None,
 ):
     no_store(response)
+    stage = "owner"
     try:
         runtime, claims, caller_check = owner(authorization)
         if occurrences_for is not None:
+            stage = "occurrence_options"
             if result_for is not None or occurrence_id is not None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_REQUEST_INVALID"})
             if not recurrence_controls_available(runtime, authorization):
@@ -139,6 +170,7 @@ async def list_tasks(
             await caller_check()
             return {"occurrence_options": options}
         if result_for is not None or occurrence_id is not None:
+            stage = "result"
             if result_for is None or occurrence_id is None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_RESULT_REQUEST_INVALID"})
             authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
@@ -150,6 +182,7 @@ async def list_tasks(
             return {"result": result}
         code = None
         authorization_limit_at = None
+        stage = "grant"
         try:
             runtime.delivery.require_ready()
             authorization_limit_at = await runtime.check_grant(
@@ -161,7 +194,9 @@ async def list_tasks(
             )
         except ScheduleRefused as exc:
             code = exc.code
+        stage = "list"
         tasks = await runtime.list()
+        stage = "session_recheck"
         await caller_check()
         recurrence_available = code is None and recurrence_controls_available(
             runtime, authorization
@@ -184,6 +219,24 @@ async def list_tasks(
         }
     except ScheduleRefused as exc:
         raise refused(exc) from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # A fixed source label and line locate the failing call. No messages, paths or locals.
+        site, line = "unknown", 0
+        for frame, lineno in traceback.walk_tb(exc.__traceback__):
+            source = _READ_SOURCES.get(frame.f_globals.get("__name__", ""))
+            if source is not None:
+                site, line = source, lineno
+        kind = type(exc).__name__
+        logger.error(
+            "pod.schedule_read_failed stage=%s kind=%s site=%s line=%d",
+            stage,
+            kind if kind in _READ_ERROR_TYPES else "unexpected",
+            site,
+            line,
+        )
+        raise
 
 
 async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) -> dict:

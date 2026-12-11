@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -106,30 +107,36 @@ class ScheduledTaskJournal:
         # Every read still verifies the live head and any new records. Retain
         # only the sealed projection for this journal, never owner plaintext.
         async with self._replay_lock:
-            records, cursor = await self.log.replay_since(
-                self._cursor, max_records=MAX_LOG_RECORDS, max_bytes=MAX_LOG_BYTES
-            )
-            sequence = cursor.seq if cursor else 0
-            if sequence > MAX_LOG_RECORDS:
-                raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+            additions: list[dict] = []
+            retained_bytes = len(self._sealed_history or b"")
+
+            def collect(record: dict) -> None:
+                nonlocal retained_bytes
+                if record["seq"] > MAX_LOG_RECORDS:
+                    raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+                if record["kind"] not in {KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND}:
+                    return
+                retained_bytes += len(json.dumps(record, separators=(",", ":")).encode()) + 1
+                if retained_bytes > MAX_LOG_BYTES:
+                    raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+                additions.append(record)
+
+            # fold_since verifies unrelated records without retaining them. Publish
+            # the chronological projection only after ancestry and erasure checks.
+            cursor = await self.log.fold_since(self._cursor, collect)
             history = (
                 self.log._unseal(self._sealed_history)["records"]
                 if self._sealed_history is not None
                 else []
             )
-            additions = [
-                row
-                for row in records
-                if row.get("kind") in {KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND}
-            ]
             if additions:
-                history.extend(additions)
+                history.extend(reversed(additions))
                 sealed = self.log._seal({"records": history})
                 if len(sealed) > MAX_LOG_BYTES:
                     raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
                 self._sealed_history = sealed
             self._cursor = cursor
-            return history, sequence
+            return history, cursor.seq if cursor else 0
 
     async def snapshot(
         self,

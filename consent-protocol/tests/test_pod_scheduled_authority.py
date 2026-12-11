@@ -1,6 +1,7 @@
 """Real sealed claims and signed bindings, without minting a browser session."""
 
 import asyncio
+import re
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -14,6 +15,30 @@ from hushh_mcp.services.pod_scheduled_tasks import ScheduleAccess, ScheduledTask
 from tests.test_pod_scheduled_tasks import schedule_request
 from tests.test_pod_session_authority import OWNER, USER, Subject, World, _binding
 from tests.test_pod_session_authority import hub_key as hub_key
+
+
+@pytest.mark.parametrize("error,kind", [(KeyError, "KeyError"), (RuntimeError, "unexpected")])
+async def test_list_failure_logs_stage_without_owner_content(monkeypatch, caplog, error, kind):
+    from api.routes.one import pod_scheduled_tasks as route
+
+    private_text = "private task title for the log boundary"
+    runtime = SimpleNamespace(
+        delivery=SimpleNamespace(require_ready=lambda: None),
+        check_grant=AsyncMock(return_value=1234),
+        list=AsyncMock(side_effect=error(private_text)),
+    )
+    monkeypatch.setattr(
+        route, "owner", lambda _: (runtime, {"subject_id": "test", "version": 1}, AsyncMock())
+    )
+    with pytest.raises(error):
+        await route.list_tasks(SimpleNamespace(headers={}), authorization="test")
+    records = [record for record in caplog.records if record.name == route.__name__]
+    [record] = records
+    assert re.fullmatch(
+        rf"pod\.schedule_read_failed stage=list kind={kind} site=tasks_route line=[1-9]\d*",
+        record.getMessage(),
+    )
+    assert record.exc_info is None
 
 
 @pytest.fixture
