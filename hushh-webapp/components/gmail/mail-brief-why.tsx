@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronLeft } from "@/components/icons";
@@ -14,8 +14,7 @@ import {
   formatEvidenceDay,
   mailReadFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
-import { readableEmailText } from "@/lib/mail/readable-email-text";
-import { MailLinkedText } from "./mail-linked-text";
+import { MailEmailBody, readEmail, type SummaryState } from "./mail-email-body";
 import styles from "./mail-brief.module.css";
 import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import mailStyles from "./mail-workspace.module.css";
@@ -37,28 +36,6 @@ type Loaded =
 
 /** The summary is an extra on top of the email: it may arrive late, or never. */
 type Summarised = { sourceId: string; status: "loading" | "ready" | "none"; text?: string };
-
-/** The quote marked inside the message text, whatever whitespace separates its words. */
-function Marked({ text, quote }: { text: string; quote: string }) {
-  const parts = useMemo(() => {
-    const words = quote.trim().split(/\s+/).filter(Boolean);
-    if (!words.length) return null;
-    const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const match = new RegExp(escaped.join("\\s+"), "i").exec(text);
-    return match ? { start: match.index, end: match.index + match[0].length } : null;
-  }, [text, quote]);
-  return (
-    <MailLinkedText
-      text={text}
-      mark={parts}
-      renderMark={(children) => (
-        <mark className={styles.mark} data-testid="brief-quote-mark">
-          {children}
-        </mark>
-      )}
-    />
-  );
-}
 
 /**
  * The exact messages behind a card. Each is read fresh from the connected mailbox
@@ -126,10 +103,11 @@ export function MailWhySheet({
     return () => controller.abort();
   }, [sourceId, vaultOwnerToken, expectedAccount, readMessage, attempt]);
 
-  // Once the email is on screen, its summary is asked for on the side.
+  // A short mail is its own summary. Only once a long email is on screen is its summary asked for.
   const emailReady = loaded.status === "ready" && loaded.message.sourceId === sourceId;
+  const longMail = loaded.status === "ready" && loaded.message.sourceId === sourceId && readEmail(loaded.message).long;
   useEffect(() => {
-    if (!sourceId || !readSummary || !emailReady) {
+    if (!sourceId || !readSummary || !emailReady || !longMail) {
       setSummarised(null);
       return;
     }
@@ -143,7 +121,7 @@ export function MailWhySheet({
         if (!controller.signal.aborted) setSummarised({ sourceId, status: "none" });
       });
     return () => controller.abort();
-  }, [sourceId, readSummary, emailReady]);
+  }, [sourceId, readSummary, emailReady, longMail]);
 
   const close = useCallback(() => {
     setViewing(null);
@@ -153,6 +131,7 @@ export function MailWhySheet({
   const failure = loaded.status === "error" ? mailReadFailureCopy(loaded.error) : null;
   const message = loaded.status === "ready" && loaded.message.sourceId === sourceId ? loaded.message : null;
   const summary = summarised?.sourceId === sourceId ? summarised : null;
+  const summaryState: SummaryState = !longMail || !readSummary ? "off" : (summary?.status ?? "loading");
   // A message opened from a list has no day of its own; none is invented.
   const eyebrow = viewing
     ? [viewing.from, viewing.on ? formatEvidenceDay(viewing.on) : ""].filter(Boolean).join(" · ")
@@ -231,27 +210,26 @@ export function MailWhySheet({
               ) : null}
             </div>
           ) : null}
-          {message && readSummary && summary?.status === "loading" ? (
+          {message && longMail && readSummary && summary?.status === "loading" ? (
             <section className={styles.whySection} aria-label="Summary" data-testid="brief-summary-loading">
               <p className={styles.whyLabel} role="status">Summarising…</p>
               <span className={styles.skeletonLine} />
               <span className={styles.skeletonLine} data-short="true" />
             </section>
           ) : null}
-          {message && summary?.status === "ready" ? (
+          {message && longMail && summary?.status === "ready" ? (
             <section className={styles.whySection} aria-label="Summary" data-testid="brief-summary">
               <p className={styles.whyLabel}>Summary</p>
               <p className={styles.whyBody}>{summary.text}</p>
             </section>
           ) : null}
           {message ? (
-            <section className={styles.whySection} aria-label="Email">
-              {readSummary ? <p className={styles.whyLabel}>Email</p> : null}
-              <p className={styles.whyBody} data-testid="brief-message-body">
-                <Marked text={readableEmailText(message.body)} quote={viewing.quote} />
-              </p>
-              {message.bodyTruncated ? <p className={styles.whyFrom}>Showing the available portion of this email.</p> : null}
-            </section>
+            <MailEmailBody
+              message={message}
+              quote={viewing.quote}
+              summary={summaryState}
+              labelled={Boolean(readSummary && longMail)}
+            />
           ) : null}
         </div>
       ) : null}

@@ -142,6 +142,31 @@ def _lock(owner: str, credential: str) -> asyncio.Lock:
     return held
 
 
+# A first scan that used its time in the middle of a Gmail page leaves that page here, so the request the
+# app asks for at once carries on from it instead of listing and reading the same page again. It holds
+# only conversation ids, times and the owner's marks (no text), is used once, and is dropped after a
+# minute. Changes that arrive meanwhile are not lost: the history read after the scan starts from the
+# position taken when the scan began.
+_PAGE_MEMO_SECONDS = 60.0
+_PAGE_MEMO_MAX = 8
+_page_memo: "OrderedDict[tuple, tuple[float, dict[str, Any]]]" = OrderedDict()
+
+
+def _keep_page(key: tuple, page: dict[str, Any]) -> None:
+    _page_memo[key] = (time.monotonic(), page)
+    _page_memo.move_to_end(key)
+    while len(_page_memo) > _PAGE_MEMO_MAX:
+        _page_memo.popitem(last=False)
+
+
+def _take_page(key: tuple, *, needs_baseline: bool) -> dict[str, Any] | None:
+    held = _page_memo.pop(key, None)
+    if held is None or time.monotonic() - held[0] > _PAGE_MEMO_SECONDS:
+        return None
+    page = held[1]
+    return None if needs_baseline and not page.get("baseline") else page
+
+
 async def _together(calls: list) -> list:
     """Run these together. The first failure stops the rest and is raised as itself."""
     if len(calls) == 1:
@@ -701,6 +726,10 @@ class _Run:
         if scan["before"]:
             query += f" before:{scan['before']}"
         token, baseline = scan["page"], scan["baseline"] is None
+        self._page_key = (self.owner, self.credential, self.subject, query, token, scan["started"])
+        kept = _take_page(self._page_key, needs_baseline=baseline)
+        if kept is not None:
+            return kept
         try:
             return await self._read(
                 lambda reader: reader.scan_page(
@@ -734,6 +763,7 @@ class _Run:
             async for _ in self._assess(self._stale(states)):
                 yield
             if self.paused:
+                _keep_page(self._page_key, page)
                 await self._save()
                 return
             reached = [
@@ -913,6 +943,9 @@ class _Run:
                     # The choice is saved before anything is read, so an interrupted scan resumes
                     # with the same window on any device.
                     await self._save(force=True)
+                    # Said at once, before the first Gmail read: the screen leaves the question and
+                    # shows that the check has begun, instead of waiting for the first model round.
+                    yield self._frame(complete=False)
                 else:
                     # Nothing is read from Gmail and nothing is asked of the model until the owner
                     # chooses how far back to look.
@@ -1000,3 +1033,4 @@ _volatile = VolatileStore()
 def forget_assessments() -> None:
     """Drop everything this runtime remembers without a durable store. For tests and sign-out."""
     _volatile._ledgers.clear()
+    _page_memo.clear()

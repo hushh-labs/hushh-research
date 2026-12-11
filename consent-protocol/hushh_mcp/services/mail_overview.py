@@ -998,8 +998,30 @@ async def open_message(
             "unread": bool(item.get("unread")),
             "body": item.get("body") if isinstance(item.get("body"), str) else "",
             "body_truncated": item.get("body_truncated") is True,
+            # Named only when the mail carries files, so an answer without any is unchanged.
+            **({"files": files} if (files := _file_details(item.get("attachments"))) else {}),
         },
     }
+
+
+def _file_details(attachments: Any) -> list[dict[str, Any]]:
+    """The attachments of an opened message by name and size in bytes (None when Gmail did not say)."""
+    found: list[dict[str, Any]] = []
+    for entry in attachments if isinstance(attachments, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("filename") or entry.get("name") or "").strip()
+        size = entry.get("size_bytes", entry.get("size"))
+        if name:
+            found.append(
+                {
+                    "name": name[:120],
+                    "size": size
+                    if isinstance(size, int) and not isinstance(size, bool) and size >= 0
+                    else None,
+                }
+            )
+    return found[:25]
 
 
 def replies_admitted() -> bool:

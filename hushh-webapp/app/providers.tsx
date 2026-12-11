@@ -1264,31 +1264,20 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
   );
 }
 
+/**
+ * Every notice drops in at the top centre, on a phone and on a desktop alike, just under the header.
+ * It used to sit in the bottom right corner on a desktop, away from where the owner was looking.
+ */
+const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)";
+
 function ResponsiveToaster() {
-  const [compactPhone, setCompactPhone] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mql = window.matchMedia("(max-width: 639px)");
-    const update = () => setCompactPhone(mql.matches);
-    update();
-    mql.addEventListener("change", update);
-    return () => mql.removeEventListener("change", update);
-  }, []);
   return (
     <Toaster
-      position={compactPhone ? "top-center" : "bottom-right"}
+      position="top-center"
       visibleToasts={2}
       closeButton
-      offset={
-        compactPhone
-          ? { top: "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)" }
-          : { bottom: "96px", right: "16px" }
-      }
-      mobileOffset={{
-        top: "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)",
-        left: "1rem",
-        right: "1rem",
-      }}
+      offset={{ top: TOAST_TOP_OFFSET }}
+      mobileOffset={{ top: TOAST_TOP_OFFSET, left: "1rem", right: "1rem" }}
     />
   );
 }

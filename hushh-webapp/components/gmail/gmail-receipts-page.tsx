@@ -1632,7 +1632,7 @@ function MailPageContent({
           })(),
           {
             loading: "Disconnecting Mail...",
-            success: (savedReceiptsRemain) => savedReceiptsRemain ? "Mail disconnected. Saved receipts remain available; reconnect to open their original emails." : "Mail disconnected and Mail receipt data was deleted.",
+            success: (savedReceiptsRemain) => savedReceiptsRemain ? "Mail disconnected. Saved receipts stay; reconnect to open the originals." : "Mail disconnected. Receipts deleted.",
             error: (error) =>
               sanitizeGmailUserMessage(error, {
                 fallback:

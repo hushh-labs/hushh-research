@@ -544,7 +544,7 @@ export class PodScheduledTasksClient {
           // not know them still accepts an ordinary reply.
           draft:{to:draft.to,subject:draft.subject,body:draft.body,
             ...(draft.cc?.length?{cc:draft.cc}:{}),...(draft.bcc?.length?{bcc:draft.bcc}:{})},
-          ...(draft.replyAll===true?{reply_all:true}:{}),due},
+          ...(draft.replyAll===true?{reply_all:true}:{}),...(draft.handOver===true?{hand_over:true}:{}),due},
         first_run_at:due,repeat:"once",timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
         authorization_expires_at:due+300,confirmed:true})},signal));
     if (task.capability !== MAIL_FOLLOWUP_TEMPLATE) throw new Error("SCHEDULE_RESPONSE_REFUSED");

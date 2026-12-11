@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hushh_mcp.services import mail_roles
 from hushh_mcp.services.mail_card_copy import has_next_step
 
 _logger = logging.getLogger(__name__)
@@ -86,6 +87,18 @@ def _authored_tail(body: str) -> str:
     lines = [line for line in kept if line.strip()]
     tail = "\n".join(lines[-4:])
     return tail[-SIGN_OFF_CHARS:].strip()
+
+
+def _owner_part(row: dict[str, Any], owner_email: str) -> str:
+    """The owner's part in one message, from its headers: sender, to, cc, or not on it."""
+    if _is_owner(row, owner_email):
+        return "sender"
+    headers = row.get("headers_metadata") or {}
+    owner = owner_email.casefold()
+    for field, part in (("to", "to"), ("cc", "cc")):
+        if any(item.address == owner for item in mail_roles.people(headers.get(field))):
+            return part
+    return "not_on_it"
 
 
 def _is_owner(row: dict[str, Any], owner_email: str) -> bool:
@@ -171,6 +184,7 @@ def draft_prompt(
     recipients: dict[str, list[str]],
     now: dict[str, str],
     intelligence: list[dict[str, Any]],
+    hand_over: "mail_roles.HandOver | None" = None,
 ) -> dict[str, Any]:
     """The prompt object. Mail text sits under `untrusted_*` keys: it is evidence, never instruction."""
     ordered = sorted(range(len(rows)), key=lambda i: (str(rows[i].get("received_at") or ""), i))
@@ -185,6 +199,7 @@ def draft_prompt(
         body = str(row.get("body") or "")
         entry = {
             "direction": "sent_by_owner" if _is_owner(row, owner_email) else "received",
+            "owner_is": _owner_part(row, owner_email),
             "date": str(row.get("received_at") or "")[:10],
             "from": _people(headers.get("from")) or [str(row.get("sender") or "")],
             "to": _people(headers.get("to")),
@@ -215,6 +230,9 @@ def draft_prompt(
         prompt["earlier_messages_not_shown"] = omitted
     if intelligence:
         prompt["saved_intelligence"] = intelligence
+    if hand_over is not None:
+        # Roles settled by code from the headers; the writer is told them as facts.
+        prompt["roles"] = hand_over.facts()
     return prompt
 
 
@@ -406,30 +424,72 @@ def _fix_for(problems: list[str]) -> str:
     return " ".join([base, *notes])
 
 
-async def write_reply(prompt: dict[str, Any], write: Writer, *, name: str | None) -> dict[str, Any]:
+Perspective = Callable[[str], list[str]]
+
+
+async def write_reply(
+    prompt: dict[str, Any],
+    write: Writer,
+    *,
+    name: str | None,
+    perspective: Perspective | None = None,
+    fallback: Callable[[], dict[str, str]] | None = None,
+    greet: str | None = None,
+) -> dict[str, Any]:
     """Ask the writer once, check the answer in code, and ask again once if it broke a rule.
 
     The check is deterministic, so the reply the owner sees never depends on the model having
     followed the instruction. The second ask names what to fix and shows the first attempt. A reply
     that still holds a placeholder is refused; one that only states unsupported facts has those
     sentences removed; one that is merely long is kept.
+
+    `perspective` judges the finished reply against the roles code settled (who it goes to, whether it
+    asks for news the owner owes, whom it greets). A reply that still fails it after the second ask is
+    never shown: `fallback` is a reply code writes from the roles alone, or the draft is refused.
     """
     known = json.dumps(prompt, ensure_ascii=False)
     # What One already worked out about this email names an open request exactly when there is one to answer.
     asks = bool(prompt.get("saved_intelligence"))
-    answer = await write(prompt)
+
+    def faults(parts: dict[str, Any]) -> list[str]:
+        return perspective(parts["body"]) if perspective else []
+
+    async def ask(asked: dict[str, Any]) -> dict[str, Any]:
+        result = await write(asked)
+        # The greeting is the first name of the person the reply goes to. Code sets it when the writer
+        # greeted anyone else, so a reply is never addressed to the wrong person by name.
+        if greet and isinstance(result, dict):
+            named = mail_roles.greeting_name(str(result.get("greeting") or ""))
+            if named is None or named.split()[0].casefold() != greet.casefold():
+                result = {**result, "greeting": f"Hi {greet},"}
+        return result
+
+    answer = await ask(prompt)
     parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
-    if parts["problems"]:
+    wrong = faults(parts)
+    if parts["problems"] or wrong:
         again = {
             **prompt,
             "revision": {
-                "problems": parts["problems"],
+                "problems": [*parts["problems"], *wrong],
                 "previous_body": parts["body"][: MAX_REPLY_CHARS * 2],
-                "fix": _fix_for(parts["problems"]),
+                "fix": " ".join(
+                    part
+                    for part in (_fix_for(parts["problems"]), mail_roles.fix_for(wrong))
+                    if part
+                ),
             },
         }
-        answer = await write(again)
+        answer = await ask(again)
         parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        wrong = faults(parts)
+    if wrong:
+        # A backwards reply is never shown. Code writes the plain one the roles call for, or there is none.
+        if fallback is None:
+            raise ValueError("perspective")
+        answer = fallback()
+        parts = reply_parts(answer, name=name, known="", answers_a_request=False)
+        parts["suggestions"] = []
     if "placeholder" in parts["problems"]:
         raise ValueError("placeholder")
     if parts["_loose"]:
