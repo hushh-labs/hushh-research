@@ -11,7 +11,6 @@ import {
   isHostedAzureMigrationAvailable,
   isHostedPodTierUnderMaintenance,
   isOwnerCloudTarget,
-  isPooledSandboxSwitchAvailable,
   ownerCloudProvider,
 } from "@/lib/one/owner-cloud";
 import { AZURE_UPDATE_COPY, azureUpdatedLabel } from "@/lib/one/azure-update-outcome";
@@ -51,7 +50,8 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
       current.push(read("hosting-health", "Cloud health", cloudHostingHealthSentence(health.status)));
       if (health.needsPreviousReview) current.push(read("hosting-previous", "Previous cloud homes", "An earlier cloud may still hold resources. Review those resources before removing hosting; this check never deletes them automatically."));
     }
-    const pooledSwitchAvailable = isPooledSandboxSwitchAvailable();
+    const pooledSwitchAvailable =
+      process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED?.trim() !== "0";
     if (!pooledSwitchAvailable && isHostedAzureMigrationAvailable() && status?.state === "active" && (mode === "byoc" || (mode === "hussh_pods" && activeHostedProvider === "gcp"))) {
       current.push(read("hosting-move-azure", "Move to Hussh Pods · Microsoft Azure", website));
     }

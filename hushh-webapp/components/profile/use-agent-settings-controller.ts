@@ -16,7 +16,6 @@ import { useAzureUpdateProgress } from "@/lib/one/use-azure-update-progress";
 import {
   hostedPodDisplayLabel,
   isOwnerCloudTarget,
-  isPooledSandboxSwitchAvailable,
   ownerCloudProvider,
 } from "@/lib/one/owner-cloud";
 import { ApiService } from "@/lib/services/api-service";
@@ -341,9 +340,11 @@ export function useAgentSettingsController({
 
   async function switchToOwnCloud(): Promise<boolean> {
     if (busyRef.current || !current()) return false;
+    const pooledSwitchAvailable =
+      process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED?.trim() !== "0";
     if (
       mode !== "hussh_pods" ||
-      (isPooledSandboxSwitchAvailable() && status?.deploymentTarget === "ace")
+      (pooledSwitchAvailable && status?.deploymentTarget === "ace")
     ) {
       router.push(
         profileHostingSetupHref(

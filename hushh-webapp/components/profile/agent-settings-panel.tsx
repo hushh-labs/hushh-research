@@ -28,7 +28,6 @@ import {
   isHostedAzureMigrationAvailable,
   isHostedPodTierUnderMaintenance,
   isOwnerCloudTarget,
-  isPooledSandboxSwitchAvailable,
   ownerCloudProvider,
   podCloudProvider,
 } from "@/lib/one/owner-cloud";
@@ -156,7 +155,8 @@ function AgentSettingsBody({
   } = model;
 
   if (kind === "hosting") {
-    const pooledSwitchAvailable = isPooledSandboxSwitchAvailable();
+    const pooledSwitchAvailable =
+      process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED?.trim() !== "0";
     const byocSelectable = isByocSelectableOnBuild();
     const isPersonalSandboxActive =
       mode === "hussh_pods" && status?.deploymentTarget === "ace";
