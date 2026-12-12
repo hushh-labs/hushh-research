@@ -3591,13 +3591,28 @@ class OneLocationAgentService:
             # The feed lists both lanes together, so an entry that does not say
             # which one ended reads as ambiguous next to a still-live share
             # with the same person.
+            revoked_meta = _loads_json(row.get("metadata")) or {}
             revoked_via_sms = (
-                str((_loads_json(row.get("metadata")) or {}).get("share_kind") or "")
-                .strip()
-                .lower()
-                == "sos"
+                str(revoked_meta.get("share_kind") or "").strip().lower() == "sos"
             )
-            if revoked_via_sms:
+            revoked_by_replacement = (
+                str(revoked_meta.get("reason") or "").strip().lower() == "replaced"
+                or bool(str(revoked_meta.get("replaced_by_grant_id") or "").strip())
+            )
+            if revoked_by_replacement:
+                if revoked_via_sms:
+                    title = (
+                        f"SMS share updated with {recipient_label}"
+                        if owner_user_id == user_id
+                        else f"{owner_label} updated SMS location sharing"
+                    )
+                else:
+                    title = (
+                        f"Location share updated with {recipient_label}"
+                        if owner_user_id == user_id
+                        else f"{owner_label} updated location sharing"
+                    )
+            elif revoked_via_sms:
                 title = (
                     f"SMS sharing stopped with {recipient_label}"
                     if owner_user_id == user_id
@@ -6410,6 +6425,7 @@ class OneLocationAgentService:
         recipient_user_id: str,
         requested_circle_id: str | None,
         grant_params: dict[str, Any],
+        replaced_grants_out: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Atomically authorize and replace a relationship-backed grant."""
         share_kind = ""
@@ -6469,15 +6485,17 @@ class OneLocationAgentService:
                         + _scheduled_lane_match_sql(
                             future_scheduled=bool(params.get("is_future_scheduled"))
                         )
-                        + " RETURNING expires_at"
+                        + " RETURNING id, expires_at"
                     ),
                     params,
                 )
+                replaced_rows = [dict(replaced) for replaced in replaced_shares.mappings().all()]
                 # Refusing rolls the lane replacement back in the same transaction.
                 # A timed rule cannot shorten an independently authorized longer share.
                 if params.get("auto_approve_until") is not None and any(
-                    expiry is None or expiry > params["expires_at"]
-                    for expiry in replaced_shares.scalars()
+                    replaced.get("expires_at") is None
+                    or replaced["expires_at"] > params["expires_at"]
+                    for replaced in replaced_rows
                 ):
                     raise OneLocationAgentError(
                         "LOCATION_AUTO_APPROVE_EXISTING_SHARE",
@@ -6551,6 +6569,43 @@ class OneLocationAgentService:
                         ),
                     },
                 )
+                counterpart_label = (
+                    str(params.get("recipient_display_name") or "").strip() or "A trusted person"
+                )
+                revoked_share_kind = "sos" if bool(params.get("is_sos_lane")) else "standard"
+                for replaced in replaced_rows:
+                    replaced_id = str(replaced.get("id") or "")
+                    if not replaced_id:
+                        continue
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO one_location_events (
+                              owner_user_id, actor_user_id, recipient_user_id,
+                              grant_id, event_type, metadata, created_at
+                            )
+                            VALUES (
+                              :owner_user_id, :owner_user_id, :recipient_user_id,
+                              CAST(:grant_id AS UUID), 'location_share_revoked',
+                              CAST(:event_metadata_json AS JSONB), NOW()
+                            )
+                            """
+                        ),
+                        {
+                            **params,
+                            "grant_id": replaced_id,
+                            "event_metadata_json": _json_param(
+                                {
+                                    "reason": "replaced",
+                                    "replaced_by_grant_id": str(row.get("id") or ""),
+                                    "counterpart_label": counterpart_label,
+                                    "share_kind": revoked_share_kind,
+                                }
+                            ),
+                        },
+                    )
+                if replaced_grants_out is not None and replaced_rows:
+                    replaced_grants_out.extend(replaced_rows)
                 return dict(row)
         except OneLocationAgentError:
             raise
@@ -6589,6 +6644,7 @@ class OneLocationAgentService:
         _key_writer_guarded: bool = False,
         _auto_approve_until: datetime | None = None,
         _reviewed_expires_at: datetime | str | None = None,
+        _replaced_grants_out: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if share_kind == "pin":
             raise OneLocationAgentError(
@@ -6616,6 +6672,7 @@ class OneLocationAgentService:
             )
 
             value_epoch = capture_value_epoch_sync(owner_user_id)
+            replaced_grants: list[dict[str, Any]] = []
             with self._key_bound_writer_guard(
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
@@ -6640,6 +6697,7 @@ class OneLocationAgentService:
                     calendar_event_id=calendar_event_id,
                     _key_writer_guarded=True,
                     _reviewed_expires_at=_reviewed_expires_at,
+                    _replaced_grants_out=replaced_grants,
                     **({"_auto_approve_until": _auto_approve_until} if _auto_approve_until else {}),
                 )
             if grant.get("id") and resolved_kind in {"share", "check_in", "pin", "sos"}:
@@ -6652,6 +6710,13 @@ class OneLocationAgentService:
                     )
                 )
 
+            self._send_replaced_grant_revoked_notifications(
+                replaced_grants=replaced_grants,
+                owner_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                new_grant_id=str(grant.get("id") or ""),
+                is_sos_lane=_is_sos_lane(resolved_kind),
+            )
             if reason != "request_approved" and resolved_kind != "sos":
                 self._send_location_share_created_notification(
                     grant=grant,
@@ -6813,12 +6878,14 @@ class OneLocationAgentService:
             "recipient_phone_number": recipient.get("phone_number"),
         }
         row: dict[str, Any] | None
+        replaced_rows: list[dict[str, Any]] = []
         if enforce_connection:
             row = self._create_enforced_grant_row(
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
                 requested_circle_id=source_circle_id,
                 grant_params=grant_params,
+                replaced_grants_out=replaced_rows,
             )
         else:
             # Same two-lane replacement rule as the enforced path above: an
@@ -6827,7 +6894,7 @@ class OneLocationAgentService:
             # kind. This is the branch `approve_request` reaches (it calls
             # `create_grant` without `enforce_connection`), so approving a
             # plain access request must not tear down a live SOS share either.
-            self._execute_many(
+            replaced_rows = self._execute_many(
                 """
                 UPDATE one_location_share_grants
                 SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
@@ -6919,19 +6986,16 @@ class OneLocationAgentService:
                 },
                 required=True,
             )
-        # Request approval has its own richer notification immediately after
-        # this call. Sending share-created as well produces two alerts for one
-        # user action. SMS waits until its first encrypted envelope is durably
-        # stored so a recipient is never told a location is available too early.
-        if not _key_writer_guarded and reason != "request_approved" and resolved_kind != "sos":
-            self._send_location_share_created_notification(
-                grant=created_grant,
+            self._insert_replaced_grant_revoked_events(
+                replaced_grants=replaced_rows,
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
-                duration=_duration_metadata_value(duration),
-                reason=reason,
-                resolved_kind=resolved_kind,
+                counterpart_label=recipient_label,
+                new_grant_id=str(created_grant["id"]),
+                is_sos_lane=is_sos_lane,
             )
+        if _replaced_grants_out is not None and replaced_rows:
+            _replaced_grants_out.extend(replaced_rows)
         return created_grant
 
     def create_grant_with_initial_envelope(
@@ -7386,6 +7450,27 @@ class OneLocationAgentService:
               CROSS JOIN eligible_recipient e
               RETURNING id
             ),
+            revoked_grant_events AS (
+              INSERT INTO one_location_events (
+                owner_user_id, actor_user_id, recipient_user_id, grant_id,
+                event_type, metadata, created_at
+              )
+              SELECT
+                g.owner_user_id, g.owner_user_id, g.recipient_user_id, r.id,
+                'location_share_revoked',
+                jsonb_build_object(
+                  'reason', 'replaced',
+                  'replaced_by_grant_id', g.id::TEXT,
+                  'counterpart_label', COALESCE(NULLIF(e.display_name, ''), 'A trusted person'),
+                  'share_kind',
+                  CASE WHEN CAST(:is_sos_lane AS BOOLEAN) THEN 'sos' ELSE 'standard' END
+                ),
+                NOW()
+              FROM revoked_grants r
+              CROSS JOIN completed_grant g
+              CROSS JOIN eligible_recipient e
+              RETURNING id
+            ),
             created_envelope_event AS (
               INSERT INTO one_location_events (
                 owner_user_id, actor_user_id, recipient_user_id, grant_id,
@@ -7431,7 +7516,15 @@ class OneLocationAgentService:
                 WHERE active_key.user_id = g.recipient_user_id
                   AND active_key.key_id = g.recipient_key_id
                   AND active_key.status = 'active'
-              ) AS recipient_key_active
+              ) AS recipient_key_active,
+              COALESCE(
+                (
+                  SELECT jsonb_agg(jsonb_build_object('id', r.id::TEXT))
+                  FROM revoked_grants r
+                  WHERE NOT g.idempotent_replay
+                ),
+                '[]'::jsonb
+              ) AS replaced_grants
             FROM selected_grant g
             JOIN selected_envelope e ON e.grant_id = g.id
             LEFT JOIN actor_identity_cache a ON a.user_id = g.recipient_user_id
@@ -7558,6 +7651,16 @@ class OneLocationAgentService:
             )
 
         idempotent_replay = bool(row.get("idempotent_replay"))
+        raw_replaced_grants = (
+            _loads_json(row.get("replaced_grants"))
+            if row.get("replaced_grants") is not None
+            else []
+        )
+        replaced_grants = (
+            [item for item in raw_replaced_grants if isinstance(item, dict)]
+            if isinstance(raw_replaced_grants, list)
+            else []
+        )
         if (
             not idempotent_replay
             and not command_operation_id
@@ -7574,6 +7677,13 @@ class OneLocationAgentService:
             )
         recipient_alerted: bool | None = None
         if not idempotent_replay:
+            self._send_replaced_grant_revoked_notifications(
+                replaced_grants=replaced_grants,
+                owner_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                new_grant_id=str(grant["id"]),
+                is_sos_lane=_is_sos_lane(resolved_kind),
+            )
             alerted = self._send_location_share_created_notification(
                 grant=grant,
                 owner_user_id=owner_user_id,
@@ -10657,6 +10767,84 @@ class OneLocationAgentService:
         )
         return sorted(str(row["id"]) for row in rows)
 
+    def _insert_replaced_grant_revoked_events(
+        self,
+        *,
+        replaced_grants: list[dict[str, Any]],
+        owner_user_id: str,
+        recipient_user_id: str,
+        counterpart_label: str,
+        new_grant_id: str,
+        is_sos_lane: bool,
+    ) -> None:
+        share_kind = "sos" if is_sos_lane else "standard"
+        for replaced in replaced_grants:
+            replaced_id = str(replaced.get("id") or "")
+            if not replaced_id:
+                continue
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                grant_id=replaced_id,
+                event_type="location_share_revoked",
+                metadata={
+                    "reason": "replaced",
+                    "replaced_by_grant_id": new_grant_id,
+                    "counterpart_label": counterpart_label,
+                    "share_kind": share_kind,
+                },
+                required=True,
+            )
+
+    def _send_replaced_grant_revoked_notifications(
+        self,
+        *,
+        replaced_grants: list[dict[str, Any]],
+        owner_user_id: str,
+        recipient_user_id: str,
+        new_grant_id: str,
+        is_sos_lane: bool,
+    ) -> None:
+        if not replaced_grants:
+            return
+        revoked_via_sms = bool(is_sos_lane)
+        share_kind = "sos" if revoked_via_sms else "standard"
+        owner_label = _identity_notification_label(self._identity_row(owner_user_id))
+        recipient_label = _identity_notification_label(self._identity_row(recipient_user_id))
+        for replaced in replaced_grants:
+            replaced_id = str(replaced.get("id") or "")
+            if not replaced_id:
+                continue
+            data: dict[str, Any] = {
+                "grant_id": replaced_id,
+                "owner_user_id": owner_user_id,
+                "owner_display_label": owner_label,
+                "recipient_user_id": recipient_user_id,
+                "recipient_display_label": recipient_label,
+                "share_kind": share_kind,
+                "reason": "replaced",
+            }
+            if new_grant_id:
+                data["replaced_by_grant_id"] = new_grant_id
+            self._send_metadata_notification(
+                user_id=recipient_user_id,
+                notification_type="location_share_revoked",
+                title=(
+                    "SMS location share updated"
+                    if revoked_via_sms
+                    else "Location share updated"
+                ),
+                body=(
+                    f"{owner_label} updated their SMS location share with you."
+                    if revoked_via_sms
+                    else f"{owner_label} updated their location share with you."
+                ),
+                notification_tag=f"one-location-revoked:{replaced_id}",
+                request_url=_one_location_url(grantId=replaced_id, section="shared"),
+                data=data,
+            )
+
     def revoke_grant(self, *, owner_user_id: str, grant_id: str) -> dict[str, Any]:
         with self._event_bound_writer():
             transition = self._revoke_grant_transition(
@@ -11752,6 +11940,7 @@ class OneLocationAgentService:
         bound_circle_id = _reviewed_circle_id or request_binding.get("circleId")
         if request_binding and expected_request_revision is None:
             expected_request_revision = initial_revision
+        replaced_grants: list[dict[str, Any]] = []
         with self._key_bound_writer_guard(
             owner_user_id=owner_user_id,
             recipient_user_id=expected_requester_user_id,
@@ -12128,6 +12317,7 @@ class OneLocationAgentService:
                         else {}
                     ),
                     _key_writer_guarded=True,
+                    _replaced_grants_out=replaced_grants,
                 )
             )
             if _reviewed_extension is not None and precision:
@@ -12278,6 +12468,13 @@ class OneLocationAgentService:
             approved_body = f"{owner_label} shared their live location with you {granted_label}."
         else:
             approved_body = f"{owner_label} approved your location request."
+        self._send_replaced_grant_revoked_notifications(
+            replaced_grants=replaced_grants,
+            owner_user_id=owner_user_id,
+            recipient_user_id=expected_requester_user_id,
+            new_grant_id=str(grant.get("id") or ""),
+            is_sos_lane=_is_sos_lane(str(grant.get("shareKind") or "")),
+        )
         self._send_metadata_notification(
             user_id=requester_user_id,
             notification_type="location_access_approved",
