@@ -963,7 +963,7 @@ describe("Finance revamp regressions", () => {
     expect(screen.queryByTestId("analysis-public-only-upsell")).toBeNull();
   });
 
-  it("projects cash-flow totals, holdings snapshot, risk profile, and saved stock verdicts into Consented Financial Summary without leaking account numbers", async () => {
+  it("projects cash-flow totals, holdings snapshot, concentration, winners/losers, health score, risk profile, and saved stock verdicts into Consented Financial Summary without leaking account numbers", async () => {
     const { formatConsentedFinancialSummary } = await import("@/lib/agent/agent-pkm-memory");
     const summary = formatConsentedFinancialSummary({
       account_number: "9999-SECRET-ACCT",
@@ -973,12 +973,15 @@ describe("Finance revamp regressions", () => {
       },
       portfolio: {
         total_value: 410018.75,
+        cash_value: 18450,
         holdings: [
-          { symbol: "VOO", market_value: 72053 },
-          { symbol: "AAPL", market_value: 44113 },
+          { symbol: "VOO", market_value: 72053, cost_basis: 58318 },
+          { symbol: "AAPL", market_value: 44113, unrealized_gain_loss_pct: 18.4 },
+          { symbol: "JNJ", market_value: 18278, unrealized_gain_loss_pct: -7.4 },
         ],
       },
       profile: { risk_profile: "aggressive_growth" },
+      portfolio_review: { score: 82, takeaway: "Well diversified across 12 positions." },
       analysis_history: {
         AAPL: [{ ticker: "AAPL", decision: "hold", confidence: 0.72, timestamp: "2026-12-11T18:00:00Z" }],
         NVDA: [{ ticker: "NVDA", decision: "buy", confidence: 0.85, timestamp: "2026-12-12T06:00:00Z" }],
@@ -987,7 +990,10 @@ describe("Finance revamp regressions", () => {
     expect(summary).toContain("## Consented Financial Summary");
     expect(summary).toContain("Monthly Cash Flow: inflow $14,500, outflow $8,200, net +$6,300");
     expect(summary).toContain("Recurring Bills Count: 2");
-    expect(summary).toContain("Portfolio Snapshot: 2 holdings, total $410,019");
+    expect(summary).toContain("Portfolio Snapshot: 3 holdings, total $410,019");
+    expect(summary).toContain("Portfolio Posture: top 5 weight 32.8%, cash cushion 4.5% ($18,450)");
+    expect(summary).toContain("Portfolio Movers: 2 up, 1 down; top winner VOO (+23.6%); weakest JNJ (-7.4%)");
+    expect(summary).toContain("Portfolio Health Score: 82/100 (Well diversified across 12 positions.)");
     expect(summary).toContain("Investor Profile: Aggressive Growth");
     expect(summary).toContain("Saved Stock Analyses: NVDA BUY (85%, 2026-12-12); AAPL HOLD (72%, 2026-12-11)");
     expect(summary).not.toContain("9999-SECRET-ACCT");

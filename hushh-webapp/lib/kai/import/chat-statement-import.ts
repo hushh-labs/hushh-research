@@ -11,7 +11,8 @@ import { commitStatementPortfolio } from "./commit-statement-portfolio";
 import { MAX_STATEMENT_FILE_SIZE_MESSAGE, readStatementImportResult, statementFileError, statementImportForm } from "./statement-upload";
 
 type ImportPhase =
-  | { phase: "processing" | "saved" }
+  | { phase: "processing"; fileName?: string; stageLabel?: string }
+  | { phase: "saved"; fileName?: string; holdingsCount?: number }
   | { phase: "failed"; message: string }
   | { phase: "review"; portfolio: PortfolioData; fileName: string };
 
@@ -89,7 +90,7 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     update({ phase: "failed", message: fileError });
     return;
   }
-  update({ phase: "processing" });
+  update({ phase: "processing", fileName: file.name, stageLabel: "Uploading & reading brokerage statement…" });
   const deadline = setTimeout(() => controller.abort(), 6 * 60_000);
   let vaultOwnerToken = request.vaultOwnerToken;
   const importedAt = new Date().toISOString();
@@ -119,6 +120,18 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
         portfolio = readStatementImportResult(payload);
       } else if (event === "aborted" || event === "error") {
         throw new Error("Statement extraction did not complete");
+      } else {
+        const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+        const message = typeof record?.message === "string" && record.message.trim() ? record.message.trim() : null;
+        const stage = typeof record?.stage === "string" ? record.stage.toLowerCase() : event.toLowerCase();
+        const stageLabel =
+          message ??
+          (stage.includes("extract") || stage.includes("parse")
+            ? "Extracting holdings, shares & cost basis…"
+            : stage.includes("valid") || stage.includes("quality") || stage.includes("enrich")
+              ? "Verifying holdings & portfolio totals…"
+              : "Processing your portfolio statement…");
+        update({ phase: "processing", fileName: file.name, stageLabel });
       }
     }, { signal: controller.signal, idleTimeoutMs: KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS, requireTerminal: true });
     clearTimeout(deadline);
@@ -132,11 +145,12 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
       return;
     }
     failureMessage = "Couldn’t save this portfolio to your vault.";
+    update({ phase: "processing", fileName: file.name, stageLabel: "Encrypting & saving portfolio to your vault…" });
     await commitStatementPortfolio({
       userId, vaultKey, vaultOwnerToken, portfolio: { ...portfolio }, fileName: file.name,
       importedAt, beforeEffect: requireCurrent, mayPublish,
     });
-    update({ phase: "saved" });
+    update({ phase: "saved", fileName: file.name, holdingsCount: portfolio.holdings.length });
   } catch {
     if (isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted) {
       publish({ phase: "failed", userId, offerId, message: failureMessage });

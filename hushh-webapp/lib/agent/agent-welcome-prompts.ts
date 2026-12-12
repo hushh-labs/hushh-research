@@ -18,13 +18,16 @@
  * - mail brief         -> `ask_email_agent` analysis (receipt with "Connect Gmail")
  * - spending, overdue  -> device receipt functions (Connect or Sync card when unavailable)
  *
+ * - market quotes/news -> `get_market_quotes` + `get_ticker_news` + `get_cached_stock_verdict`
+ * - portfolio import   -> `FinancePortfolioUpload` (PDF/CSV + Plaid) / `show_portfolio_upload`
+ * - holdings & health  -> `SavedPortfolio` + `read_portfolio_context` + inline health score
+ * - advisor matching   -> `FinanceShareProposal` (`verified_advisor` -> `AdvisorRequestFlow`)
+ *
  * Deliberately absent until a tool backs them: Drive reads (never-connected
- * copy is wrong), bank spending (no Plaid tool), portfolio performance (the
- * finance lane has no tools and would invent numbers), stock analysis (leaves
- * chat), outbound sharing (consent is request-and-approve) and location
- * sharing (needs setup and a circle). Connect and setup actions for those
- * live in One's chat onboarding ("What should I help with first?") and the
- * connectors drawer instead.
+ * copy is wrong), outbound sharing without explicit recipient confirmation,
+ * and location sharing (needs setup and a circle). Connect and setup actions
+ * for those live in One's chat onboarding ("What should I help with first?")
+ * and the connectors drawer instead.
  */
 export type AgentWelcomePrompt = string;
 
@@ -48,6 +51,11 @@ const WELCOME_PROMPT_DECK: readonly (readonly AgentWelcomePrompt[])[] = [
     "How are US markets moving today?",
     "Check live quotes for AAPL, MSFT, and NVDA",
     "What's the latest news moving NVDA?",
+  ],
+  [
+    "Show my portfolio holdings and health score",
+    "Import my brokerage portfolio or link Plaid",
+    "Find and recommend a verified financial advisor",
   ],
 ] as const;
 

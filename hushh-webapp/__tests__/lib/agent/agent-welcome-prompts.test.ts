@@ -29,15 +29,17 @@ describe("agent welcome prompts", () => {
       "How are US markets moving today?",
       "Check live quotes for AAPL, MSFT, and NVDA",
       "What's the latest news moving NVDA?",
+      "Show my portfolio holdings and health score",
+      "Import my brokerage portfolio or link Plaid",
+      "Find and recommend a verified financial advisor",
     ]);
   });
 
   it("never advertises a capability with no working chat tool", () => {
-    // Portfolio review invents numbers (finance lane has no tools), Drive reads
-    // show the wrong never-connected copy, and One has no bank-spending tool.
-    // Receipt spending is answered on the device from synced Mail receipts.
+    // Drive reads show never-connected copy before setup, and direct outbound
+    // sharing without an explicit recipient stays outside first-turn starters.
     const text = ALL_WELCOME_PROMPTS.join("\n").toLowerCase();
-    for (const unsupported of ["portfolio", "drive", "bank", "analyze", "share my"]) {
+    for (const unsupported of ["drive", "bank", "share my"]) {
       expect(text).not.toContain(unsupported);
     }
   });
