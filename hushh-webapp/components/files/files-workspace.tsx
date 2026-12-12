@@ -325,9 +325,7 @@ export function FilesWorkspace({
               setMessage(
                 error instanceof Error && error.message === "FILES_NOT_ENABLED"
                   ? "Files is not enabled yet. Review setup below."
-                  : hosting === "shared"
-                    ? "Files storage is temporarily unavailable. Try again in a moment."
-                    : "Couldn't reach Files right now.",
+                  : "Couldn't reach Files right now.",
               );
             }
           }
@@ -365,8 +363,7 @@ export function FilesWorkspace({
       .then((status) => {
         if (!cancelled) {
           setFilesActivationAvailable(
-            status.hostingMode !== "shared" &&
-              status.filesActivationAvailable === true,
+            status.filesActivationAvailable === true,
           );
         }
       })
@@ -542,9 +539,9 @@ export function FilesWorkspace({
                       disabled={busy}
                       onClick={() =>
                         void act(
-                          () => hosting === "shared" ? load() : ApiService.reconnectOwnerPod(),
-                          hosting === "shared" ? "Files refreshed" : "Files connected",
-                          hosting !== "shared",
+                          () => ApiService.reconnectOwnerPod(),
+                          "Files connected",
+                          true,
                         )
                       }
                     >

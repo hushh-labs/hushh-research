@@ -370,7 +370,7 @@ def scheduled_population(base, monkeypatch):
     )
 
     async def placement(user):
-        return "unknown" if user in refused[::2] else "byoc" if user in refused else "shared"
+        return "unknown" if user in refused[::2] else "byoc" if user in refused else "hussh_pods"
 
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode", placement

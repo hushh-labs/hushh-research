@@ -1078,7 +1078,7 @@ def _reviewed_drive_app(monkeypatch):
     # Reviewed writes still require an unlocked owner and exact confirmation.
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
     monkeypatch.setattr(
-        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods")
     )
     app = FastAPI()
     app.include_router(drive_actions.router)

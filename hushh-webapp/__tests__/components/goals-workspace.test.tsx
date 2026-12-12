@@ -92,6 +92,43 @@ describe("Goals workspace", () => {
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
   });
 
+  it("replies to one question and saves only the updated draft after explicit confirmation", async () => {
+    const wire = {
+      status: "proposal_ready", type: "goals.plan", title: "Prepare for the launch review",
+      outcome: "Arrive ready for the review", category: null, steps: ["Read the agenda"],
+    };
+    const question = {
+      question: "Which decision are you preparing for?",
+      answers: ["I own the launch date.", "I own support coverage.", "I own both.", "I’m taking notes."],
+    };
+    expect(readGoalPlanProposal({
+      ...wire, clarification: { ...question, answers: ["Launch date", " launch date "] },
+    })).toBeNull();
+    const onAnswer = vi.fn();
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const { rerender } = render(<ChatGoalPlanCard key="first" conversational credentials={credentials}
+      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
+    expect(screen.getByText(question.question)).toBeVisible();
+    expect(screen.getByText("Read the agenda")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: question.answers[1] }));
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(question.answers[1]);
+    expect(mocks.create).not.toHaveBeenCalled();
+
+    const steps = ["Map launch-day support hours", "Flag coverage gaps"];
+    rerender(<ChatGoalPlanCard key="next" conversational credentials={credentials}
+      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps })!} />);
+    expect(screen.queryByText(question.question)).not.toBeInTheDocument();
+    expect(screen.getByText(steps[0])).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit details" })).toBeVisible();
+    mocks.create.mockResolvedValueOnce({ goalId: goal.id, result: { success: true } });
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(await screen.findByRole("link", { name: "View goal" })).toBeVisible();
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ steps }),
+      expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }));
+  });
+
   it("binds native collection and detail to the same editor and authored return path", async () => {
     mocks.native = true;
     mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, targetDate: "2028-02-29" }], tasks: [task] });

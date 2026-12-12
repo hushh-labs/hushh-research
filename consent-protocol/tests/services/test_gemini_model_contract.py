@@ -120,6 +120,108 @@ def test_managed_clients_keep_local_identity_across_regional_failover(monkeypatc
     assert calls[-1]["credentials"] is marker
 
 
+def test_local_dev_impersonated_credentials_auto_wraps_human_adc_only_for_local_dev(
+    monkeypatch,
+):
+    from google.auth import impersonated_credentials
+    from google.auth.exceptions import DefaultCredentialsError
+    from google.oauth2.credentials import Credentials as UserCredentials
+
+    from hushh_mcp.runtime_providers import factory, local_credentials
+
+    local_credentials.clear_local_impersonation_cache()
+    monkeypatch.delenv("HUSHH_LOCAL_GCLOUD_ACCOUNT", raising=False)
+    monkeypatch.delenv("HUSHH_LOCAL_VERTEX_IMPERSONATE_SA", raising=False)
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("APP_RUNTIME_PROFILE", "local")
+
+    fake_user_creds = UserCredentials(token=None)
+    monkeypatch.setattr(
+        local_credentials.google.auth,
+        "default",
+        lambda scopes=None: (fake_user_creds, "hushh-pda-dev"),
+    )
+
+    # 1. Local dev targeting hushh-pda-dev wraps human ADC automatically.
+    wrapped = local_credentials.local_dev_impersonated_credentials("hushh-pda-dev")
+    assert isinstance(wrapped, impersonated_credentials.Credentials)
+    assert wrapped.service_account_email == local_credentials.DEFAULT_DEV_LOCAL_VERTEX_SA
+    assert wrapped.quota_project_id == "hushh-pda-dev"
+    # Second call reuses the process-local cache.
+    assert local_credentials.local_dev_impersonated_credentials("hushh-pda-dev") is wrapped
+
+    # 2. Non-dev projects never auto-impersonate.
+    assert local_credentials.local_dev_impersonated_credentials("hushh-pda") is None
+    assert local_credentials.local_dev_impersonated_credentials("hushh-pda-uat") is None
+
+    # 3. Already-impersonated or non-user workload credentials are not double-wrapped.
+    local_credentials.clear_local_impersonation_cache()
+    monkeypatch.setattr(
+        local_credentials.google.auth,
+        "default",
+        lambda scopes=None: (wrapped, "hushh-pda-dev"),
+    )
+    assert local_credentials.local_dev_impersonated_credentials("hushh-pda-dev") is None
+
+    # 4. Missing ADC degrades cleanly to None so offline tests keep working.
+    local_credentials.clear_local_impersonation_cache()
+
+    def missing_adc(scopes=None):
+        raise DefaultCredentialsError("no adc")
+
+    monkeypatch.setattr(local_credentials.google.auth, "default", missing_adc)
+    assert local_credentials.local_dev_impersonated_credentials("hushh-pda-dev") is None
+
+    # 5. Hosted indicators disable auto-impersonation and reject explicit overrides.
+    local_credentials.clear_local_impersonation_cache()
+    monkeypatch.setattr(
+        local_credentials.google.auth,
+        "default",
+        lambda scopes=None: (fake_user_creds, "hushh-pda-dev"),
+    )
+    monkeypatch.setenv("K_SERVICE", "consent-protocol")
+    assert local_credentials.local_dev_impersonated_credentials("hushh-pda-dev") is None
+    monkeypatch.setenv(
+        "HUSHH_LOCAL_VERTEX_IMPERSONATE_SA",
+        "dev-local-vertex@hushh-pda-dev.iam.gserviceaccount.com",
+    )
+    with pytest.raises(RuntimeError, match="local runtime"):
+        local_credentials.local_dev_impersonated_credentials("hushh-pda-dev")
+
+    # 6. Opt-out and invalid SA fail-closed validation.
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.setenv("HUSHH_LOCAL_VERTEX_IMPERSONATE_SA", "off")
+    assert local_credentials.local_dev_impersonated_credentials("hushh-pda-dev") is None
+    monkeypatch.setenv("HUSHH_LOCAL_VERTEX_IMPERSONATE_SA", "not-a-service-account")
+    with pytest.raises(ValueError, match="Invalid local Vertex impersonation"):
+        local_credentials.local_dev_impersonated_credentials("hushh-pda-dev")
+
+    # 7. Factory routes build_direct_client / build_adk_model through auto-impersonation.
+    monkeypatch.delenv("HUSHH_LOCAL_VERTEX_IMPERSONATE_SA", raising=False)
+    local_credentials.clear_local_impersonation_cache()
+    calls = []
+    monkeypatch.setattr(
+        "google.genai.Client", lambda **kwargs: calls.append(kwargs) or SimpleNamespace()
+    )
+    binding = ManagedGeminiRuntimeBinding(
+        project="hushh-pda-dev", locations=("global",), auth_mode="vertex_adc"
+    )
+    binding.build_direct_client(model="gemini-4-hydrogen")
+    assert isinstance(calls[-1]["credentials"], impersonated_credentials.Credentials)
+    assert (
+        calls[-1]["credentials"].service_account_email
+        == local_credentials.DEFAULT_DEV_LOCAL_VERTEX_SA
+    )
+    monkeypatch.setattr("google.adk.models.Gemini", lambda **kwargs: SimpleNamespace(**kwargs))
+    adk_model = binding.build_adk_model("gemini-4-hydrogen")
+    assert isinstance(adk_model.client_kwargs["credentials"], impersonated_credentials.Credentials)
+    local_credentials.clear_local_impersonation_cache()
+    monkeypatch.setattr(factory, "_REGIONAL_ADK_CLIENTS", {})
+
+
 def test_supported_ids_are_exactly_the_two_measured_releases() -> None:
     assert SUPPORTED == ("gemini-4-hydrogen", "gemini-3.8-flash")
     assert GEMINI_MODEL in SUPPORTED

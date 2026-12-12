@@ -431,7 +431,7 @@ async def test_completed_extraction_wakes_next_semantic_sweep(monkeypatch):
 async def test_fact_consolidation_rechecks_authority_after_canonical_read(
     monkeypatch, revoke_during_context
 ):
-    mode = {"value": "shared"}
+    mode = {"value": "hussh_pods"}
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
     monkeypatch.setattr(
         owner_placement_guard,

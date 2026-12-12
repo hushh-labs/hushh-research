@@ -2,10 +2,25 @@ import { goalInput, goalStepTitles, isGoalRecord } from "./goal-model";
 import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 
 type GoalPlanApproach = { label: string; tradeoff: string; steps: string[] };
+type GoalPlanQuestion = { question: string; answers: string[] };
 
 export type GoalPlanProposal = GoalPlanInput & {
   approaches?: [GoalPlanApproach, GoalPlanApproach];
+  clarification?: GoalPlanQuestion;
 };
+
+function singleLine(value: unknown, max: number): value is string {
+  return typeof value === "string" && !!value.trim() && value.length <= max && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value);
+}
+
+function readClarification(value: unknown): GoalPlanQuestion | null {
+  if (!isGoalRecord(value) || !singleLine(value.question, 200) || !Array.isArray(value.answers) ||
+    value.answers.length < 2 || value.answers.length > 5 ||
+    !value.answers.every(answer => singleLine(answer, 80))) return null;
+  const answers = value.answers.map(answer => answer.trim());
+  if (new Set(answers.map(answer => answer.toLowerCase())).size !== answers.length) return null;
+  return { question: value.question.trim(), answers };
+}
 
 function readApproach(value: unknown): GoalPlanApproach | null {
   if (!isGoalRecord(value) ||
@@ -30,6 +45,8 @@ export function readGoalPlanProposal(result: unknown): GoalPlanProposal | null {
     !(result.target_date == null || typeof result.target_date === "string")) return null;
   try {
     const steps = goalStepTitles(result.steps);
+    const clarification = readClarification(result.clarification);
+    if (result.clarification !== undefined && (!clarification || result.approaches !== undefined)) return null;
     let approaches: GoalPlanProposal["approaches"];
     if (result.approaches !== undefined) {
       if (!Array.isArray(result.approaches) || result.approaches.length !== 2) return null;
@@ -50,6 +67,7 @@ export function readGoalPlanProposal(result: unknown): GoalPlanProposal | null {
       steps,
       taskIds: [],
       ...(approaches ? { approaches } : {}),
+      ...(clarification ? { clarification } : {}),
     };
   } catch {
     return null;

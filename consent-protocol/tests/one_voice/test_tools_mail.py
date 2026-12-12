@@ -911,7 +911,7 @@ def open_app(monkeypatch, active_account_lifecycle):
     # This fixture exercises Shared mail through the real placement dependency.
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
     monkeypatch.setattr(
-        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods")
     )
     _FakeReader.calls = []
     entities = EntityContext()

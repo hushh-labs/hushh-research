@@ -28,7 +28,7 @@ async def test_source_reviews_revalidate_placement_after_checkpoint_work(
     from hushh_mcp.runtime_providers import factory
     from hushh_mcp.services import owner_placement_guard as placement
 
-    mode = {"value": "shared"}
+    mode = {"value": "hussh_pods"}
     monkeypatch.setattr(placement, "pod_mode", lambda: False)
     monkeypatch.setattr(
         placement, "get_owner_hosting_mode", AsyncMock(side_effect=lambda _: mode["value"])

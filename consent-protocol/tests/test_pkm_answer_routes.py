@@ -910,7 +910,7 @@ async def test_shared_runtime_uses_configured_openai_only_with_matching_processi
 
     from hushh_mcp.services import answer_composition_receipt as receipts
 
-    shared_hub_owner.return_value = "shared"
+    shared_hub_owner.return_value = "hussh_pods"
     runtime = {
         "version": 1,
         "provider": "azure_openai",

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import traceback
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
@@ -24,6 +25,34 @@ from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused, ScheduleRequ
 from hushh_mcp.services.pod_session_authority import ROLE_APP
 
 logger = logging.getLogger(__name__)
+_READ_SOURCES = {
+    __name__: "tasks_route",
+    "api.routes.one.pod_session": "session_route",
+    "hushh_mcp.services.pod_session_authority": "session_authority",
+    "hushh_mcp.services.pod_scheduled_authority": "scheduled_grant",
+    "hushh_mcp.services.pod_scheduled_runtime": "scheduled_runtime",
+    "hushh_mcp.services.pod_scheduled_tasks": "scheduled_tasks",
+    "hushh_mcp.services.pod_scheduled_journal": "scheduled_journal",
+    "hushh_mcp.services.pod_commit_log": "commit_log",
+    "hushh_mcp.services.pod_log_replay": "log_replay",
+    "hushh_mcp.services.pod_s3_object_store": "object_store",
+    "hushh_mcp.services.pod_role": "pod_role",
+}
+_READ_ERROR_TYPES = frozenset(
+    {
+        "ImportError",
+        "ModuleNotFoundError",
+        "KeyError",
+        "TypeError",
+        "ValueError",
+        "TimeoutError",
+        "ValidationError",
+        "PodLogConflict",
+        "PodLogFenced",
+        "PodLogTampered",
+        "PodMultiCloudStorageError",
+    }
+)
 # Only these fixed diagnostics are safe to include in shared Dev worker logs.
 # Fixed labels contain no owner information. Full internal codes resemble owner
 # identifiers and are redacted by the Pod's shared logging filter.
@@ -127,9 +156,11 @@ async def list_tasks(
     occurrences_for: Annotated[str | None, Query(pattern=r"^schedule_[a-f0-9]{32}$")] = None,
 ):
     no_store(response)
+    stage = "owner"
     try:
         runtime, claims, caller_check = owner(authorization)
         if occurrences_for is not None:
+            stage = "occurrence_options"
             if result_for is not None or occurrence_id is not None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_REQUEST_INVALID"})
             if not recurrence_controls_available(runtime, authorization):
@@ -139,17 +170,24 @@ async def list_tasks(
             await caller_check()
             return {"occurrence_options": options}
         if result_for is not None or occurrence_id is not None:
+            stage = "result"
             if result_for is None or occurrence_id is None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_RESULT_REQUEST_INVALID"})
             authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
             if not sandbox_scheduled_delivery_enabled(authority.environment):
                 raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"})
-            result = await scheduled_run_result(runtime, result_for, occurrence_id)
+            result = await scheduled_run_result(
+                runtime,
+                result_for,
+                occurrence_id,
+                allow_earlier_incarnation=authority.environment == "dev",
+            )
             await caller_check()
             verified_session(authorization, role=ROLE_APP, scope="pkm.read")
             return {"result": result}
         code = None
         authorization_limit_at = None
+        stage = "grant"
         try:
             runtime.delivery.require_ready()
             authorization_limit_at = await runtime.check_grant(
@@ -161,7 +199,9 @@ async def list_tasks(
             )
         except ScheduleRefused as exc:
             code = exc.code
+        stage = "list"
         tasks = await runtime.list()
+        stage = "session_recheck"
         await caller_check()
         recurrence_available = code is None and recurrence_controls_available(
             runtime, authorization
@@ -174,6 +214,7 @@ async def list_tasks(
             "run_now_available": code is None,
             "reschedule_next_available": code is None,
             "recurrence_controls_available": recurrence_available,
+            "monthly_last_day_available": recurrence_available,
             "occurrence_options_available": recurrence_available
             and "pkm.read" in claims.get("scopes", ()),
             "files_via_schedule": code is None
@@ -183,9 +224,29 @@ async def list_tasks(
         }
     except ScheduleRefused as exc:
         raise refused(exc) from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # A fixed source label and line locate the failing call. No messages, paths or locals.
+        site, line = "unknown", 0
+        for frame, lineno in traceback.walk_tb(exc.__traceback__):
+            source = _READ_SOURCES.get(frame.f_globals.get("__name__", ""))
+            if source is not None:
+                site, line = source, lineno
+        kind = type(exc).__name__
+        logger.error(
+            "pod.schedule_read_failed stage=%s kind=%s site=%s line=%d",
+            stage,
+            kind if kind in _READ_ERROR_TYPES else "unexpected",
+            site,
+            line,
+        )
+        raise
 
 
-async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) -> dict[str, str]:
+async def scheduled_run_result(
+    runtime, schedule_id: str, occurrence_id: str, *, allow_earlier_incarnation: bool = False
+) -> dict:
     from google.adk.sessions import Session
 
     from hushh_mcp.one_adk.scheduled_one_result import native_task_outputs
@@ -195,20 +256,39 @@ async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) ->
     )
 
     try:
-        occurrence = await runtime.journal.read_settled_occurrence(schedule_id, occurrence_id)
+        occurrence = await runtime.journal.read_settled_occurrence(
+            schedule_id, occurrence_id, allow_earlier_incarnation=allow_earlier_incarnation
+        )
         row = occurrence.checkpoint_row
         if row is None or row["capability"] != "agent_one.execute_task.v1":
             raise ValueError("Missing scheduled model result")
         checkpoint = ScheduledCheckpoint.model_validate(row["checkpoint"])
         validate_schedule_checkpoint(row, checkpoint)
-        outputs = native_task_outputs(Session.model_validate(checkpoint.session))
+        session = Session.model_validate(checkpoint.session)
+        outputs = native_task_outputs(session)
     except (ValueError, TypeError, ScheduleRefused):
         raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"}) from None
     output = next(iter(outputs.values()), {}).get("output")
     expected = "completed" if occurrence.state == "completed" else "blocked"
     if not output or output["outcome"] != expected:
         raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"})
-    return {"outcome": expected, "summary": output["summary"]}
+    result = {"outcome": expected, "summary": output["summary"]}
+    if any(
+        call.name == "propose_scheduled_checkpoint_note"
+        for event in session.events
+        for call in event.get_function_calls()
+    ):
+        from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
+
+        proposals = PodActionProposalStore(
+            log_resolver=lambda: runtime.journal.log, hushh_id=row["pod_id"]
+        )
+        notes = await proposals.saved_checkpoint_notes(
+            owner_id=row["owner_id"], occurrence_id=occurrence_id
+        )
+        if notes:
+            return {**result, "checkpoint_notes": notes}
+    return result
 
 
 @router.post("")
@@ -218,9 +298,9 @@ async def create_task(
     no_store(response)
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
-        if body.missed_run_policy is not None and not recurrence_controls_available(
-            runtime, authorization, write=True
-        ):
+        if (
+            body.missed_run_policy is not None or body.monthly_rule is not None
+        ) and not recurrence_controls_available(runtime, authorization, write=True):
             raise ScheduleRefused("SCHEDULE_OCCURRENCE_UNAVAILABLE")
         result = await runtime.create(
             body,

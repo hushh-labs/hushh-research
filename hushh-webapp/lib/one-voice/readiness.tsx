@@ -12,8 +12,6 @@
  * - Azure BYOC (`user_azure`/`azure`), pending, or unreachable private pods
  *   honestly disable voice (`microphoneOwner: "none"`) and direct the user to
  *   typed chat or Hosting settings.
- * - Shared hosting continues to query `GET /api/one/voice/readiness` on the
- *   hub with short per-owner sessionStorage caching.
  */
 
 import {
@@ -80,52 +78,7 @@ const UNKNOWN: OneVoiceReadiness = {
   wsPath: null,
 };
 
-const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_PREFIX = "one_voice_readiness_v1:";
-
-type ResolvedSharedRecord = {
-  status: "resolved";
-  liveEnabled: boolean;
-  serverStatus: OneVoiceReadinessStatus;
-  model: string | null;
-  location: string | null;
-  wsPath: string;
-};
-
-type CacheRecord = {
-  at: number;
-  value: ResolvedSharedRecord;
-};
-
-function readCache(uid: string): ResolvedSharedRecord | null {
-  try {
-    const raw = window.sessionStorage.getItem(`${CACHE_PREFIX}${uid}`);
-    if (!raw) return null;
-    const record = JSON.parse(raw) as CacheRecord;
-    if (
-      !record ||
-      typeof record.at !== "number" ||
-      Date.now() - record.at > CACHE_TTL_MS
-    ) {
-      return null;
-    }
-    return record.value;
-  } catch {
-    return null;
-  }
-}
-
-function writeCache(uid: string, value: ResolvedSharedRecord) {
-  try {
-    const record: CacheRecord = { at: Date.now(), value };
-    window.sessionStorage.setItem(
-      `${CACHE_PREFIX}${uid}`,
-      JSON.stringify(record),
-    );
-  } catch {
-    // sessionStorage is a convenience only.
-  }
-}
 
 export function clearOneVoiceReadinessCache(uid: string) {
   try {
@@ -326,39 +279,6 @@ export function OneVoiceReadinessProvider({
               podBaseUrl: remotePod?.podBaseUrl ?? null,
               localFlociPod: false,
               transport: "adk_live",
-            },
-          });
-          return;
-        }
-
-        if (hostingMode === "shared") {
-          const cached = readCache(uid);
-          const provider: ResolvedSharedRecord = cached
-            ? cached
-            : await ApiService.getOneVoiceReadiness().then((value) => ({
-                status: "resolved" as const,
-                liveEnabled: value.enabled,
-                serverStatus: value.status,
-                model: value.model,
-                location: value.location,
-                wsPath: value.wsPath,
-              }));
-          if (!current()) return;
-          if (!cached) writeCache(uid, provider);
-          const live =
-            provider.liveEnabled && provider.serverStatus === "ready";
-          setObservation({
-            uid,
-            generation: captured.generation,
-            value: {
-              ...provider,
-              microphoneOwner: live ? "shared_live" : "none",
-              hostingMode,
-              deploymentTarget,
-              podBaseUrl: null,
-              localFlociPod: false,
-              transport: "legacy",
-              liveEnabled: live,
             },
           });
           return;

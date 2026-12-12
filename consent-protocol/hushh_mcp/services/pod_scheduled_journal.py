@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -34,6 +35,7 @@ class SettledOccurrence:
     checkpoint_row: dict | None = field(default=None, repr=False)
     state: str | None = None
     receipt: dict | None = field(default=None, repr=False)
+    allow_earlier_incarnation: bool = False
 
 
 class ScheduledTaskJournal:
@@ -106,30 +108,36 @@ class ScheduledTaskJournal:
         # Every read still verifies the live head and any new records. Retain
         # only the sealed projection for this journal, never owner plaintext.
         async with self._replay_lock:
-            records, cursor = await self.log.replay_since(
-                self._cursor, max_records=MAX_LOG_RECORDS, max_bytes=MAX_LOG_BYTES
-            )
-            sequence = cursor.seq if cursor else 0
-            if sequence > MAX_LOG_RECORDS:
-                raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+            additions: list[dict] = []
+            retained_bytes = len(self._sealed_history or b"")
+
+            def collect(record: dict) -> None:
+                nonlocal retained_bytes
+                if record["seq"] > MAX_LOG_RECORDS:
+                    raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+                if record["kind"] not in {KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND}:
+                    return
+                retained_bytes += len(json.dumps(record, separators=(",", ":")).encode()) + 1
+                if retained_bytes > MAX_LOG_BYTES:
+                    raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+                additions.append(record)
+
+            # fold_since verifies unrelated records without retaining them. Publish
+            # the chronological projection only after ancestry and erasure checks.
+            cursor = await self.log.fold_since(self._cursor, collect)
             history = (
                 self.log._unseal(self._sealed_history)["records"]
                 if self._sealed_history is not None
                 else []
             )
-            additions = [
-                row
-                for row in records
-                if row.get("kind") in {KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND}
-            ]
             if additions:
-                history.extend(additions)
+                history.extend(reversed(additions))
                 sealed = self.log._seal({"records": history})
                 if len(sealed) > MAX_LOG_BYTES:
                     raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
                 self._sealed_history = sealed
             self._cursor = cursor
-            return history, sequence
+            return history, cursor.seq if cursor else 0
 
     async def snapshot(
         self,
@@ -181,7 +189,11 @@ class ScheduledTaskJournal:
                     and run["state"] in {"completed", "failed"}
                     and run.get("claim_id")
                     and before.get("claim_id") == run["claim_id"]
-                    and previous["incarnation"] == row["incarnation"] == self.access.incarnation
+                    and previous["incarnation"] == row["incarnation"]
+                    and (
+                        settled_occurrence.allow_earlier_incarnation
+                        or row["incarnation"] == self.access.incarnation
+                    )
                 ):
                     # Advancing a recurring delivery drops its old checkpoint.
                     # The preceding sealed revision still owns the exact settled claim.
@@ -203,15 +215,19 @@ class ScheduledTaskJournal:
         return copy.deepcopy(rows), sequence
 
     async def read_settled_occurrence(
-        self, schedule_id: str, occurrence_id: str
+        self, schedule_id: str, occurrence_id: str, *, allow_earlier_incarnation: bool = False
     ) -> SettledOccurrence:
-        target = SettledOccurrence(schedule_id, occurrence_id)
+        # Historic results are immutable owner evidence. An already-settled claim
+        # must still validate against its original incarnation and checkpoint.
+        target = SettledOccurrence(
+            schedule_id, occurrence_id, allow_earlier_incarnation=allow_earlier_incarnation
+        )
         recent_runs: dict[str, dict[str, dict]] = {}
         rows, _ = await self.snapshot(recent_runs=recent_runs, settled_occurrence=target)
         row = rows.get(schedule_id)
         if (
             not row
-            or row["incarnation"] != self.access.incarnation
+            or (not allow_earlier_incarnation and row["incarnation"] != self.access.incarnation)
             or occurrence_id not in recent_runs.get(schedule_id, {})
             or not (target.checkpoint_row or {}).get("checkpoint")
         ):
@@ -284,6 +300,8 @@ class ScheduledTaskJournal:
         }
         if row.get("weekdays") is not None:
             result["weekdays"] = row["weekdays"]
+        if row.get("monthly_rule") is not None:
+            result["monthly_rule"] = row["monthly_rule"]
         if row.get("missed_run_policy") is not None:
             result["missed_run_policy"] = row["missed_run_policy"]
         result["run_now_pending"] = row.get("regular_run_at") is not None and row["state"] in {

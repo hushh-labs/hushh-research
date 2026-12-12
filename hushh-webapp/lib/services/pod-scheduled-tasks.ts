@@ -30,15 +30,21 @@ export function areScheduledTasksAvailable(): boolean {
 const SCHEDULE_REPEATS = ["once", "daily", "weekly", "monthly"] as const;
 export const SCHEDULE_WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 export type ScheduleRepeat = (typeof SCHEDULE_REPEATS)[number];
+export type MonthlyRule = "last_day";
 export type MissedRunPolicy = "skip" | "run_latest_once";
 export type ScheduleRecurrence = {
   repeat: Exclude<ScheduleRepeat, "once">;
   weekdays?: number[];
+  monthlyRule?: MonthlyRule;
   missedRunPolicy?: MissedRunPolicy;
   endsAt: number;
 };
 export type ScheduledRun = { id?: string; state: string; started_at: number; finished_at?: number };
-export type ScheduledRunResult = { outcome: "completed" | "blocked"; summary: string };
+export type ScheduledRunResult = {
+  outcome: "completed" | "blocked";
+  summary: string;
+  checkpoint_notes?: { id: string; label: string; note: string }[];
+};
 export type PodActionScheduledPreview = {
   kind: "pod_action_review";
   version: 1;
@@ -193,6 +199,7 @@ export type ScheduledTask = {
     | "needs_review";
   repeat: ScheduleRepeat;
   weekdays?: number[];
+  monthly_rule?: MonthlyRule;
   missed_run_policy?: MissedRunPolicy;
   timezone: string;
   next_run_at: number;
@@ -210,6 +217,7 @@ export type ScheduledTasksStatus = {
   run_now_available?: boolean;
   reschedule_next_available?: boolean;
   recurrence_controls_available?: boolean;
+  monthly_last_day_available?: boolean;
   occurrence_options_available?: boolean;
   files_via_schedule?: boolean;
   tasks: ScheduledTask[];
@@ -257,6 +265,7 @@ function parseTask(value: unknown): ScheduledTask {
       "needs_review",
     ].includes(row.state) ||
     !SCHEDULE_REPEATS.includes(row.repeat) ||
+    (row.monthly_rule !== undefined && (row.repeat !== "monthly" || row.monthly_rule !== "last_day")) ||
     (row.missed_run_policy !== undefined && (
       row.repeat === "once" || !["skip", "run_latest_once"].includes(row.missed_run_policy)
     )) ||
@@ -297,6 +306,7 @@ function parseTask(value: unknown): ScheduledTask {
     state: row.state,
     repeat: row.repeat,
     ...(row.weekdays ? { weekdays: row.weekdays } : {}),
+    ...(row.monthly_rule ? { monthly_rule: row.monthly_rule } : {}),
     ...(row.missed_run_policy ? { missed_run_policy: row.missed_run_policy } : {}),
     timezone: row.timezone,
     next_run_at: row.next_run_at,
@@ -440,6 +450,7 @@ export class PodScheduledTasksClient {
       (body.run_now_available !== undefined && typeof body.run_now_available !== "boolean") ||
       (body.reschedule_next_available !== undefined && typeof body.reschedule_next_available !== "boolean") ||
       (body.recurrence_controls_available !== undefined && typeof body.recurrence_controls_available !== "boolean") ||
+      (body.monthly_last_day_available !== undefined && typeof body.monthly_last_day_available !== "boolean") ||
       (body.occurrence_options_available !== undefined && typeof body.occurrence_options_available !== "boolean") ||
       (body.files_via_schedule !== undefined && typeof body.files_via_schedule !== "boolean") ||
       (body.repeat_modes !== undefined && (!Array.isArray(body.repeat_modes) ||
@@ -458,6 +469,8 @@ export class PodScheduledTasksClient {
       ...(body.reschedule_next_available !== undefined ? { reschedule_next_available: body.reschedule_next_available } : {}),
       ...(body.recurrence_controls_available !== undefined
         ? { recurrence_controls_available: body.recurrence_controls_available } : {}),
+      ...(body.monthly_last_day_available !== undefined
+        ? { monthly_last_day_available: body.monthly_last_day_available } : {}),
       ...(body.occurrence_options_available !== undefined
         ? { occurrence_options_available: body.occurrence_options_available } : {}),
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
@@ -560,13 +573,15 @@ export class PodScheduledTasksClient {
         first_run_at: terms.runAt,
         repeat: terms.recurrence?.repeat ?? "once",
         ...(terms.recurrence?.weekdays ? { weekdays: terms.recurrence.weekdays } : {}),
+        ...(terms.recurrence?.monthlyRule ? { monthly_rule: terms.recurrence.monthlyRule } : {}),
         ...(terms.recurrence?.missedRunPolicy ? { missed_run_policy: terms.recurrence.missedRunPolicy } : {}),
         timezone: terms.timezone,
         authorization_expires_at: terms.expiresAt,
         confirmed: true,
       }),
     }, signal));
-    if (task.capability !== ONE_TASK_TEMPLATE) throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    if (task.capability !== ONE_TASK_TEMPLATE || task.monthly_rule !== terms.recurrence?.monthlyRule)
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
     return task;
   }
 
@@ -585,7 +600,14 @@ export class PodScheduledTasksClient {
         typeof result.summary !== "string" || !result.summary.trim() || result.summary.length > 2000) {
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
     }
-    return { outcome: result.outcome, summary: result.summary };
+    const notes = result.checkpoint_notes;
+    if (notes !== undefined && (!Array.isArray(notes) || notes.some((item) =>
+      !item || typeof item.id !== "string" || !/^gsbx_[A-Za-z0-9_-]{32}$/.test(item.id) ||
+      typeof item.label !== "string" || !item.label.trim() || Array.from(item.label).length > 80 ||
+      typeof item.note !== "string" || !item.note.trim() || Array.from(item.note).length > 500))) {
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    }
+    return { outcome: result.outcome, summary: result.summary, ...(notes ? { checkpoint_notes: notes } : {}) };
   }
 
   async reviewParkedRun(task: ScheduledTask, signal: AbortSignal): Promise<ScheduledApprovalReview> {
@@ -702,6 +724,7 @@ export class PodScheduledTasksClient {
             first_run_at: runAt,
             repeat: recurrence?.repeat ?? "once",
             ...(recurrence?.weekdays ? { weekdays: recurrence.weekdays } : {}),
+            ...(recurrence?.monthlyRule ? { monthly_rule: recurrence.monthlyRule } : {}),
             ...(recurrence?.missedRunPolicy ? { missed_run_policy: recurrence.missedRunPolicy } : {}),
             timezone,
             authorization_expires_at: recurrence?.endsAt ?? runAt + 86_400,
@@ -711,7 +734,7 @@ export class PodScheduledTasksClient {
         signal,
       ),
     );
-    if (task.capability !== FILE_ORGANIZATION_TEMPLATE)
+    if (task.capability !== FILE_ORGANIZATION_TEMPLATE || task.monthly_rule !== recurrence?.monthlyRule)
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
     return task;
   }

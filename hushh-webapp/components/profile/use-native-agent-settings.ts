@@ -11,7 +11,6 @@ import {
   isHostedAzureMigrationAvailable,
   isHostedPodTierUnderMaintenance,
   isOwnerCloudTarget,
-  isPooledSandboxSwitchAvailable,
   ownerCloudProvider,
 } from "@/lib/one/owner-cloud";
 import { AZURE_UPDATE_COPY, azureUpdatedLabel } from "@/lib/one/azure-update-outcome";
@@ -51,7 +50,8 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
       current.push(read("hosting-health", "Cloud health", cloudHostingHealthSentence(health.status)));
       if (health.needsPreviousReview) current.push(read("hosting-previous", "Previous cloud homes", "An earlier cloud may still hold resources. Review those resources before removing hosting; this check never deletes them automatically."));
     }
-    const pooledSwitchAvailable = isPooledSandboxSwitchAvailable();
+    const pooledSwitchAvailable =
+      process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED?.trim() !== "0";
     if (!pooledSwitchAvailable && isHostedAzureMigrationAvailable() && status?.state === "active" && (mode === "byoc" || (mode === "hussh_pods" && activeHostedProvider === "gcp"))) {
       current.push(read("hosting-move-azure", "Move to Hussh Pods · Microsoft Azure", website));
     }
@@ -66,17 +66,15 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
     sections.push({ id: "hosting-status-section", rows: current });
     const isPersonalSandboxActive = mode === "hussh_pods" && status?.deploymentTarget === "ace";
     const byocSelectable = isByocSelectableOnBuild();
-    const canChoose = (byocSelectable || mode === "byoc") && status?.featureEnabled === true && ["shared", "pending", "byoc", "unplaced", "hussh_pods"].includes(mode);
-    const canSwitchShared = mode === "unplaced" || mode === "hussh_pods";
+    const canChoose = (byocSelectable || mode === "byoc") && status?.featureEnabled === true && ["pending", "byoc", "unplaced", "hussh_pods"].includes(mode);
     const canSwitchSandbox = pooledSwitchAvailable && (
-      ["shared", "pending", "byoc", "unplaced"].includes(mode) ||
+      ["pending", "byoc", "unplaced"].includes(mode) ||
       (mode === "hussh_pods" && !isPersonalSandboxActive)
     );
-    const canChooseHosted = canSwitchSandbox || (!hostedUnderMaintenance && status?.featureEnabled === true && ["shared", "pending", "unplaced"].includes(mode));
+    const canChooseHosted = canSwitchSandbox || (!hostedUnderMaintenance && status?.featureEnabled === true && ["pending", "unplaced"].includes(mode));
     const podsLabel = pooledSwitchAvailable ? "Hussh Confidential Sandbox" : "Hussh Pods";
     sections.push({ id: "hosting-choices-section", title: "Hosting choices", rows: [
-      ...(!pooledSwitchAvailable ? [{ ...action("hosting-shared", "Hussh Shared", mode === "hussh_pods" ? model.switchToSharedHosting : model.chooseHosting, !canSwitchShared || busy), detail: mode === "byoc" ? "To switch, review and remove your current cloud below. Your Hussh account stays." : "Hussh runs and updates the shared service automatically.", ...(mode === "shared" ? { trailing: "Current" } : mode === "hussh_pods" ? { trailing: "Switch" } : {}) }] : []),
-      { ...(canChoose ? action("hosting-own-cloud", "Bring your own cloud", onOpenOwnCloud, busy) : read("hosting-own-cloud", "Bring your own cloud")), detail: !byocSelectable && mode !== "byoc" ? "Run in your own Google Cloud or Microsoft Azure project." : status && !status.featureEnabled ? "New cloud setup is temporarily unavailable. Your existing setup is unchanged." : "Agent One and device relay. You approve updates.", ...(mode === "byoc" ? { trailing: "Current" } : !byocSelectable ? { trailing: "Coming soon" } : status && !status.featureEnabled ? { trailing: "Unavailable" } : mode === "pending" ? { trailing: "Continue" } : ["shared", "hussh_pods"].includes(mode) ? { trailing: "Continue" } : {}) },
+      { ...(canChoose ? action("hosting-own-cloud", "Bring your own cloud", onOpenOwnCloud, busy) : read("hosting-own-cloud", "Bring your own cloud")), detail: !byocSelectable && mode !== "byoc" ? "Run in your own Google Cloud or Microsoft Azure project." : status && !status.featureEnabled ? "New cloud setup is temporarily unavailable. Your existing setup is unchanged." : "Agent One and device relay. You approve updates.", ...(mode === "byoc" ? { trailing: "Current" } : !byocSelectable ? { trailing: "Coming soon" } : status && !status.featureEnabled ? { trailing: "Unavailable" } : mode === "pending" || mode === "hussh_pods" ? { trailing: "Continue" } : {}) },
       {
         ...(canChooseHosted ? action("hosting-pods", podsLabel, canSwitchSandbox ? () => model.switchToPersonalSandbox() : model.chooseHosting, busy) : read("hosting-pods", podsLabel, isPersonalSandboxActive || pooledSwitchAvailable ? "Isolated Confidential Sandbox on Google Cloud." : mode === "hussh_pods" ? (activeHostedProvider ? `Dedicated pod on ${HOSTED_POD_PROVIDER_LABELS[activeHostedProvider]}. You approve updates.` : "Your dedicated Hussh-hosted pod. You approve updates.") : hostedUnderMaintenance ? "Dedicated hosting is unavailable for new setups." : "Dedicated pod on Google Cloud.")),
         detail: isPersonalSandboxActive || pooledSwitchAvailable
@@ -98,7 +96,7 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
   } else {
     const summary = agentSettingsSummary(model);
     const current = [read("updates-status", "Status", summary.stateLabel)];
-    if (mode === "shared" || isPod) current.push(read("updates-version", "Current version", summary.versionLabel ?? "Unavailable"));
+    if (isPod) current.push(read("updates-version", "Current version", summary.versionLabel ?? "Unavailable"));
     if (summary.release && update.available) current.push(read("updates-new-version", "New version", releaseLabel(summary.release.version, summary.release.releasedAt)));
     const stage = updateProgressStage(update);
     if (isPod && !summary.isPersonalSandbox && stage !== null) current.push({ ...read("updates-progress", "Update progress", summary.stateLabel), progress: { value: stage, total: 4 } });

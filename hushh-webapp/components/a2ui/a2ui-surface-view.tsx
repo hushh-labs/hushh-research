@@ -522,7 +522,11 @@ function SurfaceNode({
       );
     case "FinancePortfolioUpload":
       return financeActionOfferId ? (
-        <FinancePortfolioUploadCard offerId={financeActionOfferId} allowUpload />
+        <FinancePortfolioUploadCard
+          offerId={financeActionOfferId}
+          allowUpload
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
+        />
       ) : (
         <RowDescription>Portfolio upload offered.</RowDescription>
       );
@@ -531,7 +535,9 @@ function SurfaceNode({
         <FinanceStockPreviewCard
           ticker={node.ticker}
           allowStart={Boolean(onConfirmFinanceAnalysis)}
+          defaultOpen={Boolean(onConfirmFinanceAnalysis)}
           onConfirm={onConfirmFinanceAnalysis}
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
         />
       );
     case "MarketSnapshot":
@@ -548,7 +554,12 @@ function SurfaceNode({
       );
     case "SavedPortfolio":
       return portfolioConversationId ? (
-        <FinancePortfolioCard section={node.section} conversationId={portfolioConversationId} />
+        <FinancePortfolioCard
+          section={node.section}
+          conversationId={portfolioConversationId}
+          defaultOpen={node.section !== "sources"}
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
+        />
       ) : (
         <RowDescription>Saved portfolio requested.</RowDescription>
       );
