@@ -12,9 +12,12 @@ export type ChatPlanningOutcome =
   | { kind: "goal"; state: "saved"; goalId: string }
   | { kind: "goal"; state: "dismissed" }
   | { kind: "files"; state: "dismissed" }
-  | { kind: "files"; state: "scheduled" | "running" | "completed"; taskId: string };
+  | { kind: "files" | "schedule"; state: "scheduled" | "running" | "completed"; taskId: string }
+  | { kind: "schedule_view"; taskId?: string }
+  | { kind: "schedule_control"; state: "paused" | "scheduled" | "pending_delivery"; taskId: string };
 
 export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome }) {
+  if (outcome.kind === "schedule_view") return null;
   if (outcome.kind === "goal") return (
     <p className="my-2 flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
       <span>{outcome.state === "saved" ? "Goal saved" : "Goal proposal dismissed"}</span>
@@ -23,7 +26,11 @@ export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome 
       ) : null}
     </p>
   );
-  const label = { dismissed: "File schedule dismissed", scheduled: "File organization scheduled",
+  const label = outcome.kind === "schedule_control"
+    ? { paused: "Run paused", scheduled: "Run resumed", pending_delivery: "Resuming run. Delivery is pending." }[outcome.state]
+    : outcome.kind === "schedule"
+    ? { scheduled: "Run scheduled", running: "Run started", completed: "Run completed" }[outcome.state]
+    : { dismissed: "File schedule dismissed", scheduled: "File organization scheduled",
         running: "File run started", completed: "File run completed" }[outcome.state];
   const href = "taskId" in outcome
     ? scheduledTaskHref(outcome.taskId) : ROUTES.ONE_TASKS;

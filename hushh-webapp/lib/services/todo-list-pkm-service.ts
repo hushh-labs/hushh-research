@@ -13,6 +13,7 @@
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import {
   PkmWriteCoordinator,
+  PkmWriteReviewConflict,
   type PkmWriteCoordinatorResult,
 } from "@/lib/services/pkm-write-coordinator";
 import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
@@ -545,12 +546,14 @@ async function write(
       };
     },
   });
-  if (projectedDomain) {
+  if (projectedDomain && saved.success) {
     const snapshot = projectedDomain;
     void import("@/lib/services/pod-goals-plan-sync")
-      .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
-        syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot }),
-      )
+      .then(({ syncGoalsPlanToPodCustodyBestEffort }) => {
+        if (!isCurrent || isCurrent()) {
+          return syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot });
+        }
+      })
       .catch(() => undefined);
   }
   return saved;
@@ -876,6 +879,8 @@ export const TodoListPkmService = {
     params: TodoWriteParams & {
       task: TodoItem;
       status: Exclude<TodoStatus, "deleted">;
+      expectedRevision?: number;
+      isCurrent?: () => boolean;
     },
   ) {
     const updatedAt = new Date().toISOString();
@@ -884,9 +889,13 @@ export const TodoListPkmService = {
       "one_todo_list_owner_confirmed_status",
       `one_todo_list:status:${params.task.id}:${params.status}:${updatedAt}`,
       (current) => {
-        const latest =
-          current.tasks.find((task) => task.id === params.task.id) ??
-          (params.task.type === "automatic" ? params.task : null);
+        const persisted = current.tasks.find((task) => task.id === params.task.id);
+        if (params.expectedRevision !== undefined && (
+          !persisted || persisted.status === "deleted" || persisted.revision !== params.expectedRevision
+        )) {
+          throw new PkmWriteReviewConflict("This task changed. Refresh it before trying again.");
+        }
+        const latest = persisted ?? (params.task.type === "automatic" ? params.task : null);
         if (!latest || latest.status === "deleted") return current.tasks;
         const next = {
           ...latest,
@@ -902,6 +911,8 @@ export const TodoListPkmService = {
             )
           : [next, ...current.tasks];
       },
+      undefined,
+      params.isCurrent,
     );
   },
 

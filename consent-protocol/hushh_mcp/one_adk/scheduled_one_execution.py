@@ -288,7 +288,10 @@ class _Segment:
             owner_user_id=self.owner.owner,
             background=True,
         )
-        goals_text = format_pod_goals_grounding(goals_plan)
+        goal_id = self.lease.claimed["terms"].get("goal_id")
+        goals_text = format_pod_goals_grounding(goals_plan, goal_id=goal_id)
+        if goal_id and not goals_text:
+            raise ScheduleRefused("SCHEDULE_GOAL_LINK_UNAVAILABLE")
         if goals_text:
             grounding_parts.append(goals_text)
 

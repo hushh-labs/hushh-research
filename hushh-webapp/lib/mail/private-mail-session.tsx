@@ -21,9 +21,15 @@ export const MAX_MAIL_ACCOUNTS = 3;
 const INVENTORY_RETRY_MS = [2_000, 6_000, 15_000] as const;
 
 /** What One shows is checked again this long after the last check, on its own, while the screen is open. */
-const BRIEF_FRESH_MS = 2 * 60_000;
+const BRIEF_FRESH_MS = 60_000;
 /** How often an open screen asks whether a check is due. A check that is not due costs nothing. */
-const BRIEF_POLL_MS = 30_000;
+const BRIEF_POLL_MS = 15_000;
+/**
+ * A conversation whose first reading was rejected is read again by the private agent after a short
+ * pause (45 seconds, then 3 minutes). The screen asks again just after, rather than waiting for the
+ * next scheduled check, so the card appears as soon as it is verified.
+ */
+const RECOVERY_RECHECK_MS = 50_000;
 /** A scan that paused to save its place carries on at once. */
 const CONTINUE_SCAN_MS = 250;
 /** Pauses in a row that read nothing new before the owner is told the check is stuck. */
@@ -393,11 +399,12 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
     let retryTimer: number | undefined;
     const update = (force = false) => {
       if (pending || !current()) return;
-      window.clearTimeout(retryTimer);
       if (!force && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
+        // Not due: a quiet poll never cancels a check already waiting for its moment.
         summarize(false, false);
         return;
       }
+      window.clearTimeout(retryTimer);
       pending = true;
       summarize(true, false);
       const chosen = windowChoice.current.get(briefScope);
@@ -449,6 +456,8 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
         checkedAt.current.set(briefScope, Date.now());
         setSaved(old => ({ ...old, [briefScope]: { ...old[briefScope], brief } }));
         summarize(false, false);
+        // A conversation still being verified is looked at again shortly, not at the next scheduled check.
+        if (brief.verification?.recovering) retryTimer = window.setTimeout(() => update(true), RECOVERY_RECHECK_MS);
       }).catch(() => {
         if (!current()) return;
         const pause = BRIEF_RETRY_MS[failedScans];

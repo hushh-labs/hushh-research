@@ -444,3 +444,125 @@ def test_a_notice_from_a_no_reply_address_is_never_a_request_for_a_reply():
     checked = _verify(rows, [item])
     assert checked["attention"] == [] and checked["rejected"] == {"role_asker_is_automated": 1}
     assert "role_asker_is_automated" in mail_overview_brief.CORRECTION_TEXT
+
+
+# --- a card with several requests says all of them; a person is named the way the owner knows them ----------
+
+TWO_ASKS = "Hi, please send the vendor report by 11 Dec and the budget deck by 14 Dec."
+
+
+def _two_requests(rows_text=TWO_ASKS):
+    rows = [_row("m1", text=rows_text, name="Priya", subject="Vendor report and budget deck")]
+    first = _item(
+        "Send the vendor report",
+        "Priya needs the report.",
+        "please send the vendor report by 11 Dec",
+        due={"date": "2026-12-11", "date_text": "11 Dec", "role": "needed_by"},
+    )
+    second = _item(
+        "Send the budget deck",
+        "Priya needs the deck.",
+        "the budget deck by 14 Dec",
+        due={"date": "2026-12-14", "date_text": "14 Dec", "role": "needed_by"},
+    )
+    return _verify(rows, [first, second])
+
+
+def test_a_card_with_two_requests_names_both_in_its_title_and_its_summary_from_the_rows_it_lists():
+    (card,) = _two_requests()["attention"]
+    shown = mail_card_copy.finish_card(card, today=date(2026, 12, 10))
+    assert [row["title"] for row in shown["obligations"]] == [
+        "Send the vendor report",
+        "Send the budget deck",
+    ]
+    assert shown["title"] == "Send vendor report and budget deck"
+    assert "vendor report" in shown["summary"] and "budget deck" in shown["summary"]
+    assert "11 December" in shown["summary"] and "14 December" in shown["summary"]
+    assert not mail_card_copy.has_amount(shown["title"] + shown["summary"])
+    assert not mail_card_copy.has_relative_day(shown["title"])
+
+
+def test_a_date_that_has_passed_is_overdue_as_of_the_day_the_card_is_read_not_the_day_it_was_written():
+    (card,) = _two_requests()["attention"]
+    early = mail_card_copy.finish_card(card, today=date(2026, 12, 10))["summary"]
+    late = mail_card_copy.finish_card(card, today=date(2026, 12, 12))["summary"]
+    assert "overdue" not in early
+    assert "(due 11 December, overdue)" in late and "by 14 December" in late
+    assert "overdue" not in mail_card_copy.finish_card(card, today=date(2026, 12, 12))["title"]
+    # Read two days later again: the 14th is now overdue as well. Nothing stored was rewritten.
+    later = mail_card_copy.finish_card(card, today=date(2026, 12, 15))["summary"]
+    assert later.count("overdue") == 2
+
+
+def test_a_card_with_one_open_request_keeps_the_words_it_was_given():
+    rows = [
+        _row("m1", text="Please pay invoice INV-9 for Rs. 8,400 by 15 Dec.", name="Acme Billing")
+    ]
+    item = _item(
+        "Pay the invoice",
+        "Acme needs payment.",
+        "Please pay invoice INV-9 for Rs. 8,400 by 15 Dec.",
+        due={"date": "2026-12-15", "date_text": "15 Dec", "role": "needed_by"},
+    )
+    (card,) = _verify(rows, [item])["attention"]
+    assert mail_card_copy.finish_card(card, today=date(2026, 12, 12))["title"] == "Pay the invoice"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Confirm meeting with Dr. Meera Nair", "Confirm meeting with Meera"),
+        ("Prof. Arjun Mehta asks you to confirm", "Arjun asks you to confirm"),
+        ("Mrs Rao Iyer sent it", "Rao sent it"),
+        ("Hi Mr Singh", "Hi Mr Singh"),  # a surname alone: the title is what makes it polite
+        ("Please don't miss the call", "Please don't miss the call"),
+        ("Ask Sir Home to wait", "Ask Sir Home to wait"),
+    ],
+)
+def test_a_title_before_a_name_is_dropped_and_ordinary_words_are_left_alone(text, expected):
+    assert mail_card_copy.without_honorific(text) == expected
+
+
+def test_a_title_the_model_wrote_with_an_honorific_is_shown_with_the_first_name_only():
+    rows = [
+        _row(
+            "m1",
+            text="Could you confirm our meeting on 14 Dec at 10:00? Regards, Dr. Meera Nair",
+            name="Dr. Meera Nair",
+        )
+    ]
+    item = _item(
+        "Confirm meeting with Dr. Meera Nair on 14 Dec",
+        "Dr. Meera Nair asks you to confirm.",
+        "Could you confirm our meeting on 14 Dec at 10:00?",
+        due={"date": "2026-12-14", "date_text": "14 Dec", "role": "needed_by"},
+    )
+    (card,) = _verify(rows, [item])["attention"]
+    assert card["title"] == "Confirm meeting with Meera on 14 Dec"
+    assert "Dr." not in card["reason"] and "Dr." not in card["summary"]
+
+
+def test_joined_titles_drop_their_dates_before_they_are_cut():
+    joined = mail_card_copy.join_titles(
+        ["Send Atlas demo slides by 16 Dec", "Reschedule missed Atlas demo"]
+    )
+    assert joined == "Send Atlas demo slides and reschedule missed Atlas demo"
+    assert len(joined) <= 60
+
+
+def test_a_card_saved_with_a_title_before_a_name_is_shown_without_it():
+    saved = {
+        "title": "Confirm meeting with Dr. Meera Nair on 14 Dec",
+        "reason": "Dr. Meera Nair asks you to confirm.",
+        "summary": "Prof. Arjun Mehta asks you to confirm the workshop on 20 Dec.",
+        "person": "Dr. Meera Nair",
+        "obligations": [{"title": "Reply to Prof. Arjun Mehta", "status": "open"}],
+    }
+    shown = mail_card_copy.finish_card(saved)
+    assert shown["title"] == "Confirm meeting with Meera on 14 Dec"
+    assert shown["reason"] == "Meera asks you to confirm."
+    assert shown["summary"] == "Arjun asks you to confirm the workshop on 20 Dec."
+    assert shown["obligations"][0]["title"] == "Reply to Arjun"
+    assert saved["title"].startswith(
+        "Confirm meeting with Dr."
+    )  # what was saved is never rewritten

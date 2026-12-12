@@ -32,43 +32,36 @@ export const ONE_PERSONA_THINKING_PHRASES = [
   ONE_TURN_PHASE_LABELS.thinking,
 ] as const;
 
+/**
+ * The chat shows only three dots while a turn loads. What One is doing is
+ * named once, beside the mascot at the top of the chat, so the same words never
+ * appear in both places. The phase or label stays available to screen readers.
+ */
 export function OneThinkingIndicator({
   phase = "thinking",
   label,
-  hideLabel = false,
   className,
 }: {
   phase?: OneTurnPendingPhase;
   label?: string | null;
+  /** Kept for existing callers: the label is never drawn in the transcript. */
   hideLabel?: boolean;
   className?: string;
 }) {
   const explicitLabel =
     typeof label === "string" && label.trim().length > 0 ? label.trim() : null;
-  const fallbackLabel = ONE_TURN_PHASE_LABELS[phase];
-  const showVisibleLabel = !hideLabel;
-  const accessibleLabel = explicitLabel ?? fallbackLabel;
+  const accessibleLabel = explicitLabel ?? ONE_TURN_PHASE_LABELS[phase];
 
   return (
     <span
       data-testid="one-thinking-indicator"
       data-turn-phase={phase}
-      className={cn(
-        "inline-flex items-center gap-2 py-0.5 text-[12.5px] font-medium leading-5 tracking-[-0.01em] text-muted-foreground",
-        className,
-      )}
+      className={cn("inline-flex h-6 items-center gap-1.5 py-0.5", className)}
     >
-      <span
-        aria-hidden="true"
-        className="size-1.5 shrink-0 rounded-full bg-foreground/45 motion-safe:animate-pulse"
-      />
-      {showVisibleLabel ? (
-        <span className="one-thinking-shimmer-text">
-          {accessibleLabel}
-        </span>
-      ) : (
-        <span className="sr-only">{accessibleLabel}</span>
-      )}
+      <span aria-hidden="true" className="one-typing-rhythm-dot" />
+      <span aria-hidden="true" className="one-typing-rhythm-dot" />
+      <span aria-hidden="true" className="one-typing-rhythm-dot" />
+      <span className="sr-only">{accessibleLabel}</span>
     </span>
   );
 }

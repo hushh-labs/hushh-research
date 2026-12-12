@@ -269,6 +269,9 @@ def test_the_first_pause_is_short_and_grows_with_each_failed_attempt():
         UNVERIFIED_RETRY_STEPS[2],
         UNVERIFIED_RETRY_STEPS[2],
     ]
+    # Short means short: the owner is waiting for a card that was rejected once, not for ten minutes.
+    assert UNVERIFIED_RETRY_STEPS[0] <= 60 and UNVERIFIED_RETRY_STEPS[1] <= 5 * 60
+    assert UNVERIFIED_RETRY_STEPS[-1] == 6 * 3600
     # A conversation that needs messages that cannot be shown to the model is not retried soon.
     assert retry_delay(1, ("need_earlier",)) == UNVERIFIED_RETRY_STEPS[-1]
 
