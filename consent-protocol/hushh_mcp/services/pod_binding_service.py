@@ -363,6 +363,10 @@ class PodBindingService:
             row, device_id
         ):
             return None
+        if _clean(record.get("role")) == "app" and not set(APP_SCOPES).issubset(
+            set(record.get("scopes") or [])
+        ):
+            return None
         return {
             **record["envelope"],
             "version": int(record.get("version") or 0),

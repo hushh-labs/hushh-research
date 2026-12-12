@@ -3706,7 +3706,6 @@ export function AgentChatWorkspace({
     setComposerExpanded(false);
     setIsLoadingHistory(false);
     setWalletWidgets([]);
-    setBrowserTaskAnchors({});
     setPendingAppAction(null);
     setAppActionBusy(false);
     setPendingSpecialistDirective(null);
@@ -5861,7 +5860,6 @@ export function AgentChatWorkspace({
       setEmailDraftAnchorMessageId(null);
       setEmailDeliveryHistory([]);
       setWalletWidgets([]);
-      setBrowserTaskAnchors({});
       setPendingSpecialistDirective(null);
       setSpecialistBusy(false);
     },
@@ -8340,7 +8338,13 @@ export function AgentChatWorkspace({
             patchTurnSessionState({ nativeVisual: {
               assistantMessageId, surfaces: output.surfaces, complete: output.status === "complete",
             } });
-            updateMessage(assistantMessageId, (message) => ({ ...message, text: outputText }));
+            updateMessage(assistantMessageId, (message) => ({
+              ...message,
+              text: outputText,
+              ...(output.surfaces.size > 0
+                ? { nativeSurfaces: new Map(output.surfaces) }
+                : {}),
+            }));
           },
           onContextUsage: (usage) => {
             void chatMemory.recordUsage({ requestId: usage.modelCallId, inputTokens: usage.inputTokens }).catch(() => undefined);
@@ -10938,7 +10942,17 @@ export function AgentChatWorkspace({
     return true;
   };
   const handleComposerPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    if (captureComposerPaste(event.clipboardData.getData("text"), event.currentTarget.selectionStart, event.currentTarget.selectionEnd)) event.preventDefault();
+      const pastedFiles = Array.from(event.clipboardData?.files ?? []);
+      if (pastedFiles.length > 0) {
+        event.preventDefault();
+        if (!isVaultUnlocked) {
+          setVaultDialogOpen(true);
+          return;
+        }
+        handleSelectLocalFiles(pastedFiles, "device");
+        return;
+      }
+      if (captureComposerPaste(event.clipboardData.getData("text"), event.currentTarget.selectionStart, event.currentTarget.selectionEnd)) event.preventDefault();
   };
 
   const editLongPromptAttachment = (text: string) => {
@@ -14084,7 +14098,11 @@ export function AgentChatWorkspace({
                       conversationId={conversationId}
                       vaultKey={vaultKey}
                       vaultOwnerToken={vaultOwnerToken}
-                      nativeSurfaces={liveNativeVisual?.assistantMessageId === message.id ? liveNativeVisual.surfaces : undefined}
+                      nativeSurfaces={
+                        liveNativeVisual?.assistantMessageId === message.id
+                          ? liveNativeVisual.surfaces
+                          : message.nativeSurfaces
+                      }
                       allowNativeFinanceActions={liveNativeVisual?.assistantMessageId === message.id &&
                         liveNativeVisual.complete && message.id === latestTranscriptMessageId}
                       allowFinancePreviewStart={message.id === latestTranscriptMessageId}

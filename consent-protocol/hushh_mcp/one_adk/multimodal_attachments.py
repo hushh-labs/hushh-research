@@ -229,7 +229,7 @@ class PodMultimodalAttachmentPlugin(BasePlugin):
     ) -> None:
         super().__init__(name=name)
         self._loader = loader or _default_load_from_pod_files
-        self._materialized_invocations: set[str] = set()
+        self._materialized_invocations: dict[str, list[genai_types.Part]] = {}
 
     async def before_model_callback(
         self,
@@ -245,9 +245,6 @@ class PodMultimodalAttachmentPlugin(BasePlugin):
             return None
 
         invocation_id = str(getattr(callback_context, "invocation_id", "") or "")
-        if invocation_id and invocation_id in self._materialized_invocations:
-            return None
-
         contents = getattr(llm_request, "contents", None)
         if not contents:
             return None
@@ -258,6 +255,23 @@ class PodMultimodalAttachmentPlugin(BasePlugin):
                 target_content = content
                 break
         if target_content is None:
+            return None
+
+        # In Google ADK 2.15, `llm_request.contents` is rebuilt from `session.events`
+        # on every model step inside the same invocation (e.g. after `load_skill` or
+        # `get_current_time`). Re-attach cached parts when rebuilt, while keeping
+        # same-instance invocation idempotent.
+        if invocation_id and invocation_id in self._materialized_invocations:
+            cached_parts = self._materialized_invocations[invocation_id]
+            if cached_parts:
+                existing_parts = list(getattr(target_content, "parts", None) or [])
+                marker_text = getattr(cached_parts[0], "text", None)
+                already_present = bool(
+                    marker_text
+                    and any(getattr(p, "text", None) == marker_text for p in existing_parts)
+                )
+                if not already_present:
+                    target_content.parts = existing_parts + list(cached_parts)
             return None
 
         owner_id = str(state.get("hussh:user_id") or "")
@@ -288,8 +302,26 @@ class PodMultimodalAttachmentPlugin(BasePlugin):
                 )
                 continue
 
-            if lane == "perception" and (mime_type.startswith("image/") or native_media_ok):
-                part = genai_types.Part.from_bytes(data=raw_bytes, mime_type=mime_type)
+            is_supported_perception_image = (
+                mime_type.startswith("image/") and mime_type != "image/svg+xml"
+            )
+            if lane == "perception" and (is_supported_perception_image or native_media_ok):
+                effective_mime = mime_type
+                effective_bytes = raw_bytes
+                if mime_type in {"image/bmp", "image/x-ms-bmp", "image/tiff"}:
+                    try:
+                        import io
+
+                        from PIL import Image
+
+                        with Image.open(io.BytesIO(raw_bytes)) as img:
+                            buf = io.BytesIO()
+                            img.convert("RGB").save(buf, format="JPEG", quality=88)
+                            effective_bytes = buf.getvalue()
+                            effective_mime = "image/jpeg"
+                    except Exception:
+                        pass
+                part = genai_types.Part.from_bytes(data=effective_bytes, mime_type=effective_mime)
                 save_artifact = getattr(callback_context, "save_artifact", None)
                 if callable(save_artifact):
                     try:
@@ -326,7 +358,8 @@ class PodMultimodalAttachmentPlugin(BasePlugin):
             existing_parts = list(getattr(target_content, "parts", None) or [])
             target_content.parts = existing_parts + injected_parts
         if invocation_id:
-            self._materialized_invocations.add(invocation_id)
-            if len(self._materialized_invocations) > 256:
-                self._materialized_invocations.clear()
+            self._materialized_invocations[invocation_id] = list(injected_parts)
+            if len(self._materialized_invocations) > 32:
+                oldest_key = next(iter(self._materialized_invocations))
+                self._materialized_invocations.pop(oldest_key, None)
         return None

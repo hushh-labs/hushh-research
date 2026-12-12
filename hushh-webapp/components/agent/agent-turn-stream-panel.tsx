@@ -632,10 +632,53 @@ export function AgentTurnStreamPanel({
 
   const liveMailActionId = latestMailQuickActionId(experienceItems);
 
-  // One's lead-in ("I'll ask Kushal. Here's what I'd request:") reads before
-  // the ask card it introduces, the way a person talks.
-  const leadsIntoConsentCard = experienceItems.some(({ experience }) =>
-    CONSENT_ASK_EXPERIENCE_TYPES.has(experience.type));
+  // Deduplicate live nativeSurfaces against structuredExperiences (by surfaceId and
+  // by surfaceKind+provider signature) so auto-projected + explicit A2UI cards never double-mount.
+  const experienceSurfaceIds = new Set<string>();
+  const experienceSurfaceSignatures = new Set<string>();
+  for (const { experience } of experienceItems) {
+    if (experience.type === "one.a2ui_surface.v1") {
+      experienceSurfaceIds.add(experience.surfaceId);
+      const kind = typeof experience.surface.dataModel?.surfaceKind === "string"
+        ? experience.surface.dataModel.surfaceKind
+        : "";
+      const prov = typeof experience.surface.dataModel?.provider === "string"
+        ? experience.surface.dataModel.provider
+        : "";
+      if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}`);
+    }
+  }
+  const seenNativeSignatures = new Set<string>();
+  const dedupedNativeSurfaces = nativeSurfaces
+    ? [...nativeSurfaces].filter(([id, surface]) => {
+        if (experienceSurfaceIds.has(id)) return false;
+        const kind = typeof surface.dataModel?.surfaceKind === "string"
+          ? surface.dataModel.surfaceKind
+          : "";
+        const prov = typeof surface.dataModel?.provider === "string"
+          ? surface.dataModel.provider
+          : "";
+        const rootComp = surface.components.get("root")?.component ?? "";
+        const sig = kind ? `${kind}:${prov}` : rootComp !== "SurfaceCard" ? `root:${rootComp}` : "";
+        if (sig) {
+          if (experienceSurfaceSignatures.has(sig) || seenNativeSignatures.has(sig)) {
+            return false;
+          }
+          seenNativeSignatures.add(sig);
+        }
+        return true;
+      })
+    : [];
+
+  // One's lead-in ("I'll ask Kushal. Here's what I'd request:" or 1-2 sentence
+  // executive takeaway) reads before the visual card it introduces.
+  const hasA2uiCard =
+    dedupedNativeSurfaces.length > 0 ||
+    experienceItems.some(({ experience }) => experience.type === "one.a2ui_surface.v1");
+  const leadsIntoConsentCard =
+    hasA2uiCard ||
+    experienceItems.some(({ experience }) =>
+      CONSENT_ASK_EXPERIENCE_TYPES.has(experience.type));
 
   const showElapsedLabel =
     isStreaming &&
@@ -667,9 +710,9 @@ export function AgentTurnStreamPanel({
       responseText={responseText}
       response={response}
       structuredContent={
-        experienceItems.length > 0 || nativeSurfaces?.size ? (
+        experienceItems.length > 0 || dedupedNativeSurfaces.length > 0 ? (
           <div className="space-y-3">
-            {nativeSurfaces && [...nativeSurfaces].map(([id, surface]) => (
+            {dedupedNativeSurfaces.map(([id, surface]) => (
               <A2uiSurfaceView key={id} surfaceId={id} surface={surface}
                 allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
                 financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError

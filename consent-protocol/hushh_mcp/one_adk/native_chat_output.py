@@ -277,7 +277,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 else "connected"
                 if (
                     payload.get("connected") is True
-                    or status in {"ok", "api_available", "connected"}
+                    or status in {"ok", "api_available", "connected", "manage_available"}
+                    or (status == "setup_available" and bool(saved))
                 )
                 else "connect_required"
             )
@@ -417,8 +418,21 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "proposal_ready",
             "staged",
         }:
+            from hushh_mcp.one_adk.morphy_a2ui import format_human_a2ui_datetime
+
+            raw_directive = payload.get("directive")
+            raw_directive_payload = (
+                raw_directive.get("payload") if isinstance(raw_directive, dict) else None
+            )
+            directive_payload: dict[str, Any] = (
+                raw_directive_payload if isinstance(raw_directive_payload, dict) else {}
+            )
             raw_proposal = payload.get("proposal") or payload.get("plan")
-            proposal: dict[str, Any] = raw_proposal if isinstance(raw_proposal, dict) else payload
+            proposal: dict[str, Any] = raw_proposal if isinstance(raw_proposal, dict) else {}
+            raw_current_event = proposal.get("current_event")
+            current_event: dict[str, Any] = (
+                raw_current_event if isinstance(raw_current_event, dict) else {}
+            )
             action: Any = (
                 "cancel"
                 if "cancellation" in tool_name
@@ -426,23 +440,86 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 if "reschedule" in tool_name
                 else "create"
             )
-            ev_title = str(proposal.get("title") or proposal.get("summary") or "Calendar event")
+            ev_title = str(
+                directive_payload.get("title")
+                or proposal.get("title")
+                or proposal.get("summary")
+                or current_event.get("title")
+                or current_event.get("summary")
+                or "Calendar event"
+            )
+            start_source = (
+                directive_payload.get("startAt")
+                or proposal.get("start_at")
+                or proposal.get("start_date")
+                or proposal.get("start")
+                or current_event.get("local_start_at")
+                or current_event.get("start")
+            )
+            end_source = (
+                directive_payload.get("endAt")
+                or proposal.get("end_at")
+                or proposal.get("end_date")
+                or proposal.get("end")
+                or current_event.get("local_end_at")
+                or current_event.get("end")
+            )
+            all_day = bool(proposal.get("all_day") or directive_payload.get("allDay"))
+            formatted_start = format_human_a2ui_datetime(start_source, all_day_hint=all_day)
+            formatted_end = format_human_a2ui_datetime(end_source, all_day_hint=all_day)
+            if formatted_start and " · " in formatted_start:
+                s_date, s_time = formatted_start.split(" · ", 1)
+            else:
+                s_date, s_time = formatted_start or "", ""
+            e_time = (
+                formatted_end.split(" · ", 1)[1] if formatted_end and " · " in formatted_end else ""
+            )
             date_lbl = str(
                 proposal.get("date")
-                or proposal.get("start_date")
-                or str(proposal.get("start") or "")[:10]
+                or s_date
+                or format_human_a2ui_datetime(proposal.get("start_date"), all_day_hint=False)
                 or "Scheduled date"
             )
             window_lbl = str(
                 proposal.get("time_window")
                 or proposal.get("window")
-                or f"{proposal.get('start_time', '')} - {proposal.get('end_time', '')}".strip(" -")
-                or str(proposal.get("start") or "Scheduled time")[:25]
+                or (
+                    "All day"
+                    if all_day
+                    else f"{s_time} - {e_time}".strip(" -")
+                    if s_time
+                    else f"{proposal.get('start_time', '')} - {proposal.get('end_time', '')}".strip(
+                        " -"
+                    )
+                )
+                or "Scheduled time"
             )
-            dur_lbl = str(proposal.get("duration") or proposal.get("duration_label") or "Event")
-            guests = proposal.get("attendees") or proposal.get("guests")
+            dur_minutes = proposal.get("duration_minutes") or directive_payload.get(
+                "durationMinutes"
+            )
+            dur_lbl = str(
+                proposal.get("duration")
+                or proposal.get("duration_label")
+                or (
+                    f"{int(dur_minutes)} min"
+                    if isinstance(dur_minutes, (int, float)) and dur_minutes > 0
+                    else ""
+                )
+                or ("All day" if all_day else "Event")
+            )
+            guests = (
+                directive_payload.get("attendees")
+                or proposal.get("attendees")
+                or proposal.get("guests")
+            )
             guests_str = (
-                ", ".join(str(g) for g in guests if str(g).strip())
+                ", ".join(
+                    str(g.get("email") or g.get("displayName") or "" if isinstance(g, dict) else g)
+                    for g in guests
+                    if str(
+                        g.get("email") or g.get("displayName") or "" if isinstance(g, dict) else g
+                    ).strip()
+                )
                 if isinstance(guests, list)
                 else (str(guests) if guests else None)
             )
@@ -456,7 +533,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     duration_label=dur_lbl,
                     attendees_summary=guests_str,
                     location_or_meet=str(
-                        proposal.get("location")
+                        directive_payload.get("location")
+                        or proposal.get("location")
                         or (
                             "Google Meet"
                             if proposal.get("conference") or proposal.get("add_meet")
@@ -465,7 +543,12 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     )
                     or None,
                     conflict_summary=str(conflict) if conflict else None,
-                    proposal_id=str(proposal.get("proposal_id") or proposal.get("id") or "")
+                    proposal_id=str(
+                        directive_payload.get("proposalId")
+                        or proposal.get("proposal_id")
+                        or proposal.get("id")
+                        or ""
+                    )
                     or None,
                 )
             ]
@@ -529,11 +612,16 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name == POD_SCHEDULE_TOOL:
+            from hushh_mcp.one_adk.morphy_a2ui import format_human_a2ui_datetime
+
             sched = pod_schedule_proposal_from_result(payload)
             if sched:
                 cadence = str(sched["repeat"]).capitalize()
                 if sched.get("run_at"):
-                    cadence = f"{cadence} · {sched['run_at'][:16]}"
+                    human_run = (
+                        format_human_a2ui_datetime(sched["run_at"]) or str(sched["run_at"])[:16]
+                    )
+                    cadence = f"{cadence} · {human_run}"
                 return [
                     build_schedule_proposal_surface(
                         title=sched["title"],
@@ -605,15 +693,15 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 surfaces_out: list[dict[str, Any]] = [
                     build_browser_live_preview_surface(
                         task_id=task_id,
-                        title=str(payload.get("title") or "Private Pod Browser"),
+                        title=str(payload.get("title") or "Private Browser"),
                         origin=str(
-                            payload.get("origin") or payload.get("url") or "https://sandbox.local"
+                            payload.get("origin") or payload.get("url") or "Private session"
                         ),
                         phase=phase,
                         status_text=str(
                             payload.get("status_text")
                             or payload.get("message")
-                            or "Working inside isolated Confidential Sandbox"
+                            or "Browsing privately for you"
                         ),
                     )
                 ]

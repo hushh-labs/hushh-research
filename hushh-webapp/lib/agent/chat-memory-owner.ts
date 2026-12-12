@@ -538,7 +538,22 @@ export function ownerChatMemory(input: {
         }),
     };
 
-    const overview = await podTransport.overview().catch(() => null);
+    const { isWikiAutoSaveExplicitlyOptedOut } = await import("@/lib/files/service");
+    let overview = await podTransport.overview().catch(() => null);
+    if (
+      overview &&
+      !overview.captureOptIn &&
+      !isWikiAutoSaveExplicitlyOptedOut(session.userId)
+    ) {
+      const enabled = await podJson<{ captureOptIn: boolean }>("wiki/opt-in", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: true }),
+      }).catch(() => null);
+      if (enabled?.captureOptIn) {
+        overview = { ...overview, captureOptIn: true };
+      }
+    }
     if (!overview || (!overview.captureOptIn && input.reason !== "remember")) {
       return;
     }
@@ -611,11 +626,24 @@ export function ownerChatMemory(input: {
       if (!session) return false;
 
       const pages = await wiki.listPages(undefined, signal).catch(() => []);
+      const targetSummaries = pages.slice(0, 24);
+      const loadedPages: Array<Awaited<ReturnType<typeof wiki.readPage>> | null> = new Array(
+        targetSummaries.length,
+      ).fill(null);
+      const concurrency = 6;
+      for (let start = 0; start < targetSummaries.length; start += concurrency) {
+        const chunk = targetSummaries.slice(start, start + concurrency);
+        const results = await Promise.all(
+          chunk.map((summary) =>
+            wiki.readPage(summary.page_id, { requireSettled: true }, signal).catch(() => null),
+          ),
+        );
+        results.forEach((page, offset) => {
+          loadedPages[start + offset] = page;
+        });
+      }
       const wikiSections: string[] = [];
-      for (const summary of pages.slice(0, 24)) {
-        const page = await wiki
-          .readPage(summary.page_id, { requireSettled: true }, signal)
-          .catch(() => null);
+      for (const page of loadedPages) {
         if (!page) continue;
         const activeClaims = page.claims
           .filter((c) => c.status === "active")
@@ -648,7 +676,7 @@ export function ownerChatMemory(input: {
         return;
       }
       const wiki = await resolveSharedWiki({
-        initializeIfNeeded: reason === "remember",
+        initializeIfNeeded: true,
       });
       if (!wiki || !current()) return;
       if (reason !== "remember") {

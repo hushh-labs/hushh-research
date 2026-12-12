@@ -38,6 +38,8 @@ import {
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
 import { chatStructuredExperienceItems } from "@/lib/agent/structured-experience-order";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import { compactRedundantA2uiProse, humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
+import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import type { ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { AgentResponseReportButton } from "@/components/agent/agent-response-report";
 import type { AgentResponseReportReason } from "@/lib/services/agent-chat-client";
@@ -476,7 +478,28 @@ export const AgentBubble = memo(function AgentBubble({
     message.text,
     !isUser && isStreaming,
   );
-  const assistantText = isUser ? message.text : animated.displayedText;
+  const rawAssistantText = isUser ? message.text : animated.displayedText;
+  const combinedA2uiSurfaces = !isUser
+    ? (() => {
+        const merged = new Map<string, A2uiSurface>();
+        if (nativeSurfaces?.size) {
+          for (const [sid, surf] of nativeSurfaces.entries()) {
+            merged.set(sid, surf);
+          }
+        }
+        for (const item of structuredExperiences) {
+          if (item.experience.type === "one.a2ui_surface.v1") {
+            merged.set(item.experience.surfaceId, item.experience.surface);
+          }
+        }
+        return merged;
+      })()
+    : undefined;
+  const assistantText = isUser
+    ? rawAssistantText
+    : isStreaming
+      ? humanizeA2uiCopy(rawAssistantText) ?? rawAssistantText
+      : compactRedundantA2uiProse(rawAssistantText, combinedA2uiSurfaces);
   const backgroundOnly = Boolean(backgroundCard) && Boolean(message.ephemeral) &&
     !isUser && !isStreaming && !isError && !shouldRenderStreamPanel &&
     assistantText.trim().length === 0;

@@ -46,7 +46,7 @@ export type MailHeaderProps = {
 
 const countBadge = (count: number | undefined) =>
   typeof count === "number" && count > 0 ? (
-    <span className={styles.badge} aria-hidden="true" data-testid="mail-attention-count">
+    <span className={styles.count} aria-hidden="true" data-testid="mail-attention-count">
       {count}
     </span>
   ) : null;
