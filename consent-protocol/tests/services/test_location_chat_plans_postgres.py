@@ -3,8 +3,10 @@
 import asyncio
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -26,7 +28,7 @@ def location_plans(db, monkeypatch):
     monkeypatch.setenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "true")
     service = audience_writer_schema(db, monkeypatch)
     migrations = Path(__file__).resolve().parents[2] / "db/migrations"
-    for prefix in (153, 155, 156, 221, 464):
+    for prefix in (153, 155, 156, 464):
         with db.engine.begin() as connection:
             connection.exec_driver_sql(
                 next(migrations.glob(f"{prefix:03d}_*.sql")).read_text(),
@@ -36,16 +38,213 @@ def location_plans(db, monkeypatch):
     return service, db
 
 
+@pytest.mark.parametrize("operation_id", ["request-from-contact", None])
+def test_direct_request_auto_approves_with_owner_offline(location_plans, monkeypatch, operation_id):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import location as routes
+
+    service_type, db = location_plans
+    service = service_type()
+    rule = service.update_auto_approve_preference(
+        user_id="owner", enabled=True, scope_kind="all_contacts", circle_id=None
+    )
+    monkeypatch.setattr(routes, "_service", lambda: service)
+    delivered = []
+
+    def capture_notification(*, notification_type, user_id, data, **_):
+        # A separate connection sees the final decision before transport runs.
+        status = db.execute_raw(
+            "SELECT status FROM one_location_access_requests WHERE id=:id",
+            {"id": data["request_id"]},
+        ).data
+        delivered.append((notification_type, user_id, status))
+        return True
+
+    monkeypatch.setattr(service, "_send_metadata_notification", capture_notification)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_vault_owner_token] = lambda: {"user_id": "other"}
+    payload = {
+        "ownerUserId": "owner",
+        "requestedDurationHours": 1,
+        "requestedDurationMode": "timed",
+        "clientOperationId": operation_id,
+    }
+    # Only the requester's route runs. No owner token, browser callback or location sample.
+    start = Barrier(2)
+
+    def submit():
+        with TestClient(app) as client:
+            start.wait(timeout=15)
+            response = client.post("/api/one/location/requests", json=payload)
+            assert response.status_code == 200, response.text
+            return response.json()["request"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        submissions = [pool.submit(submit) for _ in range(2)]
+        first, replay = [submission.result(timeout=30) for submission in submissions]
+    assert first["status"] == "approved"
+    assert datetime.fromisoformat(first["resolvedAt"]) >= datetime.fromisoformat(
+        first["requestedAt"]
+    )
+    waiting = service.view_latest_envelope(
+        grant_id=first["approvedGrantId"], recipient_user_id="other", allow_empty=True
+    )
+    assert (waiting["status"], waiting["envelope"]) == ("awaiting_first_publish", None)
+    assert replay["id"] == first["id"]
+    assert replay["approvedGrantId"] == first["approvedGrantId"]
+    grants = db.execute_raw(
+        "SELECT id, recipient_user_id, latest_envelope_id FROM one_location_share_grants"
+    ).data
+    assert [(str(g["id"]), g["recipient_user_id"], g["latest_envelope_id"]) for g in grants] == [
+        (first["approvedGrantId"], "other", None)
+    ]
+    audit = db.execute_raw(
+        """SELECT metadata FROM one_location_events
+           WHERE request_id=:id AND event_type='location_access_approved'""",
+        {"id": first["id"]},
+    ).data
+    assert [row["metadata"]["auto_approve_rule_version"] for row in audit] == [rule["ruleVersion"]]
+    assert delivered == [("location_access_approved", "other", [{"status": "approved"}])]
+
+
+@pytest.mark.parametrize(
+    "restriction", ["off", "paused", "expired", "outside_circle", "missing_key", "ongoing"]
+)
+def test_direct_request_stays_actionable_when_auto_approval_is_unavailable(
+    location_plans, monkeypatch, restriction
+):
+    service_type, db = location_plans
+    service = service_type()
+    circle_id = None
+    if restriction == "outside_circle":
+        circle_id = str(uuid4())
+        db.execute_raw(
+            "INSERT INTO one_location_circles(id,owner_user_id,name) VALUES (:id,'owner','Family')",
+            {"id": circle_id},
+        )
+    service.update_auto_approve_preference(
+        user_id="owner",
+        enabled=True,
+        scope_kind="circle" if circle_id else "all_contacts",
+        circle_id=circle_id,
+        duration_hours=1 if restriction == "expired" else None,
+    )
+    if restriction == "off":
+        db.execute_raw(
+            "INSERT INTO one_location_account_settings(user_id,sharing_state) VALUES ('owner','off')"
+        )
+    elif restriction == "paused":
+        db.execute_raw(
+            "INSERT INTO one_location_account_settings(user_id,paused_until) VALUES ('owner',now()+interval '1 hour')"
+        )
+    elif restriction == "expired":
+        db.execute_raw("""UPDATE one_location_auto_approve_preferences
+                          SET enabled_at=now()-interval '2 hours', expires_at=now()-interval '1 hour'""")
+    elif restriction == "missing_key":
+        db.execute_raw("DELETE FROM one_location_recipient_keys WHERE user_id='other'")
+    alerts = []
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **item: alerts.append(item["notification_type"]),
+    )
+    result = service.request_access(
+        owner_user_id="owner",
+        requester_user_id="other",
+        enforce_peer_eligibility=True,
+        requested_duration_mode="until_stopped" if restriction == "ongoing" else "timed",
+        client_operation_id="ask",
+    )
+    assert result["status"] == "pending"
+    assert db.execute_raw("SELECT id FROM one_location_share_grants").data == []
+    assert alerts == ["location_access_request"]
+
+
+@pytest.mark.parametrize("source", ["location", "chat"])
+def test_auto_extension_keeps_published_envelope_and_block_revokes_it(location_plans, source):
+    service_type, db = location_plans
+    service = service_type()
+    existing = offer(service_type)["receipt"]
+    service.update_auto_approve_preference(
+        user_id="owner", enabled=True, scope_kind="all_contacts", circle_id=None
+    )
+    if source == "chat":
+        plans = LocationChatPlanService(service)
+        plan = plans.prepare(
+            user_id="other",
+            action="ask_extension",
+            grant_id=existing["grantId"],
+            duration_hours=0.5,
+        )
+        request_id = plans.execute(user_id="other", plan_id=plan["planId"])["receipt"]["requestId"]
+    else:
+        request_id = service.request_access(
+            owner_user_id="owner",
+            requester_user_id="other",
+            requested_duration_hours=0.5,
+            extends_grant_id=existing["grantId"],
+            client_operation_id="ask-for-more",
+            enforce_peer_eligibility=True,
+        )["id"]
+    request = db.execute_raw(
+        "SELECT status, approved_grant_id FROM one_location_access_requests WHERE id=:id",
+        {"id": request_id},
+    ).data[0]
+    assert (request["status"], str(request["approved_grant_id"])) == (
+        "approved",
+        existing["grantId"],
+    )
+    current = service.view_latest_envelope(recipient_user_id="other", grant_id=existing["grantId"])
+    assert (current["status"], current["envelope"]["id"]) == ("published", existing["envelopeId"])
+    blocked = service.block_location_peer(owner_user_id="owner", blocked_user_id="other")
+    assert blocked["revokedGrantCount"] == 1
+    with pytest.raises(location.OneLocationAgentError) as denied:
+        service.request_access(
+            owner_user_id="owner", requester_user_id="other", enforce_peer_eligibility=True
+        )
+    assert denied.value.code == "LOCATION_REQUEST_BLOCKED"
+    assert db.execute_raw("SELECT status FROM one_location_share_grants").data == [
+        {"status": "revoked"}
+    ]
+
+
+def test_late_approval_refusal_rolls_back_only_the_tentative_grant(location_plans, monkeypatch):
+    service_type, db = location_plans
+    service = service_type()
+    service.update_auto_approve_preference(
+        user_id="owner", enabled=True, scope_kind="all_contacts", circle_id=None
+    )
+    insert_event = service._insert_event
+
+    def refuse_approval(**event):
+        if event["event_type"] == "location_access_approved":
+            raise location.OneLocationAgentError(
+                "LOCATION_REQUEST_CHANGED", "Request changed.", status_code=409
+            )
+        insert_event(**event)
+
+    monkeypatch.setattr(service, "_insert_event", refuse_approval)
+    request = service.request_access(
+        owner_user_id="owner",
+        requester_user_id="other",
+        enforce_peer_eligibility=True,
+        requested_duration_hours=1,
+        client_operation_id="ask",
+    )
+    assert request["status"] == "pending"
+    assert db.execute_raw("SELECT status FROM one_location_access_requests").data == [
+        {"status": "pending"}
+    ]
+    assert db.execute_raw("SELECT id FROM one_location_share_grants").data == []
+
+
 def test_automatic_share_cannot_outlive_owners_rule(location_plans, monkeypatch):
     service_type, db = location_plans
     service = service_type()
     migrations = Path(__file__).resolve().parents[2] / "db/migrations"
-    for prefix in (169, 199, 466):
-        with db.engine.begin() as conn:
-            conn.exec_driver_sql(
-                next(migrations.glob(f"{prefix}_*.sql")).read_text(),
-                execution_options={"no_parameters": True},
-            )
     rule = service.update_auto_approve_preference(
         user_id="owner",
         enabled=True,

@@ -641,52 +641,10 @@ def test_circle_service_reuses_same_name_inside_owning_transaction(db):
     assert len(db.execute_raw("SELECT id FROM one_location_circles").data) == 1
 
 
-def test_request_receipt_survives_approval_and_rolls_back_with_effect(db):
-    from contextlib import contextmanager
+def test_request_receipt_survives_approval_and_rolls_back_with_effect(db, monkeypatch):
+    from hushh_mcp.services.one_location_agent_service import OneLocationAgentError
 
-    from hushh_mcp.services.one_location_agent_service import (
-        OneLocationAgentError,
-        OneLocationAgentService,
-    )
-
-    db.execute_raw("""CREATE TABLE one_location_access_requests (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_user_id TEXT, requester_user_id TEXT,
-      referred_by_user_id TEXT, status TEXT, message TEXT, requested_at TIMESTAMPTZ,
-      expires_at TIMESTAMPTZ, resolved_at TIMESTAMPTZ, metadata JSONB,
-      requested_duration_hours DOUBLE PRECISION, requested_duration_mode TEXT,
-      extends_grant_id UUID, approved_grant_id UUID, request_revision INT)""")
-
-    class Service(OneLocationAgentService):
-        def __init__(self):
-            self.fail_event = False
-
-        @contextmanager
-        def _event_bound_writer(self):
-            with db.engine.begin() as connection:
-                self.connection = connection
-                yield
-
-        def _execute_one(self, sql, params=None):
-            row = self.connection.execute(text(sql), params or {}).mappings().first()
-            return dict(row) if row else None
-
-        def _execute_many(self, sql, params=None):
-            return db.execute_raw(sql, params).data
-
-        def _active_grant_between(self, **kwargs):
-            return None
-
-        def _repair_legacy_direct_request_deadlines(self, _owner, *, requester_user_id=None):
-            pass
-
-        def _identity_row(self, _user):
-            return None
-
-        def _insert_event(self, **kwargs):
-            if self.fail_event:
-                raise RuntimeError("event rejected")
-
-    service = Service()
+    service = audience_writer_schema(db, monkeypatch)()
     args = dict(
         requester_user_id="other",
         owner_user_id="owner",
@@ -694,16 +652,23 @@ def test_request_receipt_survives_approval_and_rolls_back_with_effect(db):
         requested_duration_mode="timed",
         client_operation_id="command-operation",
         notify_owner=False,
+        enforce_peer_eligibility=True,
     )
     first = service.request_access(**args)
-    db.execute_raw("UPDATE one_location_access_requests SET status='approved',resolved_at=NOW()")
+    service.approve_request(
+        owner_user_id="owner", request_id=first["id"], duration_hours=None, approval_mode="manual"
+    )
     replay = service.request_access(**args)
     assert replay["id"] == first["id"] and replay["status"] == "approved"
     assert len(db.execute_raw("SELECT id FROM one_location_access_requests").data) == 1
     with pytest.raises(OneLocationAgentError):
         service.request_access(**{**args, "requested_duration_hours": 2})
-    service.fail_event = True
-    with pytest.raises(RuntimeError):
+
+    def fail_event(**_):
+        raise RuntimeError("event rejected")
+
+    monkeypatch.setattr(service, "_insert_event", fail_event)
+    with pytest.raises(RuntimeError, match="event rejected"):
         service.request_access(**{**args, "client_operation_id": "second"})
     rows = db.execute_raw("SELECT metadata FROM one_location_access_requests").data
     assert len(rows) == 1 and "second" not in rows[0]["metadata"]["command_operations"]
