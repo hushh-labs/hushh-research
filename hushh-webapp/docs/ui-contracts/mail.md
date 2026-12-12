@@ -1679,9 +1679,8 @@ the row, and tapping it opens **Why this?** with the line and every fact behind 
 (a security alert, several "access granted" mails) is one row with **Repeated N times**.
 
 On the private mailbox the **Follow-ups** board holds only the conversations the owner tracks or has
-started a reply to, while **Overview** lists everything the brief found. When the two counts differ the
-board says so in one line (**Overview lists 26 that need you. This board shows only the conversations you
-track or have started a reply to.**) instead of showing "0 need you" under an Overview that says 26.
+started a reply to, while **Overview** lists everything the brief found. The board says nothing about the
+difference: it shows its own count and no note comparing it with the Overview.
 
 ### Reminder sound
 
