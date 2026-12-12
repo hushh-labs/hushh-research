@@ -1061,23 +1061,28 @@ async def pod_puppy_probe(
         "model": catalog["defaultModel"],
         "catalogVersion": catalog["catalogVersion"],
         "messages": [{"role": "user", "text": "Reply with OK."}],
-        "maxOutputTokens": 16,
+        # Reasoning models spend part of this budget before emitting visible text.
+        "maxOutputTokens": 256,
         "temperature": 0,
     }
     answered = False
     try:
         async with (
-            asyncio.timeout(20),
+            asyncio.timeout(60),
             aclosing(BROKER.dispatch(key, frame, incarnation=authority.lease)) as stream,
         ):
             async for response in stream:
-                if response["type"] == "inference.delta":
-                    answered |= bool(str(response.get("text") or "").strip())
-                elif response["type"] == "inference.done" and answered:
+                kind = response["type"]
+                if kind == "inference.error":
+                    return {
+                        "state": "busy" if response.get("code") == "PUPPY_BUSY" else "unavailable"
+                    }
+                text = response.get("text")
+                answered |= isinstance(text, str) and bool(text.strip())
+                # The broker stops at the first terminal frame. Hermes sends result before done.
+                if kind in {"inference.result", "inference.done"} and answered:
                     await authority.require_held()
                     return {"state": "ready"}
-                elif response.get("code") == "PUPPY_BUSY":
-                    return {"state": "busy"}
     except (TimeoutError, PuppyBrokerOffline, PuppyBrokerFenced):
         return {"state": "offline"}
     return {"state": "unavailable"}

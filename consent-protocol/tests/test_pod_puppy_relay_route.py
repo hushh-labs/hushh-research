@@ -636,7 +636,17 @@ async def test_on_demand_relay_closes_after_idle_even_with_heartbeats(pod, monke
         assert closed.value.reason == "Puppy relay idle"
 
 
-async def test_sandbox_edge_sealed_probe_and_idle_release(pod, monkeypatch):
+@pytest.mark.parametrize(
+    ("delta", "terminal", "state"),
+    [
+        ({"text": "OK"}, {"type": "inference.done"}, "ready"),
+        ({"text": "OK"}, {"type": "inference.result"}, "ready"),
+        ({"text": ""}, {"type": "inference.result", "text": "OK"}, "ready"),
+        ({"reasoning": "thinking"}, {"type": "inference.result"}, "unavailable"),
+        ({"text": "OK"}, {"type": "inference.error", "code": "PUPPY_TIMEOUT"}, "unavailable"),
+    ],
+)
+async def test_sandbox_edge_sealed_probe_and_idle_release(pod, monkeypatch, delta, terminal, state):
     """Use a real Edge and pod socket. Only the cluster lease and local model are synthetic."""
     import asyncio
     import hashlib
@@ -761,12 +771,12 @@ async def test_sandbox_edge_sealed_probe_and_idle_release(pod, monkeypatch):
                         expected_seq=1,
                     )
                     assert request["messages"] == [{"role": "user", "text": "Reply with OK."}]
-                    assert request["model"] == model and request["maxOutputTokens"] == 16
+                    assert request["model"] == model and request["maxOutputTokens"] == 256
                     assert (await client.post(endpoint, headers=app_headers)).json() == {
                         "state": "busy"
                     }
                     for seq, answer in enumerate(
-                        ({"type": "inference.delta", "text": "OK"}, {"type": "inference.done"}), 2
+                        ({"type": "inference.delta", **delta}, terminal), 2
                     ):
                         await ws.send(
                             json.dumps(
@@ -777,7 +787,7 @@ async def test_sandbox_edge_sealed_probe_and_idle_release(pod, monkeypatch):
                                 )
                             )
                         )
-                assert probe.result().json() == {"state": "ready"}
+                assert probe.result().json() == {"state": state}
             pb.BROKER._links[(OWNER, device.subject_id)].last_work_monotonic -= 601
             await ws.send(
                 json.dumps(
