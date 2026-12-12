@@ -1268,3 +1268,77 @@ def test_what_counts_as_a_next_step(body, says_something):
     from hushh_mcp.services.mail_card_copy import has_next_step
 
     assert has_next_step(body) is says_something
+
+
+# --- watching a draft being written -----------------------------------------------------------
+
+
+def test_the_words_so_far_are_read_from_the_writers_json_as_it_grows():
+    text = drafting.partial_reply_text
+    assert text("") == "" and text('{"greeting": "Hi Sh') == ""  # no body yet: nothing to show
+    assert text('{"greeting": "Hi Sharu,", "body": "Thank y') == "Hi Sharu,\n\nThank y"
+    assert text('{"greeting": "Hi Sharu,", "body": "Thank you.\\nSecond \\"line\\"') == (
+        'Hi Sharu,\n\nThank you.\nSecond "line"'
+    )
+    # A cut escape is waited for, not shown half way.
+    assert text('{"body": "Caf\\u00') == "Caf" and text('{"body": "Caf\\u00e9"') == "Café"
+    # The finished answer reads the same as its parts, and the sign-off is not part of it.
+    assert text(json.dumps({**GOOD, "suggestions": [], "delegate": ""})) == (
+        "Hi Sharu,\n\nThank you for the proof."
+    )
+    # A body that mentions the keys never confuses the reader.
+    assert (
+        text('{"body": "He wrote \\"greeting\\": \\"no\\" to me"')
+        == 'He wrote "greeting": "no" to me'
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_watched_draft_reports_each_stage_it_really_moves_through():
+    heard = []
+    token = drafting.bind_progress(lambda kind, data: heard.append((kind, data)))
+    try:
+        await drafting.write_reply({"mode": "reply"}, _Writer(GOOD), name="Sharukhan")
+    finally:
+        drafting.release_progress(token)
+    assert heard == [
+        ("stage", {"stage": "writing", "again": False}),
+        ("stage", {"stage": "reviewing"}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_repair_is_reported_as_writing_again_so_the_words_on_screen_are_replaced():
+    heard = []
+    token = drafting.bind_progress(lambda kind, data: heard.append((kind, data)))
+    try:
+        await drafting.write_reply(
+            {"mode": "reply"},
+            _Writer({**GOOD, "body": "Approved until [date]."}, GOOD),
+            name="Sharukhan",
+        )
+    finally:
+        drafting.release_progress(token)
+    stages = [(data["stage"], data.get("again")) for kind, data in heard if kind == "stage"]
+    assert stages == [
+        ("writing", False),
+        ("reviewing", None),
+        ("writing", True),
+        ("reviewing", None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_unwatched_draft_is_written_exactly_as_before_and_a_broken_watcher_changes_nothing():
+    assert not drafting.watching()
+    plain = await drafting.write_reply({"mode": "reply"}, _Writer(GOOD), name="Sharukhan")
+
+    def broken(kind, data):
+        raise RuntimeError("the screen went away")
+
+    token = drafting.bind_progress(broken)
+    try:
+        watched = await drafting.write_reply({"mode": "reply"}, _Writer(GOOD), name="Sharukhan")
+    finally:
+        drafting.release_progress(token)
+    assert watched == plain

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -771,8 +772,12 @@ async def run_email_gene(
     timeout_seconds: float | None = None,
     model: Any | None = None,
     retry_on_failure: bool = True,
+    on_partial_text: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Run one owner-authorized, schema-constrained Email model call."""
+    """Run one owner-authorized, schema-constrained Email model call.
+
+    `on_partial_text` hears the answer as it is written (see `run_specialist_adk_turn`).
+    """
 
     if not str(prompt or "").strip():
         raise ValueError("Email gene prompt is required")
@@ -801,6 +806,7 @@ async def run_email_gene(
                 consent_token=str(consent_token),
                 timeout_seconds=request_timeout_seconds,
                 free_json=free_json,
+                **({"on_partial_text": on_partial_text} if on_partial_text else {}),
             )
             break
         except Exception as exc:
