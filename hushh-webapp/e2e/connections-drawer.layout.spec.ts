@@ -153,12 +153,7 @@ test.beforeEach(async ({ page }) => {
     }),
   );
   await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
-  await page.route(/^http:\/\/localhost\/one-presence\/(?:compact\/)?(?:still|connected|thinking|working|answering)\.webp$/, route =>
-    route.fulfill({
-      contentType: "image/webp",
-      body: fs.readFileSync(path.join(process.cwd(), "public", new URL(route.request().url()).pathname)),
-    }),
-  );
+  await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
   let status = "connected";
   let documents: { documentId: string; name: string; status: string; backgroundProcessing: boolean }[] = [];
   await page.route(/^http:\/\/localhost\/icons\/connectors\/[a-z0-9-]+\.(?:svg|png|jpg)$/, (route) =>
@@ -1714,20 +1709,20 @@ test("in-chat connects stay in place when pop-ups and tabs are refused", async (
   await expectChatIntact(page, navigations);
 });
 
-// One presence is six long-lived video layers (one per pose) inside one
+// One presence is seven long-lived video layers (one per pose) inside one
 // surface. These helpers read that structure; none of them touch pixels, so a
 // browser without H.264 still proves the layering, sizing and static fallback.
-const PRESENCE_POSES = ["connected", "connecting", "thinking", "working", "answering", "waiting"] as const;
+const PRESENCE_POSES = ["connected", "connecting", "thinking", "working", "answering", "waiting", "milestone"] as const;
 type PresencePose = typeof PRESENCE_POSES[number];
 const PRESENCE_FILE: Record<PresencePose, string> = {
   connected: "idle", connecting: "connecting", thinking: "thinking",
-  working: "working", answering: "answering", waiting: "waiting",
+  working: "working", answering: "answering", waiting: "waiting", milestone: "milestone",
 };
 const PRESENCE_WORK: Record<PresencePose, Record<string, boolean>> = {
   connected: {}, connecting: { connecting: true }, thinking: { thinking: true },
-  working: { drafting: true }, answering: { answering: true }, waiting: { waiting: true },
+  working: { drafting: true }, answering: { answering: true }, waiting: { waiting: true }, milestone: { milestone: true },
 };
-const IDLE_PRESENCE_WORK = { drafting: false, answering: false, thinking: false, done: false, waiting: false, connecting: false };
+const IDLE_PRESENCE_WORK = { drafting: false, answering: false, thinking: false, done: false, waiting: false, connecting: false, milestone: false };
 
 async function setPresencePose(page: import("@playwright/test").Page, pose: PresencePose) {
   await page.evaluate(work => (window as any).__setOnePresenceWork(work), { ...IDLE_PRESENCE_WORK, ...PRESENCE_WORK[pose] });
@@ -1827,7 +1822,7 @@ test.describe("One profile artwork and animated presence", () => {
             expect(pixels.opaque).toBeGreaterThan(0);
             stills[index]!.add(pixels.hash);
           } else {
-            await expect.poll(async () => (await readPresence(surface)).videoCount).toBe(6);
+            await expect.poll(async () => (await readPresence(surface)).videoCount).toBe(7);
             // The incoming layer fades in over ~180ms; wait until it is opaque.
             await expect.poll(async () => (await readPresence(surface)).layers.find(layer => layer.pose === pose)?.opacity).toBe("1");
             const read = await readPresence(surface);
@@ -1842,7 +1837,7 @@ test.describe("One profile artwork and animated presence", () => {
             // The shown pose is a real file, silent, inline and without controls.
             expect(shown).toMatchObject({
               muted: true, playsInline: true, preload: "auto", controls: false, autoplay: false,
-              loop: !["connecting", "connected"].includes(pose), opacity: "1", background: "rgb(255, 255, 255)",
+              loop: !["connecting", "connected", "milestone"].includes(pose), opacity: "1", background: "rgb(255, 255, 255)",
             });
             expect(shown.src).toBe(`/one-presence/video/${PRESENCE_FILE[pose]}.mp4`);
           }
@@ -1910,7 +1905,7 @@ test.describe("One profile artwork and animated presence", () => {
       });
       // Resizing and changing pose never remount a layer. This is the contract
       // PR #10590 fixed: a video that is swapped or unmounted flashes blank.
-      test("keeps the same six videos mounted across a resize and every pose", async ({ page }) => {
+      test("keeps the same seven videos mounted across a resize and every pose", async ({ page }) => {
         test.setTimeout(60_000);
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
@@ -1927,11 +1922,11 @@ test.describe("One profile artwork and animated presence", () => {
         const panel = page.getByRole("dialog", { name: "One", exact: true });
         await expect(panel).toBeVisible();
         const surface = panel.locator("[data-one-presence-state]");
-        await expect.poll(async () => (await readPresence(surface)).videoCount).toBe(6);
+        await expect.poll(async () => (await readPresence(surface)).videoCount).toBe(7);
         const handles = await surface.locator("video").elementHandles();
         const stillMounted = async () => {
           for (const handle of handles) expect(await handle.evaluate(video => video.isConnected)).toBe(true);
-          expect(await surface.locator("video").count()).toBe(6);
+          expect(await surface.locator("video").count()).toBe(7);
         };
         for (const width of [390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
@@ -1939,7 +1934,7 @@ test.describe("One profile artwork and animated presence", () => {
           await expect.poll(async () => {
             const read = await readPresence(surface);
             return { square: read.width > 0 && Math.abs(read.width - read.height) < 0.5, count: read.videoCount };
-          }).toEqual({ square: true, count: 6 });
+          }).toEqual({ square: true, count: 7 });
           await stillMounted();
         }
         for (const pose of ["connected", "thinking", "working", "answering", "waiting", "connected"] as const) {
@@ -1988,9 +1983,10 @@ test.describe("One profile artwork and animated presence", () => {
     await page.waitForTimeout(1500);
     expect((await readPresence(header)).shown).toBe("connected");
   });
-  test("rests facing front for one second before and after each turn of the idle clip", async ({ page }, info) => {
+  test("rests 1.5 seconds facing front before and after each slower turn of the idle clip", async ({ page }, info) => {
     test.setTimeout(60_000);
     await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+    await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("http://localhost/connections-fixture?one-profile=1");
     await page.addScriptTag({ content: script });
@@ -2000,13 +1996,13 @@ test.describe("One profile artwork and animated presence", () => {
       return;
     }
     const idle = page.getByTestId("one-presence-header").locator('video[data-one-presence-artwork="connected"]');
-    // Sample the real clip every 50ms: whether it is held, and where it is.
-    const samples = await idle.evaluate(video => new Promise<Array<{ at: number; paused: boolean; time: number }>>(resolve => {
-      const out: Array<{ at: number; paused: boolean; time: number }> = [];
+    // Sample the real clip every 50ms: whether it is held, where it is and how fast it plays.
+    const samples = await idle.evaluate(video => new Promise<Array<{ at: number; paused: boolean; time: number; rate: number }>>(resolve => {
+      const out: Array<{ at: number; paused: boolean; time: number; rate: number }> = [];
       const started = performance.now();
       const timer = setInterval(() => {
-        out.push({ at: performance.now() - started, paused: video.paused, time: video.currentTime });
-        if (performance.now() - started > 11_000) { clearInterval(timer); resolve(out); }
+        out.push({ at: performance.now() - started, paused: video.paused, time: video.currentTime, rate: video.playbackRate });
+        if (performance.now() - started > 14_000) { clearInterval(timer); resolve(out); }
       }, 50);
     }));
     // A rest is a run of paused samples that sits on a front-facing end of the clip.
@@ -2022,14 +2018,155 @@ test.describe("One profile artwork and animated presence", () => {
     // Opening rest, then one rest after the first pass, with no second rest at the seam.
     expect(long.length, JSON.stringify(rests)).toBeGreaterThanOrEqual(2);
     for (const rest of long.slice(0, 2)) {
-      expect(rest.to - rest.from, "each rest lasts about a second").toBeGreaterThan(800);
-      expect(rest.to - rest.from).toBeLessThan(1500);
+      expect(rest.to - rest.from, "each rest lasts about a second and a half").toBeGreaterThan(1200);
+      expect(rest.to - rest.from).toBeLessThan(2100);
     }
-    // The turn between the two rests is the whole clip, moving the entire time.
-    expect(long[1]!.from - long[0]!.to, "the turn runs between the rests").toBeGreaterThan(2400);
-    expect(long[1]!.from - long[0]!.to).toBeLessThan(3600);
+    // The turn between the two rests is the whole 3s clip at 0.75 speed: about 4s.
+    expect(samples.some(sample => !sample.paused && sample.rate === 0.75), "the turn plays slower").toBe(true);
+    expect(long[1]!.from - long[0]!.to, "the turn runs between the rests").toBeGreaterThan(3300);
+    expect(long[1]!.from - long[0]!.to).toBeLessThan(4800);
   });
-  test("keeps header and profile presence in sync through all six states", async ({ page }) => {
+  test("shows the clip's own first frame while it loads, never an older picture of the mascot", async ({ page }) => {
+    test.setTimeout(45_000);
+    const requested: string[] = [];
+    page.on("request", request => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith("/one-presence/")) requested.push(pathname);
+    });
+    // A slow network: the idle clip arrives late, so the poster is all there is to show.
+    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, async route => {
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      return servePresenceFile(route);
+    });
+    await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("http://localhost/connections-fixture?one-profile=1");
+    await page.addScriptTag({ content: script });
+    await page.bringToFront();
+    const idle = page.getByTestId("one-presence-header").locator('video[data-one-presence-artwork="connected"]');
+    await expect(idle).toHaveAttribute("poster", "/one-presence/poster/compact/connected.png");
+    await expect.poll(() => requested).toContain("/one-presence/poster/compact/connected.png");
+    expect(await idle.evaluate((video: HTMLVideoElement) => video.readyState), "the clip is still on its way").toBeLessThan(2);
+    // The poster is the clip's own frame: the hand-over to the video moves nothing.
+    const difference = await page.evaluate(async () => {
+      const draw = (source: CanvasImageSource) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 64;
+        const context = canvas.getContext("2d", { willReadFrequently: true })!;
+        context.fillStyle = "#fff"; context.fillRect(0, 0, 64, 64);
+        context.drawImage(source, 0, 0, 64, 64);
+        return context.getImageData(0, 0, 64, 64).data;
+      };
+      const poster = new Image();
+      poster.src = "/one-presence/poster/compact/connected.png";
+      await poster.decode();
+      const video = document.createElement("video");
+      video.muted = true; video.preload = "auto"; video.src = "/one-presence/video/idle.mp4";
+      document.body.appendChild(video);
+      await new Promise(resolve => { video.onloadeddata = resolve; });
+      video.currentTime = 0;
+      await new Promise(resolve => { video.onseeked = resolve; setTimeout(resolve, 1500); });
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const a = draw(poster), b = draw(video);
+      video.remove();
+      let total = 0;
+      for (let at = 0; at < a.length; at += 4) total += (Math.abs(a[at]! - b[at]!) + Math.abs(a[at + 1]! - b[at + 1]!) + Math.abs(a[at + 2]! - b[at + 2]!)) / 3;
+      return total / (a.length / 4);
+    });
+    expect(difference, "poster and first frame are the same picture").toBeLessThan(4);
+    const older = requested.filter(path => /^\/one-presence\/(?:compact|hd)\/|-hd\.png|\/still\.webp|\.webp$/.test(path));
+    expect(older, "no earlier artwork is ever requested").toEqual([]);
+  });
+  for (const width of [375, 1440]) {
+    test(`plays milestone once for a real completion and never for a normal answer at ${width}px`, async ({ page }, info) => {
+      test.setTimeout(60_000);
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+      await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
+      await page.route("**/api/one/feed**", route => route.fulfill({ json: { items: [], next_cursor: null, unread_count: 0 } }));
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("http://localhost/connections-fixture?one-profile=1");
+      await page.addScriptTag({ content: script });
+      await page.bringToFront();
+      const header = page.getByTestId("one-presence-header").locator("[data-one-presence-state]");
+      await expect.poll(async () => (await readPresence(header)).videoCount).toBe(7);
+      const count = () => page.evaluate(() => (window as unknown as { __milestonePlays: number }).__milestonePlays);
+      await header.evaluate(root => {
+        const w = window as unknown as { __milestonePlays: number };
+        w.__milestonePlays = 0;
+        root.querySelector('video[data-one-presence-artwork="milestone"]')!.addEventListener("play", () => { w.__milestonePlays++; });
+      });
+      if (!await canPlayPresenceVideo(page)) {
+        info.annotations.push({ type: "skipped-playback", description: "This browser cannot decode H.264, so the clip never plays here." });
+        return;
+      }
+      const before = await readPresence(header);
+      // 1. A normal answer: the ordinary Done pose, never the milestone.
+      await page.evaluate(work => (window as any).__setOnePresenceWork(work), { ...IDLE_PRESENCE_WORK, done: true });
+      await expect.poll(async () => (await readPresence(header)).shown).toBe("answering");
+      await page.waitForTimeout(800);
+      expect((await readPresence(header)).shown).toBe("answering");
+      expect(await count()).toBe(0);
+      await setPresencePose(page, "connected");
+      await expect.poll(async () => (await readPresence(header)).shown).toBe("connected");
+      // 2. A real completion plays the clip once, then returns to the resting pose.
+      await page.evaluate(() => {
+        const w = window as unknown as { __gaps: number[]; __stop: () => void };
+        w.__gaps = [];
+        let last = performance.now(), live = true;
+        const tick = (now: number) => { if (!live) return; w.__gaps.push(now - last); last = now; requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+        w.__stop = () => { live = false; };
+      });
+      await setPresencePose(page, "milestone");
+      await expect.poll(async () => (await readPresence(header)).shown, { timeout: 10_000 }).toBe("milestone");
+      // 3. A second completion while it plays is ignored: it never stacks or restarts.
+      await setPresencePose(page, "milestone");
+      const playing = await readPresence(header);
+      expect({ width: playing.width, height: playing.height }, "no layout shift").toEqual({ width: before.width, height: before.height });
+      expect(playing.currentCount).toBe(1);
+      expect(playing.layers.some(layer => layer.opacity === "1"), "never blank").toBe(true);
+      await expect.poll(async () => (await readPresence(header)).shown, { timeout: 10_000 }).toBe("connected");
+      await page.waitForTimeout(1500);
+      expect((await readPresence(header)).shown, "idle after the clip, even while the moment is reported").toBe("connected");
+      expect(await count(), "played exactly once").toBe(1);
+      const gaps = await page.evaluate(() => {
+        const w = window as unknown as { __gaps: number[]; __stop: () => void };
+        w.__stop();
+        return w.__gaps.slice(2);
+      });
+      const sorted = [...gaps].sort((a, b) => a - b);
+      const p95 = sorted[Math.floor(sorted.length * 0.95)]!;
+      expect(p95, `frame pacing stayed smooth (p95 ${p95.toFixed(1)}ms over ${gaps.length} frames)`).toBeLessThan(60);
+      expect(Math.max(...gaps), "no freeze").toBeLessThan(400);
+      const after = await readPresence(header);
+      expect({ width: after.width, height: after.height }).toEqual({ width: before.width, height: before.height });
+      expect(errors).toEqual([]);
+    });
+  }
+  test("falls back to the answering clip when milestone.mp4 is missing, with no error and no blank box", async ({ page }) => {
+    test.setTimeout(45_000);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, route =>
+      route.request().url().endsWith("/milestone.mp4") ? route.fulfill({ status: 404 }) : servePresenceFile(route));
+    await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
+    await page.setViewportSize({ width: 375, height: 844 });
+    await page.goto("http://localhost/connections-fixture?one-profile=1");
+    await page.addScriptTag({ content: script });
+    await page.bringToFront();
+    const header = page.getByTestId("one-presence-header").locator("[data-one-presence-state]");
+    await expect.poll(async () => (await readPresence(header)).videoCount).toBe(7);
+    await setPresencePose(page, "milestone");
+    await expect.poll(async () => (await readPresence(header)).shown, { timeout: 10_000 }).toBe("answering");
+    const read = await readPresence(header);
+    expect(read.layers.some(layer => layer.opacity === "1"), "never blank").toBe(true);
+    await setPresencePose(page, "connected");
+    await expect.poll(async () => (await readPresence(header)).shown).toBe("connected");
+    expect(errors).toEqual([]);
+  });
+  test("keeps header and profile presence in sync through the broad states", async ({ page }) => {
     test.setTimeout(60_000);
     await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
     await page.route("**/api/one/feed**", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], next_cursor: null, unread_count: 0 }) }));
@@ -2081,10 +2218,10 @@ test.describe("One profile artwork and animated presence", () => {
     await expect(profile.locator("video")).toHaveCount(0);
     const poster = profile.locator('[data-one-presence-layer="current"] img');
     await expect(poster).toBeVisible();
-    await expect(poster).toHaveAttribute("src", "/one-presence/drafting-hd.png");
+    await expect(poster).toHaveAttribute("src", "/one-presence/poster/working.png");
     await expect.poll(() => poster.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth >= image.getBoundingClientRect().width * devicePixelRatio)).toBe(true);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await expect.poll(async () => (await readPresence(profile)).videoCount).toBe(6);
+    await expect.poll(async () => (await readPresence(profile)).videoCount).toBe(7);
     // Backgrounding the app pauses every layer, and foregrounding resumes the shown one.
     await page.evaluate(() => (window as any).__setOnePresenceLifecycle("background"));
     await expect.poll(async () => (await readPresence(profile)).layers.every(layer => layer.paused)).toBe(true);

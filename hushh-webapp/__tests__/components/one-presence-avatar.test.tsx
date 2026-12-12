@@ -7,7 +7,13 @@ import {
   resolveOnePresenceState,
   type OnePresenceState,
 } from "@/components/agent/one-presence-avatar";
-import { ONE_PRESENCE_MOTION, ONE_PRESENCE_VIDEO, onePresenceVideoSrc } from "@/lib/motion/one-presence-motion";
+import {
+  ONE_PRESENCE_MOTION,
+  ONE_PRESENCE_ONE_SHOT,
+  ONE_PRESENCE_VIDEO,
+  onePresencePosterSrc,
+  onePresenceVideoSrc,
+} from "@/lib/motion/one-presence-motion";
 
 const lifecycle = vi.hoisted(() => ({ state: "active", listeners: new Set<() => void>() }));
 vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({
@@ -89,9 +95,9 @@ describe("One mascot video", () => {
       expect(video.getAttribute("preload")).toBe("auto");
       expect(video.hasAttribute("playsinline")).toBe(true);
       expect(video.hasAttribute("controls")).toBe(false);
-      // The clips that play once (the opening, and the resting pose that rests
-      // between its turns on its own timer) do not loop natively.
-      expect(video.loop).toBe(!["connecting", "connected"].includes(video.dataset.onePresenceArtwork!));
+      // The clips that play once (the opening, the milestone, and the resting
+      // pose that rests between its turns on its own timer) do not loop natively.
+      expect(video.loop).toBe(![...ONE_PRESENCE_ONE_SHOT, "connected"].includes(video.dataset.onePresenceArtwork as OnePresenceState));
     }
     // A state change must never swap or remount a layer: that left a static frame.
     for (const state of ["thinking", "working", "answering", "waiting", "connected"] as const) {
@@ -110,9 +116,12 @@ describe("One mascot video", () => {
     const idlePlays = () => play.mock.calls.filter(([video]) => video === idle).length;
     const idlePauses = () => pause.mock.calls.filter(([video]) => video === idle).length;
     const rest = ONE_PRESENCE_VIDEO.connected.restSec! * 1000;
-    expect(rest).toBe(1000);
+    // Longer than the one second it started at, and the turn itself is slower.
+    expect(rest).toBe(1500);
+    expect(ONE_PRESENCE_VIDEO.connected.rate).toBe(0.75);
     // First frame on screen: hold it, facing the person, before the first turn.
     expect(idlePlays()).toBe(1);
+    expect(idle.playbackRate).toBe(0.75);
     present(idle);
     await advance(1);
     expect(idlePauses()).toBe(1);
@@ -134,7 +143,7 @@ describe("One mascot video", () => {
     expect(idlePlays()).toBe(3);
   });
 
-  it("never rests the other poses: they loop natively", async () => {
+  it("never rests or slows the other poses: they loop natively at full speed", async () => {
     const view = mount("thinking");
     setViewport(true);
     await advance();
@@ -142,6 +151,25 @@ describe("One mascot video", () => {
     await advance(2000);
     expect(pause.mock.calls.some(([video]) => video === view.video("thinking"))).toBe(false);
     expect(view.video("thinking").loop).toBe(true);
+    expect(view.video("thinking").playbackRate).toBe(1);
+    expect(ONE_PRESENCE_VIDEO.milestone).toEqual({ file: "milestone.mp4", loop: false, startSec: 0 });
+  });
+
+  it("shows the clip's own first frame until it plays, and never an older picture of the mascot", async () => {
+    const view = mount();
+    setViewport(true);
+    await advance();
+    // The showing pose carries its own poster; the parked ones download nothing.
+    expect(view.video("connected").getAttribute("poster")).toBe(onePresencePosterSrc("connected"));
+    expect(onePresencePosterSrc("connected")).toBe("/one-presence/poster/compact/connected.png");
+    expect(view.videos().filter(video => video.hasAttribute("poster"))).toHaveLength(1);
+    // A pose about to show gets its poster as it becomes the target.
+    view.pose("thinking");
+    await advance(1);
+    expect(view.video("thinking").getAttribute("poster")).toBe("/one-presence/poster/compact/thinking.png");
+    for (const video of view.videos()) {
+      expect(video.getAttribute("poster") ?? "").not.toMatch(/\/one-presence\/(?:compact|hd)\/|-hd\.|still\.webp|\.webp|answering-poster/);
+    }
   });
 
   it("requests the visible pose first and warms the others one at a time in idle time", async () => {
@@ -203,6 +231,64 @@ describe("One mascot video", () => {
     expect(view.video("connected").style.opacity).toBe("1");
   });
 
+  it("gives the profile sheet the large poster and the header the small one", async () => {
+    const compact = mount();
+    await advance();
+    expect(compact.video("connected").getAttribute("poster")).toBe("/one-presence/poster/compact/connected.png");
+    cleanup();
+    const profile = render(<OnePresenceAvatar state="working" presentation="profile" />);
+    await advance();
+    expect(profile.container.querySelector('video[data-one-presence-artwork="working"]')!.getAttribute("poster")).toBe("/one-presence/poster/working.png");
+  });
+
+  it("plays milestone once over whatever is showing, then hands back to the resting pose", async () => {
+    const view = mount("answering");
+    setViewport(true);
+    await advance(minDwellMs);
+    view.pose("milestone");
+    await advance(1);
+    expect(view.video("milestone").loop).toBe(false);
+    // Not shown until it is really moving; the answering pose keeps playing under it.
+    expect(view.current()).toBe("answering");
+    present(view.video("milestone"));
+    await advance(1);
+    expect(view.current()).toBe("milestone");
+    // The clip has a full first frame, so it uses the ordinary crossfade.
+    expect(view.video("milestone").style.transition).toContain(`${fadeMs}ms`);
+    act(() => { fireEvent(view.video("milestone"), new Event("ended")); });
+    await advance(posterWaitMs + minDwellMs);
+    expect(view.current()).toBe("connected");
+    // Still reporting milestone: it does not replay.
+    await advance(5000);
+    expect(view.current()).toBe("connected");
+    expect(play.mock.calls.filter(([video]) => video === view.video("milestone"))).toHaveLength(1);
+    // Reporting it again later is a new moment and plays again.
+    view.pose("connected");
+    await advance(minDwellMs);
+    view.pose("milestone");
+    await advance(1);
+    present(view.video("milestone"));
+    await advance(1);
+    expect(view.current()).toBe("milestone");
+  });
+
+  it("falls back to answering when milestone.mp4 cannot be loaded, with no error and no blank box", async () => {
+    const view = mount();
+    setViewport(true);
+    await advance(minDwellMs);
+    view.pose("milestone");
+    await advance(1);
+    act(() => { fireEvent(view.video("milestone"), new Event("error")); });
+    await advance(posterWaitMs + minDwellMs);
+    expect(view.current()).toBe("answering");
+    expect(view.video("answering").style.opacity).toBe("1");
+    expect(view.container.querySelectorAll("video")).toHaveLength(ONE_PRESENCE_STATES.length);
+    // Leaving the moment returns to the resting pose.
+    view.pose("connected");
+    await advance(posterWaitMs + minDwellMs);
+    expect(view.current()).toBe("connected");
+  });
+
   it("floats the mascot: no tile behind it and the clips' white keyed to transparent", async () => {
     const view = mount();
     await advance();
@@ -221,10 +307,21 @@ describe("One mascot video", () => {
     setViewport(true);
     await advance();
     expect(view.videos()).toHaveLength(0);
-    expect(view.container.querySelector("img")).not.toBeNull();
+    // The still is the first frame of the pose's own clip, keyed like the video.
+    const still = () => view.container.querySelector("img")?.getAttribute("src") ?? "";
+    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/thinking.png");
+    expect(view.container.querySelector<HTMLElement>("[data-one-presence-state]")!.style.filter).toBe("url(#one-presence-white-key)");
     view.pose("working");
     await advance();
     expect(view.current()).toBe("working");
+    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/working.png");
+    // Milestone has no still of its own; waiting and connecting share the resting pose.
+    view.pose("milestone");
+    await advance();
+    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/answering.png");
+    view.pose("waiting");
+    await advance();
+    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/connected.png");
     expect(view.videos()).toHaveLength(0);
     expect(play).not.toHaveBeenCalled();
   });
@@ -251,6 +348,13 @@ describe("resolveOnePresenceState", () => {
     expect(resolveOnePresenceState({ ...idle, connecting: true })).toBe("connecting");
     expect(resolveOnePresenceState({ ...idle, connecting: true, waiting: true })).toBe("waiting");
     expect(resolveOnePresenceState({ ...idle, waiting: true, done: true })).toBe("answering");
+    // Milestone is a rare moment: it yields to anything still running, and wins
+    // over the ordinary Done pose and the quiet ones.
+    expect(resolveOnePresenceState({ ...idle, milestone: true })).toBe("milestone");
+    expect(resolveOnePresenceState({ ...idle, milestone: true, done: true, waiting: true, connecting: true })).toBe("milestone");
+    expect(resolveOnePresenceState({ ...idle, milestone: true, thinking: true })).toBe("thinking");
+    expect(resolveOnePresenceState({ ...idle, milestone: true, working: true })).toBe("working");
+    expect(resolveOnePresenceState({ ...idle, milestone: true, answering: true })).toBe("answering");
     expect(resolveOnePresenceState({ ...idle, done: true, thinking: true })).toBe("thinking");
     expect(resolveOnePresenceState({ ...idle, thinking: true, answering: true })).toBe("answering");
     expect(resolveOnePresenceState({ ...idle, answering: true, drafting: true })).toBe("working");
