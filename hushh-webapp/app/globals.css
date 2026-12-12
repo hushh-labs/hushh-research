@@ -7595,6 +7595,10 @@ html.kb-open [data-messages-dock]:not([data-command-active="true"]):not(:has([da
 body:has([data-direct-message-page][data-theme="light"]) [data-messages-dock] {
   background: #fff;
 }
+/* Keep the retained composer and navigation on the light conversation canvas (global rule so CSS modules stay pure for native webpack builds). */
+body:has([data-direct-message-page][data-theme="light"]) [data-messages-dock] {
+  background: #fff;
+}
 html.kb-open :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-motion-stack] {
   transform: none !important;
 }
