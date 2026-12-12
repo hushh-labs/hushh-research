@@ -252,7 +252,7 @@ class MailboxLedger:
         # never rewritten, so a conversation that changes later is still read on its own.
         return (
             [
-                _shown(mail_card_copy.finish_card(item))
+                _shown(mail_card_copy.finish_card(item, today=today))
                 for item in sorted(
                     mail_repeats.merge_repeats(attention),
                     key=lambda item: attention_key(item, today),

@@ -870,8 +870,9 @@ def _verify_obligation(
     # Nobody can answer a no-reply or notification address, so it never asks the owner for a reply.
     if kind == "reply" and mail_card_copy.is_automated_sender(primary.from_address):
         raise Reject("role_asker_is_automated")
-    title = _plain_clip(raw.get("title"), _TITLE_MAX)
-    reason = _plain_clip(raw.get("reason"), _REASON_MAX)
+    # A person is named as the owner knows them: "Meera", never "Dr. Meera Nair".
+    title = mail_card_copy.without_honorific(_plain_clip(raw.get("title"), _TITLE_MAX) or "")
+    reason = mail_card_copy.without_honorific(_plain_clip(raw.get("reason"), _REASON_MAX) or "")
     if not title or not reason:
         raise Reject("copy")
     # A title is read days after it was written: "tomorrow" and "overdue" are cut out of it, the same
@@ -964,7 +965,9 @@ def _verify_obligation(
     body_fingerprint = mail_repeats.body_digest(primary.subject, primary.text)
     # The model's own summary is used only when it is grounded and finished (who asked, the stated sum,
     # the stated date, no day-relative word); otherwise it is written here from the verified parts.
-    proposed = _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX)
+    proposed = mail_card_copy.without_honorific(
+        _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX) or ""
+    )
     if proposed and not (
         _numbers(proposed) <= (quoted | _numbers(primary.haystack))
         and _reason_is_supported(proposed, evidence)
@@ -1593,6 +1596,8 @@ def verify_brief(
     # The same ask in several conversations is one card here, read time only (see mail_repeats).
     attention = mail_repeats.merge_repeats(checked["attention"])
     updates = mail_repeats.merge_update_repeats(checked["updates"])
+    # A card with several open requests names all of them (see mail_card_copy.finish_card).
+    attention = [mail_card_copy.finish_card(card, today=packet.today) for card in attention]
     if len(attention) != len(checked["attention"]):
         attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
     for item in attention + updates:
