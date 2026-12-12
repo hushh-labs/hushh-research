@@ -169,7 +169,9 @@ def test_session_mint_is_refused_while_disabled(monkeypatch):
 
 
 def test_session_mint_returns_a_single_use_ticket(monkeypatch, active_account_lifecycle):
-    monkeypatch.setattr(voice, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    from hushh_mcp.services import owner_placement_guard
+
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
     monkeypatch.setenv("ONE_VOICE_LIVE_ENABLED", "true")
     monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", LIVE_MODEL)
     monkeypatch.setenv("VERTEX_LIVE_LOCATION", "us-central1")
@@ -236,7 +238,9 @@ def test_voice_session_scopes_child_model_calls_and_restores_ambient_project(
     expected_project,
     active_account_lifecycle,
 ):
-    monkeypatch.setattr(voice, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    from hushh_mcp.services import owner_placement_guard
+
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
     monkeypatch.setenv("ONE_VOICE_LIVE_ENABLED", "true")
     monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", LIVE_MODEL)
     monkeypatch.setenv("VERTEX_LIVE_LOCATION", "us-central1")
@@ -304,6 +308,7 @@ def test_retired_paths_stay_retired_while_live_is_enabled(monkeypatch):
 @pytest.mark.parametrize(
     "mode,status,code",
     [
+        ("hussh_pods", 409, "AGENT_PRIVATE_RUNTIME_REQUIRED"),
         ("byoc", 409, "AGENT_PRIVATE_RUNTIME_REQUIRED"),
         ("pending", 409, "AGENT_PRIVATE_RUNTIME_REQUIRED"),
         ("unknown", 503, "AGENT_HOSTING_UNAVAILABLE"),
@@ -355,12 +360,12 @@ async def test_shared_socket_keeps_existing_session_authentication(
     from types import SimpleNamespace
 
     from hushh_mcp.one_voice.tickets import issue_ticket, parse_ticket
+    from hushh_mcp.services import owner_placement_guard
 
     monkeypatch.setenv("ONE_VOICE_LIVE_ENABLED", "true")
     monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", LIVE_MODEL)
     monkeypatch.setenv("VERTEX_LIVE_LOCATION", "us-central1")
-    hosting = AsyncMock(return_value="shared")
-    monkeypatch.setattr(voice, "get_owner_hosting_mode", hosting)
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
     ticket, _ = issue_ticket(user_id="owner-1", session_id="synthetic", conversation_id=CONV)
     monkeypatch.setattr(voice, "consume_ticket", AsyncMock(return_value=parse_ticket(ticket)))
     session = SimpleNamespace(run=AsyncMock())
@@ -371,7 +376,6 @@ async def test_shared_socket_keeps_existing_session_authentication(
         headers={}, accept=AsyncMock(), close=AsyncMock(), send_json=AsyncMock()
     )
     await voice.voice_live(socket, ticket=ticket)
-    hosting.assert_awaited_once_with("owner-1")
     session.run.assert_awaited_once()
     assert constructor.call_args.kwargs["verify_auth"] is voice.verify_voice_auth
     assert voice._active_sessions == {}

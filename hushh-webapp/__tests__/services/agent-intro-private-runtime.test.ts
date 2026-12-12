@@ -66,9 +66,9 @@ beforeEach(() => {
 afterEach(() => publishValidatedAuthSessionPrincipal(null));
 
 describe("introMayReachHub", () => {
-  it("does not send a signed-in identity to Shared without an admitted application principal", async () => {
+  it("does not send a signed-in identity to the hub without an admitted application principal", async () => {
     publishValidatedAuthSessionOwner("owner");
-    state.hosting.mockResolvedValue({ hostingMode: "shared" });
+    state.hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
     await expect(introMayReachHub(state.hosting)).resolves.toBe(false);
     await expect(streamAgentIntro({ message: "Private before admission" })).resolves.toMatchObject({ text: PRIVATE_AGENT_INTRO_REPLY });
     expect(state.agents).toEqual([]);
@@ -92,14 +92,14 @@ describe("introMayReachHub", () => {
     expect(state.hosting).not.toHaveBeenCalled();
   });
 
-  it("reads placement for an admitted native owner without a Firebase JS user", async () => {
+  it("keeps an admitted native owner off the hub even without a Firebase JS user", async () => {
     state.native = true;
     state.uid = null;
-    state.hosting.mockResolvedValue({ hostingMode: "shared" });
-    await expect(introMayReachHub(state.hosting)).resolves.toBe(true);
+    state.hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
+    await expect(introMayReachHub(state.hosting)).resolves.toBe(false);
     state.pinned = { hushhId: "ha1_owner" };
     await expect(introMayReachHub(state.hosting)).resolves.toBe(false);
-    expect(state.hosting).toHaveBeenCalledOnce();
+    expect(state.hosting).not.toHaveBeenCalled();
   });
 
   it("keeps a pinned private agent's words on this device", async () => {
@@ -113,9 +113,9 @@ describe("introMayReachHub", () => {
     ["pending", false],
     ["unknown", false],
     [undefined, false],
-    ["shared", true],
+    ["unplaced", false],
     ["hussh_pods", false],
-  ])("hosting %s may reach the hub: %s", async (hostingMode, expected) => {
+  ])("signed-in hosting %s may reach the hub: %s", async (hostingMode, expected) => {
     state.hosting.mockResolvedValue({ hostingMode });
     await expect(introMayReachHub(state.hosting)).resolves.toBe(expected);
   });
@@ -144,11 +144,12 @@ describe("streamAgentIntro", () => {
     expect(state.streamFetch).not.toHaveBeenCalled();
   });
 
-  it("still uses the public tier for a Shared person", async () => {
-    state.hosting.mockResolvedValue({ hostingMode: "shared" });
+  it("still uses the public tier for an anonymous visitor", async () => {
+    state.uid = null;
+    publishValidatedAuthSessionPrincipal(null);
     const result = await streamAgentIntro({ message: "What is Hussh?" });
     expect(result.text).toBe("Hello");
-    expect(state.hosting).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fresh: true }));
+    expect(state.hosting).not.toHaveBeenCalled();
     expect(state.agents.map((agent) => agent.url)).toEqual(["/api/one/agent-chat"]);
   });
 });

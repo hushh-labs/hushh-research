@@ -41,7 +41,7 @@ FACTS = {
 
 def _app(monkeypatch) -> FastAPI:
     async def admitted(*_args, **_kwargs):
-        return "shared"
+        return "hussh_pods"
 
     monkeypatch.setattr(calendar_workspace, "admit_hub_content", admitted)
     app = FastAPI()

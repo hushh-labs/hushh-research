@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from api.routes.one import personal_agent, runtime
+from api.routes.one import runtime
 from hushh_mcp.services.agent_sandbox.edge_gateway_app import derive_owner_pod_identity
 from hushh_mcp.services.compute_backend_resolution import private_pod_row
 from hushh_mcp.services.hosted_ace_placement import (
@@ -320,33 +320,8 @@ async def test_byoc_and_fenced_parth_byoc_jobs_are_never_overwritten(
     assert grants.issued == []
 
 
-async def test_select_shared_hosting_is_idempotent_on_pooled_cutover_and_preserves_409_when_off(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    marked: list[str] = []
-
-    async def _hussh_status(*, user_id: str) -> dict[str, Any]:
-        return {"hostingMode": "hussh_pods"}
-
-    async def _mark(user_id: str) -> None:
-        marked.append(user_id)
-
-    async def _no_intent(_user_id: str) -> bool:
-        return False
-
-    monkeypatch.setattr(personal_agent, "resolve_personal_agent_status", _hussh_status)
-    monkeypatch.setattr(runtime, "_write_cloud_setup_marker", _mark)
-    monkeypatch.setattr("hushh_mcp.services.byoc_setup_intent.clear_intent", _no_intent)
-
-    _enable_cutover(monkeypatch, enabled=False)
-    with pytest.raises(HTTPException) as exc:
-        await runtime.select_shared_hosting.__wrapped__(request=None, firebase_uid="u-off")  # type: ignore[attr-defined]
-    assert exc.value.status_code == 409
-
-    _enable_cutover(monkeypatch, enabled=True)
-    resp = await runtime.select_shared_hosting.__wrapped__(request=None, firebase_uid="u-on")  # type: ignore[attr-defined]
-    assert resp.hostingMode == "shared"
-    assert marked == ["u-on"]
+def test_shared_hosting_select_endpoint_is_removed() -> None:
+    assert not hasattr(runtime, "select_shared_hosting")
 
 
 def _assert_clean_ace_row(row: dict[str, Any]) -> None:
@@ -1204,12 +1179,6 @@ async def test_switch_hosting_mode_route_detaches_ace_to_shared_and_own_cloud_wh
         detached_calls.append((str(row["user_id"]), reason))
         return {"user_id": row["user_id"], "detached_count": 1}
 
-    async def _fake_record_shared(
-        self: Any, uid: str, *, after_detach: bool = False
-    ) -> dict[str, Any]:
-        recorded_shared.append((uid, after_detach))
-        return {"tier": "shared"}
-
     async def _fake_mark(uid: str) -> None:
         marked.append(uid)
 
@@ -1223,43 +1192,22 @@ async def test_switch_hosting_mode_route_detaches_ace_to_shared_and_own_cloud_wh
         "hushh_mcp.services.personal_agent_placement_detach.detach_placement",
         _fake_detach,
     )
-    monkeypatch.setattr(
-        "hushh_mcp.services.owner_hosting_choice.HostingChoiceRepo.record_shared",
-        _fake_record_shared,
-    )
-    monkeypatch.setattr(runtime, "_write_cloud_setup_marker", _fake_mark)
 
-    shared_resp = await runtime.switch_hosting_mode_route.__wrapped__(  # type: ignore[attr-defined]
-        request=None,
-        body=runtime.HostingSwitchRequest(target="shared"),
-        firebase_uid="uid-ace-1",
-    )
-    assert shared_resp.hostingMode == "shared"
-    assert shared_resp.detachedPriorHost is True
-    assert detached_calls == [("uid-ace-1", "owner switched to Hussh Shared")]
-    assert recorded_shared == [("uid-ace-1", True)]
-    assert marked == ["uid-ace-1"]
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        runtime.HostingSwitchRequest(target="shared")  # type: ignore[arg-type]
 
     own_resp = await runtime.switch_hosting_mode_route.__wrapped__(  # type: ignore[attr-defined]
         request=None,
         body=runtime.HostingSwitchRequest(target="own_cloud"),
         firebase_uid="uid-ace-2",
     )
-    assert own_resp.hostingMode == "shared"
+    assert own_resp.hostingMode == "unplaced"
     assert own_resp.detachedPriorHost is True
     assert detached_calls[-1] == ("uid-ace-2", "owner switched to Bring your own cloud")
-    assert recorded_shared[-1] == ("uid-ace-2", True)
-    assert marked[-1] == "uid-ace-2"
-
-    current_mode["value"] = "byoc"
-    with pytest.raises(HTTPException) as exc:
-        await runtime.switch_hosting_mode_route.__wrapped__(  # type: ignore[attr-defined]
-            request=None,
-            body=runtime.HostingSwitchRequest(target="shared"),
-            firebase_uid="uid-byoc-1",
-        )
-    assert exc.value.status_code == 409
-    assert exc.value.detail["code"] == "CLOUD_REMOVAL_REVIEW_REQUIRED"
+    assert recorded_shared == []
+    assert marked == []
 
 
 async def test_persisted_shared_hosting_choice_row_promotes_idempotently_to_ace(
@@ -1270,18 +1218,15 @@ async def test_persisted_shared_hosting_choice_row_promotes_idempotently_to_ace(
     grants = _FakeGrants()
     jobs = _FakeJobs()
 
-    # Simulate an existing Shared owner recorded in HostingChoiceRepo with no registry row yet.
-    shared_choice = {"tier": "shared", "chosen_at": "2026-10-15T00:00:00+00:00"}
+    # Legacy unplaced/shared accounts without a pod row resolve to unplaced and cut over to ACE.
     assert (
         resolve_hosting_mode(
             row=None,
             registry_read_ok=True,
             setup_job=None,
             setup_job_read_ok=True,
-            shared_choice=shared_choice,
-            shared_choice_read_ok=True,
         )
-        == "shared"
+        == "unplaced"
     )
 
     promoted = await ensure_pooled_sandbox_placement(
@@ -1299,8 +1244,6 @@ async def test_persisted_shared_hosting_choice_row_promotes_idempotently_to_ace(
             registry_read_ok=True,
             setup_job=None,
             setup_job_read_ok=True,
-            shared_choice=shared_choice,
-            shared_choice_read_ok=True,
         )
         == "hussh_pods"
     )

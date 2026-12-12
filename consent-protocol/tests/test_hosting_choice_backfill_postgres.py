@@ -11,13 +11,11 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 
 from db.db_client import DatabaseClient, DatabaseExecutionError
 from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo
-from hushh_mcp.services.owner_hosting_choice import HostingChoiceRepo
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.placement_observation import read_optional_placement
 from tests.pkm_conformance import postgres_harness
@@ -230,24 +228,11 @@ async def test_release_only_first_run_observes_absent_pods_and_records_shared(pg
     )
     client = DatabaseClient(engine=engine)
 
-    class ExistingPreVault:
-        async def get_pre_vault_state(self, user_id):
-            assert user_id == "owner"
-            return {}
-
-    choice = HostingChoiceRepo(client=client, vault_keys=ExistingPreVault())
     registry = PersonalAgentRegistryRepo(client=client)
     jobs = ByocSetupJobRepo(client=client)
     monkeypatch.setattr(personal_agent, "PersonalAgentRegistryRepo", lambda: registry)
     monkeypatch.setattr(runtime, "PersonalAgentRegistryRepo", lambda: registry)
     monkeypatch.setattr("hushh_mcp.services.byoc_setup_job_service.ByocSetupJobRepo", lambda: jobs)
-    monkeypatch.setattr("hushh_mcp.services.owner_hosting_choice.HostingChoiceRepo", lambda: choice)
-    marks = []
-
-    async def mark(user_id):
-        marks.append(user_id)
-
-    monkeypatch.setattr(runtime, "_write_cloud_setup_marker", mark)
     try:
         # Strict repository reads (provisioning authority) still refuse absent stores.
         with pytest.raises(DatabaseExecutionError):
@@ -255,10 +240,6 @@ async def test_release_only_first_run_observes_absent_pods_and_records_shared(pg
         assert await read_optional_placement(jobs, "owner", table="byoc_setup_jobs") is None
         status = await personal_agent.resolve_personal_agent_status(user_id="owner")
         assert status["hostingMode"] == "unplaced"
-        await runtime.select_shared_hosting.__wrapped__(request=None, firebase_uid="owner")
-        status = await personal_agent.resolve_personal_agent_status(user_id="owner")
-        assert status["hostingMode"] == "shared"
-        assert marks == ["owner"]
         setup = await runtime.byoc_setup_status.__wrapped__(request=None, firebase_uid="owner")
         assert setup.status == "none"
 
@@ -286,10 +267,6 @@ async def test_release_only_first_run_observes_absent_pods_and_records_shared(pg
         pg.execute("ALTER TABLE personal_agent_registry RENAME COLUMN user_id TO broken_owner")
         status = await personal_agent.resolve_personal_agent_status(user_id="owner")
         assert status["hostingMode"] == "unknown"
-        with pytest.raises(HTTPException) as failure:
-            await runtime.select_shared_hosting.__wrapped__(request=None, firebase_uid="owner")
-        assert failure.value.status_code == 503
-        assert marks == ["owner"]
     finally:
         engine.dispose()
 

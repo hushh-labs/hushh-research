@@ -463,7 +463,7 @@ async def test_tagging_advances_past_twenty_refused_owners(reusable, monkeypatch
     monkeypatch.setenv("CONNECTOR_INTERNAL_OWNER_COHORT", ",".join([*refused, "owner"]))
 
     async def placement(user):
-        return "shared" if user == "owner" else "byoc"
+        return "hussh_pods" if user == "owner" else "byoc"
 
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode", placement

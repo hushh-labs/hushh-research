@@ -433,7 +433,7 @@ def test_resolvable_signals_and_hub_resolve_route_contract(
     )
 
     monkeypatch.setattr(
-        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods")
     )
     service = MagicMock()
     service.resolve = AsyncMock(
@@ -801,7 +801,7 @@ async def test_hub_resolve_semaphore_saturation_and_disconnect_cancel(
     from hushh_mcp.services import owner_placement_guard
 
     monkeypatch.setattr(
-        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods")
     )
     monkeypatch.setattr(hub_gmail, "_revalidate_live_receipt_access", AsyncMock())
     monkeypatch.setattr(hub_gmail, "_RESOLVE_GLOBAL_SEMAPHORE", asyncio.Semaphore(2))

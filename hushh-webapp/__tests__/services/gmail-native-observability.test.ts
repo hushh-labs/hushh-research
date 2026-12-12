@@ -19,6 +19,29 @@ vi.mock("@/lib/services/api-service", () => ({
 vi.mock("@/lib/observability/client", () => ({
   trackEvent: mocks.trackEvent,
 }));
+vi.mock("@/lib/one/connector-custody", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/one/connector-custody")>();
+  return {
+    ...actual,
+    ownerUsesPrivateConnectorCustody: async (uid?: string) => {
+      if (!mocks.currentUserId) return actual.ownerUsesPrivateConnectorCustody(uid);
+      const { snapshotValidatedAuthSessionPrincipal } = await import("@/lib/auth/session-owner");
+      const principal = snapshotValidatedAuthSessionPrincipal();
+      if (!principal || principal.ownerId !== mocks.currentUserId) {
+        return actual.ownerUsesPrivateConnectorCustody(uid);
+      }
+      const status = await mocks.getPersonalAgentStatus();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.ownerUsesPrivateConnectorCustody(uid);
+    },
+    sessionUsesPrivateConnectorCustody: async () => {
+      if (!mocks.currentUserId) return actual.sessionUsesPrivateConnectorCustody();
+      const status = await mocks.getPersonalAgentStatus();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.sessionUsesPrivateConnectorCustody();
+    },
+  };
+});
 vi.mock("@/lib/services/auth-service", () => ({
   AuthService: {
     getCurrentUser: () =>
@@ -41,7 +64,7 @@ describe("native Gmail observability", () => {
     vi.resetAllMocks();
     mocks.currentUserId = "owner";
     // Provider-observability cases run only after explicit Shared admission.
-    mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "shared" });
+    mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", testHubExchangeSeam: true });
   });
 
   const privateScan = () => GmailReceiptsService.scanReceipts({

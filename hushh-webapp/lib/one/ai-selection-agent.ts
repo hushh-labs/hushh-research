@@ -153,7 +153,7 @@ export function agentAiReadiness(
   if (!status) return { kind: "unknown" };
   const mode = status.hostingMode;
   if (mode === "pending") return { kind: "agent_pending" };
-  if (mode === "shared" || !mode) return { kind: "no_agent" };
+  if (!mode || mode === "unplaced") return { kind: "no_agent" };
   if (mode !== "byoc" && mode !== "hussh_pods") return { kind: "unknown" };
   if (mode === "hussh_pods" && status.deploymentTarget === "ace") {
     return status.state === "failed" ? { kind: "unknown" } : { kind: "ready" };

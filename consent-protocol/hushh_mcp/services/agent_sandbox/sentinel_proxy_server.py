@@ -1979,6 +1979,11 @@ def build_base_lease_rules_from_env(
         "www.googleapis.com": "allow",
         "docs.googleapis.com": "allow",
         "sheets.googleapis.com": "allow",
+        # Public keyless market quote and RSS headline hosts used by One root's
+        # zero-context ticker tools (get_market_quotes / get_ticker_news).
+        "query1.finance.yahoo.com": "allow",
+        "query2.finance.yahoo.com": "allow",
+        "news.google.com": "allow",
     }
     extra_domains = str(env.get("HUSSH_SANDBOX_CONNECTOR_ALLOW_DOMAINS") or "").strip()
     for extra in extra_domains.split(","):

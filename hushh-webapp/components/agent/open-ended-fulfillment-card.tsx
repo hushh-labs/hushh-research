@@ -1840,7 +1840,6 @@ export function OpenEndedOwnerFulfillmentCard({
       user,
       userId,
       vaultInspection.candidates,
-      vaultInspection.status,
       vaultKey,
       vaultOwnerToken,
       verifiedPdf,

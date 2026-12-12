@@ -140,7 +140,6 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
   const message = !ownerId ? "Sign in to connect Puppy."
     : checking ? "Checking your agent…"
     : failed ? "Couldn’t check your agent."
-    : status?.hostingMode === "shared" ? "Puppy needs your own cloud."
     : status?.hostingMode === "hussh_pods" ? "Puppy connects when Agent One runs in Bring Your Own Cloud."
     : status?.hostingMode === "pending" ? "Finish setting up Agent One to connect Puppy."
     : "Set up your own cloud to connect Puppy.";
