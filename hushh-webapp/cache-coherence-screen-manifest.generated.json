@@ -2283,12 +2283,13 @@
         "resource_wrapper": false,
         "direct_fetch": false,
         "api_service": false,
-        "hushh_loader": false,
+        "hushh_loader": true,
         "sse_or_streaming": false,
         "native_beacon": false
       },
       "findings": [
-        "no local cache primitive detected in page/contract source"
+        "no local cache primitive detected in page/contract source",
+        "loader detected; verify warm cache path avoids blocking loader"
       ]
     },
     {
@@ -7606,5 +7607,5 @@
       ]
     }
   ],
-  "content_sha256": "2b3c7821991f228e3613ca8e02591b021db5c1c44c4816f7310bc598b5f42641"
+  "content_sha256": "51ea933e186401e43e42a511561fcd78ab458953957e13830c9f411838aa41ec"
 }

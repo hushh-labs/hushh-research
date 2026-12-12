@@ -77,6 +77,7 @@ import {
   BrowserTasksMessageSlot,
   BrowserTasksTimelineProvider,
 } from "@/components/computer-use/computer-use-active-tasks";
+import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
 import { applyCompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import {
@@ -114,8 +115,10 @@ import {
   type AgentConsentContinuationHandler,
 } from "@/components/agent/agent-structured-experience";
 import {
+  AgentConnectorConnectingContext,
   AgentConnectorContinuationContext,
 } from "@/components/agent/connector-read-receipt";
+import { PRIVATE_GOOGLE_CONNECTOR_CHANGED } from "@/lib/services/private-google-connections";
 import {
   getConnectorAdapter,
   isHiddenContinuationMessage,
@@ -1656,20 +1659,28 @@ export function AgentChatWorkspace({
   // Unified modular connector lifecycle controller backed by connector-adapter-registry.
   const connectorContinueRef = useRef<(provider: ConnectorContinuationProvider) => void>(() => undefined);
   const connectorInlineConnectRef = useRef<(provider: ConnectorContinuationProvider) => void>(() => undefined);
+  const connectorCancelConnectRef = useRef<() => void>(() => undefined);
   const connectorContinueBusyRef = useRef<Set<ConnectorContinuationProvider>>(new Set());
   const openConnectorSurface = useCallback((
     provider?: WorkspaceConnectorProvider,
     trigger?: HTMLButtonElement,
   ) => {
     if (trigger) historyDrawerTriggerRef.current = trigger;
+    if (trigger?.dataset.connectorAction === "cancel") {
+      connectorCancelConnectRef.current();
+      return;
+    }
     const adapter = provider ? getConnectorAdapter(provider) : null;
     if (adapter?.supportsInlineDirectiveConnect) {
-      if (trigger?.dataset.connectorAction === "continue") {
+      if (trigger?.dataset.connectorAction === "manage") {
+        // Explicit Manage action falls through to the multi-account Profile sheet.
+      } else if (trigger?.dataset.connectorAction === "continue") {
         connectorContinueRef.current(adapter.provider);
+        return;
       } else {
         connectorInlineConnectRef.current(adapter.provider);
+        return;
       }
-      return;
     }
     // The pane is the one modal surface: leave the history drawer first.
     setIsHistoryDrawerOpen(false);
@@ -1904,9 +1915,106 @@ export function AgentChatWorkspace({
   const [browserTaskAnchors, setBrowserTaskAnchors] = useState<Record<string, string>>({});
   const [appActionAnchorHost, setAppActionAnchorHost] = useState<HTMLDivElement | null>(null);
   const [specialistAnchorHost, setSpecialistAnchorHost] = useState<HTMLDivElement | null>(null);
-  const [browserReviewCount, setBrowserReviewCount] = useState(0);
-  const [browserOpenReviewSignal, setBrowserOpenReviewSignal] = useState(0);
+  const emittedBrowserDeliverablesRef = useRef<Set<string>>(new Set());
   const browserActivity = useRef<{ identity: string; sent: Set<string>; responses: Awaited<ReturnType<typeof ApiService.syncBrowserActivity>>[] }>({ identity: "", sent: new Set(), responses: [] });
+  const emitBrowserStagedDeliverables = useCallback((snapshot: ComputerUseSnapshot) => {
+    if (!snapshot.downloads?.length) return;
+    const entries: NonNullable<AgentMessage["structuredExperiences"]> = [];
+    const fileNames: string[] = [];
+    for (const offer of snapshot.downloads) {
+      if (!offer.stagedFileId) continue;
+      const dedupeKey = `${snapshot.binding.taskId}:${offer.id}:${offer.stagedFileId}`;
+      if (emittedBrowserDeliverablesRef.current.has(dedupeKey)) continue;
+      emittedBrowserDeliverablesRef.current.add(dedupeKey);
+      const surfaceId = `deliverable_cu_${offer.stagedFileId.slice(0, 16)}`;
+      const sizeLabel =
+        offer.size >= 1024 * 1024
+          ? `${(offer.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(offer.size / 1024))} KB`;
+      const mimeLabel = offer.mimeType || "application/octet-stream";
+      const safeName = offer.name.slice(0, 180);
+      const parsedSurface = applyA2uiMessage(new Map(), {
+        version: "1.0",
+        createSurface: {
+          surfaceId,
+          catalogId: ONE_A2UI_CATALOG,
+          components: [
+            {
+              id: "root",
+              component: "SurfaceCard",
+              title: safeName,
+              subtitle:
+                "Fetched in Private Browser and staged encrypted. Preview or save permanently to One Files.",
+              capabilityAccent: "pkm",
+              surfaceTone: "default",
+              children: ["document_tile", "actions"],
+            },
+            {
+              id: "document_tile",
+              component: "DocumentPreviewTile",
+              fileName: safeName,
+              subtitle: `${sizeLabel} · ${mimeLabel}`,
+              badge: "Encrypted staging · 90d",
+              previewIntent: `deliverable.preview:${offer.stagedFileId}`,
+            },
+            {
+              id: "actions",
+              component: "ActionRow",
+              align: "end",
+              actions: [
+                {
+                  label: "Preview",
+                  intent: `deliverable.preview:${offer.stagedFileId}`,
+                  variant: "outline",
+                  semanticRole: "neutral",
+                  density: "default",
+                },
+                {
+                  label: "Save to Files",
+                  intent: `deliverable.save_to_files:${offer.stagedFileId}`,
+                  variant: "primary",
+                  semanticRole: "primary",
+                  density: "default",
+                },
+              ],
+            },
+          ],
+        },
+      }).get(surfaceId);
+      if (parsedSurface) {
+        entries.push({
+          id: `cu-deliverable:${offer.id}`,
+          experience: {
+            type: "one.a2ui_surface.v1",
+            surfaceId,
+            surface: parsedSurface,
+          },
+        });
+        fileNames.push(safeName);
+      }
+    }
+    if (entries.length === 0) return;
+    const nowMs = Date.now();
+    const timestamp = new Date(nowMs).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    setMessages((current) => [
+      ...current,
+      {
+        id: `msg-cu-deliverable-${crypto.randomUUID()}`,
+        role: "assistant",
+        text:
+          fileNames.length === 1
+            ? `Fetched **${fileNames[0]}** into encrypted staging.`
+            : `Fetched **${fileNames.length} files** into encrypted staging.`,
+        timestamp,
+        sentAtMs: nowMs,
+        status: "done",
+        structuredExperiences: entries,
+      },
+    ]);
+  }, []);
   const syncBrowserActivity = useCallback((snapshot: ComputerUseSnapshot) => {
     const owner = snapshotValidatedAuthSessionOwner();
     const conversation = conversationIdRef.current;
@@ -1976,6 +2084,7 @@ export function AgentChatWorkspace({
   const gmailSendConnect = useInPlaceConnect();
   const directiveConnect = useInPlaceConnect();
   const directiveConnectWaiting = directiveConnect.pending?.cancellable === true;
+  connectorCancelConnectRef.current = () => directiveConnect.cancel();
   const voiceState = useAgentVoiceState((state) => state.status);
   const [hasPortfolioData, setHasPortfolioData] = useState(false);
   const [welcomePromptSetIndex, setWelcomePromptSetIndex] = useState(0);
@@ -4035,7 +4144,7 @@ export function AgentChatWorkspace({
             if (typeof onboardingGmail.refreshStatus === "function") {
               void onboardingGmail.refreshStatus({ force: true }).catch(() => undefined);
             }
-            if (!sourceDirective && conversationIdRef.current) {
+            if ((directiveStillActive || !sourceDirective) && conversationIdRef.current) {
               connectorContinueRef.current("gmail");
             }
           }
@@ -4064,6 +4173,86 @@ export function AgentChatWorkspace({
       runDirectiveConnect("calendar");
     } else if (provider === "gmail") {
       runDirectiveConnect("gmail_read");
+    } else if (provider === "drive" || provider === "contacts") {
+      if (!user?.uid || !applicationOwnerId || !vaultOwnerToken) {
+        openProfilePane(
+          window.location.pathname,
+          window.location.search,
+          profileConnectorsLocation(getConnectorAdapter(provider).profileConnectorId),
+          { returnsToOrigin: true },
+        );
+        return;
+      }
+      const ownerId = applicationOwnerId;
+      const started = directiveConnect.start(
+        provider,
+        (controls) => ({
+          surface: "window",
+          result: (async () => {
+            const { connectGoogleConnector } = await import("@/lib/one/google-native-connect");
+            let onCancel: (() => void) | null = null;
+            const cancelWait = new Promise<"cancelled">((resolve) => {
+              if (controls.cancelSignal.aborted) {
+                resolve("cancelled");
+                return;
+              }
+              onCancel = () => resolve("cancelled");
+              controls.cancelSignal.addEventListener("abort", onCancel, { once: true });
+            });
+            try {
+              const outcome = await Promise.race([
+                connectGoogleConnector(provider, {
+                  vaultOwnerCapability: vaultOwnerToken,
+                  isCurrent: () =>
+                    workspaceOwnerIdRef.current === ownerId &&
+                    !controls.signal.aborted &&
+                    !controls.cancelSignal.aborted,
+                }),
+                cancelWait,
+              ]);
+              if (outcome === "cancelled" || controls.cancelSignal.aborted) {
+                return "not_connected" as const;
+              }
+              if (outcome.ok || outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
+                return "connected" as const;
+              }
+              if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {
+                return "phone_handoff" as const;
+              }
+              if (outcome.code === "GOOGLE_POPUP_BLOCKED") return "window_blocked" as const;
+              if (outcome.code === "SIGN_IN_CANCELLED") return "not_connected" as const;
+              return "failed" as const;
+            } catch {
+              return "failed" as const;
+            } finally {
+              if (onCancel) controls.cancelSignal.removeEventListener("abort", onCancel);
+            }
+          })(),
+        }),
+        (outcome, { cancelled }) => {
+          setSpecialistBusy(false);
+          if (cancelled || workspaceOwnerIdRef.current !== ownerId) return;
+          const label = getConnectorAdapter(provider).label;
+          if (outcome === "connected") {
+            toast.success(`${label} access connected.`);
+            if (conversationIdRef.current) {
+              connectorContinueRef.current(provider);
+            }
+          } else if (outcome === "phone_handoff") {
+            openProfilePane(
+              window.location.pathname,
+              window.location.search,
+              profileConnectorsLocation(getConnectorAdapter(provider).profileConnectorId),
+              { returnsToOrigin: true },
+            );
+          } else if (outcome === "window_blocked") {
+            toast.info(OAUTH_WINDOW_BLOCKED_COPY);
+          } else if (outcome === "failed") {
+            toast.error(`Could not connect ${label} right now. Try again.`);
+          }
+        },
+      );
+      if (started === "started") setSpecialistBusy(true);
     }
   };
 
@@ -10906,7 +11095,10 @@ export function AgentChatWorkspace({
   const latestLocationProposalMessageId = visibleMessages.findLast((message) => message.locationChatProposal)?.id;
   const latestLocationAnswer = visibleMessages.findLast(message => message.role === "assistant");
   const latestVisibleMessage = visibleMessages.at(-1);
-  const latestItems = latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : [];
+  const latestItems = useMemo(
+    () => (latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : []),
+    [latestVisibleMessage],
+  );
   const conversationalGoals = resolveDiagnosticEnvironment() === "development";
   const showGoalReview = areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     (conversationalGoals || !goalPlanReview.proposal.clarification) &&
@@ -10962,6 +11154,9 @@ export function AgentChatWorkspace({
   const responseActionBusy = isChatLoading || isStreaming || specialistBusy || appActionBusy ||
     directiveConnectWaiting || activeFrontendToolCount > 0 || activePkmToolCount > 0 ||
     emailDraftSaveState === "saving" || emailDeliveryHistory.some(item => item.status === "sending");
+  const connectorCardBusy = isChatLoading || isStreaming || appActionBusy ||
+    (specialistBusy && !directiveConnect.pending) || activeFrontendToolCount > 0 || activePkmToolCount > 0 ||
+    emailDraftSaveState === "saving" || emailDeliveryHistory.some(item => item.status === "sending");
   const hasActiveReview = Boolean(pendingReview || hasSpecificReply || activeActionRun?.phase === "awaiting_confirmation");
   const connectorMessageSettled = settledConnectorMessage && latestVisibleMessage && (
     latestVisibleMessage.id === settledConnectorMessage.localId ||
@@ -10972,9 +11167,78 @@ export function AgentChatWorkspace({
     !latestVisibleMessage.renderAsPlainAssistantMessage && !latestVisibleMessage.locationChatText &&
     !latestVisibleMessage.locationChatProposal && !redactedAnswerIds.has(latestVisibleMessage.id) && !connectorMessageSettled
     ? latestConnectorActionId(latestItems) : undefined;
-  // A review can carry the approved scope and resume the interrupted turn. Its
-  // receipt stays visible, while only the review offers the next action.
-  const activeConnectorActionId = !hasActiveReview && !responseActionBusy ? connectorActionId ?? null : null;
+  // Keep the active connector card interactive while an OAuth sign-in is open
+  // so the person always sees Signing in / Cancel (and immediately gets Connect / Retry back).
+  const activeConnectorActionId = !hasActiveReview && !connectorCardBusy ? connectorActionId ?? null : null;
+  const activeConnectingProvider: WorkspaceConnectorProvider | null = useMemo(() => {
+    const pendingKey = directiveConnect.pending?.key;
+    if (!pendingKey) return null;
+    if (pendingKey.startsWith("gmail")) return "gmail";
+    if (pendingKey === "calendar") return "calendar";
+    if (pendingKey === "drive") return "drive";
+    return null;
+  }, [directiveConnect.pending?.key]);
+  const connectorConnectingContextValue = useMemo(
+    () => ({
+      connectingProvider: activeConnectingProvider,
+      cancelConnect: () => directiveConnect.cancel(),
+    }),
+    [activeConnectingProvider, directiveConnect],
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onExternalConnectorGrantChanged = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ connector?: string; reason?: string }>
+      ).detail;
+      if (!detail?.connector || detail.reason !== "changed") return;
+      const changed = detail.connector as ConnectorContinuationProvider;
+      if (
+        !conversationIdRef.current ||
+        isChatLoading ||
+        isStreaming ||
+        directiveConnect.pending !== null ||
+        connectorActionId === undefined ||
+        !latestVisibleMessage
+      ) {
+        return;
+      }
+      const waitingOnChangedConnector = latestItems.some(({ id, experience }) => {
+        if (id !== connectorActionId) return false;
+        if (experience.type === "one.workspace_connector_setup.v1") {
+          return experience.provider === changed;
+        }
+        if (experience.type === "one.connector_read.v1") {
+          const mapped = experience.connector === "mail" ? "gmail" : experience.connector;
+          return mapped === changed;
+        }
+        return false;
+      });
+      if (!waitingOnChangedConnector) return;
+      setSettledConnectorMessage({
+        localId: latestVisibleMessage.id,
+        serverId: latestVisibleMessage.serverMessageId,
+      });
+      setPendingSpecialistDirective(null);
+      connectorContinueRef.current(changed);
+    };
+    window.addEventListener(
+      PRIVATE_GOOGLE_CONNECTOR_CHANGED,
+      onExternalConnectorGrantChanged,
+    );
+    return () =>
+      window.removeEventListener(
+        PRIVATE_GOOGLE_CONNECTOR_CHANGED,
+        onExternalConnectorGrantChanged,
+      );
+  }, [
+    connectorActionId,
+    directiveConnect.pending,
+    isChatLoading,
+    isStreaming,
+    latestItems,
+    latestVisibleMessage,
+  ]);
   // An answer with its own next step owns the prompt space before generic suggestions.
   const responseControls = hasActiveReview || connectorActionId !== undefined ? "request"
     : !chatOnboarding.resolved && chatOnboarding.turns.length ? "onboarding"
@@ -12955,10 +13219,13 @@ export function AgentChatWorkspace({
       <AgentConnectorContinuationContext.Provider
         value={connectorContinuationContextValue}
       >
+      <AgentConnectorConnectingContext.Provider
+        value={connectorConnectingContextValue}
+      >
       <AgentConsentContinuationContext.Provider value={consentContinuationContextValue}>
       <ConsentCardPhaseContext.Provider value={consentCardPhaseFor}>
       <AgentTranscriptRevealContext.Provider value={revealInTranscript}>
-      <WorkspaceSplitPaneProvider>
+      <WorkspaceSplitPaneProvider scopeKey={conversationId ?? "draft"}>
       <div
         className={cn(
           "relative flex min-h-0 flex-1",
@@ -13279,11 +13546,9 @@ export function AgentChatWorkspace({
                     const surface = next as AgentChatSurface;
                     if (surface === "puppy") {
                       enterPuppySurface();
-                      setIsOneProfileOpen(false);
                       return;
                     }
                     setAgentSurface(surface);
-                    setIsOneProfileOpen(false);
                   }}
                   options={[
                     {
@@ -13615,9 +13880,8 @@ export function AgentChatWorkspace({
                 launchSignal={browserLaunchSignal}
                 route={pathname || "/"}
                 getVaultOwnerToken={getVaultOwnerToken}
-                openReviewSignal={browserOpenReviewSignal}
-                onReviewCountChange={setBrowserReviewCount}
                 onActivityReceipt={syncBrowserActivity}
+                onStagedDownloads={emitBrowserStagedDeliverables}
               >
               {visibleMessages.map((message) => {
                 const locationAction = message.locationChatProposal?.action;
@@ -13641,6 +13905,23 @@ export function AgentChatWorkspace({
                 }
                 return (
                 <ChatTranscriptRowErrorBoundary key={message.id} resetKey={message.id}>
+                  {(openEndedTimeline.rolledReceiptsBeforeMessage.get(message.id) ?? []).map(
+                    (rolledReq) => (
+                      <div
+                        key={`rolled-open-ended-${rolledReq.requestId}`}
+                        role="note"
+                        data-testid="open-ended-rolled-receipt"
+                        className="my-1.5 flex min-h-[42px] items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/45 bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
+                      >
+                        <span className="truncate font-medium text-foreground/85">
+                          {rolledReq.requesterDisplayName?.trim()
+                            ? `Request from ${rolledReq.requesterDisplayName.trim()}`
+                            : "File request received"}
+                        </span>
+                        <span className="shrink-0 text-[11px]">Continued below</span>
+                      </div>
+                    ),
+                  )}
                   {renderOpenEndedTimelineGroup(
                     openEndedTimeline.itemsBeforeMessage.get(message.id) ?? [],
                   )}
@@ -13695,6 +13976,8 @@ export function AgentChatWorkspace({
                           : "thinking"
                       }
                       conversationId={conversationId}
+                      vaultKey={vaultKey}
+                      vaultOwnerToken={vaultOwnerToken}
                       nativeSurfaces={liveNativeVisual?.assistantMessageId === message.id ? liveNativeVisual.surfaces : undefined}
                       allowNativeFinanceActions={liveNativeVisual?.assistantMessageId === message.id &&
                         liveNativeVisual.complete && message.id === latestTranscriptMessageId}
@@ -14259,7 +14542,6 @@ export function AgentChatWorkspace({
                       const pending = pendingAppAction;
                       setPendingAppAction(null);
                       void pending.cancel?.().catch(() => undefined);
-                      toast.info("Action cancelled. Nothing was changed.");
                     }}
                   />
                 )
@@ -14331,8 +14613,6 @@ export function AgentChatWorkspace({
                           vaultKey, vaultOwnerToken: token, isCurrent,
                           confirmation: { confirmedByUser: true, surface: "chat", source: "agent_chat_owner_request" } })
                           .then(receipt => { if (!receipt.saved) throw new Error("Memory commit unconfirmed."); return receipt; });
-                        toast.promise(operation, { loading: "Saving to memory…", success: "Saved to memory.",
-                          error: "Memory save could not be confirmed. Review it and try again." });
                         const receipt = await operation;
                         if (!isCurrent()) return;
                         setPendingSpecialistDirective(current => current === pending ? null : current);
@@ -14342,7 +14622,9 @@ export function AgentChatWorkspace({
                             { emailMemoryCommit: receipt });
                         } });
                       } catch {
-                        // The promise toast owns failure; the exact reviewed card stays retryable.
+                        if (isCurrent()) {
+                          addErrorMessage("Memory save could not be confirmed. Review it and try again.");
+                        }
                       } finally {
                         if (workspaceOwnerIdRef.current === ownerId && chatSessionRef.current.isCurrent(chatEpoch) &&
                             conversationIdRef.current === conversation) setSpecialistBusy(false);
@@ -14350,7 +14632,6 @@ export function AgentChatWorkspace({
                     }}
                     onCancel={() => {
                       setPendingSpecialistDirective(null);
-                      toast.info("Memory review closed.");
                     }}
                   />
                 ) : pendingSpecialistDirective.directive.kind === "prompt" &&
@@ -14762,7 +15043,6 @@ export function AgentChatWorkspace({
                     }}
                     onCancel={() => {
                       setPendingSpecialistDirective(null);
-                      toast.info("Drive change cancelled. Nothing was changed.");
                     }}
                   />
                 ) : pendingSpecialistDirective.delegateAgentId ===
@@ -14857,7 +15137,6 @@ export function AgentChatWorkspace({
                         settleConnectorMessage(pendingSpecialistDirective);
                       }
                       setPendingSpecialistDirective(null);
-                      toast.info("Gmail change cancelled. Nothing was changed.");
                     }}
                   />
                 ) : localCrmEnabled && pendingSpecialistDirective.delegateAgentId ===
@@ -15096,6 +15375,8 @@ export function AgentChatWorkspace({
                     message={message}
                     animateEntrance={!initialMessageIds.has(message.id)}
                     showAgentTrace={showAgentTrace}
+                    vaultKey={vaultKey}
+                    vaultOwnerToken={vaultOwnerToken}
                     onOpenConnections={openConnectorSurface}
                     onRefreshClient={handleRefreshClient}
                     activeConnectorActionId={null}
@@ -15130,6 +15411,77 @@ export function AgentChatWorkspace({
                   checkingStatus={checkingEmailActionId === item.actionId}
                 />
               ))}
+              {queuedDeliveryUnconfirmed ? (
+                <div
+                  role="status"
+                  data-testid="agent-inline-delivery-unconfirmed"
+                  className="my-2 flex min-h-[42px] items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.03] px-3.5 py-2 text-xs text-muted-foreground"
+                >
+                  <span>Delivery is unconfirmed. New messages are held until checked.</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={queuedDeliveryChecking}
+                    onClick={() => void recheckQueuedDelivery()}
+                  >
+                    {queuedDeliveryChecking ? "Checking…" : "Check delivery"}
+                  </Button>
+                </div>
+              ) : null}
+              {voiceUnavailableNotice && !isPuppySurface && !showVoiceBar ? (
+                <div
+                  data-testid="agent-chat-voice-unavailable-inline"
+                  role="status"
+                  aria-live="polite"
+                  className="my-2 flex min-h-[42px] items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.025] px-3.5 py-2 text-xs text-foreground"
+                >
+                  <span className="min-w-0 truncate font-medium text-[color:var(--app-secondary-label)]">
+                    {voiceUnavailableNotice}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {voiceUnavailableNotice !== "Checking voice connection…" ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoiceUnavailableNotice(null);
+                          openVoiceHostingPanel();
+                        }}
+                        className="shrink-0 rounded-full bg-foreground/[0.08] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.14] dark:bg-white/[0.12] dark:hover:bg-white/[0.18]"
+                      >
+                        Hosting
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      aria-label="Dismiss voice status"
+                      onClick={() => setVoiceUnavailableNotice(null)}
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {webUpdateAvailable && !isStreaming && !isChatLoading && !nativeDockPorts?.owned ? (
+                <div
+                  data-testid="agent-web-update-inline"
+                  role="status"
+                  aria-live="polite"
+                  className="my-2 flex min-h-[42px] items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.025] px-3.5 py-2 text-xs text-foreground"
+                >
+                  <span className="truncate font-medium text-muted-foreground">
+                    New version of One ready
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRefreshClient}
+                    className="shrink-0 rounded-full bg-foreground/[0.08] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.14] dark:bg-white/[0.12] dark:hover:bg-white/[0.18]"
+                  >
+                    Refresh
+                  </button>
+                </div>
+              ) : null}
               </ChatAuxiliarySectionErrorBoundary>
               </BrowserTasksTimelineProvider>
               <div ref={messagesEndRef} />
@@ -15247,88 +15599,6 @@ export function AgentChatWorkspace({
                   }}
                   onSendNow={canInterruptAndSend ? () => { void sendImmediately(); } : undefined}
                 />
-                {queuedDeliveryUnconfirmed ? (
-                  <div role="status" className="mb-2 flex items-center justify-between gap-3 rounded-[16px] bg-foreground/[0.045] px-3 py-2 text-sm text-muted-foreground">
-                    <span>Delivery is unconfirmed. New messages are held until it is checked.</span>
-                    <Button type="button" variant="outline" size="sm" disabled={queuedDeliveryChecking} onClick={() => void recheckQueuedDelivery()}>
-                      {queuedDeliveryChecking ? "Checking…" : "Check delivery"}
-                    </Button>
-                  </div>
-                ) : null}
-                {browserReviewCount > 0 && !isPuppySurface && !showVoiceBar ? (
-                  <div
-                    data-testid="browser-composer-review-bar"
-                    className="mb-2 flex items-center justify-between gap-3 rounded-full border border-[color:var(--app-separator)] bg-foreground/[0.045] px-3.5 py-1.5 text-xs"
-                  >
-                    <span className="truncate font-medium text-foreground">
-                      {browserReviewCount} {browserReviewCount === 1 ? "task needs" : "tasks need"} review
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 shrink-0 rounded-full px-2.5 text-xs font-semibold"
-                      onClick={() => {
-                        setBrowserOpenReviewSignal((value) => value + 1);
-                        const tasksEl = transcriptRef.current?.querySelector('[aria-label="Browser tasks"]');
-                        tasksEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-                      }}
-                    >
-                      Review
-                    </Button>
-                  </div>
-                ) : null}
-                {voiceUnavailableNotice && !isPuppySurface && !showVoiceBar ? (
-                  <div
-                    data-testid="agent-chat-voice-unavailable-banner"
-                    role="status"
-                    aria-live="polite"
-                    className="mb-2 flex items-center justify-between gap-2 rounded-full border border-[color:var(--app-glass-border)] bg-background/94 px-3.5 py-1.5 text-xs text-foreground shadow-[0_12px_32px_-20px_rgba(15,23,42,0.35)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint]"
-                  >
-                    <span className="min-w-0 truncate font-medium text-[color:var(--app-secondary-label)]">
-                      {voiceUnavailableNotice}
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {voiceUnavailableNotice !== "Checking voice connection…" ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVoiceUnavailableNotice(null);
-                            openVoiceHostingPanel();
-                          }}
-                          className="shrink-0 rounded-full bg-foreground/[0.08] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.14] dark:bg-white/[0.12] dark:hover:bg-white/[0.18]"
-                        >
-                          Hosting
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        aria-label="Dismiss voice status"
-                        onClick={() => setVoiceUnavailableNotice(null)}
-                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
-                      >
-                        <X className="size-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-                {webUpdateAvailable && !isStreaming && !isChatLoading && !nativeDockPorts?.owned ? (
-                  <div
-                    data-testid="agent-web-update-banner"
-                    role="status"
-                    aria-live="polite"
-                    className="mb-2 flex items-center justify-between gap-3 rounded-full border border-[color:var(--app-glass-border)] bg-background/85 px-3.5 py-1.5 text-xs text-foreground shadow-[0_12px_32px_-20px_rgba(15,23,42,0.35)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/72"
-                  >
-                    <span className="truncate font-medium">New version of One ready</span>
-                    <button
-                      type="button"
-                      onClick={handleRefreshClient}
-                      className="shrink-0 rounded-full bg-foreground/[0.08] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.14] dark:bg-white/[0.12] dark:hover:bg-white/[0.18]"
-                    >
-                      Refresh
-                    </button>
-                  </div>
-                ) : null}
                 {activeDriveSearchSelection && !nativeDockPorts?.owned ? (
                   <div className="mb-2 px-0.5">
                     <ComposerAttachmentChip
@@ -15566,6 +15836,7 @@ export function AgentChatWorkspace({
       </AgentTranscriptRevealContext.Provider>
       </ConsentCardPhaseContext.Provider>
       </AgentConsentContinuationContext.Provider>
+      </AgentConnectorConnectingContext.Provider>
       </AgentConnectorContinuationContext.Provider>
       </CustomConnectorChatContext.Provider>
     </div>

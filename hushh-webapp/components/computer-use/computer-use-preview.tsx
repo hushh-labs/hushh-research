@@ -1,10 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { isComputerUseActivelyStreaming, manualBrowserInputAllowed, type ManualBrowserInput } from "@/lib/computer-use/contracts";
+import {
+  isComputerUseActivelyStreaming,
+  manualBrowserInputAllowed,
+  type BrowserCursorKind,
+  type BrowserFocusedInput,
+  type BrowserInteractiveRegion,
+  type ManualBrowserInput,
+} from "@/lib/computer-use/contracts";
 import { computerUsePoint, createComputerUseCanvas } from "@/lib/computer-use/preview-canvas";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
 import {
@@ -38,6 +45,13 @@ export function ComputerUsePreview({
   const [painted, setPainted] = useState<{ epoch: number; width: number; height: number } | null>(null);
   const [hasPaintedOnce, setHasPaintedOnce] = useState(false);
   const [clickPulse, setClickPulse] = useState<{ id: number; x: number; y: number } | null>(null);
+  const [cursorKind, setCursorKind] = useState<BrowserCursorKind>("default");
+  const [focusedInput, setFocusedInput] = useState<BrowserFocusedInput | null>(null);
+  const [typingActive, setTypingActive] = useState(false);
+  const interactiveRegionsRef = useRef<readonly BrowserInteractiveRegion[]>([]);
+  const localHitActiveRef = useRef<boolean>(false);
+  const typingPulseTimerRef = useRef<number | null>(null);
+  const lastHoverSentAtRef = useRef<number>(0);
   const displayed = useRef<typeof painted>(null);
   const hasPaintedOnceRef = useRef(false);
   const pointerClient = useRef<{ x: number; y: number } | null>(null);
@@ -168,9 +182,25 @@ export function ComputerUsePreview({
       const attempt = new AbortController();
       activeAttempt = attempt;
       setUnavailable(false);
-      void controller.transport.watchFrames(controller.binding, attempt.signal, (frame) => {
-        void renderer.paint(frame).catch(() => fail(attempt));
-      }).catch(() => fail(attempt));
+      void controller.transport.watchFrames(
+        controller.binding,
+        attempt.signal,
+        (frame) => {
+          if (frame.interactiveRegions !== undefined) {
+            interactiveRegionsRef.current = frame.interactiveRegions;
+          }
+          if (frame.cursor && !localHitActiveRef.current) setCursorKind(frame.cursor);
+          if (frame.focusedInput !== undefined) setFocusedInput(frame.focusedInput);
+          void renderer.paint(frame).catch(() => fail(attempt));
+        },
+        (feedback) => {
+          if (feedback.interactiveRegions !== undefined) {
+            interactiveRegionsRef.current = feedback.interactiveRegions;
+          }
+          if (feedback.cursor && !localHitActiveRef.current) setCursorKind(feedback.cursor);
+          if (feedback.focusedInput !== undefined) setFocusedInput(feedback.focusedInput);
+        },
+      ).catch(() => fail(attempt));
     };
     // A hidden preview must not hold remote compute awake. Returning uses fresh
     // admission/status rather than resuming an old stream implicitly.
@@ -306,9 +336,21 @@ export function ComputerUsePreview({
     });
   }
 
+  function pulseTypingIndicator(): void {
+    setTypingActive(true);
+    if (typingPulseTimerRef.current !== null) {
+      window.clearTimeout(typingPulseTimerRef.current);
+    }
+    typingPulseTimerRef.current = window.setTimeout(() => {
+      typingPulseTimerRef.current = null;
+      setTypingActive(false);
+    }, 520);
+  }
+
   function enqueueTypedChar(ch: string, point: { x: number; y: number }): void {
     const buf = typingBuffer.current;
     interactingRef.current = true;
+    pulseTypingIndicator();
     buf.point = point;
     buf.text += ch;
     if (buf.timer !== null) {
@@ -318,7 +360,21 @@ export function ComputerUsePreview({
       flushTypedChars();
       return;
     }
-    buf.timer = window.setTimeout(flushTypedChars, 65);
+    buf.timer = window.setTimeout(flushTypedChars, 16);
+  }
+
+  function matchInteractiveRegion(x: number, y: number): BrowserInteractiveRegion | null {
+    for (const region of interactiveRegionsRef.current) {
+      if (
+        x >= region.x &&
+        x <= region.x + region.width &&
+        y >= region.y &&
+        y <= region.y + region.height
+      ) {
+        return region;
+      }
+    }
+    return null;
   }
 
   useEffect(() => {
@@ -328,9 +384,64 @@ export function ComputerUsePreview({
         window.clearTimeout(buf.timer);
         buf.timer = null;
       }
+      if (typingPulseTimerRef.current !== null) {
+        window.clearTimeout(typingPulseTimerRef.current);
+        typingPulseTimerRef.current = null;
+      }
       buf.text = "";
     };
   }, [controller, controlEpoch, manual]);
+
+  const manualCursorClass =
+    cursorKind === "text"
+      ? "cursor-text"
+      : cursorKind === "pointer"
+        ? "cursor-pointer"
+        : cursorKind === "not-allowed"
+          ? "cursor-not-allowed"
+          : cursorKind === "grab"
+            ? "cursor-grab"
+            : "cursor-default";
+
+  const [focusedOverlayStyle, setFocusedOverlayStyle] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const canvasEl = canvas.current;
+    const surfaceEl = surface.current;
+    if (!manual || !focusedInput || !canvasEl || !surfaceEl) {
+      setFocusedOverlayStyle(null);
+      return;
+    }
+    const updateOverlay = () => {
+      const canvasRect = canvasEl.getBoundingClientRect();
+      const surfaceRect = surfaceEl.getBoundingClientRect();
+      const intrinsicW = canvasEl.width || (viewport?.width ?? 1280);
+      const intrinsicH = canvasEl.height || (viewport?.height ?? 720);
+      if (!canvasRect.width || !canvasRect.height || !intrinsicW || !intrinsicH) {
+        setFocusedOverlayStyle(null);
+        return;
+      }
+      const scaleX = canvasRect.width / intrinsicW;
+      const scaleY = canvasRect.height / intrinsicH;
+      setFocusedOverlayStyle({
+        left: canvasRect.left - surfaceRect.left + focusedInput.x * scaleX,
+        top: canvasRect.top - surfaceRect.top + focusedInput.y * scaleY,
+        width: Math.max(12, focusedInput.width * scaleX),
+        height: Math.max(12, focusedInput.height * scaleY),
+      });
+    };
+    updateOverlay();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => updateOverlay());
+    observer.observe(surfaceEl);
+    observer.observe(canvasEl);
+    return () => observer.disconnect();
+  }, [manual, focusedInput, painted, viewport?.width, viewport?.height]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-computer-use-preview>
@@ -348,13 +459,41 @@ export function ComputerUsePreview({
         <canvas
           ref={canvas} width={viewport?.width ?? 1280} height={viewport?.height ?? 720}
           className={`block max-h-full max-w-full h-auto w-auto touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-            agentDriving ? "cursor-pointer" : manual ? "cursor-default" : "cursor-wait"
+            agentDriving ? "cursor-pointer" : manual ? manualCursorClass : "cursor-wait"
           }`}
           tabIndex={manual ? 0 : -1}
           aria-label={manual ? "Browser screen. Click or touch to control." : "Browser screen. Take control to interact."}
+          onPointerMove={(event) => {
+            if (!manual || displayed.current !== painted || pointer.current !== null) return;
+            const pt = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
+            if (!pt) return;
+            if (
+              focusedInput &&
+              pt.x >= focusedInput.x &&
+              pt.x <= focusedInput.x + focusedInput.width &&
+              pt.y >= focusedInput.y &&
+              pt.y <= focusedInput.y + focusedInput.height
+            ) {
+              localHitActiveRef.current = true;
+              if (cursorKind !== "text") setCursorKind("text");
+              return;
+            }
+            const hit = matchInteractiveRegion(pt.x, pt.y);
+            if (hit) {
+              localHitActiveRef.current = true;
+              if (cursorKind !== hit.cursor) setCursorKind(hit.cursor);
+            } else {
+              localHitActiveRef.current = false;
+              if (cursorKind !== "default") setCursorKind("default");
+            }
+            const now = performance.now();
+            if (now - lastHoverSentAtRef.current < 60) return;
+            lastHoverSentAtRef.current = now;
+            controller.transport.sendHover?.(controller.binding, pt.x, pt.y);
+          }}
           onPointerDown={(event) => {
             if (typeof event.button === "number" && event.button !== 0) return;
-            // Antigravity ergonomics: clicking directly on the live page while One is driving hands control over cleanly.
+            // Direct takeover ergonomics: clicking on the live page while One is driving hands control over cleanly.
             if (agentDriving && onTakeControl && !takeControlDisabled) {
               onTakeControl();
               return;
@@ -405,7 +544,20 @@ export function ComputerUsePreview({
                 send({ operation: "scroll", direction: vertical ? (delta > 0 ? "down" : "up") : (delta > 0 ? "right" : "left"),
                   magnitude: Math.max(1, Math.min(2000, Math.round(Math.abs(delta)))) });
               } else send({ operation: "drag", ...from, destination_x: to.x, destination_y: to.y });
-            } else send({ operation: "click", ...to });
+            } else {
+              const clickedRegion = matchInteractiveRegion(to.x, to.y);
+              if (clickedRegion?.inputKind) {
+                setCursorKind("text");
+                setFocusedInput({
+                  x: clickedRegion.x,
+                  y: clickedRegion.y,
+                  width: clickedRegion.width,
+                  height: clickedRegion.height,
+                  kind: clickedRegion.inputKind,
+                });
+              }
+              send({ operation: "click", ...to });
+            }
           }}
           onPointerCancel={() => {
             pointer.current = null;
@@ -451,7 +603,10 @@ export function ComputerUsePreview({
                 event.altKey && "Alt",
                 event.shiftKey && "Shift",
               ].filter(Boolean) as string[];
-              if (modifiers.length < 4) send({ operation: "keys", keys: [...modifiers, event.key] });
+              if (modifiers.length < 4) {
+                pulseTypingIndicator();
+                send({ operation: "keys", keys: [...modifiers, event.key] });
+              }
             } else {
               event.preventDefault();
               const point = focusPoint.current ?? { x: 0, y: 0 };
@@ -459,6 +614,32 @@ export function ComputerUsePreview({
             }
           }}
         />
+        {focusedOverlayStyle && focusedInput ? (
+          <div
+            aria-hidden="true"
+            data-testid="browser-focused-input-overlay"
+            style={{
+              transform: `translate3d(${focusedOverlayStyle.left}px, ${focusedOverlayStyle.top}px, 0)`,
+              width: `${focusedOverlayStyle.width}px`,
+              height: `${focusedOverlayStyle.height}px`,
+            }}
+            className={`pointer-events-none absolute top-0 left-0 rounded-[4px] ring-2 transition-shadow duration-100 ${
+              typingActive
+                ? "ring-[color:var(--app-accent)] shadow-[0_0_0_3px_color-mix(in_oklab,var(--app-accent)_22%,transparent)]"
+                : "ring-[color:var(--app-accent)]/75"
+            }`}
+          >
+            <span
+              data-testid="browser-focused-input-caret"
+              className="absolute left-2 top-1/2 h-[60%] max-h-5 min-h-3 w-[1.5px] -translate-y-1/2 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+            />
+            {focusedInput.kind === "password" ? (
+              <span className="absolute -top-5 right-0 rounded bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground shadow-sm ring-1 ring-[color:var(--app-separator)]">
+                Protected input
+              </span>
+            ) : null}
+          </div>
+        ) : null}
         {clickPulse ? (
           <span
             key={clickPulse.id}

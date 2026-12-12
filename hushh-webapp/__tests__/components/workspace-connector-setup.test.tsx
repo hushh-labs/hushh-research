@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  AgentConnectorConnectingContext,
   AgentConnectorContinuationContext,
   ConnectorReadReceipt,
   TurnLocationPermissionCard,
@@ -351,5 +352,49 @@ describe("Workspace connector setup card", () => {
     expect(screen.getByTestId("turn-location-permission-card")).toHaveTextContent(
       "Device location · Allowed",
     );
+  });
+
+  it("keeps Gmail and Calendar setup cards interactive with a Cancel action while OAuth is in flight and restores Connect upon cancel", () => {
+    const cancelConnect = vi.fn();
+    const onOpenConnections = vi.fn();
+    const { rerender } = render(
+      <AgentConnectorConnectingContext.Provider
+        value={{ connectingProvider: "gmail", cancelConnect }}
+      >
+        <WorkspaceConnectorSetupCard
+          allowAction
+          experience={{
+            type: "one.workspace_connector_setup.v1",
+            provider: "gmail",
+            status: "connect_required",
+          }}
+          onOpenConnections={onOpenConnections}
+        />
+      </AgentConnectorConnectingContext.Provider>,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Gmail · Signing in…");
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelBtn).toHaveAttribute("data-connector-action", "cancel");
+    fireEvent.click(cancelBtn);
+    expect(cancelConnect).toHaveBeenCalledOnce();
+
+    rerender(
+      <AgentConnectorConnectingContext.Provider
+        value={{ connectingProvider: null, cancelConnect }}
+      >
+        <WorkspaceConnectorSetupCard
+          allowAction
+          experience={{
+            type: "one.workspace_connector_setup.v1",
+            provider: "gmail",
+            status: "connect_required",
+          }}
+          onOpenConnections={onOpenConnections}
+        />
+      </AgentConnectorConnectingContext.Provider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Gmail · Not connected");
+    expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeEnabled();
   });
 });

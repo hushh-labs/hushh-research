@@ -705,17 +705,33 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""),
         { headers: { "Content-Type": "text/event-stream" } });
     };
+    const mailResumed = (id: string, answer: string) => new Response(
+      [
+        { type: "RUN_STARTED", threadId: "same-conversation", runId: id },
+        { type: "TEXT_MESSAGE_START", messageId: id, role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: id, delta: answer },
+        { type: "TEXT_MESSAGE_END", messageId: id },
+        { type: "TOOL_CALL_START", toolCallId: `${id}-follow-up`, toolCallName: "suggest_follow_ups" },
+        { type: "TOOL_CALL_END", toolCallId: `${id}-follow-up` },
+        { type: "TOOL_CALL_RESULT", messageId: `${id}-follow-up-result`, toolCallId: `${id}-follow-up`, role: "tool",
+          content: JSON.stringify({ status: "shown", suggestions: ["How do I check Mail?", "What can One read?"] }) },
+        { type: "RUN_FINISHED", threadId: "same-conversation", runId: id },
+      ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
     let finishConnect!: (outcome: "connected") => void;
     const connection = new Promise<"connected">(resolve => { finishConnect = resolve; });
     const connect = vi.spyOn(connections, "connectGmailInPlace").mockReturnValue({ surface: "window", result: connection });
     vi.spyOn(ApiService, "apiFetchStream")
       .mockImplementationOnce(async () => mailRead("mail-first", "Connect Gmail to see which emails need a reply.", false))
       .mockImplementationOnce(async () => mailRead("mail-latest", "Connect Gmail in Connections to check for replies.", true))
-      .mockImplementationOnce(async () => sse("tool", {
-        status: "connection_required", directive: { kind: "action", delegateAgentId: "agent_calendar", payload: {
-          type: "calendar.connect", accessLevel: "read", summary: "Connect Calendar to read events.", confirmLabel: "Connect Calendar",
-        } },
-      }));
+      .mockImplementationOnce(async () => outcome === "connected"
+        ? mailResumed("mail-resumed", "Two emails in your inbox are waiting for a reply.")
+        : sse("tool", {
+            status: "connection_required", directive: { kind: "action", delegateAgentId: "agent_calendar", payload: {
+              type: "calendar.connect", accessLevel: "read", summary: "Connect Calendar to read events.", confirmLabel: "Connect Calendar",
+            } },
+          }));
     workspace();
     const composer = await screen.findByRole("textbox", { name: "Message One" });
     const send = (prompt = "Which emails need a reply?") => {

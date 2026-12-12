@@ -363,8 +363,29 @@ export class ComputerUseClient {
   }
 
   transport(): ComputerUseTransport {
-    return createDirectComputerUseTransport(this.request, (binding, reviewId, signal) =>
-      boundedOwnerRequest(signal, request => this.confirmReview(binding, reviewId, request)),
+    return createDirectComputerUseTransport(
+      this.request,
+      (binding, reviewId, signal) =>
+        boundedOwnerRequest(signal, (request) =>
+          this.confirmReview(binding, reviewId, request),
+        ),
+      async (binding, signal) => {
+        if (
+          signal.aborted ||
+          !this.isCurrent() ||
+          binding.ownerId !== this.ownerId ||
+          binding.podId !== this.admission?.podId
+        ) {
+          return null;
+        }
+        if (typeof ApiService.resolveOwnerPodBrowserStreamSession !== "function") {
+          return null;
+        }
+        return ApiService.resolveOwnerPodBrowserStreamSession(
+          binding.podId,
+          () => this.isCurrent() && !signal.aborted,
+        );
+      },
     );
   }
 
