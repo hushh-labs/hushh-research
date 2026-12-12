@@ -371,7 +371,7 @@ export function HermesChatPanel({
           carries One's gutters and reading measure, so a second px-4 here left
           every Puppy turn 32px narrower than the same turn in One. px-1 only
           keeps focus rings and bubble shadows off the clipping edge. */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-5">
+      <div data-testid="puppy-transcript" className="min-h-0 flex-1 overflow-y-auto px-1 pb-5">
         {/* Always mounted, so the region is in the accessibility tree before
             the run begins rather than being inserted with its own content.
             One's "Thinking" is deliberately suppressed in Puppy mode, which

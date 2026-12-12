@@ -113,7 +113,7 @@ def app_for_owner():
     return app
 
 
-@pytest.mark.parametrize("placement", ["shared", "byoc"])
+@pytest.mark.parametrize("placement", ["hussh_pods", "byoc"])
 def test_route_uses_authenticated_owner_and_rejects_extra_or_unbounded_fields(
     monkeypatch, placement
 ):

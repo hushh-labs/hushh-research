@@ -35,6 +35,7 @@ class SettledOccurrence:
     checkpoint_row: dict | None = field(default=None, repr=False)
     state: str | None = None
     receipt: dict | None = field(default=None, repr=False)
+    allow_earlier_incarnation: bool = False
 
 
 class ScheduledTaskJournal:
@@ -188,7 +189,11 @@ class ScheduledTaskJournal:
                     and run["state"] in {"completed", "failed"}
                     and run.get("claim_id")
                     and before.get("claim_id") == run["claim_id"]
-                    and previous["incarnation"] == row["incarnation"] == self.access.incarnation
+                    and previous["incarnation"] == row["incarnation"]
+                    and (
+                        settled_occurrence.allow_earlier_incarnation
+                        or row["incarnation"] == self.access.incarnation
+                    )
                 ):
                     # Advancing a recurring delivery drops its old checkpoint.
                     # The preceding sealed revision still owns the exact settled claim.
@@ -210,15 +215,19 @@ class ScheduledTaskJournal:
         return copy.deepcopy(rows), sequence
 
     async def read_settled_occurrence(
-        self, schedule_id: str, occurrence_id: str
+        self, schedule_id: str, occurrence_id: str, *, allow_earlier_incarnation: bool = False
     ) -> SettledOccurrence:
-        target = SettledOccurrence(schedule_id, occurrence_id)
+        # Historic results are immutable owner evidence. An already-settled claim
+        # must still validate against its original incarnation and checkpoint.
+        target = SettledOccurrence(
+            schedule_id, occurrence_id, allow_earlier_incarnation=allow_earlier_incarnation
+        )
         recent_runs: dict[str, dict[str, dict]] = {}
         rows, _ = await self.snapshot(recent_runs=recent_runs, settled_occurrence=target)
         row = rows.get(schedule_id)
         if (
             not row
-            or row["incarnation"] != self.access.incarnation
+            or (not allow_earlier_incarnation and row["incarnation"] != self.access.incarnation)
             or occurrence_id not in recent_runs.get(schedule_id, {})
             or not (target.checkpoint_row or {}).get("checkpoint")
         ):

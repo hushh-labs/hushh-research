@@ -212,6 +212,32 @@ async def test_recurring_agent_occurrences_keep_their_exact_owner_results(
     task_list = await runtime.list()
     assert all(summary not in str(task_list) for summary in summaries)
 
+    restarted_token, _ = await _cold_restart(world, incarnation="next-serving-incarnation")
+    read_runtime = world.task.runtime
+    before, sequence = await read_runtime.journal.snapshot()
+    for occurrence, summary in zip((first, second), summaries, strict=True):
+        query = {"result_for": created["id"], "occurrence_id": occurrence["last_run"]["id"]}
+        reply = await _owner_request(world, restarted_token, monkeypatch, "", query, method="GET")
+        assert reply.status_code == 200, reply.text
+        assert reply.json() == {"result": {"outcome": "completed", "summary": summary}}
+    assert await read_runtime.journal.snapshot() == (before, sequence)
+
+    from tests.test_pod_session_authority import Subject, _binding
+
+    metadata_reader = Subject("schedule-metadata-reader", "web")
+    metadata_token, _ = await world.task.world.admit(
+        metadata_reader, _binding(metadata_reader, scopes=["pod.status"])
+    )
+    denied = await _owner_request(
+        world,
+        metadata_token,
+        monkeypatch,
+        "",
+        {"result_for": created["id"], "occurrence_id": first["last_run"]["id"]},
+        method="GET",
+    )
+    assert denied.status_code in {401, 403}
+
 
 async def _park_native_review(one_scheduler, checkpoint_task, task_hub, monkeypatch):
     from hushh_mcp.one_adk import pod_custody_mcp
@@ -323,7 +349,7 @@ async def test_worker_parks_native_review_and_continues_the_same_occurrence_once
     native.provider.assert_awaited_once()
 
 
-async def _cold_restart(world):
+async def _cold_restart(world, *, incarnation: str | None = None):
     from hushh_mcp.services.pod_scheduled_authority import ScheduledGrantAuthority
     from hushh_mcp.services.pod_scheduled_tasks import ScheduleAccess, ScheduledTasks
 
@@ -339,7 +365,7 @@ async def _cold_restart(world):
         access=ScheduleAccess(
             claims["user_id"],
             claims["hushh_id"],
-            task.runtime.access.incarnation,
+            incarnation or task.runtime.access.incarnation,
             task.authority.require_held,
         ),
         log=task.world.log,

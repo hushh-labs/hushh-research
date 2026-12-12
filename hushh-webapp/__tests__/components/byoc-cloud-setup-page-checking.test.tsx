@@ -49,7 +49,6 @@ vi.mock("@/lib/services/api-service", () => ({
     suggestByocProject: vi.fn().mockResolvedValue(null),
     saveByocProject: vi.fn(),
     selectHostedCloud: vi.fn(),
-    selectSharedHosting: vi.fn(),
     beginByocAuthorize: vi.fn(),
   },
 }));
@@ -90,9 +89,8 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     publishValidatedAuthSessionPrincipal({ firebaseUid: fixture.user.uid, ownerId: fixture.user.uid, accountGeneration: 0 });
     mockStatus.mockReset();
     mockAgentStatus.mockReset();
-    vi.mocked(ApiService.selectSharedHosting).mockReset();
     vi.mocked(ApiService.beginByocAuthorize).mockReset();
-    mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "shared" } as never);
+    mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" } as never);
     mockStatus.mockResolvedValue({ status: "none" } as never);
   });
   afterEach(() => {
@@ -100,18 +98,16 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     vi.useRealTimers();
   });
 
-  it.each([false, undefined])("keeps Shared usable and refuses new cloud setup when availability is %s", async (featureEnabled) => {
+  it.each([false, undefined])("keeps Confidential Sandbox usable and refuses new BYOC setup when availability is %s", async (featureEnabled) => {
     mockAgentStatus.mockResolvedValue({ hostingMode: "unplaced", featureEnabled });
-    vi.mocked(ApiService.selectSharedHosting).mockResolvedValue({ hostingMode: "shared" } as never);
     fixture.search = "intent=migrate";
     render(<ByocCloudSetupPage />);
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(screen.getByTestId("cloud-tier-own")).toBeDisabled();
     expect(screen.queryByTestId("byoc-cloud-card")).toBeNull();
-    expect(screen.getByTestId("byoc-setup-unavailable")).toHaveTextContent("continue with Hussh Shared");
-    fireEvent.click(screen.getByTestId("cloud-tier-shared-option"));
-    await act(async () => { fireEvent.click(screen.getByTestId("cloud-tier-shared")); });
-    expect(ApiService.selectSharedHosting).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("byoc-setup-unavailable")).toHaveTextContent("saved progress is kept");
+    expect(screen.queryByTestId("cloud-tier-shared-option")).toBeNull();
+    expect(screen.getByTestId("cloud-tier-hosted")).toBeEnabled();
     expect(ApiService.beginByocAuthorize).not.toHaveBeenCalled();
   });
 
@@ -123,7 +119,6 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     expect(screen.getByTestId("byoc-reserved-project-deploy")).toBeDisabled();
     expect(screen.getByTestId("byoc-setup-unavailable")).toHaveTextContent("saved progress is kept");
     expect(ApiService.beginByocAuthorize).not.toHaveBeenCalled();
-    expect(ApiService.selectSharedHosting).not.toHaveBeenCalled();
   });
 
   it("finishes a replacement owner's verified hosting without confusing its Firebase identity", async () => {
@@ -136,7 +131,6 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save AI access" }));
     fireEvent.click(screen.getByRole("button", { name: "Finish agent setup" }));
     expect(fixture.replace).toHaveBeenLastCalledWith("/one/profile/hosting");
-    expect(ApiService.selectSharedHosting).not.toHaveBeenCalled();
   });
 
   it.each(["", "?return_to=%2Fone%2Fprofile%2Fhosting"])("returns verified setup to its entry destination (%s)", async (search) => {
@@ -145,7 +139,7 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     render(<ByocCloudSetupPage />);
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     fireEvent.click(screen.getByRole("button", { name: "Save AI access" }));
-    fireEvent.click(screen.getByRole("button", { name: "Finish agent setup" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Finish (agent )?setup$/ }));
     expect(fixture.replace).toHaveBeenCalledWith(search ? "/one/profile/hosting" : "/one/setup");
   });
 
@@ -154,7 +148,6 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     render(<ByocCloudSetupPage />);
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(fixture.replace).toHaveBeenCalledWith("/one/setup/cloud?return_to=%2Fone%2Fprofile%2Fhosting&from=%2Fone%2Fprofile%2Fhosting");
-    expect(ApiService.selectSharedHosting).not.toHaveBeenCalled();
   });
 
   it("keeps management Back and Finish aligned for a return-only Hosting link", async () => {
@@ -163,7 +156,6 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     render(<ByocCloudSetupPage />);
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(fixture.replace).toHaveBeenCalledWith("/one/setup/cloud?return_to=%2Fone%2Fprofile%2Fhosting&from=%2Fone%2Fprofile%2Fhosting");
-    expect(ApiService.selectSharedHosting).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save AI access" }));
     fireEvent.click(screen.getByRole("button", { name: "Finish agent setup" }));
     expect(fixture.replace).toHaveBeenLastCalledWith("/one/profile/hosting");
@@ -179,7 +171,6 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
 
     expect(screen.getByTestId("byoc-cloud-setup-embedded")).toBeVisible();
     expect(fixture.replace).not.toHaveBeenCalled();
-    expect(ApiService.selectSharedHosting).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save AI access" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Finish agent setup" })); });
     expect(onFinish).toHaveBeenCalledOnce();
@@ -187,25 +178,26 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
   });
 
   it("keeps AI behind verified hosting and drops both proofs on an owner switch", async () => {
+    mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced" } as never);
     const view = render(<ByocCloudSetupPage />);
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(screen.queryByRole("button", { name: "Save AI access" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Finish agent setup" })).toBeNull();
     fixture.savedHosting = true;
+    mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" } as never);
     view.unmount();
     const readyView = render(<ByocCloudSetupPage />);
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-    expect(ApiService.selectSharedHosting).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Finish agent setup" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Finish (agent )?setup$/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save AI access" }));
-    expect(screen.getByRole("button", { name: "Finish agent setup" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Finish (agent )?setup$/ })).toBeEnabled();
     fixture.user = { uid: "different-owner" };
     fixture.savedHosting = false;
     publishValidatedAuthSessionPrincipal({ firebaseUid: fixture.user.uid, ownerId: fixture.user.uid, accountGeneration: 0 });
     mockAgentStatus.mockReturnValue(new Promise(() => {}));
     readyView.rerender(<ByocCloudSetupPage />);
     expect(screen.queryByRole("button", { name: "Save AI access" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Finish agent setup" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Finish (agent )?setup$/ })).toBeNull();
     expect(fixture.replace).not.toHaveBeenCalled();
   });
 
@@ -244,17 +236,19 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     expect(screen.queryByTestId("byoc-cloud-check-timed-out")).toBeNull();
   });
 
-  it("shows Shared as the no-pod default and keeps Hussh Pods gated", async () => {
+  it("shows Confidential Sandbox and Bring your own cloud for an unplaced account without Hussh Shared", async () => {
+    mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced" } as never);
     render(<ByocCloudSetupPage />);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10);
     });
 
-    expect(screen.getByTestId("shared-hosting-selected")).toBeTruthy();
+    expect(screen.getByTestId("cloud-tier-choice")).toBeTruthy();
+    expect(screen.queryByTestId("shared-hosting-selected")).toBeNull();
     expect(screen.getByTestId("cloud-tier-own")).toBeTruthy();
-    expect((screen.getByTestId("cloud-tier-hosted") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/not a dedicated agent/i)).toBeTruthy();
+    expect((screen.getByTestId("cloud-tier-hosted") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(/Hussh Shared/i)).toBeNull();
   });
 
   it("keeps a provisioning assignment on its pending screen", async () => {

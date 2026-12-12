@@ -66,12 +66,20 @@ def no_secret_storage(monkeypatch, active_account_lifecycle):
     return store
 
 
-@pytest.mark.parametrize("headers", [{}, {"authorization": "Bearer synthetic-firebase"}])
-async def test_only_verified_intro_state_selects_intro(monkeypatch, no_secret_storage, headers):
+@pytest.mark.parametrize(
+    ("headers", "in_pod"),
+    [
+        ({}, False),
+        ({"authorization": "Bearer synthetic-firebase"}, True),
+    ],
+)
+async def test_only_verified_intro_state_selects_intro(
+    monkeypatch, no_secret_storage, headers, in_pod
+):
     from hushh_mcp.services import owner_placement_guard
 
-    placement = AsyncMock(return_value="shared")
-    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
+    placement = AsyncMock(return_value="hussh_pods")
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: in_pod)
     monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", placement)
     monkeypatch.setattr(agent_chat, "verify_firebase_bearer", lambda header: "synthetic-owner")
     data = incoming(
@@ -90,10 +98,24 @@ async def test_only_verified_intro_state_selects_intro(monkeypatch, no_secret_st
     assert data.state[agent_chat.STATE_PORTFOLIO_SWITCH_ENABLED] is False
     assert not any(tool.name == PORTFOLIO_CONTEXT_TOOL for tool in data.tools)
     assert data.state[STATE_USER_ID] != "forged-owner"
-    if headers:
-        placement.assert_awaited_once_with("synthetic-owner")
-    else:
-        placement.assert_not_awaited()
+    placement.assert_not_awaited()
+    no_secret_storage.assert_not_called()
+
+
+async def test_signed_in_hub_intro_refuses_with_private_runtime_required(
+    monkeypatch, no_secret_storage
+):
+    from hushh_mcp.services import owner_placement_guard
+
+    placement = AsyncMock(return_value="hussh_pods")
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
+    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", placement)
+    monkeypatch.setattr(agent_chat, "verify_firebase_bearer", lambda header: "synthetic-owner")
+    with pytest.raises(HTTPException) as refused:
+        await select(request({"authorization": "Bearer synthetic-firebase"}), incoming())
+    assert refused.value.status_code == 409
+    assert refused.value.detail["code"] == "AGENT_PRIVATE_RUNTIME_REQUIRED"
+    placement.assert_awaited_once_with("synthetic-owner")
     no_secret_storage.assert_not_called()
 
 
@@ -360,8 +382,9 @@ async def test_verified_shared_owner_enters_adk_with_opaque_turn_context(
     )
     from hushh_mcp.one_adk.email_memory_turn import STATE_EMAIL_MEMORY
     from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+    from hushh_mcp.services import owner_placement_guard
 
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
     monkeypatch.setattr(
         agent_chat,
         "require_vault_owner_token",
@@ -425,7 +448,9 @@ async def test_shared_owner_selected_gmail_request_is_refetched_and_sealed(
 
     workflow_id = "11111111-1111-1111-1111-111111111111"
     lookup = AsyncMock(return_value="synthetic selected request context")
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    from hushh_mcp.services import owner_placement_guard
+
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
     monkeypatch.setattr(
         agent_chat,
         "require_vault_owner_token",
@@ -471,7 +496,9 @@ async def test_selected_gmail_request_requires_owner_token_and_valid_id(
         )
     assert missing.value.status_code == 403
 
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    from hushh_mcp.services import owner_placement_guard
+
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
     monkeypatch.setattr(
         agent_chat,
         "require_vault_owner_token",

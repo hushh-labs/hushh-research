@@ -290,12 +290,33 @@ def test_one_root_carries_direct_market_tools_and_typed_chat_finance_avoids_voic
     root_tool_names = {
         getattr(t, "name", getattr(t, "__name__", type(t).__name__)) for t in one_agent.tools
     }
-    assert {"get_market_quotes", "get_ticker_news"} <= root_tool_names
+    assert {"get_market_quotes", "get_ticker_news", "get_cached_stock_verdict"} <= root_tool_names
 
-    typed_ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    typed_ctx = SimpleNamespace(
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            "hussh:user_id": "owner-1",
+        }
+    )
     typed_instr = agent_tree._finance_runtime_instruction(typed_ctx)
     assert "ignore the 40-word spoken limit above" in typed_instr
+
+    one_typed_instr = agent_tree._one_runtime_instruction(typed_ctx)
+    assert "LIVE MARKET & STOCK RESEARCH" in one_typed_instr
+    assert "get_cached_stock_verdict" in one_typed_instr
 
     voice_ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
     voice_instr = agent_tree._finance_runtime_instruction(voice_ctx)
     assert "ignore the 40-word spoken limit above" not in voice_instr
+
+
+def test_production_sentinel_allows_keyless_public_market_and_news_hosts_without_wildcard():
+    from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
+        build_base_lease_rules_from_env,
+    )
+
+    prod_rules = build_base_lease_rules_from_env({"HUSHH_DEPLOY_ENV": "production"})
+    assert "*" not in prod_rules
+    assert prod_rules.get("query1.finance.yahoo.com") == "allow"
+    assert prod_rules.get("query2.finance.yahoo.com") == "allow"
+    assert prod_rules.get("news.google.com") == "allow"

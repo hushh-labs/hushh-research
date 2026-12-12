@@ -31,8 +31,8 @@ def shared_compatibility(monkeypatch):
     from hushh_mcp.services import personal_agent_hosting as hosting
 
     monkeypatch.setattr(guard, "pod_mode", lambda: False)
-    monkeypatch.setattr(hosting, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
-    monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr(hosting, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods"))
+    monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods"))
 
 
 class _Parsed:
@@ -553,7 +553,7 @@ async def test_placement_move_during_specialist_read_never_returns_projection(
     from hushh_mcp.services import personal_agent_hosting as hosting
 
     _identity(monkeypatch, "hushh-owner")
-    placement = AsyncMock(return_value="shared")
+    placement = AsyncMock(return_value="hussh_pods")
     monkeypatch.setattr(hosting, "get_owner_hosting_mode", placement)
 
     async def read(name, *, owner_id):

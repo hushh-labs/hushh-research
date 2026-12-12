@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const transport = vi.hoisted(() => ({ apiFetch: vi.fn(), encrypt: vi.fn(), refreshAccountIdentityShadow: vi.fn(), getPersonalAgentStatus: vi.fn(), getPersonalAgentStatusForRouting: vi.fn(), firebaseUser: { uid: "answer-read-owner" } as { uid: string } | null }));
+const transport = vi.hoisted(() => ({ apiFetch: vi.fn(), ownerPodRequest: vi.fn(), encrypt: vi.fn(), refreshAccountIdentityShadow: vi.fn(), getPersonalAgentStatus: vi.fn(), getPersonalAgentStatusForRouting: vi.fn(), firebaseUser: { uid: "answer-read-owner" } as { uid: string } | null }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false } }));
 vi.mock("@/lib/capacitor", () => ({ HushhPersonalKnowledgeModel: {}, HushhVault: { encryptData: transport.encrypt } }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: transport }));
@@ -138,7 +138,10 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-13T12:00:00.000Z"));
   transport.apiFetch.mockReset();
-  transport.getPersonalAgentStatus.mockReset().mockResolvedValue({ hostingMode: "shared" });
+  transport.ownerPodRequest.mockReset().mockImplementation((route: string, options?: { body?: string }) =>
+    transport.apiFetch(`/api/one/pod/${route}`, options),
+  );
+  transport.getPersonalAgentStatus.mockReset().mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
   transport.getPersonalAgentStatusForRouting.mockReset().mockImplementation(() => transport.getPersonalAgentStatus());
   transport.firebaseUser = { uid: OWNER };
   publishValidatedAuthSessionPrincipal({ firebaseUid: OWNER, ownerId: OWNER, accountGeneration: 0 });

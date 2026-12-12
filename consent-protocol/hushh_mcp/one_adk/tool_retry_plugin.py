@@ -56,6 +56,7 @@ _SAFE_READ_ONLY_RETRY_TOOLS: frozenset[str] = frozenset(
         "calendar_invitations",
         "get_market_quotes",
         "get_ticker_news",
+        "get_cached_stock_verdict",
         "read_my_profile_status",
         "read_my_pkm_domain_summary",
         "inspect_selected_drive_files",

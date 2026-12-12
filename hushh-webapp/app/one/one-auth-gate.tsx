@@ -56,11 +56,18 @@ import { ScopeCommerceHostedReturn } from "@/components/consent/scope-commerce-h
 const AUTH_ONLY_ROUTE_PREFIXES = [
   ROUTES.PROFILE_GMAIL_OAUTH_RETURN,
   ROUTES.PROFILE_GOOGLE_OAUTH_RETURN,
+  ROUTES.KAI_PLAID_OAUTH_RETURN,
   ROUTES.ONE_IDENTITY_VERIFICATION,
   // Calendar connection lifecycle must remain reachable after Google OAuth,
   // including disconnected onboarding. Schedule reads verify Firebase plus the
   // active Calendar OAuth grant; attendance mutations still require owner HCT.
   ROUTES.CALENDAR,
+  // Private Pod Tasks, Scheduled Runs, and Goals cold deep-links (including
+  // push-notification launches) authenticate directly via Firebase + signed
+  // pod admission while enforcing scoped vault checks on PKM operations.
+  ROUTES.ONE_TASKS,
+  ROUTES.ONE_TODOS,
+  ROUTES.ONE_GOALS,
 ] as const;
 
 function isAuthOnlyRoute(pathname: string): boolean {
