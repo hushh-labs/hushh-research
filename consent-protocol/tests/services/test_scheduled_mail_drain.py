@@ -33,7 +33,7 @@ def shared_placement(monkeypatch, active_account_lifecycle):
     from hushh_mcp.services import owner_placement_guard as guard
 
     monkeypatch.setattr(guard, "pod_mode", lambda: False)
-    monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods"))
 
 
 NOW = datetime(2026, 10, 5, 12, 0, tzinfo=timezone.utc)
@@ -938,7 +938,7 @@ async def test_refused_first_row_does_not_starve_shared_scheduled_owner(harness,
     _schedule(h, "shared-second")
 
     async def placement(owner):
-        return "byoc" if owner == "private-owner" else "shared"
+        return "byoc" if owner == "private-owner" else "hussh_pods"
 
     monkeypatch.setattr(guard, "get_owner_hosting_mode", placement)
     result = await _drain(h)

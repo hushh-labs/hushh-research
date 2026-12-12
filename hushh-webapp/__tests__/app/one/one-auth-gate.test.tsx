@@ -166,6 +166,28 @@ describe("OneAuthGate", () => {
     expect(screen.getByText("calendar connection")).toBeTruthy();
   });
 
+  it.each([
+    "/one/kai/plaid/oauth/return",
+    "/one/tasks",
+    "/one/todos",
+    "/one/goals",
+  ])(
+    "keeps %s signed-in and phone-gated without an outer cold-open vault wall",
+    (pathname) => {
+      mocks.pathname = pathname;
+
+      render(
+        <OneAuthGate>
+          <div>private pod cold-open surface</div>
+        </OneAuthGate>,
+      );
+
+      expect(screen.queryByTestId("vault-lock-guard")).toBeNull();
+      expect(screen.getByTestId("phone-mandate-guard")).toBeTruthy();
+      expect(screen.getByText("private pod cold-open surface")).toBeTruthy();
+    },
+  );
+
   it("lets the exact device approval shell own sign-in and setup readiness", () => {
     mocks.pathname = "/one/profile/security/devices/authorize";
 

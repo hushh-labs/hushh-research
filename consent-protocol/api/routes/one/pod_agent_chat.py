@@ -508,8 +508,16 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
         portfolio = NativePortfolioContext(
             owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
         )
+    plaid = None
+    if input.plaid_context:
+        from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
+
+        state[STATE_PLAID_CLIENT_READY] = True
+        plaid = NativePlaidContext(
+            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+        )
     turn = AdmittedNativePodTurn(
-        input.thread_id, input.run_id, state, input.message, decision, portfolio
+        input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
     )
     return _stream_response(owner.stream_native(options, turn))
 
@@ -561,6 +569,46 @@ async def finish_native_portfolio_read(
         raise HTTPException(400, detail={"code": "POD_CHAT_PORTFOLIO_RESULT_INVALID"}) from None
     if not accepted:
         raise HTTPException(409, detail={"code": "POD_CHAT_PORTFOLIO_REQUEST_EXPIRED"})
+    return Response(status_code=204)
+
+
+@router.post("/plaid-context", status_code=204)
+async def finish_native_plaid_read(
+    request: Request, owner: PodChatContext = Depends(context)
+) -> Response:
+    from json import loads
+
+    from hushh_mcp.one_adk.native_plaid_context import resolve_native_plaid
+
+    await owner.require_access()
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(15):
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 131_072:
+                    raise HTTPException(413, detail={"code": "POD_CHAT_PLAID_RESULT_TOO_LARGE"})
+                raw.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"}) from None
+    try:
+        body = loads(raw)
+        if not isinstance(body, dict) or set(body) != {"threadId", "runId", "requestId", "result"}:
+            raise ValueError
+        if any(not isinstance(body[key], str) for key in ("threadId", "runId", "requestId")):
+            raise ValueError
+        await owner.require_access()
+        accepted = resolve_native_plaid(
+            owner=owner.owner,
+            thread=body["threadId"],
+            run=body["runId"],
+            request_id=body["requestId"],
+            binding=_portfolio_binding(owner),
+            result=body["result"],
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(400, detail={"code": "POD_CHAT_PLAID_RESULT_INVALID"}) from None
+    if not accepted:
+        raise HTTPException(409, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"})
     return Response(status_code=204)
 
 

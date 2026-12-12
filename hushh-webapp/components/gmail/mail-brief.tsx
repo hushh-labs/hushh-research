@@ -21,6 +21,7 @@ import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
 import type {
   AttentionItem,
   BriefEvidence,
+  BriefStage,
   MailBrief,
   Obligation,
   ScanWindowDays,
@@ -31,6 +32,7 @@ import { askedLine, whyLines } from "@/lib/mail/mail-why-lines";
 import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
 import { foldAttentionRepeats, foldUpdateRepeats } from "@/lib/mail/mail-repeats";
 import {
+  briefStageLine,
   mailBriefFailureCopy,
   type MailFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
@@ -509,6 +511,8 @@ export type MailBriefSectionsProps = {
   updates?: UpdateItem[];
   /** Removing a Recent update. Without it the rows cannot be held and moved. */
   updateActions?: { remove: (item: UpdateItem) => Promise<void> };
+  /** The step the hub is on while the brief loads, so the wait says what is happening. */
+  stage?: BriefStage | null;
   /** The owner's "…" menu on each card. Without it a card has none. */
   cardActions?: CardActions;
   /** Reminders and what can be done with them. Without it there is no Reminders section. */
@@ -587,7 +591,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         </div>
         {brief.data?.scanInProgress && !briefFailure && !attention.length ? <p className={styles.state} role="status">{scanLine(brief.data)}</p> : null}
         {briefLoading ? (
-          <p className={styles.state} role="status" aria-label="Checking recent mail">Checking recent mail…</p>
+          <p className={styles.state} role="status" aria-label="Checking recent mail">{briefStageLine(props.stage ?? null)}</p>
         ) : null}
         {briefFailure && !brief.data ? <SectionState failure={briefFailure} {...state} /> : null}
         {briefFailure && brief.data ? (

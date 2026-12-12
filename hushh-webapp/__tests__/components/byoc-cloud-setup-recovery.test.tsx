@@ -55,7 +55,7 @@ describe("BYOC setup recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
-    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({ featureEnabled: true, hostingMode: "shared" });
+    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced" });
     vi.mocked(ApiService.suggestByocProject).mockResolvedValue({
       projectId: "owner-project", displayName: "Owner", editable: true,
       rationale: "", creationModes: [], filesAvailable: true,

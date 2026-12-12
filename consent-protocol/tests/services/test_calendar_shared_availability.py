@@ -137,7 +137,7 @@ def journey(monkeypatch, tmp_path, active_account_lifecycle):
             super().__init__(transport=httpx.MockTransport(provider), **kwargs)
 
     async def owner_placement(user_id):
-        return "shared" if user_id == "owner" else "unknown"
+        return "hussh_pods" if user_id == "owner" else "unknown"
 
     monkeypatch.setattr(
         "hushh_mcp.services.google_calendar_service.httpx.AsyncClient", ProviderClient

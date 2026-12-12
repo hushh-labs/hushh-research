@@ -62,6 +62,7 @@ import { MailHeader } from "@/components/gmail/mail-header";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import briefStyles from "@/components/gmail/mail-brief.module.css";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
+import { prepareMessageAhead } from "@/lib/mail/prepared-message";
 import { prepareReply, prepareReplyAhead } from "@/lib/mail/prepared-reply";
 import { mailReplyFailureCopy } from "@/lib/mail/mail-overview-copy";
 import { useMailBrief } from "@/lib/mail/use-mail-brief";
@@ -1556,6 +1557,12 @@ function MailPageContent({
     prepareReplyAhead({ ownerKey: userId, vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId: request.sourceId });
   }, [gmail.status?.google_sub, userId, vaultOwnerToken]);
 
+  // The owner reaching for a card's email gets it read before the click lands.
+  const prepareOpenAhead = useCallback((sourceId: string) => {
+    if (!vaultOwnerToken) return;
+    prepareMessageAhead({ vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId });
+  }, [gmail.status?.google_sub, vaultOwnerToken]);
+
   const openReceiptFinding = useCallback((id: string) => {
     setReceiptsView("all");
     setFindingRequest({ id, nonce: Date.now() });
@@ -2426,12 +2433,14 @@ function MailPageContent({
   }] });
   const briefProps = {
     brief: mailBrief.brief,
+    stage: mailBrief.stage,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
     onDraft: (request: DraftRequest) => void startDraft(request),
     onDraftIntent: prepareDraftAhead,
+    onOpenIntent: prepareOpenAhead,
     onOpenReceipt: openReceiptFinding,
     onOpenFollowups: () => setWorkspace("followups"),
     onRetry: mailBrief.refresh,
@@ -2681,6 +2690,8 @@ function MailPageContent({
                         onWhy={setWhyTarget}
                         onDraft={briefProps.onDraft}
                         onDraftIntent={briefProps.onDraftIntent}
+                        onOpenIntent={briefProps.onOpenIntent}
+                        stage={briefProps.stage}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
@@ -2694,6 +2705,8 @@ function MailPageContent({
                         onWhy={setWhyTarget}
                         onDraft={briefProps.onDraft}
                         onDraftIntent={briefProps.onDraftIntent}
+                        onOpenIntent={briefProps.onOpenIntent}
+                        stage={briefProps.stage}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}

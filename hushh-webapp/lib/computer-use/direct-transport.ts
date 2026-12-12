@@ -11,7 +11,14 @@ import {
   type ComputerUseTransport,
   sameComputerUseBinding,
 } from "./contracts";
-import { isComputerUsePauseReason } from "./ws-frame-stream";
+import {
+  type BrowserWsInputSender,
+  isComputerUsePauseReason,
+  normalizeStreamCursor,
+  normalizeStreamFocusedInput,
+  normalizeStreamInteractiveRegions,
+  streamBrowserFramesOverWebSocket,
+} from "./ws-frame-stream";
 
 type AdmittedRequest = (path: string, init: RequestInit) => Promise<Response>;
 const ROOT = "/api/one/pod/browser/tasks";
@@ -244,14 +251,27 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
     };
   });
   const downloads = wire.downloads === undefined ? undefined : wire.downloads;
-  if (downloads !== undefined && (!Array.isArray(downloads) || downloads.length > 1)) throw new Error("BROWSER_DOWNLOAD_REFUSED");
+  if (downloads !== undefined && (!Array.isArray(downloads) || downloads.length > 10)) throw new Error("BROWSER_DOWNLOAD_REFUSED");
   const offers = (downloads as unknown[] | undefined)?.map(value => {
     const item = record(value);
     if (typeof item.download_id !== "string" || !/^[a-f0-9]{32}$/.test(item.download_id)
       || typeof item.name !== "string" || !item.name || item.name.length > 255
       || typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.sha256)
-      || integer(item.size, 0) > 4 * 1024 * 1024) throw new Error("BROWSER_DOWNLOAD_REFUSED");
-    return { id: item.download_id, name: item.name, size: item.size as number, sha256: item.sha256 };
+      || integer(item.size, 0) > 50 * 1024 * 1024) throw new Error("BROWSER_DOWNLOAD_REFUSED");
+    if (item.staged_file_id !== undefined && item.staged_file_id !== null
+      && (typeof item.staged_file_id !== "string" || !/^[a-f0-9]{32}$/.test(item.staged_file_id))) {
+      throw new Error("BROWSER_DOWNLOAD_REFUSED");
+    }
+    return {
+      id: item.download_id,
+      name: item.name,
+      size: item.size as number,
+      sha256: item.sha256,
+      ...(typeof item.mime_type === "string" && item.mime_type.length > 0 && item.mime_type.length <= 128
+        ? { mimeType: item.mime_type }
+        : {}),
+      ...(typeof item.staged_file_id === "string" ? { stagedFileId: item.staged_file_id } : {}),
+    };
   });
   return {
     ...(offers ? { downloads: offers } : {}),
@@ -337,12 +357,23 @@ function delay(signal: AbortSignal, ms = 250): Promise<void> {
   });
 }
 
+export type BrowserFrameStreamAuth = Readonly<{
+  wsBaseUrl: string;
+  bearerToken: string;
+}>;
+
 /** Inject ownerPodRequest after signed endpoint admission; never generic hub fetch. */
 export function createDirectComputerUseTransport(
   request: AdmittedRequest,
   confirmReview?: (binding: ComputerUseBinding, reviewId: string, signal: AbortSignal) => Promise<string>,
+  resolveFrameStreamAuth?: (
+    binding: ComputerUseBinding,
+    signal: AbortSignal,
+  ) => Promise<BrowserFrameStreamAuth | null>,
 ): ComputerUseTransport {
   const path = (binding: ComputerUseBinding) => `${ROOT}/${encodeURIComponent(binding.taskId)}`;
+  const activeHoverSenders = new Map<string, (x: number, y: number) => void>();
+  const activeInputSenders = new Map<string, BrowserWsInputSender>();
   const snapshot = async (binding: ComputerUseBinding, suffix: string, init: RequestInit) => {
     const headers = new Headers(init.headers);
     headers.set("X-Browser-Pod-Incarnation", binding.incarnation);
@@ -402,7 +433,7 @@ export function createDirectComputerUseTransport(
       const body = record(await readComputerUseJson(response));
       if (body.verified !== true || typeof body.file_id !== "string" || !/^[a-f0-9]{32}$/.test(body.file_id)
         || typeof body.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(body.sha256)
-        || integer(body.bytes, 0) > 4 * 1024 * 1024) throw new Error("BROWSER_DOWNLOAD_REFUSED");
+        || integer(body.bytes, 0) > 50 * 1024 * 1024) throw new Error("BROWSER_DOWNLOAD_REFUSED");
       return { fileId: body.file_id, bytes: body.bytes as number, sha256: body.sha256 };
     },
     read: (binding, signal) => snapshot(binding, "", { signal }),
@@ -410,9 +441,21 @@ export function createDirectComputerUseTransport(
       method: "POST", signal, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ operation, control_epoch }),
     }),
-    input: (binding, action, signal) => snapshot(binding, "/input", {
-      method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(action),
-    }),
+    input: async (binding, action, signal) => {
+      const wsSender = activeInputSenders.get(binding.taskId);
+      if (wsSender && !signal.aborted) {
+        try {
+          const rawSnap = await wsSender(action as unknown as Record<string, unknown>, signal);
+          return parseComputerUseSnapshot(rawSnap, binding);
+        } catch (err) {
+          if (signal.aborted) throw err;
+          // Fall back seamlessly to HTTP POST /input if the WebSocket closes or declines input.
+        }
+      }
+      return snapshot(binding, "/input", {
+        method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(action),
+      });
+    },
     review: async (binding, review_id, signal) => {
       if (!confirmReview) throw new Error("BROWSER_OWNER_CONFIRMATION_UNAVAILABLE");
       const receipt = await confirmReview(binding, review_id, signal);
@@ -579,7 +622,53 @@ export function createDirectComputerUseTransport(
         reader.releaseLock();
       }
     },
-    watchFrames: async (binding, signal, receive) => {
+    sendHover: (binding, x, y) => {
+      activeHoverSenders.get(binding.taskId)?.(x, y);
+    },
+    watchFrames: async (binding, signal, receive, onUiFeedback) => {
+      if (resolveFrameStreamAuth && !signal.aborted) {
+        const wsAuth = await resolveFrameStreamAuth(binding, signal).catch(() => null);
+        if (wsAuth && !signal.aborted) {
+          const wsUrl = `${wsAuth.wsBaseUrl.replace(/\/+$/, "")}${path(binding)}/stream`;
+          await streamBrowserFramesOverWebSocket({
+            wsUrl,
+            token: wsAuth.bearerToken,
+            binding,
+            signal,
+            onFrame: (frame) => {
+              if (!signal.aborted) receive(frame);
+            },
+            onMeta: (meta) => {
+              if (signal.aborted || !onUiFeedback) return;
+              const cursor = normalizeStreamCursor(meta.cursor);
+              const focusedInput = normalizeStreamFocusedInput(meta.focused_input);
+              const interactiveRegions = normalizeStreamInteractiveRegions(meta.interactive_regions);
+              if (
+                cursor !== undefined ||
+                focusedInput !== undefined ||
+                interactiveRegions !== undefined
+              ) {
+                onUiFeedback({
+                  ...(cursor !== undefined ? { cursor } : {}),
+                  ...(focusedInput !== undefined ? { focusedInput } : {}),
+                  ...(interactiveRegions !== undefined ? { interactiveRegions } : {}),
+                });
+              }
+            },
+            onHoverSender: (sender) => {
+              if (sender) activeHoverSenders.set(binding.taskId, sender);
+              else activeHoverSenders.delete(binding.taskId);
+            },
+            onInputSender: (sender) => {
+              if (sender) activeInputSenders.set(binding.taskId, sender);
+              else activeInputSenders.delete(binding.taskId);
+            },
+          }).catch(() => false);
+          activeHoverSenders.delete(binding.taskId);
+          activeInputSenders.delete(binding.taskId);
+          if (signal.aborted) return;
+        }
+      }
       let waitingSince: number | undefined;
       let notReadyPolls = 0;
       let transientErrors = 0;
@@ -659,7 +748,7 @@ export function createDirectComputerUseTransport(
           lastSequence = sequence;
           unchangedPolls = 0;
         }
-        const nextDelayMs = unchangedPolls >= 3 ? 650 : 220;
+        const nextDelayMs = unchangedPolls >= 4 ? 450 : 110;
         await delay(signal, nextDelayMs);
       }
     },

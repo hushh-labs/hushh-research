@@ -925,7 +925,7 @@ export function buildAgentPkmContextFromMetadata(
  * clipped, when Soul leaves too little room, and a mirror fault only omits
  * the packet: it never costs the turn its Soul.
  */
-function formatConsentedFinancialSummary(rawFinancial: unknown): string {
+export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
   if (!rawFinancial || typeof rawFinancial !== "object" || Array.isArray(rawFinancial)) {
     return "";
   }
@@ -973,10 +973,31 @@ function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     (nestedPortfolio && Array.isArray(nestedPortfolio.holdings) ? nestedPortfolio.holdings : []);
   const cleanHoldings = holdingsRaw
     .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
-    .map((row) => ({
-      symbol: String(row.symbol ?? row.ticker ?? "").trim().toUpperCase(),
-      value: typeof row.market_value === "number" && Number.isFinite(row.market_value) ? row.market_value : 0,
-    }))
+    .map((row) => {
+      const symbol = String(row.symbol ?? row.ticker ?? "").trim().toUpperCase();
+      const value =
+        typeof row.market_value === "number" && Number.isFinite(row.market_value)
+          ? row.market_value
+          : 0;
+      const costBasis =
+        typeof row.cost_basis === "number" && Number.isFinite(row.cost_basis) && row.cost_basis > 0
+          ? row.cost_basis
+          : null;
+      const rawGainPct =
+        typeof row.unrealized_gain_loss_pct === "number" &&
+        Number.isFinite(row.unrealized_gain_loss_pct)
+          ? row.unrealized_gain_loss_pct
+          : typeof row.gain_loss_pct === "number" && Number.isFinite(row.gain_loss_pct)
+            ? row.gain_loss_pct
+            : costBasis !== null && value > 0
+              ? ((value - costBasis) / costBasis) * 100
+              : null;
+      const isCash =
+        row.is_cash_equivalent === true ||
+        symbol === "CASH" ||
+        String(row.asset_type ?? "").toLowerCase().includes("cash");
+      return { symbol, value, gainPct: rawGainPct, isCash };
+    })
     .filter((row) => /^[A-Z0-9.\-]{1,10}$/.test(row.symbol));
 
   const totalValue =
@@ -987,9 +1008,8 @@ function formatConsentedFinancialSummary(rawFinancial: unknown): string {
         : cleanHoldings.reduce((acc, row) => acc + Math.max(0, row.value), 0);
 
   if (cleanHoldings.length > 0 || totalValue > 0) {
-    const topTickers = cleanHoldings
-      .slice()
-      .sort((a, b) => b.value - a.value)
+    const sortedByVal = cleanHoldings.slice().sort((a, b) => b.value - a.value);
+    const topTickers = sortedByVal
       .slice(0, 6)
       .map((row) =>
         totalValue > 0 && row.value > 0
@@ -1000,10 +1020,102 @@ function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     lines.push(
       `- Financial > Portfolio Snapshot: ${cleanHoldings.length} holdings, total ${totalLabel}${topTickers.length > 0 ? `, top holdings: ${topTickers.join(", ")}` : ""}`,
     );
+
+    // Concentration & cash cushion posture (zero PII / zero account numbers)
+    if (totalValue > 0) {
+      const nonCash = sortedByVal.filter((row) => !row.isCash && row.value > 0);
+      const top5Val = nonCash.slice(0, 5).reduce((sum, row) => sum + row.value, 0);
+      const cashVal =
+        typeof nestedPortfolio?.cash_value === "number" &&
+        Number.isFinite(nestedPortfolio.cash_value)
+          ? nestedPortfolio.cash_value
+          : cleanHoldings.filter((row) => row.isCash).reduce((sum, row) => sum + Math.max(0, row.value), 0);
+      const postureParts: string[] = [];
+      if (nonCash.length > 0) {
+        postureParts.push(`top 5 weight ${((top5Val / totalValue) * 100).toFixed(1)}%`);
+      }
+      if (cashVal > 0) {
+        postureParts.push(
+          `cash cushion ${((cashVal / totalValue) * 100).toFixed(1)}% ($${Math.round(cashVal).toLocaleString("en-US")})`,
+        );
+      }
+      if (postureParts.length > 0) {
+        lines.push(`- Financial > Portfolio Posture: ${postureParts.join(", ")}`);
+      }
+    }
+
+    // Winners & losers summary from holdings with known cost-basis gain %
+    const withGain = cleanHoldings.filter(
+      (row): row is typeof row & { gainPct: number } =>
+        !row.isCash && typeof row.gainPct === "number" && Number.isFinite(row.gainPct),
+    );
+    if (withGain.length > 0) {
+      const upCount = withGain.filter((row) => row.gainPct > 0.05).length;
+      const downCount = withGain.filter((row) => row.gainPct < -0.05).length;
+      const best = withGain.reduce((a, b) => (b.gainPct > a.gainPct ? b : a));
+      const worst = withGain.reduce((a, b) => (b.gainPct < a.gainPct ? b : a));
+      const parts = [`${upCount} up, ${downCount} down`];
+      parts.push(`top winner ${best.symbol} (${best.gainPct >= 0 ? "+" : ""}${best.gainPct.toFixed(1)}%)`);
+      if (worst.symbol !== best.symbol) {
+        parts.push(`weakest ${worst.symbol} (${worst.gainPct >= 0 ? "+" : ""}${worst.gainPct.toFixed(1)}%)`);
+      }
+      lines.push(`- Financial > Portfolio Movers: ${parts.join("; ")}`);
+    }
+  }
+
+  // 3. Investor risk profile / persona & saved portfolio score (RAM-only summary, zero personal identifiers)
+  const profileObj =
+    fin.profile && typeof fin.profile === "object" && !Array.isArray(fin.profile)
+      ? (fin.profile as Record<string, unknown>)
+      : null;
+  const rawRiskProfile = readString(
+    profileObj?.risk_profile ?? profileObj?.risk_tolerance ?? fin.risk_profile ?? fin.risk_tolerance,
+  );
+  if (rawRiskProfile) {
+    lines.push(`- Financial > Investor Profile: ${titleize(rawRiskProfile)}`);
+  }
+
+  const savedReview =
+    fin.portfolio_review && typeof fin.portfolio_review === "object" && !Array.isArray(fin.portfolio_review)
+      ? (fin.portfolio_review as Record<string, unknown>)
+      : null;
+  if (savedReview && typeof savedReview.score === "number" && Number.isFinite(savedReview.score)) {
+    const takeaway = compactText(savedReview.takeaway, 120);
+    lines.push(
+      `- Financial > Portfolio Health Score: ${Math.round(savedReview.score)}/100${takeaway ? ` (${takeaway})` : ""}`,
+    );
+  }
+
+  // 4. Recent saved Kai stock debate verdicts (up to 5 latest tickers)
+  const rawHistory = fin.analysis_history;
+  const verdictRows: { ticker: string; decision: string; confidence: number | null; ts: string }[] = [];
+  if (rawHistory && typeof rawHistory === "object" && !Array.isArray(rawHistory)) {
+    for (const [key, val] of Object.entries(rawHistory as Record<string, unknown>)) {
+      const latest = Array.isArray(val) ? val[0] : val;
+      if (!latest || typeof latest !== "object") continue;
+      const entry = latest as Record<string, unknown>;
+      const ticker = readString(entry.ticker || key).toUpperCase();
+      const decision = readString(entry.decision).toUpperCase();
+      if (!/^[A-Z0-9.\-]{1,10}$/.test(ticker) || !decision) continue;
+      const confRaw = typeof entry.confidence === "number" && Number.isFinite(entry.confidence) ? entry.confidence : null;
+      const confPct = confRaw !== null ? Math.round(confRaw <= 1 ? confRaw * 100 : confRaw) : null;
+      const ts = readString(entry.timestamp).slice(0, 10);
+      verdictRows.push({ ticker, decision, confidence: confPct, ts });
+    }
+  }
+  if (verdictRows.length > 0) {
+    const formattedVerdicts = verdictRows
+      .sort((a, b) => b.ts.localeCompare(a.ts))
+      .slice(0, 5)
+      .map(
+        (v) =>
+          `${v.ticker} ${v.decision}${v.confidence !== null ? ` (${v.confidence}%` + (v.ts ? `, ${v.ts})` : ")") : v.ts ? ` (${v.ts})` : ""}`,
+      );
+    lines.push(`- Financial > Saved Stock Analyses: ${formattedVerdicts.join("; ")}`);
   }
 
   if (lines.length === 0) return "";
-  return `## Consented Financial Summary\n${lines.join("\n").slice(0, 1000)}`;
+  return `## Consented Financial Summary\n${lines.join("\n").slice(0, 1500)}`;
 }
 
 function withConsentedFinancialSummary(userId: string, context: AgentPkmContext): AgentPkmContext {

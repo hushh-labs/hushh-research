@@ -39,9 +39,7 @@ export function useMailboxScope(owner: string | null, enabled: boolean) {
     async function load() {
       const { hostingMode } = await ApiService.getPersonalAgentStatusForRouting();
       if (!current()) return;
-      if (hostingMode === "shared") {
-        setInventory({ scope, value: { status: "shared" } });
-      } else if (hostingMode === "byoc" || hostingMode === "hussh_pods") {
+      if (hostingMode === "byoc" || hostingMode === "hussh_pods") {
         const accounts = await privateMailAccounts(controller.signal);
         if (current()) setInventory({ scope, value: { status: "private", accounts } });
       } else {

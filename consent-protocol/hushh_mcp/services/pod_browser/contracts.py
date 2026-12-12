@@ -240,12 +240,35 @@ class BrowserAction(StrictContract):
         return self
 
 
+BrowserCursorKind = Literal["default", "pointer", "text", "not-allowed", "grab"]
+
+
+class BrowserFocusedInput(StrictContract):
+    x: int = Field(ge=0, le=1920)
+    y: int = Field(ge=0, le=1080)
+    width: int = Field(ge=1, le=1920)
+    height: int = Field(ge=1, le=1080)
+    kind: Literal["text", "password", "textarea", "search"] = "text"
+
+
+class BrowserInteractiveRegion(StrictContract):
+    x: int = Field(ge=0, le=1920)
+    y: int = Field(ge=0, le=1080)
+    width: int = Field(ge=1, le=1920)
+    height: int = Field(ge=1, le=1080)
+    cursor: Literal["text", "pointer", "not-allowed", "grab"] = "pointer"
+    input_kind: Literal["text", "password", "textarea", "search"] | None = None
+
+
 class BrowserFrame(StrictContract):
     sequence: int = Field(ge=0)
     width: int = Field(ge=320, le=1920)
     height: int = Field(ge=240, le=1080)
     png: bytes = Field(min_length=8, max_length=4 * 1024 * 1024, repr=False)
     url: str = Field(max_length=4096, repr=False)
+    cursor: BrowserCursorKind = "default"
+    focused_input: BrowserFocusedInput | None = None
+    interactive_regions: tuple[BrowserInteractiveRegion, ...] = Field(default=(), max_length=64)
 
     @model_validator(mode="after")
     def require_png(self) -> BrowserFrame:
@@ -293,7 +316,7 @@ class BrowserRequest(StrictContract):
 class BrowserResponse(StrictContract):
     status: int = Field(ge=100, le=599)
     headers: tuple[tuple[str, str], ...] = Field(repr=False)
-    body: bytes = Field(max_length=4 * 1024 * 1024, repr=False)
+    body: bytes = Field(max_length=50 * 1024 * 1024, repr=False)
     download_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 

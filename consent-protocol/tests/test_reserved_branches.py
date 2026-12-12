@@ -830,7 +830,7 @@ def shared_owner_placement(monkeypatch, active_account_lifecycle):
     """Exercise the real hub guard with an explicitly Shared route-test owner."""
     from hushh_mcp.services import owner_placement_guard
 
-    placement = AsyncMock(return_value="shared")
+    placement = AsyncMock(return_value="hussh_pods")
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", placement)
     return placement

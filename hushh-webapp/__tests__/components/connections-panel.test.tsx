@@ -35,6 +35,22 @@ const state = vi.hoisted(() => ({
   disconnectMail: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/lib/one/connector-custody", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/one/connector-custody")>();
+  return {
+    ...actual,
+    ownerUsesPrivateConnectorCustody: async (uid?: string) => {
+      const status = await ApiService.getPersonalAgentStatusForRouting();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.ownerUsesPrivateConnectorCustody(uid);
+    },
+    sessionUsesPrivateConnectorCustody: async () => {
+      const status = await ApiService.getPersonalAgentStatusForRouting();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.sessionUsesPrivateConnectorCustody();
+    },
+  };
+});
 vi.mock("@capacitor/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@capacitor/core")>();
   return {
@@ -150,7 +166,7 @@ describe("Connectors owner and mutation fences", () => {
     vi.spyOn(AuthService, "getCurrentUser").mockImplementation(
       () => ({ uid: state.uid, getIdToken: async () => "firebase" }) as ReturnType<typeof AuthService.getCurrentUser>,
     );
-    vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({ hostingMode: "shared" });
+    vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", testHubExchangeSeam: true } as never);
     state.overview.mockResolvedValue(overview());
     state.documents.mockResolvedValue([]);
     state.remove.mockResolvedValue(undefined);

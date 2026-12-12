@@ -2047,26 +2047,8 @@ export class ApiService {
     return parseHostedSourceRetirementStatus(payload);
   }
 
-  static async selectSharedHosting(): Promise<{
-    hostingMode: "shared";
-    nextStep: string;
-  }> {
-    const token = await this.getFirebaseToken();
-    const response = await apiFetch("/api/one/runtime/shared/select", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({}),
-    });
-    if (!response.ok) throw new Error("SHARED_SELECT_FAILED");
-    ApiService.clearRoutingHostingBurstCache();
-    return response.json();
-  }
-
   static async switchHostingMode(options: {
-    target: "shared" | "own_cloud";
+    target: "own_cloud";
     isEffectCurrent?: () => boolean;
   }): Promise<{
     hostingMode: string;
@@ -2092,18 +2074,6 @@ export class ApiService {
       );
     }
     ApiService.clearRoutingHostingBurstCache();
-    if (options.target === "shared") {
-      try {
-        const { snapshotValidatedAuthSessionPrincipal } = await import("@/lib/auth/session-owner");
-        const principal = snapshotValidatedAuthSessionPrincipal();
-        if (principal?.ownerId) {
-          const ownerPod = await import("./owner-pod-endpoint");
-          await ownerPod.clearPinnedPodEndpoint(principal.ownerId);
-        }
-      } catch {
-        // Best-effort local pin eviction; server detach remains authoritative.
-      }
-    }
     return payload;
   }
 
@@ -4361,8 +4331,8 @@ export class ApiService {
     }
     if (!current()) throw new Error("POD_OWNER_CHANGED");
     const settled =
-      status.hostingMode === "shared" ||
-      (status.hostingMode === "byoc" && status.state === "active");
+      (status.hostingMode === "hussh_pods" || status.hostingMode === "byoc") &&
+      status.state === "active";
     if (settled && cacheAllowed) {
       ApiService.routingHostingBurstCache = {
         key,
@@ -4811,6 +4781,40 @@ export class ApiService {
       onChatAdmission,
       isCurrent: current,
     }, expectedHushhId, principal.ownerId, vaultEpoch);
+  }
+
+  /**
+   * Resolve the authenticated direct pod WebSocket base URL and short-lived
+   * pod-session bearer token for low-latency binary browser frame streaming.
+   */
+  static async resolveOwnerPodBrowserStreamSession(
+    expectedHushhId: string,
+    isCurrent?: () => boolean,
+  ): Promise<{ wsBaseUrl: string; bearerToken: string } | null> {
+    if (typeof WebSocket === "undefined") return null;
+    const principal = snapshotValidatedAuthSessionPrincipal();
+    if (!principal || !isFirebaseSessionOwnerCurrent(principal)) return null;
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const current = () =>
+      isFirebaseSessionOwnerCurrent(principal) &&
+      isVaultSessionEpochCurrent(vaultEpoch) &&
+      (isCurrent?.() ?? true);
+    if (!current()) return null;
+    try {
+      const ownerPod = await import("./owner-pod-endpoint");
+      const transport = await this.ownerPodTransport();
+      if (!current()) return null;
+      const connection = await ownerPod.currentPodConnection(principal.ownerId, transport);
+      if (!current() || connection.endpoint.hushhId !== expectedHushhId) return null;
+      const rewritten = ApiService.rewriteLocalDevSandboxUrl(connection.endpoint.url);
+      if (!/^https?:\/\//i.test(rewritten)) return null;
+      const wsBaseUrl = rewritten.replace(/^http/i, "ws").replace(/\/+$/, "");
+      const token = connection.session.session;
+      if (!token) return null;
+      return { wsBaseUrl, bearerToken: `Bearer ${token}` };
+    } catch {
+      return null;
+    }
   }
 
   /**

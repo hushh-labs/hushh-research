@@ -75,7 +75,7 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
     provider: "drive",
     label: "Drive",
     profileConnectorId: "google_drive",
-    supportsInlineDirectiveConnect: false,
+    supportsInlineDirectiveConnect: true,
     buildContinuation: () => ({
       provider: "drive",
       hidden: true,
@@ -161,6 +161,12 @@ export function getConnectorAdapter(
   provider: ConnectorContinuationProvider,
 ): ConnectorAdapter {
   return CONNECTOR_ADAPTERS[provider];
+}
+
+export function isConnectorContinuationProvider(
+  value: string,
+): value is ConnectorContinuationProvider {
+  return Object.prototype.hasOwnProperty.call(CONNECTOR_ADAPTERS, value);
 }
 
 export function listConnectorAdapters(): readonly ConnectorAdapter[] {
