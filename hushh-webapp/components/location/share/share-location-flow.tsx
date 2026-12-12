@@ -227,6 +227,10 @@ export function ShareLocationFlow({
       const sharePoint = coarsenPoint(point, precision);
       const confirmedAt = new Date().toISOString();
       const payload = durationPayload(duration);
+      // One explicit confirmation is one operation. The service derives each
+      // grant/envelope ID from owner + recipient + operation, retaining separate
+      // permissions and idempotent per-recipient retries.
+      const operationId = newOperationId();
 
       for (const recipient of readyRecipients) {
         if (refusedOff) break;
@@ -244,7 +248,7 @@ export function ShareLocationFlow({
             recipientUserId: recipient.userId,
             recipientKeyId: recipient.keyId!,
             ...payload,
-            clientOperationId: newOperationId(),
+            clientOperationId: operationId,
             confirmedAt,
             envelope,
             shareKind: "share",

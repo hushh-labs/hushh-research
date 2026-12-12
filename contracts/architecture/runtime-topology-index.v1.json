@@ -1390,6 +1390,27 @@
       "primary_access_path": "Per-user connect/disconnect status and encrypted credential envelope for one external MCP connector, via external_connector_credentials_service.py"
     },
     {
+      "data_class": "personal_metadata",
+      "exact_tables": [
+        "feed_attention_case_state",
+        "feed_attention_preferences"
+      ],
+      "id": "feed_attention_owner_presentation",
+      "lifecycle_status": "uat_synthetic",
+      "owner": "backend-runtime-governance",
+      "primary_access_path": "Opt-in owner-authenticated Feed attention read and explicit presentation feedback; never source action authority."
+    },
+    {
+      "data_class": "reference",
+      "exact_tables": [
+        "feed_attention_runtime"
+      ],
+      "id": "feed_attention_runtime_switch",
+      "lifecycle_status": "uat_synthetic",
+      "owner": "repo-operations",
+      "primary_access_path": "Request-time server read of a single operator-controlled UAT presentation kill switch; no public write endpoint."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "feed_event_counterparts",
@@ -7656,21 +7677,21 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "ab6be641104c55a469d92284aaa9189b9fe947eb2140b4d9eec1412752bdc4e9",
+    "action_gateway": "4f807b1e60c299403292c839ad223daf2a3c1e3818625dbb5eaa5fddee0baf09",
     "agent_registry": "c95160bfacea6a3edcf76996cda68cad233ee6eccad05e286bae87f38034cfd7",
     "cache_manifest": "ab664e30a385265a09253736b4d24cf30d3020462dc383a1c1742ad36326d013",
-    "data_plane": "dde549f86bc3fbed5b78916302cfff81eda77814f78baf835fe27796ae220c72",
+    "data_plane": "20aaad251745edcbf3d8b877f424bb67ffb49aa9845344f0f8a35f93925c9722",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "9c091fc28aa1035f2a529fc5ab93011bd6e71346fdae68e704f83cb1e55bca1c",
     "route_index": "2bcabb259f421930806d179305c9be98b37bcbce05a3b30126e9d173e79f193b",
-    "route_layout": "08e0d997dd624561cdc05ae1a596bca3963f8437e87d866fce2e89c7693c341f",
-    "surface_map": "5a840244d8cf0384b5e54793c3bcc8cc681352cc4272ca901e4dc3303d9ad894",
+    "route_layout": "9584bb547bf814e99c12451483164ce0670c57eb1dc981789aa3b9dc5fb7dfef",
+    "surface_map": "77c8a202a29dfb849a80605cf4f1fdc526bb95018170bd50fe2275159b87c441",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 364,
+    "actions": 366,
     "agents": 24,
     "aliases": 4,
     "decision_required": 2,
@@ -7678,6 +7699,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 169,
     "semantic_routes": 17,
-    "table_families": 150
+    "table_families": 152
   }
 }

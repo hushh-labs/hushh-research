@@ -4,6 +4,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 
+import pytest
 from sqlalchemy import text
 
 from tests import test_feed_account_session_postgres as account_fixture
@@ -13,6 +14,153 @@ from tests.feed_activity_fixture import cross_agent_activity as cross_agent_acti
 feed_db = account_fixture.feed_db
 session, seed = account_fixture.session, account_fixture.seed
 OWNER, OTHER = account_fixture.OWNER, account_fixture.OTHER
+
+
+@pytest.fixture
+def attention_db(feed_db, monkeypatch):
+    """The opt-in contract uses this suite's attested disposable PostgreSQL."""
+    for key in ("DEPLOY_ENV", "_DEPLOY_ENV", "APP_ENV"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    with feed_db.begin() as connection:
+        connection.execute(
+            text("""
+          CREATE TABLE actor_profiles(user_id TEXT PRIMARY KEY);
+          INSERT INTO actor_profiles VALUES ('feed-session-owner'),('feed-session-other');
+          CREATE FUNCTION install_account_deletion_write_guards() RETURNS void
+            LANGUAGE sql AS 'SELECT';
+          CREATE TABLE connection_requests(id UUID PRIMARY KEY, requester_user_id TEXT,
+            addressee_user_id TEXT,status TEXT,created_at TIMESTAMPTZ DEFAULT now());
+        """)
+        )
+    from tests.feed_fixture_support import apply_fixture_migrations
+
+    apply_fixture_migrations(feed_db, ["488_feed_attention.sql"])
+    apply_fixture_migrations(feed_db, ["488_feed_attention.sql"])
+    with feed_db.begin() as connection:
+        connection.execute(text("UPDATE feed_attention_runtime SET enabled=TRUE"))
+    return feed_db
+
+
+def test_opt_in_attention_groups_real_sources_retains_proof_and_preserves_legacy(
+    attention_db, monkeypatch
+):
+    from hushh_mcp.services.feed_attention_service import AttentionUnavailable, FeedAttentionService
+
+    operation = str(uuid.uuid4())
+    grants = [str(uuid.uuid4()) for _ in range(10)]
+    with attention_db.begin() as connection:
+        for index, grant in enumerate(grants):
+            connection.execute(
+                text("""INSERT INTO one_location_share_grants
+              (id,owner_user_id,recipient_user_id,recipient_key_id,expires_at,metadata)
+              VALUES(CAST(:id AS UUID),:owner,:peer,'key',now()+interval '2 hours',CAST(:metadata AS JSONB))"""),
+                {
+                    "id": grant,
+                    "owner": OWNER,
+                    "peer": f"peer-{index}",
+                    "metadata": json.dumps(
+                        {"client_operation_id": operation, "share_kind": "share"}
+                    ),
+                },
+            )
+    for grant in grants:
+        account_fixture.policy_event(
+            attention_db, OWNER, "location_share_created", {"share_kind": "share"}, source=grant
+        )
+    requests = [str(uuid.uuid4()) for _ in range(20)]
+    with attention_db.begin() as connection:
+        for index, request in enumerate(requests):
+            connection.execute(
+                text(
+                    "INSERT INTO connection_requests(id,requester_user_id,addressee_user_id,status) VALUES(CAST(:id AS UUID),:owner,:peer,'accepted')"
+                ),
+                {"id": request, "owner": OWNER, "peer": f"connection-peer-{index}"},
+            )
+    for request in requests:
+        account_fixture.policy_event(
+            attention_db, OWNER, "connection_accepted", {}, source=request, domain="connections"
+        )
+    for _ in range(3):
+        with attention_db.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO connection_requests VALUES(CAST(:id AS UUID),:peer,:owner,'pending',now())"
+                ),
+                {"id": str(uuid.uuid4()), "peer": OTHER, "owner": OWNER},
+            )
+    legacy = session(attention_db)
+    baseline = legacy.list_feed(OWNER, limit=100)
+    attention = FeedAttentionService(session(attention_db))
+    page = attention.page(OWNER)
+    assert sorted(case["child_count"] for case in page["items"]) == [3, 10, 20]
+    location = next(case for case in page["items"] if case["agent"] == "location")
+    assert len({child["source_id"] for child in location["children"]}) == 10
+    assert attention.page(OTHER)["items"] == []
+    attention.feedback(OWNER, location["id"], location["material_version"], "dismiss")
+    assert location["id"] not in {case["id"] for case in attention.page(OWNER)["items"]}
+    assert attention.detail(OWNER, location["id"])["child_count"] == 10
+    assert len(attention.search_proof(OWNER, scope="location")["items"]) == 10
+    with attention_db.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM feed_events WHERE dismissed_at IS NOT NULL")
+            ).scalar_one()
+            == 0
+        )
+    # Source change, not a new notification/transport ID, resurfaces the same case.
+    with attention_db.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE one_location_share_grants SET expires_at=expires_at+interval '1 hour' WHERE id=CAST(:id AS UUID)"
+            ),
+            {"id": grants[0]},
+        )
+    assert location["id"] in {case["id"] for case in attention.page(OWNER)["items"]}
+    assert legacy.list_feed(OWNER, limit=100)["items"] == baseline["items"]
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    assert attention.capabilities()["enabled"] is False
+    with pytest.raises(AttentionUnavailable):
+        attention.page(OWNER)
+
+
+def test_attention_flag_missing_or_conflicting_lane_fails_closed(attention_db, monkeypatch):
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+    attention = FeedAttentionService(session(attention_db))
+    monkeypatch.delenv("HUSHH_DEPLOY_ENV")
+    assert attention.capabilities()["enabled"] is False
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("DEPLOY_ENV", "dev")
+    assert attention.capabilities()["enabled"] is False
+
+
+def test_attention_pending_connections_exclude_deleted_self_and_foreign_people(attention_db):
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+    with attention_db.begin() as connection:
+        connection.execute(
+            text("""CREATE TABLE account_deletion_tombstones(user_id_hash TEXT PRIMARY KEY);
+          INSERT INTO account_deletion_tombstones VALUES('sha256:' || encode(sha256(convert_to('deleted-peer','UTF8')),'hex'));""")
+        )
+        for requester, addressee in (
+            (OTHER, OWNER),
+            ("deleted-peer", OWNER),
+            (OWNER, OWNER),
+            ("foreign-one", "foreign-two"),
+        ):
+            connection.execute(
+                text(
+                    "INSERT INTO connection_requests(id,requester_user_id,addressee_user_id,status) VALUES(CAST(:id AS UUID),:requester,:addressee,'pending')"
+                ),
+                {"id": str(uuid.uuid4()), "requester": requester, "addressee": addressee},
+            )
+    attention = FeedAttentionService(session(attention_db))
+    page = attention.page(OWNER, view="needs_you")
+    assert len(page["items"]) == page["needs_you_count"] == 1
+    assert page["items"][0]["child_count"] == 1
+    assert attention.page("unrelated-owner")["items"] == []
 
 
 def test_cross_agent_groups_search_owner_sources_without_changing_unread(cross_agent_activity):

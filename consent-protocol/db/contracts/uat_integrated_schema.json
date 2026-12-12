@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 487,
-  "expected_schema_head": 487,
+  "expected_migration_version": 488,
+  "expected_schema_head": 488,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -2506,6 +2506,27 @@
       "transport_kind",
       "updated_at",
       "user_id"
+    ],
+    "feed_attention_case_state": [
+      "case_id",
+      "dismissed_version",
+      "revision",
+      "seen_version",
+      "snoozed_until",
+      "updated_at",
+      "user_id"
+    ],
+    "feed_attention_preferences": [
+      "kind",
+      "scope_key",
+      "updated_at",
+      "user_id"
+    ],
+    "feed_attention_runtime": [
+      "enabled",
+      "feature",
+      "revision",
+      "updated_at"
     ],
     "feed_event_counterparts": [
       "counterpart_user_id",
