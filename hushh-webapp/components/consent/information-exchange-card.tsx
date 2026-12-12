@@ -111,7 +111,7 @@ export function InformationExchangeCard({
 
   const statusLine =
     status === "escrowed"
-      ? `Sealed for ${recipientName}. Releases automatically as soon as Stripe confirms payment — no second approval needed.`
+      ? `Sealed for ${recipientName}. Releases automatically as soon as payment is confirmed, with no second approval needed.`
       : status === "released"
         ? `Sealed and delivered to ${recipientName}. Your vault and Google Drive permissions were not changed.`
         : status === "revoked"
@@ -196,7 +196,7 @@ export function InformationExchangeCard({
                 value={priceDollars}
                 disabled={busy || submitting}
                 onChange={(event) => setPriceDollars(event.target.value)}
-                className="w-28 rounded-md border border-border bg-background px-2.5 py-1 text-right text-sm font-medium text-foreground"
+                className="h-9 w-28 rounded-[var(--app-input-radius,12px)] border border-border bg-background px-3 py-1 text-right text-base font-medium tabular-nums text-foreground sm:text-sm"
               />
             </div>
           ) : null}
@@ -219,10 +219,10 @@ export function InformationExchangeCard({
             {isPaid
               ? "Sealed end-to-end on your device once. Releases automatically to " +
                 recipientName +
-                " after Stripe confirms payment, with zero second approval."
+                " after payment is confirmed, with no second approval needed."
               : "Sealed end-to-end on your device for " +
                 recipientName +
-                ". Hussh never sees plaintext and never modifies your Google Drive permissions."}
+                ". hussh never sees your unencrypted content and never modifies your Google Drive permissions."}
           </HelperText>
         </div>
       ) : null}

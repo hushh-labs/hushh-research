@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from .connected_executor import ConnectedBrowserExecutor
@@ -332,3 +332,125 @@ class InPodBrowserLauncher:
                 except subprocess.TimeoutExpired:
                     # Do not claim worker-tree settlement from a dead channel.
                     raise BrowserRefused("BROWSER_LAUNCH_STOP_UNCONFIRMED") from None
+
+
+class PooledInPodBrowserLauncher:
+    """Multi-instance supervisor pool scaling isolated browser workers on demand."""
+
+    def __init__(
+        self,
+        *,
+        readiness: BrowserReadiness,
+        network_authority: NetworkAuthorityFactory,
+        open_public_web: bool = False,
+        max_concurrent: int = 4,
+        slot_factory: Callable[..., Any] | None = None,
+    ) -> None:
+        self._readiness = readiness
+        self._network_authority = network_authority
+        self._open_public_web = bool(open_public_web)
+        self._max_concurrent = max(1, min(6, int(max_concurrent)))
+        self._slot_factory = slot_factory or (
+            lambda **kwargs: InPodBrowserLauncher.from_container(**kwargs)
+        )
+        self._pool_lock = asyncio.Lock()
+        self._closed = False
+        first_slot = self._spawn_slot()
+        self._slots: list[Any] = [first_slot]
+
+    def _spawn_slot(self) -> Any:
+        return self._slot_factory(
+            readiness=self._readiness,
+            network_authority=self._network_authority,
+            open_public_web=self._open_public_web,
+        )
+
+    @property
+    def readiness(self) -> BrowserReadiness:
+        return self._readiness
+
+    @readiness.setter
+    def readiness(self, value: BrowserReadiness) -> None:
+        self._readiness = value
+        for slot in list(self._slots):
+            slot.readiness = value
+
+    async def launch(
+        self,
+        binding: BrowserBinding,
+        *,
+        allowed_origins: tuple[str, ...],
+        consent: BrowserConsentPort,
+        authority: BrowserAuthorityPort,
+        open_public_web: bool | None = None,
+    ) -> ConnectedBrowserExecutor:
+        if self._closed:
+            raise BrowserRefused("BROWSER_LAUNCH_UNAVAILABLE")
+        self._readiness.require_ready()
+        dead_slots: list[Any] = []
+        candidate_slots: list[Any] = []
+        async with self._pool_lock:
+            if self._closed:
+                raise BrowserRefused("BROWSER_LAUNCH_UNAVAILABLE")
+            alive: list[Any] = []
+            for slot in self._slots:
+                if getattr(slot, "_closed", False):
+                    dead_slots.append(slot)
+                else:
+                    alive.append(slot)
+            self._slots = alive
+            candidate_slots = list(self._slots)
+        for dead in dead_slots:
+            try:
+                await dead.close()
+            except BaseException:
+                pass
+
+        for slot in candidate_slots:
+            if getattr(slot, "_closed", False) or getattr(slot, "_active", None) is not None:
+                continue
+            try:
+                return await slot.launch(
+                    binding,
+                    allowed_origins=allowed_origins,
+                    consent=consent,
+                    authority=authority,
+                    open_public_web=open_public_web,
+                )
+            except BrowserRefused as exc:
+                if exc.code in {"BROWSER_BUSY", "BROWSER_LAUNCH_UNAVAILABLE"}:
+                    continue
+                raise
+
+        fresh_slot: Any | None = None
+        async with self._pool_lock:
+            if self._closed:
+                raise BrowserRefused("BROWSER_LAUNCH_UNAVAILABLE")
+            self._slots = [s for s in self._slots if not getattr(s, "_closed", False)]
+            if len(self._slots) >= self._max_concurrent:
+                raise BrowserRefused("BROWSER_BUSY")
+            fresh_slot = self._spawn_slot()
+            self._slots.append(fresh_slot)
+
+        return await fresh_slot.launch(
+            binding,
+            allowed_origins=allowed_origins,
+            consent=consent,
+            authority=authority,
+            open_public_web=open_public_web,
+        )
+
+    async def close(self) -> None:
+        async with self._pool_lock:
+            self._closed = True
+            slots = list(self._slots)
+            self._slots.clear()
+        first_err: BaseException | None = None
+        for slot in slots:
+            try:
+                await slot.close()
+            except BaseException as exc:
+                if first_err is None:
+                    first_err = exc
+        if first_err is not None:
+            raise first_err
