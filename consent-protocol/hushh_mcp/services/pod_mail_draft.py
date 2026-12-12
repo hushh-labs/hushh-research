@@ -462,6 +462,11 @@ async def write_reply(
             named = mail_roles.greeting_name(str(result.get("greeting") or ""))
             if named is None or named.split()[0].casefold() != greet.casefold():
                 result = {**result, "greeting": f"Hi {greet},"}
+            else:
+                # The right person, written without the comma a greeting line ends in: code adds it.
+                line = str(result.get("greeting") or "").strip()
+                if line and not line.endswith(","):
+                    result = {**result, "greeting": f"{line.rstrip('.!:;')},"}
         return result
 
     answer = await ask(prompt)
