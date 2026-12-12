@@ -622,8 +622,10 @@ jobs:
           git checkout --detach "${{ github.event.inputs.sha }}"
           cp "${RUNNER_TEMP}/release-tools/backend.cloudbuild.yaml" \
             deploy/backend.cloudbuild.yaml
-          cp "${RUNNER_TEMP}/release-tools/frontend.cloudbuild.yaml" \
-            deploy/frontend.cloudbuild.yaml
+          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+            cp "${RUNNER_TEMP}/release-tools/frontend.cloudbuild.yaml" \
+              deploy/frontend.cloudbuild.yaml
+          fi
           cp "${RUNNER_TEMP}/release-tools/pod-image.cloudbuild.yaml" \
             deploy/pod-image.cloudbuild.yaml
           mkdir -p deploy/phone deploy/sso
