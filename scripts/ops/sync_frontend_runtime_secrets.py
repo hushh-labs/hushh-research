@@ -72,26 +72,26 @@ def _upsert_secret(project: str, secret: str, value: str) -> None:
 def _measurement_secret_names(environment: str) -> tuple[str, ...]:
     if environment == "production":
         return (
-            "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
             "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION",
+            "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
         )
     return (
-        "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
         "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT",
         "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING",
+        "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
     )
 
 
 def _gtm_secret_names(environment: str) -> tuple[str, ...]:
     if environment == "production":
         return (
-            "NEXT_PUBLIC_GTM_ID",
             "NEXT_PUBLIC_GTM_ID_PRODUCTION",
+            "NEXT_PUBLIC_GTM_ID",
         )
     return (
-        "NEXT_PUBLIC_GTM_ID",
         "NEXT_PUBLIC_GTM_ID_UAT",
         "NEXT_PUBLIC_GTM_ID_STAGING",
+        "NEXT_PUBLIC_GTM_ID",
     )
 
 

@@ -10,6 +10,7 @@ regression shows up as a behaviour change rather than a missing string.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -1186,3 +1187,322 @@ web_ci_build
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == expected
+
+
+@pytest.mark.parametrize(
+    "environment,secrets,expected_measurement,expected_gtm",
+    [
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-2PCECPSKCR",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-H1KGXGZTCF",
+                "NEXT_PUBLIC_GTM_ID": "GTM-PROD",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            "G-H1KGXGZTCF",
+            "GTM-UAT",
+        ),
+        (
+            "production",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-H1KGXGZTCF",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION": "G-2PCECPSKCR",
+                "NEXT_PUBLIC_GTM_ID": "GTM-UAT",
+                "NEXT_PUBLIC_GTM_ID_PRODUCTION": "GTM-PROD",
+            },
+            "G-2PCECPSKCR",
+            "GTM-PROD",
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK",
+                "NEXT_PUBLIC_GTM_ID": "GTM-FALLBACK",
+            },
+            "G-FALLBACK",
+            "GTM-FALLBACK",
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": "G-STAGING",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK",
+                "NEXT_PUBLIC_GTM_ID_STAGING": "GTM-STAGING",
+                "NEXT_PUBLIC_GTM_ID": "GTM-FALLBACK",
+            },
+            "G-STAGING",
+            "GTM-STAGING",
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT-ONLY",
+                "NEXT_PUBLIC_GTM_ID": "GTM-FALLBACK-ONLY",
+            },
+            "G-UAT-ONLY",
+            "GTM-FALLBACK-ONLY",
+        ),
+    ],
+)
+def test_sync_frontend_runtime_secrets_prefers_environment_specific_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+    secrets: dict[str, str],
+    expected_measurement: str,
+    expected_gtm: str,
+) -> None:
+    sys.path.insert(0, str(ROOT / "scripts" / "ops"))
+    try:
+        import sync_frontend_runtime_secrets as sync_script
+    finally:
+        sys.path.pop(0)
+
+    written: dict[str, str] = {}
+    monkeypatch.setattr(sync_script, "_read_secret", lambda _p, name: secrets.get(name, ""))
+    monkeypatch.setattr(
+        sync_script, "_upsert_secret", lambda _p, name, value: written.__setitem__(name, value)
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["sync_frontend_runtime_secrets.py", "--project", "p", "--environment", environment]
+    )
+    assert sync_script.main() == 0
+    assert written == {
+        "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": expected_measurement,
+        "NEXT_PUBLIC_GTM_ID": expected_gtm,
+    }
+
+
+def test_sync_frontend_runtime_secrets_writes_nothing_when_all_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sys.path.insert(0, str(ROOT / "scripts" / "ops"))
+    try:
+        import sync_frontend_runtime_secrets as sync_script
+    finally:
+        sys.path.pop(0)
+
+    written: dict[str, str] = {}
+    # Unavailable/failing read returns "" cleanly and skips writing an empty fallback.
+    monkeypatch.setattr(sync_script, "_read_secret", lambda _p, _name: "")
+    monkeypatch.setattr(
+        sync_script, "_upsert_secret", lambda _p, name, value: written.__setitem__(name, value)
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["sync_frontend_runtime_secrets.py", "--project", "p", "--environment", "uat"]
+    )
+    assert sync_script.main() == 0
+    assert written == {}
+
+
+@pytest.mark.parametrize(
+    "profile,secrets,expected",
+    [
+        (
+            "prod",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION": "G-PROD",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_PRODUCTION": "GTM-PROD",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-PROD", "NEXT_PUBLIC_GTM_ID": "GTM-PROD"},
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-UAT", "NEXT_PUBLIC_GTM_ID": "GTM-UAT"},
+        ),
+        (
+            "dev",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-UAT", "NEXT_PUBLIC_GTM_ID": "GTM-UAT"},
+        ),
+        (
+            "local",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": "G-STAGING",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_STAGING": "GTM-STAGING",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-STAGING", "NEXT_PUBLIC_GTM_ID": "GTM-STAGING"},
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT-ONLY",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC-ONLY",
+            },
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-UAT-ONLY",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC-ONLY",
+            },
+        ),
+        (
+            "uat",
+            {"FAIL_READ": "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT", "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK"},
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK"},
+        ),
+        (
+            "uat",
+            {},
+            {},
+        ),
+    ],
+)
+def test_bootstrap_profiles_hydrate_frontend_cloud_precedence(
+    tmp_path: Path,
+    profile: str,
+    secrets: dict[str, str],
+    expected: dict[str, str],
+) -> None:
+    bootstrap = ROOT / "scripts" / "env" / "bootstrap_profiles.sh"
+    captured = tmp_path / "captured.env"
+    lookup_cases = "\n".join(
+        f'    "{key}") printf "%s\\n" "{val}" ;;'
+        for key, val in secrets.items()
+        if key != "FAIL_READ" and val
+    )
+    script = f"""
+set -euo pipefail
+FRONTEND_SERVICE="frontend"
+WARNINGS=()
+eval "$(awk '/^hydrate_frontend_cloud\\(\\)/,/^\\}}/' "{bootstrap}")"
+set_if_non_empty() {{
+  if [ -n "$3" ]; then printf '%s=%s\\n' "$2" "$3" >> "$1"; fi
+}}
+upsert_env_value() {{ return 0; }}
+set_secret_key_or_cached() {{ return 0; }}
+set_mapped_secret_key_or_cached() {{ return 0; }}
+run_service_url() {{ echo "https://synthetic.example.test"; }}
+append_missing_required() {{ return 0; }}
+remove_env_keys() {{ return 0; }}
+resolve_cloud_or_cached_secret_value() {{
+  case "$2" in
+{lookup_cases}
+    *) return 1 ;;
+  esac
+}}
+hydrate_frontend_cloud "{captured}" "{profile}" "synthetic-project" ""
+"""
+    res = _run(script)
+    assert res.returncode == 0, res.stderr
+    parsed: dict[str, str] = {}
+    if captured.exists():
+        for line in captured.read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                parsed[k] = v
+    for key in ("NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID", "NEXT_PUBLIC_GTM_ID"):
+        assert parsed.get(key) == expected.get(key)
+
+
+@pytest.mark.parametrize(
+    "measurement_secrets,expected_measurement",
+    [
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT-WIN",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-LOSE",
+            },
+            "G-UAT-WIN",
+        ),
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": "G-STAGING-WIN",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-LOSE",
+            },
+            "G-STAGING-WIN",
+        ),
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "   \t  ",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": " G-STAGING-WIN ",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-LOSE",
+            },
+            "G-STAGING-WIN",
+        ),
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-FALLBACK",
+            },
+            "G-GENERIC-FALLBACK",
+        ),
+    ],
+)
+def test_materialize_ios_uat_build_contract_measurement_precedence(
+    tmp_path: Path,
+    measurement_secrets: dict[str, str],
+    expected_measurement: str,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    github_env = tmp_path / "github_env.txt"
+    plist_b64 = base64.b64encode(b"<plist></plist>").decode("ascii")
+    secrets = {
+        "BACKEND_URL": "https://uat-api.example.test",
+        "APP_FRONTEND_ORIGIN": "https://uat.one.example.test",
+        "NEXT_PUBLIC_FIREBASE_API_KEY": "synthetic-fb-key",
+        "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": "uat.firebaseapp.com",
+        "NEXT_PUBLIC_FIREBASE_PROJECT_ID": "hushh-uat",
+        "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET": "hushh-uat.appspot.com",
+        "NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "123456",
+        "NEXT_PUBLIC_FIREBASE_APP_ID": "1:123456:ios:abc",
+        "NEXT_PUBLIC_FIREBASE_VAPID_KEY": "synthetic-vapid",
+        "NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY": "synthetic-ios-maps",
+        "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY": "synthetic-web-maps",
+        "IOS_GOOGLESERVICE_INFO_PLIST_B64": plist_b64,
+        **measurement_secrets,
+    }
+    secrets_json = json.dumps(secrets)
+    fake_gcloud = bin_dir / "gcloud"
+    fake_gcloud.write_text(
+        f"""#!/usr/bin/env python3
+import json, sys
+secrets = json.loads({secrets_json!r})
+args = sys.argv[1:]
+if args[:3] == ["secrets", "versions", "access"]:
+    name = next((a.split("=", 1)[1] for a in args if a.startswith("--secret=")), "")
+    val = secrets.get(name, "")
+    if not val:
+        sys.exit(1)
+    sys.stdout.write(val)
+    sys.exit(0)
+if args[:2] == ["secrets", "describe"]:
+    name = args[2]
+    sys.exit(0 if name in secrets else 1)
+sys.exit(1)
+""",
+        encoding="utf-8",
+    )
+    fake_gcloud.chmod(0o755)
+    fake_plutil = bin_dir / "plutil"
+    fake_plutil.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_plutil.chmod(0o755)
+
+    ios_script = ROOT / "scripts" / "ci" / "materialize-ios-uat-build-contract.sh"
+    res = _run(
+        f'bash "{ios_script}"',
+        cwd=tmp_path,
+        env={
+            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+            "GITHUB_ENV": str(github_env),
+            "GCP_PROJECT_ID": "hushh-pda-uat",
+        },
+    )
+    assert res.returncode == 0, res.stderr
+    emitted = dict(
+        line.split("=", 1) for line in github_env.read_text(encoding="utf-8").splitlines() if "=" in line
+    )
+    assert emitted["NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID"] == expected_measurement
