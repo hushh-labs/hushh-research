@@ -962,4 +962,34 @@ describe("Finance revamp regressions", () => {
     );
     expect(screen.queryByTestId("analysis-public-only-upsell")).toBeNull();
   });
+
+  it("projects cash-flow totals, holdings snapshot, risk profile, and saved stock verdicts into Consented Financial Summary without leaking account numbers", async () => {
+    const { formatConsentedFinancialSummary } = await import("@/lib/agent/agent-pkm-memory");
+    const summary = formatConsentedFinancialSummary({
+      account_number: "9999-SECRET-ACCT",
+      derived_v1: {
+        monthly_cash_flow: { inflow: 14500, outflow: -8200, net: 6300 },
+        recurring_bills: [{ merchant: "AWS" }, { merchant: "PG&E" }],
+      },
+      portfolio: {
+        total_value: 410018.75,
+        holdings: [
+          { symbol: "VOO", market_value: 72053 },
+          { symbol: "AAPL", market_value: 44113 },
+        ],
+      },
+      profile: { risk_profile: "aggressive_growth" },
+      analysis_history: {
+        AAPL: [{ ticker: "AAPL", decision: "hold", confidence: 0.72, timestamp: "2026-12-11T18:00:00Z" }],
+        NVDA: [{ ticker: "NVDA", decision: "buy", confidence: 0.85, timestamp: "2026-12-12T06:00:00Z" }],
+      },
+    });
+    expect(summary).toContain("## Consented Financial Summary");
+    expect(summary).toContain("Monthly Cash Flow: inflow $14,500, outflow $8,200, net +$6,300");
+    expect(summary).toContain("Recurring Bills Count: 2");
+    expect(summary).toContain("Portfolio Snapshot: 2 holdings, total $410,019");
+    expect(summary).toContain("Investor Profile: Aggressive Growth");
+    expect(summary).toContain("Saved Stock Analyses: NVDA BUY (85%, 2026-12-12); AAPL HOLD (72%, 2026-12-11)");
+    expect(summary).not.toContain("9999-SECRET-ACCT");
+  });
 });

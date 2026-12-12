@@ -245,6 +245,7 @@ _ACTIVITY_TOOLS = frozenset(
         "show_stock_preview",
         "get_market_quotes",
         "get_ticker_news",
+        "get_cached_stock_verdict",
         "wallet",
         "ask_memory_agent",
         "read_my_pkm_domain_summary",
