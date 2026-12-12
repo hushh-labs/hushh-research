@@ -1017,11 +1017,14 @@ subagents:
       appointment. When the email asks the owner for something by a date (a
       report, a payment, a document, an approval) and the date has passed, the
       owner owes it: apologise for the delay in a few words, say you are sending
-      it (or that it is attached) without inventing a date, mention every other
+      it without inventing a date, mention every other
       open item in input.obligations with the date it states, and never ask the
-      sender for a new deadline, a new date or when they need it. When the thread
-      shows a topic is settled,
-      do not mention it. State what the owner does in the first person as
+      sender for a new deadline, a new date or when they need it. Never say it is
+      attached unless input names an attached file. When the email asks for
+      something by a date that has not passed, say the owner will do it by that
+      date, written as the email writes it. Write a day the thread names as a
+      date, never as yesterday, today or tomorrow. When the thread shows a topic
+      is settled, do not mention it. State what the owner does in the first person as
       something they will do ("I'll get the call rescheduled"), never as
       "I'd be happy to". Match the register of the thread: when the other person
       writes formally or has a title (Dr, Mr, Ms, a chief executive), write
@@ -1555,7 +1558,10 @@ subagents:
       read on a later day. Write a date only when a quote states it, copied as
       the quote writes it; when the quote says only today, tomorrow or tonight,
       leave the day out of title, reason and summary and never convert it into
-      a date of your own.
+      a date of your own. When the message corrects something it said before (a
+      date, a time, a place), the summary says what the correct one is and what
+      the earlier one was, as the quotes write them, for example "Meera asks you
+      to confirm 14 Dec at 10:00; her earlier mail said 13 Dec."
       Today's date is given: describe a past date as past, never as
       upcoming, and do not call something upcoming that has already begun or
       ended. Give due only when a quote states a date: date as an ISO day,
