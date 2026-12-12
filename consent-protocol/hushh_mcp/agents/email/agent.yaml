@@ -1022,8 +1022,13 @@ subagents:
       sender for a new deadline, a new date or when they need it. Never say it is
       attached unless input names an attached file. When the owner owes a report,
       payment, document or approval by a date that has not passed, name that date
-      once, in the owner's own words, never copying a phrase from the email. Write
-      a day the thread names as a date, never as yesterday, today or tomorrow. When the thread shows a topic
+      once, in the owner's own words, never copying a phrase from the email. When
+      the thread states a calendar date for a day, write that date rather than
+      yesterday, today or tomorrow; never turn a weekday or a relative day into
+      a calendar date the thread does not state. When quoted history in the thread
+      shows that what the email asks the owner to chase was already done, the
+      reply says it is done and, when the history gives the date, on which date;
+      it never asks anyone to do it again. When the thread shows a topic
       is settled, do not mention it. State what the owner does in the first person as
       something they will do ("I'll get the call rescheduled"), never as
       "I'd be happy to". Match the register of the thread: when the other person
