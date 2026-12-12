@@ -57,6 +57,8 @@ const mocks = vi.hoisted(() => {
     openEvents: vi.fn(),
     liveMessageEvents: false,
     sendMessage: vi.fn(),
+    sharedSend: null as null | ((content: string, clientMessageId: string) => Promise<void>),
+    resolveHref: vi.fn(),
     editMessage: vi.fn(),
     deleteMessage: vi.fn(),
     deleteConversation: vi.fn(),
@@ -83,11 +85,18 @@ vi.mock("@/components/one-voice/voice-session-provider", () => ({
 }));
 
 vi.mock("@/lib/direct-messages/navigate-direct-message", () => ({
-  resolveDirectMessageHref: async () => "/one/messages?token=dm1.fixture",
+  resolveDirectMessageHref: (...args: unknown[]) => mocks.resolveHref(...args),
   navigateDirectMessage: (router: { push: (href: string) => void }, selection: unknown) => {
     mocks.navigateSelection(selection);
     router.push("/one/messages?token=dm1.fixture");
   },
+}));
+
+vi.mock("@/components/direct-messages/direct-message-share-request-dialogs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/direct-messages/direct-message-share-request-dialogs")>()),
+  DirectMessageAnswerRequestDialog: ({ onSendOpaqueMessage }: {
+    onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
+  }) => { mocks.sharedSend = onSendOpaqueMessage; return <div data-testid="answer-request-dialog" />; },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -248,6 +257,8 @@ describe("DirectMessagesPage", () => {
     mocks.voiceActive = false;
     mocks.router.push.mockReset();
     mocks.router.replace.mockReset();
+    mocks.sharedSend = null;
+    mocks.resolveHref.mockReset().mockResolvedValue("/one/messages?token=dm1.fixture");
     mocks.user.getIdToken.mockReset().mockResolvedValue("test-token");
     mocks.query = "person=person-1";
     mocks.liveMessageEvents = false;
@@ -1079,6 +1090,71 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByTestId("shared-chat-dock")).not.toBeVisible();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  async function openSharedSender() {
+    const view = renderConnectionThread();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask or request doc" }));
+    await screen.findByTestId("answer-request-dialog");
+    return { view, send: mocks.sharedSend! };
+  }
+
+  it.each(["unmount", "return"] as const)("rejects a shared-card callback from an earlier visit after %s", async (change) => {
+    const { view, send } = await openSharedSender();
+    if (change === "unmount") view.unmount();
+    else {
+      mocks.search = "";
+      view.rerender(<ConnectionThread />);
+      expect(screen.queryByTestId("answer-request-dialog")).not.toBeInTheDocument();
+      mocks.search = "person=person-1";
+      view.rerender(<ConnectionThread />);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
+    }
+    await expect(send("old shared card", "shared-client-id")).rejects.toMatchObject({ name: "AbortError" });
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.router.replace).not.toHaveBeenCalled();
+  });
+
+  it("sends a shared card in its current conversation", async () => {
+    const { send } = await openSharedSender();
+    await act(async () => { await send("Hello Ankit", "shared-client-id"); });
+    expect(mocks.sendMessage).toHaveBeenCalledExactlyOnceWith({ idToken: "test-token", content: "Hello Ankit",
+      recipientPersonRef: "person-1", clientMessageId: "shared-client-id" });
+    expect(screen.getByText("Hello Ankit")).toBeVisible();
+    expect(mocks.router.replace).toHaveBeenCalledExactlyOnceWith("/one/messages?token=dm1.fixture", { scroll: false });
+  });
+
+  it.each(["token", "send", "route"] as const)("fences shared-card completion after switching chats during %s resolution", async (stage) => {
+    const { view, send } = await openSharedSender();
+    let finish!: () => void;
+    if (stage === "token") mocks.user.getIdToken.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve("test-token"); }));
+    if (stage === "send") mocks.sendMessage.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({
+      conversation: mocks.conversation,
+      message: { id: "late-share", conversationId: mocks.conversation.id, senderIsViewer: true,
+        content: "old shared card", createdAt: "2026-10-06T10:01:00.000Z", readAt: null },
+    }); }));
+    if (stage === "route") mocks.resolveHref.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve("/one/messages?token=old-share"); }));
+    let outcome!: Promise<unknown>;
+    act(() => { outcome = send("old shared card", "shared-client-id").then(() => null, error => error); });
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    const next = { ...mocks.conversation, id: "conversation-2", peerPersonRef: "person-2", peerDisplayName: "Next person" };
+    mocks.getConversationWithPerson.mockResolvedValue({ conversation: next, peerPersonRef: next.peerPersonRef,
+      peerDisplayName: next.peerDisplayName, peerPhotoUrl: null, canSend: true, disconnectedNotice: null });
+    mocks.getConversationMessages.mockResolvedValue({ conversation: next, items: [{ id: "next-message", conversationId: next.id,
+      senderIsViewer: false, content: "Next conversation message", createdAt: "2026-10-06T10:02:00.000Z", readAt: null }],
+      canSend: true, disconnectedNotice: null, nextBefore: null });
+    mocks.search = "person=person-2";
+    view.rerender(<ConnectionThread />);
+    await screen.findByText("Next conversation message");
+    await act(async () => { finish(); await outcome; });
+    expect(screen.getByRole("textbox", { name: "Message Next person" })).toBeEnabled();
+    expect(screen.getByText("Next conversation message")).toBeVisible();
+    expect(screen.queryByText("old shared card")).not.toBeInTheDocument();
+    expect(mocks.router.replace).not.toHaveBeenCalled();
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+    if (stage === "token") expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
   it("keeps the inbox disabled when a pending send finishes after leaving its chat", async () => {
