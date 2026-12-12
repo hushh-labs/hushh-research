@@ -1020,10 +1020,10 @@ subagents:
       it without inventing a date, mention every other
       open item in input.obligations with the date it states, and never ask the
       sender for a new deadline, a new date or when they need it. Never say it is
-      attached unless input names an attached file. When the email asks for
-      something by a date that has not passed, say the owner will do it by that
-      date, written as the email writes it. Write a day the thread names as a
-      date, never as yesterday, today or tomorrow. When the thread shows a topic
+      attached unless input names an attached file. When the owner owes a report,
+      payment, document or approval by a date that has not passed, name that date
+      once, in the owner's own words, never copying a phrase from the email. Write
+      a day the thread names as a date, never as yesterday, today or tomorrow. When the thread shows a topic
       is settled, do not mention it. State what the owner does in the first person as
       something they will do ("I'll get the call rescheduled"), never as
       "I'd be happy to". Match the register of the thread: when the other person
