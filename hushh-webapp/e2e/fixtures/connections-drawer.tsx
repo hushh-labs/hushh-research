@@ -241,7 +241,8 @@ function Fixture() {
   const [oneProfileOpen, setOneProfileOpen] = useState(false);
   const [onePresenceWork, setOnePresenceWork] = useState(() => ({
     working: new URLSearchParams(window.location.search).get("initial-presence") === "working",
-    drafting: false, answering: false, thinking: false,
+    drafting: false, answering: false, thinking: false, done: false, waiting: false,
+    connecting: new URLSearchParams(window.location.search).get("initial-presence") === "connecting",
   }));
   Object.assign(window, { __setOnePresenceWork: setOnePresenceWork });
   const onePresenceState = resolveOnePresenceState(onePresenceWork);

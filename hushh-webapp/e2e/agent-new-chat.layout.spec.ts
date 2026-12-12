@@ -57,7 +57,7 @@ test("owner AI identifies its provider in the header and a sheet-sized frame", a
     if (url.pathname.startsWith("/one-presence/")) {
       const file = path.resolve(process.cwd(), "public", `.${url.pathname}`);
       if (file.startsWith(path.join(process.cwd(), "public/one-presence/")) && fs.existsSync(file))
-        return route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".riv") ? "application/octet-stream" : "image/webp" });
+        return route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".riv") ? "application/octet-stream" : file.endsWith(".mp4") ? "video/mp4" : "image/webp" });
     }
     return route.fulfill({ contentType: "application/json", body: "{}" });
   });
@@ -108,7 +108,7 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
       if (asset?.startsWith("/one-presence/")) {
         const file = path.resolve(process.cwd(), "public", `.${asset}`);
         if (file.startsWith(path.join(process.cwd(), "public/one-presence/")) && fs.existsSync(file))
-          return route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".riv") ? "application/octet-stream" : "image/webp" });
+          return route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".riv") ? "application/octet-stream" : file.endsWith(".mp4") ? "video/mp4" : "image/webp" });
       }
       return route.fulfill({ contentType: "application/json", body: "{}" });
     });
