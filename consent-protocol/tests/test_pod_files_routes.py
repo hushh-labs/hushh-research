@@ -78,10 +78,16 @@ async def test_scheduled_owner_control_refuses_device_and_read_only_app(
         assert created.status_code == 200 and created.json()["state"] == "scheduled"
         assert created.headers["cache-control"] == "no-store, private"
         assert "grant" not in created.json() and "terms" not in created.json()
-        listing = client.get(
-            "/api/one/pod/tasks", headers={"Authorization": "Bearer " + tokens[0][0]}
-        )
+        headers = {"Authorization": "Bearer " + tokens[0][0]}
+        monkeypatch.delenv("HUSSH_DEPLOY_ENV", raising=False)
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+        listing = client.get("/api/one/pod/tasks", headers=headers)
         assert [row["id"] for row in listing.json()["tasks"]] == [created.json()["id"]]
+        assert listing.json()["goal_links_available"] is True
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+        monkeypatch.setenv("HUSSH_DEPLOY_ENV", "dev")
+        other = client.get("/api/one/pod/tasks", headers=headers)
+        assert other.status_code == 200 and "goal_links_available" not in other.json()
         invalid = client.post(
             "/api/one/pod/tasks",
             headers={"Authorization": "Bearer " + tokens[1][0]},

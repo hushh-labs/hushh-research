@@ -227,7 +227,7 @@ async def list_tasks(
             "code": code,
             **(
                 {"goal_links_available": True}
-                if os.getenv("HUSSH_DEPLOY_ENV", "").strip().lower() == "dev"
+                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
                 else {}
             ),
             "templates": sorted(runtime.capabilities) if code is None else [],
