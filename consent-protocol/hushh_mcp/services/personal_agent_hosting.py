@@ -1,9 +1,9 @@
-"""Resolve where a person's agent runs: Shared, a pod, pending, or not chosen yet.
+"""Resolve where a person's agent runs: a pod (Confidential Sandbox or BYOC), pending, or unplaced.
 
-New accounts choose Shared explicitly (founder direction, 2026-10-06). The
-one-time legacy continuity migration records the existing Shared cohort. Missing
-placement alone is ``unplaced``; a recorded choice must be newer than the last
-detach. An unplaced person gets the tier chooser and never the hub runtime.
+Legacy Shared Hosting has been completely removed. Every account runs on a
+Private Pod (Confidential Sandbox ``hussh_pods`` or owner-managed ``byoc``);
+missing placement resolves to ``unplaced`` so pooled sandbox cutover or the
+private hosting chooser places the owner onto a Private Pod.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 CONSENT_PENDING_STAGE = "consent_pending"
 
 #: How long an untouched begin keeps a person pending. A sign-in that never came
-#: back stops counting after this, so an abandoned "Connect" does not hold a Shared
-#: owner off the hub, or an unplaced person off the chooser, forever.
+#: back stops counting after this, so an abandoned "Connect" does not hold an
+#: unplaced person off the chooser forever.
 INTENT_EXPIRES_AFTER = timedelta(hours=1)
 
 
@@ -36,15 +36,12 @@ def resolve_hosting_mode(
     registry_read_ok: bool,
     setup_job: dict | None,
     setup_job_read_ok: bool,
-    shared_choice: dict | None = None,
-    shared_choice_read_ok: bool = True,
     now: Optional[datetime] = None,
 ) -> str:
-    """Resolve placement from the owner registry, setup job and recorded tier choice.
+    """Resolve placement from the owner registry and setup job.
 
     Missing or inconsistent evidence is never interpreted as permission to create a
-    different kind of host, and the absence of a placement is ``unplaced``, never
-    ``shared``: Shared needs the person's recorded choice.
+    different kind of host, and the absence of a pod placement is ``unplaced``.
     """
     if not registry_read_ok or not setup_job_read_ok:
         return "unknown"
@@ -72,15 +69,9 @@ def resolve_hosting_mode(
         setup_job = None
     if setup_job is not None and not setup_job_superseded_by_detach(row, setup_job):
         stage = str(setup_job.get("stage") or "").strip()
-        # A failed job still records a chosen project and offers a retry, and a
-        # consent_pending job is a begun choice. Neither is evidence of Shared.
         if stage == "attached":
             return "unknown"
         return "pending"
-    if not shared_choice_read_ok:
-        return "unknown"
-    if shared_choice_is_current(row, shared_choice):
-        return "shared"
     return "unplaced"
 
 
@@ -186,38 +177,8 @@ def _unassigned_placement_clear(row: dict | None) -> bool:
     return True
 
 
-def shared_choice_is_current(row: dict | None, choice: dict | None) -> bool:
-    """True when a recorded Shared choice exists and is newer than the last detach.
-
-    A detach releases the slot; a Shared choice made before it was a choice about a
-    placement the person then left, so it does not carry over. A detach whose time
-    cannot be read supersedes every choice (fail closed to the chooser).
-    """
-    if not isinstance(choice, dict) or str(choice.get("tier") or "") != "shared":
-        return False
-    chosen_at = _instant(choice.get("chosen_at"))
-    if chosen_at is None:
-        return False
-    if not _unassigned_placement_clear(row):
-        return False
-    detach = _last_detach(row)
-    if detach is None:
-        return True
-    detached_at = _instant(detach.get("detachedAt"))
-    return detached_at is not None and _whole_second(chosen_at) > _whole_second(detached_at)
-
-
 def setup_job_superseded_by_detach(row: dict | None, setup_job: dict) -> bool:
-    """A setup job for a placement the owner has since detached or left for ACE is history.
-
-    Detaching (``personal_agent_placement_detach``) releases the slot and records the
-    old placement under ``detachedPlacements``. A job created before that detach is
-    not a current choice any more; reading it as one leaves the person with no home
-    and no way to pick a new one. Similarly, when an owner explicitly adopts Pooled
-    Personal Sandbox (``ace``) over a historical non-running BYOC setup job, the old
-    setup job is superseded history without mutating the audit row. A job without
-    readable times falls back to the project match for an attached job.
-    """
+    """A setup job for a placement the owner has since detached or left for ACE is history."""
     from hushh_mcp.services.hosted_ace_placement import has_hosted_ace_evidence
 
     if has_hosted_ace_evidence(row) and str(setup_job.get("status") or "").strip() != "running":
@@ -236,12 +197,7 @@ def setup_job_superseded_by_detach(row: dict | None, setup_job: dict) -> bool:
 
 
 async def setup_job_is_detached_history(user_id: str, setup_job: dict) -> bool:
-    """Read the registry and apply ``setup_job_superseded_by_detach`` to a setup job.
-
-    Every surface reads a ``recorded`` job as "your agent lives in this project", so
-    returning it after a detach names a home the person no longer has. An unreadable
-    registry keeps the job as it is: this only ever hides history, never a live job.
-    """
+    """Read the registry and apply ``setup_job_superseded_by_detach`` to a setup job."""
     from hushh_mcp.services import personal_agent_registry_repo as registry
 
     try:
@@ -252,20 +208,10 @@ async def setup_job_is_detached_history(user_id: str, setup_job: dict) -> bool:
     return setup_job_superseded_by_detach(row, setup_job)
 
 
-async def _read_shared_choice(user_id: str) -> tuple[Optional[dict], bool]:
-    from hushh_mcp.services.owner_hosting_choice import HostingChoiceRepo
-
-    try:
-        return await HostingChoiceRepo().get(user_id), True
-    except Exception:
-        logger.warning("personal_agent.hosting_choice_observation_unavailable")
-        return None, False
-
-
 async def resolve_observed_hosting_mode(
     *, user_id: str, row: dict | None, registry_read_ok: bool
 ) -> str:
-    """Complete a registry observation with setup and recorded-choice evidence."""
+    """Complete a registry observation with setup-job evidence."""
     setup_job = None
     setup_job_read_ok = registry_read_ok
     if registry_read_ok and not str((row or {}).get("deployment_target") or "").strip():
@@ -278,20 +224,11 @@ async def resolve_observed_hosting_mode(
         except Exception:
             logger.warning("personal_agent.hosting_setup_observation_unavailable")
             setup_job_read_ok = False
-    observed = {
-        "row": row,
-        "registry_read_ok": registry_read_ok,
-        "setup_job": setup_job,
-        "setup_job_read_ok": setup_job_read_ok,
-    }
-    mode = resolve_hosting_mode(**observed)
-    if mode != "unplaced":
-        return mode
-    # Only a person with no placement needs the choice read: it can turn unplaced
-    # into shared, and nothing else.
-    choice, choice_read_ok = await _read_shared_choice(user_id)
     return resolve_hosting_mode(
-        **observed, shared_choice=choice, shared_choice_read_ok=choice_read_ok
+        row=row,
+        registry_read_ok=registry_read_ok,
+        setup_job=setup_job,
+        setup_job_read_ok=setup_job_read_ok,
     )
 
 
@@ -317,5 +254,4 @@ __all__ = [
     "resolve_hosting_mode",
     "resolve_observed_hosting_mode",
     "setup_job_superseded_by_detach",
-    "shared_choice_is_current",
 ]

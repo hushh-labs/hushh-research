@@ -37,7 +37,6 @@ vi.mock("@/lib/services/api-service", () => ({
     getPersonalAgentStatus: vi.fn(),
     suggestByocProject: vi.fn(),
     selectHostedCloud: vi.fn(),
-    selectSharedHosting: vi.fn(),
     beginByocAuthorize: vi.fn(),
     beginAzureByocAuthorize: vi.fn(),
   },
@@ -95,7 +94,7 @@ describe("Connect Azure on the cloud step", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
-    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({ featureEnabled: true, hostingMode: "shared" });
+    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced" });
     vi.mocked(ApiService.getByocSetupStatus).mockResolvedValue({ ...NO_JOB });
     vi.mocked(ApiService.beginAzureByocAuthorize).mockResolvedValue({ authorizationUrl: SIGN_IN });
     // A blocked popup: the sign-in continues in this tab (the popup path has its own tests).

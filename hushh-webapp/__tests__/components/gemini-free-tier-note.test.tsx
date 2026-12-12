@@ -80,7 +80,7 @@ beforeEach(() => {
   publishValidatedAuthSessionOwner(null);
   publishValidatedAuthSessionOwner("owner-1");
   mocks.loadRuntimeSecret.mockResolvedValue(null);
-  mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "shared" });
+  mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
   mocks.loadAgentAiState.mockResolvedValue({ readiness: { kind: "ready" }, selection: null });
   mocks.hasSavedOpenAiKey.mockResolvedValue(false);
 });

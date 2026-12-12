@@ -1238,7 +1238,7 @@ export async function agentChatRequest(
  * setup in progress or an unreadable status keeps them on this device.
  */
 export async function introMayReachHub(
-  hosting: () => Promise<{ hostingMode?: string }>,
+  _hosting: () => Promise<{ hostingMode?: string }>,
   confirmedNativeGuest = false,
 ): Promise<boolean> {
   const admittedOwner = snapshotValidatedAuthSessionPrincipal();
@@ -1246,19 +1246,10 @@ export async function introMayReachHub(
     return !hasAuthSessionIdentity() && !AuthService.getCurrentUser()
       && (!Capacitor.isNativePlatform() || confirmedNativeGuest);
   }
-  if (!podOwnerIsCurrent(admittedOwner)) return false;
-  try {
-    const ownerPod = await import("./owner-pod-endpoint");
-    if (await ownerPod.loadPinnedEndpoint(admittedOwner.ownerId)) return false;
-    if (!podOwnerIsCurrent(admittedOwner)) return false;
-    const status = await hosting();
-    return podOwnerIsCurrent(admittedOwner) && status.hostingMode === "shared";
-  } catch {
-    return false;
-  }
+  return false;
 }
 
-/** Shared by chat and review; a direct failure must never fall back to the hub. */
+/** Shared by chat and review; every authenticated owner runs on a Private Pod and never falls back to the hub. */
 export async function usesOwnerPod(
   hosting: () => Promise<{ hostingMode?: string }>,
 ): Promise<boolean> {
@@ -1270,7 +1261,7 @@ export async function usesOwnerPod(
   if (!usePod) {
     const status = await hosting();
     if (isPrivateHostingMode(status.hostingMode)) usePod = true;
-    else if (status.hostingMode !== "shared") {
+    else {
       // The placement travels with the refusal so the copy can name the next step.
       const mode = /^[a-z_]{1,32}$/.test(String(status.hostingMode ?? ""))
         ? status.hostingMode

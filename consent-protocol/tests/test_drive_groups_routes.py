@@ -49,7 +49,7 @@ def setup(monkeypatch, active_account_lifecycle):
     current = AsyncMock(return_value={"user_id": "owner"})
     monkeypatch.setattr(drive_sharing_owner, "require_vault_owner_token", current)
     monkeypatch.setattr(
-        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods")
     )
     return TestClient(app), app, store, current
 
@@ -194,7 +194,7 @@ def test_placement_change_after_read_prevents_private_file_delivery(setup, monke
     monkeypatch.setattr(
         owner_placement_guard,
         "get_owner_hosting_mode",
-        AsyncMock(side_effect=["shared", "shared", "byoc"]),
+        AsyncMock(side_effect=["hussh_pods", "hussh_pods", "byoc"]),
     )
     response = client.get(BASE + "/kept/files")
     assert response.status_code == 409 and "do-not-deliver" not in response.text

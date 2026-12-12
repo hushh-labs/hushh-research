@@ -48,6 +48,7 @@ import { sourceChunkRange, sourceChunkText } from "@/lib/pkm/pkm-source-chunks";
 import { planSecretCaptures, UnguardedSecretError } from "@/lib/pkm/secret-span-guard";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from "@/lib/services/auth-service";
+import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { recordedMemoryServerAnswer, type MemoryRecording } from "../fixtures/pkm/context-transfer-recording";
 
 const USER = "owner-synthetic";
@@ -578,8 +579,18 @@ describe("context transfer, recorded from the memory agents", () => {
     const owner = vi.spyOn(AuthService, "getCurrentUser")
       .mockReturnValue({ uid: USER } as ReturnType<typeof AuthService.getCurrentUser>);
     const placement = vi.spyOn(ApiService, "getPersonalAgentStatus")
-      .mockResolvedValue({ hostingMode: "shared" });
+      .mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
+    const impact = vi.spyOn(PersonalKnowledgeModelService, "getMutationSharingImpact")
+      .mockResolvedValue({ activeGrantCount: 0, affectedAgents: [] } as never);
+    const podFetch = vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (route: string, init?: RequestInit) => {
+      expect(route).toBe("memory/proposals");
+      const { message } = JSON.parse(String(init?.body)) as { message: string };
+      return new Response(JSON.stringify(transform(serverAnswer(message))), { status: 200 });
+    });
     const fetch = vi.spyOn(ApiService, "apiFetch").mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pkm/memory/sharing-impact") {
+        return new Response(JSON.stringify({ impacts: [] }), { status: 200 });
+      }
       expect(url).toBe("/api/pkm/memory/proposals");
       const { message } = JSON.parse(String(init?.body)) as { message: string };
       return new Response(JSON.stringify(transform(serverAnswer(message))), { status: 200 });
@@ -595,6 +606,8 @@ describe("context transfer, recorded from the memory agents", () => {
       await runPkmSaveJob(job, deps);
       return { job, server, coverage: buildPkmSaveJobCoverage(job).coverage, receipt: buildPkmSaveJobReceipt(job).receipt };
     } finally {
+      impact.mockRestore();
+      podFetch.mockRestore();
       fetch.mockRestore();
       placement.mockRestore();
       owner.mockRestore();

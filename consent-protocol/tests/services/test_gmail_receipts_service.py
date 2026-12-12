@@ -37,7 +37,7 @@ def _enable_legacy_sync_path_for_compatibility_tests(monkeypatch, active_account
     async def shared_fixture_owner(user_id):
         # These synthetic legacy owners explicitly use Shared. Unknown owners
         # retain the production refusal; private-boundary cases override this seam.
-        return "shared" if user_id in {"user_123", "user-123"} else "unknown"
+        return "hussh_pods" if user_id in {"user_123", "user-123"} else "unknown"
 
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", shared_fixture_owner)
@@ -61,9 +61,7 @@ def _candidate(**overrides):
     return base
 
 
-@pytest.mark.parametrize(
-    "mode", ["byoc", "hussh_pods", "pending", "unplaced", "unknown", "unreadable"]
-)
+@pytest.mark.parametrize("mode", ["byoc", "pending", "unplaced", "unknown", "unreadable"])
 async def test_machine_gmail_paths_refuse_private_or_unknown_owners_before_provider(
     monkeypatch, mode
 ):
@@ -150,7 +148,7 @@ async def test_active_worker_rechecks_placement_after_await_before_next_content_
     from hushh_mcp.services import owner_placement_guard
 
     service = GmailReceiptsService()
-    mode, calls, updates = "shared", [], []
+    mode, calls, updates = "hussh_pods", [], []
 
     async def resolve(_owner):
         return mode
@@ -220,7 +218,7 @@ async def test_retiring_a_verified_private_cohort_keeps_shared_scheduler_work_re
     scheduled, active = [], {**{f"private-{i}": True for i in range(50)}, "user_123": True}
 
     async def resolve(owner):
-        return "byoc" if owner.startswith("private-") else "shared"
+        return "byoc" if owner.startswith("private-") else "hussh_pods"
 
     async def execute(sql, params=None):
         if "SELECT user_id" in sql:
@@ -248,7 +246,7 @@ async def test_refresh_response_is_discarded_when_owner_moves_to_private_runtime
     from hushh_mcp.services import owner_placement_guard
 
     service = GmailReceiptsService()
-    mode, calls = "shared", []
+    mode, calls = "hussh_pods", []
 
     async def resolve(_owner):
         return mode
@@ -2143,7 +2141,7 @@ async def test_disconnect_cancels_inflight_sync_run_and_marks_it_canceled(monkey
     )
 
 
-@pytest.mark.parametrize("placement", ["shared", "byoc", "unknown"])
+@pytest.mark.parametrize("placement", ["hussh_pods", "byoc", "unknown"])
 @pytest.mark.asyncio
 async def test_get_status_returns_snapshot_without_remote_api_calls(monkeypatch, placement):
     from hushh_mcp.services import owner_placement_guard
@@ -2215,8 +2213,8 @@ async def test_get_status_returns_snapshot_without_remote_api_calls(monkeypatch,
     assert status["receipt_counts"]["total"] == 12
 
     assert status["receipt_storage_mode"] == "legacy_read_only"
-    assert status["receipt_sync_available"] is (placement == "shared")
-    assert status["receipt_history_available"] is (placement == "shared")
+    assert status["receipt_sync_available"] is (placement == "hussh_pods")
+    assert status["receipt_history_available"] is (placement == "hussh_pods")
 
 
 @pytest.mark.parametrize(

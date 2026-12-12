@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  placement: "private" as "checking" | "shared" | "private" | "unverified",
+  placement: "private" as "checking" | "available" | "private" | "unverified",
 }));
 
 vi.mock("@/lib/firebase/auth-context", () => ({
@@ -19,7 +19,7 @@ vi.mock("@/lib/firebase/auth-context", () => ({
 
 vi.mock("@/lib/kai/kai-placement", () => ({
   useKaiPlacement: (_principal: unknown, attempt = 0) =>
-    attempt > 0 ? "shared" : mocks.placement,
+    attempt > 0 ? "available" : mocks.placement,
 }));
 
 import { KaiPrivateAgentGate } from "@/components/kai/kai-private-agent-gate";

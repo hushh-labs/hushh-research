@@ -115,7 +115,7 @@ function AgentSettingsBody({
 }) {
   const [localDetail, setLocalDetail] = useState<AgentSettingsDetailView>(null);
   const [confirmSwitch, setConfirmSwitch] = useState<
-    "shared" | "own_cloud" | "sandbox" | null
+    "own_cloud" | "sandbox" | null
   >(null);
   const [removePriorCloudOnSandboxSwitch, setRemovePriorCloudOnSandboxSwitch] =
     useState(false);
@@ -149,7 +149,6 @@ function AgentSettingsBody({
     sendFailureReport,
     recoverExistingPod,
     chooseHosting,
-    switchToSharedHosting,
     switchToOwnCloud,
     switchToPersonalSandbox,
     browser,
@@ -164,17 +163,14 @@ function AgentSettingsBody({
     const canManageCloud =
       (byocSelectable || mode === "byoc") &&
       status?.featureEnabled === true &&
-      (mode === "shared" ||
-        mode === "pending" ||
+      (mode === "pending" ||
         mode === "byoc" ||
         mode === "unplaced" ||
         mode === "hussh_pods");
-    const canSwitchToShared = mode === "hussh_pods";
     const hostedUnderMaintenance = isHostedPodTierUnderMaintenance();
     const canSwitchToSandboxFromRow =
       pooledSwitchAvailable &&
-      (mode === "shared" ||
-        mode === "unplaced" ||
+      (mode === "unplaced" ||
         mode === "pending" ||
         mode === "byoc" ||
         (mode === "hussh_pods" && status?.deploymentTarget !== "ace"));
@@ -182,7 +178,7 @@ function AgentSettingsBody({
       canSwitchToSandboxFromRow ||
       (!hostedUnderMaintenance &&
         status?.featureEnabled === true &&
-        (mode === "shared" || mode === "pending" || mode === "unplaced"));
+        (mode === "pending" || mode === "unplaced"));
     const activeHostedProvider = hostedPodProvider(status?.deploymentTarget);
     const activeCloudProvider = podCloudProvider(status?.deploymentTarget);
     const currentHostingDescription = !status
@@ -519,35 +515,6 @@ function AgentSettingsBody({
           density="compact"
           headingClassName="!mt-5"
         >
-          {!pooledSwitchAvailable ? (
-            <SettingsRow
-              title="Hussh Shared"
-              description={
-                mode === "byoc"
-                  ? "Remove your current cloud below to switch."
-                  : "Managed shared service with automatic updates."
-              }
-              trailing={
-                mode === "shared"
-                  ? "Current"
-                  : mode === "unplaced"
-                    ? "Choose"
-                    : canSwitchToShared
-                      ? "Switch"
-                      : undefined
-              }
-              disabled={busy && canSwitchToShared}
-              onClick={
-                mode === "unplaced"
-                  ? chooseHosting
-                  : canSwitchToShared
-                    ? () => setConfirmSwitch("shared")
-                    : undefined
-              }
-              chevron={mode === "unplaced" || canSwitchToShared}
-              testId="hosting-choice-shared"
-            />
-          ) : null}
           <SettingsRow
             title="Bring your own cloud"
             description={
@@ -566,7 +533,7 @@ function AgentSettingsBody({
                     ? "Unavailable"
                     : mode === "pending"
                       ? "Continue"
-                      : canManageCloud && (mode === "shared" || mode === "hussh_pods")
+                      : canManageCloud && mode === "hussh_pods"
                         ? "Switch"
                         : canManageCloud && mode === "unplaced"
                           ? "Choose"
@@ -580,7 +547,7 @@ function AgentSettingsBody({
                   ? () => openDetail("hosting-own-cloud")
                   : mode === "hussh_pods" && !(pooledSwitchAvailable && isPersonalSandboxActive)
                     ? () => setConfirmSwitch("own_cloud")
-                    : mode === "shared" || (mode === "hussh_pods" && pooledSwitchAvailable && isPersonalSandboxActive)
+                    : mode === "hussh_pods" && pooledSwitchAvailable && isPersonalSandboxActive
                       ? () => void switchToOwnCloud()
                       : chooseHosting
             }
@@ -630,35 +597,6 @@ function AgentSettingsBody({
             />
           ) : null}
         </SettingsGroup>
-
-        <AlertDialog
-          open={confirmSwitch === "shared"}
-          onOpenChange={(open) => !busy && setConfirmSwitch(open ? "shared" : null)}
-        >
-          <AlertDialogContent size="default">
-            <AlertDialogHeader>
-              <AlertDialogTitle>Switch to Hussh Shared?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Agent One will run on the managed Hussh Shared service with automatic updates. Your encrypted Vault stays intact, and your prior pod placement is retained safely in history.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                disabled={busy}
-                data-testid="hosting-switch-shared-confirm"
-                onClick={(event) => {
-                  event.preventDefault();
-                  void Promise.resolve(switchToSharedHosting()).then((switched) => {
-                    if (switched !== false) setConfirmSwitch(null);
-                  });
-                }}
-              >
-                {busy ? "Switching…" : "Switch to Hussh Shared"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
 
         <AlertDialog
           open={confirmSwitch === "own_cloud"}
@@ -853,7 +791,7 @@ function AgentSettingsBody({
     <div className="space-y-5">
       <SettingsGroup density="compact">
         <SettingsRow title="Status" description={stateLabel} textOverflow="truncate" />
-        {mode === "shared" || isPod ? (
+        {isPod ? (
           <SettingsRow
             title="Current version"
             description={versionLabel ?? "Unavailable"}

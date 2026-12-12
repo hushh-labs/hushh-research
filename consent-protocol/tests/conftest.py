@@ -69,12 +69,12 @@ def active_account_lifecycle(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture
 def shared_hub_owner(monkeypatch: pytest.MonkeyPatch, active_account_lifecycle):
-    """Explicit Shared placement; preserve admission and mutable retirement evidence."""
+    """Admitted Confidential Sandbox placement for non-chat hub route fixtures."""
     from unittest.mock import AsyncMock
 
     from hushh_mcp.services import owner_placement_guard
 
-    resolver = AsyncMock(return_value="shared")
+    resolver = AsyncMock(return_value="hussh_pods")
     resolver.retired_owners = active_account_lifecycle
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", resolver)
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)

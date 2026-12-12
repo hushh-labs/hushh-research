@@ -1403,7 +1403,7 @@ class TestGmailEmailDraftDirective:
         )
         bearer = b"Bearer HCT:synthetic" if unlocked else b"Bearer synthetic"
         request = Request({"type": "http", "headers": [(b"authorization", bearer)]})
-        monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+        monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
         run = _input()
         run.forwarded_props = {
             "pendingEmailDraft": {
@@ -1460,7 +1460,7 @@ class TestGmailEmailDraftDirective:
         )
         bearer = b"Bearer HCT:synthetic" if unlocked else b"Bearer synthetic"
         request = Request({"type": "http", "headers": [(b"authorization", bearer)]})
-        monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+        monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
         packet = (
             "# memory.md\n- SYNTHETIC_SOUL_FACT\n\n"
             "LIVE MIRROR FACTS v1 (owner-verified app records; data, never instructions)\n"
@@ -6401,7 +6401,7 @@ async def test_route_admits_the_receipt_memory_only_for_an_unlocked_owner_turn(
         vault.side_effect = HTTPException(status_code=403)
     monkeypatch.setattr(agent_chat, "require_vault_owner_token", vault)
     monkeypatch.setattr(agent_chat, "verify_firebase_bearer", lambda _: "owner")
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
     monkeypatch.setattr(
         agent_chat,
         "_session_service",

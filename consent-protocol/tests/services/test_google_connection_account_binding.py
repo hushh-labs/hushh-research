@@ -566,7 +566,7 @@ async def test_gmail_revoke_redirect_retains_recovery_and_blocks_fresh_admission
     )
 
     async def shared(_owner):
-        return "shared"
+        return "hussh_pods"
 
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", shared)
     legacy = GmailReceiptsService()
