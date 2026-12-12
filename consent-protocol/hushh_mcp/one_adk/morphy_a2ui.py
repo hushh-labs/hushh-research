@@ -872,10 +872,10 @@ def build_browser_live_preview_surface(
     title: str,
     origin: str,
     phase: Literal["running", "needs_owner", "halted", "completed"] = "running",
-    status_text: str = "Working inside isolated Confidential Sandbox",
+    status_text: str = "Browsing privately for you",
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose the Confidential Sandbox Browser inline LivePreviewFrame A2UI surface."""
+    """Compose the Private Browser inline LivePreviewFrame A2UI surface."""
     sid = surface_id or f"browser_{task_id[:16]}"
     return _compose_card_surface(
         surface_id=sid,
@@ -1124,31 +1124,31 @@ _CONNECTOR_METADATA: dict[str, tuple[str, str, str, bool]] = {
     "contacts": (
         "Google Contacts",
         "consent",
-        "Resolve recipient details inside your dedicated owner-cloud deployment.",
+        "Look up recipient names and addresses privately when preparing messages or invites.",
         True,
     ),
     "plaid": (
-        "Plaid Bank Links",
+        "Bank & Investments",
         "finance",
         "Sync linked institution balances, cash flow, and investment holdings privately.",
         True,
     ),
     "stripe": (
-        "Stripe Payouts",
+        "Payouts",
         "wallet",
-        "Manage marketplace payouts and settlement onboarding for consented requests.",
+        "Manage payouts and settlement details for approved requests.",
         False,
     ),
     "location": (
-        "Device Location",
+        "Location",
         "location",
         "Share your turn location with One or coordinate trusted-circle check-ins.",
         False,
     ),
     "custom": (
-        "Custom MCP Connectors",
+        "Custom Connections",
         "marketplace",
-        "Connect private HTTPS MCP tools with owner-reviewed write approvals.",
+        "Connect external tools and services with your approval before any changes are made.",
         True,
     ),
 }
@@ -1250,16 +1250,25 @@ def build_connector_status_surface(
             or label,
             max_len=80,
         )
+        acct_raw_state = str(
+            acct.get("status") or ("Primary" if acct.get("primary") else "Connected")
+        ).strip()
         acct_state = _clamp_table_cell(
-            acct.get("status") or ("Primary" if acct.get("primary") else "Connected"),
+            "Primary"
+            if acct.get("primary")
+            and acct_raw_state.lower() in {"connected", "ok", "active", "primary"}
+            else _humanize_a2ui_status(acct_raw_state),
             max_len=60,
         )
         roster_rows.append([acct_name, acct_state])
     for item in saved_connectors[:12]:
         if not isinstance(item, dict):
             continue
-        srv_name = _clamp_table_cell(item.get("name") or "Custom MCP", max_len=80)
-        srv_state = _clamp_table_cell(item.get("status") or "saved", max_len=60)
+        srv_name = _clamp_table_cell(item.get("name") or "Custom connection", max_len=80)
+        srv_state = _clamp_table_cell(
+            _humanize_a2ui_status(str(item.get("status") or "Saved")),
+            max_len=60,
+        )
         roster_rows.append([srv_name, srv_state])
 
     if roster_rows:
@@ -1274,16 +1283,14 @@ def build_connector_status_surface(
                 "previewRows": 5,
             }
         )
-    else:
-        body_ids.append("connector_details")
+    elif not (note and note.strip()):
+        body_ids.append("connector_purpose")
         components.append(
             {
-                "id": "connector_details",
-                "component": "KeyValueList",
-                "rows": [
-                    {"label": "Connector", "value": label},
-                    {"label": "Scope", "value": purpose},
-                ],
+                "id": "connector_purpose",
+                "component": "TextBlock",
+                "text": purpose,
+                "emphasis": "muted",
             }
         )
 
@@ -1325,7 +1332,7 @@ def build_connector_status_surface(
                     "label": (
                         "Link another bank"
                         if key == "plaid"
-                        else "Add MCP server"
+                        else "Add connection"
                         if key == "custom"
                         else "Add another account"
                     ),
@@ -1347,7 +1354,7 @@ def build_connector_status_surface(
         connect_label = (
             "Enable location"
             if key == "location"
-            else "Add MCP server"
+            else "Add connection"
             if key == "custom"
             else "Set up payouts"
             if key == "stripe"
@@ -1372,7 +1379,7 @@ def build_connector_status_surface(
     return _compose_card_surface(
         surface_id=sid,
         title=card_title,
-        subtitle="One uses only the permissions you grant. Your credentials remain isolated to your private pod.",
+        subtitle="One uses only what you allow, and your sign-in stays private to you.",
         capability_accent=accent,
         semantic_role="warning" if (is_reconnect or is_owner_cloud_only) else None,
         body_ids=body_ids,
@@ -2194,6 +2201,109 @@ def build_calendar_proposal_surface(
     )
 
 
+_A2UI_STATUS_LABELS: dict[str, str] = {
+    "connected": "Connected",
+    "active": "Connected",
+    "ok": "Connected",
+    "ready": "Connected",
+    "synced": "Connected",
+    "primary": "Primary",
+    "confirmed": "Confirmed",
+    "tentative": "Tentative",
+    "cancelled": "Cancelled",
+    "canceled": "Cancelled",
+    "needs_reauth": "Reconnect needed",
+    "reconnect_needed": "Reconnect needed",
+    "reconnect_required": "Reconnect needed",
+    "expired": "Reconnect needed",
+    "not_connected": "Not connected",
+    "connect_required": "Not connected",
+    "disconnected": "Not connected",
+    "saved": "Saved",
+    "disabled": "Off",
+}
+
+
+def _humanize_a2ui_status(raw: str) -> str:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return "Connected"
+    return _A2UI_STATUS_LABELS.get(cleaned.lower(), cleaned)
+
+
+def format_human_a2ui_datetime(raw: Any, *, all_day_hint: bool = False) -> str | None:
+    """Format Google Calendar dicts, civil dates, or ISO-8601 strings into human date/time copy."""
+    from datetime import date as _date
+    from datetime import datetime as _dt
+
+    if isinstance(raw, dict):
+        if raw.get("dateTime"):
+            return format_human_a2ui_datetime(raw.get("dateTime"), all_day_hint=False)
+        if raw.get("date"):
+            return format_human_a2ui_datetime(raw.get("date"), all_day_hint=True)
+        return None
+    if not isinstance(raw, str):
+        return None
+    val = raw.strip()
+    if not val:
+        return None
+    # Civil date YYYY-MM-DD
+    if len(val) == 10 and val[4] == "-" and val[7] == "-":
+        try:
+            d = _date.fromisoformat(val)
+            base = f"{d.strftime('%a, %b')} {d.day}"
+            return f"{base} · All day" if all_day_hint else base
+        except ValueError:
+            return val
+    # ISO-8601 timestamp
+    iso_candidate = val[:-1] + "+00:00" if val.endswith("Z") else val
+    try:
+        dt = _dt.fromisoformat(iso_candidate)
+        date_part = f"{dt.strftime('%a, %b')} {dt.day}"
+        hour = dt.hour % 12 or 12
+        ampm = "AM" if dt.hour < 12 else "PM"
+        time_part = f"{hour}:{dt.minute:02d} {ampm}"
+        return f"{date_part} · {time_part}"
+    except ValueError:
+        return val
+
+
+def _format_calendar_event_when(ev: dict[str, Any]) -> str:
+    explicit = ev.get("when") or ev.get("time")
+    if isinstance(explicit, str) and explicit.strip() and not explicit.strip().startswith("{"):
+        formatted = format_human_a2ui_datetime(explicit)
+        return formatted or explicit.strip()
+
+    start_raw = (
+        ev.get("local_start_at")
+        or (ev.get("start", {}).get("dateTime") if isinstance(ev.get("start"), dict) else None)
+        or ev.get("start_at")
+        or ev.get("start")
+    )
+    end_raw = (
+        ev.get("local_end_at")
+        or (ev.get("end", {}).get("dateTime") if isinstance(ev.get("end"), dict) else None)
+        or ev.get("end_at")
+        or ev.get("end")
+    )
+    all_day_date = ev.get("local_start_date") or (
+        ev.get("start", {}).get("date") if isinstance(ev.get("start"), dict) else None
+    )
+    if isinstance(all_day_date, str) and all_day_date.strip() and not start_raw:
+        return format_human_a2ui_datetime(all_day_date, all_day_hint=True) or "All day"
+
+    start_label = format_human_a2ui_datetime(start_raw)
+    if not start_label:
+        return "Upcoming"
+    end_label = format_human_a2ui_datetime(end_raw)
+    if end_label and " · " in start_label and " · " in end_label:
+        s_date, s_time = start_label.split(" · ", 1)
+        e_date, e_time = end_label.split(" · ", 1)
+        if s_date == e_date and s_time != e_time:
+            return f"{s_date} · {s_time} - {e_time}"
+    return start_label
+
+
 def build_calendar_schedule_surface(
     *,
     events: Sequence[dict[str, Any]],
@@ -2208,15 +2318,19 @@ def build_calendar_schedule_surface(
     for ev in events[:25]:
         if not isinstance(ev, dict):
             continue
-        when = _clamp_table_cell(
-            ev.get("when") or ev.get("time") or ev.get("start") or "Upcoming", max_len=80
-        )
+        when = _clamp_table_cell(_format_calendar_event_when(ev), max_len=80)
         ev_title = _clamp_table_cell(
             ev.get("title") or ev.get("summary") or "Calendar event", max_len=120
         )
-        detail = _clamp_table_cell(
-            ev.get("location") or ev.get("status") or "Confirmed", max_len=80
+        raw_loc = str(ev.get("location") or "").strip()
+        raw_status = str(ev.get("status") or "").strip()
+        detail_val = (
+            raw_loc
+            if raw_loc
+            else ("Google Meet" if ev.get("hangoutLink") or ev.get("conferenceData") else "")
+            or _humanize_a2ui_status(raw_status or "Confirmed")
         )
+        detail = _clamp_table_cell(detail_val, max_len=80)
         rows.append([when, ev_title, detail])
     if not rows:
         raise ValueError("Calendar schedule surface requires at least one event row")
@@ -2420,15 +2534,15 @@ def build_schedule_proposal_surface(
     cadence_label: str,
     instruction_summary: str,
     timezone_label: str = "UTC",
-    target_label: str = "Private pod task",
+    target_label: str = "Scheduled task",
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose a Recurring Scheduled Task A2UI v1.0 proposal surface (file or general pod schedule)."""
+    """Compose a Recurring Scheduled Task A2UI v1.0 proposal surface (file or general schedule)."""
     sid = surface_id or f"schedule_{uuid4().hex[:12]}"
     return _compose_card_surface(
         surface_id=sid,
-        title=(title or "Recurring pod schedule").strip()[:140],
-        subtitle="Runs inside your private pod on the schedule you approve.",
+        title=(title or "Recurring schedule").strip()[:140],
+        subtitle="Runs automatically on the schedule you approve.",
         capability_accent="pkm",
         body_ids=["schedule_metrics", "schedule_details"],
         components=[
@@ -2438,7 +2552,7 @@ def build_schedule_proposal_surface(
                 "items": [
                     {"label": "Cadence", "value": (cadence_label or "Scheduled").strip()[:60]},
                     {"label": "Timezone", "value": (timezone_label or "UTC").strip()[:60]},
-                    {"label": "Scope", "value": (target_label or "Private pod").strip()[:60]},
+                    {"label": "Type", "value": (target_label or "Scheduled task").strip()[:60]},
                 ],
             },
             {
