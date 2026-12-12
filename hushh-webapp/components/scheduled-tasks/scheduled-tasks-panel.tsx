@@ -129,9 +129,7 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
       .then(async (hosting) => {
         if (!current()) return null;
         if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
-          setPlacementMessage(hosting.hostingMode === "shared"
-            ? "Scheduling requires a private agent."
-            : "Finish setting up Agent One to schedule work.");
+          setPlacementMessage("Finish setting up Agent One to schedule work.");
           return null;
         }
         return client.status(request.signal);
@@ -139,10 +137,12 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
       .then((value) => {
         if (current() && value) setReview({ client, status: value });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (current()) {
           setMessage(
-            "Connect and unlock your cloud agent to view scheduled tasks.",
+            error instanceof Error && error.message === "PRIVATE_AGENT_UNLOCK_REQUIRED"
+              ? "Unlock your private agent to view scheduled runs."
+              : "Scheduled runs couldn’t load. Refresh to try again.",
           );
         }
       })
@@ -255,7 +255,8 @@ export function ScheduledRunInformation({ task, renderResult }: {
   renderResult?: (run: ScheduledRun) => ReactNode;
 }) {
   const earlierRuns = task.recent_runs?.filter(run => run.id !== task.last_run?.id);
-  const repeat = task.weekdays?.map(day => SCHEDULE_WEEKDAYS[day]).join(", ") ?? repeatLabels[task.repeat];
+  const repeat = task.monthly_rule === "last_day" ? "Last day of each month" :
+    task.weekdays?.map(day => SCHEDULE_WEEKDAYS[day]).join(", ") ?? repeatLabels[task.repeat];
   return (
     <div className="space-y-1">
       <p role="status">{scheduledStateLabel(task)}</p>

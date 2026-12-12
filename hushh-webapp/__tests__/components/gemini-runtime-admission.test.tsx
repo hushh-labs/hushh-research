@@ -77,7 +77,7 @@ beforeEach(() => {
     vi.resetAllMocks();
     publishValidatedAuthSessionOwner(null);
     publishValidatedAuthSessionOwner("fresh-user");
-    getPersonalAgentStatusMock.mockResolvedValue({ hostingMode: "shared" });
+    getPersonalAgentStatusMock.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
     loadRuntimeSecretMock.mockResolvedValue(null);
     storeRuntimeSecretMock.mockResolvedValue({ success: true });
     removeRuntimeSecretMock.mockResolvedValue({ success: true });
@@ -248,7 +248,7 @@ describe("Gemini runtime admission", () => {
   });
 
   it.each([
-    { status: { hostingMode: "shared" }, placement: "shared" },
+    { status: { hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" }, placement: "shared" },
     { status: { hostingMode: "byoc", state: "active", deploymentTarget: "user_gcp", cloudProject: "old-project" }, placement: "gcp" },
   ])("never renders a previous $placement hosting observation for a replacement owner", async ({ status, placement }) => {
     let resolveReplacement!: (value: unknown) => void;
@@ -281,7 +281,7 @@ describe("Gemini runtime admission", () => {
     let finishOld!: (value: unknown) => void;
     let finishNew!: (value: unknown) => void;
     getPersonalAgentStatusMock
-      .mockResolvedValueOnce({ hostingMode: "shared" })
+      .mockResolvedValueOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" })
       .mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }))
       .mockReturnValueOnce(new Promise(resolve => { finishNew = resolve; }));
     const renders: string[] = [];
@@ -304,7 +304,7 @@ describe("Gemini runtime admission", () => {
     await waitFor(() => expect(getPersonalAgentStatusMock).toHaveBeenCalledTimes(3));
     await act(async () => { finishNew({ hostingMode: "byoc", state: "active", deploymentTarget: "user_gcp" }); });
     await waitFor(() => expect(hook.result.current.placement).toBe("gcp"));
-    await act(async () => { finishOld({ hostingMode: "shared" }); });
+    await act(async () => { finishOld({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" }); });
     expect(hook.result.current.placement).toBe("gcp");
   });
 

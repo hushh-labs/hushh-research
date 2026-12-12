@@ -372,8 +372,8 @@ describe("native Cloud chat", () => {
   });
 });
 
-describe("Shared wiki stays on its selected runtime", () => {
-  it("opens Shared wiki only for explicit Shared hosting, never private or failed placement reads", async () => {
+describe("Legacy client Shared wiki is retired for all Private Pod placements", () => {
+  it("never opens client Shared wiki and always clears any residual client wiki across placements", async () => {
     publishValidatedAuthSessionPrincipal({ firebaseUid: "user-1", ownerId: "user-1", accountGeneration: 0 });
     const auth = await import("@/lib/services/auth-service");
     const authOwner = vi.spyOn(auth.AuthService, "getCurrentUser").mockReturnValue({ uid: "user-1" } as never);
@@ -384,14 +384,14 @@ describe("Shared wiki stays on its selected runtime", () => {
     const ensure = vi.spyOn(wiki, "ensureActiveSharedWiki").mockReturnValue(null);
     const hosting = vi.mocked(ApiService.getPersonalAgentStatus);
     try {
-      for (const mode of ["byoc", "hussh_pods", "shared"]) {
+      for (const mode of ["byoc", "hussh_pods", "unplaced"]) {
         peek.mockClear();
         ensure.mockClear();
         hosting.mockResolvedValue({ hostingMode: mode } as never);
         await streamAgentChat({ vaultKey: TEST_VAULT_KEY, userId: "user-1",
           message: "Hello", vaultOwnerToken: "owner-token" });
-        expect(ensure).toHaveBeenCalledTimes(mode === "shared" ? 1 : 0);
-        expect(peek).toHaveBeenCalledTimes(mode === "shared" ? 1 : 0);
+        expect(ensure).toHaveBeenCalledTimes(0);
+        expect(peek).toHaveBeenCalledTimes(0);
       }
       peek.mockClear();
       ensure.mockClear();
@@ -401,16 +401,12 @@ describe("Shared wiki stays on its selected runtime", () => {
       expect(ensure).not.toHaveBeenCalled();
       expect(peek).not.toHaveBeenCalled();
 
-      // Turn 2+ on Shared hosting must evict an uninitialized cached wiki rather than attaching client wiki tools
       const clearSpy = vi.spyOn(wiki, "clearActiveSharedWiki");
-      peek.mockReturnValueOnce({
-        store: { readyIfInitialized: vi.fn().mockResolvedValue(false) },
-      } as never);
-      hosting.mockResolvedValue({ hostingMode: "shared" } as never);
+      hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" } as never);
       await streamAgentChat({
         vaultKey: TEST_VAULT_KEY,
         userId: "user-1",
-        message: "Turn 2 shared uninitialized",
+        message: "Turn 2 private pod",
         vaultOwnerToken: "owner-token",
       });
       expect(clearSpy).toHaveBeenCalledTimes(1);

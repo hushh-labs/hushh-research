@@ -33,7 +33,8 @@ class ScheduledTaskCheckpointStorage:
     ):
         self.journal, self._claimed, self._access = journal, deepcopy(claimed), require_access
         self.owner = claimed["owner_id"]
-        self.session_id = "scheduled_" + claimed["last_run"]["id"]
+        self.occurrence_id = claimed["last_run"]["id"]
+        self.session_id = "scheduled_" + self.occurrence_id
         self.invocation_id = "scheduled_" + claimed["last_run"]["id"]
         self._binding = checkpoint_binding(claimed)
         self._allow_parked = allow_parked_review

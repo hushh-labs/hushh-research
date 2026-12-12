@@ -84,7 +84,7 @@ describe("ai-selection agent client", () => {
     mocks.pod.mockResolvedValueOnce(json({}, 404));
     expect(await verifyAgentCloudAi()).toEqual({ ok: false, code: "PROVIDER_UNSUPPORTED" });
     mocks.pod.mockClear();
-    mocks.status.mockResolvedValueOnce({ hostingMode: "shared", state: "active" });
+    mocks.status.mockResolvedValueOnce({ hostingMode: "unplaced", state: "none" });
     expect(await verifyAgentCloudAi()).toEqual({ ok: false, code: "AGENT_UNREACHABLE" });
     expect(mocks.pod).not.toHaveBeenCalled();
     mocks.status.mockResolvedValueOnce({ hostingMode: "hussh_pods", state: "active", deploymentTarget: "azure", aiSelection: null });
@@ -117,7 +117,7 @@ describe("ai-selection agent client", () => {
     expect(mocks.pod).not.toHaveBeenCalled();
   });
   it("reads the C3 capability: no agent, too old (with the offered update), or ready", () => {
-    expect(agentAiReadiness({ hostingMode: "shared" }, "openai")).toEqual({
+    expect(agentAiReadiness({ hostingMode: "unplaced" }, "openai")).toEqual({
       kind: "no_agent",
     });
     expect(

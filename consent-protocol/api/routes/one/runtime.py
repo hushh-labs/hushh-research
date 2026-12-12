@@ -835,13 +835,8 @@ async def _reserve_pending_agent_record(user_id: str) -> bool:
         return False
 
 
-class SharedHostingSelectResponse(BaseModel):
-    hostingMode: str
-    nextStep: str
-
-
 class HostingSwitchRequest(BaseModel):
-    target: Literal["shared", "own_cloud"]
+    target: Literal["own_cloud"]
 
 
 class HostingSwitchResponse(BaseModel):
@@ -937,22 +932,6 @@ async def select_hosted_cloud(
             "Your private agent has isolated managed hosting. Hussh administers the infrastructure."
         ),
         migratable=True,
-        nextStep="Choose how your agent reaches a model next.",
-    )
-
-
-@router.post("/shared/select", response_model=SharedHostingSelectResponse)
-@limiter.limit(RateLimits.AGENT_CHAT)
-async def select_shared_hosting(
-    request: Request,
-    firebase_uid: str = Depends(require_firebase_auth),
-) -> SharedHostingSelectResponse:
-    """Record the explicit Shared choice (``runtime_placement.select_shared``)."""
-    from api.routes.one.runtime_placement import select_shared
-
-    await select_shared(firebase_uid)
-    return SharedHostingSelectResponse(
-        hostingMode="shared",
         nextStep="Choose how your agent reaches a model next.",
     )
 

@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import random
 from typing import Any, Dict
 
 from db import listener_connection as listener_transport
@@ -41,10 +42,15 @@ CHANNEL = "one_referral_changed"
 # and because a referrer who has fallen behind by more than a few doorbells
 # learns nothing extra from the older ones.
 _QUEUE_MAXSIZE = 16
+_RETRY_SECONDS = 5
+_MAX_RETRY_SECONDS = 60
+_HEALTH_INTERVAL_SECONDS = 30
+_HEALTH_TIMEOUT_SECONDS = 5
 
 _queues: Dict[str, set[asyncio.Queue]] = {}
 _queues_lock = asyncio.Lock()
 _listener_active = False
+_listener_generation = 0
 _serving_loop: asyncio.AbstractEventLoop | None = None
 
 
@@ -71,6 +77,61 @@ def get_referral_listener_status() -> dict:
         "channel": CHANNEL,
         "queue_count": sum(len(queues) for queues in _queues.values()),
     }
+
+
+def get_referral_listener_state() -> tuple[bool, int]:
+    """Read stream health without traversing every subscriber."""
+    return _listener_active, _listener_generation
+
+
+def _set_listener_active(active: bool) -> None:
+    """Close existing streams on loss; reconnect performs an authenticated resync."""
+    global _listener_active, _listener_generation
+    was_active = _listener_active
+    _listener_active = active
+    if was_active and not active:
+        _listener_generation += 1
+        loop = _serving_loop
+        queues = tuple(queue for subscribers in _queues.values() for queue in subscribers)
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(_wake_disconnected_streams, queues)
+        else:
+            _wake_disconnected_streams(queues)
+
+
+def _wake_disconnected_streams(queues: tuple[asyncio.Queue, ...]) -> None:
+    for queue in queues:
+        if queue.full():
+            queue.get_nowait()
+        queue.put_nowait({"listener_unavailable": True})
+
+
+async def _wait_for_referral_connection(connection) -> None:
+    """Wake on termination in both shared-lease and legacy listener modes."""
+    add_termination = getattr(connection, "add_termination_listener", None)
+    if add_termination is None:
+        await listener_transport.wait_for_listener_connection(connection, _HEALTH_INTERVAL_SECONDS)
+        await asyncio.wait_for(connection.fetchval("SELECT 1"), timeout=_HEALTH_TIMEOUT_SECONDS)
+        return
+    unavailable = asyncio.Event()
+
+    def terminated(_connection) -> None:
+        unavailable.set()
+
+    add_termination(terminated)
+    try:
+        if connection.is_closed():
+            raise ConnectionError("Referral LISTEN session is unavailable")
+        try:
+            await asyncio.wait_for(unavailable.wait(), timeout=_HEALTH_INTERVAL_SECONDS)
+        except TimeoutError:
+            # Detect a silent half-open socket, not just an observed close.
+            await asyncio.wait_for(connection.fetchval("SELECT 1"), timeout=_HEALTH_TIMEOUT_SECONDS)
+            return
+        raise ConnectionError("Referral LISTEN session is unavailable")
+    finally:
+        with contextlib.suppress(Exception):
+            connection.remove_termination_listener(terminated)
 
 
 def _push(user_id: str, data: Dict[str, Any]) -> None:
@@ -139,38 +200,35 @@ async def run_referral_listener() -> None:
     which is what makes this work across several Cloud Run instances without any
     instance-to-instance messaging.
     """
-    global _listener_active, _serving_loop
+    global _serving_loop
 
     with contextlib.suppress(RuntimeError):
         _serving_loop = asyncio.get_running_loop()
 
-    try:
-        from db.connection import get_pool
+    from db.connection import get_pool
 
-        pool = await get_pool()
-    except Exception as exc:  # noqa: BLE001
-        # No pool means no push. The tab keeps its polling fallback, so this
-        # degrades freshness rather than breaking the screen.
-        logger.error("Referral listener: DB pool unavailable (%s), skipping LISTEN", exc)
-        return
-
+    failures = 0
     while True:
         conn = None
+        pool = None
         try:
+            pool = await get_pool()
             conn = await listener_transport.acquire_listener_connection(pool)
             await conn.execute(f"LISTEN {CHANNEL}")
             await conn.add_listener(CHANNEL, _notify_callback)
-            _listener_active = True
+            _set_listener_active(True)
+            failures = 0
             logger.info("Referral NOTIFY listener active (%s)", CHANNEL)
             while True:
-                await listener_transport.wait_for_listener_connection(conn, 3600)
+                await _wait_for_referral_connection(conn)
         except asyncio.CancelledError:
             logger.info("Referral listener cancelled")
             return
         except Exception as exc:  # noqa: BLE001
+            failures += 1
             logger.exception("Referral listener error: %s", exc)
         finally:
-            _listener_active = False
+            _set_listener_active(False)
             if conn is not None:
                 with contextlib.suppress(Exception):
                     await conn.remove_listener(CHANNEL, _notify_callback)
@@ -178,6 +236,6 @@ async def run_referral_listener() -> None:
                     await conn.execute(f"UNLISTEN {CHANNEL}")
                 with contextlib.suppress(Exception):
                     await listener_transport.release_listener_connection(pool, conn)
-        if not listener_transport.listener_isolation_enabled():
-            return
-        await asyncio.sleep(5)
+        base_delay = _RETRY_SECONDS * 2 ** min(failures - 1, 4)
+        delay = min(base_delay * random.uniform(0.8, 1.2), _MAX_RETRY_SECONDS)  # noqa: S311
+        await asyncio.sleep(delay)

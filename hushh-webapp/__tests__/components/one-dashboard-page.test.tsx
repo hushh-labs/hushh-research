@@ -90,12 +90,12 @@ describe("Scheduled tasks placement", () => {
     expect(schedule.hosting).not.toHaveBeenCalled();
     expect(schedule.status).not.toHaveBeenCalled();
   });
-  it("explains the Shared limit without admitting or waking a pod", async () => {
-    schedule.hosting.mockResolvedValue({ hostingMode: "shared" });
+  it("explains the unplaced limit without admitting or waking a pod", async () => {
+    schedule.hosting.mockResolvedValue({ hostingMode: "unplaced" });
     render(<ScheduledTasksPanel ownerId="owner" />);
     expect(schedule.hosting).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Scheduled tasks" }));
-    await screen.findByText("Scheduling requires a private agent.");
+    await screen.findByText("Finish setting up Agent One to schedule work.");
     expect(schedule.status).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Hosting" })).toHaveAttribute("href", "/one/profile/hosting");
   });

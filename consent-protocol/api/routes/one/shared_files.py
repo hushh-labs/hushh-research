@@ -112,7 +112,7 @@ async def _admit_ciphertext_read(owner: str) -> str:
 
     await settle_cleanup_database_call(_assert_account_not_deleted, owner)
     mode = await get_owner_hosting_mode(owner)
-    if mode in {"shared", "hussh_pods", "byoc"}:
+    if mode in {"hussh_pods", "byoc"}:
         return str(mode)
     if mode in {"pending", "unplaced"}:
         raise _refuse("AGENT_PRIVATE_RUNTIME_REQUIRED", 409)
@@ -132,9 +132,7 @@ async def _fresh_read_owner(request: Request, owner: str) -> None:
 async def _store_for_read(
     owner: str, library_id: str | None = None
 ) -> tuple[SharedCipherStore, dict[str, Any]]:
-    mode = await _admit_ciphertext_read(owner)
-    if mode == "shared":
-        return await _store(owner, library_id)
+    await _admit_ciphertext_read(owner)
     if os.getenv("HUSSH_SHARED_FILES_ENABLED", "").lower() not in {"1", "true"}:
         raise _refuse("FILES_NOT_ENABLED", 503)
     bucket = os.getenv("HUSSH_SHARED_FILES_BUCKET", "").strip()

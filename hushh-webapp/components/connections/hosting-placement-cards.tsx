@@ -6,12 +6,11 @@ import { GoogleCloudLogo } from "@/components/brand/google-cloud-logo";
 import { MicrosoftAzureLogo } from "@/components/brand/microsoft-azure-logo";
 import type { HostingChoiceOption } from "@/components/connections/hosting-choice-cards";
 import { PodCloudBadge } from "@/components/connections/hussh-pods-cloud-card";
-import { hostedPodProvider, isPooledSandboxSwitchAvailable } from "@/lib/one/owner-cloud";
+import { hostedPodProvider } from "@/lib/one/owner-cloud";
 import {
   DedicatedHostingRowIcon,
   OwnCloudRowIcon,
   PauseRowIcon,
-  SharedHostingRowIcon,
 } from "@/components/icons";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
@@ -32,12 +31,19 @@ const ACTION = "min-h-11 self-start text-sm underline underline-offset-4 disable
 /** How often a connecting agent is re-checked while this screen is open. */
 export const CONNECTING_POLL_MS = 5_000;
 
-/** Tier cards. On Confidential Sandbox cutover lanes, Hussh Shared is retired in favor of Confidential Sandbox + BYOC. */
+function isSandboxChoiceEnabled(): boolean {
+  const explicit = String(process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED ?? "")
+    .trim()
+    .toLowerCase();
+  return explicit !== "0" && explicit !== "false";
+}
+
+/** Private Pod tier cards: Hussh Confidential Sandbox and Bring Your Own Cloud. */
 export function hostingOptionsFor({
   azureSelectable,
   hostedUnderMaintenance,
   ownCloudAvailable,
-  pooledSandboxAvailable = isPooledSandboxSwitchAvailable(),
+  pooledSandboxAvailable = isSandboxChoiceEnabled(),
 }: {
   azureSelectable: boolean;
   hostedUnderMaintenance: boolean;
@@ -81,14 +87,6 @@ export function hostingOptionsFor({
   return [
     ownOption,
     {
-      value: "shared",
-      icon: SharedHostingRowIcon,
-      title: "Hussh Shared",
-      description: "Start right away. Your private information stays locked to you.",
-      supporting: "Not a dedicated agent. You can move to your own cloud later.",
-      testId: "cloud-tier-shared-option",
-    },
-    {
       value: "hosted",
       icon: DedicatedHostingRowIcon,
       title: "Hussh Pods",
@@ -113,25 +111,20 @@ export function ConsentPendingCard({
   entry,
   busy,
   onContinue,
-  onChooseShared,
   onChooseSandbox,
 }: {
   entry: ConsentPendingEntry;
   busy: boolean;
   onContinue: (() => void) | null;
-  onChooseShared?: (() => void) | null;
   onChooseSandbox?: (() => void) | null;
 }) {
   const cloud = entry.provider === "azure" ? "Microsoft" : "Google";
-  const pooledSandboxAvailable = isPooledSandboxSwitchAvailable();
-  const showSharedFallback = !pooledSandboxAvailable && Boolean(onChooseShared);
-  const showSandboxFallback = pooledSandboxAvailable && Boolean(onChooseSandbox);
+  const showSandboxFallback = isSandboxChoiceEnabled() && Boolean(onChooseSandbox);
   return (
     <div className={CARD} data-testid="hosting-consent-pending" aria-live="polite">
       <p className="text-sm font-semibold">Finish signing in to set up your cloud</p>
       <p className={BODY}>
         Your setup starts once {cloud} sends you back here.
-        {showSharedFallback ? " Nothing runs on Hussh Shared in the meantime." : ""}
       </p>
       <div className="flex flex-wrap gap-x-5">
         {onContinue ? (
@@ -144,12 +137,6 @@ export function ConsentPendingCard({
           <button type="button" className={ACTION} disabled={busy} onClick={onChooseSandbox}
             data-testid="hosting-consent-choose-sandbox">
             Use Hussh Confidential Sandbox instead
-          </button>
-        ) : null}
-        {showSharedFallback && onChooseShared ? (
-          <button type="button" className={ACTION} disabled={busy} onClick={onChooseShared}
-            data-testid="hosting-consent-choose-shared">
-            Use Hussh Shared instead
           </button>
         ) : null}
       </div>
@@ -221,16 +208,13 @@ export function DirectIngressBlockedCard({
   );
 }
 
-/** Hussh Pods is paused: the two ways forward. Neither changes anything until chosen. */
+/** Hussh Pods is paused: nothing changes until released. */
 export function HusshPodsPausedCard({
   deploymentTarget,
 }: {
   deploymentTarget?: string | null;
 } = {}) {
-  // No move buttons: the hub refuses both moves while a Hussh Pods place is held
-  // (POD_ASSIGNMENT_PRESERVED). Offering them would be a button that always fails.
   const provider = hostedPodProvider(deploymentTarget);
-  const pooledSandboxAvailable = isPooledSandboxSwitchAvailable();
   return (
     <div className={CARD} data-testid="hussh-pods-paused">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -238,9 +222,7 @@ export function HusshPodsPausedCard({
         {provider ? <PodCloudBadge provider={provider} testId="hussh-pods-paused-cloud" /> : null}
       </div>
       <p className={BODY}>
-        {pooledSandboxAvailable
-          ? "Your Hussh agent and its information stay where they are. Moving it to your own cloud needs the Hussh team to release your current place first. Once they do, this screen shows the choice."
-          : "Your Hussh Pods agent and its information stay where they are. Moving it to your own cloud or to Hussh Shared needs the Hussh team to release your Hussh Pods place first. Once they do, this screen shows the choice."}
+        Your Hussh agent and its information stay where they are. Moving it to your own cloud needs the Hussh team to release your current place first. Once they do, this screen shows the choice.
       </p>
     </div>
   );

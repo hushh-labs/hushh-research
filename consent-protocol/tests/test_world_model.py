@@ -306,7 +306,7 @@ def shared_pwm_owner(monkeypatch, active_account_lifecycle):
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
-        AsyncMock(return_value="shared"),
+        AsyncMock(return_value="hussh_pods"),
     )
     monkeypatch.setattr(
         service, "validate_first_party_owner_token", AsyncMock(return_value=object())
@@ -880,7 +880,7 @@ async def test_status_attaches_progress_only_while_research_is_live(
     )
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
-        AsyncMock(return_value="shared"),
+        AsyncMock(return_value="hussh_pods"),
     )
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
     clock = lambda: 1_700_000_100.0  # noqa: E731 - fixed clock
@@ -936,7 +936,7 @@ async def test_live_progress_cannot_release_retired_checkpoint_evidence(
     monkeypatch.setattr(service, "validate_first_party_owner_token", token)
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
-        AsyncMock(return_value="shared"),
+        AsyncMock(return_value="hussh_pods"),
     )
     refused = {"status": "consent_required", "pkm_written": False}
     final_check = (refused, "") if retirement == "consent" else (None, "changed-identity")
@@ -1028,7 +1028,7 @@ def test_progress_stream_route_is_owner_only_and_private(monkeypatch, active_acc
     from api.routes.one import world_model_stream as routes
 
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
-    placement = AsyncMock(return_value="shared")
+    placement = AsyncMock(return_value="hussh_pods")
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode", placement
     )
@@ -1075,7 +1075,7 @@ def test_progress_stream_caps_open_streams_per_owner(monkeypatch, active_account
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
-        AsyncMock(return_value="shared"),
+        AsyncMock(return_value="hussh_pods"),
     )
 
     monkeypatch.setattr(routes, "open_streams", {})

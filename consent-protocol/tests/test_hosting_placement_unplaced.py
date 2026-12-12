@@ -1,9 +1,8 @@
-"""Shared is an explicit, recorded choice; a person with no placement is `unplaced`.
+"""A person with no Private Pod placement resolves to `unplaced`.
 
-Founder direction, 2026-10-06: the hub runtime is only for Hussh Shared, and only
-when the person chose it. Never chose, or detached since choosing, reads `unplaced`
-and gets the tier chooser. A begun own-cloud setup reads `pending` from the moment
-the person leaves for the cloud's sign-in.
+Legacy Shared Hosting is retired: accounts without an active Private Pod or
+in-progress BYOC setup job resolve to `unplaced` until pooled Confidential
+Sandbox cutover or BYOC placement completes.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi import HTTPException
 
-from api.routes.one import personal_agent, runtime, runtime_placement
+from api.routes.one import runtime, runtime_placement
 from hushh_mcp.services import byoc_setup_intent
 from hushh_mcp.services import personal_agent_hosting as hosting
 from hushh_mcp.services.personal_agent_hosting import resolve_hosting_mode
@@ -37,21 +36,15 @@ def _detached(at: str | None = DETACHED_AT) -> dict:
     }
 
 
-def _shared(at) -> dict:
-    return {"tier": "shared", "chosen_at": at}
-
-
 NOW = AFTER + timedelta(minutes=5)
 
 
-def _mode(row=None, job=None, choice=None, choice_ok=True, now=NOW) -> str:
+def _mode(row=None, job=None, now=NOW) -> str:
     return resolve_hosting_mode(
         row=row,
         registry_read_ok=True,
         setup_job=job,
         setup_job_read_ok=True,
-        shared_choice=choice,
-        shared_choice_read_ok=choice_ok,
         now=now,
     )
 
@@ -59,24 +52,12 @@ def _mode(row=None, job=None, choice=None, choice_ok=True, now=NOW) -> str:
 # -- the mode matrix -------------------------------------------------------------
 
 
-def test_no_placement_and_no_choice_is_unplaced_never_shared():
+def test_no_placement_is_unplaced_never_shared():
     assert _mode() == "unplaced"
 
 
-def test_an_explicit_shared_choice_is_shared():
-    assert _mode(choice=_shared(AFTER)) == "shared"
-
-
-def test_an_unreadable_choice_is_unknown_never_shared():
-    assert _mode(choice=None, choice_ok=False) == "unknown"
-
-
-def test_detach_makes_the_person_unplaced_even_after_an_older_shared_choice():
-    assert _mode(row=_detached(), choice=_shared(BEFORE)) == "unplaced"
-
-
-def test_a_shared_choice_newer_than_the_detach_is_shared():
-    assert _mode(row=_detached(), choice=_shared(AFTER)) == "shared"
+def test_detach_makes_the_person_unplaced():
+    assert _mode(row=_detached()) == "unplaced"
 
 
 @pytest.mark.parametrize("status", ["unprovisioned", "reaped"])
@@ -97,11 +78,9 @@ def test_a_shared_choice_newer_than_the_detach_is_shared():
         {"backend_metadata": {"erasure": {"phase": "retained"}}},
     ],
 )
-def test_unresolved_placement_neither_admits_shared_nor_offers_a_new_choice(status, residue):
+def test_unresolved_placement_offers_no_new_choice(status, residue):
     row = {"status": status, "deployment_target": None, **residue}
-    assert _mode(row=row, choice=_shared(AFTER)) == "unknown"
     assert _mode(row=row) == "unknown"
-    assert hosting.shared_choice_is_current(row, _shared(AFTER)) is False
 
 
 @pytest.mark.parametrize("changed_field", ["a2a_route", "user_id", "hushh_id"])
@@ -114,46 +93,35 @@ def test_detached_identity_route_remains_usable_without_restoring_pod_authority(
     }
     row.update(identity)
     row["backend_metadata"]["detachedPlacements"][0].update(identity)
-    assert _mode(row=row, choice=_shared(AFTER)) == "shared"
+    assert _mode(row=row) == "unplaced"
     row[changed_field] = "someone-else"
-    assert _mode(row=row, choice=_shared(AFTER)) == "unknown"
+    assert _mode(row=row) == "unknown"
 
 
-def test_a_detach_without_a_readable_time_supersedes_every_choice():
-    assert _mode(row=_detached(at=None), choice=_shared(AFTER)) == "unplaced"
+def test_a_detach_without_a_readable_time_remains_unplaced():
+    assert _mode(row=_detached(at=None)) == "unplaced"
 
 
 @pytest.mark.parametrize(
     "metadata", ["damaged", {"detachedPlacements": "damaged"}, {"detachedPlacements": [None]}]
 )
-def test_malformed_detach_history_cannot_restore_shared_authority(metadata):
+def test_malformed_detach_history_fails_closed_to_unknown(metadata):
     row = {"status": "unprovisioned", "backend_metadata": metadata}
-    assert _mode(row=row, choice=_shared(AFTER)) == "unknown"
-    assert hosting.shared_choice_is_current(row, _shared(AFTER)) is False
-    # A readable absent history still permits the same explicit owner choice.
-    assert (
-        _mode(row={"status": "unprovisioned", "backend_metadata": {}}, choice=_shared(AFTER))
-        == "shared"
-    )
+    assert _mode(row=row) == "unknown"
+    assert _mode(row={"status": "unprovisioned", "backend_metadata": {}}) == "unplaced"
 
 
-@pytest.mark.parametrize("choice", [{"tier": "shared"}, {"tier": "pods", "chosen_at": AFTER}, {}])
-def test_a_malformed_choice_is_not_shared(choice):
-    assert _mode(choice=choice) == "unplaced"
-
-
-def test_a_begun_setup_is_pending_not_shared_even_with_an_old_shared_choice():
+def test_a_begun_setup_is_pending():
     intent = {"status": "pending", "stage": "consent_pending", "created_at": AFTER}
-    assert _mode(job=intent, choice=_shared(BEFORE)) == "pending"
+    assert _mode(job=intent) == "pending"
 
 
 def _intent(touched, **extra) -> dict:
     return {"status": "pending", "stage": "consent_pending", "updated_at": touched, **extra}
 
 
-def test_an_abandoned_begin_stops_holding_a_shared_owner_off_the_hub():
+def test_an_abandoned_begin_returns_to_unplaced():
     later = AFTER + hosting.INTENT_EXPIRES_AFTER + timedelta(minutes=1)
-    assert _mode(job=_intent(AFTER), choice=_shared(BEFORE), now=later) == "shared"
     assert _mode(job=_intent(AFTER), now=later) == "unplaced"
 
 
@@ -168,7 +136,7 @@ def test_an_abandoned_begin_stops_holding_a_shared_owner_off_the_hub():
 )
 def test_only_an_untouched_intent_ever_expires(job):
     later = AFTER + hosting.INTENT_EXPIRES_AFTER + timedelta(minutes=1)
-    assert _mode(job=job, choice=_shared(BEFORE), now=later) == "pending"
+    assert _mode(job=job, now=later) == "pending"
 
 
 def test_a_job_created_before_the_detach_is_history_and_the_person_is_unplaced():
@@ -181,145 +149,27 @@ def test_a_job_created_after_the_detach_is_current():
     assert _mode(row=_detached(), job=new_job) == "pending"
 
 
-def test_epoch_millisecond_and_iso_times_compare():
-    millis = int((datetime(2026, 10, 6, 12, tzinfo=timezone.utc)).timestamp() * 1000)
-    assert _mode(row=_detached(), choice=_shared(millis)) == "shared"
-    assert _mode(row=_detached(), choice=_shared("2026-10-06T09:59:59+00:00")) == "unplaced"
-
-
-def test_a_choice_or_job_in_the_same_second_as_the_detach_reads_as_before_it():
-    # detachedAt is whole seconds; chosen_at and created_at carry microseconds.
+def test_a_job_in_the_same_second_as_the_detach_reads_as_before_it():
     same_second = datetime(2026, 10, 6, 10, 0, 0, 400_000, tzinfo=timezone.utc)
-    assert _mode(row=_detached(), choice=_shared(same_second)) == "unplaced"
     job = {"status": "failed", "stage": "settling_grant", "created_at": same_second}
     assert _mode(row=_detached(), job=job) == "unplaced"
-    next_second = same_second + timedelta(seconds=1)
-    assert _mode(row=_detached(), choice=_shared(next_second)) == "shared"
 
 
-async def test_observed_mode_reads_the_choice_only_for_an_unplaced_person(monkeypatch):
-    reads: list[str] = []
-
-    class _Choices:
-        async def get(self, user_id):
-            reads.append(user_id)
-            return _shared(datetime.now(timezone.utc))
-
+async def test_observed_mode_resolves_unplaced_and_byoc_without_shared_choice_table(monkeypatch):
     class _Jobs:
         async def get(self, _user_id):
             return None
 
-    monkeypatch.setattr("hushh_mcp.services.owner_hosting_choice.HostingChoiceRepo", _Choices)
     monkeypatch.setattr("hushh_mcp.services.byoc_setup_job_service.ByocSetupJobRepo", _Jobs)
 
-    shared = await hosting.resolve_observed_hosting_mode(
+    unplaced = await hosting.resolve_observed_hosting_mode(
         user_id="u1", row=None, registry_read_ok=True
     )
     byoc = await hosting.resolve_observed_hosting_mode(
         user_id="u2", row={"deployment_target": "user_gcp"}, registry_read_ok=True
     )
-    assert (shared, byoc) == ("shared", "byoc")
-    assert reads == ["u1"]
-
-
-async def test_observed_mode_fails_closed_when_the_choice_store_is_down(monkeypatch):
-    class _Down:
-        async def get(self, _user_id):
-            raise RuntimeError("vault_keys unreachable")
-
-    class _Jobs:
-        async def get(self, _user_id):
-            return None
-
-    monkeypatch.setattr("hushh_mcp.services.owner_hosting_choice.HostingChoiceRepo", _Down)
-    monkeypatch.setattr("hushh_mcp.services.byoc_setup_job_service.ByocSetupJobRepo", _Jobs)
-    mode = await hosting.resolve_observed_hosting_mode(
-        user_id="u1", row=None, registry_read_ok=True
-    )
-    assert mode == "unknown"
-
-
-# -- Shared is recorded only by an explicit choice --------------------------------
-
-
-class _ChoiceRecorder:
-    calls: list[str] = []
-
-    async def record_shared(self, user_id):
-        _ChoiceRecorder.calls.append(user_id)
-        return _shared(datetime.now(timezone.utc))
-
-
-def _wire_select(monkeypatch, modes: list[str], *, cleared: bool = False):
-    marked: list[str] = []
-    seen = iter(modes)
-
-    async def _status(*, user_id: str):
-        return {"hostingMode": next(seen)}
-
-    async def _clear(_user_id):
-        return cleared
-
-    async def _mark(user_id):
-        marked.append(user_id)
-
-    _ChoiceRecorder.calls = []
-    monkeypatch.setattr(personal_agent, "resolve_personal_agent_status", _status)
-    monkeypatch.setattr(byoc_setup_intent, "clear_intent", _clear)
-    monkeypatch.setattr(runtime, "_write_cloud_setup_marker", _mark)
-    monkeypatch.setattr(
-        "hushh_mcp.services.owner_hosting_choice.HostingChoiceRepo", _ChoiceRecorder
-    )
-    return marked
-
-
-async def test_an_unplaced_person_choosing_shared_records_the_choice(monkeypatch):
-    marked = _wire_select(monkeypatch, ["unplaced"])
-    response = await runtime.select_shared_hosting.__wrapped__(  # type: ignore[attr-defined]
-        request=None, firebase_uid="u1"
-    )
-    assert response.hostingMode == "shared"
-    assert _ChoiceRecorder.calls == ["u1"]
-    assert marked == ["u1"]
-
-
-async def test_choosing_shared_over_an_untouched_intent_clears_it_then_records(monkeypatch):
-    marked = _wire_select(monkeypatch, ["pending", "unplaced"], cleared=True)
-    await runtime_placement.select_shared("u1")
-    assert _ChoiceRecorder.calls == ["u1"]
-    assert marked == ["u1"]
-
-
-async def test_a_real_setup_job_is_never_replaced_by_shared(monkeypatch):
-    marked = _wire_select(monkeypatch, ["pending"], cleared=False)
-    with pytest.raises(HTTPException) as refused:
-        await runtime_placement.select_shared("u1")
-    assert refused.value.status_code == 409
-    assert _ChoiceRecorder.calls == [] and marked == []
-
-
-async def test_unresolved_cloud_resources_cannot_be_overwritten_by_shared_selection(monkeypatch):
-    mode = _mode(row={"status": "unprovisioned", "external_agent_id": "existing-service"})
-    marked = _wire_select(monkeypatch, [mode])
-    with pytest.raises(HTTPException) as refused:
-        await runtime_placement.select_shared("u1")
-    assert refused.value.status_code == 503
-    assert _ChoiceRecorder.calls == [] and marked == []
-
-
-async def test_a_choice_that_cannot_be_saved_is_a_503_and_completes_nothing(monkeypatch):
-    marked = _wire_select(monkeypatch, ["unplaced"])
-
-    class _Broken:
-        async def record_shared(self, _user_id):
-            raise RuntimeError("vault_keys unreachable")
-
-    monkeypatch.setattr("hushh_mcp.services.owner_hosting_choice.HostingChoiceRepo", _Broken)
-    with pytest.raises(HTTPException) as refused:
-        await runtime_placement.select_shared("u1")
-    assert refused.value.status_code == 503
-    assert refused.value.detail["code"] == "HOSTING_CHOICE_UNAVAILABLE"
-    assert marked == []
+    assert (unplaced, byoc) == ("unplaced", "byoc")
+    assert not hasattr(runtime_placement, "select_shared")
 
 
 # -- a begun own-cloud setup is recorded before the sign-in -----------------------
@@ -361,7 +211,7 @@ async def test_an_intent_write_failure_is_reported_to_the_begin_route():
     )
 
 
-@pytest.mark.parametrize("mode", ["shared", "unplaced", "unknown", "pending"])
+@pytest.mark.parametrize("mode", ["unplaced", "unknown", "pending"])
 async def test_google_begin_needs_durable_pending_authority_before_publishing_url(
     monkeypatch, mode
 ):

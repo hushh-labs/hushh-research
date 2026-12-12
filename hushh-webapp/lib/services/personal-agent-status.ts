@@ -17,8 +17,8 @@ export type PersonalAgentStatus = {
   cloudRegion?: string | null;
   deploymentTarget?: string | null;
   hostingMode?:
-    "shared" | "byoc" | "hussh_pods" | "pending" | "unknown" | "unplaced";
-  connectorCustody?: "private_agent" | "shared_hub";
+    "byoc" | "hussh_pods" | "pending" | "unknown" | "unplaced";
+  connectorCustody?: "private_agent";
   credentialMode?: string | null;
   runningImage?: string | null;
   targetImage?: string | null;

@@ -25,6 +25,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
@@ -94,6 +95,11 @@ import {
 } from "@/components/agent/agent-attachment-composer";
 import { type AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import { useChatAttachments } from "@/lib/agent/use-chat-attachments";
+import {
+  readChatStatementImport,
+  startChatStatementImport,
+  subscribeChatStatementImport,
+} from "@/lib/kai/import/chat-statement-import";
 import {
   consumeRefreshComposerDraft,
   useWebReleaseUpdate,
@@ -395,6 +401,7 @@ import { calendarInvitationInstruction, type CalendarInvitationHandoff } from "@
 import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calendar/calendar-account-status";
 import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
+import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
@@ -743,6 +750,10 @@ export {
 
 const SOURCE_MAIL_REF_PATTERN = /^rs1\.[A-Za-z0-9_-]{32,2048}$/;
 const LocationChatActionPanel = dynamic(() => import("@/components/agent/location-chat-action-panel").then((module) => module.LocationChatActionPanel));
+const ComposerPortfolioUploadCard = dynamic(() =>
+  import("@/components/agent/finance-portfolio-upload-card").then((module) => module.FinancePortfolioUploadCard),
+);
+const COMPOSER_PORTFOLIO_IMPORT_OFFER_ID = "composer-direct-statement-import";
 
 export function getGmailReplyDraftPayload(
   event: AgentChatToolEvent | null,
@@ -1134,7 +1145,7 @@ export function isEmptySettledAssistantMessage(
     !message.sources?.length && !message.structuredExperience && !message.structuredExperiences?.length &&
     !message.specialistDirective && !message.consentAccessEnded && !message.locationChatProposal &&
     !message.calendarMeeting && !message.memoryCapture && !message.compactActivityReceipts?.length &&
-    !message.planningActivity?.outcomes.length &&
+    !message.planningActivity?.question && !message.planningActivity?.outcomes.length &&
     !(nativeVisual?.assistantMessageId === message.id && nativeVisual.surfaces.size > 0);
 }
 
@@ -2789,6 +2800,36 @@ export function AgentChatWorkspace({
     clearAttachments: clearMediaAttachments,
     restoreReadyAttachments: restoreMediaAttachments,
   } = useChatAttachments(conversationId);
+  const directStatementImport = useSyncExternalStore(
+    subscribeChatStatementImport,
+    readChatStatementImport,
+    () => null,
+  );
+  const [composerImportDismissed, setComposerImportDismissed] = useState(false);
+  const handleImportAttachedPortfolio = useCallback(
+    (localId: string, file: File) => {
+      if (!applicationOwnerId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
+        setVaultDialogOpen(true);
+        return;
+      }
+      setComposerImportDismissed(false);
+      handleRemoveMediaAttachment(localId);
+      void startChatStatementImport({
+        offerId: COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
+        userId: applicationOwnerId,
+        file,
+        vaultKey,
+        vaultOwnerToken,
+      });
+    },
+    [applicationOwnerId, handleRemoveMediaAttachment, isVaultUnlocked, vaultKey, vaultOwnerToken],
+  );
+  const showComposerImportCard = Boolean(
+    !composerImportDismissed &&
+      applicationOwnerId &&
+      directStatementImport?.userId === applicationOwnerId &&
+      directStatementImport.offerId === COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
+  );
   const canSend =
     !recoveryInspectionPending &&
     !isVoiceConnecting &&
@@ -8481,6 +8522,13 @@ export function AgentChatWorkspace({
               !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
+            if (proposal.clarification && resolveDiagnosticEnvironment() === "development") {
+              const question = proposal.clarification.question;
+              updateMessage(assistantMessageId, message => ({
+                ...message,
+                planningActivity: { ownerId: applicationOwnerId, epoch: vaultSessionEpoch, outcomes: [], question },
+              }));
+            }
           },
           onLocationProposal: receiveLocationProposal,
           onFileScheduleProposal: receiveFileScheduleProposal,
@@ -11091,10 +11139,15 @@ export function AgentChatWorkspace({
     () => (latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : []),
     [latestVisibleMessage],
   );
+  const conversationalGoals = resolveDiagnosticEnvironment() === "development";
   const showGoalReview = areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+    (conversationalGoals || !goalPlanReview.proposal.clarification) &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === goalPlanReview.assistantId &&
       !message.receiptRedacted && !message.consentAccessEnded);
+  const activeGoalDraft = showGoalReview && (!conversationalGoals ||
+    (latestVisibleMessage?.id === goalPlanReview.assistantId && latestVisibleMessage.status === "done" &&
+      !latestVisibleMessage.restoredFromHistory && !redactedAnswerIds.has(latestVisibleMessage.id)));
   const showScheduleReview = areScheduledTasksAvailable() && fileScheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     fileScheduleReview.ownerId === planningCredentials.userId && fileScheduleReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === fileScheduleReview.assistantId &&
@@ -11116,7 +11169,7 @@ export function AgentChatWorkspace({
     : pendingSpecialistDirective ? "specialist"
     : pendingAppAction && !pendingAppActionDuplicatesAskCard ? "app"
     : locationNeedsReview ? "location"
-    : showGoalReview ? "goal"
+    : activeGoalDraft ? "goal"
     : showScheduleReview ? "schedule"
     : null;
   const hasSpecificReply = Boolean(
@@ -13053,7 +13106,10 @@ export function AgentChatWorkspace({
       const outcomes = previous?.ownerId === review.ownerId && previous.epoch === review.epoch
         ? previous.outcomes.filter(item => item.kind !== outcome.kind)
         : [];
-      return { ...message, planningActivity: { ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome] } };
+      return { ...message, planningActivity: {
+        ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome],
+        question: previous?.ownerId === review.ownerId && previous.epoch === review.epoch ? previous.question : undefined,
+      } };
     });
   }
 
@@ -13071,6 +13127,16 @@ export function AgentChatWorkspace({
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
         hidden={pendingReview !== "goal"}
+        conversational={conversationalGoals}
+        actionsDisabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
+        onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
+        onRefine={approach => {
+          if (approach) {
+            const choice = `Keep the “${approach}” approach. `;
+            setInput(current => current.startsWith(choice) ? current : choice + current);
+          }
+          composerTextareaRef.current?.focus();
+        }}
         onSettled={outcome => {
           recordPlanningOutcome(goalPlanReview, outcome);
           setGoalPlanReview(current => current === goalPlanReview ? null : current);
@@ -14069,6 +14135,16 @@ export function AgentChatWorkspace({
                       onDownloadDriveNotes={hasChatAccess && compiledDriveMarkdownRef.current.has(message.id)
                         ? () => void downloadCompiledDriveNotes(message.id)
                         : undefined}
+                      onA2uiFollowUpPrompt={
+                        hasChatAccess &&
+                        message.id === latestVisibleMessage?.id &&
+                        !responseActionBusy &&
+                        !recoveryInspectionPending &&
+                        !isVoiceConnecting &&
+                        !voiceActive
+                          ? submitSuggestedPrompt
+                          : undefined
+                      }
                       onMailQuickAction={
                         responseControls === "mail" &&
                         message.id === latestVisibleMessage?.id &&
@@ -14438,7 +14514,14 @@ export function AgentChatWorkspace({
                   <BrowserTasksMessageSlot messageId={message.id} />
                   {planningCredentials && message.planningActivity?.ownerId === planningCredentials.userId &&
                     message.planningActivity.epoch === vaultSessionEpoch && !message.receiptRedacted && !message.consentAccessEnded
-                    ? message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)
+                    ? <>
+                        {conversationalGoals && message.planningActivity.question &&
+                          (pendingReview !== "goal" || goalPlanReview?.assistantId !== message.id) &&
+                          message.status === "done" && !redactedAnswerIds.has(message.id) && (
+                            <p className="my-2 break-words text-sm">{message.planningActivity.question}</p>
+                          )}
+                        {message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)}
+                      </>
                     : null}
                   {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id
                     ? renderMcpReviewCardItem(activeMcpReview)
@@ -15584,12 +15667,44 @@ export function AgentChatWorkspace({
                     />
                   </div>
                 ) : null}
+                {showComposerImportCard ? (
+                  <div className="mb-2 space-y-1">
+                    <ComposerPortfolioUploadCard
+                      offerId={COMPOSER_PORTFOLIO_IMPORT_OFFER_ID}
+                      allowUpload
+                      onFollowUpPrompt={
+                        hasChatAccess && !responseActionBusy && !isVoiceConnecting && !voiceActive
+                          ? (prompt) => {
+                              setComposerImportDismissed(true);
+                              submitSuggestedPrompt(prompt);
+                            }
+                          : undefined
+                      }
+                    />
+                    {directStatementImport?.phase === "saved" || directStatementImport?.phase === "failed" ? (
+                      <div className="flex justify-end px-1">
+                        <button
+                          type="button"
+                          onClick={() => setComposerImportDismissed(true)}
+                          className="text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 {!nativeDockPorts?.owned ? (
                   <AgentAttachmentDraftTray
                     attachments={pendingMediaAttachments}
                     onRemove={handleRemoveMediaAttachment}
                     onRetry={handleRetryMediaAttachment}
                     onPromote={(localId) => void handlePromoteMediaAttachment(localId)}
+                    onImportPortfolioFile={
+                      applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
+                        ? handleImportAttachedPortfolio
+                        : undefined
+                    }
                   />
                 ) : null}
                 {longPromptAttachment ? (

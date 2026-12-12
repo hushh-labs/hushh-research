@@ -692,6 +692,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
     started_at = time.perf_counter()
     try:
         from hushh_mcp.agents.calendar.read_projection import turn_clock
+        from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_instruction
 
         invocation_ctx = getattr(context, "_invocation_context", None)
         invocation_id = str(getattr(context, "invocation_id", "") or "").strip()
@@ -710,6 +711,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
                 return _INVOCATION_INSTRUCTION_CACHE[cache_key]
             rendered = (
                 static_prefix
+                + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
                 + follow_up_instruction(state_getter)
                 + reaction_instruction(state_getter)
             )
@@ -720,6 +722,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
         rendered = (
             _compose_one_runtime_instruction(context, is_live_audio=is_live_audio)
             + str(turn_clock(context))
+            + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
             + follow_up_instruction(state_getter)
             + reaction_instruction(state_getter)
         )
@@ -800,13 +803,20 @@ def _compose_one_instruction_parts(
         and state_getter(STATE_NATIVE_VISUAL_CHAT) is True
     ):
         finance_turn_note += (
-            "\n\nFINANCE IN CHAT: Use send_a2ui_json_to_client with component SavedPortfolio "
-            "(section holdings, allocation, performance, or sources), PlaidCashFlow, "
-            "MarketSnapshot (view gainers, losers, or movers), FinanceStockPreview (ticker), "
-            "FinancePortfolioUpload, FinancePortfolioPicker (mode switch or delete), "
-            "FinancePlaidConnection, or FinanceShareProposal (audience connection, "
-            "verified_advisor, or received). Cards hydrate figures locally from the unlocked "
-            "vault; never claim an offer executed or invent balances."
+            "\n\nFINANCE IN CHAT: Keep every Finance workflow smoothly inside Chat using "
+            "send_a2ui_json_to_client: SavedPortfolio (section holdings for itemized positions "
+            "with gain/loss and 1-tap stock analysis, allocation for asset mix and concentration, "
+            "performance for portfolio score/health review, downside stress test, winners & "
+            "losers, and history, or sources), PlaidCashFlow (linked bank balances & cash flow), "
+            "MarketSnapshot (view gainers, losers, or movers), FinanceStockPreview (ticker for "
+            "inline live quote + 3-specialist stock debate), FinancePortfolioUpload (unified "
+            "PDF/CSV statement upload + Plaid brokerage link card for importing/connecting a "
+            "portfolio), FinancePortfolioPicker (mode switch or delete), FinancePlaidConnection "
+            "(link/refresh bank via Plaid), or FinanceShareProposal (audience verified_advisor "
+            "for finding, recommending, or connecting with a verified financial advisor / RIA "
+            "and viewing advisor requests, connection for sharing with people, or received). "
+            "Cards hydrate figures locally from the unlocked vault; never claim an offer "
+            "executed or invent balances."
         )
         if state_getter(STATE_DEV_FINANCE_VISUALS) is True:
             finance_turn_note += (
@@ -822,14 +832,19 @@ def _compose_one_instruction_parts(
         finance_turn_note += (
             "\n\nFINANCE IN CHAT: Keep these in Chat. Call show_market_gainers for U.S. or "
             "unspecified gainers; acknowledge the card without claiming quotes or ranks. "
-            "To import/upload a statement or portfolio, call show_portfolio_upload and say "
-            "upload is available in the card here (avoid saying 'below' since cards may appear "
-            "above text). For brokerage connections, use its setup flow. To preview/research/"
-            "analyze/debate a stock, call show_stock_preview with its ticker and say it is "
-            "ready for review in the card (the person confirms before debate starts). "
-            "To share a portfolio, respond immediately without searching unrelated connectors "
-            "or files: guide the person to Finance -> Portfolio -> Share portfolio (or ask "
-            "which connection or verified advisor they want to share with)."
+            "To import/upload a statement or connect a brokerage portfolio, call "
+            "show_portfolio_upload (it offers both PDF/CSV statement import and Plaid linking "
+            "right in the card; avoid saying 'below' since cards may appear above text). "
+            "For brokerage or bank connections, use show_portfolio_upload or manage_connector "
+            "(provider='plaid'). To preview/research/analyze/debate a stock deeply, call "
+            "show_stock_preview with its ticker and say it is ready in the card (the person "
+            "confirms before the 3-specialist debate starts). For portfolio health score, "
+            "optimization, stress testing, or winners & losers, call show_portfolio_card with "
+            "section 'performance' (plus read_portfolio_context for exact figures). "
+            "To recommend or connect with a verified financial advisor or share a portfolio, "
+            "respond immediately without searching unrelated connectors or files: offer "
+            "FinanceShareProposal (audience='verified_advisor' or 'connection') when visual "
+            "cards are active, or guide the person to Finance -> Portfolio -> Find an advisor."
         )
         if state_getter(STATE_PORTFOLIO_CONTEXT_ENABLED):
             finance_turn_note += (

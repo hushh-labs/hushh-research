@@ -131,6 +131,7 @@ def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
 @pytest.mark.asyncio
 async def test_schedule_journal_incremental_cursor_seals_history_and_tracks_head_sequence(
     scheduled_tasks,
+    monkeypatch,
 ):
     world = scheduled_tasks
     grant = {"subject_id": "browser", "version": 1}
@@ -173,8 +174,32 @@ async def test_schedule_journal_incremental_cursor_seals_history_and_tracks_head
     record_reads = [key for key in store_reads if "records/" in key]
     assert len(record_reads) == 1 and "000000000003" in record_reads[0]
 
+    # Restart with a valid but large unrelated record in the shared log.
+    from hushh_mcp.services import pod_scheduled_journal as journal
+
+    monkeypatch.setattr(journal, "MAX_LOG_BYTES", 8192)
+    await peer_writer.append("chat_turn_v1", {"text": "a" * 16384})
+    cold = journal.ScheduledTaskJournal(
+        access=world.runtime.access,
+        log=world.log,
+        check_grant=world.runtime.check_grant,
+        clock=world.runtime.clock,
+    )
+    rows, sequence = await cold.snapshot()
+    assert (rows, sequence) == (first_rows, 4)
+    assert len(cold._sealed_history) <= journal.MAX_LOG_BYTES
+
+    # A journal-owned oversize row still fails closed and cannot advance the cursor.
+    cursor, sealed = cold._cursor, cold._sealed_history
+    await peer_writer.append(journal.WAKE_BUDGET_RECORD_KIND, {"text": "b" * 16384})
+    with pytest.raises(journal.ScheduleRefused, match="SCHEDULE_HISTORY_LIMIT"):
+        await cold.snapshot()
+    assert (cold._cursor, cold._sealed_history) == (cursor, sealed)
+
 
 def test_chat_file_schedule_review_only_returns_normalized_time():
+    from hushh_mcp.one_adk.file_schedule_proposal import file_schedule_proposal_from_result
+
     assert propose_file_schedule("2030-02-01T09:30:00+05:30") == {
         "status": "proposal_ready",
         "type": "files.schedule_organization",
@@ -188,6 +213,15 @@ def test_chat_file_schedule_review_only_returns_normalized_time():
         "run_at": None,
         "repeat": "weekdays",
     }
+    month_end = propose_file_schedule(repeat="monthly", monthly_rule="last_day")
+    assert file_schedule_proposal_from_result(month_end) == {
+        "status": "proposal_ready",
+        "type": "files.schedule_organization",
+        "run_at": None,
+        "repeat": "monthly",
+        "monthly_rule": "last_day",
+    }
+    assert file_schedule_proposal_from_result({**month_end, "repeat": "daily"}) is None
 
 
 def test_sandbox_queue_publication_requires_the_current_primary_signature(monkeypatch):
@@ -611,18 +645,13 @@ async def test_recurring_schedule_retains_its_calendar_after_recovery(
     request = schedule_request(
         repeat=repeat,
         weekdays=weekdays,
+        monthly_rule=monthly_rule,
         timezone=timezone,
         first_run_at=first_at,
         authorization_expires_at=following_at + 3600,
     )
     task = await world.runtime.create(request, grant={"subject_id": "browser", "version": 1})
-    if monthly_rule:
-        # Exercise a future writer's sealed row before the create API accepts this rule.
-        def with_monthly_rule(rows):
-            row = rows[task["id"]]
-            return {**row, "revision": row["revision"] + 1, "monthly_rule": monthly_rule}
-
-        await world.runtime.journal.change(with_monthly_rule)
+    assert task.get("monthly_rule") == monthly_rule
     delivery = world.delivery.offer.await_args.args
     world.clock[0] = first_at
     result = await world.build().run(*delivery[:3])
@@ -630,6 +659,7 @@ async def test_recurring_schedule_retains_its_calendar_after_recovery(
     assert result["state"] == "scheduled"
     assert result["next_run_at"] == following_at
     assert result.get("weekdays") == weekdays
+    assert result.get("monthly_rule") == monthly_rule
     assert world.delivery.offer.await_args.args[-1] == following_at
     world.capability.run.assert_awaited_once()
     assert task["id"] == result["id"]
@@ -654,6 +684,48 @@ def test_selected_weekdays_reject_an_unapproved_first_run():
 
     with pytest.raises(ValidationError, match="Invalid schedule terms"):
         schedule_request(repeat="weekly", weekdays=[0], timezone="UTC")
+
+
+def test_month_end_rejects_a_first_run_before_the_last_local_day():
+    from pydantic import ValidationError
+
+    first_run = int(datetime.fromisoformat("2028-02-29T02:00:00+00:00").timestamp())
+    with pytest.raises(ValidationError, match="Invalid schedule terms"):
+        schedule_request(
+            repeat="monthly",
+            monthly_rule="last_day",
+            timezone="America/Los_Angeles",
+            first_run_at=first_run,
+            authorization_expires_at=first_run + 3600,
+        )
+
+
+async def test_month_end_creation_requires_a_qualified_dev_sandbox(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException, Response
+
+    from api.routes.one import pod_scheduled_tasks as route
+
+    runtime = SimpleNamespace(delivery=object(), create=AsyncMock())
+    monkeypatch.setattr(route, "owner", lambda *_args, **_kwargs: (runtime, {}, None))
+    monkeypatch.setattr(
+        route,
+        "verified_session",
+        lambda *_args, **_kwargs: (SimpleNamespace(environment="dev"), {}),
+    )
+    first_run = int(datetime.fromisoformat("2028-02-29T09:00:00+00:00").timestamp())
+    request = schedule_request(
+        repeat="monthly",
+        monthly_rule="last_day",
+        timezone="UTC",
+        first_run_at=first_run,
+        authorization_expires_at=first_run + 3600,
+    )
+    with pytest.raises(HTTPException) as rejected:
+        await route.create_task(request, Response(), authorization="synthetic")
+    assert rejected.value.detail["code"] == "SCHEDULE_OCCURRENCE_UNAVAILABLE"
+    runtime.create.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
