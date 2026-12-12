@@ -77,6 +77,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { apiErrorCode } from "@/lib/services/api-client";
 import {
   clearSosIncident,
+  extractStoppedSosGrantIds,
   loadSosIncident,
   removeSosIncidentGrants,
   replaceSosIncident,
@@ -880,19 +881,7 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
         return;
       }
       if (status === "sos_stopped" || status === "sos_partially_stopped") {
-        const stoppedIds = [
-          ...stringList(result.revoked_grant_ids),
-          ...stringList(result.stopped_grant_ids),
-          ...(Array.isArray(result.stopped)
-            ? result.stopped
-                .map((row) =>
-                  row && typeof row === "object"
-                    ? String((row as { grant_id?: unknown }).grant_id ?? "").trim()
-                    : "",
-                )
-                .filter(Boolean)
-            : []),
-        ];
+        const stoppedIds = extractStoppedSosGrantIds(result);
         if (stoppedIds.length) {
           removeSosIncidentGrants(owner, stoppedIds);
         } else if (status === "sos_stopped") {

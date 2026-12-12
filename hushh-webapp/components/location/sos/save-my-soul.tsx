@@ -56,6 +56,7 @@ import { OneLocationStateResource } from "@/lib/one-location/one-location-state-
 import { OneLocationService } from "@/lib/one-location/service";
 import {
   clearSosIncident,
+  extractStoppedSosGrantIds,
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
@@ -389,19 +390,7 @@ export function SaveMySoul() {
         return;
       }
       if (result.status === "sos_stopped" || result.status === "sos_partially_stopped") {
-        const stoppedIds = [
-          ...stringList(result.revoked_grant_ids),
-          ...stringList(result.stopped_grant_ids),
-          ...(Array.isArray(result.stopped)
-            ? result.stopped
-                .map((row) =>
-                  row && typeof row === "object"
-                    ? String((row as { grant_id?: unknown }).grant_id ?? "").trim()
-                    : "",
-                )
-                .filter(Boolean)
-            : []),
-        ];
+        const stoppedIds = extractStoppedSosGrantIds(result);
         if (stoppedIds.length) {
           const next = removeSosIncidentGrants(userId, stoppedIds);
           setIncident(next);

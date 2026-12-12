@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   clearSosIncident,
+  extractStoppedSosGrantIds,
   isSosStateFreshEnough,
   loadSosIncident,
   mergeSosGrantIds,
@@ -271,5 +272,18 @@ describe("mergeSosGrantIds", () => {
       "local-only",
       "g1",
     ]);
+  });
+});
+
+describe("extractStoppedSosGrantIds", () => {
+  it("extracts and deduplicates stopped grant ids across supported payload keys", () => {
+    expect(
+      extractStoppedSosGrantIds({
+        revoked_grant_ids: [" g1 ", ""],
+        stopped_grant_ids: ["g2", "g1"],
+        stopped: [{ grant_id: "g3" }, { grant_id: "g2" }, null],
+      }),
+    ).toEqual(["g1", "g2", "g3"]);
+    expect(extractStoppedSosGrantIds(null)).toEqual([]);
   });
 });

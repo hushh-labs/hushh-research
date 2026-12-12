@@ -1,36 +1,13 @@
 "use client";
 
 /**
- * Client-side record of an active SOS incident: which grants THIS device
- * created when the alert went out, so the "LIVE LOCATION ACTIVE" banner and the
- * "I'm safe" stop survive a reload.
+ * Store same-owner SOS grant IDs across overlapping alerts. Remove only
+ * confirmed stops. Never persist coordinates.
  *
- * What this record is NOT is the only way to tell an SOS grant from an ordinary
- * one. An earlier version of this comment claimed the server-side `sos_panic`
- * marker was "not exposed via getState/OneLocationGrant"; that was already
- * false, and acting on it would mean re-deriving a workaround for something the
- * API already answers. `_grant_payload` puts `shareKind` on EVERY grant it
- * returns, owner grants included, and `isSmsTriggeredGrant` in
- * `lib/one-location/notifications.ts` is the single client-side reader of it.
- * Use that to ask "is this the SMS share?" -- the two-lane replacement rule the
- * backend now enforces depends on client and server agreeing on that question.
- *
- * What this record still uniquely holds is the SET of grants one particular
- * "hold SOS" produced, which is what makes "I'm safe" tear down exactly what it
- * created and nothing else.
- *
- * Owner scoping: the record carries the signed-in user it belongs to. A shared
- * device (or an account switch without clearing site data) must never show one
- * person's live alert to the next person who signs in, so `loadSosIncident`
- * hands a record back only to the owner it was written for. A record written
- * before owner scoping existed carries no `ownerUserId`; it is returned only to
- * a caller that does not name an owner (a legacy read) and is treated as a
- * mismatch for any owner-scoped read. Nothing is lost by that: the server still
- * holds the SOS grants, `isSmsTriggeredGrant` finds them, and the stop path
- * revokes the union of the record and the live SOS grants.
- *
- * Coordinate-free by construction: only grant ids, an ISO timestamp and the
- * owner's user id are stored.
+ * Owner scoping ensures a shared device never displays one signed-in user's
+ * alert to another user. Replayed sends preserve the earliest startedAt while
+ * newly added grants advance it so older server state snapshots cannot prune
+ * recently armed grants via reconcileSosIncident.
  */
 export type SosIncident = {
   grantIds: string[];
@@ -239,4 +216,29 @@ export function mergeSosGrantIds(
     merged.push(id);
   }
   return merged;
+}
+
+/** Collect confirmed stopped grant IDs across voice and bridge SOS stop payloads. */
+export function extractStoppedSosGrantIds(
+  result: Record<string, unknown> | null | undefined,
+): string[] {
+  if (!result) return [];
+  const toIds = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean)
+      : [];
+  const nestedIds = Array.isArray(result.stopped)
+    ? result.stopped
+        .map((row) =>
+          row && typeof row === "object"
+            ? String((row as { grant_id?: unknown }).grant_id ?? "").trim()
+            : "",
+        )
+        .filter(Boolean)
+    : [];
+  return mergeSosGrantIds(null, [
+    ...toIds(result.revoked_grant_ids),
+    ...toIds(result.stopped_grant_ids),
+    ...nestedIds,
+  ]);
 }
