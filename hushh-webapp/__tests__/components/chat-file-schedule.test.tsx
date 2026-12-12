@@ -182,11 +182,15 @@ describe("private Files schedule review in Chat", () => {
       outcome: "completed", summary: "Review the project agenda.",
     });
     const change = vi.spyOn(PodScheduledTasksClient.prototype, "control");
+    const onViewed = vi.fn();
     render(<ChatScheduleControlReview ownerId={credentials.userId}
+      recentScheduleId={`schedule_${"d".repeat(32)}`} onViewed={onViewed}
       offer={{ operation: "view", query: task.title, referToLast: false }}
       disabled={false} onSettled={vi.fn()} onDismiss={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "View result" }));
     expect(await screen.findByText("Review the project agenda.")).toBeVisible();
+    expect(onViewed).toHaveBeenNthCalledWith(1, undefined);
+    expect(onViewed).toHaveBeenLastCalledWith(taskId);
     expect(readResult).toHaveBeenCalledExactlyOnceWith(task, expect.any(AbortSignal), occurrenceId);
     expect(change).not.toHaveBeenCalled();
   });

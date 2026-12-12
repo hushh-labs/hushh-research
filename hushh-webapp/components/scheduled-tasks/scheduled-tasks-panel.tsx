@@ -94,7 +94,9 @@ export function ScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <OwnerScheduledTasksPanel key={`${ownerId}:${generation}`} ownerId={ownerId} />;
 }
 
-export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.ONE_HOME, inline = false) {
+export function useScheduledTasksModel(
+  ownerId: string, route: string = ROUTES.ONE_HOME, inline = false, occurrenceLink: string | null = null,
+) {
   const [open, setOpen] = useState(false);
   const visible = open || inline;
   const [review, setReview] = useState<{
@@ -113,6 +115,18 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
     return true;
   };
   useBackLayer(route, open ? 2 : 0, close);
+  // Query-only navigation keeps Tasks mounted. A new occurrence needs a fresh read,
+  // but the first load already covers cold links and controls must finish undisturbed.
+  const observedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!visible || !occurrenceLink) {
+      observedLink.current = null;
+      return;
+    }
+    if (busy || active.current || observedLink.current === occurrenceLink) return;
+    observedLink.current = occurrenceLink;
+    if (work.current) setReadRevision(value => value + 1);
+  }, [visible, occurrenceLink, busy]);
   useEffect(() => {
     if (!areScheduledTasksAvailable() || !visible) return;
     const owner = snapshotValidatedAuthSessionPrincipal();

@@ -9,12 +9,13 @@ import { ScheduledRunInformation } from "@/components/scheduled-tasks/scheduled-
 import { ONE_TASK_TEMPLATE, PodScheduleError, PodScheduledTasksClient, scheduledRunBlockMessage, type ScheduledRun, type ScheduledTask, type ScheduledTasksStatus } from "@/lib/services/pod-scheduled-tasks";
 
 export function ChatScheduleControlReview({
-  offer, ownerId, vaultOwnerToken, recentScheduleId, disabled, onSettled, onDismiss,
+  offer, ownerId, vaultOwnerToken, recentScheduleId, disabled, onViewed, onSettled, onDismiss,
 }: {
   offer: PodScheduleControlOffer;
   ownerId: string;
   vaultOwnerToken?: string;
   recentScheduleId?: string;
+  onViewed?: (taskId?: string) => void;
   disabled: boolean;
   onSettled: (task: ScheduledTask, state: "paused" | "scheduled" | "pending_delivery") => void;
   onDismiss: () => void;
@@ -53,6 +54,15 @@ export function ChatScheduleControlReview({
     return parts.every(part => `${task.title} ${task.repeat}`.toLocaleLowerCase().includes(part));
   });
   const task = matches.find(item => item.id === selectedId) ?? (matches.length === 1 ? matches[0] : undefined);
+  // An unresolved view also supersedes the previous reference so “pause it” cannot target a stale run.
+  const reportedView = useRef<string | null | undefined>(undefined);
+  const viewedId = task?.id ?? null;
+  useEffect(() => {
+    if (!viewing || !onViewed || reportedView.current === viewedId) return;
+    reportedView.current = viewedId;
+    onViewed(viewedId ?? undefined);
+  }, [viewing, onViewed, viewedId]);
+
   const canControl = task && (pause
     ? task.state === "scheduled" || task.state === "pending_delivery"
     : task.state === "paused" && status?.available);

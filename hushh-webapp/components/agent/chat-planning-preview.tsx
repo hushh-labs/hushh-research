@@ -13,9 +13,11 @@ export type ChatPlanningOutcome =
   | { kind: "goal"; state: "dismissed" }
   | { kind: "files"; state: "dismissed" }
   | { kind: "files" | "schedule"; state: "scheduled" | "running" | "completed"; taskId: string }
+  | { kind: "schedule_view"; taskId?: string }
   | { kind: "schedule_control"; state: "paused" | "scheduled" | "pending_delivery"; taskId: string };
 
 export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome }) {
+  if (outcome.kind === "schedule_view") return null;
   if (outcome.kind === "goal") return (
     <p className="my-2 flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
       <span>{outcome.state === "saved" ? "Goal saved" : "Goal proposal dismissed"}</span>

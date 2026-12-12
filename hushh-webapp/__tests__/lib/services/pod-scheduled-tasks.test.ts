@@ -76,7 +76,7 @@ it("reads the same saved result once more after a transient Dev storage failure"
     next_run_at: 1_800_000_000, authorization_expires_at: 1_800_086_400,
     last_run: { id: "b".repeat(32), state: "completed" as const, started_at: 1_800_000_000 },
   };
-  const result = { outcome: "completed", summary: "Clear the desk." };
+  const result = { outcome: "completed", summary: "a".repeat(1999) + "📌" };
   api.pod.mockResolvedValueOnce(answer(500, "Internal Server Error"))
     .mockResolvedValueOnce(answer(200, { result }));
   const client = new PodScheduledTasksClient("owner");
@@ -88,6 +88,8 @@ it("reads the same saved result once more after a transient Dev storage failure"
   api.pod.mockResolvedValueOnce(answer(403, { detail: { code: "SCHEDULE_GRANT_REFUSED" } }));
   await expect(client.readRunResult(completed, signal)).rejects.toMatchObject({ code: "SCHEDULE_GRANT_REFUSED" });
   expect(api.pod).toHaveBeenCalledTimes(3);
+  api.pod.mockResolvedValueOnce(answer(200, { result: { ...result, summary: result.summary + "!" } }));
+  await expect(client.readRunResult(completed, signal)).rejects.toThrow("SCHEDULE_RESPONSE_REFUSED");
 });
 
 describe("a refused schedule request", () => {
@@ -114,11 +116,22 @@ describe("a refused schedule request", () => {
     }
   });
 
-  it.each(["development", "uat"])("continues a parked first-party action once on %s without Hub MCP confirmation", async (environment) => {
+  it.each([
+    { environment: "uat", mail: false, accepted: true },
+    { environment: "development", mail: false, accepted: true },
+    { environment: "development", mail: true, accepted: true },
+    { environment: "uat", mail: true, accepted: false },
+  ])("continues only eligible first-party actions on $environment (mail=$mail)", async ({ environment, mail, accepted }) => {
     api.environment.mockReturnValue(environment);
     const occurrenceId = "b".repeat(32);
     const pendingHandle = `one_secret_ref:${"C".repeat(32)}`;
-    const proposalId = `gcal_${"d".repeat(24)}`;
+    const proposalId = `${mail ? "gmod" : "gcal"}_${"d".repeat(24)}`;
+    const connectorId = mail ? "gmail" : "google_calendar";
+    const toolName = mail ? "propose_scheduled_gmail_send" : "propose_calendar_event";
+    const connectorLabel = mail ? "Gmail" : "Calendar";
+    const args = mail
+      ? { to: ["reader@example.invalid"], subject: "Agenda", body: "Review the agenda." }
+      : { title: "Design Partner Sync", startAt: "2026-12-12T17:00:00Z" };
     const receipt = "R".repeat(43);
     const parkedTask = {
       id: SCHEDULE,
@@ -144,12 +157,12 @@ describe("a refused schedule request", () => {
             reviewKind: "pod_action_v1",
             proposalId,
             pendingHandle,
-            connectorId: "google_calendar",
-            toolName: "propose_calendar_event",
-            connectorLabel: "Calendar",
-            toolLabel: "Schedule meeting",
+            connectorId,
+            toolName,
+            connectorLabel,
+            toolLabel: mail ? "Send email" : "Schedule meeting",
             expiresAt: "2027-01-01T00:00:00Z",
-            arguments: { title: "Design Partner Sync", startAt: "2026-12-12T17:00:00Z" },
+            arguments: args,
             receipt,
             podActionReview: {
               kind: "pod_action_review_v1",
@@ -159,11 +172,11 @@ describe("a refused schedule request", () => {
               environment: environment === "development" ? "dev" : "uat",
               epoch: 2,
               conversationId: `scheduled_${occurrenceId}`,
-              connectorId: "google_calendar",
-              toolName: "propose_calendar_event",
+              connectorId,
+              toolName,
               callId: "call_1",
               proposalId,
-              proposalKind: "calendar",
+              proposalKind: mail ? "gmail_mailbox" : "calendar",
             },
           },
         }),
@@ -180,23 +193,32 @@ describe("a refused schedule request", () => {
 
     const client = new PodScheduledTasksClient("owner");
     const controller = new AbortController();
-    const review = await client.reviewParkedRun(parkedTask, controller.signal);
+    const pending = client.reviewParkedRun(parkedTask, controller.signal);
+    if (!accepted) {
+      await expect(pending).rejects.toThrow("SCHEDULE_RESPONSE_REFUSED");
+      expect(api.pod).toHaveBeenCalledTimes(1);
+      return;
+    }
+    const review = await pending;
     expect(review.preview.kind).toBe("pod_action_review");
     if (review.preview.kind !== "pod_action_review") throw new Error("expected pod_action_review");
     expect(review.preview.proposalId).toBe(proposalId);
-    expect(review.preview.connectorLabel).toBe("Calendar");
+    expect(review.preview.connectorLabel).toBe(connectorLabel);
+    expect(review.preview.arguments).toEqual(args);
+    expect(api.pod).toHaveBeenCalledTimes(1);
 
     const updated = await client.continueParkedRun(
       review,
       {
         proposalId,
         pendingHandle,
-        connectorId: "google_calendar",
-        toolName: "propose_calendar_event",
+        connectorId,
+        toolName,
         receipt,
       },
       controller.signal,
     );
+    expect(updated.last_run?.id).toBe(occurrenceId);
     expect(updated.state).toBe("scheduled");
     expect(updated.revision).toBe(5);
     expect(api.pod).toHaveBeenCalledTimes(2);

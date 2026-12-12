@@ -104,6 +104,7 @@ const SCHEDULED_POD_ACTION_TOOLS = new Set([
   "propose_drive_file_share",
   "propose_drive_file_trash",
   "propose_scheduled_checkpoint_note",
+  "propose_scheduled_gmail_send",
 ]);
 
 function parsePodActionScheduledPreview(value: unknown): PodActionScheduledPreview | null {
@@ -164,6 +165,11 @@ function parsePodActionScheduledPreview(value: unknown): PodActionScheduledPrevi
     typeof terms.callId !== "string" ||
     !terms.callId ||
     terms.proposalId !== raw.proposalId ||
+    (raw.toolName === "propose_scheduled_gmail_send" && (
+      resolveAppEnvironment() !== "development" || terms.environment !== "dev" ||
+      terms.connectorId !== "gmail" || terms.proposalKind !== "gmail_mailbox" ||
+      !raw.proposalId.startsWith("gmod_")
+    )) ||
     !["calendar", "gmail_mailbox", "drive", "sandbox_note"].includes(String(terms.proposalKind))
   ) {
     return null;
@@ -656,7 +662,7 @@ export class PodScheduledTasksClient {
     const body = await this.request(`tasks?${query}`, { method: "GET" }, signal) as { result?: ScheduledRunResult };
     const result = body?.result;
     if (!result || !["completed", "blocked"].includes(result.outcome) ||
-        typeof result.summary !== "string" || !result.summary.trim() || result.summary.length > 2000) {
+        typeof result.summary !== "string" || !result.summary.trim() || Array.from(result.summary).length > 2000) {
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
     }
     const notes = result.checkpoint_notes;

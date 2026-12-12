@@ -13199,11 +13199,16 @@ export function AgentChatWorkspace({
       scheduleReview &&
       visibleMessageIdSet.has(scheduleReview.assistantId),
   );
+  function isScheduleReference(item: ChatPlanningOutcome) {
+    return item.kind === "schedule" || item.kind === "schedule_control" || item.kind === "schedule_view";
+  }
   const recentChatSchedule = showScheduleReview && "operation" in scheduleReview.proposal && scheduleReview.proposal.referToLast
-    ? visibleMessages.findLast(message => message.planningActivity?.ownerId === applicationOwnerId &&
+    ? visibleMessages.findLast(message => message.id !== scheduleReview.assistantId &&
+      !message.receiptRedacted && !message.consentAccessEnded &&
+      message.planningActivity?.ownerId === applicationOwnerId &&
       message.planningActivity?.epoch === vaultSessionEpoch &&
-      message.planningActivity.outcomes.some(item => item.kind === "schedule" || item.kind === "schedule_control"))
-      ?.planningActivity?.outcomes.findLast(item => item.kind === "schedule" || item.kind === "schedule_control")
+      message.planningActivity.outcomes.some(isScheduleReference))
+      ?.planningActivity?.outcomes.findLast(isScheduleReference)
     : undefined;
   const recentChatScheduleId = recentChatSchedule && "taskId" in recentChatSchedule ? recentChatSchedule.taskId : undefined;
   const renderScheduleReview = () =>
@@ -13216,6 +13221,7 @@ export function AgentChatWorkspace({
           ownerId={planningCredentials.userId}
           vaultOwnerToken={planningCredentials.vaultOwnerToken}
           recentScheduleId={recentChatScheduleId}
+          onViewed={taskId => recordPlanningOutcome(scheduleReview, { kind: "schedule_view", taskId })}
           onDismiss={() => setScheduleReview(current => current === scheduleReview ? null : current)}
           onSettled={(task, state) => {
             recordPlanningOutcome(scheduleReview, { kind: "schedule_control", state, taskId: task.id });
