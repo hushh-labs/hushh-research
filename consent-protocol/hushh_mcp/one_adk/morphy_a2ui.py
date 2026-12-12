@@ -1113,19 +1113,19 @@ _CONNECTOR_METADATA: dict[str, tuple[str, str, str, bool]] = {
         "Google Calendar",
         "calendar",
         "Check availability, surface schedule conflicts, and propose reviewed events.",
-        False,
+        True,
     ),
     "drive": (
         "Google Drive",
         "pkm",
         "Search selected documents, compile notes, and stage reviewed file shares.",
-        False,
+        True,
     ),
     "contacts": (
         "Google Contacts",
         "consent",
         "Resolve recipient details inside your dedicated owner-cloud deployment.",
-        False,
+        True,
     ),
     "plaid": (
         "Plaid Bank Links",

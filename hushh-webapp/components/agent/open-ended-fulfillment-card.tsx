@@ -2131,12 +2131,6 @@ export function OpenEndedOwnerFulfillmentCard({
                         setNegotiationHistory(res.negotiationHistory);
                       }
                       setReplyPriceDollars(String(Math.round(res.agreedAmountCents / 100)));
-                      toast.info(
-                        `Offer agreed (${formatHusshCoinAmount(res.agreedAmountCents)}).`,
-                        {
-                          id: `answer-request:answer_request_offer_accepted:${request.requestId}`,
-                        },
-                      );
                     } catch (err) {
                       setError(err instanceof Error ? err.message : "Could not accept offer.");
                     } finally {
@@ -2331,12 +2325,6 @@ export function OpenEndedOwnerFulfillmentCard({
                           setReplyPriceDollars(String(parsed));
                           setShowCounterForm(false);
                           setCounterNote("");
-                          toast.info(
-                            `Counter sent (${formatHusshCoinAmount(res.offeredAmountCents)}). Waiting on ${requesterName}.`,
-                            {
-                              id: `answer-request:answer_request_counter_offer:${request.requestId}:r${res.negotiationRound}`,
-                            },
-                          );
                         } catch (err) {
                           setError(
                             err instanceof Error ? err.message : "Could not send counter-offer.",
@@ -2745,17 +2733,27 @@ export function OpenEndedOwnerFulfillmentCard({
  * open-ended requests so they can be interleaved chronologically by timestamp
  * inside the rolling transcript instead of pinned at the top or bottom.
  */
+export type TimelinePendingAnswerRequest = PendingAnswerRequest & {
+  timelineAt?: string | null;
+};
+
 export function useOpenEndedTimelineRequests(enabled: boolean): {
-  requests: PendingAnswerRequest[];
+  requests: TimelinePendingAnswerRequest[];
   markEngaged: (requestId: string) => void;
   markCompleted: (requestId: string) => void;
 } {
   const [requests, setRequests] = useState<PendingAnswerRequest[]>([]);
+  const [rolledTimestamps, setRolledTimestamps] = useState<Record<string, string>>({});
   const activeIdsRef = useRef<Set<string>>(new Set());
+  const requestsRef = useRef<PendingAnswerRequest[]>([]);
+  useEffect(() => {
+    requestsRef.current = requests;
+  }, [requests]);
 
   const loadInbox = useCallback(async () => {
     if (!enabled) {
       setRequests([]);
+      setRolledTimestamps({});
       return;
     }
     try {
@@ -2797,23 +2795,57 @@ export function useOpenEndedTimelineRequests(enabled: boolean): {
     const onChanged = () => {
       void loadInbox();
     };
+    const onFilesUpdated = () => {
+      const nowIso = new Date().toISOString();
+      setRolledTimestamps((prev) => {
+        let mutated = false;
+        const next = { ...prev };
+        for (const req of requestsRef.current) {
+          if (
+            req.status === "awaiting_owner_engagement" ||
+            req.status === "awaiting_owner" ||
+            req.status === "pending_resolution"
+          ) {
+            next[req.requestId] = nowIso;
+            mutated = true;
+          }
+        }
+        return mutated ? next : prev;
+      });
+      void loadInbox();
+    };
     window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
     window.addEventListener("focus", onChanged);
+    window.addEventListener("hussh:pod-files-updated", onFilesUpdated);
     return () => {
       window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
       window.removeEventListener("focus", onChanged);
+      window.removeEventListener("hussh:pod-files-updated", onFilesUpdated);
     };
   }, [enabled, loadInbox]);
 
   const markEngaged = useCallback((engagedId: string) => {
     activeIdsRef.current.add(engagedId);
+    const nowIso = new Date().toISOString();
+    setRolledTimestamps((prev) => ({ ...prev, [engagedId]: nowIso }));
   }, []);
 
   const markCompleted = useCallback((completedId: string) => {
     activeIdsRef.current.delete(completedId);
   }, []);
 
-  return { requests, markEngaged, markCompleted };
+  const timelineRequests = useMemo<TimelinePendingAnswerRequest[]>(
+    () =>
+      requests.map((req) => ({
+        ...req,
+        ...(rolledTimestamps[req.requestId]
+          ? { timelineAt: rolledTimestamps[req.requestId] }
+          : {}),
+      })),
+    [requests, rolledTimestamps],
+  );
+
+  return { requests: timelineRequests, markEngaged, markCompleted };
 }
 
 /**

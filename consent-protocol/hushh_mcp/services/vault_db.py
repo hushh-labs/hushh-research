@@ -36,6 +36,7 @@ Usage:
     await service.store_domain_data(user_id, domain, encrypted_blob, summary)
 """
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -137,22 +138,27 @@ class VaultDBService:
 
         logger.debug("vault.consent_check.ok operation=%s scope=%s", operation, token_scope)
 
+    def _log_audit_sync(
+        self, user_id: str, action: str, domain: str, details: Optional[Dict[str, Any]] = None
+    ) -> None:
+        db = self._get_db()
+        db.table("consent_audit").insert(
+            {
+                "user_id": user_id,
+                "action": action,
+                "scope": f"vault.{domain}",
+                "scope_description": str(details) if details else None,
+                "issued_at": int(datetime.now(tz=timezone.utc).timestamp() * 1000),
+                "agent_id": "vault_service",
+            }
+        ).execute()
+
     async def _log_audit(
         self, user_id: str, action: str, domain: str, details: Optional[Dict[str, Any]] = None
     ) -> None:
         """Log operation to audit trail."""
         try:
-            db = self._get_db()
-            db.table("consent_audit").insert(
-                {
-                    "user_id": user_id,
-                    "action": action,
-                    "scope": f"vault.{domain}",
-                    "scope_description": str(details) if details else None,
-                    "issued_at": int(datetime.now(tz=timezone.utc).timestamp() * 1000),
-                    "agent_id": "vault_service",
-                }
-            ).execute()
+            await asyncio.to_thread(self._log_audit_sync, user_id, action, domain, details)
         except Exception as e:
             # Don't fail the operation if audit logging fails
             logger.error(f"Failed to log audit: {e}")
@@ -195,21 +201,19 @@ class VaultDBService:
         if not table:
             raise ValueError(f"Unknown domain: {domain}")
 
-        db = self._get_db()
-
-        # Build Cloud SQL query
-        query = (
-            db.table(table).select("field_name,ciphertext,iv,tag,algorithm").eq("user_id", user_id)
-        )
-
-        if field_names:
-            # Cloud SQL doesn't support ANY() directly, so we use .in_() for array matching
-            # Or filter in Python if needed
+        def _fetch_rows() -> list:
+            db = self._get_db()
+            query = (
+                db.table(table)
+                .select("field_name,ciphertext,iv,tag,algorithm")
+                .eq("user_id", user_id)
+            )
             response = query.execute()
-            rows = [row for row in response.data if row.get("field_name") in field_names]
-        else:
-            response = query.execute()
-            rows = response.data
+            if field_names:
+                return [row for row in response.data if row.get("field_name") in field_names]
+            return response.data
+
+        rows = await asyncio.to_thread(_fetch_rows)
 
         # Build result dictionary
         result = {}
@@ -271,9 +275,6 @@ class VaultDBService:
         if not table:
             raise ValueError(f"Unknown domain: {domain}")
 
-        db = self._get_db()
-
-        # Upsert using Cloud SQL (handles ON CONFLICT automatically)
         timestamp = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
         data = {
             "user_id": user_id,
@@ -282,11 +283,15 @@ class VaultDBService:
             "iv": payload.iv,
             "tag": payload.tag,
             "algorithm": payload.algorithm,
-            "created_at": timestamp,  # Required for new rows
+            "created_at": timestamp,
             "updated_at": timestamp,
         }
 
-        db.table(table).upsert(data, on_conflict="user_id,field_name").execute()
+        def _upsert_one() -> None:
+            db = self._get_db()
+            db.table(table).upsert(data, on_conflict="user_id,field_name").execute()
+
+        await asyncio.to_thread(_upsert_one)
 
         logger.info("vault.write.ok domain=%s field=%s", domain, field_name)
 
@@ -331,8 +336,6 @@ class VaultDBService:
         if not table:
             raise ValueError(f"Unknown domain: {domain}")
 
-        db = self._get_db()
-
         # Batch upsert using Cloud SQL (no transactions, but atomic per batch)
         timestamp = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
         data = [
@@ -349,8 +352,12 @@ class VaultDBService:
             for field_name, payload in fields.items()
         ]
 
-        # Cloud SQL handles batch upsert
-        db.table(table).upsert(data, on_conflict="user_id,field_name").execute()
+        def _upsert_batch() -> None:
+            db = self._get_db()
+            db.table(table).upsert(data, on_conflict="user_id,field_name").execute()
+
+        # Cloud SQL handles batch upsert off the asyncio event loop
+        await asyncio.to_thread(_upsert_batch)
 
         stored_count = len(data)
 
@@ -404,30 +411,27 @@ class VaultDBService:
         if not table:
             raise ValueError(f"Unknown domain: {domain}")
 
-        db = self._get_db()
-
-        if field_names:
-            # Delete specific fields - need to delete each one
-            deleted_count = 0
-            for field_name in field_names:
-                response = (
-                    db.table(table)
-                    .delete()
-                    .eq("user_id", user_id)
-                    .eq("field_name", field_name)
-                    .execute()
-                )
-                # Count deleted rows from response
-                if response.data:
-                    deleted_count += len(response.data)
-                else:
-                    # If no data returned, assume 1 if no error
-                    deleted_count += 1
-        else:
-            # Delete all fields for user
+        def _delete_rows() -> int:
+            db = self._get_db()
+            if field_names:
+                count = 0
+                for field_name in field_names:
+                    response = (
+                        db.table(table)
+                        .delete()
+                        .eq("user_id", user_id)
+                        .eq("field_name", field_name)
+                        .execute()
+                    )
+                    if response.data:
+                        count += len(response.data)
+                    else:
+                        count += 1
+                return count
             response = db.table(table).delete().eq("user_id", user_id).execute()
-            # Cloud SQL returns deleted data, count it
-            deleted_count = len(response.data) if response.data else 0
+            return len(response.data) if response.data else 0
+
+        deleted_count = await asyncio.to_thread(_delete_rows)
 
         logger.info("vault.delete.ok domain=%s field_count=%d", domain, deleted_count)
 
@@ -474,23 +478,22 @@ class VaultDBService:
                 f"Unknown domain: {domain}. Valid domains: {list(DOMAIN_TABLES.keys())}"
             )
 
-        db = self._get_db()
+        def _check_exists() -> bool:
+            db = self._get_db()
+            response = (
+                db.table(table)
+                .select("user_id", count="exact")
+                .eq("user_id", user_id)
+                .limit(1)
+                .execute()
+            )
+            if hasattr(response, "count") and response.count is not None:
+                return response.count > 0
+            if response.data:
+                return len(response.data) > 0
+            return False
 
-        # Check if any rows exist
-        response = (
-            db.table(table)
-            .select("user_id", count="exact")
-            .eq("user_id", user_id)
-            .limit(1)
-            .execute()
-        )
-
-        # Check if count is available or if data exists
-        if hasattr(response, "count") and response.count is not None:
-            return response.count > 0
-        elif response.data:
-            return len(response.data) > 0
-        return False
+        return await asyncio.to_thread(_check_exists)
 
     async def get_field_names(
         self,
@@ -514,11 +517,12 @@ class VaultDBService:
         if not table:
             raise ValueError(f"Unknown domain: {domain}")
 
-        db = self._get_db()
+        def _list_field_names() -> List[str]:
+            db = self._get_db()
+            response = db.table(table).select("field_name").eq("user_id", user_id).execute()
+            return [row["field_name"] for row in response.data]
 
-        response = db.table(table).select("field_name").eq("user_id", user_id).execute()
-
-        return [row["field_name"] for row in response.data]
+        return await asyncio.to_thread(_list_field_names)
 
     # =========================================================================
     # DEPRECATED Methods (for backwards compatibility only)
@@ -549,20 +553,23 @@ class VaultDBService:
         if not table:
             return {}
 
-        db = self._get_db()
+        def _fetch_deprecated_rows() -> list:
+            db = self._get_db()
+            response = (
+                db.table(table)
+                .select("field_name,ciphertext,iv,tag,algorithm")
+                .eq("user_id", user_id)
+                .execute()
+            )
+            return response.data or []
 
-        response = (
-            db.table(table)
-            .select("field_name,ciphertext,iv,tag,algorithm")
-            .eq("user_id", user_id)
-            .execute()
-        )
+        rows = await asyncio.to_thread(_fetch_deprecated_rows)
 
-        if not response.data:
+        if not rows:
             return {}
 
         preferences = {}
-        for row in response.data:
+        for row in rows:
             preferences[row.get("field_name")] = {
                 "ciphertext": row.get("ciphertext"),
                 "iv": row.get("iv"),

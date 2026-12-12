@@ -85,7 +85,9 @@ async def issue_session_token(
         )
 
         try:
-            VaultKeysService().ensure_actor_profile(request.userId)
+            from starlette.concurrency import run_in_threadpool
+
+            await run_in_threadpool(VaultKeysService().ensure_actor_profile, request.userId)
             await ActorIdentityService().sync_from_firebase(request.userId, force=False)
         except Exception as identity_error:
             logger.debug(
@@ -308,12 +310,18 @@ async def lookup_user(
         if firebase_app is None:
             raise HTTPException(status_code=503, detail="Firebase Admin not configured")
 
+        from starlette.concurrency import run_in_threadpool
+
         if lookup_kind == "email":
-            user_record = auth.get_user_by_email(lookup_value, app=firebase_app)
+            user_record = await run_in_threadpool(
+                auth.get_user_by_email, lookup_value, app=firebase_app
+            )
         elif lookup_kind == "phone":
-            user_record = auth.get_user_by_phone_number(lookup_value, app=firebase_app)
+            user_record = await run_in_threadpool(
+                auth.get_user_by_phone_number, lookup_value, app=firebase_app
+            )
         else:
-            user_record = auth.get_user(lookup_value, app=firebase_app)
+            user_record = await run_in_threadpool(auth.get_user, lookup_value, app=firebase_app)
 
         try:
             ActorIdentityService().schedule_sync_from_firebase(user_record.uid, force=False)

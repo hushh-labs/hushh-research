@@ -59,6 +59,10 @@ describe("FinanceSetupDraftService", () => {
         account_info: { brokerage: "Sample Brokerage" },
       },
     });
+    const rawPersisted = JSON.stringify(memory.get("user-1:setup_finance_review_draft:v1"));
+    expect(rawPersisted).toContain('"sealedVersion":1');
+    expect(rawPersisted).not.toContain("Sample Brokerage");
+    expect(rawPersisted).not.toContain("HUSHH");
     expect(mocks.cachePortfolio).not.toHaveBeenCalled();
     expect(mocks.saveMergedDomain).not.toHaveBeenCalled();
   });

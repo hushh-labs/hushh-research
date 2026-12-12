@@ -11,6 +11,8 @@
 export type TimestampedOpenEndedItem = {
   requestId: string;
   createdAt?: string | null;
+  updatedAt?: string | null;
+  timelineAt?: string | null;
 };
 
 export type TimestampedChatMessage = {
@@ -23,6 +25,11 @@ export type OpenEndedTimelineBuckets<T extends TimestampedOpenEndedItem> = {
   itemsBeforeMessage: ReadonlyMap<string, readonly T[]>;
   /** Requests newer than the latest timestamped message (or when history is empty). */
   trailingItems: readonly T[];
+  /**
+   * Static compact scrollback receipts left at original `createdAt` when an active
+   * request rolls forward to a newer timestamp (`timelineAt` / `updatedAt`).
+   */
+  rolledReceiptsBeforeMessage: ReadonlyMap<string, readonly T[]>;
 };
 
 export function parseOpenEndedTimestampMs(iso?: string | null): number | null {
@@ -31,17 +38,29 @@ export function parseOpenEndedTimestampMs(iso?: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function resolveEffectiveTimelineMs(item: TimestampedOpenEndedItem): number | null {
+  return (
+    parseOpenEndedTimestampMs(item.timelineAt) ??
+    parseOpenEndedTimestampMs(item.updatedAt) ??
+    parseOpenEndedTimestampMs(item.createdAt)
+  );
+}
+
 export function bucketOpenEndedTimelineItems<T extends TimestampedOpenEndedItem>(
   items: readonly T[],
   visibleMessages: readonly TimestampedChatMessage[],
 ): OpenEndedTimelineBuckets<T> {
   if (items.length === 0) {
-    return { itemsBeforeMessage: new Map(), trailingItems: [] };
+    return {
+      itemsBeforeMessage: new Map(),
+      trailingItems: [],
+      rolledReceiptsBeforeMessage: new Map(),
+    };
   }
 
   const ordered = [...items].sort((a, b) => {
-    const am = parseOpenEndedTimestampMs(a.createdAt) ?? Number.MAX_SAFE_INTEGER;
-    const bm = parseOpenEndedTimestampMs(b.createdAt) ?? Number.MAX_SAFE_INTEGER;
+    const am = resolveEffectiveTimelineMs(a) ?? Number.MAX_SAFE_INTEGER;
+    const bm = resolveEffectiveTimelineMs(b) ?? Number.MAX_SAFE_INTEGER;
     if (am !== bm) return am - bm;
     return a.requestId.localeCompare(b.requestId);
   });
@@ -61,14 +80,24 @@ export function bucketOpenEndedTimelineItems<T extends TimestampedOpenEndedItem>
 
   const itemsBeforeMessage = new Map<string, T[]>();
   const trailingItems: T[] = [];
+  const rolledReceiptsBeforeMessage = new Map<string, T[]>();
 
   for (const item of ordered) {
-    const reqMs = parseOpenEndedTimestampMs(item.createdAt);
-    if (reqMs === null || timedMessages.length === 0) {
+    const effectiveMs = resolveEffectiveTimelineMs(item);
+    const createdMs = parseOpenEndedTimestampMs(item.createdAt);
+    if (effectiveMs === null || timedMessages.length === 0) {
       trailingItems.push(item);
       continue;
     }
-    const nextMsg = timedMessages.find((m) => m.atMs > reqMs);
+    const nextMsg = timedMessages.find((m) => m.atMs > effectiveMs);
+    if (createdMs !== null && effectiveMs > createdMs) {
+      const createdSlotMsg = timedMessages.find((m) => m.atMs > createdMs);
+      if (createdSlotMsg && createdSlotMsg.id !== nextMsg?.id) {
+        const receiptBucket = rolledReceiptsBeforeMessage.get(createdSlotMsg.id) ?? [];
+        receiptBucket.push(item);
+        rolledReceiptsBeforeMessage.set(createdSlotMsg.id, receiptBucket);
+      }
+    }
     if (!nextMsg) {
       trailingItems.push(item);
       continue;
@@ -78,5 +107,5 @@ export function bucketOpenEndedTimelineItems<T extends TimestampedOpenEndedItem>
     itemsBeforeMessage.set(nextMsg.id, bucket);
   }
 
-  return { itemsBeforeMessage, trailingItems };
+  return { itemsBeforeMessage, trailingItems, rolledReceiptsBeforeMessage };
 }

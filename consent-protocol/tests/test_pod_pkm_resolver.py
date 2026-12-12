@@ -445,14 +445,34 @@ async def test_local_grounding_projects_the_index_into_context(tmp_path, monkeyp
     from hushh_mcp.services.pod_pkm_resolver import local_grounding
 
     monkeypatch.setenv("POD_PKM_SQLITE_PATH", str(tmp_path / "pkm.sqlite3"))
-    log = await _log_with(tmp_path, [_commit("owner-a", "travel"), _commit("owner-a", "food")])
+    log = await _log_with(
+        tmp_path,
+        [
+            _commit("owner-a", "travel"),
+            _commit("owner-a", "food"),
+            _commit("owner-a", "credentials"),
+            _commit("owner-a", "secrets"),
+            _commit("owner-a", "runtime_secrets"),
+            _commit("owner-a", "wallet"),
+            _commit("owner-a", "kyc_connector"),
+            _commit("owner-a", "kyc_workflow"),
+        ],
+    )
 
     text = await local_grounding("owner-a", log=log)
 
     assert text is not None
     assert "travel: travel summary" in text
     assert "food: food summary" in text
-    assert "credentials" not in text
+    for model_blind in (
+        "credentials",
+        "secrets",
+        "runtime_secrets",
+        "wallet",
+        "kyc_connector",
+        "kyc_workflow",
+    ):
+        assert model_blind not in text
 
 
 async def test_local_grounding_is_empty_when_there_is_nothing_to_say(tmp_path, monkeypatch):

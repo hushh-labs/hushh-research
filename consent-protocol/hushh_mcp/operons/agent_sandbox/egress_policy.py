@@ -130,7 +130,7 @@ def evaluate_sandbox_egress(
     protocol_toggles: DirectProtocolToggles | None = None,
     default_mode: Literal["ask", "deny"] = "ask",
 ) -> EgressVerdict:
-    """Enforce FedRAMP SC-7 egress controls using resolved IPs and Muse-style rules."""
+    """Enforce FedRAMP SC-7 egress controls using resolved IPs and domain policy rules."""
     parsed = urllib.parse.urlsplit(str(url or "").strip())
     scheme = (parsed.scheme or "").lower()
     host = (parsed.hostname or "").strip().lower().rstrip(".")

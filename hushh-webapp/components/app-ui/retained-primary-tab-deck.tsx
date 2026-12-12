@@ -18,6 +18,7 @@ import OneHomePage from "@/app/one/page";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
+import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
   resolveSignedInShellContentOffset,
   resolveTopShellGeometryStyle,
@@ -102,6 +103,13 @@ const CHAT_SLOT_CONTAIN_STYLE: CSSProperties = {
     "calc(var(--app-bottom-fixed-ui, 0px) + var(--app-safe-area-bottom-effective, 0px))",
 } as CSSProperties;
 
+const SLOT_SURFACE_LABELS: Record<PrimaryRetainedTabSlot, string> = {
+  chat: "Agent One",
+  dashboard: "One",
+  connect: "Connect",
+  feed: "Feed",
+};
+
 /**
  * Keeps a primary peer tab mounted in memory without tearing down and
  * re-running 25-60+ React useEffects on every bottom-bar tap, while skipping
@@ -167,6 +175,9 @@ function RetainedTabSlotPane({
         inert={!active}
         aria-hidden={!active || undefined}
         data-retained-tab-pane={paneId}
+        data-infinity-scroll-stage={
+          active && scrollMode === "standard" ? "route" : undefined
+        }
       >
         <div
           ref={scrollRef}
@@ -181,7 +192,14 @@ function RetainedTabSlotPane({
             data-app-shell-content={active ? "true" : undefined}
             className={contentClassName}
           >
-            <Activity mode={active ? "visible" : "hidden"}>{children}</Activity>
+            <Activity mode={active ? "visible" : "hidden"}>
+              <WorkspaceSurfaceErrorBoundary
+                surfaceId={`tab-${paneId}`}
+                surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
+              >
+                {children}
+              </WorkspaceSurfaceErrorBoundary>
+            </Activity>
           </div>
         </div>
       </div>

@@ -11,6 +11,10 @@ import {
   requestAmbientChromeSample,
   type AmbientChromeEdge,
 } from "@/lib/morphy-ux/ambient-chrome";
+import {
+  createInfinityScrollEdgeEngine,
+  requestInfinityScrollScan,
+} from "@/lib/morphy-ux/infinity-scroll-edge";
 import { cn } from "@/lib/utils";
 
 export function AmbientChromeController({ enabled }: { enabled: boolean }) {
@@ -18,7 +22,14 @@ export function AmbientChromeController({ enabled }: { enabled: boolean }) {
   const searchParams = useSearchParams();
   const search = stripTransientOverlaySearchString(searchParams);
 
-  useLayoutEffect(() => createAmbientChromeEngine(enabled), [enabled]);
+  useLayoutEffect(() => {
+    const disposeAmbient = createAmbientChromeEngine(enabled);
+    const disposeInfinity = createInfinityScrollEdgeEngine(enabled);
+    return () => {
+      disposeInfinity();
+      disposeAmbient();
+    };
+  }, [enabled]);
 
   // A route settle is the one moment the painted surface under the chrome
   // can change without a scroll, resize or theme flip. The engine used to
@@ -27,6 +38,7 @@ export function AmbientChromeController({ enabled }: { enabled: boolean }) {
   useEffect(() => {
     if (!enabled) return;
     requestAmbientChromeSample();
+    requestInfinityScrollScan();
   }, [enabled, pathname, search]);
 
   return null;

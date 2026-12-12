@@ -40,6 +40,7 @@ async def native_chat_frames(
     announce_start: bool = False,
     location_chat_review: bool = False,
     portfolio_offer: Callable[[Event], bytes | None] | None = None,
+    plaid_offer: Callable[[Event], bytes | None] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Deliver read-only native output and report success after the session settles."""
 
@@ -80,6 +81,8 @@ async def native_chat_frames(
                     yield activity
                 if portfolio_offer is not None and (offer := portfolio_offer(event)):
                     yield offer
+                if plaid_offer is not None and (p_offer := plaid_offer(event)):
+                    yield p_offer
                 if frame := encode_native_chat_output(
                     event, location_chat_review=location_chat_review
                 ):

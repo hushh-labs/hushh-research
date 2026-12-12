@@ -27,7 +27,11 @@ from .contracts import (
     BrowserRequest,
     BrowserResponse,
 )
-from .downloads import BrowserDownloads
+from .downloads import (
+    MAX_BROWSER_DOWNLOAD_BYTES,
+    BrowserDownloads,
+    is_download_response_headers,
+)
 from .origin import public_origin as public_origin
 
 logger = logging.getLogger(__name__)
@@ -227,9 +231,11 @@ class BrowserNetworkBroker:
         # decompression bombs always fail closed with BROWSER_RESPONSE_TOO_LARGE.
         import zlib
 
-        max_bytes = 4 * 1024 * 1024
         headers = tuple(
             (name.decode("ascii"), value.decode("latin1")) for name, value in response.headers
+        )
+        max_bytes = (
+            MAX_BROWSER_DOWNLOAD_BYTES if is_download_response_headers(headers) else 4 * 1024 * 1024
         )
         encodings = [
             tok.strip().lower()
@@ -335,9 +341,9 @@ class BrowserNetworkBroker:
                     self._pending_reviews -= 1
                 if not isinstance(permit, BrowserNetworkPermit):
                     raise BrowserRefused("BROWSER_APPROVAL_REQUIRED")
-                # Human review uses the original action budget. HTTP itself
-                # retains its independent fifteen-second execution deadline.
-                async with asyncio.timeout(15):
+                # Human review uses the original action budget. HTTP allows up to
+                # 60s so up-to-50 MB document downloads complete without premature cutoff.
+                async with asyncio.timeout(60):
                     response = await self._dispatch(request, commitment, permit)
                     if credential_proof is not None and credential is not None:
                         credential.response(request, credential_proof, response)
@@ -386,7 +392,7 @@ class BrowserNetworkBroker:
                         ("Accept-Encoding", "identity"),
                     ],
                     content=request.body,
-                    extensions={"timeout": {"connect": 5, "read": 10, "write": 5, "pool": 5}},
+                    extensions={"timeout": {"connect": 5, "read": 45, "write": 5, "pool": 5}},
                 )
 
             try:

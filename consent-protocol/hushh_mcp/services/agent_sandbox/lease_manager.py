@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hushh
-"""Single-use Virgin Sandbox lease coordinator and Muse-style quota ledger (#9744)."""
+"""Single-use Virgin Sandbox lease coordinator and execution quota ledger (#9744)."""
 
 from __future__ import annotations
 

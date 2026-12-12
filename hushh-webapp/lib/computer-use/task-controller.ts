@@ -435,6 +435,14 @@ export class ComputerUseTaskController {
 
   acceptsFrame(frame: ComputerUseFrame): boolean {
     const { snapshot, verified } = this.state;
+    const isJpeg = frame.mimeType === "image/jpeg";
+    const validSignature = isJpeg
+      ? frame.png.byteLength >= 4 &&
+        frame.png[0] === 0xff &&
+        frame.png[1] === 0xd8 &&
+        frame.png[2] === 0xff
+      : frame.png.byteLength >= 8 &&
+        [137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => frame.png[i] === value);
     return Boolean(snapshot && verified && !this.state.controlling && snapshot.capability === "ready"
       && !isComputerUseTerminal(snapshot.phase)
       && sameComputerUseBinding(this.binding, frame.binding)
@@ -443,8 +451,8 @@ export class ComputerUseTaskController {
       && Number.isSafeInteger(frame.width) && frame.width >= 320 && frame.width <= 1920
       && Number.isSafeInteger(frame.height) && frame.height >= 240 && frame.height <= 1080
       && (!snapshot.viewport || (frame.width === snapshot.viewport.width && frame.height === snapshot.viewport.height))
-      && frame.png.byteLength >= 8 && frame.png.byteLength <= 4 * 1024 * 1024
-      && [137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => frame.png[i] === value));
+      && frame.png.byteLength <= 4 * 1024 * 1024
+      && validSignature);
   }
 
   dispose(): void {

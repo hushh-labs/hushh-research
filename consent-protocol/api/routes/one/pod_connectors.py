@@ -259,8 +259,10 @@ async def run_connector_put(
 
 
 async def _connection_result(recorded: Any, opened: Any, cleanup_confirmed: bool) -> dict:
+    from hushh_mcp.services.pod_connector_credential_seal import GOOGLE_CONNECTORS
+
     result = {"connectorId": recorded.connector_id, "status": recorded.status}
-    if recorded.connector_id == "gmail" and opened.mail_account is not None:
+    if recorded.connector_id in GOOGLE_CONNECTORS and opened.mail_account is not None:
         from hushh_mcp.services.pod_mail_accounts import public_account_id
 
         result["accountId"] = public_account_id(recorded)
@@ -332,10 +334,22 @@ async def run_connector_get(
     await _admit(consent_token, verifier, session, SCOPE_POD_STATUS)
     try:
         held = store.active_connector_credential(connector_id)
+        if held is None:
+            extras = store.connector_account_credentials(connector_id)
+            held = next(
+                (item for item in extras if item.status == store.STATUS_CONNECTED),
+                extras[0] if extras else None,
+            )
     except store.ConnectorCredentialsUnavailable:
         await store.load_connector_credentials(log)  # heal on read
         try:
             held = store.active_connector_credential(connector_id)
+            if held is None:
+                extras = store.connector_account_credentials(connector_id)
+                held = next(
+                    (item for item in extras if item.status == store.STATUS_CONNECTED),
+                    extras[0] if extras else None,
+                )
         except store.ConnectorCredentialsUnavailable:
             raise HTTPException(
                 status_code=503, detail={"code": "CONNECTOR_CREDENTIALS_UNAVAILABLE"}

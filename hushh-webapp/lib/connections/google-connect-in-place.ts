@@ -1,6 +1,6 @@
 "use client";
 
-import { ownerUsesPrivateConnectorCustody } from '@/lib/one/connector-custody';
+import { hasPrivateConnectorCustody, ownerUsesPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { Capacitor } from "@capacitor/core";
@@ -151,17 +151,51 @@ async function fenced(
   }
 }
 
-/** A private native grant is read back; web publishes only a phone intent. */
-async function connectPrivate(connector: 'gmail' | 'calendar', current: () => boolean, controls: ConnectControls): Promise<boolean | 'phone_handoff' | 'unlock_required' | 'cleanup_unconfirmed'> {
+/** A private native or hosted-web grant is redeemed inside the pod; non-hosted web publishes a phone intent. */
+async function connectPrivate(
+  connector: 'gmail' | 'calendar',
+  current: () => boolean,
+  controls: ConnectControls,
+  additional = false,
+): Promise<boolean | 'phone_handoff' | 'unlock_required' | 'cleanup_unconfirmed' | 'window_blocked'> {
   if (!current() || controls.cancelSignal?.aborted) return false;
   const { connectGoogleConnector } = await import('@/lib/one/google-native-connect');
   if (!current() || controls.cancelSignal?.aborted) return false;
-  const outcome = await connectGoogleConnector(connector, { isCurrent: () => current() && !controls.cancelSignal?.aborted,
-    vaultOwnerCapability: controls.vaultOwnerCapability, confirmLegacyTransition: controls.confirmLegacyTransition,
-    ...(connector === 'calendar' && controls.includeCalendarList ? { includeCalendarList: true } : {}) });
-  if (!current() || controls.cancelSignal?.aborted) return false;
-  if (!outcome.ok && outcome.code === 'PHONE_HANDOFF_REQUIRED') { requestGoogleConnectorPhoneHandoff(connector, controls.presentation, controls.includeCalendarList); return 'phone_handoff'; }
+  let onCancelAbort: (() => void) | null = null;
+  const cancelPromise = new Promise<'cancelled'>((resolve) => {
+    if (!controls.cancelSignal) return;
+    if (controls.cancelSignal.aborted) {
+      resolve('cancelled');
+      return;
+    }
+    onCancelAbort = () => resolve('cancelled');
+    controls.cancelSignal.addEventListener('abort', onCancelAbort, { once: true });
+  });
+  let outcome: Awaited<ReturnType<typeof connectGoogleConnector>> | 'cancelled';
+  try {
+    outcome = await Promise.race([
+      connectGoogleConnector(connector, {
+        isCurrent: () => current() && !controls.cancelSignal?.aborted,
+        vaultOwnerCapability: controls.vaultOwnerCapability,
+        confirmLegacyTransition: controls.confirmLegacyTransition,
+        ...(additional ? { mailAccount: { mode: 'add' as const } } : {}),
+        ...(connector === 'calendar' && controls.includeCalendarList ? { includeCalendarList: true } : {}),
+      }),
+      cancelPromise,
+    ]);
+  } finally {
+    if (onCancelAbort && controls.cancelSignal) {
+      controls.cancelSignal.removeEventListener('abort', onCancelAbort);
+    }
+  }
+  if (outcome === 'cancelled' || !current() || controls.cancelSignal?.aborted) return false;
+  if (!outcome.ok && outcome.code === 'PHONE_HANDOFF_REQUIRED') {
+    requestGoogleConnectorPhoneHandoff(connector, controls.presentation, controls.includeCalendarList);
+    return 'phone_handoff';
+  }
   if (!outcome.ok && outcome.code === 'PRIVATE_AGENT_UNLOCK_REQUIRED') return 'unlock_required';
+  if (!outcome.ok && outcome.code === 'GOOGLE_POPUP_BLOCKED') return 'window_blocked';
+  if (!outcome.ok && outcome.code === 'MAIL_ACCOUNT_ALREADY_CONNECTED') return true;
   if (!outcome.ok && outcome.code !== 'SIGN_IN_CANCELLED') throw new Error('Google connection could not be completed.');
   if (outcome.ok && outcome.legacyCleanup === 'unconfirmed') return 'cleanup_unconfirmed';
   return outcome.ok;
@@ -226,6 +260,32 @@ export function connectGmailInPlace(
     return granted(status) ? "connected" : "not_connected";
   };
 
+  const finalizePrivateGmail = async (
+    result: Awaited<ReturnType<typeof connectPrivate>>,
+    current: () => boolean,
+  ): Promise<InPlaceConnectOutcome> => {
+    if (typeof result === 'string') return result;
+    if (!result) return 'not_connected';
+    if (!current()) return 'stale';
+    const status = await GmailReceiptsService.getStatus({
+      idToken: await owner.getIdToken(),
+      userId: input.applicationOwnerId,
+      force: true,
+    }).catch(() => null);
+    if (!current()) return 'stale';
+    if (status?.connected === true) {
+      void import("@/lib/profile/gmail-connector-store")
+        .then((store) => {
+          if (current()) store.primeConnectorStatus({ userId: input.applicationOwnerId, status });
+        })
+        .catch(() => undefined);
+    }
+    if (!status) return 'connected';
+    return status.connected && (purpose === 'read' || purpose === 'full' || granted(status))
+      ? 'connected'
+      : 'not_connected';
+  };
+
   if (Capacitor.isNativePlatform()) {
     return started("native", () =>
       fenced(input, () => undefined, async (current) => {
@@ -233,11 +293,7 @@ export function connectGmailInPlace(
         if (!current()) return 'stale';
         if (privateAgent) {
           const connection = await connectPrivate('gmail', current, input);
-          if (typeof connection === 'string') return connection;
-          if (!connection) return 'not_connected';
-          if (!current()) return 'stale';
-          const status = await GmailReceiptsService.getStatus({ idToken: await owner.getIdToken(), userId: input.applicationOwnerId, force: true });
-          return current() && status.connected && (purpose === "read" || purpose === "full" || granted(status)) ? "connected" : "not_connected";
+          return finalizePrivateGmail(connection, current);
         }
         if (purpose === 'modify' || purpose === 'compose' || purpose === 'settings') return 'not_connected';
         const idToken = await owner.getIdToken();
@@ -281,6 +337,13 @@ export function connectGmailInPlace(
     );
   }
 
+  if (hasPrivateConnectorCustody(input.applicationOwnerId)) {
+    return started('checking', () => fenced(input, () => undefined, async (current) => {
+      const result = await connectPrivate('gmail', current, input);
+      return finalizePrivateGmail(result, current);
+    }));
+  }
+
   // The return page only verifies `send` itself; for `modify` it records a
   // plain connection and the status read below checks the modify grant.
   const attempt = createGmailOAuthPopupAttempt(
@@ -292,7 +355,10 @@ export function connectGmailInPlace(
   if (!popup) return started('checking', () => fenced(input, () => undefined, async (current) => {
     const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
     if (!current()) return 'stale';
-    if (privateAgent) { const result = await connectPrivate('gmail', current, input); return typeof result === 'string' ? result : 'not_connected'; }
+    if (privateAgent) {
+      const result = await connectPrivate('gmail', current, input);
+      return finalizePrivateGmail(result, current);
+    }
     return 'window_blocked';
   }));
   return started("window", () =>
@@ -300,7 +366,11 @@ export function connectGmailInPlace(
       try {
         const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
         if (!current()) return 'stale';
-        if (privateAgent) { popup.close(); const result = await connectPrivate('gmail', current, input); return typeof result === 'string' ? result : 'not_connected'; }
+        if (privateAgent) {
+          popup.close();
+          const result = await connectPrivate('gmail', current, input);
+          return finalizePrivateGmail(result, current);
+        }
         const idToken = await owner.getIdToken();
         if (!current()) return "stale";
         const start = await GmailReceiptsService.startConnect({
@@ -417,18 +487,30 @@ export function connectCalendarInPlace(
     );
   };
 
+  const finalizePrivateCalendar = async (
+    result: Awaited<ReturnType<typeof connectPrivate>>,
+    current: () => boolean,
+  ): Promise<InPlaceConnectOutcome> => {
+    if (typeof result === 'string') return result;
+    if (!result) return 'not_connected';
+    if (!current()) return 'stale';
+    const status = await GoogleCalendarService.status(
+      await owner.getIdToken(),
+      input.applicationOwnerId,
+    ).catch(() => null);
+    if (!current()) return 'stale';
+    if (!status) return 'connected';
+    return granted(status) ? 'connected' : 'not_connected';
+  };
+
   if (Capacitor.isNativePlatform()) {
     return started("native", () =>
       fenced(input, () => undefined, async (current) => {
         const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
         if (!current()) return 'stale';
-        if (privateAgent && isAdditional) return 'not_connected';
         if (privateAgent) {
-          const connection = await connectPrivate('calendar', current, input);
-          if (typeof connection === 'string') return connection;
-          if (!connection) return 'not_connected';
-          if (!current()) return 'stale';
-          return granted(await GoogleCalendarService.status(await owner.getIdToken(), input.applicationOwnerId)) ? 'connected' : 'not_connected';
+          const connection = await connectPrivate('calendar', current, input, isAdditional);
+          return finalizePrivateCalendar(connection, current);
         }
         const idToken = await owner.getIdToken();
         if (!current()) return "stale";
@@ -469,6 +551,13 @@ export function connectCalendarInPlace(
     );
   }
 
+  if (hasPrivateConnectorCustody(input.applicationOwnerId)) {
+    return started('checking', () => fenced(input, () => undefined, async (current) => {
+      const result = await connectPrivate('calendar', current, input, isAdditional);
+      return finalizePrivateCalendar(result, current);
+    }));
+  }
+
   const attempt = createGoogleOAuthPopupAttempt("calendar", {
     ownerId: input.applicationOwnerId,
     accessLevel,
@@ -480,8 +569,10 @@ export function connectCalendarInPlace(
   if (!popup) return started('checking', () => fenced(input, () => undefined, async (current) => {
     const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
     if (!current()) return 'stale';
-    if (privateAgent && isAdditional) return 'not_connected';
-    if (privateAgent) { const result = await connectPrivate('calendar', current, input); return typeof result === 'string' ? result : 'not_connected'; }
+    if (privateAgent) {
+      const result = await connectPrivate('calendar', current, input, isAdditional);
+      return finalizePrivateCalendar(result, current);
+    }
     return 'window_blocked';
   }));
   return started("window", () =>
@@ -489,8 +580,11 @@ export function connectCalendarInPlace(
       try {
         const privateAgent = await ownerUsesPrivateConnectorCustody(input.applicationOwnerId);
         if (!current()) return 'stale';
-        if (privateAgent && isAdditional) return 'not_connected';
-        if (privateAgent) { popup.close(); const result = await connectPrivate('calendar', current, input); return typeof result === 'string' ? result : 'not_connected'; }
+        if (privateAgent) {
+          popup.close();
+          const result = await connectPrivate('calendar', current, input, isAdditional);
+          return finalizePrivateCalendar(result, current);
+        }
         // A popup callback settles to this window; it never routes to the
         // onboarding setup page.
         clearCalendarSetupOAuthReturn();
