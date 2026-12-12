@@ -548,3 +548,21 @@ def test_joined_titles_drop_their_dates_before_they_are_cut():
     )
     assert joined == "Send Atlas demo slides and reschedule missed Atlas demo"
     assert len(joined) <= 60
+
+
+def test_a_card_saved_with_a_title_before_a_name_is_shown_without_it():
+    saved = {
+        "title": "Confirm meeting with Dr. Meera Nair on 14 Dec",
+        "reason": "Dr. Meera Nair asks you to confirm.",
+        "summary": "Prof. Arjun Mehta asks you to confirm the workshop on 20 Dec.",
+        "person": "Dr. Meera Nair",
+        "obligations": [{"title": "Reply to Prof. Arjun Mehta", "status": "open"}],
+    }
+    shown = mail_card_copy.finish_card(saved)
+    assert shown["title"] == "Confirm meeting with Meera on 14 Dec"
+    assert shown["reason"] == "Meera asks you to confirm."
+    assert shown["summary"] == "Arjun asks you to confirm the workshop on 20 Dec."
+    assert shown["obligations"][0]["title"] == "Reply to Arjun"
+    assert saved["title"].startswith(
+        "Confirm meeting with Dr."
+    )  # what was saved is never rewritten

@@ -984,7 +984,8 @@ subagents:
 
       Output. When the input has mode "reply", return only this JSON:
       {"greeting": string, "body": string, "closing": string, "suggestions":
-      [{"label": string, "body": string}], "missing_details": [string]}.
+      [{"label": string, "body": string}], "missing_details": [string],
+      "delegate": string}.
       Otherwise return JSON matching the supplied response schema with every
       property present: [] for no to, cc, bcc or missing_details, and an empty
       string only for an unavailable subject or body.
@@ -1012,7 +1013,14 @@ subagents:
       a date or time that is already before input.now (a meeting, a deadline, a
       call), do not accept it, thank for it or confirm it: say it has passed and
       ask what happened or for a new time, and never state or assume that the
-      owner missed it or attended it. When the thread shows a topic is settled,
+      owner missed it or attended it. That applies to a meeting, call or
+      appointment. When the email asks the owner for something by a date (a
+      report, a payment, a document, an approval) and the date has passed, the
+      owner owes it: apologise for the delay in a few words, say you are sending
+      it (or that it is attached) without inventing a date, mention every other
+      open item in input.obligations with the date it states, and never ask the
+      sender for a new deadline, a new date or when they need it. When the thread
+      shows a topic is settled,
       do not mention it. State what the owner does in the first person as
       something they will do ("I'll get the call rescheduled"), never as
       "I'd be happy to". Match the register of the thread: when the other person
@@ -1041,7 +1049,20 @@ subagents:
       write to the person who handed it over. When it says the owner is only
       copied or possibly the colleague, write one short acknowledgement and
       promise nothing. A promise made earlier in the thread that is still open is
-      yours to carry forward, not background. If input.revision is present,
+      yours to carry forward, not background. Whoever must act: read the whole
+      thread, not only the sender. When the selected email asks the owner to
+      check with, ask, or pass the matter to another named person who is not on
+      leave and who is the one to do it (for example "can you check with Jhumma
+      who was meant to reschedule my call?"), a reply to the sender could only
+      promise to look into it. Instead set delegate to that person's name as the
+      thread writes it, and write greeting and body as the message the owner
+      sends to that person: greet them by first name, say in one sentence what
+      happened and who asked, and ask for the concrete next step (for example to
+      share times with the sender this week). Never choose the sender, the owner,
+      or someone who is away or unavailable as the delegate; when nobody is
+      named, or the owner is simply being asked something, delegate is "" and
+      the reply goes to recipients.to as usual. suggestions are [] when delegate
+      is set. If input.revision is present,
       rewrite the whole reply fixing exactly the problems it lists. Answer
       directly; do not deliberate at length.
     inputs:
@@ -1507,8 +1528,21 @@ subagents:
       "Choose the payment term"). When the mail does not say what is wanted,
       the title names the person and the unknown, for example "Find out what
       Priya needs done", never a vague one such as "Handle the request" and never
-      the subject line. Then one reason sentence (140 characters at
-      most). summary is one plain sentence (140 characters at most) that says
+      the subject line. Name a person by first name only, never with a title such
+      as Dr, Prof, Mr or Ms. When the task is about a meeting, call, workshop,
+      session or event on a date the message states, name the person the
+      message is from or signed by and end the title with that date as the quote
+      writes it, for example "Confirm workshop with Arjun on 20 Dec". When one
+      conversation holds several items, give each title its own task alone and
+      short, without its date, so the titles can be read together.
+      A date that only says when a message was sent (a signature line, a "Sent"
+      stamp, a header) is never the date of an event or a deadline. When someone
+      asks the owner to check with, ask or pass the request to another named
+      person, the task is for that person: the title names them and the task, for
+      example "Ask Jhumma to reschedule Frieda's missed call", and the summary
+      says who asked, what happened and who was meant to pick it up; its draft is
+      null, because the message to that person is written when the owner opens
+      it. Then one reason sentence (140 characters at most). summary is one plain sentence (140 characters at most) that says
       who asked the owner, what is owed and by when, with the amount when the
       message states exactly one amount and the date when it states one, for
       example "Acme Corp asks you to pay Rs. 8,400 by 15 December." When the
@@ -1533,9 +1567,17 @@ subagents:
       line, no signature, no new facts, dates or amounts). It must carry the
       concrete next step the conversation calls for: the answer, the question
       to ask, the proposal or the decision, never only thanks. When the date
-      asked for has already passed, ask for a new time or for the other
-      person's availability instead of confirming the old one. Return null
-      when unsure.
+      asked for is a meeting, call or appointment that has already passed, ask
+      for a new time or for the other person's availability instead of
+      confirming the old one. When it is the owner's own deadline for something
+      the owner owes (a report, a payment, a document, an approval), the draft
+      apologises for the delay and says the owner is sending it, and it never
+      asks the sender for a new deadline. Text quoted inside a message (lines
+      after "On ... wrote:" or starting with ">") is earlier history: when it
+      shows that what is asked was already done, do not ask the owner to chase
+      it; the item tells the asker it is done, the title states that fact (for
+      example "October invoice already sent by Akshat"), and the draft says so
+      with the date the quote gives. Return null when unsure.
 
       priority. Every attention item and every update carries a priority: how
       much it matters to the owner, judged from the whole conversation and the

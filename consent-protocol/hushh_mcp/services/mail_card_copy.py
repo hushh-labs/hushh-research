@@ -483,6 +483,11 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
                 out["title"] = title
             if summary:
                 out["summary"] = summary
+    # A person is named the way the owner knows them, also on a card saved before this was checked.
+    for part in (out, *(item for item in out.get("obligations", []) if isinstance(item, dict))):
+        for field in ("title", "reason", "summary"):
+            if isinstance(part.get(field), str):
+                part[field] = without_honorific(part[field])
     return out
 
 
