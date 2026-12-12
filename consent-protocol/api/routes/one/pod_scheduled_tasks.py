@@ -176,7 +176,12 @@ async def list_tasks(
             authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
             if not sandbox_scheduled_delivery_enabled(authority.environment):
                 raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"})
-            result = await scheduled_run_result(runtime, result_for, occurrence_id)
+            result = await scheduled_run_result(
+                runtime,
+                result_for,
+                occurrence_id,
+                allow_earlier_incarnation=authority.environment == "dev",
+            )
             await caller_check()
             verified_session(authorization, role=ROLE_APP, scope="pkm.read")
             return {"result": result}
@@ -239,7 +244,9 @@ async def list_tasks(
         raise
 
 
-async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) -> dict:
+async def scheduled_run_result(
+    runtime, schedule_id: str, occurrence_id: str, *, allow_earlier_incarnation: bool = False
+) -> dict:
     from google.adk.sessions import Session
 
     from hushh_mcp.one_adk.scheduled_one_result import native_task_outputs
@@ -249,7 +256,9 @@ async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) ->
     )
 
     try:
-        occurrence = await runtime.journal.read_settled_occurrence(schedule_id, occurrence_id)
+        occurrence = await runtime.journal.read_settled_occurrence(
+            schedule_id, occurrence_id, allow_earlier_incarnation=allow_earlier_incarnation
+        )
         row = occurrence.checkpoint_row
         if row is None or row["capability"] != "agent_one.execute_task.v1":
             raise ValueError("Missing scheduled model result")
