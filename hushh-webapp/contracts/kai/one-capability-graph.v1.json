@@ -63460,18 +63460,12 @@
     }
   ],
   "semantic_diff": {
-    "added": [
-      "actions:identity_verification.check_status",
-      "actions:identity_verification.continue",
-      "actions:identity_verification.leave",
-      "actions:identity_verification.open",
-      "screens:screen:/one/identity-verification"
-    ],
+    "added": [],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": "ce1aac9a7365b169",
+    "from_revision": null,
     "migrated": [],
     "removed": []
   },
