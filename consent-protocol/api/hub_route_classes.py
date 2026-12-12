@@ -233,6 +233,7 @@ POST /api/one/mail/overview/search
 POST /api/one/mail/overview/open
 POST /api/one/mail/overview/reply-source
 POST /api/one/mail/overview/brief
+POST /api/one/mail/overview/brief/stream
 POST /api/one/mail/overview/completed
 POST /api/one/voice/mail/open
 GET /api/one/voice/pending-actions
