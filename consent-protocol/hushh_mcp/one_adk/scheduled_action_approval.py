@@ -60,6 +60,7 @@ SCHEDULED_POD_ACTION_TOOLS: frozenset[str] = frozenset(
         "propose_drive_file_share",
         "propose_drive_file_trash",
         "propose_scheduled_checkpoint_note",
+        "propose_scheduled_gmail_send",
     }
 )
 
@@ -469,6 +470,84 @@ async def prepare_scheduled_pod_action_review(
 def scheduled_verification_tools_enabled(environment: str | None = None) -> bool:
     """Harmless Dev/Staging scheduled Allow-once verification fixture; disabled in Production."""
     return bool(sandbox_scheduled_delivery_enabled(environment))
+
+
+async def propose_scheduled_gmail_send(
+    tool_context: ToolContext,
+    to: list[str],
+    subject: str,
+    body: str,
+) -> dict[str, Any]:
+    """Offer one outbound Gmail message for the owner's scheduled Allow once review.
+
+    Use only when the owner's scheduled instructions ask for an email and
+    identify the recipients. Display the exact message for approval. Preparing
+    this review does not send mail.
+    """
+    from hushh_mcp.one_adk.workspace_mcp_tools import _owner
+    from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+    from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
+
+    port = _SCHEDULED_ACTION_PORT.get()
+    if (
+        port is None
+        or port.owner.authority.environment != "dev"
+        or not is_scheduled_action_surface(tool_context)
+    ):
+        return {"status": "unavailable", "message": "Scheduled email review is unavailable."}
+    owner_id = await _owner(tool_context, "gmail")
+    if owner_id is None or owner_id != port.owner.owner:
+        return {
+            "status": "permission_required",
+            "message": "Connect Gmail for your private agent before scheduling email.",
+        }
+    if getattr(tool_context, "tool_confirmation", None) is not None:
+        return await execute_resumed_scheduled_pod_action(
+            tool_context, tool_name="propose_scheduled_gmail_send"
+        )
+
+    async def require_access() -> None:
+        if await _owner(tool_context, "gmail") != owner_id:
+            raise ActionDirectiveAuthorityError("Scheduled Gmail authority changed.")
+
+    draft = {"to": to, "subject": subject, "body": body}
+    try:
+        _sanitize_display_arguments(draft)
+    except ActionDirectiveAuthorityError:
+        return {
+            "status": "input_required",
+            "message": "Shorten the email so it can be reviewed in full.",
+        }
+    try:
+        proposal = await PodGmailMailboxActions(owner_id).propose_email(
+            user_id=owner_id,
+            action="send_email",
+            draft_payload=draft,
+            require_access=require_access,
+        )
+    except GmailDeliveryError:
+        return {
+            "status": "input_required",
+            "message": "Review the recipients and text of the email.",
+        }
+    except GmailApiError:
+        return {
+            "status": "unavailable",
+            "message": "Check the recipients and the private agent's Gmail access before trying again.",
+        }
+    envelope = proposal["preview"]
+    return await park_scheduled_pod_action(
+        tool_context,
+        tool_name="propose_scheduled_gmail_send",
+        raw_arguments=draft,
+        proposal_id=proposal["proposal_id"],
+        connector_id="gmail",
+        connector_label="Gmail",
+        tool_label="Send email",
+        expires_at=proposal["expires_at"],
+        display_arguments={field: envelope[field] for field in ("to", "subject", "body")},
+    )
 
 
 async def propose_scheduled_checkpoint_note(

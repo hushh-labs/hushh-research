@@ -233,6 +233,7 @@ export function canonicalAdkToolBadge(toolName: unknown): string | undefined {
     /^(open|run|propose|list|start|continue)_app_(screen|action|actions|goal)$/.test(toolName) ||
     toolName === "open_screen" ||
     toolName === "propose_goal_plan" ||
+    toolName === "review_saved_goal_workspace" ||
     toolName === "propose_style_settings" ||
     toolName === "list_available_models" ||
     toolName === "set_preferred_model" ||

@@ -101,7 +101,9 @@ ONBOARDING_GOAL_LEAF_TOOLS: frozenset[str] = frozenset(
         "resolve_onboarding_goal",
         "report_no_app_action",
         "propose_goal_plan",
+        "review_saved_goal_workspace",
         "propose_pod_schedule",
+        "review_pod_schedule_control",
     }
 )
 
@@ -154,7 +156,9 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "continue_app_goal",
         "list_app_actions",
         "propose_goal_plan",
+        "review_saved_goal_workspace",
         "propose_pod_schedule",
+        "review_pod_schedule_control",
     ),
     "specialists_and_search": (
         "google_search",

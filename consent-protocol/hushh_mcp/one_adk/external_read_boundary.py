@@ -236,14 +236,16 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
     if type(tool) is not FunctionTool:
         return False
     name = getattr(tool, "name", None)
-    if name == "propose_goal_plan":
+    if name in {"propose_goal_plan", "propose_pod_schedule"}:
         from hushh_mcp.one_adk.goal_plan_proposal import (
             goal_conversation_enabled,
             propose_goal_plan,
         )
+        from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
 
+        exact_draft = propose_goal_plan if name == "propose_goal_plan" else propose_pod_schedule
         return (
-            tool.func is propose_goal_plan
+            tool.func is exact_draft
             and goal_conversation_enabled(context.state.get)
             and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
         )
@@ -293,11 +295,14 @@ def _reviewable_scheduled_mailbox_tool(tool: Any, args: dict | None, context: An
     from google.adk.tools import FunctionTool
 
     from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
+    from hushh_mcp.one_adk.scheduled_action_approval import propose_scheduled_gmail_send
     from hushh_mcp.one_adk.scheduled_one_agent import admitted_scheduled_surface
 
-    if not admitted_scheduled_surface(context):
+    if not admitted_scheduled_surface(context) or type(tool) is not FunctionTool:
         return False
-    if type(tool) is not FunctionTool or tool.func is not propose_gmail_mailbox_change:
+    if tool.func is propose_scheduled_gmail_send:
+        return True  # The admitted occurrence can prepare a review, never send from model output.
+    if tool.func is not propose_gmail_mailbox_change:
         return False
     raw_action = str((args or {}).get("action") or "").strip().lower()
     return raw_action != "untrash"

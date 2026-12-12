@@ -205,7 +205,7 @@ export function ChatGoalPlanCard({
   }
 
   const stepCount = basePlan.steps?.length ?? 0;
-  const description = submitted ? "Save needs confirmation" : approaches ? "2 approaches" :
+  const description = submitted ? "Save needs confirmation" : approaches ? `${approaches.length} approaches` :
     stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal";
   const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || open);
   const canSaveInline = !clarification && (!approaches || Boolean(chosenApproach));
@@ -214,7 +214,7 @@ export function ChatGoalPlanCard({
   return (
     <div hidden={!visible && !outcome}>
       {outcome ? <ChatPlanningReceipt outcome={outcome} /> : conversational && visible ? (
-        <section aria-label="Draft goal" className="my-3 max-w-xl space-y-3 rounded-xl border border-border p-4">
+        <section aria-label="Draft goal" className="my-3 max-w-xl space-y-3">
           <div className="min-w-0 space-y-1 break-words">
             <p className="text-xs font-medium text-muted-foreground">Draft goal</p>
             <h3 className="text-base font-semibold">{shownPlan.title}</h3>
@@ -229,7 +229,10 @@ export function ChatGoalPlanCard({
                 <Button key={approach.label} type="button" variant="plain"
                   aria-pressed={selection === String(index)} disabled={inlineDisabled}
                   className="h-auto min-h-11 max-w-full whitespace-normal break-words border border-border py-2 text-left aria-pressed:bg-muted"
-                  onClick={() => setSelection(String(index))}>{approach.label}</Button>
+                  onClick={() => {
+                    if (onAnswer) onAnswer(`I prefer ${approach.label}. Update the goal and tasks for that approach.`);
+                    else setSelection(String(index));
+                  }}>{approach.label}</Button>
               ))}
             </div>
           )}

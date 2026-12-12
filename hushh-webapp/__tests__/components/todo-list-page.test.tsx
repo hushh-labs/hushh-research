@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   nativeFailed: false,
   retireForWeb: vi.fn<() => Promise<boolean>>(),
   search: "",
+  replace: vi.fn(),
   workspace: null as Parameters<typeof import("@/lib/capacitor/use-native-workspace").useNativeWorkspace>[0] | null,
   user: { uid: "todo-owner", getIdToken: vi.fn() },
   unlocked: true,
@@ -73,7 +74,7 @@ vi.mock("@/lib/capacitor/use-native-workspace", () => ({
   useNativeWorkspace: (options: typeof mocks.workspace) => { mocks.workspace = options; return options?.active === false ? "web" : "native"; },
   useNativeWorkspacePresentation: () => ({ owner: {}, retireForWeb: mocks.retireForWeb, status: { phase: mocks.nativeFailed ? "web" : "native", reason: mocks.nativeFailed ? "failure" : "active", held: false } }),
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/one/tasks", useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams(mocks.search) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/one/tasks", useRouter: () => ({ push: vi.fn(), replace: mocks.replace }), useSearchParams: () => new URLSearchParams(mocks.search) }));
 vi.mock("@/lib/todos/use-todo-capability-sources", () => ({ useTodoCapabilitySources: () => ({ reads: mocks.reads, loading: false, error: false, refresh: mocks.retrySources }) }));
 vi.mock("@/lib/profile/gmail-connector-store", () => ({ useGmailConnectorStatus: () => ({ status: { connected: true }, loadingStatus: false, statusError: mocks.mailError }) }));
 vi.mock("@/lib/feed/use-feed-actionables", () => ({
@@ -252,7 +253,8 @@ describe("TodoListPage row actions", () => {
     try {
       const id = `schedule_${"a".repeat(32)}`;
       const occurrence = "b".repeat(32);
-      mocks.search = `scheduled=${id}&occurrence=${occurrence}`;
+      const link = `from=chat&scheduled=${id}&occurrence=${occurrence}`;
+      mocks.search = retained ? "from=chat" : link;
       vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
       vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
         hostingMode: "hussh_pods",
@@ -264,15 +266,23 @@ describe("TodoListPage row actions", () => {
         review_available: true, last_run: { id: "c".repeat(32), state: "needs_review", started_at: 1_900_000_100 },
         recent_runs: retained ? [{ id: occurrence, state: "completed", started_at: 1_900_000_000 }] : [],
       };
-      vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue({
+      const status = {
         available: true, code: null, authorization_limit_at: 2_000_000_000,
         templates: [ONE_TASK_TEMPLATE], tasks: [task],
-      });
+      };
+      const load = vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue(status);
+      if (retained) load.mockResolvedValueOnce({ ...status, tasks: [{ ...task, recent_runs: [] }] });
       const read = vi.spyOn(PodScheduledTasksClient.prototype, "readRunResult")
         .mockResolvedValue({ outcome: "completed", summary: "The linked occurrence." });
-      render(<TodoListPage />);
+      const { rerender } = render(<TodoListPage />);
+      if (retained) {
+        await screen.findByText(task.title);
+        mocks.search = link;
+        rerender(<TodoListPage />);
+      }
       const details = await screen.findByRole("region", { name: "Scheduled run details" });
       await within(details).findByText(task.title);
+      expect(load).toHaveBeenCalledTimes(retained ? 2 : 1);
       expect(within(details).queryByRole("button", { name: "Review action" })).not.toBeInTheDocument();
       if (retained) {
         fireEvent.click(within(details).getByRole("button", { name: "View result" }));
@@ -284,6 +294,16 @@ describe("TodoListPage row actions", () => {
       }
       await act(async () => { expect(unwindBackLayer("/one/tasks")).toBe(true); });
       expect(screen.queryByRole("region", { name: "Scheduled run details" })).not.toBeInTheDocument();
+      expect(mocks.replace).toHaveBeenCalledWith("/one/tasks?from=chat", { scroll: false });
+      if (retained) {
+        mocks.search = "from=chat";
+        rerender(<TodoListPage />);
+        mocks.search = link;
+        rerender(<TodoListPage />);
+        expect(await screen.findByRole("button", { name: "View result" })).toBeVisible();
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(read).toHaveBeenCalledTimes(1);
+      }
     } finally {
       vi.unstubAllEnvs();
     }

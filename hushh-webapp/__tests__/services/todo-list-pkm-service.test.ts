@@ -4,7 +4,8 @@ vi.mock("@/lib/services/personal-knowledge-model-service", () => ({
   PersonalKnowledgeModelService: { loadDomainData: vi.fn(), loadDomainSnapshot: vi.fn() },
 }));
 
-vi.mock("@/lib/services/pkm-write-coordinator", () => ({
+vi.mock("@/lib/services/pkm-write-coordinator", async (loadActual) => ({
+  ...await loadActual<typeof import("@/lib/services/pkm-write-coordinator")>(),
   PkmWriteCoordinator: { saveMergedDomain: vi.fn() },
 }));
 
@@ -71,6 +72,18 @@ const goalDomain = (items: Goal[] = [goal], tasks: TodoItem[] = [task]) => ({
 
 describe("Goals sharing the encrypted task domain", () => {
   beforeEach(() => { vi.clearAllMocks(); });
+
+  it("fences reviewed task completion on each merge attempt", async () => {
+    const automatic = { ...task, type: "automatic" as const };
+    await TodoListPkmService.setStatus({ ...persistence, task: automatic, status: "done", expectedRevision: 0 });
+    const { build } = vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.lastCall![0];
+    const result = await build({ ...coordinatorContext, currentDomainData: goalDomain() });
+    expect(readTodoListState(result.domainData).tasks[0]).toMatchObject({ id: task.id, status: "done", revision: 1 });
+    for (const rows of [[], [{ ...task, revision: 1 }], [{ ...task, status: "deleted" as const }]]) {
+      expect(() => build({ ...coordinatorContext, attempt: 1, currentDomainData: goalDomain([goal], rows) }))
+        .toThrow("This task changed");
+    }
+  });
 
   it("loads private goals without interpreting a failed read as empty", async () => {
     const read = vi.mocked(PersonalKnowledgeModelService.loadDomainData);

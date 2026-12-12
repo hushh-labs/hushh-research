@@ -1,0 +1,239 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "@/lib/morphy-ux/button";
+import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import type { Goal } from "@/lib/goals/goal-model";
+import type { GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
+import { beginGoalTaskReview, type GoalTaskReview } from "@/lib/goals/goal-task-review";
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
+import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
+import { TodoListPkmService, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
+import type { TodoItem } from "@/lib/todos/todo-list-model";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { GoalEditor } from "./goal-editor";
+
+type Workspace = Awaited<ReturnType<typeof GoalsPkmService.loadWorkspace>>;
+type SavedItem = Goal | TodoItem;
+
+function isGoal(item: SavedItem): item is Goal {
+  return "taskIds" in item;
+}
+
+function itemDetail(item: SavedItem): string | null {
+  const status = item.status === "completed" || item.status === "done" ? "Completed" : null;
+  return [status, isGoal(item) ? item.targetDate : item.date].filter(Boolean).join(" · ") || null;
+}
+
+export function ChatSavedGoalsCard({
+  offer, credentials, active, busy, onEditorOpenChange,
+}: {
+  offer: GoalWorkspaceOffer["workspace"];
+  credentials: TodoWriteParams;
+  active: boolean;
+  busy: boolean;
+  onEditorOpenChange: (open: boolean) => void;
+}) {
+  const [scope] = useState(() => ({
+    owner: snapshotValidatedAuthSessionOwner(), epoch: snapshotVaultSessionEpoch(),
+  }));
+  const activeRef = useRef(false);
+  useLayoutEffect(() => {
+    activeRef.current = active;
+    return () => { activeRef.current = false; };
+  }, [active]);
+  const isCurrent = useCallback(() => activeRef.current && scope.owner?.userId === credentials.userId &&
+    isValidatedAuthSessionOwnerCurrent(scope.owner) && isVaultSessionEpochCurrent(scope.epoch),
+  [credentials.userId, scope]);
+
+  const [query, setQuery] = useState(offer.query);
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [selectedId, setSelectedId] = useState("");
+  const [editor, setEditor] = useState<{ goal: Goal; matchReview: GoalTaskReview | null } | null>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "reload">("loading");
+  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
+
+  const reload = useCallback(async () => {
+    if (!isCurrent()) return;
+    setStatus("loading");
+    try {
+      const next = await GoalsPkmService.loadWorkspace(credentials, { fresh: true });
+      if (isCurrent()) {
+        setWorkspace(next);
+        setStatus("ready");
+      }
+    } catch {
+      if (isCurrent()) {
+        setWorkspace(null);
+        setStatus("reload");
+        setMessage("Couldn’t load saved items. Refresh and try again.");
+      }
+    }
+  }, [credentials, isCurrent]);
+
+  useEffect(() => {
+    if (active) void reload();
+  }, [active, reload]);
+  useLayoutEffect(() => {
+    onEditorOpenChange(active && Boolean(editor));
+    return () => onEditorOpenChange(false);
+  }, [active, editor, onEditorOpenChange]);
+
+  function closeEditor() {
+    if (!inFlight.current) setEditor(null);
+    return true;
+  }
+  useBackLayer(ROUTES.HOME, active && editor ? 3 : 0, closeEditor);
+
+  async function confirm(
+    change: () => Promise<{ success: boolean; conflict?: boolean }>, receipt: string, itemId: string, updatedTitle?: string,
+  ) {
+    if (!isCurrent() || busy || inFlight.current || status !== "ready") return;
+    inFlight.current = true;
+    setSaving(true);
+    setMessage("");
+    try {
+      const result = await change();
+      if (!isCurrent()) return;
+      setEditor(null);
+      if (result.success) {
+        if (updatedTitle !== undefined) setQuery(updatedTitle);
+        setSelectedId(itemId);
+        setMessage(receipt);
+        await reload();
+      } else {
+        setSelectedId("");
+        setMessage(result.conflict
+          ? "This item changed before it could be saved. Refresh to review the latest version."
+          : "The save couldn’t be confirmed. Refresh to check the current item before trying again.");
+        setStatus("reload");
+      }
+    } catch {
+      if (isCurrent()) {
+        setEditor(null);
+        setSelectedId("");
+        setMessage("The save couldn’t be confirmed. Refresh to check the current item before trying again.");
+        setStatus("reload");
+      }
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  }
+
+  function saveEdit(plan: GoalPlanInput) {
+    if (!editor) return;
+    void confirm(() => GoalsPkmService.savePlan({
+      ...credentials, isCurrent, confirmedByUser: true, goalId: editor.goal.id,
+      expectedRevision: editor.goal.revision, plan: { ...plan, category: plan.category?.trim() || null },
+    }), "Goal updated.", editor.goal.id, plan.title.trim());
+  }
+
+  function complete(item: SavedItem) {
+    void confirm(() => isGoal(item)
+      ? GoalsPkmService.setStatus({
+          ...credentials, isCurrent, confirmedByUser: true,
+          goalId: item.id, expectedRevision: item.revision, status: "completed",
+        })
+      : TodoListPkmService.setStatus({
+          ...credentials, isCurrent, task: item, expectedRevision: item.revision, status: "done",
+        }),
+    isGoal(item) ? "Goal marked complete." : "Task marked complete.", item.id);
+  }
+
+  const items = offer.target === "goal" ? workspace?.goals : workspace?.tasks;
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/u);
+  const matches = (items ?? []).filter(item => item.status !== "deleted" &&
+    terms.every(term => item.title.toLocaleLowerCase().includes(term)));
+  const selected = matches.find(item => item.id === selectedId) ??
+    (query.trim() && matches.length === 1 ? matches[0] : undefined);
+  const completeLabel = selected && isGoal(selected) ? "Mark goal complete" : "Mark task complete";
+  const heading = offer.target === "goal" ? "Saved goals" : "Saved tasks";
+  const controlsDisabled = busy || saving || status !== "ready";
+
+  if (!active) return null;
+
+  return (
+    <section aria-label={heading} className="my-3 max-w-xl space-y-3">
+      <h3 className="text-base font-semibold">{heading}</h3>
+      {message && <p role="status" className="text-sm">{message}</p>}
+      {status === "loading" && <p role="status" className="text-sm text-muted-foreground">Loading saved items…</p>}
+      {status === "reload" && (
+        <Button type="button" variant="plain" onClick={() => {
+          setMessage("");
+          void reload();
+        }}>Refresh saved items</Button>
+      )}
+      {status === "ready" && (editor ? (
+        <GoalEditor editing initial={{ ...editor.goal, ...offer.updates }} tasks={workspace?.tasks ?? []}
+          owner={credentials} matchReview={editor.matchReview} error={null} saving={saving || busy}
+          onSave={saveEdit} onCancel={closeEditor} />
+      ) : (
+        <>
+          <input type="search" aria-label={offer.target === "goal" ? "Find a saved goal" : "Find a saved task"}
+            placeholder={offer.target === "goal" ? "Find a saved goal" : "Find a saved task"}
+            value={query} maxLength={160} disabled={saving}
+            onChange={event => {
+              setQuery(event.target.value);
+              setSelectedId("");
+              setMessage("");
+            }}
+            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+          {selected ? (
+            <div className="space-y-2 break-words">
+              <p className="font-medium">{selected.title}</p>
+              {itemDetail(selected) && <p className="text-sm text-muted-foreground">{itemDetail(selected)}</p>}
+              {isGoal(selected) && (
+                <>
+                  <p className="text-sm">{selected.outcome}</p>
+                  {selected.taskIds.length > 0 && (
+                    <ul aria-label="Linked tasks" className="list-disc space-y-1 pl-5 text-sm">
+                      {workspace?.tasks.filter(task => selected.taskIds.includes(task.id) && task.status !== "deleted")
+                        .map(task => <li key={task.id}>{task.title}{task.status === "done" ? " · Done" : ""}</li>)}
+                    </ul>
+                  )}
+                </>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {isGoal(selected) && offer.intent !== "complete" && (
+                  <Button type="button" variant="plain" disabled={controlsDisabled}
+                    onClick={() => {
+                      if (isCurrent()) {
+                        setEditor({ goal: selected, matchReview: beginGoalTaskReview(credentials.userId) });
+                      }
+                    }}>Edit goal</Button>
+                )}
+                {(selected.status === "active" || selected.status === "pending") && (
+                  <Button type="button" disabled={controlsDisabled}
+                    onClick={() => complete(selected)}>{saving ? "Saving…" : completeLabel}</Button>
+                )}
+                {matches.length > 1 && (
+                  <Button type="button" variant="plain" disabled={saving}
+                    onClick={() => setSelectedId("")}>Choose another item</Button>
+                )}
+              </div>
+            </div>
+          ) : matches.length > 0 ? (
+            <div role="group" aria-label="Matching items" className="max-h-64 space-y-1 overflow-auto">
+              {matches.map(item => (
+                <Button key={item.id} type="button" variant="plain" disabled={controlsDisabled}
+                  className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-left"
+                  onClick={() => setSelectedId(item.id)}>
+                  <span>{item.title}</span>
+                  {itemDetail(item) && <span className="text-muted-foreground">{itemDetail(item)}</span>}
+                </Button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {query.trim() ? "No saved items match that search." : `No saved ${offer.target === "goal" ? "goals" : "tasks"} yet.`}
+            </p>
+          )}
+        </>
+      ))}
+    </section>
+  );
+}

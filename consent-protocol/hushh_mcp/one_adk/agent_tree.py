@@ -3089,10 +3089,18 @@ def _one_roster_tools(
             ]
         )
     if allow_planning_review:
-        from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
-        from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+        from hushh_mcp.one_adk.goal_plan_proposal import (
+            propose_goal_plan,
+            review_saved_goal_workspace,
+        )
+        from hushh_mcp.one_adk.pod_schedule_proposal import (
+            propose_pod_schedule,
+            review_pod_schedule_control,
+        )
 
         tools.extend((propose_goal_plan, propose_location_action, propose_pod_schedule))
+        if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev":
+            tools.extend((review_saved_goal_workspace, review_pod_schedule_control))
     if pod_mode() and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         from hushh_mcp.one_adk.files_agent import build_files_agent
         from hushh_mcp.one_adk.wiki_recall_tools import pod_wiki_recall_tools

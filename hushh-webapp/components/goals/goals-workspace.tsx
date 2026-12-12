@@ -24,7 +24,11 @@ import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
+import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { GoalEditor } from "./goal-editor";
+import { scheduledRunSummary, scheduledStateLabel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { scheduledTaskHref } from "@/lib/navigation/scheduled-run-link";
+import { GoalScheduledRuns, useGoalScheduledRuns } from "./goal-scheduled-runs";
 
 type Workspace = Awaited<ReturnType<typeof GoalsPkmService.loadWorkspace>>;
 type Draft = { id: string; goal: Goal | null; initial: GoalPlanInput; matchReview: GoalTaskReview | null };
@@ -344,6 +348,8 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     .filter(goal => goal.status !== "deleted")
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [workspace]);
   const selected = goals.find(goal => goal.id === selectedId);
+  const goalRuns = useGoalScheduledRuns(credentials.userId,
+    resolveDiagnosticEnvironment() === "development" ? selected?.id ?? null : null);
   const tasks = useMemo(() => (workspace?.tasks ?? []).filter(task => task.status !== "deleted"), [workspace]);
   const tasksById = new Map(tasks.map(task => [task.id, task]));
 
@@ -490,6 +496,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 </ul>
               ) : <HelperText>No tasks linked yet.</HelperText>}
             </section>
+            <GoalScheduledRuns {...goalRuns} />
             {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
             <div className="grid gap-2 border-t border-border pt-4">
               {matchAvailable ? <HelperText>{GOAL_MATCH_DESCRIPTION}</HelperText> : null}
@@ -538,7 +545,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   // The shared bridge admits at most 200 rows. Preserve the complete React
   // list or detail when the current view would exceed that limit.
   const rich = Boolean(draft || !workspace || loadError || (selected
-    ? selected.taskIds.length + 5 > 200
+    ? selected.taskIds.length + goalRuns.tasks.length + 5 > 200
     : goals.length + 2 > 200));
   const sections: NativeWorkspaceSurfaceSection[] = [];
   if (!rich && selected) {
@@ -550,6 +557,13 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       ? selected.taskIds.map(id => ({ key: `task:${id}`, label: tasksById.get(id)?.title ?? "Unavailable task",
           trailing: tasksById.has(id) ? tasksById.get(id)?.status === "done" ? "Done" : "To do" : undefined }))
       : [{ key: "none-linked", label: "No tasks linked yet." }] });
+    if (goalRuns.tasks.length) sections.push({
+      key: "scheduled", title: "Scheduled runs", rows: goalRuns.tasks.map(task => ({
+        key: task.id, label: task.title, trailing: scheduledStateLabel(task),
+        detail: task.state === "scheduled" ? new Date(task.next_run_at * 1000).toLocaleString() : scheduledRunSummary(task),
+        run: () => router.push(scheduledTaskHref(task.id, task.state === "scheduled" ? undefined : task.last_run?.id)),
+      })),
+    });
     if (error) sections.push({ key: "error", rows: [{ key: "save-error", label: error }] });
     sections.push({ key: "actions", rows: [
       { key: "tasks", label: "Open Tasks", run: () => router.push(tasksHref) },
