@@ -474,9 +474,11 @@ export class PodScheduledTasksClient {
   }
 
   async status(signal?: AbortSignal): Promise<ScheduledTasksStatus> {
+    // A cold Dev Sandbox can spend over a minute restoring the owner's journal.
+    // Bound the same read at both transport layers and preserve caller cancellation.
     const body = (await this.request(
       "tasks",
-      { method: "GET" },
+      { method: "GET", timeoutMs: resolveAppEnvironment() === "development" ? 120_000 : undefined },
       signal,
     )) as ScheduledTasksStatus;
     if (

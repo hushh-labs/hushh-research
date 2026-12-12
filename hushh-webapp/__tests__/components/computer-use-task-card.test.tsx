@@ -456,17 +456,25 @@ describe("private browser control", () => {
     await expect(client.organizeFile({ id: "b".repeat(32), name: "test" }, 2000, "request-id")).rejects.toThrow("SCHEDULE_RESPONSE_REFUSED");
   });
 
-  it("bounds a stalled scheduler response without retrying the installation or request", async () => {
+  it.each([
+    { environment: "dev", deadlineMs: 120_000 },
+    { environment: "uat", deadlineMs: 45_000 },
+  ])("bounds a stalled $environment scheduler read without retrying admission or the request", async ({ environment, deadlineMs }) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", environment);
     vi.useFakeTimers();
     try {
       api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod" });
       api.ownerPodRequest.mockImplementation(() => new Promise(() => undefined));
       const client = new PodScheduledTasksClient("owner");
       const result = expect(client.status()).rejects.toThrow("SCHEDULE_RESPONSE_UNCONFIRMED");
-      await vi.advanceTimersByTimeAsync(45_000);
+      await vi.advanceTimersByTimeAsync(deadlineMs - 1);
+      const signal = api.ownerPodRequest.mock.calls[0][1].signal;
+      expect(signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
       await result;
+      expect(api.getComputerUseAdmission).toHaveBeenCalledOnce();
       expect(api.ownerPodRequest).toHaveBeenCalledOnce();
-      expect(api.ownerPodRequest.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(signal.aborted).toBe(true);
     } finally { vi.useRealTimers(); }
   });
 
