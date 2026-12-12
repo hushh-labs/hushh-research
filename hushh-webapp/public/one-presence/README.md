@@ -6,12 +6,13 @@ message text or change agent decisions.
 
 | Activity | State | Video | Label in the header |
 | --- | --- | --- | --- |
-| No foreground work | `connected` | `video/idle.mp4` (turns right and left, rests facing front for 1 s before and after each turn) | Ready, or Connected |
+| No foreground work | `connected` | `video/idle.mp4` (turns right and left at 0.75 speed, rests facing front for 1.5 s before and after each turn) | Ready, or Connected |
 | The app has just opened | `connecting` | `video/connecting.mp4` (plays once, then hands over to idle) | Connecting |
 | Accepted turn preparing memory or waiting for a response | `thinking` | `video/thinking.mp4` (loops) | Thinking |
 | Tool, drafting, searching, checking or writing a reply | `working` | `video/working.mp4` (loops) | the specific job, for example Writing |
 | Voice speaking, or a reply that has just finished | `answering` | `video/answering.mp4` (loops) | Speaking, or Done |
 | Waiting on a helper such as Google sign-in | `waiting` | `video/waiting.mp4` (loops) | Waiting |
+| Something meaningful was just finished or built (rare) | `milestone` | `video/milestone.mp4` (2 s, plays once, then hands over to idle) | Done |
 
 The chat header and One Feed/Profile sheet receive the same presentation state
 from `AgentChatWorkspace`. This observes current work; it does not classify
@@ -20,9 +21,14 @@ is a job name, not a video: the video is the broad state and the label says
 what the job is. The header carries the one label. The transcript shows only
 three dots while a turn loads, so the same words never appear in both places.
 
-Each broad state is one pre-rendered MP4 loop on a white background. The
-reference stills (`compact/*.webp`, `*-hd.png`) are the poster of each video and
-the only artwork shown under reduced motion.
+Each broad state is one pre-rendered MP4 on a white background. The first frame
+of each clip, rendered from the clip itself (`poster/compact/<state>.png` at 256px for the header and `poster/<state>.png` at 720px for the profile sheet, lossless so the keying leaves no specks), is the
+poster of its video layer and the only artwork shown under reduced motion
+(`connecting` and `waiting` share the resting still, `milestone` the answering
+one). Because the poster is the clip's own frame, the hand-over from poster to
+video moves nothing, and no earlier picture of the mascot is ever shown while a
+clip loads. After replacing any clip, run
+`node scripts/design/build-one-presence-posters.mjs`.
 
 An open editor, completed draft, queued proposal or pending confirmation is
 not drafting. Draft activity comes from `EmailDraftCard`'s actual generation
@@ -49,11 +55,12 @@ a cold file never shows black or white.
 Each layer is `muted`, `playsInline`, `preload="auto"` and has no controls. The
 thinking, working, answering and waiting layers loop natively. The opening clip
 plays once. The idle clip turns right and left and starts and ends facing the
-person, so it rests on that first frame for 1 second (`restSec` in
+person, so it rests on that first frame for 1.5 seconds (`restSec` in
 `lib/motion/one-presence-motion.ts`) before the first turn and again after every
-turn, then plays again on its own timer. The end rest is the only pause at the
-loop point, so the mascot looks at the person for 1 second between turns, and
-hiding the surface cancels a pending rest. The clips are rendered on white and H.264 has no
+turn, then plays again on its own timer, at 0.75 speed (`rate`) so the turn is
+calmer without re-rendering the clip. The end rest is the only pause at the
+loop point, so the mascot looks at the person for 1.5 seconds between turns,
+and hiding the surface cancels a pending rest. The clips are rendered on white and H.264 has no
 alpha channel, so the surface paints nothing itself and applies one SVG filter
 (`one-presence-white-key`) to the finished frame: alpha falls from opaque to
 clear as the darkest channel of a pixel rises from 0.965 to 0.992 (the clips'
@@ -72,8 +79,32 @@ blank lead-in, so it fades in over the idle pose (400 ms) from its first
 non-blank frame instead of showing the blank frames, plays once, and the layer
 underneath is already idle when it ends. It never loops.
 
+## Milestone
+
+`milestone.mp4` is a 2 second star and nod. It is never looped, trimmed or
+re-timed, and it is rare by design: it plays only when something meaningful has
+just been finished or built, never for an ordinary answer, never while thinking,
+working or waiting, and never on an error.
+
+- **Trigger:** `emitOneMilestone` in `lib/agent/use-one-presence-moments.ts`,
+  called from a real completion, never from a timer or from reply text. Today
+  that is `recordPlanningOutcome` in `AgentChatWorkspace`, for the outcomes
+  `oneMilestoneKindForOutcome` accepts: a goal saved, or a file or schedule run
+  completed. Anything else can be added by mapping its typed outcome there.
+- **Guard:** a completion is ignored while one is playing and for 10 seconds
+  after it starts, and the same event never plays twice, so two completions at
+  once play once and milestones never stack or repeat.
+- **Presentation:** the header shows the clip and the label Done, and the
+  transcript shows nothing. It yields to thinking, working and answering, and it
+  wins over the ordinary Done pose. The clip fades in over whatever is showing
+  (180 ms), plays once, and crossfades back to idle when it ends.
+- **Missing clip:** if `milestone.mp4` cannot be loaded the avatar shows
+  `answering.mp4` with the same label, with no error and no blank box
+  (`ONE_PRESENCE_FALLBACK`).
+- **Reduced motion:** the answering still, and no video.
+
 Files are requested one at a time in idle time, starting with the visible pose,
-so opening the app never waits on six downloads. A pose that is not ready yet
+so opening the app never waits on seven downloads. A pose that is not ready yet
 waits at most 150 ms for its poster while the outgoing pose keeps moving. The
 latest state always wins, and a pose stays at least 320 ms once shown so quick
 back-and-forth activity never flickers. Nothing is requested until the
@@ -85,8 +116,10 @@ motion is off. Every layer pauses offscreen or in the background and rewinds to
 its first frame, so it restarts with no seek. `idle-backup.mp4` is the earlier
 resting clip, kept in case the idle loop point ever needs to change.
 
-The Rive files (`compact/*.riv`, `hd/*.riv`, `rive.wasm`) stay in the repository
-as the source of the stills but are no longer loaded by the app.
+The Rive files and the earlier stills (`compact/*`, `hd/*`, `*-hd.png`,
+`*.webp`) stay in the repository because the asset builder regenerates and
+checks them (`npm run verify:brand-assets`), but nothing in the app loads or
+shows them any more.
 
 The `hd/manifest.json` and `compact/manifest.json` files record the active asset
 hashes, source dimensions and motion parameters. The builder also emits the

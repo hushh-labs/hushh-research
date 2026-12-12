@@ -4,13 +4,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import NextImage from "next/image";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import {
+  ONE_PRESENCE_FALLBACK,
   ONE_PRESENCE_MOTION,
+  ONE_PRESENCE_ONE_SHOT,
   ONE_PRESENCE_STATES,
   ONE_PRESENCE_VIDEO,
+  onePresencePosterSrc,
   onePresenceVideoSrc,
   type OnePresenceState,
 } from "@/lib/motion/one-presence-motion";
-import { onePresenceFallback } from "./one-presence-fallback.generated";
 
 export { ONE_PRESENCE_STATES, type OnePresenceState };
 type Presentation = "compact" | "profile";
@@ -24,6 +26,7 @@ export function resolveOnePresenceState({
   done = false,
   waiting = false,
   connecting = false,
+  milestone = false,
 }: {
   working?: boolean;
   drafting: boolean;
@@ -35,26 +38,24 @@ export function resolveOnePresenceState({
   waiting?: boolean;
   /** The app has just opened and is connecting. */
   connecting?: boolean;
+  /** Something meaningful has just been finished or built: one celebration. */
+  milestone?: boolean;
 }): OnePresenceState {
   if (working || drafting) return "working";
   if (answering) return "answering";
   if (thinking) return "thinking";
+  if (milestone) return "milestone";
   if (done) return "answering";
   if (waiting) return "waiting";
   return connecting ? "connecting" : "connected";
 }
 
-// Static stills for reduced motion. `connecting` and `waiting` have no still of
-// their own; they share the resting pose.
-type StillKey = "connected" | "working" | "thinking" | "answering";
-const stillKey = (state: OnePresenceState): StillKey =>
-  state === "connecting" || state === "waiting" ? "connected" : state;
-const profilePortrait = {
-  connected: "/one-presence/profile-hd.png",
-  working: "/one-presence/drafting-hd.png",
-  thinking: "/one-presence/thinking-hd.png",
-  answering: "/one-presence/answering-hd.png",
-} satisfies Record<StillKey, string>;
+// Reduced motion shows the first frame of the pose's own clip as a still, so
+// there is one artwork everywhere and never an older picture of the mascot.
+// `connecting` and `waiting` share the resting pose, and `milestone` the
+// answering one, because their first frames are not a pose worth holding.
+const stillPose = (state: OnePresenceState): OnePresenceState =>
+  state === "connecting" || state === "waiting" ? "connected" : state === "milestone" ? "answering" : state;
 
 // Motion timings live in lib/motion/one-presence-motion.ts so crossfades and
 // minimum dwell stay configurable in one place.
@@ -63,7 +64,7 @@ const { fadeMs, connectingFadeInMs, posterWaitMs, minDwellMs, easing } = ONE_PRE
 // idle time after the visible pose has loaded, so opening the app never waits
 // on six downloads.
 const warmOrder: readonly OnePresenceState[] = [
-  "thinking", "working", "answering", "waiting", "connecting", "connected",
+  "thinking", "working", "answering", "waiting", "connecting", "connected", "milestone",
 ];
 
 // The clips are rendered on white, and H.264 has no alpha channel. This filter
@@ -185,13 +186,17 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
 }) {
   const surfaceRef = useRef<HTMLSpanElement>(null);
   const { reduced, active, known } = usePresenceMode(surfaceRef);
-  // `connecting` plays once; when it ends the resting pose takes over even
-  // while the caller still reports `connecting`.
-  const [connectingEnded, setConnectingEnded] = useState(false);
+  // `connecting` and `milestone` play once; when the clip ends the resting pose
+  // takes over even while the caller still reports that state.
+  const [endedOneShot, setEndedOneShot] = useState<OnePresenceState | null>(null);
   useEffect(() => {
-    if (state !== "connecting") setConnectingEnded(false);
-  }, [state]);
-  const target: OnePresenceState = state === "connecting" && connectingEnded ? "connected" : state;
+    if (state !== endedOneShot) setEndedOneShot(null);
+  }, [endedOneShot, state]);
+  // A clip that cannot be loaded shows its fallback pose instead.
+  const [unavailable, setUnavailable] = useState<readonly OnePresenceState[]>([]);
+  const handedOver: OnePresenceState = state === endedOneShot ? "connected" : state;
+  const fallback = ONE_PRESENCE_FALLBACK[handedOver];
+  const target: OnePresenceState = fallback && unavailable.includes(handedOver) ? fallback : handedOver;
 
   const [scene, setScene] = useState<Scene>(() => {
     // Opening starts from the resting pose underneath, so the blank lead-in of
@@ -214,7 +219,10 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
     setScene(scene => scene.ready.includes(pose) ? scene : { ...scene, ready: [...scene.ready, pose] });
   }, []);
   const markEnded = useCallback((pose: OnePresenceState) => {
-    if (pose === "connecting") setConnectingEnded(true);
+    if (ONE_PRESENCE_ONE_SHOT.includes(pose)) setEndedOneShot(pose);
+  }, []);
+  const markUnavailable = useCallback((pose: OnePresenceState) => {
+    setUnavailable(list => list.includes(pose) ? list : [...list, pose]);
   }, []);
 
   // Show the newest pose as soon as it is really moving. Every layer keeps
@@ -264,30 +272,25 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
     return whenIdle(() => setScene(scene => scene.loaded.includes(next) ? scene : { ...scene, loaded: [...scene.loaded, next] }));
   }, [active, loaded, reduced, scene.warm]);
 
-  const still = (pose: OnePresenceState) => {
-    const key = stillKey(pose);
-    return presentation === "compact" ? `/one-presence/compact/${key}.webp` : profilePortrait[key];
-  };
   const rootClass = `block relative isolate overflow-hidden ${className ?? "size-11 shrink-0 md:size-18"}`;
+  const keyed = { filter: `url(#${WHITE_KEY_ID})` };
 
   if (reduced) {
     // Reduced motion shows the static reference image, never the video.
     return (
-      <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}>
+      <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass} style={keyed}>
+        <WhiteKeyFilter />
         <span data-one-presence-artwork={target} data-one-presence-layer="current" className="absolute inset-0 size-full">
-          <span className="absolute inset-0 bg-contain bg-center bg-no-repeat" data-one-presence-fallback=""
-            style={{ backgroundImage: `url("${onePresenceFallback[stillKey(target)]}")` }} />
-          <NextImage src={still(target)} alt="" width={presentation === "compact" ? 320 : 1254}
-            height={presentation === "compact" ? 320 : 1254} unoptimized loading="eager" decoding="async"
-            className="absolute inset-0 size-full object-contain" />
+          <NextImage src={onePresencePosterSrc(stillPose(target), presentation)} alt="" width={presentation === "compact" ? 256 : 720}
+            height={presentation === "compact" ? 256 : 720} unoptimized
+            loading="eager" decoding="async" className="absolute inset-0 size-full object-contain" />
         </span>
       </span>
     );
   }
 
   return (
-    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}
-      style={{ filter: `url(#${WHITE_KEY_ID})` }}>
+    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass} style={keyed}>
       <WhiteKeyFilter />
       {ONE_PRESENCE_STATES.map(pose => {
         const isShown = pose === shown;
@@ -295,7 +298,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
         const running = active && (isShown || pose === target || underneath);
         return (
           <PresenceVideoLayer key={pose} pose={pose} src={known && loaded.includes(pose) ? onePresenceVideoSrc(pose) : undefined}
-            poster={still(pose)} play={running}
+            poster={isShown || pose === target ? onePresencePosterSrc(pose, presentation) : undefined} play={running}
             layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
             style={{
               opacity: isShown || underneath ? 1 : 0,
@@ -304,27 +307,28 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
               // opaque until it covers them.
               transition: isShown ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}` : "none",
             }}
-            onWarm={markWarm} onPresented={markPresented} onEnded={markEnded} />
+            onWarm={markWarm} onPresented={markPresented} onEnded={markEnded} onUnavailable={markUnavailable} />
         );
       })}
     </span>
   );
 }
 
-function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onPresented, onEnded }: {
+function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
   pose: OnePresenceState;
   src: string | undefined;
-  poster: string;
+  poster: string | undefined;
   play: boolean;
   layer: "current" | "incoming" | "parked";
   style: React.CSSProperties;
   onWarm: (pose: OnePresenceState) => void;
   onPresented: (pose: OnePresenceState) => void;
   onEnded: (pose: OnePresenceState) => void;
+  onUnavailable: (pose: OnePresenceState) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playing = useRef(false);
-  const { loop, startSec, restSec } = ONE_PRESENCE_VIDEO[pose];
+  const { loop, startSec, restSec, rate } = ONE_PRESENCE_VIDEO[pose];
   const latest = useRef({ onPresented });
   useLayoutEffect(() => { latest.current = { onPresented }; }, [onPresented]);
 
@@ -345,7 +349,10 @@ function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onP
     let cancelled = false;
     let cancelFrame: (() => void) | undefined;
     let restTimer: number | undefined;
-    const start = () => void Promise.resolve(video.play?.()).catch(() => undefined);
+    const start = () => {
+      if (rate) video.playbackRate = video.defaultPlaybackRate = rate;
+      void Promise.resolve(video.play?.()).catch(() => undefined);
+    };
     // Hold on the first frame, which faces the person, then play the clip.
     const rest = () => {
       window.clearTimeout(restTimer);
@@ -383,7 +390,7 @@ function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onP
       video.removeEventListener("ended", onPassEnded);
       video.removeEventListener("loadedmetadata", begin);
     };
-  }, [play, pose, restSec, startSec]);
+  }, [play, pose, rate, restSec, startSec]);
 
   return (
     <video ref={videoRef} src={src} poster={poster} muted loop={loop} playsInline preload="auto"
@@ -392,7 +399,7 @@ function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onP
       className="absolute inset-0 size-full bg-white object-contain" style={style}
       onLoadedMetadata={(event) => { if (!playing.current) rewind(event.currentTarget, startSec); }}
       onCanPlay={() => onWarm(pose)}
-      onError={() => onWarm(pose)}
+      onError={() => { onUnavailable(pose); onWarm(pose); }}
       onEnded={() => onEnded(pose)} />
   );
 }
