@@ -11,6 +11,7 @@ import { MailFollowupDocument } from "./mail-followup-document";
 import { MailLinkedText } from "./mail-linked-text";
 import { MailFollowupNextStep } from "./mail-followup-next-step";
 import { MailDraftRecipients } from "./mail-draft-recipients";
+import { MailDraftWait } from "./mail-draft-wait";
 import { MailDraftAttachments } from "./mail-draft-attachments";
 import { MailSmartReplies } from "./mail-smart-replies";
 import { MailTrackDialog } from "./mail-track-dialog";
@@ -27,7 +28,7 @@ import {
   evidenceSchema,
   followupSend,
 } from "@/lib/mail/mail-followup-model";
-import { MailFollowupsService, SendRefused, SendUnconfirmed, type DraftNotes, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
+import { MailFollowupsService, SendRefused, SendUnconfirmed, type DraftNotes, type DraftObligation, type DraftProgress, type KnownPromise } from "@/lib/services/mail-followups-service";
 import { usableSavedDraft } from "@/lib/mail/mail-draft-text";
 import { forgetAttempt, recallAttempt, rememberAttempt } from "@/lib/mail/mail-send-attempts";
 import { attemptWords, chosenFiles, sentFiles } from "@/lib/mail/mail-attachments";
@@ -133,6 +134,10 @@ export function MailFollowupsScreen({
   // The message as the writer produced it, so a suggestion never silently replaces the owner's edits.
   const generatedBody = useRef("");
   const [draftNotes, setDraftNotes] = useState<DraftNotes>({ missing: [], replyAllCc: [], suggestions: [] });
+  // What the pod really reports while a draft is written (stage and words so far), and whether the
+  // mailbox check that runs beside the writer is still out. Both only inform the wait.
+  const [draftProgress, setDraftProgress] = useState<DraftProgress>();
+  const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState("");
   const [box, setBox] = useState<FollowupMailbox>();
   const [items, setItems] = useState<TodoItem[]>([]);
@@ -514,6 +519,7 @@ export function MailFollowupsScreen({
     if (!box) return;
     setAsking(false);
     lastPrepare.current = { task, instruction };
+    setDraftProgress(undefined);
     void run(
       async (signal) => {
         const next = item.received;
@@ -538,10 +544,15 @@ export function MailFollowupsScreen({
                     (item.waiting_on === "owner" ? "Reply to this message: " : "Ask for this outstanding item: ") +
                       item.fulfilment,
                 writer.signal,
-                { onNotes: setDraftNotes, signer: ownerName },
+                {
+                  onNotes: setDraftNotes,
+                  signer: ownerName,
+                  onProgress: (progress) => { if (!signal.aborted) setDraftProgress(progress); },
+                },
               );
         // A cancelled or failed writer is reported only if its answer is the one being waited for.
         drafting?.catch(() => undefined);
+        setChecking(true);
         try {
           if (await check(task, signal)) {
             writer.abort();
@@ -552,6 +563,7 @@ export function MailFollowupsScreen({
           writer.abort();
           throw error;
         } finally {
+          setChecking(false);
           signal.removeEventListener("abort", stop);
         }
         if (mustReview) throw new Error("Review the received document first.");
@@ -837,6 +849,7 @@ export function MailFollowupsScreen({
     setNotice("");
     setPendingDraft({ sourceId: draftRequest.sourceId, title: draftRequest.title, expectation: draftRequest.expectation, known: draftRequest.known });
     setDraft(undefined);
+    setDraftProgress(undefined);
     setDraftNotes({ missing: [], replyAllCc: [], suggestions: [] });
     if (!onDraftSaved) setView("draft");
     // A draft already saved for this email is shown at once, with no model call.
@@ -852,6 +865,7 @@ export function MailFollowupsScreen({
           obligations: draftRequest.obligations,
           onNotes: setDraftNotes,
           signer: ownerName,
+          onProgress: (progress) => { if (!signal.aborted) setDraftProgress(progress); },
         }),
       (prepared) => {
         generatedBody.current = prepared.body;
@@ -942,10 +956,9 @@ export function MailFollowupsScreen({
           </div>
         </form>
       ) : preparing ? (
-        <div className={ui.skeleton} role="status" aria-label="Preparing your draft">
-          <i /><i /><i />
-          <p className={ui.progress}>Preparing your draft…</p>
-        </div>
+        <MailDraftWait progress={draftProgress} checking={checking} />
+      ) : onDraftSaved && !draft && !error && box && tasksReady && draftProgress ? (
+        <MailDraftWait progress={draftProgress} checking={checking} label="Preparing your reply" />
       ) : (busy || (!error && !(box && tasksReady))) && view !== "plan" && view !== "draft" ? (
         <p role="status" className={ui.progress}>{statusText}</p>
       ) : null}
