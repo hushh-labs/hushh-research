@@ -31,6 +31,11 @@ const SWIPE_COMMIT_PX = 84;
 const SWIPE_AXIS_LOCK_PX = 10;
 const WHEEL_IDLE_MS = 140;
 const HOLD_TO_CONFIRM_MS = 600;
+// A row with text on it (a region) is moved with a mouse only after the button is held this long, so a drag that
+// starts at once still selects the text as it always did.
+const GRAB_HOLD_MS = 350;
+// A press that starts on one of these belongs to the control, not to the row.
+const CONTROL_SELECTOR = "button, a[href], input, select, textarea, [role='button'], [role='link'], [contenteditable='true']";
 // Momentum can continue after a removed row leaves the list. The next row must not inherit its tail.
 let wheelCommitCooldownUntil = 0;
 
@@ -41,11 +46,17 @@ type Gesture = {
   dx: number;
   axis: "pending" | "horizontal" | "vertical";
   held: boolean;
+  /** The row follows the pointer. Always, except a mouse on a region, until it is held (see GRAB_HOLD_MS). */
+  grab: boolean;
 };
 
 /**
  * A row that opens when tapped and can be swiped to keep or remove. Keeping changes nothing: the row
  * slides back exactly as it was. Removing asks the caller, and only the caller changes the list.
+ *
+ * `region` is for a row that has its own buttons and text on it (a Recent update). It is a group, not one button:
+ * its controls keep their taps, its text can still be selected and copied (a mouse moves the row only after the
+ * button is held, a finger or pen moves it at once), and right-click is left to the browser.
  */
 export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   label,
@@ -55,22 +66,30 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   onKeep,
   removeDirection = "left",
   surfaceClassName,
+  className,
+  region = false,
+  testId,
   children,
 }: {
   /** What the row is, for assistive technology and the confirmation. */
   label: string;
   confirmTitle: string;
-  onOpen: () => void;
+  /** What a tap on the row does. A region has none: its own controls take the taps. */
+  onOpen?: () => void;
   onRemove: () => void | Promise<void>;
   onKeep?: () => void;
   removeDirection?: "left" | "right";
   surfaceClassName?: string;
+  /** For the row itself, the list item. */
+  className?: string;
+  region?: boolean;
+  testId?: string;
   children: ReactNode;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const rowRef = useRef<HTMLLIElement | null>(null);
-  const surfaceRef = useRef<HTMLButtonElement | null>(null);
+  const surfaceRef = useRef<HTMLElement | null>(null);
   const keepRevealRef = useRef<HTMLDivElement | null>(null);
   const removeRevealRef = useRef<HTMLDivElement | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
@@ -100,6 +119,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   const resetGesture = () => {
     clearHold();
     gestureRef.current = null;
+    if (surfaceRef.current) delete surfaceRef.current.dataset.grab;
     instant(false);
     paint(0);
   };
@@ -163,31 +183,58 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
     };
   }, [busy, removeSign]);
 
-  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (busy || event.isPrimary === false) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    // A press on one of the row's own controls is for that control.
+    if (region && event.target instanceof Element && event.target.closest(CONTROL_SELECTOR)) return;
     cancelWheelRef.current();
     suppressClickRef.current = false;
     // The native iOS edge gesture owns the first 28px of the viewport.
     if (event.pointerType === "touch" && event.clientX <= 28) return;
-    gestureRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dx: 0, axis: "pending", held: false };
+    const mouseOnText = region && event.pointerType === "mouse";
+    gestureRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dx: 0, axis: "pending", held: false, grab: !mouseOnText };
     clearHold();
-    holdTimerRef.current = setTimeout(() => {
+    const confirm = () => {
       const gesture = gestureRef.current;
       if (!gesture || gesture.axis !== "pending") return;
       gesture.held = true;
       suppressClickRef.current = true;
       setConfirmOpen(true);
-    }, HOLD_TO_CONFIRM_MS);
+    };
+    if (!mouseOnText) {
+      holdTimerRef.current = setTimeout(confirm, HOLD_TO_CONFIRM_MS);
+      return;
+    }
+    // Held still with the mouse: the row is picked up. Moved before that: the text is being selected, not the row.
+    const pointerId = event.pointerId;
+    holdTimerRef.current = setTimeout(() => {
+      const gesture = gestureRef.current;
+      if (!gesture || gesture.axis !== "pending" || gesture.pointerId !== pointerId) return;
+      gesture.grab = true;
+      surfaceRef.current?.setAttribute("data-grab", "");
+      window.getSelection()?.removeAllRanges();
+      try {
+        surfaceRef.current?.setPointerCapture?.(pointerId);
+      } catch {
+        // The row still follows the pointer while it is over it.
+      }
+      holdTimerRef.current = setTimeout(confirm, HOLD_TO_CONFIRM_MS - GRAB_HOLD_MS);
+    }, GRAB_HOLD_MS);
   };
 
-  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const gesture = gestureRef.current;
     if (!gesture || gesture.pointerId !== event.pointerId || gesture.held) return;
     const deltaX = event.clientX - gesture.startX;
     const deltaY = event.clientY - gesture.startY;
     if (gesture.axis === "pending") {
       if (Math.hypot(deltaX, deltaY) < SWIPE_AXIS_LOCK_PX) return;
+      // Moved before the row was picked up: the owner is selecting text. The row stays where it is.
+      if (!gesture.grab) {
+        resetGesture();
+        return;
+      }
       clearHold();
       gesture.axis = Math.abs(deltaX) > Math.abs(deltaY) ? "horizontal" : "vertical";
       if (gesture.axis === "vertical") return;
@@ -203,7 +250,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
     paint(gesture.dx);
   };
 
-  const onPointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const onPointerUp = (event: ReactPointerEvent<HTMLElement>) => {
     const gesture = gestureRef.current;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     const { axis, dx, held } = gesture;
@@ -225,7 +272,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   };
 
   return (
-    <li ref={rowRef} className={styles.row} data-swipe-direction={removeDirection} data-no-route-swipe="">
+    <li ref={rowRef} className={`${styles.row} ${className ?? ""}`} data-swipe-direction={removeDirection} data-no-route-swipe="" data-testid={testId}>
       <div ref={keepRevealRef} aria-hidden="true" style={{ opacity: 0 }} className={`${styles.reveal} ${styles.keep}`} data-align={removeDirection === "left" ? "start" : "end"} data-slot="swipe-keep">
         <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 12.5 5 5 10-11" /></svg>
         Keep
@@ -234,40 +281,64 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
         Remove
         <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </div>
-      <button
-        ref={surfaceRef}
-        type="button"
-        disabled={busy}
-        aria-label={label}
-        aria-describedby={hintId}
-        aria-keyshortcuts="Delete Backspace"
-        className={`${styles.surface} ${surfaceClassName ?? ""}`}
-        style={{ transform: "translate3d(0px,0,0)" }}
-        onClick={(event) => {
-          if (suppressClickRef.current) {
-            suppressClickRef.current = false;
+      {region ? (
+        <div
+          ref={surfaceRef as React.RefObject<HTMLDivElement | null>}
+          role="group"
+          aria-label={label}
+          aria-describedby={hintId}
+          aria-keyshortcuts="Delete Backspace"
+          className={`${styles.surface} ${styles.region} ${surfaceClassName ?? ""}`}
+          style={{ transform: "translate3d(0px,0,0)" }}
+          onKeyDown={(event) => {
+            if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
+            if (event.key !== "Delete" && event.key !== "Backspace") return;
             event.preventDefault();
-            return;
-          }
-          onOpen();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") suppressClickRef.current = false;
-          if (event.key !== "Delete" && event.key !== "Backspace") return;
-          event.preventDefault();
-          setConfirmOpen(true);
-        }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerCancel}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          setConfirmOpen(true);
-        }}
-      >
-        {children}
-      </button>
+            setConfirmOpen(true);
+          }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+        >
+          {children}
+        </div>
+      ) : (
+        <button
+          ref={surfaceRef as React.RefObject<HTMLButtonElement | null>}
+          type="button"
+          disabled={busy}
+          aria-label={label}
+          aria-describedby={hintId}
+          aria-keyshortcuts="Delete Backspace"
+          className={`${styles.surface} ${surfaceClassName ?? ""}`}
+          style={{ transform: "translate3d(0px,0,0)" }}
+          onClick={(event) => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              event.preventDefault();
+              return;
+            }
+            onOpen?.();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") suppressClickRef.current = false;
+            if (event.key !== "Delete" && event.key !== "Backspace") return;
+            event.preventDefault();
+            setConfirmOpen(true);
+          }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setConfirmOpen(true);
+          }}
+        >
+          {children}
+        </button>
+      )}
       <span id={hintId} className={styles.hint}>
         Swipe {removeDirection} to remove, swipe {removeDirection === "left" ? "right" : "left"} to keep, or press and hold to confirm removal.
       </span>

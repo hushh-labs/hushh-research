@@ -148,26 +148,12 @@ describe("Follow-ups board", () => {
 });
 
 describe("the board and the Overview do not contradict each other", () => {
-  it("says in one line why the board counts fewer than the Overview, when the Overview lists more", () => {
-    render(<MailFollowupsBoard tasks={[]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} overviewCount={26} />);
+  it("does not explain how its count differs from the Overview", () => {
+    render(<MailFollowupsBoard tasks={[]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
     expect(screen.getByText("0 need you · 0 waiting")).toBeVisible();
-    expect(screen.getByTestId("followups-overview-note")).toHaveTextContent(
-      "Overview lists 26 that need you. This board shows only the conversations you track or have started a reply to.",
-    );
-  });
-
-  it("uses the singular for one", () => {
-    render(<MailFollowupsBoard tasks={[]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} overviewCount={1} />);
-    expect(screen.getByTestId("followups-overview-note")).toHaveTextContent("Overview lists 1 that needs you.");
-  });
-
-  it("says nothing when the Overview lists none, or its count is not known yet", () => {
-    const { rerender } = render(
-      <MailFollowupsBoard tasks={tasks} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} overviewCount={0} />,
-    );
     expect(screen.queryByTestId("followups-overview-note")).toBeNull();
-    rerender(<MailFollowupsBoard tasks={tasks} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
-    expect(screen.queryByTestId("followups-overview-note")).toBeNull();
+    expect(screen.queryByText(/Overview lists/)).toBeNull();
+    expect(screen.queryByText(/This board shows only/)).toBeNull();
   });
 });
 
