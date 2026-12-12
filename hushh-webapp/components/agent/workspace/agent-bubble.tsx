@@ -280,6 +280,7 @@ type AgentBubbleProps = {
   allowNativeFinanceActions?: boolean;
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
+  onA2uiFollowUpPrompt?: (prompt: string) => void;
   onMailQuickAction?: (prompt: string) => void;
   onRefreshClient?: () => void;
   /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
@@ -376,6 +377,7 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onRetryMemorySave) === Boolean(next.onRetryMemorySave) &&
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
+    Boolean(prev.onA2uiFollowUpPrompt) === Boolean(next.onA2uiFollowUpPrompt) &&
     Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
     Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
@@ -425,6 +427,7 @@ export const AgentBubble = memo(function AgentBubble({
   allowNativeFinanceActions,
   allowFinancePreviewStart = false,
   onConfirmFinanceAnalysis,
+  onA2uiFollowUpPrompt,
   onMailQuickAction,
   onRefreshClient,
   showAgentTrace = true,
@@ -841,7 +844,7 @@ export const AgentBubble = memo(function AgentBubble({
       conversationId,
       messageId: message.id,
       vaultAccess,
-      onFollowUpPrompt: onMailQuickAction,
+      onFollowUpPrompt: onA2uiFollowUpPrompt ?? onMailQuickAction,
       onContinueConnector: connectorContinuation
         ? (provider) => {
             connectorContinuation.continueAfterConnectorSync(
@@ -946,6 +949,7 @@ export const AgentBubble = memo(function AgentBubble({
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
               onA2uiSurfaceAction={handleA2uiSurfaceAction}
+              onA2uiFollowUpPrompt={onA2uiFollowUpPrompt}
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}

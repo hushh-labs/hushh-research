@@ -40,11 +40,20 @@ steps:
             exit 1
           fi
         }
-        require_non_negative_int "_CLOUD_RUN_MIN_INSTANCES" "${_CLOUD_RUN_MIN_INSTANCES}"
+        min_instances_raw="${_CLOUD_RUN_MIN_INSTANCES}"
+        min_instances_service="$${min_instances_raw%%:*}"
+        if [[ "$${min_instances_raw}" == *:* ]]; then
+          min_instances_revision="$${min_instances_raw#*:}"
+          if [[ "$${min_instances_revision}" != "0" && "$${min_instances_revision}" != "1" ]]; then
+            echo "_CLOUD_RUN_MIN_INSTANCES revision minScale must be 0 or 1, got '$${min_instances_revision}'." >&2
+            exit 1
+          fi
+        fi
+        require_non_negative_int "_CLOUD_RUN_MIN_INSTANCES" "$${min_instances_service}"
         require_positive_int "_CLOUD_RUN_MAX_INSTANCES" "${_CLOUD_RUN_MAX_INSTANCES}"
         require_positive_int "_CLOUD_RUN_CONCURRENCY" "${_CLOUD_RUN_CONCURRENCY}"
         require_positive_int "_CLOUD_RUN_TIMEOUT_SECONDS" "${_CLOUD_RUN_TIMEOUT_SECONDS}"
-        if [[ "${_CLOUD_RUN_MAX_INSTANCES}" -lt "${_CLOUD_RUN_MIN_INSTANCES}" ]]; then
+        if [[ "${_CLOUD_RUN_MAX_INSTANCES}" -lt "$${min_instances_service}" ]]; then
           echo "_CLOUD_RUN_MAX_INSTANCES must be greater than or equal to _CLOUD_RUN_MIN_INSTANCES." >&2
           exit 1
         fi
