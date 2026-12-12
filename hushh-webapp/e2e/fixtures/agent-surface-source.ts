@@ -368,7 +368,7 @@ export const AGENT_SURFACE_SOURCE = {
             kind: "image",
             containerClass: one(
               read("components/agent/one-presence-avatar.tsx"),
-              /data-one-presence-state=\{state\} className=\{`([^$]+)\$\{className/,
+              /const rootClass = `([^$]+)\$\{className/,
               "One presence surface classes",
               "components/agent/one-presence-avatar.tsx",
             )[1] + one(
@@ -379,7 +379,7 @@ export const AGENT_SURFACE_SOURCE = {
             )[1],
             className: one(
               read("components/agent/one-presence-avatar.tsx"),
-              /unoptimized loading="eager" decoding="async" className="([^"]+)"/,
+              /unoptimized loading="eager" decoding="async"\s+className="([^"]+)"/,
               "One presence image sizing",
               "components/agent/one-presence-avatar.tsx",
             )[1],
