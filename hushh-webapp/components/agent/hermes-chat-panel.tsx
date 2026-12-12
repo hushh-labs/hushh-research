@@ -15,7 +15,6 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { readNativeAdkTurn } from "@/lib/a2ui/native-adk-visual-stream";
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 import { Check, Copy, Loader2, Send, StopSquare } from "@/components/icons";
-import { Button } from "@/components/ui/button";
 
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { CHAT_WELCOME_COPY_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
@@ -36,7 +35,7 @@ import {
   type PuppyLink,
   type PuppyStatus,
 } from "@/lib/services/puppy-one-service";
-import { PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
+import { ConnectionRetryControls, PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
 import { clearPuppySetupTiming, markPuppyFirstLocalText } from "@/lib/agent/puppy-setup-timing";
 import { cn } from "@/lib/utils";
 import { PuppyLocalControls } from "@/components/agent/puppy-local-controls";
@@ -765,41 +764,6 @@ function PuppyLinkEmptyState({
   );
 }
 
-function ConnectionRetryControls({
-  checkingConnection,
-  checkNote,
-  onCheckConnection,
-  trustedDevices,
-}: {
-  checkingConnection: boolean;
-  checkNote: string;
-  onCheckConnection: () => void;
-  trustedDevices: ReactNode;
-}) {
-  return (
-    <>
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={checkingConnection}
-          onClick={onCheckConnection}
-        >
-          {checkingConnection ? <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden /> : null}
-          {checkingConnection ? "Checking…" : "Check connection"}
-        </Button>
-        {trustedDevices}
-      </div>
-      {checkNote ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          {checkNote}
-        </p>
-      ) : null}
-    </>
-  );
-}
-
 function PuppyLinkCopy({
   link,
   trustedDevicesHref,
@@ -889,24 +853,10 @@ function PuppyLinkCopy({
     );
   }
 
-  if (link?.state === "unlinked") {
+  if (link?.state === "unlinked" || link?.state === "revoked") {
     return (
       <PuppyPairingCard
-        mode="unlinked"
-        trackSetupTiming={trackSetupTiming}
-        timingScopeKey={timingScopeKey}
-        checking={checkingConnection}
-        checkNote={checkNote}
-        onCheckConnection={onCheckConnection}
-        trustedDevicesLink={trustedDevices}
-      />
-    );
-  }
-
-  if (link?.state === "revoked") {
-    return (
-      <PuppyPairingCard
-        mode="revoked"
+        mode={link.state}
         trackSetupTiming={trackSetupTiming}
         timingScopeKey={timingScopeKey}
         checking={checkingConnection}
@@ -918,11 +868,13 @@ function PuppyLinkCopy({
   }
 
   return (
-    <PuppyPairingCard
-      mode="unavailable"
-      checking={checkingConnection}
-      checkNote={checkNote}
-      onCheckConnection={onCheckConnection}
-    />
+    <div className="space-y-3">
+      <p>Couldn&apos;t check your Puppy One link right now.</p>
+      <ConnectionRetryControls
+        checkingConnection={checkingConnection}
+        checkNote={checkNote}
+        onCheckConnection={onCheckConnection}
+      />
+    </div>
   );
 }

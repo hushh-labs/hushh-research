@@ -6,8 +6,10 @@ import type { TrustedDevicesModel } from "@/components/profile/use-trusted-devic
 
 function makeModel(overrides: Partial<TrustedDevicesModel> = {}): TrustedDevicesModel {
   return {
+    testPuppyRelay: vi.fn(),
+    showPuppyAccess: vi.fn(() => false),
     puppyAccess: {},
-    byocReady: false,
+    puppyReady: false,
     changingPuppy: null,
     puppyNotice: "",
     pendingPuppyWithdrawal: [],

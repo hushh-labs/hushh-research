@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 
 export const PUPPY_CONNECT_COMMAND = "/hussh-one connect";
 
-type PairingMode = "unlinked" | "revoked" | "unavailable";
+type PairingMode = "unlinked" | "revoked";
 
 /**
  * Shared pairing card for unlinked or revoked Puppy surfaces.
@@ -29,7 +29,7 @@ export function PuppyPairingCard({
   mode: PairingMode;
   checking?: boolean;
   checkNote?: string;
-  onCheckConnection?: () => void;
+  onCheckConnection: () => void;
   trustedDevicesLink?: ReactNode;
   trackSetupTiming?: boolean;
   timingScopeKey?: string;
@@ -38,40 +38,10 @@ export function PuppyPairingCard({
   const { copied, copy: handleCopyCommand } = useCopyConfirmation(PUPPY_CONNECT_COMMAND);
 
   useEffect(() => {
-    if (trackSetupTiming && (mode === "unlinked" || mode === "revoked")) {
+    if (trackSetupTiming) {
       markPuppySetupStarted(timingScopeKey);
     }
   }, [mode, timingScopeKey, trackSetupTiming]);
-
-  if (mode === "unavailable") {
-    return (
-      <div className={cn("space-y-3", className)}>
-        <p>Couldn&apos;t check your Puppy One link right now.</p>
-        {onCheckConnection ? (
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={checking}
-              onClick={onCheckConnection}
-            >
-              {checking ? <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden /> : null}
-              {checking ? "Checking…" : "Check connection"}
-            </Button>
-            {trustedDevicesLink}
-          </div>
-        ) : trustedDevicesLink ? (
-          <p>{trustedDevicesLink}</p>
-        ) : null}
-        {checkNote ? (
-          <p role="status" className="text-xs text-muted-foreground">
-            {checkNote}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
 
   const inlineCommand = (
     <button
@@ -104,26 +74,11 @@ export function PuppyPairingCard({
         </p>
       )}
 
-      {onCheckConnection ? (
-        <div className="flex items-center justify-center">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={checking}
-            onClick={onCheckConnection}
-          >
-            {checking ? <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden /> : null}
-            {checking ? "Checking…" : "Check connection"}
-          </Button>
-        </div>
-      ) : null}
-
-      {checkNote ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          {checkNote}
-        </p>
-      ) : null}
+      <ConnectionRetryControls
+        checkingConnection={checking}
+        checkNote={checkNote}
+        onCheckConnection={onCheckConnection}
+      />
 
       <p className="text-xs text-muted-foreground">
         When pinned to this Mac, answers run locally and never fall back to cloud models.
@@ -145,5 +100,40 @@ export function PuppyPairingCard({
         </p>
       ) : null}
     </div>
+  );
+}
+
+export function ConnectionRetryControls({
+  checkingConnection,
+  checkNote,
+  onCheckConnection,
+  trustedDevices,
+}: {
+  checkingConnection: boolean;
+  checkNote: string;
+  onCheckConnection: () => void;
+  trustedDevices?: ReactNode;
+}) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={checkingConnection}
+          onClick={onCheckConnection}
+        >
+          {checkingConnection ? <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden /> : null}
+          {checkingConnection ? "Checking…" : "Check connection"}
+        </Button>
+        {trustedDevices}
+      </div>
+      {checkNote ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {checkNote}
+        </p>
+      ) : null}
+    </>
   );
 }
