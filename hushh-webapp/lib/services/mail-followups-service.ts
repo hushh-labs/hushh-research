@@ -130,9 +130,22 @@ const draftMemory = (() => {
     },
   };
 })();
+/**
+ * What the pod really did so far for one draft: the stage it is in, the words the writer has produced
+ * (replaced, never appended, when a repair writes again), and, once ready, where the pod's time went.
+ */
+export type DraftProgress = {
+  stage: "reading" | "writing" | "reviewing" | "ready";
+  /** The writer is writing again after the first attempt broke a rule. */
+  again: boolean;
+  text: string;
+  ms?: { reading?: number; firstWords?: number; firstWrite?: number; total?: number };
+};
 type DraftExtra = {
   obligations?: DraftObligation[];
   onNotes?: (notes: DraftNotes) => void;
+  /** Hears each real stage and the words so far. Only ever informs the screen. */
+  onProgress?: (progress: DraftProgress) => void;
   replyAll?: boolean;
   /** The owner's own account name, for the sign-off. The pod uses it only if it is a real name. */
   signer?: string;
@@ -145,8 +158,13 @@ function draftKey(box: FollowupMailbox, source: string, expectation: string, ext
   return JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? ""]);
 }
 
-/** Drafts the owner's reaching for a Draft button started early, by the same key a click uses. */
-const draftsAhead = new Map<string, Promise<WrittenDraft>>();
+/**
+ * Drafts the owner's reaching for a Draft button started early, by the same key a click uses. A click
+ * that lands while one is being written listens to the same progress, so it sees the words appear
+ * from where they are, not from the start.
+ */
+type DraftAhead = { work: Promise<WrittenDraft>; last?: DraftProgress; listeners: Set<(progress: DraftProgress) => void> };
+const draftsAhead = new Map<string, DraftAhead>();
 const MAX_DRAFTS_AHEAD = 2;
 
 /** The answer of a shared request, or this caller's own cancellation, whichever comes first. */
@@ -162,6 +180,7 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 const OLDER_POD_MEMORY_MS = 10 * 60_000;
+const DRAFT_FAILED = "Couldn’t prepare this draft. Try again.";
 
 function mailFollowupsClient() {
   async function responseFor(
@@ -220,6 +239,71 @@ function mailFollowupsClient() {
     account,
     connection,
   });
+  /**
+   * One draft request. A pod that streams answers with stages and words as they happen, ending with the
+   * same answer a plain request returns; an older pod answers plainly and the wait shows no words.
+   */
+  async function readDraft<T>(
+    body: object,
+    schema: z.ZodType<T>,
+    signal: AbortSignal,
+    onProgress?: (progress: DraftProgress) => void,
+  ): Promise<T> {
+    const response = await responseFor("draft", body, signal, true);
+    if (!response.headers?.get("content-type")?.startsWith("text/event-stream")) {
+      const plain = schema.parse(await response.json());
+      signal.throwIfAborted();
+      return plain;
+    }
+    if (!response.body) throw new Error(DRAFT_FAILED);
+    const reader = response.body.getReader();
+    const cancelRead = () => { void reader.cancel().catch(() => undefined); };
+    signal.addEventListener("abort", cancelRead, { once: true });
+    const decoder = new TextDecoder();
+    let tail = "";
+    let progress: DraftProgress = { stage: "reading", again: false, text: "" };
+    try {
+      signal.throwIfAborted();
+      for (;;) {
+        const part = await reader.read();
+        signal.throwIfAborted();
+        if (part.done) throw new Error(DRAFT_FAILED);
+        const parsed = parseSSEBlocks(decoder.decode(part.value, { stream: true }), tail);
+        tail = parsed.remainder;
+        for (const frame of parsed.events) {
+          const wire = JSON.parse(frame.data);
+          if (frame.event === "error") {
+            if (["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(wire.code)) {
+              notifyMailGrantsChanged("recheck");
+              throw new Error("Mailbox access changed. Check your connection.");
+            }
+            if (wire.code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE") throw new Error("The AI service couldn’t authorize this draft. Try again.");
+            throw new Error(DRAFT_FAILED);
+          }
+          if (frame.event === "stage" && ["reading", "writing", "reviewing", "ready"].includes(wire.stage)) {
+            progress = {
+              ...progress,
+              stage: wire.stage,
+              again: wire.stage === "writing" ? wire.again === true : progress.again,
+              ...(wire.stage === "ready" && wire.ms && typeof wire.ms === "object" ? { ms: wire.ms } : {}),
+            };
+            onProgress?.(progress);
+          } else if (frame.event === "text" && typeof wire.text === "string") {
+            progress = { ...progress, text: wire.text };
+            onProgress?.(progress);
+          } else if (frame.event === "draft") {
+            const answer = schema.parse(wire);
+            signal.throwIfAborted();
+            return answer;
+          }
+        }
+      }
+    } finally {
+      signal.removeEventListener("abort", cancelRead);
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
+  }
   /** Asks the writer for one draft and remembers it; the same for a click and for reaching ahead. */
   async function produceDraft(
     box: FollowupMailbox,
@@ -258,11 +342,11 @@ function mailFollowupsClient() {
     try {
       // An older pod refuses fields it does not know; the draft is then asked for as it always was,
       // and that is remembered for a while so mixed revisions never cost the owner a failed draft.
-      result = await read("draft", Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal);
+      result = await readDraft(Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal, extra.onProgress);
     } catch (error) {
       if (!(error instanceof OlderPodRefusedRequest) || Date.now() < olderPodUntil) throw error;
       olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
-      result = await read("draft", { ...selection(box), source, expectation }, answer, signal);
+      result = await readDraft({ ...selection(box), source, expectation }, answer, signal, extra.onProgress);
     }
     const notes = { missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] };
     // The email asked the owner to pass this on: the message is for that person, composed to the address
@@ -528,6 +612,7 @@ function mailFollowupsClient() {
       const memoKey = draftKey(box, source, expectation, extra);
       const remembered = extra.fresh ? undefined : draftMemory.recall(memoKey);
       if (remembered) {
+        extra.onProgress?.({ stage: "ready", again: false, text: remembered.draft.body });
         extra.onNotes?.(remembered.notes);
         return remembered.draft;
       }
@@ -535,9 +620,18 @@ function mailFollowupsClient() {
       // one instead of asking again. Cancelling this click never cancels it; the next click can still use it.
       const ahead = extra.fresh ? undefined : draftsAhead.get(memoKey);
       if (ahead) {
-        const value = await untilAborted(ahead, signal);
-        extra.onNotes?.(value.notes);
-        return { ...value.draft };
+        const listener = extra.onProgress;
+        if (listener) {
+          if (ahead.last) listener(ahead.last);
+          ahead.listeners.add(listener);
+        }
+        try {
+          const value = await untilAborted(ahead.work, signal);
+          extra.onNotes?.(value.notes);
+          return { ...value.draft };
+        } finally {
+          if (listener) ahead.listeners.delete(listener);
+        }
       }
       const value = await produceDraft(box, source, expectation, signal, extra, memoKey);
       extra.onNotes?.(value.notes);
@@ -548,14 +642,21 @@ function mailFollowupsClient() {
      * It only ever writes a draft (nothing is sent or saved), asks for at most two at once, never asks
      * twice for the same email and ask, and its failure is silent: the click asks again as it always did.
      */
-    draftAhead: (box: FollowupMailbox, source: string, expectation: string, extra: Omit<DraftExtra, "onNotes" | "fresh"> = {}) => {
+    draftAhead: (box: FollowupMailbox, source: string, expectation: string, extra: Omit<DraftExtra, "onNotes" | "onProgress" | "fresh"> = {}) => {
       const memoKey = draftKey(box, source, expectation, extra);
       if (draftMemory.recall(memoKey) || draftsAhead.has(memoKey) || draftsAhead.size >= MAX_DRAFTS_AHEAD) return;
       const controller = new AbortController();
-      const run = produceDraft(box, source, expectation, controller.signal, extra, memoKey);
-      draftsAhead.set(memoKey, run);
-      const finish = () => { if (draftsAhead.get(memoKey) === run) draftsAhead.delete(memoKey); };
-      run.then(finish, finish);
+      const entry: DraftAhead = { work: undefined as unknown as Promise<WrittenDraft>, listeners: new Set() };
+      entry.work = produceDraft(box, source, expectation, controller.signal, {
+        ...extra,
+        onProgress: (progress) => {
+          entry.last = progress;
+          for (const listen of entry.listeners) listen(progress);
+        },
+      }, memoKey);
+      draftsAhead.set(memoKey, entry);
+      const finish = () => { if (draftsAhead.get(memoKey) === entry) draftsAhead.delete(memoKey); };
+      entry.work.then(finish, finish);
     },
     /** Forget what was written for this email, so the next draft asks the writer again (after a send). */
     forgetDrafts: (source: string) => draftMemory.forget(source),
