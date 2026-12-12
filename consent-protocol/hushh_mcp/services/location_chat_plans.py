@@ -8,7 +8,7 @@ import math
 import os
 from contextlib import nullcontext
 from datetime import datetime, timedelta
-from typing import Any, Literal, get_args
+from typing import Any, Literal, cast, get_args
 from uuid import UUID
 
 from hushh_mcp.operons.location.policy import (
@@ -706,7 +706,8 @@ class LocationChatPlanService:
         return self._project(self._read(user_id, plan_id))
 
     def for_origin(self, *, user_id: str, origin_id: str) -> list[dict[str, Any]]:
-        return self.for_origin_page(user_id=user_id, origin_id=origin_id)["plans"]
+        page = self.for_origin_page(user_id=user_id, origin_id=origin_id)
+        return cast(list[dict[str, Any]], page["plans"])
 
     def for_origin_page(
         self, *, user_id: str, origin_id: str, cursor: str | None = None
@@ -812,7 +813,9 @@ class LocationChatPlanService:
             owner, recipient = (user_id, person) if grant_direction_out else (person, user_id)
             pair_guard = (
                 self.location._key_bound_writer_guard(
-                    owner_user_id=owner, recipient_user_id=recipient
+                    owner_user_id=owner,
+                    recipient_user_id=recipient,
+                    lock_owner_settings=action in {"ask", "ask_extension"},
                 )
                 if action not in {"view", "decline"}
                 else nullcontext()
@@ -961,18 +964,6 @@ class LocationChatPlanService:
                 enforce_peer_eligibility=True,
                 _reviewed_grant=grant or {},
                 _reviewed_circle_id=terms["circleId"],
-            )
-            binding = {
-                "requestRevision": request["requestRevision"],
-                "grantExpiresAt": terms["currentExpiresAt"],
-                "circleId": terms["circleId"],
-            }
-            self.location._execute_one(
-                """UPDATE one_location_access_requests SET metadata =
-                     COALESCE(metadata, '{}'::jsonb)
-                     || jsonb_build_object('chat_plan_binding', CAST(:binding AS JSONB))
-                WHERE id = CAST(:request_id AS UUID) AND requester_user_id = :user_id""",
-                {"binding": json.dumps(binding), "request_id": request["id"], "user_id": user_id},
             )
             return {"requestId": request["id"], "grantId": request.get("extendsGrantId")}
         if action == "view":
