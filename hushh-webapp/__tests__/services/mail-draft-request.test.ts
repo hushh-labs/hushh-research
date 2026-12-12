@@ -66,6 +66,40 @@ describe("a draft where the owner takes over", () => {
   });
 });
 
+describe("a draft for the person who must act", () => {
+  it("is marked as a message to that person, with the address the pod found, and is not a reply", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => Response.json({
+      to: "raj@example.test", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", cc: [], reply_all_cc: [],
+      delegate: { name: "Raj", found: true },
+    }));
+    const draft = await MailFollowupsService.draft(box, sid("d1"), "Reply", signal(), { replyAll: true });
+    expect(draft).toMatchObject({ to: "raj@example.test", delegate: true, cc: [] });
+    expect(draft).not.toHaveProperty("replyAll");
+  });
+
+  it("has no address when none was found, says so in its notes, and is still shown", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => Response.json({
+      to: "", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", cc: [], reply_all_cc: [],
+      delegate: { name: "Raj", found: false }, missing: ["I could not find Raj's email address in this conversation or your mailbox."],
+    }));
+    let notes: { missing: string[] } | undefined;
+    const draft = await MailFollowupsService.draft(box, sid("d2"), "Reply", signal(), { onNotes: (n) => { notes = n; } });
+    expect(draft).toMatchObject({ to: "", delegate: true });
+    expect(notes?.missing[0]).toMatch(/could not find Raj's email address/);
+  });
+
+  it("asks the pod for a new one only when the owner chose to write a new draft", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => written());
+    await MailFollowupsService.draft(box, sid("d3"), "Reply", signal(), {});
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).not.toHaveProperty("fresh");
+    await MailFollowupsService.draft(box, sid("d3"), "Reply", signal(), { fresh: true });
+    expect(JSON.parse(String(pod.mock.calls[1]![1]!.body)).fresh).toBe(true);
+  });
+});
+
 describe("a draft started when the owner reaches for Draft", () => {
   const later = () => new Promise((resolve) => setTimeout(resolve, 0));
 

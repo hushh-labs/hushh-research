@@ -71,6 +71,8 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
       replyAll: z.boolean().optional(),
       /** Someone handed the conversation to the owner: the reply goes to the person waiting, re-read from the email when sent. */
       handOver: z.boolean().optional(),
+      /** The email asked the owner to pass this on: composed to that person, never a reply to the sender. */
+      delegate: z.boolean().optional(),
       /** When the writer produced this text, so an old draft is never mistaken for a fresh one. */
       draftedAt: z.string().datetime().optional(),
       /** Files the owner attached: named here by digest only. The pod holds the bytes until it is sent. */
