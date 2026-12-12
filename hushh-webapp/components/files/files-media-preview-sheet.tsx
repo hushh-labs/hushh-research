@@ -54,7 +54,7 @@ export type MediaPreviewKind =
   | "code"
   | "binary";
 
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp", "svg"]);
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp"]);
 const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v"]);
 const AUDIO_EXTS = new Set(["mp3", "wav", "m4a", "ogg", "flac", "aac"]);
 const CSV_EXTS = new Set(["csv", "tsv"]);
@@ -107,7 +107,8 @@ export function classifyMediaPreviewKind(
   const mime = (mimeType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
 
   if (ext === "pdf" || mime === "application/pdf") return "pdf";
-  if (IMAGE_EXTS.has(ext) || mime.startsWith("image/")) {
+  const isRawSvg = ext === "svg" || mime === "image/svg+xml";
+  if (!isRawSvg && (IMAGE_EXTS.has(ext) || mime.startsWith("image/"))) {
     return "image";
   }
   if (VIDEO_EXTS.has(ext) || mime.startsWith("video/")) return "video";

@@ -121,11 +121,15 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
         current.scrim.dataset.agentHistoryPreview = "true";
         delete current.panel.dataset.agentHistorySettle;
         delete current.scrim.dataset.agentHistorySettle;
+        current.panel.style.transition = "none";
+        current.scrim.style.transition = "none";
       } else {
         delete current.panel.dataset.agentHistoryPreview;
         delete current.scrim.dataset.agentHistoryPreview;
         current.panel.dataset.agentHistorySettle = "true";
         current.scrim.dataset.agentHistorySettle = "true";
+        current.panel.style.transition = `transform ${durationMs}ms ${curve}`;
+        current.scrim.style.transition = `opacity ${durationMs}ms ${curve}`;
         current.panel.style.setProperty("transition-duration", `${durationMs}ms`, "important");
         current.panel.style.setProperty("transition-timing-function", curve, "important");
         current.scrim.style.setProperty("transition-duration", `${durationMs}ms`, "important");
@@ -179,12 +183,8 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       if (!touch) return;
       const initialOpen = wasOpen.current;
       const origin = event.currentTarget as HTMLElement;
-      // On root One (/), no left-edge back route exists, so allow effortless
-      // left-edge + full-body swipe right to pull open the Chat Sidebar 1:1.
-      const isRootOne = typeof window !== "undefined" && window.location.pathname === "/";
-      const hitsReservedBackEdge = !initialOpen && !isRootOne && touch.clientX <= EDGE_BACK_LANE;
       if ((initialOpen ? origin === surface : origin !== surface) ||
-          semantic.getAttribute("aria-hidden") !== String(!initialOpen) || hitsReservedBackEdge ||
+          semantic.getAttribute("aria-hidden") !== String(!initialOpen) || touch.clientX <= EDGE_BACK_LANE ||
           (!initialOpen && nativeShellOverlayBlocked(settling ? "history-drag" : undefined)) || domBlocked() || excludedTarget(event.target, origin)) return;
       // Include the authored closed shadow clearance, not just panel width.
       const width = initialOpen ? panel.offsetWidth + shadowClearance + panel.offsetLeft : Math.max(panel.offsetWidth, panel.offsetLeft - panel.getBoundingClientRect().left);
