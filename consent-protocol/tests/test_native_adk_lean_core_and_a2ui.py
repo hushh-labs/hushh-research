@@ -281,6 +281,14 @@ def test_dev_schedule_preview_delivers_reviewable_terms_without_a_standalone_car
     ]
     assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
 
+    # An inclusive final date must include that morning's run. The storage
+    # contract rejects every slot at or after the authorization cutoff.
+    recurring = ("Morning note", "Return one line", "daily", "2026-12-13T03:50:00+05:30")
+    inclusive = propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-12-22")
+    assert inclusive["ends_at"] == "2026-12-22T18:30:00+00:00"
+    assert "ends_at" not in propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-02-30")
+    assert "ends_at" not in propose_pod_schedule(*recurring, "Invalid/Zone", "2026-12-22")
+
 
 def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions(
     monkeypatch,

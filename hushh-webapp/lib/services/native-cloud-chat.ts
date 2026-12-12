@@ -70,7 +70,6 @@ export async function streamNativeCloudChat(input: {
   let lastMessageId: string | undefined;
   const browserReceipts = new Set<string>();
   let lastLocationProposalId: string | undefined;
-  let goalPlanDelivered = false;
   let fileScheduleDelivered = false;
   let podScheduleDelivered = false;
   let sentPortfolioResult = false;
@@ -247,8 +246,7 @@ export async function streamNativeCloudChat(input: {
         lastLocationProposalId = output.locationChatProposal.id;
         handlers.onLocationProposal?.(output.locationChatProposal);
       }
-      if (goalPlanProposal && !goalPlanDelivered) {
-        goalPlanDelivered = true;
+      if (goalPlanProposal && (output.status === "complete" || output.status === "awaiting_review")) {
         handlers.onGoalPlanProposal?.(goalPlanProposal);
       }
       if (fileScheduleProposal && !fileScheduleDelivered) {
