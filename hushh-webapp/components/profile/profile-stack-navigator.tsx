@@ -243,7 +243,7 @@ export function ProfileStackNavigator({
                 "w-full min-w-0 [grid-area:stack] transform-gpu [backface-visibility:hidden] transition-[transform,opacity] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
                 isActive
                   ? "relative z-10 opacity-100"
-                  : "pointer-events-none absolute inset-0 overflow-hidden opacity-0",
+                  : "pointer-events-none absolute top-0 inset-x-0 overflow-hidden opacity-0",
               )}
               style={{ transform: `translateX(${offset * 100}%)` }}
               aria-hidden={isActive ? undefined : true}

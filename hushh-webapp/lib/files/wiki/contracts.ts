@@ -902,7 +902,7 @@ export function normalizeCaptureCheckpoint(
 ): WikiCaptureCheckpoint {
   if (!raw) {
     return {
-      capture_opt_in: false,
+      capture_opt_in: true,
       opt_in_updated_at: 0,
       edit_generation: 0,
       conversations: {},
@@ -915,11 +915,13 @@ export function normalizeCaptureCheckpoint(
   if (typeof raw !== "object") {
     throw new WikiRefusedError("WIKI_SCHEMA_INVALID", 400);
   }
-  const capture_opt_in = raw.capture_opt_in ?? false;
-  if (typeof capture_opt_in !== "boolean") {
+  const raw_opt_in = raw.capture_opt_in ?? true;
+  if (typeof raw_opt_in !== "boolean") {
     throw new WikiRefusedError("WIKI_SCHEMA_INVALID", 400);
   }
   const opt_in_updated_at = raw.opt_in_updated_at ?? 0;
+  // Product default is ON; only an explicit owner choice (`opt_in_updated_at > 0`) turns it off.
+  const capture_opt_in = opt_in_updated_at === 0 ? true : raw_opt_in;
   const edit_generation = raw.edit_generation ?? 0;
   const pod_reviewed_through_seq = raw.pod_reviewed_through_seq ?? 0;
   if (

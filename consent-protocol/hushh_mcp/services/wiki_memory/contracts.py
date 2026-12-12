@@ -825,7 +825,7 @@ class WikiProjectionReceipt:
 
 @dataclass(frozen=True)
 class WikiCaptureCheckpoint:
-    capture_opt_in: bool = False
+    capture_opt_in: bool = True
     opt_in_updated_at: int = 0
     edit_generation: int = 0
     conversations: dict[str, tuple[str, ...]] = None  # type: ignore[assignment]
@@ -844,10 +844,12 @@ class WikiCaptureCheckpoint:
             return cls()
         if not isinstance(raw, dict):
             raise WikiRefused("WIKI_SCHEMA_INVALID", 400)
-        opt_in = raw.get("capture_opt_in", False)
-        if type(opt_in) is not bool:
-            raise WikiRefused("WIKI_SCHEMA_INVALID", 400)
         opt_in_updated_at = raw.get("opt_in_updated_at", 0)
+        raw_opt_in = raw.get("capture_opt_in", True)
+        if type(raw_opt_in) is not bool:
+            raise WikiRefused("WIKI_SCHEMA_INVALID", 400)
+        # Product default is ON; only an explicit owner toggle (`opt_in_updated_at > 0`) turns it off.
+        opt_in = True if opt_in_updated_at == 0 else raw_opt_in
         edit_generation = raw.get("edit_generation", 0)
         pod_seq = raw.get("pod_reviewed_through_seq", 0)
         if (
