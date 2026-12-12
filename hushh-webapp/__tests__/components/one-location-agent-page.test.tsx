@@ -103,7 +103,7 @@ const {
   mockEnsureSmsSystemCircle,
   mockGetSmsContacts,
   mockGetSmsRecipientRoster,
-  mockCreateNamedCircleMemberInvites,
+  mockAddNamedCircleMembers,
   mockListNamedCircleEligibleConnections,
   mockListNamedCircleEligibleConnectionsPage,
   mockListCircles,
@@ -175,7 +175,7 @@ const {
   mockEnsureSmsSystemCircle: vi.fn(),
   mockGetSmsContacts: vi.fn(),
   mockGetSmsRecipientRoster: vi.fn(),
-  mockCreateNamedCircleMemberInvites: vi.fn(),
+  mockAddNamedCircleMembers: vi.fn(),
   mockListNamedCircleEligibleConnections: vi.fn(),
   mockListNamedCircleEligibleConnectionsPage: vi.fn(),
   mockListCircles: vi.fn(),
@@ -526,7 +526,7 @@ vi.mock("@/lib/one-location/service", () => ({
     listNamedCircleEligibleConnections: mockListNamedCircleEligibleConnections,
     listNamedCircleEligibleConnectionsPage:
       mockListNamedCircleEligibleConnectionsPage,
-    createNamedCircleMemberInvites: mockCreateNamedCircleMemberInvites,
+    addNamedCircleMembers: mockAddNamedCircleMembers,
     listNamedCircleMemberInvites: vi.fn().mockResolvedValue([]),
     acceptNamedCircleMemberInvite: vi.fn(),
     declineNamedCircleMemberInvite: vi.fn(),
@@ -1371,7 +1371,7 @@ describe("OneLocationAgentPage", () => {
       const smsContactUserIds = await mockGetSmsContacts(token);
       return { smsContactUserIds, recipients: locationState().recipients.filter((recipient) => smsContactUserIds.includes(recipient.userId)) };
     });
-    mockCreateNamedCircleMemberInvites.mockResolvedValue([]);
+    mockAddNamedCircleMembers.mockResolvedValue({ added: [] });
     mockListNamedCircleEligibleConnections.mockResolvedValue({
       eligibleConnections: [],
       pendingInvites: [],
@@ -4794,7 +4794,7 @@ describe("OneLocationAgentPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add 1 person" }));
 
     await waitFor(() =>
-      expect(mockCreateNamedCircleMemberInvites).toHaveBeenCalledWith({
+      expect(mockAddNamedCircleMembers).toHaveBeenCalledWith({
         vaultOwnerToken: "vault-token",
         circleId: "circle-sms",
         inviteeUserIds: ["user_b"],

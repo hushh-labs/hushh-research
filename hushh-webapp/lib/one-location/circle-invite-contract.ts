@@ -12,3 +12,22 @@ export function circleInviteSelectionLimit(remainingCapacity: number): number {
     Math.max(0, Math.floor(remainingCapacity)),
   );
 }
+
+const CIRCLE_SKIP_REASON_COPY: Record<string, string> = {
+  direct_connection_required: "Connect first",
+  not_connected: "Connect first",
+  no_active_origin: "Connect first",
+  invite_cooldown: "Try again later",
+  left_recently: "Try again later",
+  already_member: "Already in this Circle",
+  previous_membership: "Previously in this Circle",
+  circle_full: "Circle is full",
+  invite_pending: "Invite already pending",
+};
+
+/** Translate a backend Circle skip code into short plain-English copy. */
+export function formatCircleSkipReason(reason?: string | null): string {
+  const code = String(reason || "").trim().toLowerCase();
+  if (!code) return "Couldn't be added";
+  return CIRCLE_SKIP_REASON_COPY[code] ?? "Couldn't be added";
+}

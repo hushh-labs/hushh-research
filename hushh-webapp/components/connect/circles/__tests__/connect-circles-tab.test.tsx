@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   getCircle: vi.fn(),
   listCircleMembersPage: vi.fn(),
   toastError: vi.fn(),
+  toastSuccess: vi.fn(),
   deleteCircle: vi.fn(),
   leaveCircle: vi.fn(),
   searchParams: new URLSearchParams("tab=circles"),
@@ -28,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { error: mocks.toastError, success: vi.fn() },
+  toast: { error: mocks.toastError, success: mocks.toastSuccess },
 }));
 
 vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
@@ -69,7 +70,7 @@ vi.mock("@/lib/one-location/service", () => ({
       hasMore: false,
       totalCount: 0,
     })),
-    createNamedCircleMemberInvites: vi.fn(),
+    addNamedCircleMembers: vi.fn(),
     cancelNamedCircleMemberInvite: vi.fn(),
     removeNamedCircleMember: vi.fn(),
     leaveNamedCircle: mocks.leaveCircle,
@@ -95,6 +96,8 @@ import { VaultContext } from "@/lib/vault/vault-context";
 
 const VaultContextRef = { current: VaultContext as unknown };
 
+import { createConnectCircleActions } from "@/components/connect/circles/connect-circle-actions";
+import { OneLocationService } from "@/lib/one-location/service";
 import {
   ConnectCirclesTab,
   circleRowDescription,
@@ -1136,5 +1139,24 @@ describe("Connect circle list confirmation", () => {
     mocks.getCircle.mockResolvedValue(mine);
     fireEvent.click(confirm);
     await waitFor(() => expect(mocks.deleteCircle).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "vault-token", circleId: "mine" }));
+  });
+
+  it("reports partial additions in connect-circle actions only when notify is enabled", async () => {
+    const actions = createConnectCircleActions("vault-token");
+    vi.mocked(OneLocationService.addNamedCircleMembers).mockResolvedValue({
+      added: ["user-1"],
+      invited: ["user-2"],
+      skipped: [],
+      skippedReasons: {},
+    });
+
+    const added = await actions.inviteConnections("mine", ["user-1", "user-2"]);
+    expect(added).toEqual(["user-1"]);
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Added 1 of 2 people.", expect.any(Object));
+
+    mocks.toastSuccess.mockClear();
+    await actions.inviteConnections("mine", ["user-1", "user-2"], false);
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 });

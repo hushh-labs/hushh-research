@@ -22,6 +22,7 @@ import {
   UsersRound,
 } from "@/components/icons";
 import { AddPeopleAction } from "@/components/app-ui/add-people-action";
+import { circleAddResultMessage } from "./circle-grow-actions";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { INPUT_CLASSNAME } from "@/components/ui/input";
@@ -1727,7 +1728,7 @@ export function CircleDetailFlow({
   onInviteConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onCancelMemberInvite: (inviteId: string) => Promise<void>;
   onLeave: (circleId: string) => Promise<void>;
   onDelete: (circleId: string) => Promise<void>;
@@ -2320,12 +2321,11 @@ export function CircleDetailFlow({
     peopleSubmitInFlightRef.current = true;
     setPeopleSubmitting(true);
     try {
-      await onInviteConnections(circle.id, inviteeUserIds);
+      const addedIds = await onInviteConnections(circle.id, inviteeUserIds);
       if (scope !== peopleMutationScopeRef.current) return;
       toast.success(
-        inviteeUserIds.length === 1
-          ? "Added to the Circle."
-          : `${inviteeUserIds.length} people added to the Circle.`, { className: connectTypography.toast },
+        circleAddResultMessage(addedIds.length, inviteeUserIds.length),
+        { className: connectTypography.toast },
       );
       // Adding is the sheet's terminal action for any selection size, so close
       // it and let the toast confirm. Bump the request ref first so a slower
@@ -2398,13 +2398,18 @@ export function CircleDetailFlow({
     try {
       // Selection is local and instant, like SMS Circle. Membership continues
       // to come exclusively from the existing atomic batch mutation and reads.
-      await onInviteConnections(circle.id, userIds);
+      const addedIds = await onInviteConnections(circle.id, userIds);
       if (scope !== peopleMutationScopeRef.current) return;
-      toast.success("Circle members updated.", { className: connectTypography.toast });
+      toast.success(
+        addedIds.length < userIds.length
+          ? circleAddResultMessage(addedIds.length, userIds.length)
+          : "Circle members updated.",
+        { className: connectTypography.toast },
+      );
       setPeopleSheetOpen(false);
       peopleRequestRef.current += 1;
       setSelectedConnections(new Map());
-      setEligibleConnections((current) => current.filter((person) => !userIds.includes(person.userId)));
+      setEligibleConnections((current) => current.filter((person) => !addedIds.includes(person.userId)));
     } catch (error) {
       if (scope !== peopleMutationScopeRef.current) return;
       toast.error(circleFlowErrorMessage(error, "Could not add them."), { className: connectTypography.toast });
