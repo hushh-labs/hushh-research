@@ -753,6 +753,21 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Opening the stock analysis preview.",
     activity: "Opening stock analysis preview",
   },
+  get_market_quotes: {
+    label: "Market quotes",
+    message: "Checking live market prices.",
+    activity: "Checking market prices",
+  },
+  get_ticker_news: {
+    label: "Stock news",
+    message: "Reading recent stock headlines.",
+    activity: "Reading stock headlines",
+  },
+  get_cached_stock_verdict: {
+    label: "Stock verdict",
+    message: "Checking stock thesis and valuation.",
+    activity: "Checking stock verdict",
+  },
   wallet: {
     label: "Wallet",
     message: "Checking your wallet.",

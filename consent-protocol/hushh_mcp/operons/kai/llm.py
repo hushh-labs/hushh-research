@@ -358,7 +358,7 @@ async def analyze_stock_with_gemini(
         return out
 
     # Strategy
-    risk = user_context.get("risk_tolerance") or "Balanced"
+    risk = user_context.get("risk_tolerance") or user_context.get("risk_profile") or "Balanced"
     style = _safe_list(user_context.get("investment_style"))
     time_horizon = user_context.get("time_horizon") or "Unknown"
     turnover = user_context.get("portfolio_turnover") or "Unknown"
@@ -572,7 +572,11 @@ async def analyze_sentiment_with_gemini(
         else "No recent news available."
     )
 
-    user_risk = user_context.get("risk_tolerance", "Balanced") if user_context else "Balanced"
+    user_risk = (
+        (user_context.get("risk_tolerance") or user_context.get("risk_profile") or "Balanced")
+        if user_context
+        else "Balanced"
+    )
 
     context = f"""
     --- SENTIMENT ANALYSIS TERMINAL ({ticker}) ---
@@ -1029,7 +1033,7 @@ async def analyze_fundamental_streaming(
     latest_10k = sec_data.get("latest_10k", {})
     user_context = user_context or {}
 
-    risk = user_context.get("risk_tolerance") or "Balanced"
+    risk = user_context.get("risk_tolerance") or user_context.get("risk_profile") or "Balanced"
 
     context = f"""
     --- SENIOR ANALYST TERMINAL ({ticker}) ---
