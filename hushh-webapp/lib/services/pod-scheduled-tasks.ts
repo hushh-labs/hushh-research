@@ -1,5 +1,5 @@
 import { resolveAppEnvironment } from "@/lib/app-env";
-import { ApiService } from "./api-service";
+import { ApiService, type ApiFetchOptions } from "./api-service";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { isScheduledTaskId } from "@/lib/navigation/scheduled-run-link";
@@ -25,6 +25,12 @@ export { isScheduledTaskId, scheduledTaskHref } from "@/lib/navigation/scheduled
 /** Product availability only; the pod still enforces execution authority. */
 export function areScheduledTasksAvailable(): boolean {
   return resolveAppEnvironment() !== "production";
+}
+
+// The Dev Sandbox may still be committing a schedule or resuming an approved run
+// after the normal fetch deadline. Wait for its answer without replaying the write.
+function scheduleWriteTimeoutMs(): number | undefined {
+  return resolveAppEnvironment() === "development" ? 210_000 : undefined;
 }
 
 const SCHEDULE_REPEATS = ["once", "daily", "weekly", "monthly"] as const;
@@ -386,7 +392,7 @@ export class PodScheduledTasksClient {
 
   private async request(
     path: "tasks" | "tasks/control" | "tasks/review" | "tasks/continue" | `tasks?${string}`,
-    init: RequestInit,
+    init: ApiFetchOptions,
     signal?: AbortSignal,
   ): Promise<unknown> {
     if (!areScheduledTasksAvailable()) throw new Error("SCHEDULE_UNAVAILABLE");
@@ -401,7 +407,7 @@ export class PodScheduledTasksClient {
     const abort = () => request.abort();
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
-    const timer = setTimeout(abort, 45_000);
+    const timer = setTimeout(abort, init.timeoutMs ?? 45_000);
     try {
       const admission = await untilAborted(
         ApiService.getComputerUseAdmission(request.signal),
@@ -412,7 +418,7 @@ export class PodScheduledTasksClient {
       if (this.reviewedPodId !== null && admission.podId !== this.reviewedPodId)
         throw new Error("SCHEDULE_OWNER_POD_CHANGED");
       this.reviewedPodId = admission.podId;
-      const response = await untilAborted(
+      const send = () => untilAborted(
         ApiService.ownerPodRequest(
           path,
           { ...init, signal: request.signal, cache: "no-store" },
@@ -423,6 +429,15 @@ export class PodScheduledTasksClient {
         ),
         request.signal,
       );
+      let response = await send();
+      // A transient object-store failure can interrupt reading a settled result.
+      // Reuse this owner's original deadline and pinned Pod. Never replay a write.
+      if (response.status === 500 && init.method === "GET" && path.startsWith("tasks?result_for=") &&
+          resolveAppEnvironment() === "development" && current()) {
+        await response.body?.cancel().catch(() => undefined);
+        if (!current()) throw new Error("SCHEDULE_OWNER_CHANGED");
+        response = await send();
+      }
       // A refusal carries the pod's own code in its body. It is read as a refusal, never as a
       // transport failure, so the caller sees why the pod said no.
       let body: { detail?: { code?: unknown; schedule_id?: unknown } } | undefined;
@@ -607,6 +622,7 @@ export class PodScheduledTasksClient {
   ): Promise<ScheduledTask> {
     const task = parseTask(await this.request("tasks", {
       method: "POST",
+      timeoutMs: scheduleWriteTimeoutMs(),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         request_id: terms.requestId,
@@ -731,6 +747,7 @@ export class PodScheduledTasksClient {
     }
     const task = parseTask(await this.request("tasks/continue", {
       method: "POST",
+      timeoutMs: scheduleWriteTimeoutMs(),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         schedule_id: review.scheduleId, revision: review.revision, occurrence_id: review.occurrenceId,

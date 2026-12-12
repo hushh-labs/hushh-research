@@ -5,11 +5,11 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ admission: vi.fn(), pod: vi.fn() }));
+const api = vi.hoisted(() => ({ admission: vi.fn(), pod: vi.fn(), environment: vi.fn() }));
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: { getComputerUseAdmission: api.admission, ownerPodRequest: api.pod },
 }));
-vi.mock("@/lib/app-env", () => ({ resolveAppEnvironment: () => "uat" }));
+vi.mock("@/lib/app-env", () => ({ resolveAppEnvironment: api.environment }));
 vi.mock("@/lib/auth/session-owner", () => ({
   snapshotValidatedAuthSessionOwner: () => ({ userId: "owner" }),
   isValidatedAuthSessionOwnerCurrent: () => true,
@@ -32,8 +32,62 @@ const refusedWith = async (response: Response) => {
 };
 
 beforeEach(() => {
+  api.environment.mockReturnValue("uat");
   api.admission.mockReset().mockResolvedValue({ ownerId: "owner", podId: "pod-1" });
   api.pod.mockReset();
+});
+
+it("accepts a slow Dev schedule acknowledgment without submitting a second request", async () => {
+  api.environment.mockReturnValue("development");
+  vi.useFakeTimers();
+  try {
+    const runAt = 1_800_000_000;
+    const expiresAt = runAt + 86_400;
+    api.pod.mockImplementationOnce(async (_path, options) => {
+      // The sandbox accepted this request after both the client and fetch deadlines.
+      await new Promise(resolve => setTimeout(resolve, 63_000));
+      if (options.signal.aborted || (options.timeoutMs ?? 60_000) <= 63_000) {
+        throw new Error("Request expired before acknowledgment");
+      }
+      return answer(200, {
+        id: SCHEDULE, title: "Desk reset", capability: "agent_one.execute_task.v1",
+        revision: 1, state: "scheduled", repeat: "once", timezone: "UTC",
+        next_run_at: runAt, authorization_expires_at: expiresAt, last_run: null,
+      });
+    });
+    const outcome = new PodScheduledTasksClient("owner").scheduleOne({
+      title: "Desk reset", goal: "Prepare a checklist.", runAt, expiresAt,
+      requestId: "desk-reset", timezone: "UTC",
+    }, new AbortController().signal);
+    const saved = expect(outcome).resolves.toMatchObject({ id: SCHEDULE, state: "scheduled" });
+    await vi.advanceTimersByTimeAsync(63_000);
+    await saved;
+    expect(api.pod).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reads the same saved result once more after a transient Dev storage failure", async () => {
+  api.environment.mockReturnValue("development");
+  const completed = {
+    id: SCHEDULE, title: "Desk reset", capability: "agent_one.execute_task.v1",
+    state: "completed" as const, revision: 3, repeat: "once" as const, timezone: "UTC",
+    next_run_at: 1_800_000_000, authorization_expires_at: 1_800_086_400,
+    last_run: { id: "b".repeat(32), state: "completed" as const, started_at: 1_800_000_000 },
+  };
+  const result = { outcome: "completed", summary: "Clear the desk." };
+  api.pod.mockResolvedValueOnce(answer(500, "Internal Server Error"))
+    .mockResolvedValueOnce(answer(200, { result }));
+  const client = new PodScheduledTasksClient("owner");
+  const signal = new AbortController().signal;
+  await expect(client.readRunResult(completed, signal)).resolves.toEqual(result);
+  const path = `tasks?result_for=${SCHEDULE}&occurrence_id=${completed.last_run.id}`;
+  expect(api.pod.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[path, "GET"], [path, "GET"]]);
+
+  api.pod.mockResolvedValueOnce(answer(403, { detail: { code: "SCHEDULE_GRANT_REFUSED" } }));
+  await expect(client.readRunResult(completed, signal)).rejects.toMatchObject({ code: "SCHEDULE_GRANT_REFUSED" });
+  expect(api.pod).toHaveBeenCalledTimes(3);
 });
 
 describe("a refused schedule request", () => {
@@ -60,7 +114,8 @@ describe("a refused schedule request", () => {
     }
   });
 
-  it("reviews and continues a parked first-party pod action on Staging (uat) without Hub MCP confirmation", async () => {
+  it.each(["development", "uat"])("continues a parked first-party action once on %s without Hub MCP confirmation", async (environment) => {
+    api.environment.mockReturnValue(environment);
     const occurrenceId = "b".repeat(32);
     const pendingHandle = `one_secret_ref:${"C".repeat(32)}`;
     const proposalId = `gcal_${"d".repeat(24)}`;
@@ -101,7 +156,7 @@ describe("a refused schedule request", () => {
               ownerId: "owner",
               hushhId: "pod-1",
               podKeyId: "key-1",
-              environment: "uat",
+              environment: environment === "development" ? "dev" : "uat",
               epoch: 2,
               conversationId: `scheduled_${occurrenceId}`,
               connectorId: "google_calendar",
@@ -145,5 +200,11 @@ describe("a refused schedule request", () => {
     expect(updated.state).toBe("scheduled");
     expect(updated.revision).toBe(5);
     expect(api.pod).toHaveBeenCalledTimes(2);
+    expect(api.pod.mock.calls[0][1].timeoutMs).toBeUndefined();
+    if (environment === "development") {
+      expect(api.pod.mock.calls[1][1].timeoutMs).toBeGreaterThan(187_000);
+    } else {
+      expect(api.pod.mock.calls[1][1].timeoutMs).toBeUndefined();
+    }
   });
 });
