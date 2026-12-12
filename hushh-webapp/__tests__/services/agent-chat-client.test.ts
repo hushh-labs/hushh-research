@@ -152,7 +152,7 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
-  it("delivers the first valid native goal draft once through the review handler", async () => {
+  it("delivers only the final validated draft when a turn adds choices after a lookup", async () => {
     const approaches = [
       { label: "Write first", tradeoff: "Create a full agenda now.", steps: ["Draft agenda"] },
       { label: "Meet first", tradeoff: "Collect priorities early.", steps: ["Interview attendees"] },
@@ -160,12 +160,14 @@ describe("native Cloud chat", () => {
     const proposal = { status: "proposal_ready", type: "goals.plan", title: "Plan launch",
       outcome: "Agenda approved", category: null, steps: ["Draft agenda"],
       target_date: "2028-02-29", approaches, taskIds: ["untrusted"] };
-    const frame = (response: typeof proposal) => `data: ${JSON.stringify({ author: "one", content: { parts: [
+    const frame = (response: unknown) => `data: ${JSON.stringify({ author: "one", content: { parts: [
       { functionResponse: { name: "propose_goal_plan", response } },
     ] } })}\n\n`;
     vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
       'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame({ ...proposal, steps: [""] }) +
-      frame(proposal) + frame(proposal) + 'event: done\ndata: {}\n\n',
+      frame({ ...proposal, title: "Earlier draft", approaches: undefined }) + frame(proposal) +
+      frame({ ...proposal, approaches: undefined, steps: [] }) +
+      frame({ ...proposal, steps: [""] }) + 'event: done\ndata: {}\n\n',
       { headers: { "Content-Type": "text/event-stream" } },
     ));
     const onGoalPlanProposal = vi.fn();

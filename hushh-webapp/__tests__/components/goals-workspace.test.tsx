@@ -190,6 +190,10 @@ describe("Goals workspace", () => {
       onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
     expect(screen.getByText(question.question)).toBeVisible();
     expect(screen.getByText("Read the agenda")).toBeVisible();
+    rerender(<ChatGoalPlanCard key="choose-first" conversational credentials={credentials}
+      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />);
+    expect(screen.getByText(question.question)).toBeVisible();
+    expect(screen.queryByText("Read the agenda")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: question.answers[1] }));

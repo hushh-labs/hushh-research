@@ -1072,6 +1072,12 @@ def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
 
     output = json.loads(project(draft)[6:])
     assert output["content"]["parts"][0]["functionResponse"]["response"] == draft
+    first_choice = propose_goal_plan(
+        *args[:2], [], tool_context=context, clarification=question, approaches=[]
+    )
+    assert first_choice["steps"] == [] and "approaches" not in first_choice
+    projected = json.loads(project(first_choice)[6:])["content"]["parts"][0]
+    assert projected["functionResponse"]["response"]["clarification"] == question
     invalid_question = {
         **question,
         "answers": ["I own support coverage.", " I own support coverage. "],

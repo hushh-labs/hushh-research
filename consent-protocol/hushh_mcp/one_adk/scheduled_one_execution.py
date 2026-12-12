@@ -77,6 +77,21 @@ class _AccessPlugin(BasePlugin):
 
     async def before_model_callback(self, *, callback_context, llm_request):
         await self.check()
+        if (
+            callback_context.agent_name == "one"
+            and "propose_scheduled_gmail_send" in llm_request.tools_dict
+        ):
+            llm_request.append_instructions(
+                [
+                    "This scheduled run has no interactive mail editor. For a draft only, "
+                    "return the unsent text with finish_task. It is saved only in the run result. "
+                    "Never claim a Gmail draft, pending review or delivery from generated text. "
+                    "For an explicit send with known recipients call propose_scheduled_gmail_send "
+                    "and let the runtime request approval. Only report delivery from a successful "
+                    "send receipt. If intent, recipients or access are missing, finish blocked "
+                    "with a specific next step. Never repeat a send."
+                ]
+            )
         if self.recovered_forced_call and callback_context.agent_name == "one":
             self._allow_automatic_choice(llm_request)
 

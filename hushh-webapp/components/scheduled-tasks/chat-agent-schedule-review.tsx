@@ -125,7 +125,7 @@ export function ChatAgentScheduleReview({
     <p className="text-muted-foreground">
       {firstRun !== null ? `${displayTime(firstRun)} · ${proposal.timezone} · ` : ""}
       {proposal.repeat.charAt(0).toUpperCase() + proposal.repeat.slice(1)}
-      {repeating && !timeMissing && expiry !== null ? ` through ${displayTime(expiry)}` : ""}
+      {repeating && !timeMissing && expiry !== null ? ` · Runs before ${displayTime(expiry)}` : ""}
     </p>
     {timeMissing && <p>{firstRun === null ? "When should it start?" : "When should the repeating run end?"}</p>}
     {goal && <p className="text-muted-foreground">Linked goal · {goal.title}</p>}

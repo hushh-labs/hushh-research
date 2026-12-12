@@ -80,7 +80,15 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   for (const part of projected) {
     const response = object(part?.functionResponse);
     if (output.sessionId && (response?.name === "propose_goal_plan" || response?.name === "review_saved_goal_workspace")) {
-      goalPlanProposal ??= readGoalChatProposal(response.name, response.response) ?? undefined;
+      // The agent can refine a draft after a lookup. Keep the first action's
+      // kind fixed and never replace a saved-item review with a different action.
+      const candidate = readGoalChatProposal(response.name, response.response);
+      if (!goalPlanProposal && candidate) {
+        goalPlanProposal = candidate;
+      } else if (goalPlanProposal && !("workspace" in goalPlanProposal) && candidate && !("workspace" in candidate) &&
+        (candidate.clarification || candidate.steps?.length)) {
+        goalPlanProposal = candidate;
+      }
       continue;
     }
     if (output.sessionId && (response?.name === "propose_pod_schedule" || response?.name === "review_pod_schedule_control")) {

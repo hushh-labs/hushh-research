@@ -4,8 +4,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.tools.tool_context import ToolContext
 
@@ -29,8 +30,11 @@ def propose_pod_schedule(
     calendar prep, portfolio check, or scheduled reminder inside their private
     pod. Resolve relative times with get_current_time first. Nothing runs on a
     schedule until the owner confirms the exact terms in Chat. For recurring
-    work ask when it should end. Pass run_at and ends_at as ISO 8601 instants
-    with offsets. Leave ends_at empty for a one-time run. Pass goal_title
+    work ask when it should end. Pass run_at as an ISO 8601 instant with offset.
+    For an inclusive final date, pass ends_at as YYYY-MM-DD and timezone_name
+    as the owner's IANA zone. For an exact cutoff, pass an ISO 8601 instant
+    with offset. Runs at or after that instant are excluded. Never set expiry
+    equal to a run the owner wants included. Leave ends_at empty for a one-time run. Pass goal_title
     only when the owner explicitly wants to link to an existing saved goal.
     """
     clean_title = " ".join(str(title or "").split()).strip()[:80]
@@ -41,7 +45,7 @@ def propose_pod_schedule(
         return {"status": "invalid_argument", "message": "Choose a supported recurrence."}
     clean_tz = " ".join(str(timezone_name or "UTC").split()).strip()[:64] or "UTC"
     instant = _instant(run_at)
-    end = _instant(ends_at) if repeat != "once" else None
+    end = _schedule_expiry(ends_at, clean_tz) if repeat != "once" else None
     linked_goal = " ".join(str(goal_title or "").split()).strip()
     if len(linked_goal) > 240:
         return {"status": "invalid_argument", "message": "Choose a saved goal by its title."}
@@ -56,6 +60,20 @@ def propose_pod_schedule(
         **({"ends_at": end} if end else {}),
         **({"goal_title": linked_goal} if linked_goal else {}),
     }
+
+
+def _schedule_expiry(value: str, zone: str) -> str | None:
+    """Convert an inclusive local date to the scheduler's exclusive cutoff."""
+    if not isinstance(value, str) or len(value) != 10:
+        return _instant(value)
+    try:
+        last_day = date.fromisoformat(value)
+        if last_day.isoformat() != value:
+            return None
+        boundary = datetime.combine(last_day + timedelta(days=1), time.min, ZoneInfo(zone))
+        return boundary.astimezone(timezone.utc).isoformat(timespec="seconds")
+    except (OverflowError, ValueError, ZoneInfoNotFoundError):
+        return None
 
 
 def _instant(value: object) -> str | None:

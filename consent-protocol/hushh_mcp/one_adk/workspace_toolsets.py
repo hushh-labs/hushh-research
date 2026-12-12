@@ -172,6 +172,21 @@ class GmailToolset(WorkspaceDomainToolset):
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("gmail", tools)
 
+    async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        tools = await super().get_tools(readonly_context)
+        state = getattr(readonly_context, "state", None)
+        if state is None or state.get("temp:one_execution_surface") != "scheduled_task":
+            return tools
+        # These tools only open an editor on a connected Chat client. They
+        # cannot persist a background draft or park a scheduled send for review.
+        interactive = {
+            "open_gmail_email_draft",
+            "open_gmail_information_request_reply",
+            "open_gmail_reply_draft",
+            "open_gmail_forward_draft",
+        }
+        return [tool for tool in tools if tool.name not in interactive]
+
 
 class DriveToolset(WorkspaceDomainToolset):
     """Connection-gated Google Drive read, write, and reviewed share tools."""

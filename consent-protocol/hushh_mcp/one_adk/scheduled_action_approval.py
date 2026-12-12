@@ -470,9 +470,9 @@ async def propose_scheduled_gmail_send(
 ) -> dict[str, Any]:
     """Offer one outbound Gmail message for the owner's scheduled Allow once review.
 
-    Use only when the owner's scheduled instructions ask for an email and
-    identify the recipients. Display the exact message for approval. Preparing
-    this review does not send mail.
+    Use only when the owner explicitly requested sending and identified the
+    recipients. This call parks the exact message for review. It does not send
+    mail. For drafting alone return unsent text in the result via finish_task.
     """
     from hushh_mcp.one_adk.workspace_mcp_tools import _owner
     from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
