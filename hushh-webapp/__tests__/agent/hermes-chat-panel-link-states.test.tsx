@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   fetchPuppyStatus: vi.fn(),
+  refreshPuppyLink: vi.fn(),
+  fetchPuppyChatStream: vi.fn(),
   // What the shared link store would hand every surface on the page.
   link: { current: null as unknown },
   navigation: { pathname: "/", search: "" },
@@ -19,6 +21,8 @@ vi.mock("@/lib/services/puppy-one-service", async (importOriginal) => {
   return {
     ...original,
     fetchPuppyStatus: mocks.fetchPuppyStatus,
+    refreshPuppyLink: mocks.refreshPuppyLink,
+    fetchPuppyChatStream: mocks.fetchPuppyChatStream,
   };
 });
 
@@ -33,6 +37,11 @@ vi.mock("@/components/agent/puppy-model-picker", () => ({
 }));
 
 import { HermesChatPanel } from "@/components/agent/hermes-chat-panel";
+import {
+  clearPuppySetupTiming,
+  markPuppyFirstLocalText,
+  markPuppySetupStarted,
+} from "@/lib/agent/puppy-setup-timing";
 import type { PuppyLink, PuppyStatus } from "@/lib/services/puppy-one-service";
 
 /**
@@ -101,6 +110,8 @@ async function mount(
 
 beforeEach(() => {
   setHostname("uat.one.hushh.ai");
+  clearPuppySetupTiming();
+  mocks.refreshPuppyLink.mockResolvedValue(link({ state: "unlinked" }));
 });
 
 afterEach(() => {
@@ -217,6 +228,12 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     expect(
       screen.getByPlaceholderText("Puppy One on Kushal's Mac is quiet right now"),
     ).toBeDisabled();
+
+    mocks.refreshPuppyLink.mockResolvedValueOnce(link({ state: "quiet", device: device({}) }));
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    expect(
+      await screen.findByText("Found Kushal's Mac, waiting for it to check in."),
+    ).toBeInTheDocument();
   });
 
   it("quiet: says the machine has not reported when it never has", async () => {
@@ -352,5 +369,375 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     expect(screen.getAllByText("gemma-4-26b-a4b-qat")).toHaveLength(1);
     expect(screen.queryByText(/isn't connected to your account/)).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText("Ask Puppy One…")).not.toBeDisabled();
+  });
+
+  it("shows guided 3-step pairing controls, checks connection, and times setup to first answer", async () => {
+    const markSpy = vi.spyOn(window.performance, "mark");
+    const measureSpy = vi.spyOn(window.performance, "measure");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const view = await mount(link({ state: "unlinked" }));
+    expect(await screen.findByTestId("puppy-pairing-card")).toBeInTheDocument();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "When pinned to this Mac, answers run locally and never fall back to cloud models.",
+      ),
+    ).toBeInTheDocument();
+    expect(markSpy).toHaveBeenCalledWith("puppy.setup.started");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy /hussh-one connect" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("/hussh-one connect"));
+    expect(
+      await screen.findByRole("button", { name: "Copied /hussh-one connect" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await waitFor(() => expect(mocks.refreshPuppyLink).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByText(
+        "No linked Mac found yet. Enter /hussh-one connect in Hermes on your Mac first.",
+      ),
+    ).toBeInTheDocument();
+
+    mocks.fetchPuppyStatus.mockResolvedValue({ connected: true, model: "gemma-4-26b-a4b-qat" });
+    mocks.fetchPuppyChatStream.mockResolvedValue(
+      new Response(
+        'event: start\ndata: {"sessionId":"s-1"}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"Local reply"}]}}\n\n' +
+          "event: done\ndata: {}\n\n",
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+    view.rerender(<HermesChatPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    fireEvent.change(editor, { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
+
+    await waitFor(() => {
+      expect(markSpy).toHaveBeenCalledWith("puppy.setup.first-text");
+      expect(measureSpy).toHaveBeenCalledWith(
+        "puppy.setup.to-first-text",
+        expect.objectContaining({
+          start: expect.any(Number),
+          end: expect.any(Number),
+        }),
+      );
+    });
+    markSpy.mockRestore();
+    measureSpy.mockRestore();
+  });
+
+  it("ignores unpinned answers for local timing and keeps Check connection when bridge is down", async () => {
+    const markSpy = vi.spyOn(window.performance, "mark");
+    const first = await mount(link({ state: "live", activeCount: 1, device: device() }), { connected: false });
+    expect(await screen.findByRole("button", { name: "Check connection" })).toBeInTheDocument();
+    first.unmount();
+
+    clearPuppySetupTiming();
+    markSpy.mockClear();
+    window.localStorage.setItem("hussh.puppy.on_device", "0");
+    const view = await mount(link({ state: "unlinked" }));
+    expect(await screen.findByTestId("puppy-pairing-card")).toBeInTheDocument();
+
+    mocks.fetchPuppyStatus.mockResolvedValue({ connected: true, model: "gemma-4-26b-a4b-qat" });
+    mocks.fetchPuppyChatStream.mockResolvedValue(
+      new Response(
+        'event: start\ndata: {"sessionId":"s-2"}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"Off-device reply"}]}}\n\n' +
+          "event: done\ndata: {}\n\n",
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+    view.rerender(<HermesChatPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    fireEvent.change(editor, { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
+
+    expect(await screen.findByText("Off-device reply")).toBeInTheDocument();
+    expect(markSpy).not.toHaveBeenCalledWith("puppy.setup.first-text");
+    window.localStorage.removeItem("hussh.puppy.on_device");
+    markSpy.mockRestore();
+  });
+
+  it("ignores in-flight connection refresh results after an owner-keyed remount", async () => {
+    let resolveRefresh!: (next: PuppyLink) => void;
+    mocks.refreshPuppyLink.mockImplementationOnce(
+      () =>
+        new Promise<PuppyLink>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    mocks.fetchPuppyStatus.mockResolvedValue({ connected: false, reason: "unreachable", message: "down" });
+    mocks.link.current = link({ state: "unlinked" });
+
+    const view = render(<HermesChatPanel key="acct-1" />);
+    await waitFor(() => expect(mocks.fetchPuppyStatus).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await waitFor(() => expect(resolveRefresh).toBeTypeOf("function"));
+    expect(mocks.fetchPuppyStatus).toHaveBeenCalledTimes(2);
+
+    mocks.link.current = link({ state: "unlinked" });
+    view.rerender(<HermesChatPanel key="acct-2" />);
+    expect(screen.getByRole("button", { name: "Check connection" })).toBeEnabled();
+
+    resolveRefresh(link({ state: "revoked" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      screen.queryByText(
+        "This Mac is still unlinked. Enter /hussh-one connect in Hermes on your Mac first.",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("unlocks local chat as soon as the bridge answers without waiting on a slow remote link check", async () => {
+    let resolveRemote!: (next: PuppyLink) => void;
+    mocks.refreshPuppyLink.mockImplementationOnce(
+      () =>
+        new Promise<PuppyLink>((resolve) => {
+          resolveRemote = resolve;
+        }),
+    );
+    mocks.fetchPuppyStatus
+      .mockResolvedValueOnce({ connected: false, reason: "unreachable", message: "down" })
+      .mockResolvedValueOnce({ connected: true, model: "gemma-4-26b-a4b-qat" });
+    mocks.link.current = link({ state: "unlinked" });
+
+    render(<HermesChatPanel />);
+    await waitFor(() => expect(mocks.fetchPuppyStatus).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+
+    // Local readiness lands while refreshPuppyLink() is still pending.
+    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    expect(editor).toBeEnabled();
+    expect(resolveRemote).toBeTypeOf("function");
+
+    // Releasing the stale remote failure afterwards must not show stale guidance.
+    resolveRemote(link({ state: "unavailable" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      screen.queryByText("Could not reach Agent One yet. Try again in a moment."),
+    ).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Ask Puppy One…")).toBeEnabled();
+  });
+
+  it("ignores stale link guidance when a newer status read supersedes an older refresh", async () => {
+    let resolveFirstLink!: (next: PuppyLink) => void;
+    mocks.refreshPuppyLink.mockImplementationOnce(
+      () =>
+        new Promise<PuppyLink>((resolve) => {
+          resolveFirstLink = resolve;
+        }),
+    );
+    mocks.fetchPuppyStatus
+      .mockResolvedValueOnce({ connected: false, reason: "unreachable", message: "down" })
+      .mockResolvedValueOnce({ connected: false, reason: "unreachable", message: "down" })
+      .mockResolvedValueOnce({ connected: true, model: "gemma-4-26b-a4b-qat" });
+    mocks.link.current = link({ state: "unlinked" });
+
+    const view = render(<HermesChatPanel />);
+    await waitFor(() => expect(mocks.fetchPuppyStatus).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await waitFor(() => expect(resolveFirstLink).toBeTypeOf("function"));
+
+    // Simulate a newer poll succeeding while the first check's link read is still pending.
+    view.rerender(<HermesChatPanel active={false} />);
+    view.rerender(<HermesChatPanel active={true} />);
+    expect(await screen.findByPlaceholderText("Ask Puppy One…")).toBeEnabled();
+
+    // Resolving the older link read with a failure must not write stale guidance.
+    resolveFirstLink(link({ state: "revoked" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      screen.queryByText(
+        "This Mac is still unlinked. Enter /hussh-one connect in Hermes on your Mac first.",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("isolates setup timing from hidden siblings, measures first local text once, and clears on abort", async () => {
+    const markSpy = vi.spyOn(window.performance, "mark");
+    const measureSpy = vi.spyOn(window.performance, "measure");
+    mocks.fetchPuppyStatus.mockResolvedValue(NOT_CONFIGURED);
+    mocks.link.current = link({ state: "unlinked" });
+
+    // Mount active panel A alongside a hidden sibling B, then unmount B.
+    const view = render(
+      <>
+        <HermesChatPanel key="conv-a" active={true} />
+        <HermesChatPanel key="conv-b" active={false} />
+      </>,
+    );
+    await waitFor(() =>
+      expect(
+        markSpy.mock.calls.filter(([name]) => name === "puppy.setup.started"),
+      ).toHaveLength(1),
+    );
+
+    // Unmounting hidden sibling B must not clear active panel A's setup timer.
+    view.rerender(<HermesChatPanel key="conv-a" active={true} />);
+
+    mocks.fetchPuppyStatus.mockResolvedValue({ connected: true, model: "gemma-4-26b-a4b-qat" });
+    mocks.fetchPuppyChatStream.mockResolvedValueOnce(
+      new Response(
+        'event: start\ndata: {"sessionId":"s-once"}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"First chunk "}]}}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"second chunk"}]}}\n\n' +
+          "event: done\ndata: {}\n\n",
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    fireEvent.change(editor, { target: { value: "Ping" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
+
+    await waitFor(() => {
+      expect(
+        markSpy.mock.calls.filter(([name]) => name === "puppy.setup.first-text"),
+      ).toHaveLength(1);
+      expect(
+        measureSpy.mock.calls.filter(([name]) => name === "puppy.setup.to-first-text"),
+      ).toHaveLength(1);
+    });
+    view.unmount();
+
+    // Aborting a setup turn before any text arrives clears timing so later answers are not timed.
+    clearPuppySetupTiming();
+    markSpy.mockClear();
+    measureSpy.mockClear();
+    mocks.fetchPuppyStatus
+      .mockResolvedValueOnce(NOT_CONFIGURED)
+      .mockResolvedValueOnce({ connected: true, model: "gemma-4-26b-a4b-qat" });
+    mocks.fetchPuppyChatStream
+      .mockImplementationOnce(
+        ({ signal }: { signal?: AbortSignal }) =>
+          new Promise<Response>((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          'event: start\ndata: {"sessionId":"s-after-abort"}\n\n' +
+            'data: {"author":"one","partial":true,"content":{"parts":[{"text":"Later reply"}]}}\n\n' +
+            "event: done\ndata: {}\n\n",
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+      );
+    render(<HermesChatPanel key="conv-abort" active={true} />);
+    await screen.findByTestId("puppy-pairing-card");
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    const abortEditor = await screen.findByPlaceholderText("Ask Puppy One…");
+    fireEvent.change(abortEditor, { target: { value: "Cancel me" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+
+    await waitFor(() => expect(abortEditor).toBeEnabled());
+    fireEvent.change(abortEditor, { target: { value: "Try again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
+    expect(await screen.findByText("Later reply")).toBeInTheDocument();
+    expect(markSpy).not.toHaveBeenCalledWith("puppy.setup.first-text");
+    expect(measureSpy).not.toHaveBeenCalled();
+
+    markSpy.mockRestore();
+    measureSpy.mockRestore();
+  });
+
+  it("re-enables Check connection when a superseding disconnected poll lands mid-refresh", async () => {
+    let resolveSlowLink!: (next: PuppyLink) => void;
+    mocks.refreshPuppyLink.mockImplementationOnce(
+      () =>
+        new Promise<PuppyLink>((resolve) => {
+          resolveSlowLink = resolve;
+        }),
+    );
+    mocks.fetchPuppyStatus.mockResolvedValue({
+      connected: false,
+      reason: "unreachable",
+      message: "down",
+    });
+    mocks.link.current = link({ state: "unlinked" });
+
+    const view = render(<HermesChatPanel active={true} />);
+    await waitFor(() => expect(mocks.fetchPuppyStatus).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await waitFor(() => expect(resolveSlowLink).toBeTypeOf("function"));
+
+    // A superseding poll (while still disconnected) bumps statusSeqRef.
+    view.rerender(<HermesChatPanel active={false} />);
+    view.rerender(<HermesChatPanel active={true} />);
+    await waitFor(() => expect(mocks.fetchPuppyStatus).toHaveBeenCalledTimes(3));
+
+    // The retry button must be re-enabled even before the stale link finishes.
+    expect(screen.getByRole("button", { name: "Check connection" })).toBeEnabled();
+
+    // Resolving the stale link afterwards must neither re-disable nor show stale guidance.
+    resolveSlowLink(link({ state: "revoked" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByRole("button", { name: "Check connection" })).toBeEnabled();
+    expect(
+      screen.queryByText(
+        "This Mac is still unlinked. Enter /hussh-one connect in Hermes on your Mac first.",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not start setup timing on a warm already-connected bridge and measures overlapping scopes accurately", async () => {
+    const nowSpy = vi.spyOn(window.performance, "now");
+    const markSpy = vi.spyOn(window.performance, "mark");
+    const measureSpy = vi.spyOn(window.performance, "measure");
+
+    // 1. Warm already-connected bridge must not emit setup timing on initial render.
+    let resolveWarmStatus!: (next: PuppyStatus) => void;
+    mocks.fetchPuppyStatus.mockImplementationOnce(
+      () =>
+        new Promise<PuppyStatus>((resolve) => {
+          resolveWarmStatus = resolve;
+        }),
+    );
+    mocks.link.current = link({ state: "unlinked" });
+    const warmView = render(<HermesChatPanel />);
+    expect(markSpy).not.toHaveBeenCalledWith("puppy.setup.started");
+    resolveWarmStatus({ connected: true, model: "gemma-4-26b-a4b-qat" });
+    await screen.findByPlaceholderText("Ask Puppy One…");
+    expect(markSpy).not.toHaveBeenCalledWith("puppy.setup.started");
+    warmView.unmount();
+
+    // 2. Two overlapping scopes record exact independent start/end timestamps.
+    clearPuppySetupTiming();
+    measureSpy.mockClear();
+    nowSpy
+      .mockReturnValueOnce(1000) // scope-a start
+      .mockReturnValueOnce(5000) // scope-b start
+      .mockReturnValueOnce(6500) // scope-b finish (duration 1500ms)
+      .mockReturnValueOnce(9000); // scope-a finish (duration 8000ms)
+
+    markPuppySetupStarted("scope-a");
+    markPuppySetupStarted("scope-b");
+    markPuppyFirstLocalText("scope-b");
+    markPuppyFirstLocalText("scope-a");
+
+    expect(measureSpy).toHaveBeenNthCalledWith(1, "puppy.setup.to-first-text", {
+      start: 5000,
+      end: 6500,
+    });
+    expect(measureSpy).toHaveBeenNthCalledWith(2, "puppy.setup.to-first-text", {
+      start: 1000,
+      end: 9000,
+    });
+
+    nowSpy.mockRestore();
+    markSpy.mockRestore();
+    measureSpy.mockRestore();
   });
 });

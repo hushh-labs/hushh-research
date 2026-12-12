@@ -54,6 +54,7 @@ vi.mock("@/components/agent/puppy-model-picker", () => ({
 }));
 
 import { PuppyOneSurface } from "@/components/agent/puppy-one-surface";
+import { clearPuppySetupTiming } from "@/lib/agent/puppy-setup-timing";
 import { AgentDockPortal, AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface, RetainedAgentBar } from "@/components/agent/agent-bar-surface";
 import type { PuppyLink } from "@/lib/services/puppy-one-service";
@@ -302,5 +303,45 @@ describe("PuppyOneSurface when it is not the surface on screen", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
+  });
+
+  it("keeps hidden localhost conversations from starting or clearing active setup timing", async () => {
+    clearPuppySetupTiming();
+    const markSpy = vi.spyOn(window.performance, "mark");
+    const clearSpy = vi.spyOn(window.performance, "clearMarks");
+    mocks.localHost = true;
+    mocks.link.current = link({ state: "unlinked" });
+    mocks.fetchPuppyStatus.mockResolvedValue({ connected: false });
+
+    const twoConvs = [
+      { id: "conv-1", title: "First", updatedAt: 1 },
+      { id: "conv-2", title: "Second", updatedAt: 2 },
+    ];
+    const view = render(
+      <PuppyOneSurface
+        active
+        conversations={twoConvs}
+        activeConversationId="conv-1"
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        markSpy.mock.calls.filter(([name]) => name === "puppy.setup.started"),
+      ).toHaveLength(1),
+    );
+
+    // Removing the hidden conversation must not clear the visible conversation's setup mark.
+    view.rerender(
+      <PuppyOneSurface
+        active
+        conversations={[twoConvs[0]]}
+        activeConversationId="conv-1"
+      />,
+    );
+    expect(clearSpy).not.toHaveBeenCalledWith("puppy.setup.started");
+
+    markSpy.mockRestore();
+    clearSpy.mockRestore();
+    clearPuppySetupTiming();
   });
 });

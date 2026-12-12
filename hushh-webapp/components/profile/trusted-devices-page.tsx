@@ -36,6 +36,7 @@ import {
 } from "@/lib/trusted-device/sync-display";
 import { cn } from "@/lib/utils";
 import { TrustedDeviceProofFields } from "./trusted-device-proof-fields";
+import { PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
 import { PUPPY_SETUP, UNLINK_WARNING, type TrustedDevicesModel } from "./use-trusted-devices-model";
 
 /** Trusted devices is a recursive Profile-pane detail, not a standalone page. */
@@ -77,6 +78,12 @@ export default function TrustedDevicesPage({
     ? activeWebBrowsers.filter((device) => device.device_id !== currentBrowserDeviceId)
     : activeWebBrowsers;
   const hasVisibleDevices = linkedDevices.length > 0 || activeWebBrowsers.length > 0;
+  const hasActiveMac = linkedDevices.some(
+    (device) => device.platform === "macos" && device.status === "active",
+  );
+  const hasRevokedMac = linkedDevices.some(
+    (device) => device.platform === "macos" && device.status === "revoked",
+  );
 
   const pageContent = (
     <>
@@ -266,6 +273,14 @@ export default function TrustedDevicesPage({
             >
               No trusted devices are connected.
             </p>
+          ) : null}
+          {!loading && !model.error && !hasActiveMac ? (
+            <PuppyPairingCard
+              mode={hasRevokedMac ? "revoked" : "unlinked"}
+              checking={model.refreshing}
+              onCheckConnection={() => void model.refresh()}
+              className="mt-5 rounded-2xl border border-dashed p-6 text-center text-sm"
+            />
           ) : null}
         </SettingsPresentationProvider>
       </AppPageContentRegion>
