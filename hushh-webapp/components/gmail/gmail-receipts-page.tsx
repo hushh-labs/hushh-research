@@ -217,7 +217,13 @@ export type GmailReceiptsPageProps = {
 
 export default function GmailReceiptsPage(props: GmailReceiptsPageProps) {
   const mail = usePrivateMailSession();
-  return <MailPageContent key={mail?.private && props.surface !== "kyc" ? mail.selected?.credentialId ?? "private" : "default"} {...props} />;
+  const stableModeKey =
+    props.surface === "kyc"
+      ? "kyc"
+      : mail?.private
+        ? "private"
+        : "default";
+  return <MailPageContent key={stableModeKey} {...props} />;
 }
 
 function MailPageContent({

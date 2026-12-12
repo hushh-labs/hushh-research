@@ -191,7 +191,7 @@ export function VoiceStatePill({
         >
           <span
             className={cn(
-              "flex size-[42px] items-center justify-center rounded-full border transition-colors duration-150",
+              "flex size-9 items-center justify-center rounded-full border transition-colors duration-150",
               isError
                 ? "border-[color:var(--app-destructive)]/25 bg-[color:var(--app-destructive)]/12 text-[color:var(--app-destructive)]"
                 : isMutedOrPaused
@@ -308,7 +308,7 @@ export function VoiceStatePill({
         >
           <span
             aria-hidden="true"
-            className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
+            className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
           >
             <X className="h-4 w-4" aria-hidden />
           </span>

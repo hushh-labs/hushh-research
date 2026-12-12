@@ -43,7 +43,7 @@ type Session = {
   recentRows?: RecentRows;
   recentScope?: string;
   rememberRecent: (key: string, rows: RecentRows) => void;
-  inventoryFailed: boolean; resolving: boolean; private: boolean; accounts: PrivateMailAccount[]; selected: PrivateMailAccount | null;
+  inventoryFailed: boolean; resolving: boolean; revalidating: boolean; private: boolean; accounts: PrivateMailAccount[]; selected: PrivateMailAccount | null;
   /** Mailboxes whose Google permission lapsed. Mail cannot be read from them until the owner reconnects. */
   expired: PrivateMailAccount[]; reconnectMailbox: PrivateMailAccount | null;
   savedTasks?: Promise<TodoListState>;
@@ -82,6 +82,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const owner = isAuthenticated && !sessionVerificationRequired && isVaultUnlocked && ownerTokenStatus === "valid" ? userId : null;
   const scope = JSON.stringify([owner, epoch]);
   const [inventory, setInventory] = useState<Inventory>();
+  const [revalidating, setRevalidating] = useState(false);
   const [choice, setChoice] = useState<{ scope: string; slot: string }>();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
@@ -116,7 +117,9 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       } else {
         lastRecheckAt.current = 0;
         autoRechecks.current = 0;
-        setInventory(undefined);
+        // Preserve warm same-scope inventory during SWR revalidation so
+        // MailPageContent never drops `private: true -> false -> true` or flashes skeletons.
+        setRevalidating(true);
       }
       refresh();
     };
@@ -131,10 +134,11 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   }, [owner, refresh]);
   const sequence = useRef(0);
   useEffect(() => {
-    if (!owner) { setInventory(undefined); return; }
+    if (!owner) { setInventory(undefined); setRevalidating(false); return; }
     const controller = new AbortController();
     const current = ++sequence.current;
     checkingInventory.current = true;
+    setRevalidating(true);
     const valid = () => current === sequence.current && !controller.signal.aborted && snapshotVaultSessionEpoch() === epoch;
     async function load() {
       const privatePlacement = await ownerContentIsPrivate();
@@ -143,8 +147,31 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
         setInventory({ scope, mode: "shared", accounts: [] });
         return;
       }
-      const inventory = await privateMailAccounts(controller.signal);
-      const accounts = await Promise.all(inventory.map(async row => {
+      const rawInventory = await privateMailAccounts(controller.signal);
+      if (!valid()) return;
+      // Commit connected account status immediately on first read so UI transitions
+      // without waiting on secondary mailbox address enrichment round-trips.
+      setInventory(previous => {
+        const prevById = new Map(
+          previous?.scope === scope ? previous.accounts.map(a => [a.accountId, a]) : [],
+        );
+        const merged = rawInventory.map(row => ({
+          ...row,
+          email: row.email || prevById.get(row.accountId)?.email || null,
+        }));
+        if (
+          previous?.scope === scope &&
+          previous.mode === "private" &&
+          !previous.failed &&
+          JSON.stringify(previous.accounts) === JSON.stringify(merged)
+        ) {
+          return previous;
+        }
+        return { scope, mode: "private", accounts: merged };
+      });
+      const needsAddress = rawInventory.some(row => !row.email && row.capabilities.read);
+      if (!needsAddress) return;
+      const accounts = await Promise.all(rawInventory.map(async row => {
         if (row.email || !row.capabilities.read || !valid()) return row;
         try {
           const mailbox = await MailFollowupsService.account(row.accountId, row.credentialId, controller.signal);
@@ -163,9 +190,18 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       }
     }
     void load().catch(() => {
-      if (valid()) setInventory({ scope, mode: "private", accounts: [], failed: true });
+      if (valid()) {
+        setInventory(previous =>
+          previous?.scope === scope && previous.accounts.length > 0
+            ? previous
+            : { scope, mode: "private", accounts: [], failed: true },
+        );
+      }
     }).finally(() => {
-      if (current === sequence.current) checkingInventory.current = false;
+      if (current === sequence.current) {
+        checkingInventory.current = false;
+        setRevalidating(false);
+      }
     });
     return () => { controller.abort(); checkingInventory.current = false; };
   }, [scope, owner, epoch, revision]);
@@ -304,12 +340,12 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       return held.value;
     },
   }), []);
-  return <Context.Provider value={{ recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
+  return <Context.Provider value={{ recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
     attentionCounts, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
     mailItems: decided, chooseScanWindow, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>
-    {owner && vaultKey ? readable.filter(row => row.email).map(row => (
+    {owner && vaultKey ? readable.map(row => (
       <BriefLane key={laneKey(row)} owner={owner} vaultKey={vaultKey} epoch={epoch} scope={laneKey(row)} account={row.accountId}
-        connection={row.credentialId} address={row.email!} revision={briefRevision} shared={shared} onGood={lastGood}
+        connection={row.credentialId} address={row.email ?? ""} revision={briefRevision} shared={shared} onGood={lastGood}
         setSaved={setSaved} setSummaries={setSummaries} />
     )) : null}
     {children}

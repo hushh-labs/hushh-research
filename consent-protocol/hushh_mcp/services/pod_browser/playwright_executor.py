@@ -114,6 +114,7 @@ _UI_FEEDBACK_PROBE_JS = """
   const classifyEditable = (el) => {
     if (!el || typeof el.getBoundingClientRect !== "function") return null;
     const tag = (el.tagName || "").toLowerCase();
+    const role = (el.getAttribute?.("role") || "").toLowerCase();
     let kind = null;
     if (tag === "textarea") {
       if (el.disabled || el.readOnly) return null;
@@ -127,6 +128,8 @@ _UI_FEEDBACK_PROBE_JS = """
       kind = t === "password" ? "password" : t === "search" ? "search" : "text";
     } else if (el.isContentEditable) {
       kind = "textarea";
+    } else if (["textbox", "searchbox", "combobox"].includes(role) && el.getAttribute?.("aria-disabled") !== "true") {
+      kind = role === "searchbox" ? "search" : "text";
     }
     if (!kind) return null;
     const r = el.getBoundingClientRect();
@@ -147,12 +150,16 @@ _UI_FEEDBACK_PROBE_JS = """
       const tag = (cur.tagName || "").toLowerCase();
       if (cur.disabled || cur.getAttribute?.("aria-disabled") === "true") return "not-allowed";
       if (classifyEditable(cur)) return "text";
+      if (tag === "label") {
+        const ctl = cur.control || cur.querySelector?.("input, textarea, [contenteditable='true'], [role='textbox'], [role='searchbox']");
+        if (ctl && classifyEditable(ctl)) return "text";
+        return "pointer";
+      }
       if (
         tag === "a" ||
         tag === "button" ||
         tag === "summary" ||
         tag === "select" ||
-        tag === "label" ||
         (tag === "input" && ["button", "submit", "reset", "checkbox", "radio", "file"].includes((cur.getAttribute("type") || "").toLowerCase())) ||
         ["button", "link", "menuitem", "tab", "switch", "checkbox", "radio", "option"].includes((cur.getAttribute?.("role") || "").toLowerCase())
       ) {
@@ -218,7 +225,7 @@ _UI_FEEDBACK_PROBE_JS = """
     if (Boolean(a.input_kind) !== Boolean(b.input_kind)) return a.input_kind ? -1 : 1;
     return a.area - b.area;
   });
-  const regions = rawRegions.slice(0, 64).map(({ x, y, width, height, cursor: c, input_kind }) => ({
+  const regions = rawRegions.slice(0, 120).map(({ x, y, width, height, cursor: c, input_kind }) => ({
     x,
     y,
     width,
@@ -227,6 +234,78 @@ _UI_FEEDBACK_PROBE_JS = """
     input_kind,
   }));
   return { cursor, focused, regions };
+}
+"""
+
+_HOVER_POINT_PROBE_JS = """
+([ptX, ptY]) => {
+  const classifyEditable = (el) => {
+    if (!el || typeof el.getBoundingClientRect !== "function") return null;
+    const tag = (el.tagName || "").toLowerCase();
+    const role = (el.getAttribute?.("role") || "").toLowerCase();
+    let kind = null;
+    if (tag === "textarea") {
+      if (el.disabled || el.readOnly) return null;
+      kind = "textarea";
+    } else if (tag === "input") {
+      if (el.disabled || el.readOnly) return null;
+      const t = (el.getAttribute("type") || "text").toLowerCase();
+      if (["button", "submit", "reset", "checkbox", "radio", "range", "color", "file", "image", "hidden"].includes(t)) return null;
+      kind = t === "password" ? "password" : t === "search" ? "search" : "text";
+    } else if (el.isContentEditable) {
+      kind = "textarea";
+    } else if (["textbox", "searchbox", "combobox"].includes(role) && el.getAttribute?.("aria-disabled") !== "true") {
+      kind = role === "searchbox" ? "search" : "text";
+    }
+    if (!kind) return null;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width < 4 || r.height < 4) return null;
+    const vw = Math.max(320, Math.min(1920, window.innerWidth || 1280));
+    const vh = Math.max(240, Math.min(1080, window.innerHeight || 720));
+    const x = Math.max(0, Math.min(vw - 1, Math.round(r.left)));
+    const y = Math.max(0, Math.min(vh - 1, Math.round(r.top)));
+    return {
+      x,
+      y,
+      width: Math.max(1, Math.min(vw - x, Math.round(r.width))),
+      height: Math.max(1, Math.min(vh - y, Math.round(r.height))),
+      kind,
+    };
+  };
+  const classifyCursor = (el) => {
+    let cur = el;
+    let depth = 0;
+    while (cur && depth < 6) {
+      const tag = (cur.tagName || "").toLowerCase();
+      if (cur.disabled || cur.getAttribute?.("aria-disabled") === "true") return "not-allowed";
+      if (classifyEditable(cur)) return "text";
+      if (tag === "label") {
+        const ctl = cur.control || cur.querySelector?.("input, textarea, [contenteditable='true'], [role='textbox'], [role='searchbox']");
+        if (ctl && classifyEditable(ctl)) return "text";
+        return "pointer";
+      }
+      if (
+        tag === "a" || tag === "button" || tag === "summary" || tag === "select" ||
+        (tag === "input" && ["button", "submit", "reset", "checkbox", "radio", "file"].includes((cur.getAttribute("type") || "").toLowerCase())) ||
+        ["button", "link", "menuitem", "tab", "switch", "checkbox", "radio", "option"].includes((cur.getAttribute?.("role") || "").toLowerCase())
+      ) return "pointer";
+      cur = cur.parentElement;
+      depth += 1;
+    }
+    if (el && typeof window.getComputedStyle === "function") {
+      const css = (window.getComputedStyle(el).cursor || "").toLowerCase();
+      if (css.includes("pointer")) return "pointer";
+      if (css.includes("text")) return "text";
+      if (css.includes("not-allowed") || css.includes("no-drop")) return "not-allowed";
+      if (css.includes("grab")) return "grab";
+    }
+    return "default";
+  };
+  const focused = classifyEditable(document.activeElement);
+  const target = (typeof ptX === "number" && typeof ptY === "number" && Number.isFinite(ptX) && Number.isFinite(ptY))
+    ? document.elementFromPoint(ptX, ptY)
+    : null;
+  return { cursor: target ? classifyCursor(target) : (focused ? "text" : "default"), focused };
 }
 """
 
@@ -355,6 +434,30 @@ class PlaywrightExecutor:
                 },
             )
             self._screencast_tabs.add(tab_id)
+        except Exception:
+            pass
+
+    async def _restart_page_screencast(self, tab_id: str | None, cdp: CDPSession | None) -> None:
+        if self._closed or tab_id is None or cdp is None or tab_id not in self._screencast_tabs:
+            return
+        send_fn = getattr(cdp, "send", None)
+        if not callable(send_fn):
+            return
+        try:
+            vp = getattr(self._page, "viewport_size", None)
+            max_w = int(vp["width"]) if isinstance(vp, dict) and "width" in vp else 1280
+            max_h = int(vp["height"]) if isinstance(vp, dict) and "height" in vp else 720
+            await send_fn("Page.stopScreencast")
+            await send_fn(
+                "Page.startScreencast",
+                {
+                    "format": "jpeg",
+                    "quality": 70,
+                    "maxWidth": max(320, min(1920, max_w)),
+                    "maxHeight": max(240, min(1080, max_h)),
+                    "everyNthFrame": 1,
+                },
+            )
         except Exception:
             pass
 
@@ -845,6 +948,8 @@ class PlaywrightExecutor:
                 page = self._page
             else:
                 await perform_action(page, action, timeout_ms, self._navigate_with_download)
+                if action.operation == "resize":
+                    await self._restart_page_screencast(self._active_tab_id, self._cdp)
             if self._popup_tasks:
                 await asyncio.gather(*tuple(self._popup_tasks), return_exceptions=True)
                 if self._page is not None and not self._page.is_closed():
@@ -1086,7 +1191,7 @@ class PlaywrightExecutor:
         try:
             raw = await asyncio.wait_for(
                 eval_fn(_UI_FEEDBACK_PROBE_JS, [x, y]),
-                timeout=0.06,
+                timeout=0.18,
             )
             if not isinstance(raw, dict):
                 return "default", None, ()
@@ -1111,7 +1216,7 @@ class PlaywrightExecutor:
             regions: list[BrowserInteractiveRegion] = []
             raw_regions = raw.get("regions")
             if isinstance(raw_regions, list):
-                for item in raw_regions[:64]:
+                for item in raw_regions[:120]:
                     if not isinstance(item, dict):
                         continue
                     rc = item.get("cursor")
@@ -1146,8 +1251,37 @@ class PlaywrightExecutor:
         is_closed = getattr(page, "is_closed", None)
         if callable(is_closed) and is_closed():
             return "default", None
-        cursor, focused, _regions = await self._inspect_ui_feedback(page, x, y)
-        return cursor, focused
+        eval_fn = getattr(page, "evaluate", None)
+        if not callable(eval_fn):
+            return "default", None
+        try:
+            raw = await asyncio.wait_for(
+                eval_fn(_HOVER_POINT_PROBE_JS, [x, y]),
+                timeout=0.15,
+            )
+            if not isinstance(raw, dict):
+                return "default", None
+            raw_cursor = raw.get("cursor")
+            cursor: BrowserCursorKind = (
+                raw_cursor
+                if raw_cursor in {"default", "pointer", "text", "not-allowed", "grab"}
+                else "default"
+            )
+            raw_focused = raw.get("focused")
+            focused: BrowserFocusedInput | None = None
+            if isinstance(raw_focused, dict):
+                kind = raw_focused.get("kind")
+                if kind in {"text", "password", "textarea", "search"}:
+                    focused = BrowserFocusedInput(
+                        x=int(raw_focused["x"]),
+                        y=int(raw_focused["y"]),
+                        width=int(raw_focused["width"]),
+                        height=int(raw_focused["height"]),
+                        kind=kind,
+                    )
+            return cursor, focused
+        except Exception:
+            return "default", None
 
     def bind_scope_validator(self, check):
         binder = getattr(self._network, "bind_scope_validator", None)

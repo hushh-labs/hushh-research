@@ -139,14 +139,31 @@ def normalize_mime_type(mime_type: str | None, filename: str) -> str:
     if guessed:
         return guessed.lower()
     ext = _file_extension(filename)
-    if ext in {".md", ".markdown"}:
-        return "text/markdown"
-    if ext == ".jsonl":
-        return "application/json"
-    if ext in {".yaml", ".yml"}:
-        return "application/yaml"
-    if ext in {".ts", ".tsx"}:
-        return "application/typescript"
+    _ext_map = {
+        ".md": "text/markdown",
+        ".markdown": "text/markdown",
+        ".jsonl": "application/json",
+        ".yaml": "application/yaml",
+        ".yml": "application/yaml",
+        ".ts": "application/typescript",
+        ".tsx": "application/typescript",
+        ".js": "text/javascript",
+        ".jsx": "text/javascript",
+        ".py": "text/x-python",
+        ".sql": "text/x-sql",
+        ".sh": "text/x-shellscript",
+        ".swift": "text/x-swift",
+        ".kt": "text/x-kotlin",
+        ".go": "text/x-go",
+        ".rs": "text/x-rust",
+        ".java": "text/x-java-source",
+        ".log": "text/plain",
+        ".xml": "application/xml",
+        ".html": "text/html",
+        ".svg": "image/svg+xml",
+    }
+    if ext in _ext_map:
+        return _ext_map[ext]
     return raw or "application/octet-stream"
 
 
@@ -157,6 +174,8 @@ def classify_attachment_lane(mime_type: str | None, filename: str) -> Attachment
     mime = normalize_mime_type(mime_type, safe_name)
     if ext in _BLOCKED_EXTENSIONS or mime in _BLOCKED_MIMES:
         raise FilesRefused("CHAT_ATTACHMENT_TYPE_UNSUPPORTED", 415)
+    if mime == "image/svg+xml" or ext == ".svg":
+        return "workspace"
     if mime in _PERCEPTION_EXACT_MIMES or any(
         mime.startswith(prefix) for prefix in _PERCEPTION_MIME_PREFIXES
     ):

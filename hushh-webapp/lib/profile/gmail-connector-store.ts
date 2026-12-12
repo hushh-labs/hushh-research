@@ -17,6 +17,7 @@ import {
   sanitizeGmailUserMessage,
 } from "@/lib/profile/mail-flow";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
+import { knownConnectorCustody } from "@/lib/one/connector-custody";
 
 const STORAGE_KEY = "kai_gmail_connector_cache_v1";
 const STATUS_TTL_MS = 5 * 60 * 1000;
@@ -1401,6 +1402,7 @@ export function useGmailConnectorStatus(
   useEffect(() => {
     if (!enabled || !normalizedUserId || typeof window === "undefined") return;
     const onPrivateGrantsChanged = (event: Event) => {
+      if (knownConnectorCustody(normalizedUserId) === true) return;
       const detail = (event as CustomEvent<{ connector?: string }>).detail;
       if (detail?.connector && detail.connector !== "gmail") return;
       void refreshStatus({ force: true });
