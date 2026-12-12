@@ -54,6 +54,10 @@ STATIC_GUARD_QUEUED_CHECKOUTS = {
         "4d053629a092de32c83bc9f7b83bd9143c1e473b",
         "3a8475e7e1c07b067ea64f295f389b8f8ae614e4",
     ),
+    48837698042: (
+        "59bb34e617e1d96d32519dea806883b388c5654d",
+        "af687a1f2fcec5ae8c4af8f9a74b28cffc88c19d",
+    ),
 }
 PROFILE_TEMPLATE_SOURCE = "publication-84b"
 PROFILE_NAME = "publication-aec6-blobless-v2"
