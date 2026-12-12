@@ -1,59 +1,96 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Rive } from "@rive-app/canvas";
 import NextImage from "next/image";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
-import { fetchOnePresenceBytes, loadOnePresenceRuntime } from "@/lib/agent/one-presence-assets";
 import {
   ONE_PRESENCE_MOTION,
   ONE_PRESENCE_STATES,
+  ONE_PRESENCE_VIDEO,
+  onePresenceVideoSrc,
   type OnePresenceState,
 } from "@/lib/motion/one-presence-motion";
 import { onePresenceFallback } from "./one-presence-fallback.generated";
 
 export { ONE_PRESENCE_STATES, type OnePresenceState };
 type Presentation = "compact" | "profile";
-type ReadyKind = "poster" | "painted";
 
 /** Presentation only: observe running work, never infer intent from text. */
-export function resolveOnePresenceState({ working = false, drafting, answering, thinking }: {
+export function resolveOnePresenceState({
+  working = false,
+  drafting,
+  answering,
+  thinking,
+  done = false,
+  waiting = false,
+  connecting = false,
+}: {
   working?: boolean;
   drafting: boolean;
   answering: boolean;
   thinking: boolean;
+  /** A reply has just finished: a short Answering pose before the resting one. */
+  done?: boolean;
+  /** Waiting on a helper (an authorization, a confirmation), not on a model. */
+  waiting?: boolean;
+  /** The app has just opened and is connecting. */
+  connecting?: boolean;
 }): OnePresenceState {
   if (working || drafting) return "working";
   if (answering) return "answering";
-  return thinking ? "thinking" : "connected";
+  if (thinking) return "thinking";
+  if (done) return "answering";
+  if (waiting) return "waiting";
+  return connecting ? "connecting" : "connected";
 }
 
+// Static stills for reduced motion. `connecting` and `waiting` have no still of
+// their own; they share the resting pose.
+type StillKey = "connected" | "working" | "thinking" | "answering";
+const stillKey = (state: OnePresenceState): StillKey =>
+  state === "connecting" || state === "waiting" ? "connected" : state;
 const profilePortrait = {
   connected: "/one-presence/profile-hd.png",
   working: "/one-presence/drafting-hd.png",
   thinking: "/one-presence/thinking-hd.png",
   answering: "/one-presence/answering-hd.png",
-} satisfies Record<OnePresenceState, string>;
+} satisfies Record<StillKey, string>;
 
-// Motion timings live in lib/motion/one-presence-motion.ts so crossfades,
-// minimum dwell thresholds, and scroll resume stay configurable in one place.
-const {
-  fadeMs,
-  posterWaitMs,
-  minDwellMs,
-  loadDeadlineMs,
-  retryDelayMs,
-  scrollResumeMs,
-  easing,
-} = ONE_PRESENCE_MOTION;
-const stateMachine = "State Machine 1";
-// Compact artwork is tiny, so the remaining poses are warmed one at a time in
-// idle time. Changing pose is then a crossfade between running animations.
-const warmOrder: readonly OnePresenceState[] = ["thinking", "working", "answering", "connected"];
+// Motion timings live in lib/motion/one-presence-motion.ts so crossfades and
+// minimum dwell stay configurable in one place.
+const { fadeMs, connectingFadeInMs, posterWaitMs, minDwellMs, easing } = ONE_PRESENCE_MOTION;
+// Every video is mounted at once, but its file is requested one at a time in
+// idle time after the visible pose has loaded, so opening the app never waits
+// on six downloads.
+const warmOrder: readonly OnePresenceState[] = [
+  "thinking", "working", "answering", "waiting", "connecting", "connected",
+];
 
-// Only painted exports enter the cache. There are four assets per size and
-// each canvas owns its own playback position.
-const paintedAssets = new Map<string, ArrayBuffer>();
+// The clips are rendered on white, and H.264 has no alpha channel. This filter
+// turns that white into transparency on the finished frame, so the mascot floats
+// on any surface and in either theme with no tile behind it. Only the flat
+// background is removed: alpha falls from opaque to clear as the darkest channel
+// of a pixel rises from 0.965 to 0.992 (the background decodes to 0.996), so the
+// glossy highlights on the body, which stay below that, are kept exactly as
+// rendered and the colour is never touched. The few pixels brighter than that
+// on the silhouette's own rim are indistinguishable from background by colour
+// and clear with it. It runs once per frame on a surface a few dozen pixels wide.
+const WHITE_KEY_ID = "one-presence-white-key";
+function WhiteKeyFilter() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="0" height="0" className="pointer-events-none absolute size-0">
+      <filter id={WHITE_KEY_ID} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
+        <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1" result="red" />
+        <feColorMatrix in="SourceGraphic" type="matrix" values="0 1 0 0 0  0 1 0 0 0  0 1 0 0 0  0 0 0 0 1" result="green" />
+        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 1 0 0  0 0 1 0 0  0 0 1 0 0  0 0 0 0 1" result="blue" />
+        <feBlend in="red" in2="green" mode="darken" result="rg" />
+        <feBlend in="rg" in2="blue" mode="darken" result="darkest" />
+        <feColorMatrix in="darkest" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -37.04 0 0 0 36.74" result="alpha" />
+        <feComposite in="SourceGraphic" in2="alpha" operator="in" />
+      </filter>
+    </svg>
+  );
+}
 
 function whenIdle(task: () => void) {
   if (typeof window.requestIdleCallback === "function") {
@@ -64,8 +101,32 @@ function whenIdle(task: () => void) {
   return () => window.clearTimeout(id);
 }
 
-function usePresenceMotion(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
-  const [motion, setMotion] = useState(false);
+/** Calls back once the next frame of `video` has actually been presented. */
+function whenFramePresented(video: HTMLVideoElement, task: () => void) {
+  if (typeof video.requestVideoFrameCallback === "function") {
+    const id = video.requestVideoFrameCallback(() => task());
+    return () => video.cancelVideoFrameCallback?.(id);
+  }
+  const done = () => {
+    video.removeEventListener("timeupdate", done);
+    task();
+  };
+  video.addEventListener("timeupdate", done);
+  return () => video.removeEventListener("timeupdate", done);
+}
+
+function rewind(video: HTMLVideoElement, seconds: number) {
+  try {
+    if (Math.abs(video.currentTime - seconds) > 0.01) video.currentTime = seconds;
+  } catch {
+    // Not seekable before metadata arrives; the loadedmetadata hook retries.
+  }
+}
+
+function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
+  // `known` stays false until the first read of the user's preference, so no
+  // video is requested for someone who has asked for reduced motion.
+  const [mode, setMode] = useState({ reduced: false, active: false, known: false });
   useEffect(() => {
     const surface = surfaceRef.current;
     if (!surface) return;
@@ -77,8 +138,10 @@ function usePresenceMotion(surfaceRef: React.RefObject<HTMLSpanElement | null>) 
     let disposed = false;
     const sync = () => {
       if (disposed) return;
-      setMotion(visible && !preference?.matches && !document.hidden &&
-        appInteractionCoordinator.getLifecycleSnapshot().state === "active");
+      const reduced = Boolean(preference?.matches);
+      const active = visible && !reduced && !document.hidden &&
+        appInteractionCoordinator.getLifecycleSnapshot().state === "active";
+      setMode((current) => current.known && current.reduced === reduced && current.active === active ? current : { reduced, active, known: true });
     };
     const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
       visible = entries.at(-1)?.isIntersecting ?? false;
@@ -97,31 +160,23 @@ function usePresenceMotion(surfaceRef: React.RefObject<HTMLSpanElement | null>) 
       document.removeEventListener("visibilitychange", sync);
     };
   }, [surfaceRef]);
-  return motion;
+  return mode;
 }
 
 /**
- * Every pose is its own long-lived layer. `shown` is the opaque one, `trail`
- * the poses still fading out, `mounted` the layers that exist (kept warm and
- * parked on their first frame once painted), `ready` those that can be shown
- * now and `painted` those whose animation canvas has produced a frame.
+ * Every pose is its own long-lived video layer, mounted for the life of the
+ * avatar. `shown` is the opaque layer on top, `trail` the layers still visible
+ * underneath it while it fades in, `loaded` those whose file has been
+ * requested, `warm` those with data ready and `ready` those that have presented
+ * a frame since they last started playing.
  */
 type Scene = {
   shown: OnePresenceState;
   trail: readonly OnePresenceState[];
-  mounted: readonly OnePresenceState[];
+  loaded: readonly OnePresenceState[];
+  warm: readonly OnePresenceState[];
   ready: readonly OnePresenceState[];
-  painted: readonly OnePresenceState[];
 };
-
-function keep(scene: Scene, mounted: readonly OnePresenceState[]): Scene {
-  return {
-    ...scene, mounted,
-    trail: scene.trail.filter(pose => mounted.includes(pose)),
-    ready: scene.ready.filter(pose => mounted.includes(pose)),
-    painted: scene.painted.filter(pose => mounted.includes(pose)),
-  };
-}
 
 export function OnePresenceAvatar({ state, className, presentation = "compact" }: {
   state: OnePresenceState;
@@ -129,48 +184,57 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   presentation?: Presentation;
 }) {
   const surfaceRef = useRef<HTMLSpanElement>(null);
-  const motion = usePresenceMotion(surfaceRef);
-  const compact = presentation === "compact";
-  const [scene, setScene] = useState<Scene>(() => ({
-    shown: state, trail: [], mounted: [state], ready: [], painted: [],
-  }));
-  const stateRef = useRef(state);
+  const { reduced, active, known } = usePresenceMode(surfaceRef);
+  // `connecting` plays once; when it ends the resting pose takes over even
+  // while the caller still reports `connecting`.
+  const [connectingEnded, setConnectingEnded] = useState(false);
+  useEffect(() => {
+    if (state !== "connecting") setConnectingEnded(false);
+  }, [state]);
+  const target: OnePresenceState = state === "connecting" && connectingEnded ? "connected" : state;
+
+  const [scene, setScene] = useState<Scene>(() => {
+    // Opening starts from the resting pose underneath, so the blank lead-in of
+    // the opening clip never shows.
+    const shown = state === "connecting" ? "connected" : state;
+    return { shown, trail: [], loaded: shown === state ? [shown] : [shown, state], warm: [], ready: [] };
+  });
   const committedAt = useRef(Number.NEGATIVE_INFINITY);
-  useLayoutEffect(() => { stateRef.current = state; }, [state]);
   // The incoming layer exists in the same render as the new state so it can
   // start loading at once.
-  if (!scene.mounted.includes(state)) setScene({ ...scene, mounted: [...scene.mounted, state] });
-  const { shown, trail, mounted } = scene;
-  const awaiting = shown !== state;
-  const targetReady = scene.ready.includes(state);
+  if (!scene.loaded.includes(target)) setScene({ ...scene, loaded: [...scene.loaded, target] });
+  const { shown, trail, loaded } = scene;
+  const awaiting = shown !== target;
+  const targetReady = scene.ready.includes(target);
 
-  const markReady = useCallback((pose: OnePresenceState, kind: ReadyKind) => {
-    setScene(scene => {
-      const ready = scene.ready.includes(pose) ? scene.ready : [...scene.ready, pose];
-      const painted = kind === "painted" && !scene.painted.includes(pose) ? [...scene.painted, pose] : scene.painted;
-      return ready === scene.ready && painted === scene.painted ? scene : { ...scene, ready, painted };
-    });
+  const markWarm = useCallback((pose: OnePresenceState) => {
+    setScene(scene => scene.warm.includes(pose) ? scene : { ...scene, warm: [...scene.warm, pose] });
+  }, []);
+  const markPresented = useCallback((pose: OnePresenceState) => {
+    setScene(scene => scene.ready.includes(pose) ? scene : { ...scene, ready: [...scene.ready, pose] });
+  }, []);
+  const markEnded = useCallback((pose: OnePresenceState) => {
+    if (pose === "connecting") setConnectingEnded(true);
   }, []);
 
-  // Show the newest pose as soon as it can be drawn. Every layer keeps playing
-  // through the crossfade, so no pose ever freezes while another one loads.
+  // Show the newest pose as soon as it is really moving. Every layer keeps
+  // playing through the crossfade, so no pose ever freezes while another one
+  // takes over.
   useLayoutEffect(() => {
-    if (!awaiting) return;
-    const target = state;
+    if (reduced || !awaiting) return;
     const commit = () => {
       committedAt.current = performance.now();
       setScene(scene => scene.shown === target ? scene : {
         ...scene, shown: target,
-        trail: motion ? [...scene.trail.filter(pose => pose !== target && pose !== scene.shown), scene.shown] : [],
+        trail: [...scene.trail.filter(pose => pose !== target && pose !== scene.shown), scene.shown],
       });
     };
-    if (!motion) {
-      commit();
-      return;
-    }
+    // Offscreen or in the background nothing is playing, so there is no frame
+    // to wait for; the short wait also lets a just-mounted surface learn that
+    // it is visible before it commits.
     const delay = Math.max(
-      targetReady ? 0 : posterWaitMs,
-      minDwellMs - (performance.now() - committedAt.current),
+      targetReady && active ? 0 : posterWaitMs,
+      active ? minDwellMs - (performance.now() - committedAt.current) : 0,
     );
     if (delay <= 0) {
       commit();
@@ -178,357 +242,157 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
     }
     const timer = window.setTimeout(commit, delay);
     return () => window.clearTimeout(timer);
-  }, [awaiting, motion, state, targetReady]);
+  }, [active, awaiting, reduced, target, targetReady]);
 
-  // Retire a pose once its fade has finished. Compact keeps it warm; the large
-  // profile artwork only keeps the pose on screen and the one being requested.
+  // Retire the layers underneath once the new pose is fully opaque. They pause
+  // on their first frame, ready to start again with no seek.
+  const retireMs = shown === "connecting" ? connectingFadeInMs : fadeMs;
   useEffect(() => {
     if (!trail.length) return;
-    const timer = window.setTimeout(() => setScene(scene => {
-      const next = { ...scene, trail: [] };
-      if (compact) return next;
-      return keep(next, scene.mounted.filter(pose => pose === scene.shown || pose === stateRef.current));
-    }), fadeMs);
+    const timer = window.setTimeout(() => setScene(scene => ({
+      ...scene, trail: [], ready: scene.ready.filter(pose => pose === scene.shown),
+    })), retireMs);
     return () => window.clearTimeout(timer);
-  }, [compact, trail]);
+  }, [retireMs, trail]);
 
-  // In profile mode, if rapid toggling cancels an uncommitted incoming pose
-  // before any crossfade starts, release that idle HD layer promptly.
+  // Warm the other poses after the visible one has data, one file at a time.
   useEffect(() => {
-    if (compact || awaiting || trail.length > 0 || mounted.length <= 1) return;
-    setScene(scene =>
-      scene.mounted.length <= 1 || scene.trail.length > 0 || scene.shown !== stateRef.current
-        ? scene
-        : keep(scene, [scene.shown]),
-    );
-  }, [awaiting, compact, mounted.length, trail.length]);
-
-  // Reduced motion, background and offscreen surfaces hold one still pose.
-  useEffect(() => {
-    if (motion) return;
-    setScene(scene => scene.mounted.length === 1 && !scene.trail.length ? scene : keep({ ...scene, trail: [] }, [scene.shown]));
-  }, [motion, shown]);
-
-  // Warm the other compact poses after the visible one has painted, one at a time.
-  useEffect(() => {
-    if (!motion || !compact || awaiting) return;
-    if (!mounted.every(pose => scene.painted.includes(pose))) return;
-    const next = warmOrder.find(pose => !mounted.includes(pose));
+    if (reduced || !active) return;
+    if (!loaded.every(pose => scene.warm.includes(pose))) return;
+    const next = warmOrder.find(pose => !loaded.includes(pose));
     if (!next) return;
-    return whenIdle(() => setScene(scene => scene.mounted.includes(next) ? scene : { ...scene, mounted: [...scene.mounted, next] }));
-  }, [awaiting, compact, motion, mounted, scene.painted]);
+    return whenIdle(() => setScene(scene => scene.loaded.includes(next) ? scene : { ...scene, loaded: [...scene.loaded, next] }));
+  }, [active, loaded, reduced, scene.warm]);
 
-  const fading = trail.length > 0;
+  const still = (pose: OnePresenceState) => {
+    const key = stillKey(pose);
+    return presentation === "compact" ? `/one-presence/compact/${key}.webp` : profilePortrait[key];
+  };
+  const rootClass = `block relative isolate overflow-hidden ${className ?? "size-11 shrink-0 md:size-18"}`;
+
+  if (reduced) {
+    // Reduced motion shows the static reference image, never the video.
+    return (
+      <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}>
+        <span data-one-presence-artwork={target} data-one-presence-layer="current" className="absolute inset-0 size-full">
+          <span className="absolute inset-0 bg-contain bg-center bg-no-repeat" data-one-presence-fallback=""
+            style={{ backgroundImage: `url("${onePresenceFallback[stillKey(target)]}")` }} />
+          <NextImage src={still(target)} alt="" width={presentation === "compact" ? 320 : 1254}
+            height={presentation === "compact" ? 320 : 1254} unoptimized loading="eager" decoding="async"
+            className="absolute inset-0 size-full object-contain" />
+        </span>
+      </span>
+    );
+  }
+
   return (
-    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={`block relative isolate ${className ?? "size-11 shrink-0 md:size-18"}`}>
-      {mounted.map(pose => {
+    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}
+      style={{ filter: `url(#${WHITE_KEY_ID})` }}>
+      <WhiteKeyFilter />
+      {ONE_PRESENCE_STATES.map(pose => {
         const isShown = pose === shown;
-        const running = motion && (isShown || pose === state || trail.includes(pose));
+        const underneath = !isShown && trail.includes(pose);
+        const running = active && (isShown || pose === target || underneath);
         return (
-          <span key={pose} data-one-presence-artwork={pose}
-            data-one-presence-layer={isShown ? "current" : pose === state ? "incoming" : "parked"}
-            className="absolute inset-0 size-full"
+          <PresenceVideoLayer key={pose} pose={pose} src={known && loaded.includes(pose) ? onePresenceVideoSrc(pose) : undefined}
+            poster={still(pose)} play={running}
+            layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
             style={{
-              mixBlendMode: fading ? "plus-lighter" : "normal",
-              opacity: isShown ? 1 : 0,
-              transition: motion ? `opacity ${fadeMs}ms ${easing}` : undefined,
-            }}>
-            <OnePresencePlayback state={pose} presentation={presentation} play={running}
-              park={motion && compact && !running} onReady={kind => markReady(pose, kind)} />
-          </span>
+              opacity: isShown || underneath ? 1 : 0,
+              zIndex: isShown ? 2 : underneath ? 1 : 0,
+              // Only the layer arriving on top fades; the ones under it stay
+              // opaque until it covers them.
+              transition: isShown ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}` : "none",
+            }}
+            onWarm={markWarm} onPresented={markPresented} onEnded={markEnded} />
         );
       })}
     </span>
   );
 }
 
-type PlaybackAttempt = {
-  controller: AbortController;
-  instance?: Rive;
-  loaded: boolean;
-  painted: boolean;
-  bytes?: ArrayBuffer;
-  deadline?: number;
-};
-
-function OnePresencePlayback({ state, presentation, play, park, onReady }: {
-  state: OnePresenceState;
-  presentation: Presentation;
-  /** Animate now. */
+function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onPresented, onEnded }: {
+  pose: OnePresenceState;
+  src: string | undefined;
+  poster: string;
   play: boolean;
-  /** Not animating, but stay loaded, painted and parked on the last frame. */
-  park: boolean;
-  onReady?: (kind: ReadyKind) => void;
+  layer: "current" | "incoming" | "parked";
+  style: React.CSSProperties;
+  onWarm: (pose: OnePresenceState) => void;
+  onPresented: (pose: OnePresenceState) => void;
+  onEnded: (pose: OnePresenceState) => void;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const posterRef = useRef<HTMLImageElement>(null);
-  const fallbackRef = useRef<HTMLSpanElement>(null);
-  const readyRef = useRef(onReady);
-  const syncRef = useRef<((play: boolean, park: boolean) => void) | null>(null);
-  useLayoutEffect(() => { readyRef.current = onReady; }, [onReady]);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const playing = useRef(false);
+  const { loop, startSec, restSec } = ONE_PRESENCE_VIDEO[pose];
+  const latest = useRef({ onPresented });
+  useLayoutEffect(() => { latest.current = { onPresented }; }, [onPresented]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const poster = posterRef.current;
-    const fallback = fallbackRef.current;
-    if (!canvas || !poster || !fallback) return;
-
-    const compact = presentation === "compact";
-    const url = `/one-presence/${compact ? "compact" : "hd"}/${state}.riv`;
-    const maxSurface = compact ? 320 : 768;
-    let context: CanvasRenderingContext2D | null | undefined;
-    let attempt: PlaybackAttempt | undefined;
-    let failures = 0;
-    let retryTimer: number | undefined;
-    let paintFrame: number | undefined;
-    let resizeFrame: number | undefined;
-    let scrollShedding = false;
-    let scrollResumeTimer: number | null = null;
-    let disposed = false;
-    let shouldPlay = false;
-    let shouldPark = false;
-    let posterReady = false;
-    let decodingPoster = false;
-    let playing = false;
-
-    const showArtwork = () => {
-      const canvasVisible = Boolean(attempt?.painted && (shouldPlay || shouldPark || scrollShedding || !posterReady));
-      canvas.style.visibility = canvasVisible ? "visible" : "hidden";
-      poster.style.visibility = !canvasVisible && posterReady ? "visible" : "hidden";
-      fallback.style.visibility = canvasVisible || posterReady ? "hidden" : "visible";
-    };
-
-    const decodePoster = () => {
-      if (decodingPoster || posterReady || !poster.complete || !poster.naturalWidth) return;
-      decodingPoster = true;
-      // WebKit can report a cached async image complete before it is drawable.
-      const decoded = typeof poster.decode === "function" ? poster.decode() : Promise.resolve();
-      void decoded.then(() => {
-        if (disposed) return;
-        posterReady = true;
-        showArtwork();
-        readyRef.current?.("poster");
-      }, () => {
-        decodingPoster = false;
-      });
-    };
-
-    const cancelPaint = () => {
-      if (paintFrame !== undefined) window.cancelAnimationFrame(paintFrame);
-      paintFrame = undefined;
-    };
-
-    const release = () => {
-      const previous = attempt;
-      attempt = undefined;
-      playing = false;
-      cancelPaint();
-      window.clearTimeout(previous?.deadline);
-      previous?.controller.abort();
-      previous?.instance?.cleanup();
-    };
-
-    const fail = (candidate: PlaybackAttempt, status: string) => {
-      if (attempt !== candidate) return;
-      failures += 1;
-      paintedAssets.delete(url);
-      release();
-      showArtwork();
-      canvas.dataset.onePresencePlayback = status;
-      if ((shouldPlay || shouldPark) && !scrollShedding && failures < 2) {
-        retryTimer = window.setTimeout(() => {
-          retryTimer = undefined;
-          sync();
-        }, retryDelayMs);
+    const video = videoRef.current;
+    if (!video) return;
+    if (!play) {
+      if (playing.current) {
+        // Back to the first frame while hidden, so the next start needs no seek.
+        playing.current = false;
+        video.pause();
+        rewind(video, startSec);
       }
+      return;
+    }
+    playing.current = true;
+    const restMs = (restSec ?? 0) * 1000;
+    let cancelled = false;
+    let cancelFrame: (() => void) | undefined;
+    let restTimer: number | undefined;
+    const start = () => void Promise.resolve(video.play?.()).catch(() => undefined);
+    // Hold on the first frame, which faces the person, then play the clip.
+    const rest = () => {
+      window.clearTimeout(restTimer);
+      restTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        rewind(video, startSec);
+        start();
+      }, restMs);
     };
-
-    const awaitPaint = (candidate: PlaybackAttempt) => {
-      if (paintFrame !== undefined) return;
-      canvas.dataset.onePresencePlayback = "waiting-for-paint";
-      paintFrame = window.requestAnimationFrame(() => {
-        paintFrame = undefined;
-        if (attempt !== candidate || !(shouldPlay || shouldPark) || scrollShedding) return;
-        try {
-          if (context === undefined) {
-            const probe = document.createElement("canvas");
-            probe.width = probe.height = 8;
-            context = probe.getContext("2d", { willReadFrequently: true });
-          }
-          context?.clearRect(0, 0, 8, 8);
-          context?.drawImage(canvas, 0, 0, 8, 8);
-          const pixels = context?.getImageData(0, 0, 8, 8).data;
-          if (!pixels?.some((alpha, index) => index % 4 === 3 && alpha > 0)) {
-            awaitPaint(candidate);
-            return;
-          }
-        } catch {
-          fail(candidate, "paint-error");
-          return;
+    const begin = () => {
+      if (cancelled) return;
+      rewind(video, startSec);
+      cancelFrame?.();
+      cancelFrame = whenFramePresented(video, () => {
+        if (cancelled) return;
+        latest.current.onPresented(pose);
+        // The first frame is on screen; keep it there for the opening rest.
+        if (restMs > 0) {
+          video.pause();
+          rewind(video, startSec);
+          rest();
         }
-        candidate.painted = true;
-        window.clearTimeout(candidate.deadline);
-        candidate.deadline = undefined;
-        if (candidate.bytes) paintedAssets.set(url, candidate.bytes);
-        canvas.dataset.onePresencePlayback = shouldPlay ? "playing" : "parked";
-        showArtwork();
-        readyRef.current?.("painted");
-        // A warmed pose needs exactly one frame; stop drawing it now.
-        if (!shouldPlay) drive(candidate);
       });
+      start();
     };
-
-    const drive = (candidate: PlaybackAttempt) => {
-      const { instance } = candidate;
-      if (!instance || !candidate.loaded) return;
-      // Measure untransformed layout dimensions so CSS scroll-compaction scale()
-      // never shrinks the Rive backing buffer and blurs the artwork when expanding back up.
-      const rect = canvas.getBoundingClientRect();
-      const width = canvas.offsetWidth || rect.width;
-      const height = canvas.offsetHeight || rect.height;
-      const edge = Math.max(width, height);
-      if (edge <= 0 || width <= 0 || height <= 0) return;
-      // Only Rive resizes the backing buffer. Clearing it directly can consume
-      // its next changed-frame draw and leave a transparent canvas.
-      const target = Math.min(maxSurface, Math.ceil(edge * (window.devicePixelRatio || 1) - 0.001));
-      const ratio = (target + 0.01) / edge;
-      if (canvas.width !== Math.floor(width * ratio) || canvas.height !== Math.floor(height * ratio)) {
-        instance.resizeDrawingSurfaceToCanvas(ratio);
-        candidate.painted = false;
-        showArtwork();
-      }
-      // A parked pose still needs one frame on a fresh or resized surface.
-      if (shouldPlay || !candidate.painted) {
-        if (!playing) {
-          playing = true;
-          instance.play(stateMachine);
-        }
-      } else if (playing) {
-        playing = false;
-        instance.pause(stateMachine);
-        instance.stopRendering();
-      }
-      if (candidate.painted) {
-        canvas.dataset.onePresencePlayback = shouldPlay ? "playing" : "parked";
-        showArtwork();
-      } else {
-        candidate.deadline ??= window.setTimeout(() => fail(candidate, "paint-timeout"), loadDeadlineMs);
-        awaitPaint(candidate);
-      }
-    };
-
-    const start = () => {
-      const candidate: PlaybackAttempt = { controller: new AbortController(), loaded: false, painted: false };
-      attempt = candidate;
-      candidate.deadline = window.setTimeout(() => fail(candidate, candidate.loaded ? "paint-timeout" : "load-timeout"), loadDeadlineMs);
-      canvas.dataset.onePresencePlayback = "loading";
-      const cached = paintedAssets.get(url);
-      void Promise.all([
-        loadOnePresenceRuntime(),
-        cached ?? fetchOnePresenceBytes(url, candidate.controller.signal, failures ? "reload" : undefined),
-      ]).then(([runtime, bytes]) => {
-        if (attempt !== candidate) return;
-        candidate.bytes = bytes;
-        const instance = new runtime.Rive({
-          canvas, buffer: bytes, enableRiveAssetCDN: false, stateMachine,
-          shouldDisableRiveListeners: true, autoplay: false,
-          layout: new runtime.Layout({ fit: runtime.Fit.Contain, alignment: runtime.Alignment.Center }),
-          onLoad: () => {
-            // Rive initializes its paused state machines after onLoad returns.
-            queueMicrotask(() => {
-              if (attempt !== candidate) return;
-              candidate.loaded = true;
-              instance.resizeToCanvas();
-              if ((shouldPlay || shouldPark) && !scrollShedding) drive(candidate);
-            });
-          },
-          onLoadError: () => queueMicrotask(() => fail(candidate, "asset-error")),
-        });
-        candidate.instance = instance;
-      }).catch(() => fail(candidate, "asset-error"));
-    };
-
-    const sync = () => {
-      if ((shouldPlay || shouldPark) && !scrollShedding) {
-        if (attempt) drive(attempt);
-        else if (failures < 2 && retryTimer === undefined) start();
-        return;
-      }
-      window.clearTimeout(retryTimer);
-      retryTimer = undefined;
-      if (attempt?.painted) {
-        playing = false;
-        attempt.instance?.pause(stateMachine);
-        attempt.instance?.stopRendering();
-      } else if (attempt && !scrollShedding) {
-        release();
-      }
-      // Keep the crisp last-painted canvas frame frozen during active scroll
-      // so 120Hz scrolling avoids both Rive rasterization and poster swap flicker.
-      canvas.dataset.onePresencePlayback = scrollShedding ? "scroll-shed" : "paused";
-      showArtwork();
-    };
-
-    syncRef.current = (play, park) => {
-      shouldPlay = play;
-      shouldPark = park;
-      sync();
-    };
-    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-      // Run after the SDK's own resize observer, which can restore device DPR
-      // after zero-size recovery. Preserve our presentation pixel budget.
-      if (resizeFrame !== undefined) return;
-      resizeFrame = window.requestAnimationFrame(() => {
-        resizeFrame = undefined;
-        if (!disposed && (shouldPlay || shouldPark) && !scrollShedding) sync();
-      });
-    });
-    resize?.observe(canvas);
-    // The compact header artwork is a few dozen pixels and costs nothing to
-    // keep moving, so a scroll anywhere on the page must never freeze it. Only
-    // the large profile artwork steps aside while its sheet scrolls.
-    const onScrollActivity = () => {
-      if (disposed || !shouldPlay) return;
-      if (!scrollShedding && attempt?.painted && attempt.instance && attempt.loaded) {
-        scrollShedding = true;
-        sync();
-      }
-      if (scrollResumeTimer !== null) window.clearTimeout(scrollResumeTimer);
-      scrollResumeTimer = window.setTimeout(() => {
-        scrollResumeTimer = null;
-        if (disposed || !scrollShedding) return;
-        scrollShedding = false;
-        sync();
-      }, scrollResumeMs);
-    };
-    if (!compact) window.addEventListener("scroll", onScrollActivity, { capture: true, passive: true });
-    poster.addEventListener("load", decodePoster);
-    decodePoster();
+    // A rested clip plays once per pass and waits again when the pass ends.
+    const onPassEnded = () => { if (restMs > 0) rest(); };
+    if (restMs > 0) video.addEventListener("ended", onPassEnded);
+    if (video.readyState >= 1) begin();
+    else video.addEventListener("loadedmetadata", begin, { once: true });
     return () => {
-      disposed = true;
-      syncRef.current = null;
-      resize?.disconnect();
-      if (resizeFrame !== undefined) window.cancelAnimationFrame(resizeFrame);
-      if (scrollResumeTimer !== null) window.clearTimeout(scrollResumeTimer);
-      if (!compact) window.removeEventListener("scroll", onScrollActivity, true);
-      window.clearTimeout(retryTimer);
-      poster.removeEventListener("load", decodePoster);
-      release();
+      cancelled = true;
+      cancelFrame?.();
+      window.clearTimeout(restTimer);
+      video.removeEventListener("ended", onPassEnded);
+      video.removeEventListener("loadedmetadata", begin);
     };
-  }, [presentation, state]);
+  }, [play, pose, restSec, startSec]);
 
-  useEffect(() => { syncRef.current?.(play, park); }, [play, park, presentation, state]);
-
-  const compact = presentation === "compact";
   return (
-    <>
-      <NextImage ref={posterRef} src={compact ? `/one-presence/compact/${state}.webp` : profilePortrait[state]}
-        alt="" width={compact ? 320 : 1254} height={compact ? 320 : 1254}
-        unoptimized loading="eager" decoding="async" className="absolute inset-0 size-full object-contain"
-        style={{ visibility: "hidden" }} />
-      <span ref={fallbackRef} className="absolute inset-0 bg-contain bg-center bg-no-repeat"
-        data-one-presence-fallback="" style={{ backgroundImage: `url("${onePresenceFallback[state]}")` }} />
-      <canvas ref={canvasRef} className="absolute inset-0 size-full" style={{ visibility: "hidden" }} />
-    </>
+    <video ref={videoRef} src={src} poster={poster} muted loop={loop} playsInline preload="auto"
+      disablePictureInPicture disableRemotePlayback tabIndex={-1} aria-hidden="true"
+      data-one-presence-artwork={pose} data-one-presence-layer={layer}
+      className="absolute inset-0 size-full bg-white object-contain" style={style}
+      onLoadedMetadata={(event) => { if (!playing.current) rewind(event.currentTarget, startSec); }}
+      onCanPlay={() => onWarm(pose)}
+      onError={() => onWarm(pose)}
+      onEnded={() => onEnded(pose)} />
   );
 }

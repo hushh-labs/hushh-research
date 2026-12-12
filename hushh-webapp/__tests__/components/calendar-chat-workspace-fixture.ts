@@ -16,6 +16,8 @@ const fixture = vi.hoisted(() => {
     tokenAccess,
     captureReady: false, memoryReadFails: false,
     nameOnboarding: false,
+    // The timed Connecting and Done moments, driven by hand so no test waits on a clock.
+    presenceMoments: { opening: false, done: false },
     auth: { user, loading: false, sessionVerificationRequired: false },
     vault: { isVaultUnlocked: true, vaultKey: "12".repeat(32), vaultOwnerToken: "test-owner-token", tokenExpiresAt: Date.now() + 3600000, getVaultOwnerToken: (): string | null => tokenAccess.available ? "test-owner-token" : null },
     persona: { activePersona: "investor", primaryNavPersona: "investor", personaTransitionTarget: null, riaSetupAvailable: false, riaSwitchAvailable: false, riaOnboardingStatus: null, switchPersona: vi.fn() },
@@ -50,6 +52,10 @@ vi.mock("@/lib/one-voice/readiness", () => ({
 vi.mock("@/hooks/use-effective-avatar-url", () => ({ useEffectiveAvatarUrl: () => null }));
 vi.mock("@/lib/agent/use-one-display-name", () => ({ useOneDisplayName: () => "One" }));
 vi.mock("@/lib/services/model-preference-service", () => ({ ModelPreferenceService: { get: async () => ({ choices: [], effective_model: "test" }) } }));
+vi.mock("@/lib/agent/use-one-presence-moments", () => ({
+  useAppOpening: () => fixture.presenceMoments.opening,
+  useCompletionHold: () => fixture.presenceMoments.done,
+}));
 vi.mock("@/lib/agent/use-entry-welcome", () => ({ useEntryWelcome: () => null }));
 vi.mock("@/lib/agent/agent-pkm-capture-runtime", async importOriginal => { const actual = await importOriginal<typeof import("@/lib/agent/agent-pkm-capture-runtime")>(); return { ...actual, isAgentPkmProcessingReady: (...args: Parameters<typeof actual.isAgentPkmProcessingReady>) => fixture.captureReady && actual.isAgentPkmProcessingReady(...args) }; });
 vi.mock("@/lib/agent/agent-pkm-memory", async importOriginal => ({ ...await importOriginal<object>(), loadAgentPkmContext: async () => { if (fixture.memoryReadFails) throw new Error("read failed"); return fixture.memory; }, peekAgentPkmContext: () => fixture.memoryReadFails ? null : fixture.memory, warmAgentPkmContext: async () => fixture.memory }));
@@ -69,6 +75,7 @@ export function resetCalendarChatFixture() {
   Object.assign(fixture, { captureReady: false, memoryReadFails: false }); fixture.vault.vaultKey = "12".repeat(32);
   fixture.tokenAccess.available = true;
   fixture.nameOnboarding = false;
+  fixture.presenceMoments = { opening: false, done: false };
   useChatOnboardingSession.getState().reset(null);
   vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockReset().mockResolvedValue({ success: true, saveState: "saved" } as never);
   fixture.vault.isVaultUnlocked = true;

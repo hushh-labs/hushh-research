@@ -154,6 +154,75 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     }));
   });
 
+  describe("the name question and the main composer", () => {
+    const openNameQuestion = () => {
+      fixture.nameOnboarding = true;
+      const started = reduceChatOnboarding(null, { type: "start", displayName: "Owner", anchor: null }).state;
+      useChatOnboardingSession.getState().reset("owner");
+      useChatOnboardingSession.getState().patch({ machine: started, durable: null });
+    };
+    const savedNames = () => vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.calls
+      .filter(([params]) => params.confirmation.source === "one_agent_display_name");
+    const send = (text: string) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+
+    it("takes a name typed in Message One as the answer, saves it, and asks the next question", async () => {
+      openNameQuestion();
+      const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
+      workspace();
+      await screen.findByRole("button", { name: "Choose another name" });
+      send("sharuk jr");
+      await screen.findByText("You can call me sharuk jr. What should I help with first?");
+      expect(fetchStream).not.toHaveBeenCalled();
+      expect(savedNames()).toHaveLength(1);
+      expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("");
+      expect(screen.queryByText(/How can I help you with/)).not.toBeInTheDocument();
+    });
+
+    it("still sends an ordinary question to One while the name question is open", async () => {
+      openNameQuestion();
+      const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
+        new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
+      ));
+      workspace();
+      await screen.findByRole("button", { name: "Choose another name" });
+      send("What can you do?");
+      await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+      expect(savedNames()).toHaveLength(0);
+    });
+
+    it("renames the private agent from chat for \"call yourself\", and leaves \"call me\" to One", async () => {
+      const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
+        new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
+      ));
+      workspace();
+      await screen.findByRole("textbox", { name: "Message One" });
+      send("call yourself Max");
+      await waitFor(() => expect(savedNames()).toHaveLength(1));
+      expect(fetchStream).not.toHaveBeenCalled();
+      send("call me Max");
+      await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+      expect(savedNames()).toHaveLength(1);
+    });
+  });
+
+  it.each([
+    ["opening", "connecting", "Connecting"],
+    ["done", "answering", "Done"],
+  ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, label) => {
+    fixture.presenceMoments = { opening: moment === "opening", done: moment === "done" };
+    const view = workspace();
+    const avatar = () => view.container.querySelector("[data-agent-chat-one-profile-trigger] [data-one-presence-state]");
+    await waitFor(() => expect(avatar()).toHaveAttribute("data-one-presence-state", pose));
+    expect(await screen.findAllByText(label)).toHaveLength(1);
+    // The label is the header's job. The transcript carries no status text.
+    const transcript = view.container.querySelector("[data-one-transcript-viewport]");
+    expect(transcript).not.toBeNull();
+    expect(transcript?.textContent).not.toContain(label);
+  });
+
   it("shows the audio player's activity independently of the relay phase", async () => {
     const view = workspace();
     const voice = useVoiceSessionStore.getState();

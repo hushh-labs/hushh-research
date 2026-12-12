@@ -7,28 +7,24 @@ import {
   OneThinkingIndicator,
 } from "@/components/agent/one-thinking-indicator";
 
-describe("OneThinkingIndicator honest lifecycle labels", () => {
-  it("never emits speculative rotating phrases and reflects the exact runtime phase", () => {
+describe("OneThinkingIndicator in the transcript", () => {
+  it("draws only three dots and keeps the exact runtime phase for screen readers", () => {
     expect(ONE_PERSONA_THINKING_PHRASES).toEqual([ONE_TURN_PHASE_LABELS.thinking]);
 
-    const { rerender } = render(<OneThinkingIndicator phase="waking" />);
-    expect(screen.getByTestId("one-thinking-indicator")).toHaveAttribute(
-      "data-turn-phase",
-      "waking",
-    );
-    expect(screen.getByText("Starting up…")).toBeTruthy();
+    const { rerender, container } = render(<OneThinkingIndicator phase="waking" />);
+    const indicator = screen.getByTestId("one-thinking-indicator");
+    expect(indicator).toHaveAttribute("data-turn-phase", "waking");
+    expect(container.querySelectorAll(".one-typing-rhythm-dot")).toHaveLength(3);
+    // The words are announced, never drawn: the top of the chat names the job.
+    const announced = screen.getByText("Starting up…");
+    expect(announced).toHaveClass("sr-only");
     expect(screen.queryByText(/Distilling context|Consulting your wiki/i)).toBeNull();
 
-    rerender(<OneThinkingIndicator phase="unlocking" />);
-    expect(screen.getByText("Unlocking memory…")).toBeTruthy();
-
-    rerender(<OneThinkingIndicator phase="reconnecting" />);
-    expect(screen.getByText("Reconnecting to One…")).toBeTruthy();
-
     rerender(<OneThinkingIndicator phase="thinking" />);
-    expect(screen.getByText("Thinking…")).toBeTruthy();
+    expect(screen.getByText("Thinking…")).toHaveClass("sr-only");
 
-    rerender(<OneThinkingIndicator phase="working" label="Checking calendar availability…" />);
-    expect(screen.getByText("Checking calendar availability…")).toBeTruthy();
+    rerender(<OneThinkingIndicator phase="working" label="Checking calendar availability…" hideLabel={false} />);
+    expect(screen.getByText("Checking calendar availability…")).toHaveClass("sr-only");
+    expect(container.querySelectorAll(".one-typing-rhythm-dot")).toHaveLength(3);
   });
 });

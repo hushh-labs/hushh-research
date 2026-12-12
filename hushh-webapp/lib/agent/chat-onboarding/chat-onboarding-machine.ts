@@ -3,8 +3,9 @@
  *
  * No React, no I/O: `reduceChatOnboarding` takes an event and returns the next
  * state plus the side effects the host must run. That keeps the ordering
- * guarantees (one question per turn, save only on confirm, explicit dismissal
- * without capturing ordinary chat text) provable in unit tests.
+ * guarantees (one question per turn, save only on confirm, and a name typed
+ * while the name question is pending answers that question) provable in unit
+ * tests. Only the name question reads free text; focus and tone are chips.
  */
 import {
   CHAT_ONBOARDING_FOCUS_PLAN,
@@ -62,6 +63,17 @@ export type ChatOnboardingStep =
   | "saving"
   | "save_failed"
   | "done";
+
+/** Steps at which the name question is open and a typed name answers it. */
+const NAME_ANSWER_STEPS: ReadonlySet<ChatOnboardingStep> = new Set([
+  "name",
+  "name_typing",
+  "name_save_failed",
+]);
+
+export function acceptsNameAnswer(state: ChatOnboardingState | null): boolean {
+  return state !== null && NAME_ANSWER_STEPS.has(state.step);
+}
 
 export type ChatOnboardingTurn = {
   id: string;
@@ -269,7 +281,10 @@ export function reduceChatOnboarding(
   if (!state) return { state: emptyState(newChatOnboardingProgress()), effects: [] };
 
   if (event.type === "custom_name") {
-    return state.step === "name_typing"
+    // The same answer whether it came from the name field, from "Choose another
+    // name", or from the main composer while the name question is pending. A
+    // failed save keeps the question open, so a retyped name is accepted too.
+    return NAME_ANSWER_STEPS.has(state.step)
       ? saveAgentName(state, event.name, event.anchor)
       : { state, effects: [] };
   }

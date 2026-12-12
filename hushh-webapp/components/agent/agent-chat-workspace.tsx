@@ -311,6 +311,9 @@ import type { DriveBatchProgress, DriveCompilationUiState } from "@/lib/agent/dr
 import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import { useEntryWelcome } from "@/lib/agent/use-entry-welcome";
 import { useChatOnboarding } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
+import { parseOneRenameRequest } from "@/lib/agent/one-name-preference";
+import { useAppOpening, useCompletionHold } from "@/lib/agent/use-one-presence-moments";
+import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import {
   ChatOnboardingDailyTip,
@@ -2335,7 +2338,14 @@ export function AgentChatWorkspace({
   const isToolWorking = activeFrontendToolCount > 0;
   const isPkmMemoryWorking = activePkmToolCount > 0;
   const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0;
+  const appOpening = useAppOpening();
+  const replyJustFinished = useCompletionHold(isStreaming, hasResponseOutput);
+  // Waiting on a helper (Google's sign-in) or on the person's confirmation.
+  const waitingOnHelper = directiveConnectWaiting || activeActionRun?.phase === "awaiting_confirmation";
   const onePresenceState = resolveOnePresenceState({
+    done: replyJustFinished,
+    waiting: waitingOnHelper,
+    connecting: appOpening,
     drafting: isEmailDrafting,
     working: (isStreaming && hasResponseOutput) ||
       ((isChatLoading || isStreaming) && activeToolCalls.length > 0) ||
@@ -2922,6 +2932,7 @@ export function AgentChatWorkspace({
     if (voiceState === "error") return "Voice error";
     if (isVoiceConnecting) return "Voice connecting";
     if (isToolWorking) return "Working";
+    if (directiveConnectWaiting) return "Waiting";
     if (isVisiblePkmMemoryWorking) return "Saving to Memory";
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
       return `${rotatingWakeStatus} · ${queuedPrompts.length} queued`;
@@ -2934,11 +2945,16 @@ export function AgentChatWorkspace({
     if (isChatLoading) return "Thinking";
     if (isStreaming) return "Streaming";
     if (chatWake.livePresence === "gone") return "Not responding";
+    if (replyJustFinished) return "Done";
+    if (appOpening) return "Connecting";
     return "Ready";
   }, [
     authLoading,
     activeActionRun,
     agentVoiceEnabled,
+    appOpening,
+    directiveConnectWaiting,
+    replyJustFinished,
     chatWake.isWaking,
     chatWake.isWarmingUp,
     chatWake.livePresence,
@@ -10662,6 +10678,24 @@ export function AgentChatWorkspace({
     });
   };
 
+  /**
+   * "Call yourself Max": the same saved name the onboarding question writes.
+   * The header shows the result, so it is a toast rather than a transcript
+   * row, which a history load could replace.
+   */
+  const renamePrivateAgentFromChat = async (name: string) => {
+    const owner = applicationOwnerId;
+    if (!owner) return;
+    const epoch = vaultSessionEpoch;
+    const saved = await saveOneName({
+      userId: owner, vaultKey, vaultOwnerToken: getVaultOwnerToken(), name, surface: "chat",
+      isCurrent: () => workspaceOwnerIdRef.current === owner && isVaultSessionEpochCurrent(epoch),
+    }).catch(() => false);
+    if (workspaceOwnerIdRef.current !== owner) return;
+    if (saved) toast.success(`You can call me ${name}.`);
+    else toast.error("Could not save that name. Nothing changed.");
+  };
+
   const submitComposerText = async (
     nativeText?: string,
     submitOptions?: {
@@ -10686,6 +10720,27 @@ export function AgentChatWorkspace({
     ) {
       submitOptions?.onSettled?.(false);
       return;
+    }
+    // Plain typed text only: an attachment, photo or Drive selection is a request.
+    if (!attachment && mediaToSend.length === 0 && !pendingDriveSearchSelectionRef.current) {
+      // While the name question is open, the next typed name answers it exactly
+      // like a chip or the name field, and never reaches One as a message.
+      if (responseControls === "onboarding" && !onboardingRouteLaunching.current &&
+          connectorContinueBusyRef.current.size === 0 && !responseActionBusy) {
+        const taken = chatOnboarding.answerNameFromText(typedText);
+        if (taken !== "ignored") {
+          if (taken === "answered") setInput("");
+          submitOptions?.onSettled?.(taken === "answered");
+          return;
+        }
+      }
+      const renamed = parseOneRenameRequest(typedText);
+      if (renamed && isVaultUnlocked && applicationOwnerId && !isChatLoading && !isStreaming) {
+        setInput("");
+        void renamePrivateAgentFromChat(renamed);
+        submitOptions?.onSettled?.(true);
+        return;
+      }
     }
     const locationShareSubmission = Symbol("location-composer");
     // Enter (form submit) and the Send button both land here, so both bring

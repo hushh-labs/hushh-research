@@ -13,11 +13,16 @@
  * - confirmed answers go to encrypted memory, client-side.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { normalizeOneName } from "@/lib/agent/one-name-preference";
+import {
+  normalizeOneName,
+  parseOneNameAnswer,
+  parseOneRenameRequest,
+} from "@/lib/agent/one-name-preference";
 import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 import {
+  acceptsNameAnswer,
   activeControlTurnId,
   reduceChatOnboarding,
   type ChatOnboardingEvent,
@@ -126,6 +131,13 @@ export type ChatOnboardingController = {
   busy: boolean;
   onChip: (turn: ChatOnboardingTurn, chipId: ChatOnboardingChipId) => void;
   onCustomName: (turn: ChatOnboardingTurn, name: string) => void;
+  /**
+   * The main composer's text while the name question is open. `answered` means
+   * it was taken as the name (the composer is cleared and nothing goes to
+   * One), `busy` means a name is already saving (keep the draft, send
+   * nothing), `ignored` means it is an ordinary message.
+   */
+  answerNameFromText: (text: string) => "answered" | "busy" | "ignored";
   /** Tip-of-the-day starter for the first few days after onboarding. */
   dailyTip: string | null;
   dismissDailyTip: () => void;
@@ -271,6 +283,17 @@ export function useChatOnboarding(input: {
     dispatch({ type: "custom_name", name: normalized, anchor: anchor() });
   }, [anchor, dispatch, isActiveTurn]);
 
+  const answerNameFromText = useCallback((text: string): "answered" | "busy" | "ignored" => {
+    const machine = useChatOnboardingSession.getState().machine;
+    if (machine?.step === "saving_name") return "busy";
+    const turn = machine?.turns.at(-1);
+    if (!machine || !turn || !acceptsNameAnswer(machine) || !isActiveTurn(turn)) return "ignored";
+    const name = parseOneRenameRequest(text) ?? parseOneNameAnswer(text);
+    if (!name) return "ignored";
+    dispatch({ type: "custom_name", name, anchor: anchor() });
+    return "answered";
+  }, [anchor, dispatch, isActiveTurn]);
+
   const today = localCalendarDate();
   const dailyTip = useMemo(
     () => (ready && !session.machine?.turns.length
@@ -301,6 +324,7 @@ export function useChatOnboarding(input: {
     busy: visible?.step === "saving" || visible?.step === "saving_name",
     onChip,
     onCustomName,
+    answerNameFromText,
     dailyTip,
     dismissDailyTip,
   };

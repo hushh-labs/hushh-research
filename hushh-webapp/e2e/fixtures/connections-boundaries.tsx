@@ -2,6 +2,7 @@
 // transport, popup controller, Picker adapter and card actions are unchanged.
 import { createContext, useState } from "react";
 export function usePathname() { return "/"; }
+export function useSearchParams() { return new URLSearchParams(); }
 // This layout fixture has no unlocked encrypted custom-connector catalog.
 export const loadCustomConnectorConfigurations = async () => [];
 export const loadCustomConnectorSnapshot = async () => ({
@@ -75,6 +76,18 @@ export async function connectVaultPlaid() {
 export async function disconnectVaultPlaid() {
   throw new Error("No Plaid mutation in the layout fixture");
 }
+export function hasVaultConnections() {
+  return false;
+}
+export function buildVaultPlaidStatus() {
+  return null;
+}
+export async function refreshVaultConnections() {
+  return {};
+}
+export async function loadFinancialForVault() {
+  return null;
+}
 export function useRouter() {
   return {
     push: (href: string) => window.history.pushState({}, "", href),
@@ -87,6 +100,9 @@ export const HushhAuth = {
 export async function streamAgentChat() {
   throw new Error("Private chat is not admitted in the layout fixture");
 }
+// The native cloud-chat relay imports these readers; no private trace exists here.
+export const parseSafeAdkTrace = () => null;
+export const buildNativeAdkToolEvent = () => null;
 export const app = null;
 export const auth = null;
 export const prepareRecaptchaVerifier = () => {
@@ -105,6 +121,7 @@ export const buildTodo = taskMutationUnavailable;
 export const calendarTodoInput = taskMutationUnavailable;
 export const createTodo = taskMutationUnavailable;
 export const isLiveAgentTodo = taskMutationUnavailable;
+export const calendarTodoSourceId = () => null;
 export const TodoListPkmService = {
   load: async () => { throw new Error("No task reads in the public layout fixture"); },
   setStatus: async () => { throw new Error("No task writes in the public layout fixture"); },
