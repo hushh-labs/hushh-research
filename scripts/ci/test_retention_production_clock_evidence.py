@@ -1180,6 +1180,27 @@ class DynamicProductionProfileEvidenceTest(unittest.TestCase):
         with self.assertRaises(_UnsafeProfileState):
             self._qualify_static(case, drifted_anchor)
 
+        for queued_run_id, (queued_head, queued_checkout) in profile_evidence.STATIC_GUARD_QUEUED_CHECKOUTS.items():
+            with self.subTest(queued_run_id=queued_run_id):
+                queued_case, queued_anchor = self._static_refusal("9194104246e90869623d85041a932c64aa55b575")
+                _, _, q_run, q_job, q_log, _, _ = queued_case
+                orig_sha = q_run["head_sha"]
+                q_run["id"] = queued_run_id
+                q_run["head_sha"] = queued_head
+                q_job["run_id"] = queued_run_id
+                q_job["head_sha"] = queued_head
+                queued_case[4] = q_log.replace(orig_sha, queued_checkout)
+                self.assertEqual(
+                    self._qualify_static(queued_case, queued_anchor),
+                    {
+                        "run_id": queued_run_id,
+                        "attempt": 1,
+                        "job_id": q_job["id"],
+                        "checkout_sha": queued_checkout,
+                        "qualification": "no_provider_mutation",
+                    },
+                )
+
     def test_static_refusal_rejects_source_and_execution_changes(self):
         for source, mutation in product(profile_evidence.STATIC_GUARD_SOURCES,
                 (*profile_evidence.STATIC_GUARD_PATHS, "mode", "extra_step", "number",
