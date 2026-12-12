@@ -260,9 +260,19 @@ def test_the_reply_mode_follows_the_flag_and_never_applies_to_a_sent_email():
 
 
 async def _draft(
-    thread, selected, answers, *, selection=None, owner=OWNER, signer="Jhumma Kumari", lookup=None
+    thread,
+    selected,
+    answers,
+    *,
+    selection=None,
+    owner=OWNER,
+    signer="Jhumma Kumari",
+    lookup=None,
+    keep=False,
 ):
     drafting.forget_voices()
+    if not keep:
+        drafting.forget_drafts()
     drafting.forget_identities()
     ids = tuple(f"m{n}" for n in range(len(thread)))
     chosen = thread[selected]
@@ -592,3 +602,70 @@ async def test_an_ordinary_reply_is_unchanged_when_nobody_is_to_be_asked():
     )
     assert result["to"] == "frieda@client.test" and "delegate" not in result
     assert result["subject"].startswith("Re:") and len(asked) == 1
+
+
+# -- opening the same card twice is the same draft ------------------------------------------------
+
+CONFIRM = {"greeting": "Hi Frieda,", "closing": "Thanks,"}
+
+
+def _confirm_thread(*extra):
+    return [
+        row("12-09", FRIEDA, JHUMMA, "Can you confirm Thursday for our call?", cc=ANOUSHKA),
+        *extra,
+    ]
+
+
+def _track(expectation="Reply", **over):
+    return mail.Track(
+        account="c",
+        connection="slot-c",
+        source=seal_source_id(key=KEY, owner_user_id="owner", account="slot-c", message_id="m0"),
+        expectation=expectation,
+        signer="Jhumma Kumari",
+        **over,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_same_conversation_and_ask_give_the_same_draft_without_asking_the_writer_again():
+    first, asked = await _draft(
+        _confirm_thread(), 0, [{**CONFIRM, "body": "Thursday works. I'll send the invite today."}]
+    )
+    again, asked_again = await _draft(
+        _confirm_thread(),
+        0,
+        [{**CONFIRM, "body": "Yes to Thursday. Expect an invite from me this afternoon."}],
+        keep=True,
+    )
+    assert asked and asked_again == []
+    assert again == first and again is not first
+
+
+@pytest.mark.asyncio
+async def test_a_new_message_another_ask_or_a_new_day_writes_a_new_draft():
+    first, _ = await _draft(
+        _confirm_thread(), 0, [{**CONFIRM, "body": "Thursday works. I'll send the invite today."}]
+    )
+    other = {**CONFIRM, "body": "Thursday works for me. The invite will follow shortly."}
+    later = row("12-10", FRIEDA, JHUMMA, "Also, can we make it 11?", cc=ANOUSHKA, labels=("INBOX",))
+    grown, asked = await _draft(_confirm_thread(later), 0, [other], keep=True)
+    assert asked and grown["body"] != first["body"]
+    changed_ask, asked = await _draft(
+        _confirm_thread(), 0, [other], selection=_track("Say yes"), keep=True
+    )
+    assert asked and changed_ask["body"] != first["body"]
+
+
+@pytest.mark.asyncio
+async def test_writing_a_new_one_replaces_what_was_kept():
+    first, _ = await _draft(
+        _confirm_thread(), 0, [{**CONFIRM, "body": "Thursday works. I'll send the invite today."}]
+    )
+    newer = {**CONFIRM, "body": "Thursday works for me. The invite will follow shortly."}
+    rewritten, asked = await _draft(
+        _confirm_thread(), 0, [newer], selection=_track(fresh=True), keep=True
+    )
+    assert asked and rewritten["body"] != first["body"]
+    kept, asked = await _draft(_confirm_thread(), 0, [CONFIRM], keep=True)
+    assert asked == [] and kept["body"] == rewritten["body"]

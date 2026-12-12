@@ -138,6 +138,8 @@ class Track(Source):
     signer: str | None = Field(default=None, max_length=80)
     # The card's own verified finding. When it matches the email, nothing is sent to a model.
     known: KnownPromise | None = None
+    # The owner asked for a new draft: the one kept for this conversation and ask is not reused.
+    fresh: bool = False
 
 
 class Promise(BaseModel):
@@ -524,7 +526,42 @@ async def run_mail(
     )
 
 
-async def _draft_reply(
+async def _draft_reply(selection, source, **context):
+    """A draft, kept: the same conversation and the same ask give the same words until either changes.
+
+    `fresh` is the owner's own "write a new one": it skips what was kept and replaces it.
+    """
+    from hushh_mcp.services import pod_mail_draft as drafting
+
+    if source.message_id not in context["ids"]:
+        raise _refuse(409, "MAIL_SOURCE_CHANGED")
+    ask = {
+        "expectation": selection.expectation,
+        "obligations": [item.model_dump(exclude_none=True) for item in selection.obligations],
+        "reply_all": bool(getattr(selection, "reply_all", False)),
+        "hand_over": bool(getattr(selection, "hand_over", False)),
+        "signer": getattr(selection, "signer", None),
+        "today": drafting.local_now(selection.timezone)["date"],
+    }
+    kept = drafting.draft_key(
+        owner=context["owner"],
+        connection=context["credential_id"],
+        source=source.message_id,
+        rows=context["rows"],
+        ask=ask,
+    )
+    if not getattr(selection, "fresh", False):
+        held = drafting.remembered_draft(kept)
+        if held is not None:
+            # Nothing is written again, but the mailbox must still be the one this was written for.
+            await context["reader"].require_current()
+            return held
+    written = await _write_draft_reply(selection, source, **context)
+    drafting.remember_draft(kept, written)
+    return written
+
+
+async def _write_draft_reply(
     selection,
     source,
     *,

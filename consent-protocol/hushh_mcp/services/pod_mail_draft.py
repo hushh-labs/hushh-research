@@ -23,6 +23,8 @@ without it rather than invent one.
 from __future__ import annotations
 
 import asyncio
+import copy
+import hashlib
 import json
 import logging
 import re
@@ -554,6 +556,68 @@ async def write_reply(
     parts.pop("_loose", None)
     parts.pop("problems", None)
     return parts
+
+
+# -- a draft written for this exact conversation and ask is the draft the owner keeps getting --------
+
+# Opening the same card twice is the same draft, word for word: a model answers a little differently
+# each time, and a prompt that carries the clock changes every minute, so what was written is kept.
+# Held in the pod's memory only, keyed by the whole conversation and the whole ask: a new message in
+# the conversation, another instruction, other items on the card, or another day writes a new one.
+_DRAFT_TTL_SECONDS = 12 * 3600.0
+_DRAFT_MAX = 64
+_drafts: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+
+
+def draft_key(
+    *, owner: str, connection: str, source: str, rows: list[dict[str, Any]], ask: Any
+) -> str:
+    """One digest of everything the draft depends on, and nothing it does not (not the clock's time)."""
+    shown = [
+        {
+            "at": str(row.get("received_at") or ""),
+            "subject": str(row.get("subject") or ""),
+            "body": str(row.get("body") or ""),
+            "headers": {
+                field: str((row.get("headers_metadata") or {}).get(field) or "")
+                for field in ("from", "to", "cc", "reply_to")
+            },
+            "files": [
+                str(item.get("filename") or "")
+                for item in (row.get("attachment_details") or [])
+                if isinstance(item, dict)
+            ],
+        }
+        for row in rows
+    ]
+    text = json.dumps(
+        [owner, connection, source, shown, ask], ensure_ascii=False, sort_keys=True, default=str
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def remembered_draft(key: str, *, now: float | None = None) -> dict[str, Any] | None:
+    now = time.monotonic() if now is None else now
+    held = _drafts.get(key)
+    if held is None:
+        return None
+    if now - held[0] > _DRAFT_TTL_SECONDS:
+        _drafts.pop(key, None)
+        return None
+    _drafts.move_to_end(key)
+    return copy.deepcopy(held[1])
+
+
+def remember_draft(key: str, draft: dict[str, Any], *, now: float | None = None) -> None:
+    now = time.monotonic() if now is None else now
+    _drafts[key] = (now, copy.deepcopy(draft))
+    _drafts.move_to_end(key)
+    while len(_drafts) > _DRAFT_MAX:
+        _drafts.popitem(last=False)
+
+
+def forget_drafts() -> None:
+    _drafts.clear()
 
 
 # -- the name Gmail itself holds for the mailbox ---------------------------------------------------
