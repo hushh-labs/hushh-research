@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   ownerToken: "owner-capability" as string | null,
   link: { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } } as { state: string; device: { id: string; name?: string } } | null,
   streamPuppyPodTurn: vi.fn(),
+  getPuppyAccess: vi.fn(),
   getPuppyRelayStatus: vi.fn(),
   getPersonalAgentStatus: vi.fn(),
   pendingRevocations: vi.fn(),
@@ -19,14 +20,19 @@ vi.mock("@/lib/vault/vault-context", () => ({
 vi.mock("@/lib/hermes/use-puppy-link", () => ({
   usePuppyLink: () => mocks.link,
 }));
-vi.mock("@/lib/services/puppy-one-service", () => ({
-  refreshPuppyLink: mocks.refreshPuppyLink,
-}));
+vi.mock("@/lib/services/puppy-one-service", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/services/puppy-one-service")>();
+  return {
+    ...original,
+    refreshPuppyLink: mocks.refreshPuppyLink,
+  };
+});
 vi.mock("@/lib/services/api-service", () => ({
   PUPPY_TURN_DEADLINE_MS: 205_000,
   PUPPY_INFERENCE_DEADLINE_MS: 170_000,
   ApiService: {
     streamPuppyPodTurn: mocks.streamPuppyPodTurn,
+    getPuppyAccess: mocks.getPuppyAccess,
     getPuppyRelayStatus: mocks.getPuppyRelayStatus,
     getPersonalAgentStatus: mocks.getPersonalAgentStatus,
     getPodMemoryStatus: async () => null,
@@ -52,6 +58,7 @@ beforeEach(() => {
   vi.resetAllMocks(); // also drops any queued once-implementations a failed test left behind
   mocks.ownerToken = "owner-capability";
   mocks.link = { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } };
+  mocks.getPuppyAccess.mockResolvedValue(true);
   mocks.pendingRevocations.mockResolvedValue([]);
   mocks.refreshPuppyLink.mockResolvedValue({ state: "quiet", device: { id: "device-1" } });
   mocks.getPersonalAgentStatus.mockResolvedValue({
@@ -73,7 +80,12 @@ beforeEach(() => {
 });
 
 async function ask(question = "A synthetic question") {
-  fireEvent.change(screen.getByRole("textbox", { name: "Message Puppy One" }), {
+  // Flush resolved readiness checks cleanly under both real and fake timers.
+  await act(async () => {
+    await Promise.resolve();
+  });
+  const textbox = screen.getByRole("textbox", { name: "Message Puppy One" });
+  fireEvent.change(textbox, {
     target: { value: question },
   });
   fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
@@ -96,6 +108,7 @@ describe("private Puppy relay", () => {
     }
     const view = render(<Shell active />);
     const input = screen.getByRole("textbox", { name: "Message Puppy One" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input).toBeEnabled());
     expect(native!.get("text")?.projection).toMatchObject({ editorLabel: "Message Puppy", editable: true, micEnabled: false });
     expect(input.closest("[data-agent-dock-composer]")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Talk to One" })).toBeNull();
@@ -119,6 +132,7 @@ describe("private Puppy relay", () => {
   it("does not dispatch an unfinished IME composition as a Puppy turn", async () => {
     render(<PrivatePuppyInferencePanel />);
     const input = screen.getByRole("textbox", { name: "Message Puppy One" });
+    await waitFor(() => expect(input).toBeEnabled());
     fireEvent.change(input, { target: { value: "A composed synthetic question" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     expect(mocks.streamPuppyPodTurn).not.toHaveBeenCalled();
@@ -131,6 +145,7 @@ describe("private Puppy relay", () => {
   it("fences new input behind History without discarding the draft", async () => {
     const { rerender } = render(<PrivatePuppyInferencePanel />);
     const input = screen.getByRole("textbox", { name: "Message Puppy One" });
+    await waitFor(() => expect(input).toBeEnabled());
     fireEvent.change(input, { target: { value: "Retain this draft" } });
 
     rerender(<PrivatePuppyInferencePanel composerDisabled />);
@@ -147,9 +162,14 @@ describe("private Puppy relay", () => {
     expect(mocks.streamPuppyPodTurn).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the approved quiet device wake through the owner pod", async () => {
+  it("keeps setup visible until link resolves, then wakes the approved quiet device", async () => {
     mocks.link = null; // The background device poll has not resolved yet.
-    render(<PrivatePuppyInferencePanel />);
+    const { rerender } = render(<PrivatePuppyInferencePanel />);
+    expect(screen.getByTestId("puppy-pairing-guide")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
+
+    mocks.link = { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } };
+    rerender(<PrivatePuppyInferencePanel />);
     await ask();
 
     expect(await screen.findByText("Puppy answered")).toBeInTheDocument();
@@ -354,7 +374,7 @@ describe("private Puppy relay", () => {
 
   it("opens on a friendly greeting whose suggestions send straight away", async () => {
     render(<PrivatePuppyInferencePanel />);
-    expect(screen.getByText("Hi, I'm Puppy One")).toBeInTheDocument();
+    expect(await screen.findByText("Hi, I'm Puppy One")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "What do you remember about me?" }));
     expect(await screen.findByText("Puppy answered")).toBeInTheDocument();
     expect(screen.queryByTestId("puppy-greeting")).not.toBeInTheDocument();
@@ -426,7 +446,7 @@ describe("private Puppy relay", () => {
   it("says your computer when the linked device has no name", async () => {
     mocks.link = { state: "quiet", device: { id: "device-1" } };
     render(<PrivatePuppyInferencePanel />);
-    expect(screen.getByText(/I answer with the model on your computer/)).toBeInTheDocument();
+    expect(await screen.findByText(/I answer with the model on your computer/)).toBeInTheDocument();
   });
 
   it("follows the answer only while the owner is at the bottom", async () => {
@@ -460,5 +480,105 @@ describe("private Puppy relay", () => {
     await act(async () => { control.token?.(" there"); await new Promise((resolve) => setTimeout(resolve, 40)); });
     expect(top).toBe(1_000);
     await act(async () => { control.finish?.(); });
+  });
+
+  it("shows a guided 3-step pairing flow and disables the composer when no Mac is linked", async () => {
+    mocks.link = { state: "unlinked", device: null as unknown as { id: string } };
+    mocks.refreshPuppyLink.mockResolvedValueOnce({ state: "unlinked", device: null });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(<PrivatePuppyInferencePanel />);
+
+    expect(screen.getByTestId("puppy-pairing-guide")).toBeInTheDocument();
+    expect(screen.getByText("Connect Puppy on your Mac")).toBeInTheDocument();
+    expect(screen.queryByTestId("puppy-greeting")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Get Puppy on GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/hushh-labs/hussh-one-hermes",
+    );
+    expect(screen.getByRole("link", { name: "Trusted devices" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("profile_detail=trusted-devices"),
+    );
+    expect(screen.getByText(/never silently fall back to cloud AI/i)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("/hussh-one connect"));
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await waitFor(() => expect(mocks.refreshPuppyLink).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/No paired Mac found yet/i)).toBeInTheDocument();
+  });
+
+  it("shows reconnect steps without a fresh install link when the device was revoked", () => {
+    mocks.link = { state: "revoked", device: null as unknown as { id: string } };
+    render(<PrivatePuppyInferencePanel />);
+
+    expect(screen.getByTestId("puppy-pairing-guide")).toBeInTheDocument();
+    expect(screen.getByText("Reconnect Puppy on your Mac")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Get Puppy on GitHub" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Trusted devices" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
+  });
+
+  it("keeps setup visible when the Mac is paired but Puppy access is not enabled yet", async () => {
+    mocks.getPuppyAccess.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(<PrivatePuppyInferencePanel />);
+
+    expect(await screen.findByText("Enable Puppy on your Mac")).toBeInTheDocument();
+    expect(screen.queryByTestId("puppy-greeting")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    expect(await screen.findByTestId("puppy-greeting")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeEnabled();
+  });
+
+  it("keeps the retry button visible when the connection check fails", async () => {
+    mocks.link = { state: "unavailable", device: null as unknown as { id: string } };
+    mocks.refreshPuppyLink.mockResolvedValueOnce({ state: "unavailable", device: null });
+    render(<PrivatePuppyInferencePanel />);
+
+    expect(screen.getByTestId("puppy-pairing-guide")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    expect(await screen.findByText(/Couldn't check your Puppy link right now/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check connection" })).toBeEnabled();
+    expect(screen.queryByTestId("puppy-greeting")).not.toBeInTheDocument();
+  });
+
+  it("shows Reconnect beside existing turns and disables Send and Retry until access returns", async () => {
+    mocks.streamPuppyPodTurn.mockRejectedValueOnce(new Error("PUPPY_OFFLINE"));
+    const { rerender } = render(<PrivatePuppyInferencePanel />);
+    await ask("Can you check my schedule?");
+
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+
+    // Mac disconnects mid-chat: preserve transcript, show Reconnect, lock Send and Retry.
+    mocks.link = { state: "revoked", device: null as unknown as { id: string } };
+    rerender(<PrivatePuppyInferencePanel />);
+
+    expect(screen.getByText("Can you check my schedule?")).toBeInTheDocument();
+    expect(screen.getByTestId("puppy-reconnect-banner")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+
+    // Once pairing and Puppy access return, Send and Retry unlock.
+    mocks.link = { state: "live", device: { id: "device-1", name: "MacBook Pro" } };
+    mocks.getPuppyAccess.mockResolvedValue(true);
+    rerender(<PrivatePuppyInferencePanel />);
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("puppy-reconnect-banner")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 });
