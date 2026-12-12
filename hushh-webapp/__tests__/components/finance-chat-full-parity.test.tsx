@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   connectPlaid: vi.fn(),
   startImport: vi.fn(),
   importState: null as null | Record<string, unknown>,
+  importMeta: null as null | Record<string, unknown>,
   shareCapture: vi.fn(() => ({
     userId: "owner",
     vaultKey: "key",
@@ -37,6 +38,7 @@ vi.mock("@/lib/kai/plaid-vault/wiki-posture-sync", () => ({
 vi.mock("@/lib/kai/import/chat-statement-import", () => ({
   subscribeChatStatementImport: () => () => {},
   readChatStatementImport: () => mocks.importState,
+  readChatStatementImportMeta: () => mocks.importMeta,
   startChatStatementImport: mocks.startImport,
   cancelChatStatementImport: vi.fn(),
   markChatStatementSaved: vi.fn(),
@@ -70,6 +72,10 @@ describe("Full in-chat Finance parity", () => {
       userId: "owner",
       offerId: "offer-1",
       phase: "saved",
+    };
+    mocks.importMeta = {
+      userId: "owner",
+      offerId: "offer-1",
       fileName: "fidelity.pdf",
       holdingsCount: 12,
     };

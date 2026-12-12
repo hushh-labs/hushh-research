@@ -11,6 +11,7 @@ import {
   discardChatStatementReview,
   markChatStatementSaved,
   readChatStatementImport,
+  readChatStatementImportMeta,
   startChatStatementImport,
   subscribeChatStatementImport,
 } from "@/lib/kai/import/chat-statement-import";
@@ -47,8 +48,10 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
   const [plaidBusy, setPlaidBusy] = useState(false);
   const [plaidState, setPlaidState] = useState<{ kind: "connected" | "error"; message: string } | null>(null);
   const current = useSyncExternalStore(subscribeChatStatementImport, readChatStatementImport, () => null);
+  const currentMeta = useSyncExternalStore(subscribeChatStatementImport, readChatStatementImportMeta, () => null);
   const unlocked = Boolean(userId && isVaultUnlocked && vaultKey && vaultOwnerToken);
   const state = unlocked && current?.userId === userId && current.offerId === offerId ? current : null;
+  const meta = unlocked && currentMeta?.userId === userId && currentMeta.offerId === offerId ? currentMeta : null;
   const busy = current?.phase === "processing" || current?.phase === "review" || plaidBusy;
 
   const beginFileImport = (file: File | undefined | null) => {
@@ -106,10 +109,10 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
             <div className="min-w-0 space-y-0.5">
               <p role="status" className="flex items-start gap-2 ui-text-row-description text-foreground">
                 <Loader2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary motion-safe:animate-spin" />
-                <span>{state.stageLabel ?? "Processing your portfolio. You can keep using the app."}</span>
+                <span>{meta?.stageLabel ?? "Processing your portfolio. You can keep using the app."}</span>
               </p>
-              {state.fileName ? (
-                <p className="truncate pl-6 text-xs text-muted-foreground">{state.fileName}</p>
+              {meta?.fileName ? (
+                <p className="truncate pl-6 text-xs text-muted-foreground">{meta.fileName}</p>
               ) : null}
             </div>
             {userId ? (
@@ -131,8 +134,8 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                 <span>
                   {plaidState?.kind === "connected"
                     ? plaidState.message
-                    : state?.phase === "saved" && state.holdingsCount
-                      ? `Portfolio saved to your vault (${state.holdingsCount} holdings).`
+                    : state?.phase === "saved" && meta?.holdingsCount
+                      ? `Portfolio saved to your vault (${meta.holdingsCount} holdings).`
                       : "Portfolio saved to your vault."}
                 </span>
               </p>
