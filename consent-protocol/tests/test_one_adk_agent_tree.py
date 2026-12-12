@@ -182,7 +182,7 @@ class TestAgentTreeShape:
         assert {"ria", "investor"} <= finance_sub_names
         # Finance and Investor read public market information through the
         # ticker-only tools instead of answering prices from memory.
-        market_tools = {"get_market_quotes", "get_ticker_news"}
+        market_tools = {"get_market_quotes", "get_ticker_news", "get_cached_stock_verdict"}
         assert market_tools <= finance_sub_names
         investor_tool = next(
             t for t in finance_tool.agent.tools if getattr(t, "name", "") == "investor"

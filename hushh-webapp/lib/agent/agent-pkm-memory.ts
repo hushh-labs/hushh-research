@@ -925,7 +925,7 @@ export function buildAgentPkmContextFromMetadata(
  * clipped, when Soul leaves too little room, and a mirror fault only omits
  * the packet: it never costs the turn its Soul.
  */
-function formatConsentedFinancialSummary(rawFinancial: unknown): string {
+export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
   if (!rawFinancial || typeof rawFinancial !== "object" || Array.isArray(rawFinancial)) {
     return "";
   }
@@ -1002,8 +1002,48 @@ function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     );
   }
 
+  // 3. Investor risk profile / persona (RAM-only summary, zero personal identifiers)
+  const profileObj =
+    fin.profile && typeof fin.profile === "object" && !Array.isArray(fin.profile)
+      ? (fin.profile as Record<string, unknown>)
+      : null;
+  const rawRiskProfile = readString(
+    profileObj?.risk_profile ?? profileObj?.risk_tolerance ?? fin.risk_profile ?? fin.risk_tolerance,
+  );
+  if (rawRiskProfile) {
+    lines.push(`- Financial > Investor Profile: ${titleize(rawRiskProfile)}`);
+  }
+
+  // 4. Recent saved Kai stock debate verdicts (up to 5 latest tickers)
+  const rawHistory = fin.analysis_history;
+  const verdictRows: { ticker: string; decision: string; confidence: number | null; ts: string }[] = [];
+  if (rawHistory && typeof rawHistory === "object" && !Array.isArray(rawHistory)) {
+    for (const [key, val] of Object.entries(rawHistory as Record<string, unknown>)) {
+      const latest = Array.isArray(val) ? val[0] : val;
+      if (!latest || typeof latest !== "object") continue;
+      const entry = latest as Record<string, unknown>;
+      const ticker = readString(entry.ticker || key).toUpperCase();
+      const decision = readString(entry.decision).toUpperCase();
+      if (!/^[A-Z0-9.\-]{1,10}$/.test(ticker) || !decision) continue;
+      const confRaw = typeof entry.confidence === "number" && Number.isFinite(entry.confidence) ? entry.confidence : null;
+      const confPct = confRaw !== null ? Math.round(confRaw <= 1 ? confRaw * 100 : confRaw) : null;
+      const ts = readString(entry.timestamp).slice(0, 10);
+      verdictRows.push({ ticker, decision, confidence: confPct, ts });
+    }
+  }
+  if (verdictRows.length > 0) {
+    const formattedVerdicts = verdictRows
+      .sort((a, b) => b.ts.localeCompare(a.ts))
+      .slice(0, 5)
+      .map(
+        (v) =>
+          `${v.ticker} ${v.decision}${v.confidence !== null ? ` (${v.confidence}%` + (v.ts ? `, ${v.ts})` : ")") : v.ts ? ` (${v.ts})` : ""}`,
+      );
+    lines.push(`- Financial > Saved Stock Analyses: ${formattedVerdicts.join("; ")}`);
+  }
+
   if (lines.length === 0) return "";
-  return `## Consented Financial Summary\n${lines.join("\n").slice(0, 1000)}`;
+  return `## Consented Financial Summary\n${lines.join("\n").slice(0, 1200)}`;
 }
 
 function withConsentedFinancialSummary(userId: string, context: AgentPkmContext): AgentPkmContext {

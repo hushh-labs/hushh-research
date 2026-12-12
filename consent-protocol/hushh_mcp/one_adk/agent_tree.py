@@ -174,7 +174,9 @@ from hushh_mcp.one_adk.finance_chat_cards import (
 )
 from hushh_mcp.one_adk.finance_market_tools import (
     MARKET_QUOTES_TOOL_NAME,
+    STOCK_VERDICT_TOOL_NAME,
     TICKER_NEWS_TOOL_NAME,
+    get_cached_stock_verdict,
     get_market_quotes,
     get_ticker_news,
 )
@@ -788,6 +790,12 @@ def _compose_one_instruction_parts(
             "the exact categories, amounts, percentages, currency and total supplied by "
             "read_portfolio_context. State when a requested amount is unavailable. Never "
             "reclassify holdings or estimate missing amounts from the percentages."
+            f"\n\nLIVE MARKET & STOCK RESEARCH: Call {MARKET_QUOTES_TOOL_NAME} directly (ticker "
+            'symbols only, e.g. ["SPY", "QQQ", "DIA", "IWM"] for broad US market pulse or named '
+            f"tickers for live prices, daily % moves, and valuation multiples), {TICKER_NEWS_TOOL_NAME} "
+            f"for recent headlines/catalysts, and {STOCK_VERDICT_TOOL_NAME} for instant quality-tier, "
+            "investment-thesis, avoid-list, and valuation checks without extra subagent hops. "
+            "Never invent or recall prices or returns; cite quote source and time in scannable bullets or tables."
         )
     if (
         callable(state_getter)
@@ -2678,7 +2686,7 @@ def _build_investor_agent(*, model: Any | None = None) -> LlmAgent:
         model=model or build_managed_regional_gemini_adk_model(_SPECIALIST_MODEL),
         description=manifest.description,
         instruction=_investor_runtime_instruction,
-        tools=[get_market_quotes, get_ticker_news],
+        tools=[get_market_quotes, get_ticker_news, get_cached_stock_verdict],
     )
 
 
@@ -2759,8 +2767,10 @@ FINANCE_MARKET_GROUNDING_RULE = (
     "\n\nLIVE MARKET INFORMATION: The consented projection holds no live prices. "
     "For a current price, how a stock or holding is doing, or portfolio performance, "
     f"call {MARKET_QUOTES_TOOL_NAME} with the ticker symbols first (symbols only, "
-    "never amounts, names, or anything else about the person), and use "
-    f"{TICKER_NEWS_TOOL_NAME} when asked why something moved. Never invent, estimate, "
+    "never amounts, names, or anything else about the person), use "
+    f"{TICKER_NEWS_TOOL_NAME} when asked why something moved, and use "
+    f"{STOCK_VERDICT_TOOL_NAME} for quick quality-tier, fundamental thesis, avoid-list, "
+    "or valuation checks. Never invent, estimate, "
     "or recall a price, a percent change, or a return. If a quote is unavailable, say "
     "so plainly and answer only with what the tools and projection actually returned. "
     "Name the quote source and time when you give a number."
@@ -2827,6 +2837,7 @@ def _build_finance_agent(*, model: Any | None = None) -> LlmAgent:
             # Read-only public market look-ups; providers receive tickers only.
             get_market_quotes,
             get_ticker_news,
+            get_cached_stock_verdict,
         ],
     )
 
@@ -2947,6 +2958,7 @@ def _one_roster_tools(
         show_market_gainers,
         get_market_quotes,
         get_ticker_news,
+        get_cached_stock_verdict,
         AgentTool(agent=_build_finance_agent(model=specialist_model)),
         ask_email_agent,
         ask_documents_agent,
