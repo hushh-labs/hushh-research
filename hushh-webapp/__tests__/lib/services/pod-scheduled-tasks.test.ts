@@ -37,12 +37,28 @@ beforeEach(() => {
   api.pod.mockReset();
 });
 
-it("accepts a slow Dev schedule acknowledgment without submitting a second request", async () => {
+it("waits for the cold Dev status read before confirming a schedule once", async () => {
   api.environment.mockReturnValue("development");
   vi.useFakeTimers();
   try {
     const runAt = 1_800_000_000;
     const expiresAt = runAt + 86_400;
+    const client = new PodScheduledTasksClient("owner");
+    const controller = new AbortController();
+    api.pod.mockImplementationOnce(async (_path, options) => {
+      // Dev returned a successful cold status response after 76.45 seconds.
+      await new Promise(resolve => setTimeout(resolve, 77_000));
+      if (options.signal.aborted || (options.timeoutMs ?? 60_000) <= 77_000) {
+        throw new Error("Status expired before confirmation");
+      }
+      return answer(200, {
+        available: true, code: null, authorization_limit_at: expiresAt,
+        templates: ["agent_one.execute_task.v1"], tasks: [],
+      });
+    });
+    const status = expect(client.status(controller.signal)).resolves.toMatchObject({ available: true });
+    await vi.advanceTimersByTimeAsync(77_000);
+    await status;
     api.pod.mockImplementationOnce(async (_path, options) => {
       // The sandbox accepted this request after both the client and fetch deadlines.
       await new Promise(resolve => setTimeout(resolve, 63_000));
@@ -55,14 +71,14 @@ it("accepts a slow Dev schedule acknowledgment without submitting a second reque
         next_run_at: runAt, authorization_expires_at: expiresAt, last_run: null,
       });
     });
-    const outcome = new PodScheduledTasksClient("owner").scheduleOne({
+    const outcome = client.scheduleOne({
       title: "Desk reset", goal: "Prepare a checklist.", runAt, expiresAt,
       requestId: "desk-reset", timezone: "UTC",
-    }, new AbortController().signal);
+    }, controller.signal);
     const saved = expect(outcome).resolves.toMatchObject({ id: SCHEDULE, state: "scheduled" });
     await vi.advanceTimersByTimeAsync(63_000);
     await saved;
-    expect(api.pod).toHaveBeenCalledTimes(1);
+    expect(api.pod.mock.calls.map(([, request]) => request.method)).toEqual(["GET", "POST"]);
   } finally {
     vi.useRealTimers();
   }

@@ -1269,8 +1269,8 @@ describe("TodoListPage row actions", () => {
         ),
       ).toBeVisible();
       expect(TodoListPkmService.load).not.toHaveBeenCalled();
-      expect(statusSpy).toHaveBeenCalled();
       expect(await screen.findByText("Morning briefing check")).toBeVisible();
+      expect(statusSpy).toHaveBeenCalled();
       expect(
         screen.getByRole("checkbox", {
           name: "Mark Review quarterly allocation notes as completed",
