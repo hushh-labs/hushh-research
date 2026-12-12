@@ -376,7 +376,7 @@ async def test_the_greeting_is_always_the_person_the_reply_goes_to():
     thread = [row("12-09", FRIEDA, JHUMMA, "Can you confirm Thursday for our call?", cc=ANOUSHKA)]
     wrong = {
         "greeting": "Hi Anoushka,",
-        "body": "Thursday at 11 works.",
+        "body": "Thursday works for me.",
         "closing": "Best regards,",
     }
     result, asked = await _draft(thread, 0, [wrong])
