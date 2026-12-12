@@ -115,7 +115,14 @@ async def pod(tmp_path, monkeypatch, hub_key):
     app.include_router(pod_puppy_relay.router)
     app.add_middleware(PodIngressPolicy)
 
-    async def admit(device: Device, *, scopes=None, version=1, deployment_target="user_gcp"):
+    async def admit(
+        device: Device,
+        *,
+        scopes=None,
+        version=1,
+        deployment_target="user_gcp",
+        url="https://pod.example",
+    ):
         role = psa.role_for_platform(device.platform)
         now = int(time.time() * 1000)
         binding = {
@@ -125,7 +132,7 @@ async def pod(tmp_path, monkeypatch, hub_key):
             "environment": "dev",
             "pod_key_id": keypair.key_id,
             "pod_public_key": keypair.public_key_b64,
-            "url": "https://pod.example",
+            "url": url,
             "subject_id": device.subject_id,
             "subject_kind": role,
             "subject_public_key": device.public_key_b64,
@@ -627,3 +634,159 @@ async def test_on_demand_relay_closes_after_idle_even_with_heartbeats(pod, monke
             ws.receive_json()
         assert closed.value.code == 1000
         assert closed.value.reason == "Puppy relay idle"
+
+
+async def test_sandbox_edge_sealed_probe_and_idle_release(pod, monkeypatch):
+    """Use a real Edge and pod socket. Only the cluster lease and local model are synthetic."""
+    import asyncio
+    import hashlib
+    import socket
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import httpx
+    import uvicorn
+    import websockets
+
+    from api.routes.one import pod_turn
+    from hushh_mcp.services import pod_authority_store
+
+    monkeypatch.setattr(
+        pod_authority_store, "active_authority_store", lambda: pod["authority"].store
+    )
+    from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
+        SandboxEdgeGatewayManager,
+        create_sandbox_edge_gateway_app,
+    )
+
+    @asynccontextmanager
+    async def serve(app):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            task = asyncio.create_task(server.serve(sockets=[sock]))
+            try:
+                async with asyncio.timeout(5):
+                    while not server.started:
+                        await asyncio.sleep(0.01)
+                yield sock.getsockname()[1]
+            finally:
+                server.should_exit = True
+                await asyncio.wait_for(task, 5)
+
+    url = f"https://edge.example/u/{OWNER}"
+    for key, value in {
+        "HUSSH_POD_MODE": "1",
+        "HUSSH_SANDBOX_PROFILE": "virgin_pool_v1",
+        "HUSSH_LEASE_ID": "lease",
+        "POD_URL": url,
+        "HUSHH_DEPLOY_ENV": "dev",
+        "HUSSH_POD_TURN_ENABLED": "1",
+        "POD_IDLE_GRACE_SECONDS": "600",
+        "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED": "1",
+    }.items():
+        monkeypatch.setenv(key, value)
+    device = Device()
+    token, claims = await pod["admit"](device, deployment_target="ace", url=url)
+    app_token, _ = await pod["admit"](Device("web-owner", "web"), deployment_target="ace", url=url)
+    envelope = _device_envelope(pod, device, claims)
+    app = FastAPI()
+    app.include_router(pod_puppy_relay.router)
+    app.include_router(pod_turn.router)
+    app.add_middleware(PodIngressPolicy)
+    manager = SandboxEdgeGatewayManager(
+        claim_client=AsyncMock(), master_seed=b"z" * 32, deploy_env="dev"
+    )
+    edge = create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    async with serve(app) as port, serve(edge) as edge_port, asyncio.timeout(12):
+        lease = SimpleNamespace(
+            pod_key_id=pod["keypair"].key_id,
+            pod_ip="127.0.0.1",
+            port=port,
+            active_ws_count=0,
+            active_http_count=0,
+        )
+        claim = AsyncMock(return_value=lease)
+        monkeypatch.setattr(manager, "ensure_owner_lease", claim)
+        root = f"127.0.0.1:{edge_port}/u/{OWNER}/api/one"
+        relay = f"ws://{root}/puppy/relay"
+        headers = {"Authorization": f"Bearer {token}"}
+        for suffix, auth in (("", {}), ("?token=x", headers)):
+            with pytest.raises(websockets.exceptions.InvalidStatus):
+                async with websockets.connect(relay + suffix, additional_headers=auth):
+                    pytest.fail("invalid relay accepted")
+        monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "0")
+        with pytest.raises(websockets.exceptions.InvalidStatus):
+            async with websockets.connect(relay, additional_headers=headers):
+                pytest.fail("disabled relay accepted")
+        claim.assert_not_awaited()
+        monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1")
+        async with websockets.connect(relay, additional_headers=headers) as ws:
+            await ws.send(json.dumps(_hello(device)))
+            assert json.loads(await ws.recv())["sealed"]
+            model = "qwen3-8b-mlx"
+            version = hashlib.sha256(
+                json.dumps(
+                    {"defaultModel": model, "models": [model]}, separators=(",", ":")
+                ).encode()
+            ).hexdigest()
+            await ws.send(
+                json.dumps(
+                    envelope.seal(
+                        {
+                            "type": "model.catalog",
+                            "status": "available",
+                            "defaultModel": model,
+                            "models": [{"id": model}],
+                            "catalogVersion": version,
+                            "observedAt": 1000,
+                        },
+                        direction=env.DIR_DEVICE_TO_POD,
+                        seq=1,
+                    )
+                )
+            )
+            while (await pb.BROKER.catalog((OWNER, device.subject_id)))["status"] != "available":
+                await asyncio.sleep(0.01)
+            async with httpx.AsyncClient() as client:
+                endpoint = f"http://{root}/pod/puppy/probe?deviceId={device.subject_id}"
+                assert (await client.post(endpoint, headers=headers)).status_code == 403
+                app_headers = {"Authorization": f"Bearer {app_token}"}
+                async with asyncio.TaskGroup() as group:
+                    probe = group.create_task(client.post(endpoint, headers=app_headers))
+                    request = envelope.open(
+                        json.loads(await ws.recv()),
+                        expected_direction=env.DIR_POD_TO_DEVICE,
+                        expected_seq=1,
+                    )
+                    assert request["messages"] == [{"role": "user", "text": "Reply with OK."}]
+                    assert request["model"] == model and request["maxOutputTokens"] == 16
+                    assert (await client.post(endpoint, headers=app_headers)).json() == {
+                        "state": "busy"
+                    }
+                    for seq, answer in enumerate(
+                        ({"type": "inference.delta", "text": "OK"}, {"type": "inference.done"}), 2
+                    ):
+                        await ws.send(
+                            json.dumps(
+                                envelope.seal(
+                                    {**answer, "requestId": request["requestId"]},
+                                    direction=env.DIR_DEVICE_TO_POD,
+                                    seq=seq,
+                                )
+                            )
+                        )
+                assert probe.result().json() == {"state": "ready"}
+            pb.BROKER._links[(OWNER, device.subject_id)].last_work_monotonic -= 601
+            await ws.send(
+                json.dumps(
+                    envelope.seal(
+                        {"type": "relay.heartbeat"}, direction=env.DIR_DEVICE_TO_POD, seq=4
+                    )
+                )
+            )
+            await ws.wait_closed()
+            assert (ws.close_code, ws.close_reason) == (1000, "Puppy relay idle")
+        assert all(call.args == (OWNER,) for call in claim.await_args_list)
+        assert not (await pb.BROKER.status((OWNER, device.subject_id)))["connected"]

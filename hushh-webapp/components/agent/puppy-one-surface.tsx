@@ -1,5 +1,6 @@
 "use client";
 
+import { supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { HermesChatPanel } from "@/components/agent/hermes-chat-panel";
@@ -125,7 +126,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
     };
   }, [active, ownerId, attempt]);
 
-  if (status?.hostingMode === "byoc" && status.hushhId) {
+  if (status?.hushhId && supportsPuppyRelay(status)) {
     // A transient status read must not destroy an in-flight reply. Send-time
     // admission remains authoritative; stale observations disable new input.
     return <>
@@ -140,10 +141,10 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
   const message = !ownerId ? "Sign in to connect Puppy."
     : checking ? "Checking your agent…"
     : failed ? "Couldn’t check your agent."
-    : status?.hostingMode === "shared" ? "Puppy needs your own cloud."
-    : status?.hostingMode === "hussh_pods" ? "Puppy connects when Agent One runs in Bring Your Own Cloud."
+    : status?.hostingMode === "shared" ? "Puppy needs an eligible private pod."
+    : status?.hostingMode === "hussh_pods" ? "Puppy is unavailable on this private pod."
     : status?.hostingMode === "pending" ? "Finish setting up Agent One to connect Puppy."
-    : "Set up your own cloud to connect Puppy.";
+    : "Set up a private pod to connect Puppy.";
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col p-4", props.className)}
       inert={!active} data-agent-surface="puppy">

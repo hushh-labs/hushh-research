@@ -172,3 +172,16 @@ export function isPrivatePodBinding(binding: Record<string, unknown>): boolean {
     && binding.environment === "dev"
   );
 }
+
+/** Only the hub can attest to an active pooled sandbox on the approved Edge. */
+export function supportsPuppyRelay(status: {
+  hostingMode?: string | null;
+  deploymentTarget?: string | null;
+  puppySandboxRelayEnabled?: boolean;
+}): boolean {
+  return status.hostingMode === "byoc" || (
+    status.hostingMode === "hussh_pods" &&
+    status.deploymentTarget === "ace" &&
+    status.puppySandboxRelayEnabled === true
+  );
+}

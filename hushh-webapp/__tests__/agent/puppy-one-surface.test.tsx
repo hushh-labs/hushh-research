@@ -153,7 +153,7 @@ describe("PuppyOneSurface identity", () => {
     render(<AgentDockProvider><DockObserver /><PuppyOneSurface sharedDock />
       <AgentDockVoiceBoundary><RetainedAgentBar><AgentBarSurface><button>Cloud voice</button></AgentBarSurface></RetainedAgentBar></AgentDockVoiceBoundary>
     </AgentDockProvider>);
-    expect(await screen.findByText("Puppy needs your own cloud.")).toBeInTheDocument();
+    expect(await screen.findByText("Puppy needs an eligible private pod.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Hosting" })).toHaveAttribute("href", "/one/profile/hosting");
     expect(screen.queryByTestId("private-puppy-panel")).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
@@ -168,7 +168,7 @@ describe("PuppyOneSurface identity", () => {
     mocks.hosting.mockResolvedValueOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
     render(<PuppyOneSurface />);
     expect(
-      await screen.findByText("Puppy connects when Agent One runs in Bring Your Own Cloud."),
+      await screen.findByText("Puppy is unavailable on this private pod."),
     ).toBeInTheDocument();
     expect(screen.queryByText("Set up your own cloud to connect Puppy.")).not.toBeInTheDocument();
   });
@@ -183,7 +183,7 @@ describe("PuppyOneSurface identity", () => {
     publishValidatedAuthSessionPrincipal({ firebaseUid: mocks.firebaseUid, ownerId: mocks.owner, accountGeneration: mocks.owner === mocks.firebaseUid ? 0 : 1 });
     mocks.hosting.mockResolvedValue({ hostingMode: "shared" });
     view.rerender(<PuppyOneSurface />);
-    await screen.findByText("Puppy needs your own cloud.");
+    await screen.findByText("Puppy needs an eligible private pod.");
     await act(async () => { resolve({ hostingMode: "byoc", hushhId: "old-pod" }); });
     expect(screen.queryByTestId("private-puppy-panel")).not.toBeInTheDocument();
   });
@@ -197,7 +197,7 @@ describe("PuppyOneSurface identity", () => {
     publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
     mocks.hosting.mockResolvedValue({ hostingMode: "shared" });
     view.rerender(<PuppyOneSurface />);
-    await screen.findByText("Puppy needs your own cloud.");
+    await screen.findByText("Puppy needs an eligible private pod.");
     await act(async () => { settle({ hostingMode: "byoc", hushhId: "old-pod" }); });
     expect(screen.queryByTestId("private-puppy-panel")).not.toBeInTheDocument();
   });
@@ -271,14 +271,12 @@ describe("PuppyOneSurface when it is not the surface on screen", () => {
     expect(mocks.fetchPuppyResources).not.toHaveBeenCalled();
   });
 
-  it("does not prompt hussh_pods (ace) owners to set up their own cloud", async () => {
+  it("opens the private chat for an eligible Confidential Sandbox", async () => {
     mocks.localHost = false;
-    mocks.hosting.mockResolvedValueOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
+    mocks.hosting.mockResolvedValueOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace",
+      state: "active", hushhId: "ha1_owner", puppySandboxRelayEnabled: true });
     render(<PuppyOneSurface />);
-    expect(
-      await screen.findByText("Puppy connects when Agent One runs in Bring Your Own Cloud."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Set up your own cloud to connect Puppy.")).not.toBeInTheDocument();
+    expect(await screen.findByTestId("private-puppy-panel")).toBeInTheDocument();
   });
 
   it("reads again the moment it comes back, rather than showing a stale pill", async () => {

@@ -117,6 +117,7 @@ const OWNER_POD_ROUTES = new Set([
   "turn/cancel",
   "agent-chat/migration/import",
   "puppy/models",
+  "puppy/probe",
   "ai-selection",
   "ai-selection/activate",
   "ai-selection/deactivate",

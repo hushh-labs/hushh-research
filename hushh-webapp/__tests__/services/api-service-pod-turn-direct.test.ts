@@ -406,6 +406,58 @@ describe("ApiService owner-direct pod path", () => {
     });
   });
 
+  const sandbox = {
+    hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active",
+    hushhId: PIN.hushhId, puppySandboxRelayEnabled: true,
+  } as const;
+  const edge = { ...PIN, url: "https://edge.example/u/ha1_owner" };
+
+  it("keeps the sandbox owner path on a direct Puppy stream", async () => {
+    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue(sandbox);
+    ownerPodMocks.loadPinnedEndpoint.mockResolvedValueOnce(null).mockResolvedValue(edge);
+    ownerPodMocks.refreshEndpointFromHub.mockResolvedValue(edge);
+    ownerPodMocks.currentPodSession.mockResolvedValue(SESSION);
+    vi.spyOn(ApiService, "activatePuppyWhenIdle").mockResolvedValue(undefined);
+    mockFetch.mockResolvedValue(createSseResponse(['event: done\ndata: {"model":"local","modelReported":true,"provider":"puppy","grounded":false,"runtimeMode":"puppy_relay"}\n\n']));
+    await ApiService.streamPuppyPodTurn({ ...PUPPY_INPUT, onToken: vi.fn() });
+    expect(mockFetch).toHaveBeenCalledOnce();
+    expect(String(mockFetch.mock.calls[0][0])).toBe(`${edge.url}/api/one/pod/turn/stream`);
+  });
+
+  it("requires the sandbox capability before granting access", async () => {
+    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({ ...sandbox, puppySandboxRelayEnabled: false });
+    await expect(ApiService.setPuppyAccess("tdv_mac_1", true, "owner", () => true, "uid-owner"))
+      .rejects.toThrow("PUPPY_REQUIRES_BYOC_POD");
+    expect(ownerPodMocks.refreshEndpointFromHub).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 2])("handles sandbox withdrawal with binding version %s", async (bindingVersion) => {
+    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({ ...sandbox, puppySandboxRelayEnabled: false });
+    vi.spyOn(ApiService, "apiFetch").mockResolvedValue(json({ bindingVersion }));
+    ownerPodMocks.loadPinnedEndpoint.mockResolvedValueOnce(null).mockResolvedValue(edge);
+    ownerPodMocks.refreshEndpointFromHub.mockResolvedValue(edge);
+    ownerPodMocks.currentPodSession.mockResolvedValue(SESSION);
+    ownerPodMocks.revokeAtPod.mockResolvedValue({ delivered: false });
+    await expect(ApiService.setPuppyAccess("tdv_mac_1", false, "owner", () => true, "uid-owner"))
+      .resolves.toEqual({ enabled: false, revocationPending: bindingVersion > 0 });
+    expect(ownerPodMocks.refreshEndpointFromHub).toHaveBeenCalledTimes(bindingVersion ? 1 : 0);
+    expect(ownerPodMocks.revokeAtPod).toHaveBeenCalledTimes(bindingVersion ? 1 : 0);
+  });
+
+  it("requires a successful model probe and sends no owner content", async () => {
+    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue(sandbox);
+    vi.spyOn(ApiService, "getPuppyDirectModels").mockResolvedValue({
+      status: "available", defaultModel: "local-one", models: [{ id: "local-one" }],
+      observedAt: 1, receivedAt: 2, catalogVersion: "a".repeat(64),
+    });
+    const probe = vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValue(json({ state: "busy" }));
+    await expect(ApiService.testPuppyRelay("tdv_mac_1", "owner", new AbortController().signal, () => true)).resolves.toBe("busy");
+    expect(probe.mock.calls[0][0]).toBe("puppy/probe?deviceId=tdv_mac_1");
+    expect(probe.mock.calls[0][1]?.body).toBeUndefined();
+    expect(probe.mock.calls[0][4]).toBe(PIN.hushhId);
+  });
+
   it("discovers a verified BYOC endpoint before the first direct turn", async () => {
     vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({
       hostingMode: "byoc", state: "active", hushhId: "ha1_owner",

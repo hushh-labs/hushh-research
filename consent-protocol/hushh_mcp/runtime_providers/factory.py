@@ -496,15 +496,13 @@ def _build(
         from .puppy_local_transport import select_puppy_transport
         from .puppy_transport import PuppyRelayUnavailable
 
-        # Puppy is available only through a linked, owner-local broker on the BYOC pod.
-        # A hub relay is not a fallback: it would move a private inference request out
-        # of the owner's deployment and could silently serve Shared or Hussh Pods.
+        # Private inference requires this pod's linked device. Never fall back to a hub relay.
         local = select_puppy_transport(
             device_id=puppy_device_id, catalog_version=puppy_catalog_version
         )
         if local is None:
             raise PuppyRelayUnavailable(
-                "Puppy requires an active device relay on the owner's BYOC pod"
+                "Puppy requires an active device relay on the owner's private pod"
             )
         return local
     # normalize_provider already rejects unknown providers, so this is defensive.

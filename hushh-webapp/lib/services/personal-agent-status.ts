@@ -15,6 +15,7 @@ export type PersonalAgentStatus = {
   lastSeenAt?: string | null;
   cloudProject?: string | null;
   cloudRegion?: string | null;
+  puppySandboxRelayEnabled?: boolean;
   deploymentTarget?: string | null;
   hostingMode?:
     "shared" | "byoc" | "hussh_pods" | "pending" | "unknown" | "unplaced";

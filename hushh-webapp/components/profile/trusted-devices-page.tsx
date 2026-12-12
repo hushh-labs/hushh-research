@@ -36,7 +36,7 @@ import {
 } from "@/lib/trusted-device/sync-display";
 import { cn } from "@/lib/utils";
 import { TrustedDeviceProofFields } from "./trusted-device-proof-fields";
-import { UNLINK_WARNING, type TrustedDevicesModel } from "./use-trusted-devices-model";
+import { PUPPY_SETUP, UNLINK_WARNING, type TrustedDevicesModel } from "./use-trusted-devices-model";
 
 /** Trusted devices is a recursive Profile-pane detail, not a standalone page. */
 export default function TrustedDevicesPage({
@@ -56,7 +56,7 @@ export default function TrustedDevicesPage({
     pruneNotice,
   } = model;
 
-  const { puppyAccess, byocReady, changingPuppy, puppyNotice, pendingPuppyWithdrawal, pendingPodRevocations } = model;
+  const { puppyAccess, puppyReady, changingPuppy, puppyNotice, pendingPuppyWithdrawal, pendingPodRevocations } = model;
   const nowMs = Date.now();
 
   const linkedDevices = devices.filter((device) => device.platform !== "web");
@@ -115,8 +115,14 @@ export default function TrustedDevicesPage({
           ) : null}
           {!visibleError && pendingPodRevocations.length > 0 ? <Button type="button" variant="outline" disabled={revoking || model.refreshing} onClick={() => void model.refresh()}>Refresh</Button> : null}
           {pendingPodRevocations.length > 0 ? <p role="status" className="text-sm text-muted-foreground">Device access is removed from your account. Pod access revocation is still pending; reconnect to your pod and try again.</p> : null}
+          {puppyReady ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm text-muted-foreground">{PUPPY_SETUP}</p>
+              <Button type="button" size="sm" variant="outline" disabled={model.refreshing || revoking} onClick={() => void model.refresh()}>Refresh devices</Button>
+            </div>
+          ) : null}
           {puppyNotice ? (
-            <p className="text-sm text-muted-foreground">{puppyNotice}</p>
+            <p role="status" className="text-sm text-muted-foreground">{puppyNotice}</p>
           ) : null}
           {pruneNotice ? (
             <p role="status" className="text-sm text-muted-foreground">{pruneNotice}</p>
@@ -142,9 +148,13 @@ export default function TrustedDevicesPage({
                       trailing={
                         isActive ||
                         pendingPodRevocations.includes(device.device_id) ? (
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isActive && puppyReady && device.platform === "macos" && puppyAccess[device.device_id] ? (
+                              <Button size="sm" variant="outline" disabled={changingPuppy !== null || revoking || model.uncertain}
+                                onClick={() => void model.testPuppyRelay(device.device_id)}>Test model</Button>
+                            ) : null}
                             {isActive &&
-                            byocReady &&
+                            model.showPuppyAccess(device.device_id) &&
                             device.platform === "macos" &&
                             puppyAccess[device.device_id] !== undefined ? (
                               <Button

@@ -7,8 +7,8 @@ import json
 import time
 from uuid import uuid4
 
-from hushh_mcp.services.compute_backend import owner_cloud_bind
 from hushh_mcp.services.pod_binding_service import PodBindingError, PodBindingService
+from hushh_mcp.services.puppy_placement import PUPPY_PLACEMENT_SQL, puppy_placement_bind
 
 ACTIVATION_SECONDS = 120
 
@@ -51,7 +51,7 @@ async def request_activation(user_id: str, device_id: str) -> dict:
         or not PodBindingService.puppy_access_approved(row, device_id)
     ):
         raise PodBindingError(
-            "PUPPY_OWNER_APPROVAL_REQUIRED", "Enable Puppy on your BYOC pod first.", status=403
+            "PUPPY_OWNER_APPROVAL_REQUIRED", "Enable Puppy on your private pod first.", status=403
         )
     metadata = row["backend_metadata"]
     hint = {
@@ -69,19 +69,21 @@ async def request_activation(user_id: str, device_id: str) -> dict:
             backend_metadata, '{puppyActivation}',
             coalesce(backend_metadata->'puppyActivation','{}'::jsonb) || CAST(:hint AS jsonb), true)
         WHERE user_id=:owner AND hushh_id=:hushh_id AND status='provisioned'
-          AND deployment_target = ANY(:owner_cloud_targets) AND pod_key_id=:pod_key
+          AND """
+        + PUPPY_PLACEMENT_SQL
+        + """ AND pod_key_id=:pod_key
           AND backend_metadata->>'ingress'='direct'
           AND backend_metadata->>'serviceUid'=:service
-          AND backend_metadata->'puppyAccess'->:device=CAST(:choice AS jsonb)
+          AND backend_metadata->'puppyAccess'->:device_id=CAST(:choice AS jsonb)
           AND backend_metadata->'directReadiness'=CAST(:ready AS jsonb)
         RETURNING user_id""",
         {
-            **owner_cloud_bind(),
+            **puppy_placement_bind(metadata["puppyAccess"][device_id]),
             "owner": user_id,
             "hushh_id": row["hushh_id"],
             "pod_key": row["pod_key_id"],
             "service": metadata["serviceUid"],
-            "device": device_id,
+            "device_id": device_id,
             "choice": json.dumps(metadata["puppyAccess"][device_id]),
             "ready": json.dumps(metadata["directReadiness"]),
             "hint": json.dumps({device_id: hint}),

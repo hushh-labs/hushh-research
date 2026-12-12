@@ -115,6 +115,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/turn/stream",
         "/api/one/pod/turn/cancel",
         "/api/one/pod/puppy/models",
+        "/api/one/pod/puppy/probe",
         "/api/one/pod/plaid/vault/link-token",
         "/api/one/pod/plaid/vault/exchange",
         "/api/one/pod/plaid/vault/snapshot",

@@ -18,6 +18,16 @@ describe("Puppy activation after owner grant restoration", () => {
     expect(status).toHaveBeenCalledTimes(3);
   });
 
+  it("distinguishes an explicit approval requirement from other refusals", async () => {
+    const status = vi.fn().mockResolvedValue({ inference_ready: false, state: "offline" });
+    const hub = vi.fn().mockResolvedValue(Response.json({
+      detail: { code: "PUPPY_OWNER_APPROVAL_REQUIRED" },
+    }, { status: 403 }));
+    await expect(activatePuppyWhenIdle("tdv_mac_1", "synthetic-owner", undefined, { status, hub }))
+      .rejects.toThrow("PUPPY_OWNER_APPROVAL_REQUIRED");
+    expect(status).toHaveBeenCalledTimes(1);
+  });
+
   it("still refuses when the hub rejects the owner grant", async () => {
     const status = vi.fn().mockResolvedValue({ inference_ready: false, state: "revoked" });
     const hub = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));

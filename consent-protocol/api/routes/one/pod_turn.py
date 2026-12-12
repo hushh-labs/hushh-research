@@ -48,9 +48,9 @@ from api.routes.one.pod_turn_target import (
 )
 from hushh_mcp.hushh_adk.events import AdkEventCleanupError, AdkEventTimeoutError
 from hushh_mcp.runtime_settings import pod_mode, pod_turn_enabled
-from hushh_mcp.services.compute_backend import is_owner_cloud_target
 from hushh_mcp.services.pod_commit_log import PodLogFenced
 from hushh_mcp.services.pod_pkm_resolver import PodPkmOwnerMismatch
+from hushh_mcp.services.puppy_placement import puppy_runtime_matches
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
@@ -370,7 +370,7 @@ async def _require_local_puppy_admission(
         and status.trust is not None
         and status.trust.role == ROLE_DEVICE
         and SCOPE_PUPPY_INFERENCE in (binding.get("scopes") or [])
-        and is_owner_cloud_target(binding.get("deployment_target"))
+        and puppy_runtime_matches(binding)
         and str(binding.get("user_id") or "") == user_id
         and str(binding.get("hushh_id") or "") == hushh_id
         and str(session.get("user_id") or "") == user_id
@@ -445,7 +445,7 @@ async def run_pod_turn(
                 status_code=403,
                 detail={
                     "code": "PUPPY_DIRECT_BYOC_SESSION_REQUIRED",
-                    "message": "Puppy inference requires a direct session on the owner's BYOC pod.",
+                    "message": "Puppy inference requires a direct session on the owner's private pod.",
                 },
             )
         await _require_local_puppy_admission(
@@ -1031,6 +1031,56 @@ async def pod_puppy_models(
 
     catalog: dict[str, Any] = await BROKER.catalog((authority.hushh_id, device_id))
     return catalog
+
+
+@router.post("/puppy/probe")
+async def pod_puppy_probe(
+    device_id: str = Query(..., alias="deviceId", min_length=1, max_length=128),
+    authorization: Optional[str] = Header(default=None),
+) -> dict[str, str]:
+    """Exercise the linked default model without reading owner context or saving a turn."""
+    from contextlib import aclosing
+    from uuid import uuid4
+
+    from hushh_mcp.services.puppy_broker import BROKER, PuppyBrokerFenced, PuppyBrokerOffline
+
+    _require_enabled()
+    authority, claims = _direct_turn_session(authorization)
+    await authority.require_held()
+    await _require_local_puppy_admission(
+        claims, device_id, user_id=claims["user_id"], hushh_id=authority.hushh_id
+    )
+    key = (authority.hushh_id, device_id)
+    catalog = await BROKER.catalog(key)
+    if catalog["status"] != "available" or not catalog["defaultModel"]:
+        return {"state": "offline"}
+    frame = {
+        "type": "inference.request",
+        "requestId": uuid4().hex,
+        "deviceId": device_id,
+        "model": catalog["defaultModel"],
+        "catalogVersion": catalog["catalogVersion"],
+        "messages": [{"role": "user", "text": "Reply with OK."}],
+        "maxOutputTokens": 16,
+        "temperature": 0,
+    }
+    answered = False
+    try:
+        async with (
+            asyncio.timeout(20),
+            aclosing(BROKER.dispatch(key, frame, incarnation=authority.lease)) as stream,
+        ):
+            async for response in stream:
+                if response["type"] == "inference.delta":
+                    answered |= bool(str(response.get("text") or "").strip())
+                elif response["type"] == "inference.done" and answered:
+                    await authority.require_held()
+                    return {"state": "ready"}
+                elif response.get("code") == "PUPPY_BUSY":
+                    return {"state": "busy"}
+    except (TimeoutError, PuppyBrokerOffline, PuppyBrokerFenced):
+        return {"state": "offline"}
+    return {"state": "unavailable"}
 
 
 @router.post("/turn/stream")

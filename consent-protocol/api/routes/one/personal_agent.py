@@ -638,7 +638,10 @@ async def resolve_personal_agent_status(
     from hushh_mcp.services.google_connector_transition_store import (  # noqa: PLC0415
         legacy_publication_closed,
     )
+    from hushh_mcp.services.puppy_placement import puppy_sandbox_ready
 
+    if result["hostingMode"] == "hussh_pods" and puppy_sandbox_ready(row):
+        result["puppySandboxRelayEnabled"] = True
     result["connectorCustody"] = (
         "shared_hub"
         if result["hostingMode"] == "shared" and not legacy_publication_closed(row)

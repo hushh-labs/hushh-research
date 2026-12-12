@@ -934,7 +934,9 @@ async def local_authority(tmp_path, monkeypatch):
                 self._key.sign(payload.encode(), ec.ECDSA(hashes.SHA256()))
             ).decode()
 
-    async def admit(subject_id, platform, *, version=1, scopes=None, user_id="uid-turn"):
+    async def admit(
+        subject_id, platform, *, version=1, scopes=None, user_id="uid-turn", sandbox=False
+    ):
         subject = Subject(subject_id, platform)
         role = psa.role_for_platform(platform)
         now = int(time.time() * 1000)
@@ -945,7 +947,7 @@ async def local_authority(tmp_path, monkeypatch):
             "environment": "dev",
             "pod_key_id": "podk_turn",
             "pod_public_key": base64.b64encode(b"K" * 32).decode(),
-            "url": "https://pod.example",
+            "url": "https://edge.example/u/ha1_turn_owner" if sandbox else "https://pod.example",
             "subject_id": subject_id,
             "subject_kind": role,
             "subject_public_key": subject.public_key_b64,
@@ -959,7 +961,7 @@ async def local_authority(tmp_path, monkeypatch):
             "version": version,
             "issued_at_ms": now,
             "expires_at_ms": now + 86_400_000,
-            "deployment_target": "user_gcp",
+            "deployment_target": "ace" if sandbox else "user_gcp",
         }
         signature = token_signing.sign_payload(
             psa.canonical_json(binding), hmac_key="x", require_asymmetric=True
@@ -1239,12 +1241,19 @@ async def test_puppy_catalog_read_is_bound_to_the_app_owner(enabled, monkeypatch
     assert seen["key"] == ("ha1_turn_owner", "tdv_mac_catalog")
 
 
+@pytest.mark.parametrize("sandbox", [False, True])
 async def test_a_local_puppy_turn_needs_an_enrolled_and_linked_device(
-    enabled, monkeypatch, local_authority
+    enabled, monkeypatch, local_authority, sandbox
 ):
+    if sandbox:
+        monkeypatch.setenv("HUSSH_SANDBOX_PROFILE", "virgin_pool_v1")
+        monkeypatch.setenv("HUSSH_LEASE_ID", "lease")
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+        monkeypatch.setenv("POD_URL", "https://edge.example/u/ha1_turn_owner")
+        monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1")
     monkeypatch.setattr(pod_turn, "_resolve_model", lambda payload=None: ("puppy", "local"))
     authority = local_authority["authority"]
-    _, claims = await local_authority["admit"]("tdv_app_1", "web")
+    _, claims = await local_authority["admit"]("tdv_app_1", "web", sandbox=sandbox)
     kwargs = _local_turn_kwargs(authority, claims)
     payload = PodTurnRequest(message="hi", runtime_provider="puppy", puppy_device_id="tdv_mac_1")
     seen = {}
@@ -1259,13 +1268,13 @@ async def test_a_local_puppy_turn_needs_an_enrolled_and_linked_device(
     assert exc.value.status_code == 409 and exc.value.detail["code"] == "PUPPY_OFFLINE"
 
     # Enrolled without the inference scope.
-    await local_authority["admit"]("tdv_mac_1", "macos", scopes=[])
+    await local_authority["admit"]("tdv_mac_1", "macos", scopes=[], sandbox=sandbox)
     with pytest.raises(HTTPException) as exc:
         await pod_turn.run_pod_turn(payload=payload, stream_fn=_run, **kwargs)
     assert exc.value.status_code == 409
 
     # Enrolled for inference, not linked.
-    await local_authority["admit"]("tdv_mac_1", "macos", version=2)
+    await local_authority["admit"]("tdv_mac_1", "macos", version=2, sandbox=sandbox)
 
     async def _offline(_owner, _device):
         return False
@@ -1284,6 +1293,14 @@ async def test_a_local_puppy_turn_needs_an_enrolled_and_linked_device(
     assert result["runtimeMode"] == "puppy_relay" and result["provider"] == "puppy"
     assert seen["runtime_credential"].startswith("pod-session:")
     assert seen["puppy_device_id"] == "tdv_mac_1"
+
+    if sandbox:
+        monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "0")
+        seen.clear()
+        with pytest.raises(HTTPException) as exc:
+            await pod_turn.run_pod_turn(payload=payload, stream_fn=_run, **kwargs)
+        assert exc.value.status_code == 409 and not seen
+        monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1")
 
     # Revoked at the pod: the very next turn is refused before the runner.
     await authority.revoke_subject("tdv_mac_1")
