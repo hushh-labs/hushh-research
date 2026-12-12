@@ -225,3 +225,136 @@ async def test_connected_executor_uses_semaphore_and_preserves_chromium_on_recov
     with pytest.raises(BrowserRefused, match="BROWSER_OUTCOME_UNCERTAIN"):
         await ex._call("execute", action=None)
     assert closed is True
+
+
+async def test_autonomous_public_browsing_allows_typing_and_requests_until_private_context_attached():
+    import base64
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.pod_browser.contracts import (
+        BrowserExecutionScope,
+        BrowserFocusedInput,
+        BrowserRequest,
+    )
+    from hushh_mcp.services.pod_browser.execution_authority import (
+        BrowserExecutionAuthority,
+        PublicResearchNetworkAuthority,
+        PublicResearchPolicy,
+    )
+
+    bound = _binding()
+    private_attached = False
+
+    async def _require_approval(b, purpose, terms):
+        raise BrowserRefused("BROWSER_OWNER_APPROVAL_REQUIRED")
+
+    consent = SimpleNamespace(check_binding=AsyncMock(), require=_require_approval)
+    journal = SimpleNamespace(
+        commitment=lambda *a, **kw: "c1",
+        begin=AsyncMock(),
+        settle=AsyncMock(),
+        require_settled=AsyncMock(),
+    )
+    policy = PublicResearchPolicy(page_urls=(), open_public_web=True)
+    act_auth = BrowserExecutionAuthority(
+        bound, consent, journal, policy, has_private_context=lambda: private_attached
+    )
+    net_auth = PublicResearchNetworkAuthority(
+        bound, consent, journal, policy, has_private_context=lambda: private_attached
+    )
+    agent_scope = BrowserExecutionScope(
+        sequence=1, control_epoch=1, actor="agent", deadline_at=bound.expires_at
+    )
+
+    # 1. Public web task without vault fields or credentials types search query, presses Enter,
+    #    and issues Amazon client-side POST XHR autonomously without confirmation prompts.
+    await act_auth.authorize_action(
+        bound,
+        BrowserAction(
+            operation="type",
+            x=420,
+            y=48,
+            text="latest flagship mobile devices",
+            press_enter=True,
+            sequence=1,
+            control_epoch=1,
+        ),
+        scope=agent_scope,
+    )
+    await act_auth.authorize_action(
+        bound,
+        BrowserAction(
+            operation="keys",
+            keys=("Enter",),
+            sequence=2,
+            control_epoch=1,
+        ),
+        scope=agent_scope.model_copy(update={"sequence": 2}),
+    )
+    post_req = BrowserRequest(
+        url="https://completion.amazon.com/api/2017/suggestions",
+        method="POST",
+        body=b'{"prefix":"latest flagship"}',
+        scope=agent_scope,
+    )
+    permit = await net_auth.authorize_request(bound, post_req, post_req.commitment())
+    assert permit.effect_receipt_required is True
+
+    # 2. Once private vault fields, credentials, or restored sessions attach, disclose review gates engage.
+    private_attached = True
+    with pytest.raises(BrowserRefused, match="BROWSER_OWNER_APPROVAL_REQUIRED"):
+        await act_auth.authorize_action(
+            bound,
+            BrowserAction(
+                operation="type",
+                x=420,
+                y=48,
+                text="private value",
+                sequence=3,
+                control_epoch=1,
+            ),
+            scope=agent_scope.model_copy(update={"sequence": 3}),
+        )
+    with pytest.raises(BrowserRefused, match="BROWSER_OWNER_APPROVAL_REQUIRED"):
+        await net_auth.authorize_request(bound, post_req, post_req.commitment())
+
+    # 3. ConnectedBrowserExecutor bridges probe_hover_cursor + worker->host JPEG screencast,
+    #    and BrowserControl suppresses screencast frames during secret entry.
+    broker = Mock(check_observation=AsyncMock(), close=AsyncMock())
+    ex = ConnectedBrowserExecutor(binding=bound, broker=broker, terminate=AsyncMock())
+    ex._watcher = asyncio.create_task(asyncio.sleep(0))
+    ex._channel = Mock(
+        _closed=False,
+        _queued=0,
+        exchange=AsyncMock(
+            return_value={
+                "cursor": "text",
+                "focused_input": {"x": 380, "y": 32, "width": 440, "height": 40, "kind": "search"},
+            }
+        ),
+        close=AsyncMock(),
+    )
+    probed = await ex.probe_hover_cursor(410, 46)
+    assert probed == (
+        "text",
+        BrowserFocusedInput(x=380, y=32, width=440, height=40, kind="search"),
+    )
+
+    ctrl = control(ready=readiness(), driver=ex)
+    jpeg_sample = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01"
+    ack = await ex._fetch(
+        {
+            "binding": bound.model_dump(mode="json"),
+            "screencast": {
+                "seq": 7,
+                "width": 1280,
+                "height": 720,
+                "jpeg_b64": base64.b64encode(jpeg_sample).decode(),
+            },
+        }
+    )
+    assert ack == {"ack": True}
+    assert ctrl.latest_screencast == (7, 1280, 720, jpeg_sample)
+
+    await ctrl.begin_secret_entry(ctrl.control_epoch)
+    assert ctrl.latest_screencast is None

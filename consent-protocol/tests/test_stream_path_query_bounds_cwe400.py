@@ -56,7 +56,7 @@ def authorized_client(monkeypatch: pytest.MonkeyPatch, active_account_lifecycle)
 
     async def shared_owner(user_id: str) -> str:
         assert user_id == _GOOD_USER_ID
-        return "shared"
+        return "hussh_pods"
 
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", shared_owner)

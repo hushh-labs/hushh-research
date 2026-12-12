@@ -114,6 +114,10 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
   if (model?.selectedConnector && detail) {
     let detailRows: NativeDrawerRow[] = [];
     if (detail.kind === "private-google" || detail.kind === "private-stripe") detailRows = [read("private-status", detail.status), ...text("private-purpose", detail.purpose),
+      ...pageRows("google-accounts", detail.accounts ?? [], account => [
+        read(`google-account:${account.key}`, account.email, account.status),
+        ...action(`google-account-action:${account.key}`, account.primaryAction),
+      ]),
       ...(detail.permissions ?? []).map(permission => read(`calendar-permission:${permission.id}`, permission.label, permission.status)),
       ...detail.notes.flatMap((note, index) => text(`private-note-${index}`, note)),
       ...(detail.background ? [read("private-background-state", "Background preparation", detail.background.description),

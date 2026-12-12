@@ -46,7 +46,7 @@ async def groups(collection, monkeypatch):
     from hushh_mcp.services import owner_placement_guard
 
     monkeypatch.setattr(
-        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods")
     )
     monkeypatch.setenv(FLAG, "true")
     with collection.db.engine.begin() as connection:

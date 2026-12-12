@@ -1396,6 +1396,80 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
   }
 });
 
+it("rolls needs_owner Browser checkpoints with multi-file 50 MB staged downloads to the latest message and leaves a compact scrollback receipt", async () => {
+  publishValidatedAuthSessionOwner("owner");
+  const downloadBinding = { ...binding, taskId: "browser_" + "7".repeat(32) };
+  const tasksSpy = vi.spyOn(ComputerUseClient.prototype, "tasks").mockResolvedValue([
+    { binding: downloadBinding, phase: "needs_owner", current: true },
+  ]);
+  const direct = transport();
+  const stagedA = "a".repeat(32);
+  const stagedB = "b".repeat(32);
+  vi.mocked(direct.read).mockResolvedValue(
+    snapshot({
+      binding: downloadBinding,
+      phase: "needs_owner",
+      code: "BROWSER_DOWNLOAD_READY",
+      goalCompleted: true,
+      approvedOrigins: ["https://client.schwab.com"],
+      downloads: [
+        {
+          id: "1".repeat(32),
+          name: "schwab-nov-2026.pdf",
+          size: 12 * 1024 * 1024,
+          sha256: "c".repeat(64),
+          mimeType: "application/pdf",
+          stagedFileId: stagedA,
+        },
+        {
+          id: "2".repeat(32),
+          name: "schwab-dec-2026.pdf",
+          size: 18 * 1024 * 1024,
+          sha256: "d".repeat(64),
+          mimeType: "application/pdf",
+          stagedFileId: stagedB,
+        },
+      ],
+    }),
+  );
+  const transportSpy = vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+  const onStagedDownloads = vi.fn();
+
+  try {
+    const view = render(
+      <BrowserTasksTimelineProvider
+        enabled
+        ownerId="owner"
+        conversationKey="thread-schwab"
+        taskMessageAnchors={{ [downloadBinding.taskId]: "msg-turn-1" }}
+        visibleMessageIds={["msg-turn-1", "msg-turn-2"]}
+        refreshKey={1}
+        route="/"
+        onStagedDownloads={onStagedDownloads}
+      >
+        <div data-testid="row-turn-1">
+          <BrowserTasksMessageSlot messageId="msg-turn-1" />
+        </div>
+        <div data-testid="row-turn-2">
+          <BrowserTasksMessageSlot messageId="msg-turn-2" />
+        </div>
+      </BrowserTasksTimelineProvider>,
+    );
+
+    const row1 = screen.getByTestId("row-turn-1");
+    const row2 = screen.getByTestId("row-turn-2");
+
+    expect(await within(row1).findByTestId("browser-rolled-receipt")).toBeVisible();
+    expect(await within(row2).findByText("schwab-nov-2026.pdf")).toBeVisible();
+    expect(within(row2).getByText("schwab-dec-2026.pdf")).toBeVisible();
+    expect(onStagedDownloads).toHaveBeenCalledTimes(1);
+    view.unmount();
+  } finally {
+    tasksSpy.mockRestore();
+    transportSpy.mockRestore();
+  }
+});
+
 it("keeps unanchored outcome_uncertain and prior-incarnation tasks out of BrowserTasksTimelineProvider new chats", async () => {
   publishValidatedAuthSessionOwner("owner");
   const uncertainBinding = { ...binding, taskId: "browser_" + "3".repeat(32) };

@@ -401,12 +401,6 @@ async def test_fresh_and_shared_cohorts_auto_place_into_ace_without_manual_cloud
         "hushh_mcp.services.owner_hosting_choice.write_cloud_setup_marker",
         AsyncMock(side_effect=lambda uid: cloud_markers.append(uid)),
     )
-    monkeypatch.setattr(
-        "hushh_mcp.services.personal_agent_hosting._read_shared_choice",
-        AsyncMock(
-            return_value=({"tier": "shared", "chosen_at": "2026-10-15T00:00:00+00:00"}, True)
-        ),
-    )
 
     # Cohort 1: Fresh account pre-phone stays unplaced; post-phone auto-places onto ACE.
     fresh_uid = "cohort-fresh-1"
@@ -431,7 +425,7 @@ async def test_fresh_and_shared_cohorts_auto_place_into_ace_without_manual_cloud
     assert post_verify["deploymentTarget"] == "ace"
     assert fresh_uid in cloud_markers
 
-    # Cohort 2: Existing Hussh Shared account promotes idempotently onto ACE.
+    # Cohort 2: Unassigned completed legacy account promotes idempotently onto ACE.
     shared_uid = "cohort-shared-1"
     assert (
         resolve_hosting_mode(
@@ -439,10 +433,8 @@ async def test_fresh_and_shared_cohorts_auto_place_into_ace_without_manual_cloud
             registry_read_ok=True,
             setup_job=None,
             setup_job_read_ok=True,
-            shared_choice={"tier": "shared", "chosen_at": "2026-10-15T00:00:00+00:00"},
-            shared_choice_read_ok=True,
         )
-        == "shared"
+        == "unplaced"
     )
     monkeypatch.setattr(
         pa,

@@ -99,12 +99,27 @@ def _hosted_ace_multi_account_enabled() -> bool:
     return bool(hosted_ace_runtime() and not owner_cloud_agent() and hub_base_url())
 
 
+def _pod_local_multi_account_enabled() -> bool:
+    if _hosted_ace_multi_account_enabled():
+        return True
+    from hushh_mcp.services import pod_connector_credentials as store
+    from hushh_mcp.services.pod_google_connections import calendar_runs_locally
+    from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
+
+    if not calendar_runs_locally() or not pod_owner_user_id():
+        return False
+    try:
+        return len(store.connector_account_credentials("calendar")) > 1
+    except store.ConnectorCredentialsUnavailable:
+        return False
+
+
 def _require_shared_calendar_accounts() -> None:
     from hushh_mcp.one_adk.pod_connector_tools import calendar_reads_via_door
     from hushh_mcp.services.pod_google_connections import calendar_runs_locally
     from hushh_mcp.services.pod_owner_cloud import private_pod_runtime
 
-    if _hosted_ace_multi_account_enabled() and not calendar_reads_via_door():
+    if _pod_local_multi_account_enabled() and not calendar_reads_via_door():
         return
     if private_pod_runtime() or calendar_reads_via_door() or calendar_runs_locally():
         raise GoogleConnectionError(
@@ -120,7 +135,7 @@ def _calendar_service(account_id: str, *, expected_email: str | None = None) -> 
         return get_google_calendar_service()
 
     _require_shared_calendar_accounts()
-    if _hosted_ace_multi_account_enabled():
+    if _pod_local_multi_account_enabled():
         from hushh_mcp.services.pod_google_connections import (
             PodCalendarProposalStore,
             PodCalendarService,
@@ -502,7 +517,7 @@ async def _run_calendar_read(
 
                 # Shared account inventory is never a fallback for an owner-cloud private port.
                 if calendar_reads_via_door() or (
-                    calendar_runs_locally() and not _hosted_ace_multi_account_enabled()
+                    calendar_runs_locally() and not _pod_local_multi_account_enabled()
                 ):
                     return {
                         "status": "unavailable",
@@ -526,7 +541,7 @@ async def _run_calendar_read(
                     CalendarAccountBoardService,
                 )
 
-                if _hosted_ace_multi_account_enabled():
+                if _pod_local_multi_account_enabled():
                     from hushh_mcp.services.pod_google_connections import PodGoogleConnections
 
                     service = CalendarAccountBoardService(connections=PodGoogleConnections())  # type: ignore[arg-type]

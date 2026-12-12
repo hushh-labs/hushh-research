@@ -175,6 +175,9 @@ function RetainedTabSlotPane({
         inert={!active}
         aria-hidden={!active || undefined}
         data-retained-tab-pane={paneId}
+        data-infinity-scroll-stage={
+          active && scrollMode === "standard" ? "route" : undefined
+        }
       >
         <div
           ref={scrollRef}

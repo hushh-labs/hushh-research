@@ -97,19 +97,88 @@ class PodGoogleConnections:
             expected_email=expected_email,
         )
 
+    def _local_sealed_credential(
+        self, service: str, target_account: str | None = None
+    ) -> credentials.ConnectorCredential | None:
+        from hushh_mcp.services.pod_mail_accounts import public_account_id  # noqa: PLC0415
+
+        acct = (target_account or self._account_id or "default").strip() or "default"
+        try:
+            all_local = credentials.connector_account_credentials(service, include_hub_bridge=False)
+        except credentials.ConnectorCredentialsUnavailable:
+            raise GoogleConnectionError("Google connection unavailable", status_code=503) from None
+        if not all_local:
+            return None
+        if acct == "default":
+            held = next((item for item in all_local if not item.account_id), all_local[0])
+        else:
+            held = next(
+                (
+                    item
+                    for item in all_local
+                    if public_account_id(item) == acct or item.account_id == acct
+                ),
+                None,
+            )
+        if (
+            held is not None
+            and self._expected_email
+            and held.account_email
+            and held.account_email.casefold() != self._expected_email
+        ):
+            raise GoogleConnectionError(
+                "Calendar connection changed",
+                status_code=409,
+                reason_code="calendar_account_mismatch",
+            )
+        return held
+
     async def calendar_accounts_status(
         self, *, user_id: str, include_pictures: bool = False
     ) -> dict[str, Any]:
+        from hushh_mcp.services.pod_mail_accounts import (  # noqa: PLC0415
+            MAX_ACCOUNTS,
+            public_account_id,
+        )
+
         del include_pictures
         if not user_id or user_id != (self._owner or _pod_owner()):
             return {"accounts": [], "account_limit": CALENDAR_ACCOUNT_LIMIT}
+        local_creds: tuple[credentials.ConnectorCredential, ...] = ()
+        try:
+            local_creds = credentials.connector_account_credentials(
+                "calendar", include_hub_bridge=False
+            )
+        except credentials.ConnectorCredentialsUnavailable:
+            local_creds = ()
+        if local_creds:
+            accounts = [
+                {
+                    "account_id": "default" if not item.account_id else public_account_id(item),
+                    "google_email": item.account_email or None,
+                    "status": item.status,
+                    "connected": item.status == credentials.STATUS_CONNECTED,
+                }
+                for item in local_creds
+            ]
+            primary = accounts[0]
+            return {
+                "configured": True,
+                "connected": bool(primary.get("connected")),
+                "status": str(primary.get("status") or "disconnected"),
+                **(
+                    {"google_email": primary["google_email"]} if primary.get("google_email") else {}
+                ),
+                "accounts": accounts,
+                "account_limit": MAX_ACCOUNTS,
+            }
         if not self._hosted_ace_brokered():
             st = await self.status(user_id=user_id, service="calendar")
             accounts = (
                 [
                     {
                         "account_id": "default",
-                        "google_email": None,
+                        "google_email": st.get("google_email"),
                         "status": st.get("status", "disconnected"),
                         "connected": bool(st.get("connected")),
                     }
@@ -117,7 +186,7 @@ class PodGoogleConnections:
                 if st.get("status") != "disconnected"
                 else []
             )
-            return {**st, "accounts": accounts, "account_limit": 1}
+            return {**st, "accounts": accounts, "account_limit": MAX_ACCOUNTS}
         import asyncio  # noqa: PLC0415
 
         from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
@@ -191,25 +260,29 @@ class PodGoogleConnections:
 
     def require_current(self, service: str = "calendar") -> credentials.ConnectorCredential:
         if self._account_id != "default":
-            held = self._brokered_additional_grant(service)
+            held = self._local_sealed_credential(service, self._account_id)
+            if held is None:
+                held = self._brokered_additional_grant(service)
         else:
-            try:
-                held = credentials.active_connector_credential(service)
-            except credentials.ConnectorCredentialsUnavailable:
-                raise GoogleConnectionError(
-                    "Google connection unavailable", status_code=503
-                ) from None
-            if (
-                held is not None
-                and self._expected_email
-                and held.account_email
-                and held.account_email.casefold() != self._expected_email
-            ):
-                raise GoogleConnectionError(
-                    "Calendar connection changed",
-                    status_code=409,
-                    reason_code="calendar_account_mismatch",
-                )
+            held = self._local_sealed_credential(service, "default")
+            if held is None:
+                try:
+                    held = credentials.active_connector_credential(service)
+                except credentials.ConnectorCredentialsUnavailable:
+                    raise GoogleConnectionError(
+                        "Google connection unavailable", status_code=503
+                    ) from None
+                if (
+                    held is not None
+                    and self._expected_email
+                    and held.account_email
+                    and held.account_email.casefold() != self._expected_email
+                ):
+                    raise GoogleConnectionError(
+                        "Calendar connection changed",
+                        status_code=409,
+                        reason_code="calendar_account_mismatch",
+                    )
         if held is None or held.status != credentials.STATUS_CONNECTED:
             raise GoogleConnectionError(
                 "Connect Google first",
@@ -231,7 +304,13 @@ class PodGoogleConnections:
         if not user_id or user_id != (self._owner or _pod_owner()) or service not in _SERVICES:
             return None
         if self._account_id != "default":
-            return self._brokered_additional_grant(service)
+            local_held = self._local_sealed_credential(service, self._account_id)
+            return (
+                local_held if local_held is not None else self._brokered_additional_grant(service)
+            )
+        local_default = self._local_sealed_credential(service, "default")
+        if local_default is not None:
+            return local_default
         try:
             return credentials.active_connector_credential(service)
         except credentials.ConnectorCredentialsUnavailable:
@@ -312,7 +391,8 @@ class PodGoogleConnections:
             # Contacts never borrow this door; they have their own in-agent reader.
             raise GoogleConnectionError("Google service unavailable here", status_code=403)
         target_account = (account_id or self._account_id or "default").strip() or "default"
-        if target_account != "default":
+        local_target = self._local_sealed_credential(service, target_account)
+        if target_account != "default" and local_target is None:
             if not self._hosted_ace_brokered():
                 raise GoogleConnectionError(
                     "Additional Calendar accounts are unavailable in this runtime.",
@@ -358,8 +438,14 @@ class PodGoogleConnections:
             return token
         source = self._source if self._source is not None else google_token_source()
         self.require_current(service)
+        slot_account_id = local_target.account_id if local_target is not None else ""
         try:
-            token = str(await source.access_token(service, access_level))
+            if slot_account_id:
+                token = str(
+                    await source.access_token(service, access_level, account_id=slot_account_id)
+                )
+            else:
+                token = str(await source.access_token(service, access_level))
         except ConnectorTokenError as exc:
             status = _STATUS.get(exc.code, 502 if exc.code == PROVIDER_UNREACHABLE else 403)
             raise GoogleConnectionError(

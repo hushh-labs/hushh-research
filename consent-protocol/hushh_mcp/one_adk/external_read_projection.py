@@ -27,7 +27,11 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_SELECTED_DRIVE_SHARE,
 )
 from hushh_mcp.one_adk.finance_a2ui import native_finance_receipt_kind
-from hushh_mcp.one_adk.native_chat_output import A2UI_TOOL_NAME, _browser_task_receipt
+from hushh_mcp.one_adk.native_chat_output import (
+    A2UI_TOOL_NAME,
+    _browser_task_receipt,
+    project_durable_post_tool_a2ui_surfaces,
+)
 from hushh_mcp.one_adk.plaid_connector_tools import (
     PLAID_RESULT_STATUSES,
     PLAID_TOOL_NAMES,
@@ -346,6 +350,20 @@ def durable_external_read_projection(session: Session) -> Session:
         if event.content
         for part in event.content.parts or []
     )
+    has_post_tool_a2ui = any(
+        event.author == "one"
+        and not event.partial
+        and event.invocation_id not in receipt_invocations
+        and bool(
+            project_durable_post_tool_a2ui_surfaces(
+                part.function_response.name or "", part.function_response.response
+            )
+        )
+        for event in session.events
+        if event.content
+        for part in event.content.parts or []
+        if part.function_response and part.function_response.name != A2UI_TOOL_NAME
+    )
     if (
         not read_invocations
         and not receipt_invocations
@@ -353,6 +371,7 @@ def durable_external_read_projection(session: Session) -> Session:
         and not wiki_invocations
         and not plaid_invocations
         and not has_visual_payload
+        and not has_post_tool_a2ui
         and not any(key in session.state for key in _EPHEMERAL)
         and not any(
             key in event.actions.state_delta for event in session.events for key in _EPHEMERAL
@@ -367,6 +386,47 @@ def durable_external_read_projection(session: Session) -> Session:
             event.actions.state_delta.pop(key, None)
         if event.content is None:
             continue
+        post_tool_surfaces: list[dict[str, Any]] = []
+        if (
+            event.author == "one"
+            and not event.partial
+            and event.invocation_id not in receipt_invocations
+        ):
+            from hushh_mcp.one_adk.morphy_a2ui_toolset import sanitize_a2ui_surfaces_for_history
+
+            for part in event.content.parts or []:
+                if (
+                    part.function_response
+                    and part.function_response.name
+                    and part.function_response.name != A2UI_TOOL_NAME
+                ):
+                    projected_surfaces = project_durable_post_tool_a2ui_surfaces(
+                        part.function_response.name, part.function_response.response
+                    )
+                    if projected_surfaces:
+                        scrubbed = sanitize_a2ui_surfaces_for_history(
+                            {"validated_a2ui_json": projected_surfaces}
+                        )
+                        if scrubbed:
+                            post_tool_surfaces.extend(scrubbed)
+        if post_tool_surfaces:
+            existing_meta = (
+                dict(event.custom_metadata) if isinstance(event.custom_metadata, dict) else {}
+            )
+            existing_surfaces = existing_meta.get("a2uiHistorySurfaces")
+            merged = list(existing_surfaces) if isinstance(existing_surfaces, list) else []
+            existing_ids = {
+                (item.get("createSurface") or {}).get("surfaceId")
+                for item in merged
+                if isinstance(item, dict)
+            }
+            for item in post_tool_surfaces:
+                sid = (item.get("createSurface") or {}).get("surfaceId")
+                if sid not in existing_ids:
+                    merged.append(item)
+                    existing_ids.add(sid)
+            existing_meta["a2uiHistorySurfaces"] = merged[:8]
+            event.custom_metadata = existing_meta
         for part in event.content.parts or []:
             if (
                 part.function_response

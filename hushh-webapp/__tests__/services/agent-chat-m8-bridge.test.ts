@@ -101,7 +101,7 @@ describe("Milestone 8 agent chat and files cache bridge", () => {
       accountGeneration: 0,
     });
     vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
-      hostingMode: "shared",
+      hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active",
       state: "none",
     } as never);
     vi.spyOn(ApiService, "apiFetch").mockImplementation(async () => Response.json({}));

@@ -155,9 +155,19 @@ def _held(account_id: str = "") -> Optional[store.ConnectorCredential]:
             account_email=str(body.get("accountEmail") or ""),
         )
     try:
-        return store.active_connector_credential(
-            GMAIL, account_id="" if account_id == "default" else account_id
-        )
+        target_id = "" if account_id == "default" else account_id
+        cred = store.active_connector_credential(GMAIL, account_id=target_id)
+        if target_id == "" and (cred is None or cred.status != store.STATUS_CONNECTED):
+            all_accounts = store.mail_account_credentials()
+            connected_fallback = next(
+                (item for item in all_accounts if item.status == store.STATUS_CONNECTED),
+                None,
+            )
+            if connected_fallback is not None:
+                return connected_fallback
+            if cred is None and all_accounts:
+                return all_accounts[0]
+        return cred
     except store.ConnectorCredentialsUnavailable:
         raise GmailMetadataError("retryable") from None
 
@@ -284,9 +294,16 @@ class PodGmailConnection(GmailReceiptsService):
                 raise GmailMetadataError("connect_required")
             return tok
         try:
-            if self._account_id and self._account_id != "default":
+            effective_account_id = (
+                self._account_id if self._account_id and self._account_id != "default" else ""
+            )
+            if not effective_account_id:
+                held_cred = self._credential()
+                if held_cred is not None and held_cred.account_id:
+                    effective_account_id = held_cred.account_id
+            if effective_account_id:
                 return str(
-                    await self._tokens().access_token(GMAIL, level, account_id=self._account_id)
+                    await self._tokens().access_token(GMAIL, level, account_id=effective_account_id)
                 )
             return str(await self._tokens().access_token(GMAIL, level))
         except ConnectorTokenError as exc:
@@ -385,6 +402,14 @@ class PodGmailConnection(GmailReceiptsService):
         if not row:
             return "not_connected"
         return "connected" if row.get("status") == "connected" else "needs_reauth"
+
+    async def get_status(self, *, user_id: str) -> dict[str, Any]:
+        row = self._fetch_connection_row(user_id=user_id)
+        payload = self._serialize_status_payload(user_id=user_id, row=row, latest_run=None)
+        payload["receipt_history_available"] = False
+        payload["receipt_sync_available"] = False
+        payload["private_agent_required"] = True
+        return payload
 
     def modify_permission_granted(self, row: dict[str, Any] | None) -> bool:
         credential = self._credential()

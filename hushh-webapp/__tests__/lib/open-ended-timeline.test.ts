@@ -56,4 +56,27 @@ describe("open-ended rolling chat timeline bucketing", () => {
     expect(buckets.itemsBeforeMessage.get("m2")?.map((r) => r.requestId)).toEqual(["req-11"]);
     expect(buckets.trailingItems).toEqual([]);
   });
+
+  it("rolls active requests forward to timelineAt / updatedAt and leaves a compact scrollback receipt at createdAt", () => {
+    const messages = [
+      { id: "m1", sentAtMs: Date.parse("2026-12-05T10:00:00Z") },
+      { id: "m2", sentAtMs: Date.parse("2026-12-05T10:05:00Z") },
+      { id: "m3", sentAtMs: Date.parse("2026-12-05T10:10:00Z") },
+    ];
+    const buckets = bucketOpenEndedTimelineItems(
+      [
+        {
+          requestId: "req-schwab",
+          createdAt: "2026-12-05T10:01:00Z",
+          timelineAt: "2026-12-05T10:12:00Z",
+        },
+      ],
+      messages,
+    );
+    expect(buckets.itemsBeforeMessage.get("m2")).toBeUndefined();
+    expect(buckets.rolledReceiptsBeforeMessage.get("m2")?.map((r) => r.requestId)).toEqual([
+      "req-schwab",
+    ]);
+    expect(buckets.trailingItems.map((r) => r.requestId)).toEqual(["req-schwab"]);
+  });
 });

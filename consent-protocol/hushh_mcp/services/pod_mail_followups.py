@@ -1043,6 +1043,8 @@ async def assess_mail(
             return verified, answered, (scope, digest)
 
         scope = (judged, "")
+        # True when the matching mail is in another conversation than the promise's own.
+        elsewhere_found = False
         if eligible:
             found, match, scope = await judge(judged, eligible)
         if not found and not arrived and selection.document:
@@ -1059,6 +1061,7 @@ async def assess_mail(
                     other = {}
                 if other:
                     found, match, scope = await judge(elsewhere_key, other)
+                    elsewhere_found = bool(found)
         if found and selection.document:
             verdict = await verify_document(
                 new_reader(), found, match.filename, selection, owner, consent_token, model_factory
@@ -1072,6 +1075,14 @@ async def assess_mail(
                 arrived = {"source": source_ref(found), "filename": match.filename}
                 found = None
                 _remember_judged(credential_id, *scope, arrived)
+        if found and elsewhere_found:
+            # The mail that looks like the answer is in a different conversation (a thread fork, a new
+            # subject). A promise is settled by the exact expected mail in its own conversation, or by a
+            # link the mailbox's ledger proved; a look-alike elsewhere is shown as arrived for the owner
+            # to confirm, never closed on its own.
+            arrived = {"source": source_ref(found), "filename": match.filename}
+            found = None
+            _remember_judged(credential_id, *scope, arrived)
         await reader.require_current()
         if not found and not arrived and settlement is not None:
             # No reply settled it. A later email in another conversation may have: the request was

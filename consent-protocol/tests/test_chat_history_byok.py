@@ -405,7 +405,9 @@ async def test_agent_turn_is_refused_before_streaming_without_a_key(
         AsyncMock(return_value={"user_id": "owner-1", "token": "synthetic"}),
     )
     request = Request({"type": "http", "headers": [(b"authorization", b"Bearer HCT:synthetic")]})
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    from hushh_mcp.services import owner_placement_guard
+
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
     with pytest.raises(HTTPException) as refused:
         await agent_chat._extract_state(request, _input())
     assert refused.value.status_code == 403

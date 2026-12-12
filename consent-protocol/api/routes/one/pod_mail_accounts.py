@@ -1,4 +1,4 @@
-"""Owner-only mailbox inventory and individual disconnect, over sealed custody."""
+"""Owner-only Google connector account inventory and individual disconnect, over sealed custody."""
 
 from __future__ import annotations
 
@@ -8,26 +8,44 @@ from fastapi import APIRouter, Header, HTTPException, Query
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from hushh_mcp.services import pod_connector_credentials as store
-from hushh_mcp.services.pod_mail_accounts import ACCOUNT_ID, public_account_id
+from hushh_mcp.services.pod_mail_accounts import (
+    ACCOUNT_ID,
+    MULTI_ACCOUNT_CONNECTORS,
+    public_account_id,
+)
 from hushh_mcp.services.pod_self_registration import pod_key_is_durable
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_CONFIG, SCOPE_POD_STATUS
 
-router = APIRouter(prefix="/connectors/gmail/accounts", tags=["personal-agent"])
+router = APIRouter(prefix="/connectors", tags=["personal-agent"])
 
 
-async def account_inventory(*, consent_token: str, verifier=None, session=None, log=None) -> dict:
+def _checked_multi_connector(connector_id: str) -> str:
+    if connector_id not in MULTI_ACCOUNT_CONNECTORS:
+        raise HTTPException(404, detail="not found")
+    return connector_id
+
+
+async def account_inventory(
+    *,
+    consent_token: str,
+    connector_id: str = "gmail",
+    verifier=None,
+    session=None,
+    log=None,
+) -> dict:
+    checked = _checked_multi_connector(connector_id)
     await admit_owner_local(
         consent_token, verifier=verifier, session=session, scope=SCOPE_POD_STATUS
     )
     try:
-        accounts = store.mail_account_credentials()
+        accounts = store.connector_account_credentials(checked)
     except store.ConnectorCredentialsUnavailable:
         await store.load_connector_credentials(log)
         try:
-            accounts = store.mail_account_credentials()
+            accounts = store.connector_account_credentials(checked)
         except store.ConnectorCredentialsUnavailable:
             raise HTTPException(503, detail={"code": "CONNECTOR_CREDENTIALS_UNAVAILABLE"}) from None
-    durable_sources = pod_key_is_durable() if accounts else False
+    durable_sources = pod_key_is_durable() if (checked == "gmail" and accounts) else False
     return {
         "accounts": [
             {
@@ -37,11 +55,18 @@ async def account_inventory(*, consent_token: str, verifier=None, session=None, 
                 "provider": "google",
                 "status": item.status,
                 "isDefault": not bool(item.account_id),
-                "receiptSyncAvailable": durable_sources and permissions["capabilities"]["read"],
+                **(
+                    {
+                        "receiptSyncAvailable": durable_sources
+                        and permissions["capabilities"]["read"]
+                    }
+                    if checked == "gmail"
+                    else {}
+                ),
                 **permissions,
             }
             for item in accounts
-            for permissions in [store.connector_permissions(item)]
+            for permissions in [store.connector_permissions(item, connector_id=checked)]
         ]
     }
 
@@ -59,6 +84,7 @@ async def disconnect_account(
     *,
     credential_id: str,
     consent_token: str,
+    connector_id: str = "gmail",
     verifier=None,
     session=None,
     log=None,
@@ -68,12 +94,13 @@ async def disconnect_account(
     from hushh_mcp.services import pod_connector_connect as connect
     from hushh_mcp.services.pod_commit_log import PodLogConflict, PodLogFenced
 
+    checked = _checked_multi_connector(connector_id)
     await admit_owner_local(
         consent_token, verifier=verifier, session=session, scope=SCOPE_POD_CONFIG
     )
     if not ACCOUNT_ID.fullmatch(account_id):
         raise HTTPException(404, detail="not found")
-    held = store.active_mail_account(account_id)
+    held = store.active_connector_account(checked, account_id)
     if held is None:
         return {"accountId": account_id, "status": "absent", "providerRevoked": None}
     if held.credential_id != credential_id:
@@ -85,15 +112,16 @@ async def disconnect_account(
         revoked = await connect.disconnect(
             log,
             hushh_id=_hushh_id(),
-            connector_id="gmail",
+            connector_id=checked,
             account_id=held.account_id,
             expected_credential_id=held.credential_id,
             post=post,
         )
     except (PodLogConflict, PodLogFenced):
         raise HTTPException(409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
-    await _forget_mail_sync(held.credential_id)
-    current = store.active_mail_account(account_id)
+    if checked == "gmail":
+        await _forget_mail_sync(held.credential_id)
+    current = store.active_connector_account(checked, account_id)
     return {
         "accountId": account_id,
         "status": current.status if current else "absent",
@@ -101,19 +129,22 @@ async def disconnect_account(
     }
 
 
-@router.get("")
+@router.get("/{connector_id}/accounts")
 async def list_route(
+    connector_id: str,
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
+    checked = _checked_multi_connector(connector_id)
     door = await owner_local_door(
         x_consent_token, authorization, scope=SCOPE_POD_STATUS, held=False
     )
-    return await account_inventory(**door)
+    return await account_inventory(connector_id=checked, **door)
 
 
-@router.delete("/{account_id}")
+@router.delete("/{connector_id}/accounts/{account_id}")
 async def disconnect_route(
+    connector_id: str,
     account_id: str,
     credential_id: str = Query(
         pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
@@ -121,5 +152,8 @@ async def disconnect_route(
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
+    checked = _checked_multi_connector(connector_id)
     door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_CONFIG, held=True)
-    return await disconnect_account(account_id, credential_id=credential_id, **door)
+    return await disconnect_account(
+        account_id, connector_id=checked, credential_id=credential_id, **door
+    )

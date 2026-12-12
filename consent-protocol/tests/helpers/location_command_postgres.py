@@ -136,10 +136,14 @@ def audience_writer_schema(db, monkeypatch):
         CREATE TABLE feed_events(user_id TEXT,source_domain TEXT,event_type TEXT,metadata JSONB,source_row_id TEXT);
     """)
     migrations = Path(__file__).resolve().parents[2] / "db/migrations"
-    for prefix in (61, 115, 116, 134, 135, 150, 154, 160, 163, 191):
+    for prefix in (61, 115, 116, 134, 135, 150, 154, 160, 163, 169, 191, 199, 221, 466, 467):
         with db.engine.begin() as connection:
+            sql = next(migrations.glob(f"{prefix:03d}_*.sql")).read_text(encoding="utf-8")
+            if prefix == 467:
+                # Install the production Location tables in this test's isolated schema.
+                sql = sql.replace("public.one_location_", "one_location_")
             connection.exec_driver_sql(
-                next(migrations.glob(f"{prefix:03d}_*.sql")).read_text(),
+                sql,
                 execution_options={"no_parameters": True},
             )
     db.execute_raw("""INSERT INTO one_location_recipient_keys(user_id,key_id,public_key_jwk)

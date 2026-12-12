@@ -1,5 +1,5 @@
 /** A person who never chose a tier reads "Not chosen yet" and is sent to choose, never "Shared". */
-import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AgentSettingsPanel } from "@/components/profile/agent-settings-panel";
 import { useAgentSettingsController } from "@/components/profile/use-agent-settings-controller";
@@ -28,14 +28,12 @@ beforeEach(() => {
   });
 });
 
-it("labels an unplaced person honestly and opens the tier chooser", () => {
+it("labels an unplaced person honestly and offers Confidential Sandbox without Hussh Shared", () => {
   render(<AgentSettingsPanel kind="hosting" userId="owner" />);
   expect(screen.getByText("Not chosen yet")).toBeInTheDocument();
   expect(screen.queryByText("Current")).toBeNull();
-  fireEvent.click(screen.getByText("Hussh Shared"));
-  expect(mocks.push).toHaveBeenCalledWith(
-    "/one/setup/cloud?return_to=%2Fone%2Fprofile%2Fhosting&from=%2Fone%2Fprofile%2Fhosting",
-  );
+  expect(screen.queryByText("Hussh Shared")).toBeNull();
+  expect(screen.getByText("Hussh Confidential Sandbox")).toBeInTheDocument();
 });
 
 it("tells an unplaced person updates come after setup", () => {
@@ -43,28 +41,25 @@ it("tells an unplaced person updates come after setup", () => {
   expect(screen.getByText("Available after setup finishes")).toBeInTheDocument();
 });
 
-it.each(["shared", "unplaced", "pending"])("keeps disabled BYOC non-actionable for %s without blocking Shared setup", (mode) => {
+it.each(["unplaced", "pending"])("keeps disabled BYOC non-actionable for %s while Sandbox remains available", (mode) => {
   mocks.follow.mockReturnValue({ status: { hostingMode: mode, featureEnabled: false }, update: NO_UPDATE, refresh: vi.fn() });
   render(<AgentSettingsPanel userId="owner" kind="hosting" />);
   expect(screen.getByText("Bring your own cloud")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Bring your own cloud/ })).toBeNull();
-  expect(mocks.push).not.toHaveBeenCalled();
-  if (mode === "unplaced") {
-    fireEvent.click(screen.getByRole("button", { name: /Hussh Shared/ }));
-    expect(mocks.push).toHaveBeenCalledOnce();
-  }
+  expect(screen.queryByText("Hussh Shared")).toBeNull();
+  expect(screen.getByRole("button", { name: /Hussh Confidential Sandbox/ })).toBeInTheDocument();
 });
 
-it.each([false, true])("native Hosting respects setup availability %s while Shared remains reachable", (featureEnabled) => {
+it.each([false, true])("native Hosting respects setup availability %s while Confidential Sandbox remains reachable", (featureEnabled) => {
   mocks.follow.mockReturnValue({ status: { hostingMode: "unplaced", featureEnabled }, update: NO_UPDATE, refresh: vi.fn() });
   const { result } = renderHook(() => useNativeAgentSettings(
     useAgentSettingsController({ kind: "hosting", userId: "owner" }), true, "owner", vi.fn(),
   ));
   const choices = result.current.pages[0].sections.find(section => section.id === "hosting-choices-section")!.rows;
+  expect(choices.find(row => row.id === "hosting-shared")).toBeUndefined();
   const cloud = choices.find(row => row.id === "hosting-own-cloud")!;
   expect(cloud.readOnly === true).toBe(!featureEnabled);
   expect(Boolean(cloud.chevron)).toBe(featureEnabled);
   expect(result.current.rows.has("hosting-own-cloud")).toBe(featureEnabled);
-  act(() => { void result.current.rows.get("hosting-shared")!(); });
-  expect(mocks.push).toHaveBeenCalledOnce();
+  expect(result.current.rows.has("hosting-pods")).toBe(true);
 });

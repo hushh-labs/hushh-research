@@ -22,13 +22,7 @@ from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.morphy_a2ui import (
     ONE_A2UI_CATALOG_ID,
     build_connector_status_surface,
-    build_finance_portfolio_surface,
-    build_finance_share_surface,
-    build_market_movers_surface,
     build_plaid_cashflow_surface,
-    build_portfolio_picker_surface,
-    build_portfolio_upload_surface,
-    build_stock_preview_surface,
     load_morphy_one_a2ui_catalog,
     validate_surface_message,
 )
@@ -67,6 +61,17 @@ _SAFE_DATA_MODEL_SCALARS = frozenset(
     }
 )
 _SAFE_NESTED_PLACEHOLDER_PARENTS = frozenset({"portfolio", "plaid", "market", "stock"})
+_PARTH_FINANCE_CATALOG_COMPONENTS = frozenset(
+    {
+        "SavedPortfolio",
+        "MarketSnapshot",
+        "FinanceStockPreview",
+        "FinancePortfolioUpload",
+        "FinancePortfolioPicker",
+        "FinancePlaidConnection",
+        "FinanceShareProposal",
+    }
+)
 _VISUAL_UPDATE_OPS = ("updateComponents", "updateDataModel", "deleteSurface")
 
 SemanticSurfaceComponent = Literal[
@@ -128,6 +133,27 @@ def _validate_wire_visual_message(message: Any) -> dict[str, Any] | None:
     return None
 
 
+def _parth_finance_catalog_surface(
+    component: str,
+    *,
+    surface_prefix: str,
+    surface_kind: str,
+    fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    node_fields = dict(fields or {})
+    return validate_surface_message(
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": f"a2ui_{surface_prefix}_{uuid4().hex[:8]}",
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": [{"id": "root", "component": component, **node_fields}],
+                "dataModel": {"surfaceKind": surface_kind, **node_fields},
+            },
+        }
+    )
+
+
 def _compile_semantic_surface(
     component: str,
     *,
@@ -144,14 +170,23 @@ def _compile_semantic_surface(
         if chosen_section not in {"holdings", "allocation", "performance", "sources"}:
             return None
         return (
-            build_finance_portfolio_surface(section=chosen_section),  # type: ignore[arg-type]
+            _parth_finance_catalog_surface(
+                "SavedPortfolio",
+                surface_prefix=f"portfolio_{chosen_section}",
+                surface_kind="finance_portfolio",
+                fields={"section": chosen_section},
+            ),
             chosen_section,
         )
     if component == "PlaidCashFlow":
         return build_plaid_cashflow_surface(connected=True), "plaid"
     if component == "FinancePlaidConnection":
         return (
-            build_connector_status_surface(provider="plaid", status=status or "connect_required"),
+            _parth_finance_catalog_surface(
+                "FinancePlaidConnection",
+                surface_prefix="plaid_connection",
+                surface_kind="plaid_connection",
+            ),
             "plaid",
         )
     if component == "MarketSnapshot":
@@ -159,22 +194,47 @@ def _compile_semantic_surface(
         if chosen_view not in {"gainers", "losers", "movers"}:
             return None
         return (
-            build_market_movers_surface(view=chosen_view),  # type: ignore[arg-type]
+            _parth_finance_catalog_surface(
+                "MarketSnapshot",
+                surface_prefix=f"market_{chosen_view}",
+                surface_kind="market_movers",
+                fields={"view": chosen_view},
+            ),
             chosen_view,
         )
     if component == "FinanceStockPreview":
         clean_ticker = (ticker or "").strip().upper()
         if not _TICKER_RE.fullmatch(clean_ticker):
             return None
-        return build_stock_preview_surface(ticker=clean_ticker), "analysis"
+        return (
+            _parth_finance_catalog_surface(
+                "FinanceStockPreview",
+                surface_prefix=f"stock_{clean_ticker.lower()}",
+                surface_kind="stock_preview",
+                fields={"ticker": clean_ticker},
+            ),
+            "analysis",
+        )
     if component == "FinancePortfolioUpload":
-        return build_portfolio_upload_surface(), "upload"
+        return (
+            _parth_finance_catalog_surface(
+                "FinancePortfolioUpload",
+                surface_prefix="portfolio_upload",
+                surface_kind="portfolio_upload",
+            ),
+            "upload",
+        )
     if component == "FinancePortfolioPicker":
         chosen_mode = (mode or "switch").strip().lower()
         if chosen_mode not in {"switch", "delete"}:
             return None
         return (
-            build_portfolio_picker_surface(mode=chosen_mode),  # type: ignore[arg-type]
+            _parth_finance_catalog_surface(
+                "FinancePortfolioPicker",
+                surface_prefix=f"portfolio_picker_{chosen_mode}",
+                surface_kind="portfolio_picker",
+                fields={"mode": chosen_mode},
+            ),
             chosen_mode,
         )
     if component == "FinanceShareProposal":
@@ -182,7 +242,12 @@ def _compile_semantic_surface(
         if chosen_audience not in {"connection", "verified_advisor", "received"}:
             return None
         return (
-            build_finance_share_surface(audience=chosen_audience),  # type: ignore[arg-type]
+            _parth_finance_catalog_surface(
+                "FinanceShareProposal",
+                surface_prefix=f"finance_share_{chosen_audience}",
+                surface_kind="finance_share",
+                fields={"audience": chosen_audience},
+            ),
             chosen_audience,
         )
     if component == "ConnectorStatus":
@@ -311,7 +376,12 @@ def _scrub_surface_for_encrypted_history(message: Any) -> dict[str, Any] | None:
     if not isinstance(create, dict) or create.get("catalogId") != ONE_A2UI_CATALOG_ID:
         return None
     components = create.get("components")
-    if not isinstance(components, list) or len(components) <= 1:
+    if not isinstance(components, list) or not components:
+        return None
+    if len(components) == 1 and (
+        not isinstance(components[0], dict)
+        or components[0].get("component") not in _PARTH_FINANCE_CATALOG_COMPONENTS
+    ):
         return None
     try:
         validate_surface_message(message)

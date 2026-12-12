@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ScheduledTasksPanelBody, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { isScheduledTaskId, isScheduleOccurrenceId } from "@/lib/navigation/scheduled-run-link";
@@ -241,6 +241,7 @@ function OwnerTodoListPage({
     return () => controller.abort();
   }, [coldPrivateAllowed, userId, epoch]);
   const coldProjectedActive = coldPrivateAllowed && coldPodState.available;
+  const router = useRouter();
   const searchParams = useSearchParams();
   const requestedSchedule = searchParams?.get("scheduled");
   const requestedOccurrence = searchParams?.get("occurrence");
@@ -250,13 +251,24 @@ function OwnerTodoListPage({
     (writeReady || (coldPrivateAllowed && coldPodState.isPrivatePod)) &&
     areScheduledTasksAvailable();
   const inlineSchedules = schedulesEnabled && !customNativePresentationEnabled();
-  const schedules = useScheduledTasksModel(schedulesEnabled ? userId ?? "" : "", ROUTES.ONE_TASKS, inlineSchedules && !detail);
+  const occurrenceLink = selectedSchedule && isScheduleOccurrenceId(requestedOccurrence)
+    ? `${selectedSchedule}:${requestedOccurrence}` : null;
+  const schedules = useScheduledTasksModel(
+    schedulesEnabled ? userId ?? "" : "", ROUTES.ONE_TASKS, inlineSchedules && !detail, occurrenceLink,
+  );
   const scheduleDetailOpen = inlineSchedules && scheduleDetailId !== null;
   const currentSchedule = schedules.status?.tasks.find(task => task.id === scheduleDetailId);
   const closeScheduleDetail = useCallback(() => {
     setLinkedOccurrenceId(null);
     setScheduleDetailId(null);
-  }, []);
+    if (occurrenceLink) {
+      const remaining = new URLSearchParams(searchParams?.toString());
+      remaining.delete("scheduled");
+      remaining.delete("occurrence");
+      const query = remaining.toString();
+      router.replace(query ? `${ROUTES.ONE_TASKS}?${query}` : ROUTES.ONE_TASKS, { scroll: false });
+    }
+  }, [occurrenceLink, router, searchParams]);
   const openScheduleDetail = useCallback((id: string) => {
     setLinkedOccurrenceId(null);
     setScheduleDetailId(id);
@@ -265,17 +277,16 @@ function OwnerTodoListPage({
   const seenScheduleLink = useRef<string | null>(null);
   const seenOccurrenceLink = useRef<string | null>(null);
   useEffect(() => {
-    if (!inlineSchedules || !selectedSchedule || !isScheduleOccurrenceId(requestedOccurrence)) {
+    if (!inlineSchedules || !occurrenceLink) {
       seenOccurrenceLink.current = null;
       return;
     }
-    const key = `${selectedSchedule}:${requestedOccurrence}`;
-    if (seenOccurrenceLink.current === key) return;
-    seenOccurrenceLink.current = key;
+    if (seenOccurrenceLink.current === occurrenceLink) return;
+    seenOccurrenceLink.current = occurrenceLink;
     setDetail(null);
-    setLinkedOccurrenceId(requestedOccurrence);
+    setLinkedOccurrenceId(requestedOccurrence ?? null);
     setScheduleDetailId(selectedSchedule);
-  }, [inlineSchedules, requestedOccurrence, selectedSchedule]);
+  }, [inlineSchedules, occurrenceLink, requestedOccurrence, selectedSchedule]);
   useEffect(() => {
     if (!requestedSchedule) seenScheduleLink.current = null;
     if (schedulesEnabled && !inlineSchedules && requestedSchedule && (requestedSchedule === "1" || selectedSchedule) &&
@@ -803,7 +814,7 @@ function OwnerTodoListPage({
   );
 
   const webChild = scheduleDetailOpen ? (
-    <TodoScheduledRunDetail task={currentSchedule} occurrenceId={linkedOccurrenceId} model={schedules} vaultOwnerToken={vaultOwnerToken} onBack={closeScheduleDetail} />
+    <TodoScheduledRunDetail key={`${scheduleDetailId}:${linkedOccurrenceId ?? ""}`} task={currentSchedule} occurrenceId={linkedOccurrenceId} model={schedules} vaultOwnerToken={vaultOwnerToken} onBack={closeScheduleDetail} />
   ) : writeReady && currentDetail && currentDetail.status !== "deleted" ? (
     <TodoTaskDetail task={currentDetail} busy={isSaving} onBack={() => setDetail(null)} onToggle={(task, complete) => {
       void toggleTask(task, complete);

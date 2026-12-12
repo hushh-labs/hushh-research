@@ -318,7 +318,7 @@ export function OneVoiceControl({
           <form
             data-testid="one-voice-type-form"
             onSubmit={submitTyped}
-            className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center gap-2 px-[7px]"
+            className={AGENT_DOCK_ROW_CLASSNAME}
           >
             <button
               type="button"
@@ -417,7 +417,7 @@ export function OneVoiceControl({
           </form>
         ) : active ? (
           <div
-            className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center px-[7px]"
+            className="flex min-h-[calc(var(--agent-dock-resting-height,3rem)-2px)] w-full min-w-0 items-center py-px px-[var(--agent-dock-inline-padding,0.25rem)]"
             onPointerDownCapture={() => {
               suppressLaunchClickRef.current = false;
             }}

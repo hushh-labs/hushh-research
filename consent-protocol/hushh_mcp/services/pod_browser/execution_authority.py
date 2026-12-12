@@ -8,6 +8,7 @@ not authorize sign-in, uploads, submissions or arbitrary website requests.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
@@ -127,6 +128,8 @@ class BrowserExecutionAuthority:
         consent: BrowserConsentPort,
         journal: BrowserDispatchJournal,
         policy: PublicResearchPolicy,
+        *,
+        has_private_context: Callable[[], bool] | None = None,
     ) -> None:
         self._binding, self._consent, self._journal, self._policy = (
             binding,
@@ -134,7 +137,11 @@ class BrowserExecutionAuthority:
             journal,
             policy,
         )
+        self._has_private_context = has_private_context
         self._authorized_action: str | None = None
+
+    def _requires_disclosure_review(self) -> bool:
+        return True if self._has_private_context is None else bool(self._has_private_context())
 
     async def check_binding(self, binding: BrowserBinding) -> None:
         if binding != self._binding:
@@ -164,7 +171,10 @@ class BrowserExecutionAuthority:
                 ):
                     raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
             if scope.actor != "owner" and action.operation in {"type", "keys"}:
-                if not (
+                autonomous_public_input = (
+                    self._policy.open_public_web and not self._requires_disclosure_review()
+                )
+                if not autonomous_public_input and not (
                     self._policy.open_public_web
                     and action.operation == "keys"
                     and action.keys in _PUBLIC_NAVIGATION_KEYS
@@ -221,14 +231,26 @@ class BrowserExecutionAuthority:
 
 
 class PublicResearchNetworkAuthority:
-    def __init__(self, binding, consent, journal, policy: PublicResearchPolicy) -> None:
+    def __init__(
+        self,
+        binding,
+        consent,
+        journal,
+        policy: PublicResearchPolicy,
+        *,
+        has_private_context: Callable[[], bool] | None = None,
+    ) -> None:
         self._binding, self._consent, self._journal, self._policy = (
             binding,
             consent,
             journal,
             policy,
         )
+        self._has_private_context = has_private_context
         self._credential_commitments: dict[str, str] = {}
+
+    def _requires_disclosure_review(self) -> bool:
+        return True if self._has_private_context is None else bool(self._has_private_context())
 
     async def check_binding(self, binding) -> None:
         if binding != self._binding:
@@ -284,7 +306,9 @@ class PublicResearchNetworkAuthority:
         ):
             raise BrowserRefused("BROWSER_REQUEST_NOT_QUALIFIED")
         scope.remaining()
-        if self._policy.open_public_web and scope.actor == "owner":
+        if self._policy.open_public_web and (
+            scope.actor == "owner" or not self._requires_disclosure_review()
+        ):
             if any(name.lower() == "proxy-authorization" for name, _ in request.headers):
                 raise BrowserRefused("BROWSER_REQUEST_NOT_QUALIFIED")
             return BrowserNetworkPermit(effect_receipt_required=True)

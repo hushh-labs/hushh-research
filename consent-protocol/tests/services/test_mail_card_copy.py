@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from hushh_mcp.services import gmail_reply_source_service as reply_source
-from hushh_mcp.services import mail_card_copy, mail_overview, mail_repeats
+from hushh_mcp.services import mail_card_copy, mail_overview, mail_overview_brief, mail_repeats
 from hushh_mcp.services.mail_overview_brief import build_packet, reset_brief_state, verify_items
 
 OWNER = "owner"
@@ -381,3 +381,66 @@ def test_adding_the_summary_field_does_not_send_saved_conversations_back_to_the_
     # Any other change to what the model is asked for still invalidates what was saved.
     monkeypatch.setitem(item["properties"], "title", {"type": "STRING", "description": "changed"})
     assert pod_mail_sync_state.fingerprint("model") != before
+
+
+# --- an amount only when the mail names exactly one, a line that is a whole sentence -------------------
+
+
+def test_a_mail_that_names_two_amounts_states_neither_in_any_line_of_the_card():
+    rows = [
+        _row(
+            "g1",
+            text="Please pay the balance. The original quote was Rs. 5,000 but the final invoice is "
+            "Rs. 5,750. Pay by 16 December 2026.",
+        )
+    ]
+    item = _item(
+        "Pay the Rs. 5,750 balance",
+        "Acme Billing asks you to pay the final invoice of Rs. 5,750.",
+        "The original quote was Rs. 5,000 but the final invoice is Rs. 5,750",
+        due={"date": "2026-12-16", "date_text": "16 December 2026", "role": "due"},
+        summary="Acme Billing asks you to pay Rs. 5,750 by 16 December.",
+    )
+    checked = _verify(rows, [item])
+    [card] = checked["attention"]
+    shown = " ".join([card["title"], card["summary"], card["reason"]])
+    assert not mail_card_copy.has_amount(shown) and "5,750" not in shown and "5,000" not in shown
+    assert card["title"] == "Pay the balance"
+    assert card["summary"] == "Asked by Acme Billing, due 16 December."
+
+
+def test_a_mail_that_names_one_amount_still_shows_it():
+    assert mail_card_copy.stated_amounts("Pay Rs. 8,400 by 15 Dec", limit=99) == ["Rs. 8,400"]
+    assert mail_card_copy.without_amount("Pay Rs. 5,750 balance") == "Pay balance"
+    assert mail_card_copy.without_amount("Rs. 5,000") == ""
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "Acme Billing asks you to pay Rs. 8,400 by",  # cut off by the model
+        "Acme Billing asks you to pay Rs. 8,400 by 15 December",  # no full stop
+    ],
+)
+def test_a_line_the_model_left_unfinished_is_not_a_finished_summary(summary):
+    assert not mail_card_copy.summary_is_finished(
+        summary, person="Acme Billing", amounts=["Rs. 8,400"], due=date(2026, 12, 15)
+    )
+
+
+def test_a_notice_from_a_no_reply_address_is_never_a_request_for_a_reply():
+    rows = [
+        {
+            **_row("g1", text="Please complete your KYC by 20 December 2026 in your app."),
+            "from_address": "no-reply@bank.example",
+            "from_name": "Bank",
+        }
+    ]
+    item = _item(
+        "Complete KYC",
+        "Bank asks you to complete your KYC.",
+        "Please complete your KYC by 20 December 2026",
+    )
+    checked = _verify(rows, [item])
+    assert checked["attention"] == [] and checked["rejected"] == {"role_asker_is_automated": 1}
+    assert "role_asker_is_automated" in mail_overview_brief.CORRECTION_TEXT

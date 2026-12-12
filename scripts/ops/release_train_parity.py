@@ -268,6 +268,31 @@ def _is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
     return proc.returncode == 0
 
 
+def _ort_symmetric_merge_blobs(
+    repo_root: Path, p1: str, p2: str
+) -> tuple[dict[str, str], set[str]]:
+    """Compute git's true symmetric `ort` merge tree (handling criss-cross merge bases)."""
+    proc = subprocess.run(  # noqa: S603 - repository-controlled git merge-tree check
+        ["git", "-C", str(repo_root), "merge-tree", "--write-tree", p1, p2],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    lines = (proc.stdout or "").splitlines()
+    if not lines:
+        return {}, set()
+    tree_sha = lines[0].strip()
+    if len(tree_sha) != 40 or any(ch not in "0123456789abcdef" for ch in tree_sha):
+        return {}, set()
+    conflicted: set[str] = set()
+    for line in lines[1:]:
+        if not line.strip():
+            break
+        if "\t" in line:
+            conflicted.add(line.split("\t", 1)[1].strip())
+    return _tree_blobs(repo_root, tree_sha), conflicted
+
+
 def compute_merge_fidelity(
     repo_root: Path,
     *,
@@ -306,6 +331,7 @@ def compute_merge_fidelity(
         t_p1 = _tree_blobs(repo_root, p1)
         t_p2 = _tree_blobs(repo_root, p2)
         t_m = _tree_blobs(repo_root, merge_sha)
+        t_ort, ort_conflicted = _ort_symmetric_merge_blobs(repo_root, p1, p2)
 
         only_upstream_dropped: list[str] = []
         dual_runtime_touched = 0
@@ -323,6 +349,8 @@ def compute_merge_fidelity(
                 and bp1 != bp2
                 and any(path.startswith(pfx) for pfx in RUNTIME_SOURCE_PREFIXES)
             ):
+                if bm == bp1 and path not in ort_conflicted and t_ort.get(path) == bp1:
+                    continue
                 dual_runtime_touched += 1
                 if bm == bp1:
                     dual_runtime_kept_ours += 1
@@ -540,7 +568,9 @@ def compute_calendar_trains(
     # Combine git tags with any same-month legacy or canonical pod-release floor.
     synthetic_tags = list(tags)
     legacy_pod_re = re.compile(r"^20(\d{2})\.(0?[1-9]|1[0-2])-[a-z]+\.(\d+)$")
-    canonical_pod_re = re.compile(r"^([1-9][0-9]\.(?:[1-9]|1[0-2])\.[1-9][0-9]{0,3})(?:-dev\.[1-9][0-9]*)?$")
+    canonical_pod_re = re.compile(
+        r"^([1-9][0-9]\.(?:[1-9]|1[0-2])\.[1-9][0-9]{0,3})(?:-dev\.[1-9][0-9]*)?$"
+    )
     for version in pod_versions.values():
         m_legacy = legacy_pod_re.match(version)
         if m_legacy:
@@ -1025,7 +1055,9 @@ def format_text_report(report: dict[str, Any]) -> str:
 
     trains = report["calendar_trains"]
     lines.append("")
-    lines.append(f"3. Uniform Release Trains (YY.M.N · Clock: {trains.get('release_timezone', RELEASE_TIMEZONE)})")
+    lines.append(
+        f"3. Uniform Release Trains (YY.M.N · Clock: {trains.get('release_timezone', RELEASE_TIMEZONE)})"
+    )
     lines.append(f"   Latest train tag: {trains['latest_train_tag'] or '(none yet)'}")
     lines.append(
         f"   Recommended next train: {trains['recommended_next_train']} "
@@ -1045,7 +1077,9 @@ def format_text_report(report: dict[str, Any]) -> str:
             if not vinfo.get("canonical_present"):
                 lane_bits.append(f"{lane_name}=legacy(no config/release-version.json)")
             else:
-                state = "ok" if vinfo.get("ok") else f"DRIFT({vinfo.get('error_count')})"
+                state = (
+                    "ok" if vinfo.get("ok") else f"DRIFT({vinfo.get('error_count')})"
+                )
                 lane_bits.append(
                     f"{lane_name}={vinfo.get('canonical_version')}[{vinfo.get('release_timezone')}:{state}]"
                 )
