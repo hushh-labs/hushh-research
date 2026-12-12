@@ -221,8 +221,9 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       setTasks({scope: briefScope, value});
       // The same read also gives the owner's decisions about the Overview; no second read.
       void loaded.then(result => {
-        // Every mailbox's decisions: each mailbox's count and screen read only their own.
-        if (live) setItems({scope, value: result.tasks.filter(task => task.mailReminder)});
+        // Every mailbox's decisions, and the Follow-ups already started (a card that moved there is not
+        // listed again): each mailbox's count and screen read only their own.
+        if (live) setItems({scope, value: result.tasks.filter(task => task.mailReminder || task.mailFollowup)});
       }).catch(() => {});
     };
     restore();
