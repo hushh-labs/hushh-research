@@ -9,11 +9,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from starlette.concurrency import run_in_threadpool
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
+from api.routes.one.feed_attention import router as attention_router
+from api.routes.one.feed_attention import unavailable as attention_unavailable
 from hushh_mcp.services.feed_activity_policy import AGENTS
+from hushh_mcp.services.feed_attention_service import AttentionChanged, AttentionUnavailable
 from hushh_mcp.services.feed_search_contract import SCOPES, FeedSearchError, normalized
 from hushh_mcp.services.feed_service import POSTGRES_BIGINT_MAX, FeedService
 
 router = APIRouter(prefix="/api/one", tags=["Feed"])
+
+router.include_router(attention_router)
 
 
 def _service() -> FeedService:
@@ -153,6 +158,7 @@ class SearchActivityBody(BaseModel):
     before_at: datetime | None = None
     cursor: str | None = Field(default=None, min_length=1, max_length=1024)
     limit: int = Field(default=20, ge=1, le=100)
+    attention_proof: bool = False
 
     @field_validator("scope")
     @classmethod
@@ -193,9 +199,13 @@ async def search_activity(
     # Same bounded owner projection as Feed. Private records remain vault gated.
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        result = await run_in_threadpool(
-            _service().search_activity, firebase_uid, **payload.model_dump()
-        )
+        criteria = payload.model_dump(exclude={"attention_proof"})
+        search = _service().search_activity
+        if payload.attention_proof:
+            from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+            search = FeedAttentionService(_service()).search_proof
+        result = await run_in_threadpool(search, firebase_uid, **criteria)
         if (
             payload.query.strip()
             and payload.cursor is None
@@ -235,6 +245,8 @@ async def search_activity(
         raise HTTPException(
             status_code=409, detail={"code": "FEED_SEARCH_RESTART", "message": str(exc)}
         ) from None
+    except (AttentionUnavailable, AttentionChanged) as exc:
+        raise attention_unavailable(exc) from None
     except Exception as exc:  # noqa: BLE001
         raise _handle_feed_error(exc) from exc
 

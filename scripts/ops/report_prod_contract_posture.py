@@ -15,6 +15,9 @@ INTEGRATED_CONTRACT_PATH = (
 )
 MANIFEST_PATH = REPO_ROOT / "consent-protocol" / "db" / "release_migration_manifest.json"
 UAT_ONLY_TABLES = {
+    "feed_attention_case_state",
+    "feed_attention_preferences",
+    "feed_attention_runtime",
     "hushh_tech_launch_authorizations",
     "hushh_tech_account_links",
     "hushh_tech_link_events",

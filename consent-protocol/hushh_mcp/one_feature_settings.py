@@ -1,6 +1,24 @@
 """One feature rollout readers; runtime_settings keeps compatibility exports."""
 
 
+def one_feed_attention_uat_admitted() -> bool:
+    """A positive, unambiguous UAT deployment lane is mandatory.
+
+    Runtime ENVIRONMENT=uat is insufficient: Dev deliberately uses that runtime
+    name. The mutable database switch supplies the independent opt-in and instant
+    rollback; missing state fails closed in the owning Feed reader.
+    """
+    import os
+
+    lanes = {
+        value.strip().lower()
+        for key in ("HUSHH_DEPLOY_ENV", "DEPLOY_ENV", "_DEPLOY_ENV")
+        if (value := os.getenv(key, "")).strip()
+    }
+    environments = {os.getenv(key, "").strip().lower() for key in ("ENVIRONMENT", "APP_ENV")}
+    return lanes == {"uat"} and not environments.intersection({"prod", "production"})
+
+
 def one_business_directory_enabled() -> bool:
     """Real read-only suggestions have an independent default-off rollout gate."""
     from hushh_mcp.runtime_settings import _clean_env

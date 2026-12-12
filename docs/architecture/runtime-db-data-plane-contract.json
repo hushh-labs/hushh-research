@@ -1020,7 +1020,7 @@
       "exact_tables": [
         "trusted_connections"
       ],
-      "primary_access_path": "Generalized directional trusted-connection graph. Written only via Agent One (add/remove/list intents delegated to the agent_connections lane) and via circle-invite claim (one-way claimerâ†’inviter edge); read in-process by any backend agent (e.g. Location, Email) through TrustedConnectionsService for SOS recipient resolution and check-in targeting. People are resolved read-only through the One Location verified-recipient directory. Supersedes the former one_location_network_connections table; its forward-only removal is pending live row-count, retention, and backup preflight.",
+      "primary_access_path": "Generalized directional trusted-connection graph. Written only via Agent One (add/remove/list intents delegated to the agent_connections lane) and via circle-invite claim (one-way claimer\u00e2\u2020\u2019inviter edge); read in-process by any backend agent (e.g. Location, Email) through TrustedConnectionsService for SOS recipient resolution and check-in targeting. People are resolved read-only through the One Location verified-recipient directory. Supersedes the former one_location_network_connections table; its forward-only removal is pending live row-count, retention, and backup preflight.",
       "retention_policy": "Active directed edges persist as the owner's relationship graph; revoked edges are retained only for bounded operational review before compaction.",
       "deletion_behavior": "Delete rows where the deleting account is the owner or the trusted user; revoke active edges before deletion where possible.",
       "trust_boundary": "Backend stores only connection metadata (owner and trusted-user references, status, source, resolution method, optional label, timestamps). It stores no raw contact identifiers, coordinates, or PKM values, and a connection grants no data access on its own.",
@@ -2632,6 +2632,37 @@
       "trust_boundary": "Recipient Finance ciphertext is withheld until verified RIA acceptance atomically activates the canonical connection. Every read rechecks participant, status, expiry, advisor role, current key and connection. Blocking/disconnection is terminal. Explicit two-party time agreement precedes the existing Calendar review/execute boundary. Test-mode Stripe price, plan revision, destination and provider payment state are authoritative; payment never broadens consent or permits trading.",
       "plaintext_posture": "introduction_relationship_meeting_and_billing_metadata_only_finance_contents_recipient_encrypted",
       "expected_row_growth": "one_open_review_per_owner_advisor_pair_one_payment_per_offer_revision_and_bounded_provider_cleanup_refs"
+    },
+    {
+      "id": "feed_attention_owner_presentation",
+      "owner": "backend-runtime-governance",
+      "data_class": "personal_metadata",
+      "lifecycle_status": "uat_synthetic",
+      "exact_tables": [
+        "feed_attention_case_state",
+        "feed_attention_preferences"
+      ],
+      "primary_access_path": "Opt-in owner-authenticated Feed attention read and explicit presentation feedback; never source action authority.",
+      "retention_policy": "One current revision per owner/case and explicit preference key while the account exists. No source contents or historical telemetry.",
+      "deletion_behavior": "Foreign-key cascade on actor deletion and existing account deletion write guards; feature rollback retains records and switches the reader off.",
+      "trust_boundary": "Owner-bound opaque case/person digests, closed agent/type enums, material/seen/dismissed hashes and timestamps only. No coordinates, names, message/document contents, payment values, keys or provider credentials.",
+      "plaintext_posture": "bounded_owner_presentation_metadata_only",
+      "expected_row_growth": "bounded_by_owner_cases_and_explicit_preferences"
+    },
+    {
+      "id": "feed_attention_runtime_switch",
+      "owner": "repo-operations",
+      "data_class": "reference",
+      "lifecycle_status": "uat_synthetic",
+      "exact_tables": [
+        "feed_attention_runtime"
+      ],
+      "primary_access_path": "Request-time server read of a single operator-controlled UAT presentation kill switch; no public write endpoint.",
+      "retention_policy": "One fixed reference row.",
+      "deletion_behavior": "Retain on application rollback; empty-only schema down path.",
+      "trust_boundary": "Boolean opt-in and revision only; positive UAT deployment lane also required. No owner records or secrets.",
+      "plaintext_posture": "non_personal_rollout_metadata_only",
+      "expected_row_growth": "one_fixed_row"
     }
   ]
 }

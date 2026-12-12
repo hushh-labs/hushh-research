@@ -34,7 +34,7 @@ function dateBoundary(value: string, next = false): string | null {
     return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 /** Server-ranked owner search; source decisions remain in their owning flow. */
-export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onModeChange, pinnedOperations, initial, actionables = [], persona = "investor" }: {
+export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onModeChange, pinnedOperations, initial, actionables = [], persona = "investor", attentionProof = false }: {
     ownerId: string;
     getToken: () => Promise<string>;
     isCurrent: () => boolean;
@@ -44,6 +44,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     initial?: FeedSearchSnapshot | null;
     actionables?: FeedActionable[];
     persona?: "investor" | "ria";
+    attentionProof?: boolean;
 }) {
     const router = useRouter();
     const vaultEpoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
@@ -163,7 +164,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
             const token = await getToken();
             if (!current())
                 return;
-            const page = await searchFeed(ownerId, { query: criteria.query, person_ref: null, scope: criteria.agent || null, persona, from_at: criteria.fromAt, before_at: criteria.beforeAt, cursor: append ? cursor : null, limit: 20 }, token, current);
+            const page = await searchFeed(ownerId, { query: criteria.query, person_ref: null, scope: criteria.agent || null, persona, from_at: criteria.fromAt, before_at: criteria.beforeAt, cursor: append ? cursor : null, limit: 20, ...(attentionProof ? { attention_proof: true } : {}) }, token, current);
             if (!current())
                 return;
             setItems(previous => {
@@ -186,7 +187,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
             if (current())
                 setBusy(false);
         }
-    }, [isCurrent, getToken, ownerId, persona, cursor]);
+    }, [isCurrent, getToken, ownerId, persona, cursor, attentionProof]);
     // A criteria change retires the previous request synchronously. Only text
     // entry is debounced; a scope selection takes effect immediately, including "".
     const runRef = useRef(run);
@@ -211,7 +212,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
         const timer = setTimeout(() => void runRef.current(criteria), delay);
         scheduled.current = timer;
         return () => clearTimeout(timer);
-    }, [open, query, scope, from, through, persona, onModeChange]);
+    }, [open, query, scope, from, through, persona, onModeChange, attentionProof]);
     const selectScope = (value: string) => { if (value === scope)
         return; generation.current++; onModeChange(true); setItems([]); setTopHit(null); setFinanceItems(undefined); immediate.current = true; setScope(value); };
     useLocalOnboardingActionHandler("feed.search_activity", async (slots) => {

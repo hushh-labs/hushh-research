@@ -1,0 +1,263 @@
+"""Opt-in attention composition over the existing Feed and source authorities."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import time
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+
+from hushh_mcp.services.feed_activity_policy import POLICY, POLICY_REVISION
+from hushh_mcp.services.feed_attention_policy import (
+    AttentionConfig,
+    AttentionFeedback,
+    group_cases,
+    select_attention,
+)
+from hushh_mcp.services.feed_attention_sources import read_source_rows, source_event
+from hushh_mcp.services.feed_attention_store import FeedAttentionStore
+from hushh_mcp.services.feed_search_contract import cursor_mac
+
+
+class AttentionUnavailable(ValueError):
+    pass
+
+
+class AttentionChanged(ValueError):
+    pass
+
+
+class FeedAttentionService:
+    def __init__(self, reader, *, clock=None):
+        self.reader = reader
+        self.store = FeedAttentionStore(reader._get_db())
+        self.config = AttentionConfig.from_contract(POLICY)
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def capabilities(self) -> dict:
+        from hushh_mcp.one_feature_settings import one_feed_attention_uat_admitted
+
+        return {
+            **self.store.runtime(),
+            "admitted": one_feed_attention_uat_admitted(),
+            "policy_revision": POLICY_REVISION,
+            "config": asdict(self.config),
+            "digest_mode": "overflow_only",
+        }
+
+    def _require_enabled(self) -> None:
+        if self.store.runtime()["enabled"] is not True:
+            raise AttentionUnavailable("Attention is disabled")
+
+    def _snapshot(self, owner: str):
+        self._require_enabled()
+        now = self.clock()
+        rows = read_source_rows(self.reader, owner)
+        events, by_source = [], {}
+        for row in rows:
+            event = source_event(row, owner, self.config, now)
+            if event is not None:
+                events.append(event)
+                by_source[event.receipt_id] = row
+        states = self.store.states(owner)
+        feedback = self.store.feedback(owner, states)
+        # Opening a confirmed informational result collapses that material
+        # revision. Unresolved decisions remain available in Needs you.
+        for case in group_cases(events, now, self.config):
+            legacy_read = all(
+                by_source[event.receipt_id].get("read_at") is not None for event in case.events
+            )
+            if not case.needs_you and (
+                states.get(case.id, {}).get("seen_version") == case.material_version
+                or (case.id not in states and legacy_read)
+            ):
+                feedback.append(AttentionFeedback("dismiss", case.id, case.material_version))
+        selection = select_attention(events, feedback, now, self.config)
+        return now, events, by_source, states, selection
+
+    def _sign_cursor(self, owner: str, view: str, offset: int, revision: str) -> str:
+        payload = {
+            "v": 1,
+            "view": view,
+            "offset": offset,
+            "revision": revision,
+            "expires": int(time.time()) + 900,
+        }
+        encoded = (
+            base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode())
+            .decode()
+            .rstrip("=")
+        )
+        return f"{encoded}.{cursor_mac(encoded, 'feed-attention-v1:' + owner)}"
+
+    def _offset(self, owner: str, view: str, cursor: str | None, revision: str) -> int:
+        if cursor is None:
+            return 0
+        import hmac
+
+        try:
+            if len(cursor) > 1024:
+                raise ValueError
+            encoded, signature = cursor.rsplit(".", 1)
+            if not hmac.compare_digest(
+                signature, cursor_mac(encoded, "feed-attention-v1:" + owner)
+            ):
+                raise ValueError
+            value = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+            if set(value) != {"v", "view", "offset", "revision", "expires"} or value["v"] != 1:
+                raise ValueError
+            if (
+                value["view"] != view
+                or value["revision"] != revision
+                or value["expires"] <= time.time()
+            ):
+                raise ValueError
+            if type(value["offset"]) is not int or value["offset"] < 0:
+                raise ValueError
+            return value["offset"]
+        except (ValueError, TypeError, KeyError):
+            raise AttentionChanged("Feed changed. Refresh this view.") from None
+
+    def _case(self, case, rows: dict, states: dict) -> dict:
+        latest = case.latest
+        people = {event.person_key for event in case.events if event.person_key}
+        children = []
+        for event in sorted(
+            case.events, key=lambda value: (value.occurred_at, value.source_id), reverse=True
+        ):
+            row = rows[event.receipt_id]
+            item = (
+                self.reader._to_item(row, str(row["user_id"])) if str(row["id"]).isdigit() else None
+            )
+            children.append(
+                {
+                    "source_id": event.source_id,
+                    "receipt_id": event.receipt_id,
+                    "operation_key": row["thread_key"],
+                    "state": event.state,
+                    "destination": event.destination,
+                    "item": item,
+                }
+            )
+        return {
+            "id": case.id,
+            "material_version": case.material_version,
+            "intent": latest.intent,
+            "object_id": latest.object_id,
+            "session_id": latest.session_id,
+            "agent": latest.subagent,
+            "category": latest.category,
+            "person_key": next(iter(people)) if len(people) == 1 else None,
+            "tier": case.tier,
+            "why": case.why,
+            "state": latest.state,
+            "needs_you": case.needs_you,
+            "protected": case.protected,
+            "at": latest.occurred_at.isoformat(),
+            "expires_at": latest.expires_at.isoformat() if latest.expires_at else None,
+            "destination": latest.destination,
+            "next_action": latest.next_action,
+            "child_count": len(children),
+            "children": children,
+            "unread": self._unread(case, rows, states),
+        }
+
+    @staticmethod
+    def _unread(case, rows, states) -> bool:
+        if case.id in states and states[case.id].get("seen_version") is not None:
+            return bool(states[case.id]["seen_version"] != case.material_version)
+        return any(rows[event.receipt_id].get("read_at") is None for event in case.events)
+
+    def page(self, owner: str, *, view="for_you", cursor=None, limit=20) -> dict:
+        if view not in {"for_you", "needs_you", "digest"}:
+            raise ValueError("Unknown attention view")
+        _, events, rows, states, selection = self._snapshot(owner)
+        cases = {
+            "for_you": selection.visible,
+            "needs_you": selection.needs_you,
+            "digest": selection.digest,
+        }[view]
+        revision = hashlib.sha256(
+            json.dumps(
+                [
+                    POLICY_REVISION,
+                    view,
+                    [(case.id, case.material_version) for case in cases],
+                    selection.suppressed,
+                ],
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        offset = self._offset(owner, view, cursor, revision)
+        size = max(1, min(limit, 100))
+        page = cases[offset : offset + size]
+        all_cases = [*selection.live, *selection.visible, *selection.digest]
+        return {
+            "items": [self._case(case, rows, states) for case in page],
+            "live": [self._case(case, rows, states) for case in selection.live],
+            "next_cursor": self._sign_cursor(owner, view, offset + size, revision)
+            if offset + size < len(cases)
+            else None,
+            "revision": revision,
+            "view": view,
+            "overflow_count": len(selection.digest),
+            "needs_you_count": len(selection.needs_you),
+            "unread_count": sum(self._unread(case, rows, states) for case in all_cases),
+            "covered_operation_keys": sorted(
+                {rows[event.receipt_id]["thread_key"] for event in events}
+            ),
+            "config": asdict(self.config),
+        }
+
+    def search_proof(self, owner: str, **criteria) -> dict:
+        self._require_enabled()
+        # Exact source authorization is still applied. Preferences and
+        # attention dismissal deliberately do not filter this proof reader.
+        result = self.reader._activity_reader(
+            historical=True, include_dismissed=True
+        ).search_activity(owner, **criteria)
+        if not isinstance(result, dict):
+            raise AttentionUnavailable("Proof search is unavailable")
+        return result
+
+    def detail(self, owner: str, case_id: str) -> dict | None:
+        now, events, rows, states, _ = self._snapshot(owner)
+        case = next(
+            (
+                case
+                for case in group_cases(events, now, self.config, include_workspace=True)
+                if case.id == case_id
+            ),
+            None,
+        )
+        return self._case(case, rows, states) if case else None
+
+    def feedback(self, owner: str, case_id: str, version: str, operation: str) -> dict:
+        now, events, _, _, _ = self._snapshot(owner)
+        case = next(
+            (case for case in group_cases(events, now, self.config) if case.id == case_id), None
+        )
+        if case is None or case.material_version != version:
+            raise AttentionChanged("This case changed. Review its current state.")
+        if case.protected and operation != "seen":
+            raise AttentionChanged("This live alert or blocking failure must stay visible.")
+        if operation in {"seen", "dismiss", "snooze"}:
+            until = now + timedelta(days=self.config.snooze_days) if operation == "snooze" else None
+            self.store.set_case(
+                owner, case.id, case.material_version, operation=operation, until=until
+            )
+        elif operation in {"mute_person", "mute_category", "not_interested"}:
+            people = {event.person_key for event in case.events if event.person_key}
+            key = {
+                "mute_person": next(iter(people)) if len(people) == 1 else None,
+                "mute_category": case.latest.category,
+                "not_interested": case.latest.intent,
+            }[operation]
+            if not key:
+                raise AttentionChanged("Choose a person from the case detail.")
+            self.store.set_preference(owner, operation, key)
+        else:
+            raise ValueError("Unknown attention feedback")
+        return {"status": "updated", "case_id": case.id}

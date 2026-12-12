@@ -574,6 +574,28 @@ def test_prod_contract_posture_detects_reverse_prod_only_drift(tmp_path: Path) -
     )
     assert clean["status"] == "ok"
 
+    # New Feed presentation tables are UAT-only. Declaring those exact tables
+    # must not make the overlay accept an unrelated table or a missing one.
+    unrelated = write_contracts(
+        prod_tables={"vault_keys": ["user_id"]},
+        integrated_tables={"vault_keys": ["user_id"], **uat_only, "unapproved_uat_table": ["id"]},
+        prod_fns=["fn_shared"],
+        integrated_fns=["fn_shared"],
+    )
+    assert unrelated["status"] == "error"
+    assert unrelated["parity_gaps"]["overlay_is_exact"] is False
+    missing_feed_table = write_contracts(
+        prod_tables={"vault_keys": ["user_id"]},
+        integrated_tables={
+            name: columns
+            for name, columns in {"vault_keys": ["user_id"], **uat_only}.items()
+            if name != "feed_attention_runtime"
+        },
+        prod_fns=["fn_shared"],
+        integrated_fns=["fn_shared"],
+    )
+    assert missing_feed_table["status"] == "error"
+
     extra_table = write_contracts(
         prod_tables={"vault_keys": ["user_id"], "prod_ghost_table": ["id"]},
         integrated_tables={"vault_keys": ["user_id"], **uat_only},

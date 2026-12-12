@@ -40,6 +40,54 @@ def test_feed_rejects_malformed_or_non_positive_cursors() -> None:
     assert client.get(f"/api/one/feed?cursor={POSTGRES_BIGINT_MAX + 1}").status_code == 422
 
 
+def test_attention_binds_owner_and_revision_without_admitting_domain_actions() -> None:
+    from hushh_mcp.services.feed_attention_service import AttentionChanged
+
+    service = Mock()
+    service.detail.return_value = {"id": "a" * 64}
+    service.feedback.return_value = {"status": "updated"}
+    path = "/api/one/feed/attention/" + "a" * 64
+    body = {"operation": "dismiss", "material_version": "b" * 64}
+    client = _client("verified-owner")
+    with patch("api.routes.one.feed_attention.service", return_value=service):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        service.detail.assert_called_once_with("verified-owner", "a" * 64)
+        assert client.post(path + "/feedback", json=body).status_code == 200
+        service.feedback.assert_called_once_with("verified-owner", "a" * 64, "b" * 64, "dismiss")
+        assert client.post(path + "/feedback", json=body | {"owner": "other"}).status_code == 422
+        assert (
+            client.post(path + "/feedback", json=body | {"operation": "approve"}).status_code == 422
+        )
+        assert client.get("/api/one/feed/attention/not-a-case").status_code == 422
+        service.feedback.side_effect = AttentionChanged("Source changed")
+        assert client.post(path + "/feedback", json=body).status_code == 409
+        assert service.feedback.call_count == 2
+    anonymous = FastAPI()
+    anonymous.include_router(router)
+    assert TestClient(anonymous).get(path).status_code == 401
+
+
+def test_attention_proof_fails_closed_when_disabled_without_changing_legacy_search() -> None:
+    from hushh_mcp.services.feed_attention_service import AttentionUnavailable
+
+    service = Mock()
+    service.search_activity.return_value = {"items": [], "next_cursor": None}
+    with (
+        patch("api.routes.one.feed._service", return_value=service),
+        patch(
+            "hushh_mcp.services.feed_attention_service.FeedAttentionService.search_proof",
+            side_effect=AttentionUnavailable(),
+        ),
+    ):
+        client = _client()
+        assert client.post("/api/one/feed/search", json={}).status_code == 200
+        assert (
+            client.post("/api/one/feed/search", json={"attention_proof": True}).status_code == 404
+        )
+
+
 def test_mark_read_requires_a_positive_snapshot_watermark() -> None:
     client = _client()
 

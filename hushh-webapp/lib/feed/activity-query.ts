@@ -10,4 +10,6 @@ export type FeedActivityQuery = {
     before_at?: string | null;
     cursor?: string | null;
     limit?: number;
+    /** Opt-in proof semantics; old clients keep their existing search contract. */
+    attention_proof?: boolean;
 };
