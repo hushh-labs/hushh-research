@@ -5,14 +5,19 @@ so a repeat is never judged by the model and a card can never gain a claim it di
 
 Two things are done here, both only from what the mail itself carries:
 
-* ``count_occurrences``: how many times the request was stated. The message that proves a card is one.
-  A later message in the same conversation from the same person that carries the same words is another
-  (a resend). A message in a conversation that has no card of its own and carries those same words is
-  another (a forwarded or re-composed copy).
+* ``body_digest`` and ``occurrences``: what was asked and which distinct messages stated it. The ask is
+  the message's own body, never its subject or the model's wording: the text the sender wrote (or, in a
+  forward, the text that was forwarded) with the greeting, the sign-off, the quoted history and every
+  "Re:" or "Fwd:" prefix taken off. Amounts and dates are part of that body, so a mail that differs in
+  either is a different ask. A card remembers the distinct messages that state its ask; each message is
+  one however many ways it can be reached.
 * ``merge_repeats``: cards for the same ask in different conversations (a reply that broke its thread,
   a new compose, a forward) become one card. The card keeps the newest message for the draft, the
-  oldest card's id so anything the owner already did to it holds, the strongest priority, and the sum
-  of the counts.
+  oldest card's id so anything the owner already did to it holds, the strongest priority, and a count of
+  the distinct messages across all of them (a message two cards both name is counted once).
+
+The result never depends on the order the mail was read in: cards are grouped and folded in a fixed
+order, and a count is a set of message identities, not a running total.
 
 When there is doubt, nothing is merged: two asks that share a subject but differ in date, kind or
 words stay two cards. Merging is a read-time projection; nothing stored is rewritten.
@@ -20,7 +25,9 @@ words stay two cards. Merging is a read-time projection; nothing stored is rewri
 
 from __future__ import annotations
 
-from typing import Any, Callable
+import hashlib
+import re
+from typing import Any, Callable, Iterable
 
 from hushh_mcp.services.mail_priority import tier_of
 
@@ -32,6 +39,36 @@ COPY_QUOTE_CHARS = 60
 COPY_QUOTE_WORDS = 8
 # The client reads at most this many proofs for one card.
 MAX_EVIDENCE = 4
+# Not shown and not sent to the model: how a card was grouped and which messages it counted.
+PRIVATE_KEYS = ("_body", "_body_long", "_proofs")
+
+_TYPOGRAPHY = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u00a0": " ",
+        "\u200b": "",
+    }
+)
+_FORWARD_MARK = re.compile(
+    r"^\s*(?:[-_=]{2,}\s*(?:forwarded|original) message\s*[-_=]{2,}|begin forwarded message:?)\s*$",
+    re.I,
+)
+_HEADER_LINE = re.compile(r"^\s*(?:from|to|cc|bcc|date|sent|subject|reply-to)\s*:", re.I)
+_WROTE_LINE = re.compile(r"^\s*on .{8,200} wrote:\s*$", re.I)
+_FORWARD_SUBJECT = re.compile(r"^\s*(?:fwd?|fw)\s*:", re.I)
+_GREETING = re.compile(
+    r"^\s*(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b(?:\s+[a-z][a-z.'-]*){0,3}\s*[,:!]\s*",
+    re.I,
+)
+_SIGN_OFF_LINE = re.compile(
+    r"^\s*(?:thanks|thank you|many thanks|regards|best regards|kind regards|warm regards|best|cheers|sincerely)\s*[,!.]*\s*$",
+    re.I,
+)
 
 
 def _words(text: Any) -> str:
@@ -49,15 +86,85 @@ def _due_of(card: dict[str, Any]) -> str:
     return str(due.get("date") or "") if isinstance(due, dict) else ""
 
 
+# --- what a message asks, from its own words ----------------------------------------------------
+
+
+def _clean(lines: list[str]) -> str:
+    text = "\n".join(lines).translate(_TYPOGRAPHY)
+    kept = [line.strip() for line in text.split("\n") if line.strip()]
+    if kept:
+        kept[0] = _GREETING.sub("", kept[0], count=1).strip()
+        if not kept[0]:
+            kept = kept[1:]
+    for index, line in enumerate(kept):
+        # A bare sign-off and the name lines under it end the message.
+        if index and _SIGN_OFF_LINE.match(line) and len(kept) - index <= 4:
+            kept = kept[:index]
+            break
+    return " ".join(" ".join(kept).split()).casefold().strip(" .,;:!-")
+
+
+def _ask_text(subject: Any, text: Any) -> str:
+    """The words a message states as its own, with no greeting, sign-off, quoted history or prefix.
+
+    A forwarded message states what was forwarded, not the note above it; any other message states
+    what the sender wrote above the history quoted under it. The subject is never part of it.
+    """
+    lines = str(text or "").replace("\r", "").split("\n")
+    for index, line in enumerate(lines):
+        if _FORWARD_MARK.match(line):
+            rest = lines[index + 1 :]
+            skip = 0
+            while skip < len(rest) and (not rest[skip].strip() or _HEADER_LINE.match(rest[skip])):
+                skip += 1
+            inner: list[str] = []
+            for held in rest[skip:]:
+                if held.strip().startswith(">") or _WROTE_LINE.match(held):
+                    break
+                inner.append(held)
+            return _clean(inner)
+    authored: list[str] = []
+    quoted: list[str] = []
+    history = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(">") or _WROTE_LINE.match(line):
+            history = True
+        if history:
+            if stripped.startswith(">"):
+                quoted.append(stripped.lstrip("> \t"))
+            continue
+        authored.append(line)
+    if quoted and _FORWARD_SUBJECT.match(str(subject or "")):
+        return _clean(quoted)
+    return _clean(authored)
+
+
+def body_digest(subject: Any, text: Any) -> tuple[str, bool]:
+    """A fingerprint of what one message asks, and whether it is long enough that a different person
+    could only have copied it. ("", False) when the message says too little to tell one ask from another."""
+    body = _ask_text(subject, text)
+    if len(body) < MIN_QUOTE_CHARS:
+        return "", False
+    long = len(body) >= COPY_QUOTE_CHARS and len(body.split()) >= COPY_QUOTE_WORDS
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16], long
+
+
 def _keys(card: dict[str, Any]) -> set[tuple[str, ...]]:
-    """What can tie two cards together. Each key already means "the same person said the same thing"
-    except the copy key, which needs words long enough that nobody else would write them."""
+    """What can tie two cards together. A card that carries the fingerprint of its message's own body is
+    tied by that alone: the same person with the same body, or (when the body is long enough that
+    nobody else would write it) anyone with the same body. A card saved before the fingerprint existed
+    is tied by the quote it rests on, as it was. A title or a subject never ties two cards."""
     person = _words(card.get("person"))
-    quote = _quote_of(card)
+    digest = card.get("_body")
     keys: set[tuple[str, ...]] = set()
-    title = _words(card.get("title"))
-    if person and title:
-        keys.add(("title", person, title))
+    if isinstance(digest, str) and digest:
+        if person:
+            keys.add(("body", person, digest))
+        if card.get("_body_long"):
+            keys.add(("copy", digest))
+        return keys
+    quote = _quote_of(card)
     if person and len(quote) >= MIN_QUOTE_CHARS:
         keys.add(("quote", person, quote))
     if len(quote) >= COPY_QUOTE_CHARS and len(quote.split()) >= COPY_QUOTE_WORDS:
@@ -91,58 +198,64 @@ def _newest(card: dict[str, Any]) -> str:
     return str(first.get("on") or "") if isinstance(first, dict) else ""
 
 
+def _age_key(card: dict[str, Any]) -> tuple[str, float, str]:
+    """Oldest first, the same way every time: the day of the proof, then the moment the card sorts by
+    (when it has one), then its id, so two cards from one day never swap places between runs."""
+    order = card.get("_sort")
+    last = order[-1] if isinstance(order, (list, tuple)) and order else None
+    moment = -float(last) if isinstance(last, (int, float)) and not isinstance(last, bool) else 0.0
+    return (_newest(card), moment, str(card.get("id") or ""))
+
+
 def _count(card: dict[str, Any]) -> int:
     value = card.get("repeat_count")
     return value if isinstance(value, int) and value >= 1 else 1
 
 
-def count_occurrences(
+def _proofs_of(card: dict[str, Any]) -> set[str] | None:
+    held = card.get("_proofs")
+    return {str(item) for item in held} if isinstance(held, list) and held else None
+
+
+def occurrences(
     *,
-    quote: str,
-    primary_id: str,
-    primary_thread: str,
-    sender: str,
-    messages: list[Any],
+    digest: str,
+    long: bool,
+    primary: Any,
+    messages: Iterable[Any],
     carded_threads: set[str],
-    claimed: set[str] | None = None,
-    words: Callable[[Any], str] = _words,
-) -> int:
-    """How many times the words of this card's proof were sent, counting the proof itself.
+    identify: Callable[[Any], str],
+    sender_of: Callable[[Any], str],
+) -> set[str]:
+    """The distinct messages that state this card's ask, the message that proves it included.
 
     ``messages`` are the packet's messages (each with ``message_id``, ``thread``, ``direction``,
-    ``from_address``/``from_name``, ``is_reaction`` and a normalised ``haystack``). ``carded_threads``
-    are the conversations that already have a card, which count themselves through the merge.
-    ``claimed`` (shared by the cards of one brief) holds the copies in conversations without a card that
-    some card has already counted, so a forward is counted once however many cards later merge.
+    ``subject``, ``text`` and ``is_reaction``). A message counts when its own body is the same body:
+    a resend in the same conversation from the same person (or anyone, for a long body), or a copy in
+    a conversation that has no card of its own (a forward or a new compose). A copy in a conversation
+    that has a card is that card's own message and reaches this one through the merge. Each message is
+    one identity, so a message reached two ways is counted once, and the answer does not depend on
+    which other conversations were read in the same batch.
     """
-    needle = words(quote)
-    if len(needle) < MIN_QUOTE_CHARS:
-        return 1
-    copy_proof = len(needle) >= COPY_QUOTE_CHARS and len(needle.split()) >= COPY_QUOTE_WORDS
-    found = 1
+    found = {identify(primary)}
+    if not digest:
+        return found
+    sender = sender_of(primary)
     for message in messages:
         if (
-            message.message_id == primary_id
+            message.message_id == primary.message_id
             or message.is_reaction
             or message.direction != "received"
         ):
             continue
-        if needle not in message.haystack:
+        if body_digest(message.subject, message.text)[0] != digest:
             continue
-        same_sender = words(message.from_address or message.from_name) == sender
-        if message.thread == primary_thread:
-            # A resend in the same conversation: only the same person repeating themselves.
-            if same_sender:
-                found += 1
-        elif (
-            message.thread not in carded_threads
-            and (same_sender or copy_proof)
-            and (claimed is None or message.message_id not in claimed)
-        ):
-            # A copy in a conversation that has no card: a forward or a new compose.
-            found += 1
-            if claimed is not None:
-                claimed.add(message.message_id)
+        copied = long or sender_of(message) == sender
+        if message.thread == primary.thread:
+            if copied:
+                found.add(identify(message))
+        elif message.thread not in carded_threads and copied:
+            found.add(identify(message))
     return found
 
 
@@ -150,31 +263,38 @@ def merge_repeats(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The cards with every repeat of an ask folded into one, in the order of their first member.
 
     A card that is merged gains ``repeat_count`` (how many times the ask came, at least two). One that
-    is not merged is returned unchanged. The input is never modified.
+    is not merged is returned unchanged. The input is never modified. Cards are grouped oldest first,
+    so the same set of cards always gives the same groups whatever order they were passed in.
     """
-    clusters: list[list[dict[str, Any]]] = []
+    clusters: list[list[int]] = []
     held: list[set[tuple[str, ...]]] = []
-    for card in cards:
+    for index in sorted(range(len(cards)), key=lambda i: _age_key(cards[i])):
+        card = cards[index]
         placed = False
         if _mergeable(card):
             keys = _keys(card)
-            for index, cluster in enumerate(clusters):
-                if keys & held[index] and _mergeable(cluster[0]) and _same_ask(cluster[0], card):
-                    cluster.append(card)
-                    held[index] |= keys
+            for number, cluster in enumerate(clusters):
+                head = cards[cluster[0]]
+                if keys & held[number] and _mergeable(head) and _same_ask(head, card):
+                    cluster.append(index)
+                    held[number] |= keys
                     placed = True
                     break
             if not placed:
-                clusters.append([card])
+                clusters.append([index])
                 held.append(keys)
             continue
-        clusters.append([card])
+        clusters.append([index])
         held.append(set())
-    return [_fold(cluster) if len(cluster) > 1 else cluster[0] for cluster in clusters]
+    ordered = sorted(clusters, key=min)
+    return [
+        _fold([cards[i] for i in sorted(cluster)]) if len(cluster) > 1 else cards[cluster[0]]
+        for cluster in ordered
+    ]
 
 
 def _fold(cluster: list[dict[str, Any]]) -> dict[str, Any]:
-    by_age = sorted(cluster, key=_newest)  # oldest first; ties keep the input order
+    by_age = sorted(cluster, key=_age_key)  # oldest first
     oldest, newest = by_age[0], by_age[-1]
     evidence: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -216,7 +336,16 @@ def _fold(cluster: list[dict[str, Any]]) -> dict[str, Any]:
             merged["_sort"] = min(sorts)
         except TypeError:
             pass
-    merged["repeat_count"] = sum(_count(card) for card in cluster)
+    # How many times it came is how many distinct messages state it: a message two cards both name is
+    # one. A card saved before messages were remembered can only be added.
+    held = [_proofs_of(card) for card in cluster]
+    if all(item is not None for item in held):
+        distinct: set[str] = set().union(*held)  # type: ignore[arg-type]
+        merged["_proofs"] = sorted(distinct)
+        merged["repeat_count"] = max(len(distinct), 2)
+    else:
+        merged.pop("_proofs", None)
+        merged["repeat_count"] = sum(_count(card) for card in cluster)
     return merged
 
 

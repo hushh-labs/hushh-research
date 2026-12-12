@@ -66,6 +66,40 @@ describe("a draft where the owner takes over", () => {
   });
 });
 
+describe("a draft for the person who must act", () => {
+  it("is marked as a message to that person, with the address the pod found, and is not a reply", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => Response.json({
+      to: "raj@example.test", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", cc: [], reply_all_cc: [],
+      delegate: { name: "Raj", found: true },
+    }));
+    const draft = await MailFollowupsService.draft(box, sid("d1"), "Reply", signal(), { replyAll: true });
+    expect(draft).toMatchObject({ to: "raj@example.test", delegate: true, cc: [] });
+    expect(draft).not.toHaveProperty("replyAll");
+  });
+
+  it("has no address when none was found, says so in its notes, and is still shown", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => Response.json({
+      to: "", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", cc: [], reply_all_cc: [],
+      delegate: { name: "Raj", found: false }, missing: ["I could not find Raj's email address in this conversation or your mailbox."],
+    }));
+    let notes: { missing: string[] } | undefined;
+    const draft = await MailFollowupsService.draft(box, sid("d2"), "Reply", signal(), { onNotes: (n) => { notes = n; } });
+    expect(draft).toMatchObject({ to: "", delegate: true });
+    expect(notes?.missing[0]).toMatch(/could not find Raj's email address/);
+  });
+
+  it("asks the pod for a new one only when the owner chose to write a new draft", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => written());
+    await MailFollowupsService.draft(box, sid("d3"), "Reply", signal(), {});
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).not.toHaveProperty("fresh");
+    await MailFollowupsService.draft(box, sid("d3"), "Reply", signal(), { fresh: true });
+    expect(JSON.parse(String(pod.mock.calls[1]![1]!.body)).fresh).toBe(true);
+  });
+});
+
 describe("a draft started when the owner reaches for Draft", () => {
   const later = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -128,6 +162,102 @@ describe("a draft started when the owner reaches for Draft", () => {
     release(written("Early one."));
     await later();
     await expect(MailFollowupsService.draft(box, sid("p7"), "Reply", signal())).resolves.toMatchObject({ body: "Early one." });
+  });
+});
+
+/** A pod that streams: each frame is one network chunk, so the test also covers frames split across chunks. */
+function streamed(frames: Array<[string, unknown]>, options: { split?: boolean; gate?: Promise<void> } = {}) {
+  const encoder = new TextEncoder();
+  const text = frames.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+  const chunks = options.split ? text.match(/[\s\S]{1,23}/g)! : [text];
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (options.gate) await options.gate;
+      const next = chunks.shift();
+      if (next === undefined) controller.close();
+      else controller.enqueue(encoder.encode(next));
+    },
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+const answer = { to: "print@example.test", subject: "Re: Proof", body: "Hi Sharu,\n\nThank you.\n\nThanks,\nSharu", suggestions: [], reply_all_cc: [] };
+
+describe("a draft that streams while it is written", () => {
+  it("asks for a stream, tells the real stages and the words so far, and returns the same draft a plain answer would", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => streamed([
+      ["stage", { stage: "reading" }],
+      ["stage", { stage: "writing", again: false }],
+      ["text", { text: "Hi Sharu," }],
+      ["text", { text: "Hi Sharu,\n\nThank you." }],
+      ["stage", { stage: "reviewing" }],
+      ["stage", { stage: "ready", ms: { reading: 800, firstWords: 4100, total: 5200 } }],
+      ["draft", answer],
+    ], { split: true }));
+    const seen: Array<[string, string]> = [];
+    const result = await MailFollowupsService.draft(box, sid("s"), "Reply", signal(), { onProgress: (p) => seen.push([p.stage, p.text]) });
+    expect(pod.mock.calls[0]![1]!.headers).toMatchObject({ Accept: "text/event-stream" });
+    expect(result).toMatchObject({ to: "print@example.test", body: answer.body });
+    expect(seen).toEqual([
+      ["reading", ""], ["writing", ""], ["writing", "Hi Sharu,"], ["writing", "Hi Sharu,\n\nThank you."], ["reviewing", "Hi Sharu,\n\nThank you."], ["ready", "Hi Sharu,\n\nThank you."],
+    ]);
+  });
+
+  it("carries the pod's own timings to the screen, and marks a repair as writing again", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => streamed([
+      ["stage", { stage: "writing", again: true }],
+      ["stage", { stage: "ready", ms: { reading: 900, firstWords: 3000, total: 4000 } }],
+      ["draft", answer],
+    ]));
+    const seen: Array<{ stage: string; again: boolean; ms?: unknown }> = [];
+    await MailFollowupsService.draft(box, sid("t"), "Reply", signal(), { onProgress: (p) => seen.push({ stage: p.stage, again: p.again, ms: p.ms }) });
+    expect(seen[0]).toMatchObject({ stage: "writing", again: true });
+    expect(seen.at(-1)).toMatchObject({ stage: "ready", ms: { reading: 900, firstWords: 3000, total: 4000 } });
+  });
+
+  it("is a failed draft with the usual message when the pod ends the stream with an error, and never shows words as a draft", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => streamed([["stage", { stage: "writing", again: false }], ["text", { text: "Hi" }], ["error", { code: "MAIL_FOLLOWUP_UNAVAILABLE" }]]));
+    await expect(MailFollowupsService.draft(box, sid("u"), "Reply", signal())).rejects.toThrow("Couldn’t prepare this draft. Try again.");
+    // A stream that stops without an answer is a failure too.
+    pod.mockImplementation(async () => streamed([["stage", { stage: "writing", again: false }], ["text", { text: "Hi" }]]));
+    await expect(MailFollowupsService.draft(box, sid("v"), "Reply", signal())).rejects.toThrow("Couldn’t prepare this draft. Try again.");
+  });
+
+  it("stops reading when the owner leaves, and a plain answer from an older pod still works", async () => {
+    const box = fresh();
+    const controller = new AbortController();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    pod.mockImplementation(async () => streamed([["stage", { stage: "writing", again: false }], ["draft", answer]], { gate }));
+    const pending = MailFollowupsService.draft(box, sid("w"), "Reply", controller.signal);
+    controller.abort();
+    release();
+    await expect(pending).rejects.toThrow();
+    pod.mockImplementation(async () => written());
+    const seen: string[] = [];
+    const plain = await MailFollowupsService.draft(box, sid("x"), "Reply", signal(), { onProgress: (p) => seen.push(p.stage) });
+    expect(plain.body).toBe("Thank you for the proof.");
+    expect(seen).toEqual([]);
+  });
+
+  it("lets a click that lands while the writer is already working see the words from where they are", async () => {
+    const box = fresh();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    pod.mockImplementation(async () => streamed([
+      ["stage", { stage: "writing", again: false }], ["text", { text: "Hi Sharu," }], ["draft", answer],
+    ], { gate }));
+    MailFollowupsService.draftAhead(box, sid("y"), "Reply");
+    await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(1));
+    const seen: string[] = [];
+    const click = MailFollowupsService.draft(box, sid("y"), "Reply", signal(), { onProgress: (p) => seen.push(`${p.stage}:${p.text}`) });
+    release();
+    const result = await click;
+    expect(pod).toHaveBeenCalledTimes(1);
+    expect(result.body).toBe(answer.body);
+    expect(seen.at(-1)).toBe("writing:Hi Sharu,");
   });
 });
 
