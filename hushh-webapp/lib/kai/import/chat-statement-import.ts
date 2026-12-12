@@ -29,6 +29,7 @@ type ImportRequest = {
   file: File;
   vaultKey: string;
   vaultOwnerToken: string;
+  onStarted?: () => void;
 };
 
 const listeners = new Set<() => void>();
@@ -56,6 +57,27 @@ export function readChatStatementImportMeta(): ChatStatementImportMeta | null {
   return stateMeta;
 }
 
+export function isChatStatementImportBusy(): boolean {
+  return state?.phase === "processing" || state?.phase === "review";
+}
+
+export function tryStartAttachedPortfolioImport(
+  request: ImportRequest,
+): { started: boolean; busy: boolean; promise: Promise<boolean> } {
+  if (isChatStatementImportBusy()) {
+    return { started: false, busy: true, promise: Promise.resolve(false) };
+  }
+  let started = false;
+  const promise = startChatStatementImport({
+    ...request,
+    onStarted: () => {
+      started = true;
+      request.onStarted?.();
+    },
+  });
+  return { started, busy: false, promise };
+}
+
 export function cancelChatStatementImport(userId: string, offerId: string): void {
   if (state?.userId === userId && state.offerId === offerId && state.phase === "processing") {
     activeAbortController?.abort();
@@ -76,9 +98,9 @@ export function discardChatStatementReview(userId: string, offerId: string): voi
   }
 }
 
-export async function startChatStatementImport(request: ImportRequest): Promise<void> {
+export async function startChatStatementImport(request: ImportRequest): Promise<boolean> {
   const { userId, offerId, file, vaultKey } = request;
-  if (state?.phase === "processing" || state?.phase === "review") return;
+  if (isChatStatementImportBusy()) return false;
   releaseEpoch?.();
   const epoch = snapshotVaultSessionEpoch();
   const controller = new AbortController();
@@ -105,9 +127,10 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
   const fileError = statementFileError(file);
   if (fileError) {
     update({ phase: "failed", message: fileError });
-    return;
+    return false;
   }
   update({ phase: "processing" }, { fileName: file.name, stageLabel: "Uploading & reading brokerage statement…" });
+  request.onStarted?.();
   const deadline = setTimeout(() => controller.abort(), 6 * 60_000);
   let vaultOwnerToken = request.vaultOwnerToken;
   const importedAt = new Date().toISOString();
@@ -159,7 +182,7 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     if (portfolio.parse_fallback || gate?.passed !== true || gate.severity !== "pass" ||
         findHoldingValidationIssue(portfolio.holdings)) {
       update({ phase: "review", portfolio, fileName: file.name }, { fileName: file.name });
-      return;
+      return true;
     }
     failureMessage = "Couldn’t save this portfolio to your vault.";
     update({ phase: "processing" }, { fileName: file.name, stageLabel: "Encrypting & saving portfolio to your vault…" });
@@ -168,10 +191,12 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
       importedAt, beforeEffect: requireCurrent, mayPublish,
     });
     update({ phase: "saved" }, { fileName: file.name, holdingsCount: portfolio.holdings.length });
+    return true;
   } catch {
     if (isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted) {
       publish({ phase: "failed", userId, offerId, message: failureMessage });
     }
+    return true;
   } finally {
     if (activeAbortController === controller) activeAbortController = null;
     clearTimeout(deadline);

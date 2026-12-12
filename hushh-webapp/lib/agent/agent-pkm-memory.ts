@@ -1063,7 +1063,7 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     }
   }
 
-  // 3. Investor risk profile / persona & saved portfolio score (RAM-only summary, zero personal identifiers)
+  // 3. Investor risk profile / persona (RAM-only summary, zero personal identifiers)
   const profileObj =
     fin.profile && typeof fin.profile === "object" && !Array.isArray(fin.profile)
       ? (fin.profile as Record<string, unknown>)
@@ -1073,17 +1073,6 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
   );
   if (rawRiskProfile) {
     lines.push(`- Financial > Investor Profile: ${titleize(rawRiskProfile)}`);
-  }
-
-  const savedReview =
-    fin.portfolio_review && typeof fin.portfolio_review === "object" && !Array.isArray(fin.portfolio_review)
-      ? (fin.portfolio_review as Record<string, unknown>)
-      : null;
-  if (savedReview && typeof savedReview.score === "number" && Number.isFinite(savedReview.score)) {
-    const takeaway = compactText(savedReview.takeaway, 120);
-    lines.push(
-      `- Financial > Portfolio Health Score: ${Math.round(savedReview.score)}/100${takeaway ? ` (${takeaway})` : ""}`,
-    );
   }
 
   // 4. Recent saved Kai stock debate verdicts (up to 5 latest tickers)

@@ -379,8 +379,8 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onRetryMemorySave) === Boolean(next.onRetryMemorySave) &&
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
-    Boolean(prev.onA2uiFollowUpPrompt) === Boolean(next.onA2uiFollowUpPrompt) &&
-    Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction) &&
+    Object.is(prev.onA2uiFollowUpPrompt ?? null, next.onA2uiFollowUpPrompt ?? null) &&
+    Object.is(prev.onMailQuickAction ?? null, next.onMailQuickAction ?? null) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
     Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
     (prev.vaultKey ?? null) === (next.vaultKey ?? null) &&
