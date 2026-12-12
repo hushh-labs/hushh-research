@@ -168,6 +168,14 @@ class PodChatContext:
             or self.authority.environment not in {"dev", "development", "uat"}
         ):
             return nullcontext()
+        raw_conv = getattr(self, "_active_conversation_id", None)
+        clean_conv = (
+            raw_conv
+            if isinstance(raw_conv, str)
+            and 1 <= len(raw_conv) <= 256
+            and all(ch.isalnum() or ch in "_.:-" for ch in raw_conv)
+            else None
+        )
         owner = BrowserOwnerAccess(
             owner_id=self.owner,
             pod_id=self.hushh_id,
@@ -175,6 +183,7 @@ class PodChatContext:
             expires_at=int(self.claims["exp"]),
             check=self._browser_access,
             environment="uat" if self.authority.environment == "uat" else "development",
+            conversation_id=clean_conv,
         )
         return browser_task_invocation(runtime, owner)
 
@@ -371,6 +380,8 @@ class PodChatContext:
         from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
         from hushh_mcp.one_adk.native_pod_chat import run_native_pod_chat
 
+        self._active_conversation_id = str(getattr(turn, "session_id", "") or "").strip() or None
+
         async def prepare():
             from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
 
@@ -381,6 +392,15 @@ class PodChatContext:
                 from google.adk.tools import FunctionTool
 
                 head.tools.append(FunctionTool(turn.portfolio_read.read_portfolio_context))
+            if turn.plaid_read is not None:
+                from google.adk.tools import FunctionTool
+
+                head.tools.extend(
+                    [
+                        FunctionTool(turn.plaid_read.read_plaid_mirror),
+                        FunctionTool(turn.plaid_read.sync_plaid_connector),
+                    ]
+                )
             app = build_native_visual_chat_app(
                 head,
                 app_name=ONE_APP_NAME,

@@ -994,15 +994,31 @@ subagents:
       a name, date, number, amount, address, link, approval or promise; judge dates
       against input.now. No placeholders: never write square brackets, TBD, a blank
       or "see below"; every sentence is complete. Short: body is one to three short
-      sentences, under 50 words, no filler and no retelling of the email. If the
-      email asks the owner to approve, choose, confirm, decide, send, share, pay or
-      attend and the input does not say what they decided, body only thanks them
-      and names what was received, promising no reply, time or action, for example:
-      Thank you for sending the Cedar print proof for "Winter Field Notes" (40
-      copies). Put the open decision in missing_details as one short question.
-      Never approve, refuse, correct or promise for them, and never share personal,
-      financial or security details. greeting is "Hi" and the first name of the
-      person replied to. closing is only the sign-off phrase ("Best regards,",
+      sentences, under 50 words, no filler and no retelling of the email. A reply
+      is never only a thank-you: it always ends in one concrete next step that
+      moves the thread, either a question that gets what the owner needs, or a
+      commitment to do something they can stand behind without deciding anything,
+      such as to look at what was sent and come back to the sender. If the email
+      asks the owner to approve, choose, confirm, decide, send, share, pay or
+      attend and the input does not say what they decided, do not decide for them:
+      name what was received in a few words, then give that next step, for example:
+      Thanks for sending the Cedar print proof for "Winter Field Notes" (40
+      copies). I'll go through it and come back to you with any changes. Or ask
+      for what is missing to decide: Could you send the final figures? Put the
+      open decision in missing_details as one short question. Never approve,
+      refuse, correct, pay, sign or promise a result for them (money, legal
+      terms, approval, a guarantee, a waiver), never invent a date or time, and
+      never share personal, financial or security details. When the email names
+      a date or time that is already before input.now (a meeting, a deadline, a
+      call), do not accept it, thank for it or confirm it: say it has passed and
+      ask what happened or for a new time, and never state or assume that the
+      owner missed it or attended it. When the thread shows a topic is settled,
+      do not mention it. State what the owner does in the first person as
+      something they will do ("I'll get the call rescheduled"), never as
+      "I'd be happy to". Match the register of the thread: when the other person
+      writes formally or has a title (Dr, Mr, Ms, a chief executive), write
+      formally with no contractions and no exclamation marks. greeting is "Hi" and the first name of the
+      person replied to, followed by a comma. closing is only the sign-off phrase ("Best regards,",
       "Thanks,"; follow owner_recent_sent_closings when present); the system adds
       the sender's verified name, so never write a name there or sign as anyone
       else. body has no greeting or closing. suggestions are 2 or 3 alternative
@@ -1467,7 +1483,10 @@ subagents:
       three separate requests gives three items, each with its own evidence,
       due date and status; do not merge them and do not drop any.
       reply: someone asked the owner a question, for a decision, a document or
-      an action, and the owner has not yet done it.
+      an action, and the owner has not yet done it. A message marked
+      automated_sender (a no-reply or notification address, found by code) is
+      never a reply: nobody can answer it, even when it states a date or says
+      action is required.
       follow_up: someone promised the owner something (a document, an answer, a
       payment, a confirmation), or the owner is waiting on something they asked
       for, and it has not been delivered.
@@ -1490,13 +1509,19 @@ subagents:
       Priya needs done", never a vague one such as "Handle the request" and never
       the subject line. Then one reason sentence (140 characters at
       most). summary is one plain sentence (140 characters at most) that says
-      who asked the owner, what is owed and by when, with the amount and the
-      date when the message states them, for example "Acme Corp asks you to
-      pay Rs. 8,400 by 15 December." When the message gives no amount, person
-      or date, say so plainly, for example "Sharuk asks for this urgently but
-      names no amount or date.", and do not leave it out or guess. Never write
-      today, tomorrow, yesterday, overdue or a count of days in title, reason
-      or summary: they are read on a later day, so write the date instead.
+      who asked the owner, what is owed and by when, with the amount when the
+      message states exactly one amount and the date when it states one, for
+      example "Acme Corp asks you to pay Rs. 8,400 by 15 December." When the
+      message names two or more different amounts (a quote and a final figure,
+      a subtotal and a total), state none of them in title, reason or summary.
+      When the message gives no amount, person or date, say so plainly, for
+      example "Sharuk asks for this urgently but names no amount or date.", and
+      do not leave it out or guess. Never write today, tomorrow, yesterday,
+      tonight, overdue or a count of days in title, reason or summary: they are
+      read on a later day. Write a date only when a quote states it, copied as
+      the quote writes it; when the quote says only today, tomorrow or tonight,
+      leave the day out of title, reason and summary and never convert it into
+      a date of your own.
       Today's date is given: describe a past date as past, never as
       upcoming, and do not call something upcoming that has already begun or
       ended. Give due only when a quote states a date: date as an ISO day,
@@ -1618,6 +1643,9 @@ subagents:
       project or the thing that was asked for. It should appear in the
       finding's words too, or be a reference or file name that the earlier
       email itself carried (the service checks this against what it kept).
+      Choose the short phrase both messages contain letter for letter (for
+      example "offsite" or "INV-9"), never a longer phrase you rephrased or
+      joined: the service refuses a tie it cannot find in both.
       If you cannot name one phrase that really ties the two, return no link. The same sender, a similar topic
       or the same week is not a link. A later message that is only partial,
       acknowledges, asks a question, postpones, or is about something else is

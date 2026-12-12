@@ -205,7 +205,7 @@ export function ChatGoalPlanCard({
   }
 
   const stepCount = basePlan.steps?.length ?? 0;
-  const description = submitted ? "Save needs confirmation" : approaches ? "2 approaches" :
+  const description = submitted ? "Save needs confirmation" : approaches ? `${approaches.length} approaches` :
     stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal";
   const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || open);
   const canSaveInline = !clarification && (!approaches || Boolean(chosenApproach));
@@ -214,7 +214,7 @@ export function ChatGoalPlanCard({
   return (
     <div hidden={!visible && !outcome}>
       {outcome ? <ChatPlanningReceipt outcome={outcome} /> : conversational && visible ? (
-        <section aria-label="Draft goal" className="my-3 max-w-xl space-y-3 rounded-xl border border-border p-4">
+        <section aria-label="Draft goal" className="my-3 max-w-xl space-y-3">
           <div className="min-w-0 space-y-1 break-words">
             <p className="text-xs font-medium text-muted-foreground">Draft goal</p>
             <h3 className="text-base font-semibold">{shownPlan.title}</h3>
@@ -224,16 +224,25 @@ export function ChatGoalPlanCard({
             )}
           </div>
           {approaches && !submitted && (
-            <div role="group" aria-label="Goal approaches" className="flex flex-wrap gap-2">
+            <div role="group" aria-label="Goal approaches" className="grid min-w-0 gap-2">
               {approaches.map((approach, index) => (
                 <Button key={approach.label} type="button" variant="plain"
                   aria-pressed={selection === String(index)} disabled={inlineDisabled}
-                  className="h-auto min-h-11 max-w-full whitespace-normal break-words border border-border py-2 text-left aria-pressed:bg-muted"
-                  onClick={() => setSelection(String(index))}>{approach.label}</Button>
+                  aria-labelledby={`${approachPickerId}-choice-${index}`}
+                  aria-describedby={`${approachPickerId}-effect-${index}`}
+                  className="h-auto min-h-11 w-full min-w-0 justify-start whitespace-normal rounded-xl border border-border px-3 py-2 text-left aria-pressed:bg-muted"
+                  onClick={() => {
+                    if (onAnswer) onAnswer(`I prefer ${approach.label}. Update the goal and tasks for that approach.`);
+                    else setSelection(String(index));
+                  }}>
+                  <span className="min-w-0 space-y-0.5 text-left [overflow-wrap:anywhere]">
+                    <span id={`${approachPickerId}-choice-${index}`} className="block text-sm font-medium">{approach.label}</span>
+                    <span id={`${approachPickerId}-effect-${index}`} className="block text-sm font-normal text-muted-foreground">{approach.tradeoff}</span>
+                  </span>
+                </Button>
               ))}
             </div>
           )}
-          {chosenApproach && !submitted && <p className="text-sm text-muted-foreground">{chosenApproach.tradeoff}</p>}
           {(!approaches || chosenApproach || submitted) && Boolean(shownPlan.steps?.length) && (
             <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
               {shownPlan.steps?.map(step => <li key={step}>{step}</li>)}

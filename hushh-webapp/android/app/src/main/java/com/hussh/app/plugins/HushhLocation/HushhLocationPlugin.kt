@@ -303,13 +303,16 @@ class HushhLocationPlugin : Plugin() {
             return
         }
 
+        val maxAgeMs = (call.getInt("maxAgeMs", 120_000) ?: 120_000)
+            .coerceIn(5_000, 600_000)
+            .toLong()
         val freshLocation = providers
             .mapNotNull { provider ->
                 runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
             }
             .maxByOrNull { location -> location.time }
 
-        if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= 30_000) {
+        if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= maxAgeMs) {
             call.resolve(locationPayload(freshLocation))
             return
         }
@@ -349,17 +352,25 @@ class HushhLocationPlugin : Plugin() {
             }
             if (!requestedProvider && !completed) {
                 completed = true
-                call.reject(
-                    "Precise location unavailable: " +
-                        (lastError?.message ?: "no permitted provider")
-                )
+                if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= 600_000L) {
+                    call.resolve(locationPayload(freshLocation))
+                } else {
+                    call.reject(
+                        "Precise location unavailable: " +
+                            (lastError?.message ?: "no permitted provider")
+                    )
+                }
             }
         }
         mainHandler.postDelayed({
             if (!completed) {
                 completed = true
                 locationManager.removeUpdates(listener)
-                call.reject("Precise location unavailable before timeout.")
+                if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= 600_000L) {
+                    call.resolve(locationPayload(freshLocation))
+                } else {
+                    call.reject("Precise location unavailable before timeout.")
+                }
             }
         }, timeoutMs.toLong())
     }

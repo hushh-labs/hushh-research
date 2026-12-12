@@ -88,15 +88,14 @@ async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool
         return False
     if states.get(provider) == credentials.STATUS_CONNECTED:
         return True
-    if provider == "gmail":
-        try:
-            if any(
-                cred.status == credentials.STATUS_CONNECTED
-                for cred in credentials.mail_account_credentials()
-            ):
-                return True
-        except Exception:  # noqa: BLE001
-            return False
+    try:
+        if any(
+            cred.status == credentials.STATUS_CONNECTED
+            for cred in credentials.connector_account_credentials(provider)
+        ):
+            return True
+    except Exception:  # noqa: BLE001
+        return False
 
     if not hosted_ace_runtime() or owner_cloud_agent() or not _is_verified_live_pod_turn(state):
         return False

@@ -82,7 +82,8 @@ import {
 } from "@/lib/agent/agui-structured-experiences";
 import { ownerStyleRequestField, type OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
 import type { FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
-import { readGoalPlanProposal, type GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
+import type { PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
+import { readGoalChatProposal, type GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
 import { ownerAiRunErrorMessage } from "@/lib/agent/owner-ai-turn-errors";
 import {
   WIKI_TOOL_DECLARATIONS,
@@ -287,8 +288,9 @@ export type AgentSource = {
 export type AgentChatStreamHandlers = {
   /** Complete projection of one live native turn. Keep surface payloads out of history. */
   onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
-  onGoalPlanProposal?: (proposal: GoalPlanProposal) => void;
+  onGoalPlanProposal?: (proposal: GoalChatProposal) => void;
   onFileScheduleProposal?: (proposal: FileScheduleProposal) => void;
+  onPodScheduleProposal?: (proposal: PodScheduleReview) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
@@ -763,6 +765,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Reading recent stock headlines.",
     activity: "Reading stock headlines",
   },
+  get_cached_stock_verdict: {
+    label: "Stock verdict",
+    message: "Checking stock thesis and valuation.",
+    activity: "Checking stock verdict",
+  },
   wallet: {
     label: "Wallet",
     message: "Checking your wallet.",
@@ -1037,6 +1044,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Schedules",
     message: "Preparing a recurring schedule for your review.",
     activity: "Preparing a recurring schedule",
+  },
+  review_pod_schedule_control: {
+    label: "Scheduled runs",
+    message: "Preparing the scheduled run for your review.",
+    activity: "Reviewing a scheduled run",
+  },
+  review_saved_goal_workspace: {
+    label: "Saved goals and tasks",
+    message: "Opening saved items for you to review.",
+    activity: "Finding saved goals and tasks",
   },
   propose_goal_plan: {
     label: "Goal plan",
@@ -1948,9 +1965,9 @@ async function streamAgentChatAttempt(input: {
   // keep their current transport until their native contracts are available.
   const nativeFreshTurn = (officialNative || devFinanceVisuals) &&
     Boolean(input.vaultKey && input.vaultOwnerToken) &&
-    !recovered && !input.attachments?.length && !input.consentContinuation && !input.financeShare &&
-    !input.feedAttention && !input.personSelectionHandle && !input.gmailInformationRequestWorkflowId &&
-    !input.driveSearchSelection && !input.pendingEmailDraft && !input.emailMemoryProjection &&
+    !recovered && !input.consentContinuation && !input.financeShare &&
+    !input.feedAttention && !input.gmailInformationRequestWorkflowId &&
+    !input.driveSearchSelection && !input.pendingEmailDraft &&
     !input.emailMemoryCommit;
   if (nativeResume || nativeFreshTurn) {
     const {
@@ -1966,7 +1983,16 @@ async function streamAgentChatAttempt(input: {
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
-      const [connectors, turnLocation] = await Promise.all([connectorProjection(), resolveTurnLocation()]);
+      const nativeFinancialPromise =
+        !nativeResume && input.vaultKey && input.vaultOwnerToken &&
+        (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance")
+          ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent).catch(() => ({ nwsReport: null, plaidPosture: "" }))
+          : Promise.resolve({ nwsReport: null, plaidPosture: "" });
+      const [connectors, turnLocation, nativeFin] = await Promise.all([
+        connectorProjection(),
+        resolveTurnLocation(),
+        nativeFinancialPromise,
+      ]);
       assertTurnSessionCurrent();
       const approval = recovered?.approval;
       const runId = crypto.randomUUID();
@@ -1974,23 +2000,51 @@ async function streamAgentChatAttempt(input: {
         !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
         : undefined;
+      const plaid = !recovered && input.vaultKey && input.vaultOwnerToken
+        ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
+        : undefined;
       const wireMediaAttachments = input.mediaAttachments?.length
         ? stripAttachmentPreviewUrls(input.mediaAttachments)
         : [];
+      const mergedUserText = input.attachments?.length
+        ? [
+            input.message.trim(),
+            ...input.attachments.map(
+              (att) => `--- ${att.name} (${att.mimeType}) ---\n${att.text}`,
+            ),
+          ]
+            .filter(Boolean)
+            .join("\n\n")
+        : input.message;
+      const mergedNativePkmContext = [
+        input.pkmContext?.trim(),
+        input.emailMemoryProjection?.markdown?.trim()
+          ? `# email_memory.md\n${input.emailMemoryProjection.markdown.trim()}`
+          : "",
+      ].filter(Boolean).join("\n\n") || undefined;
       const body = JSON.stringify({
         transport: NATIVE_CLOUD_CHAT_TRANSPORT,
         ...(visualMode ? { visualMode } : {}),
         ...(portfolio ? { portfolioContext: true } : {}),
+        ...(plaid ? { plaidContext: true } : {}),
         threadId,
         runId,
         ...(recovered ? { decision: { interruptId: recovered.interruptId, confirmed: Boolean(approval) } }
           : {
-              ...(input.message.trim() ? { message: input.message } : {}),
+              ...(mergedUserText.trim() ? { message: mergedUserText } : {}),
               ...(wireMediaAttachments.length ? { attachments: wireMediaAttachments } : {}),
             }),
         forwardedProps: {
           ...connectors, timezone, turnLocation, communicationPreferences, screenContext: input.screenContext,
           specialistFocus: input.specialistFocus, mainChat: input.mainChat,
+          emailDraftContract: 2,
+          calendarReviewContract: 1,
+          emailReadReceiptContract: 2,
+          portfolioSwitchContract: 1,
+          ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
+          ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
+          ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
+          ...(input.personSelectionHandle ? { personSelectionHandle: input.personSelectionHandle } : {}),
           ...(wireMediaAttachments.length ? { chatAttachments: wireMediaAttachments } : {}),
           ...(input.connectorContinuation ? { connectorContinuation: input.connectorContinuation } : {}),
           ...(!nativeResume ? locationReviewProps : {}),
@@ -2014,7 +2068,7 @@ async function streamAgentChatAttempt(input: {
       try {
         const output = await streamNativeCloudChat({
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers, portfolio,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers, portfolio, plaid,
           locationChatReview: !nativeResume && input.locationChatReview,
         });
         if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));
@@ -2287,7 +2341,12 @@ async function streamAgentChatAttempt(input: {
     initialMessages: input.resumeMcpReview ? [] : [{
       id: input.messageId || crypto.randomUUID(),
       role: "user",
-      content: buildAgentUserMessageContent(input.message, input.attachments),
+      content: buildAgentUserMessageContent(
+        input.message.trim() || (input.attachments?.length ? input.message : input.mediaAttachments?.length
+          ? `Attached ${input.mediaAttachments.length} file(s): ${input.mediaAttachments.map((a) => a.name).join(", ")}`
+          : input.message),
+        input.attachments,
+      ),
     }],
     fetch: (_url, init) => liveness.fetch(init),
   });
@@ -2954,7 +3013,7 @@ async function streamAgentChatAttempt(input: {
           return;
         }
       }
-      const safeArgs = toolCallName === "propose_file_schedule" || toolCallName === "propose_pod_schedule" || toolCallName === "propose_goal_plan" || toolCallName === "propose_location_action"
+      const safeArgs = toolCallName === "propose_file_schedule" || toolCallName === "propose_pod_schedule" || toolCallName === "review_pod_schedule_control" || toolCallName === "propose_goal_plan" || toolCallName === "review_saved_goal_workspace" || toolCallName === "propose_location_action"
         ? {} : privateToolProgressArgs(toolCallName, toolCallArgs);
       toolArgs.set(event.toolCallId, safeArgs);
       handlers.onToolWaiting?.(
@@ -3011,9 +3070,9 @@ async function streamAgentChatAttempt(input: {
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
-      if (toolName === "propose_goal_plan") {
-        const proposal = readGoalPlanProposal(event.content);
-        if (proposal) handlers.onGoalPlanProposal?.(proposal);
+      if (toolName === "propose_goal_plan" || toolName === "review_saved_goal_workspace") {
+        const proposal = readGoalChatProposal(toolName, event.content);
+        if (proposal && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }

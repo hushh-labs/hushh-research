@@ -75,8 +75,23 @@ const WorkspaceSplitPaneActionsContext =
 const WorkspaceSplitPaneStateContext =
   createContext<WorkspacePaneRegistration | null>(null);
 
-export function WorkspaceSplitPaneProvider({ children }: { children: ReactNode }) {
+export function WorkspaceSplitPaneProvider({
+  scopeKey,
+  children,
+}: {
+  scopeKey?: string;
+  children: ReactNode;
+}) {
   const [pane, setPaneState] = useState<WorkspacePaneRegistration | null>(null);
+  const [prevScopeKey, setPrevScopeKey] = useState<string | undefined>(scopeKey);
+  if (scopeKey !== prevScopeKey) {
+    const promotedFromDraft =
+      prevScopeKey === "draft" && Boolean(scopeKey && scopeKey !== "draft");
+    setPrevScopeKey(scopeKey);
+    if (!promotedFromDraft && pane !== null) {
+      setPaneState(null);
+    }
+  }
   const setPane = useCallback((registration: WorkspacePaneRegistration) => {
     setPaneState(registration);
   }, []);

@@ -1,15 +1,18 @@
 "use client";
 
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { PortfolioSourceDetails } from "@/components/agent/finance-portfolio-source-details";
-import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
-import { BriefcaseBusiness, ChevronDown } from "@/components/icons";
+import { SurfaceCard, SurfaceCardContent, SurfaceInset } from "@/components/app-ui/surfaces";
+import { BriefcaseBusiness, ChevronDown, TrendingDown, TrendingUp } from "@/components/icons";
 import { PortfolioAllocationBar } from "@/components/kai/charts/portfolio-allocation-bar";
 import { PortfolioHistoryChart } from "@/components/kai/charts/portfolio-history-chart";
 import { PerformanceStrip } from "@/components/kai/performance/performance-strip";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
+import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import { useAuth } from "@/hooks/use-auth";
 import type { FinancePortfolioSection } from "@/lib/agent/finance-chat-experiences";
+import type { FinanceSource } from "@/lib/finance-sharing/contract";
 import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/kai/kai-financial-resource";
 import { normalizeMarketSymbol } from "@/lib/kai/market-symbol";
 import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
@@ -20,6 +23,11 @@ import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
+const LazyAdvisorReviewHub = dynamic(
+  () => import("@/components/kai/advisor/advisor-review-hub").then(module => module.AdvisorReviewHub),
+  { ssr: false },
+);
+
 const titles: Record<FinancePortfolioSection, string> = {
   holdings: "Holdings", allocation: "Allocation", performance: "Performance", sources: "Portfolio sources",
 };
@@ -27,7 +35,23 @@ const titles: Record<FinancePortfolioSection, string> = {
 const HOLDINGS_PREVIEW_COUNT = 5;
 type PortfolioView = NonNullable<ReturnType<typeof activePortfolioChatView>>;
 
-function HoldingsList({ positions, singleCurrency }: Pick<PortfolioView, "positions" | "singleCurrency">) {
+function computeHoldingGainPct(holding: PortfolioView["positions"][number]["position"], marketValue: number | null): number | null {
+  if (typeof holding.unrealized_gain_loss_pct === "number" && Number.isFinite(holding.unrealized_gain_loss_pct)) {
+    return holding.unrealized_gain_loss_pct;
+  }
+  const costBasis = typeof holding.cost_basis === "number" && Number.isFinite(holding.cost_basis) && holding.cost_basis > 0
+    ? holding.cost_basis
+    : null;
+  if (costBasis !== null && marketValue !== null && marketValue > 0) {
+    return ((marketValue - costBasis) / costBasis) * 100;
+  }
+  return null;
+}
+
+function HoldingsList({ positions, singleCurrency, totalValue, onFollowUpPrompt }: Pick<PortfolioView, "positions" | "singleCurrency"> & {
+  totalValue?: number | null;
+  onFollowUpPrompt?: (prompt: string) => void;
+}) {
   const [showAll, setShowAll] = useState(false);
   const listId = useId();
   if (positions.length === 0) return <p className="ui-text-row-description">No holdings in this snapshot.</p>;
@@ -54,6 +78,8 @@ function HoldingsList({ positions, singleCurrency }: Pick<PortfolioView, "positi
           const useCompanyLogo = hasPublicTicker && !holding.is_cash_equivalent &&
             ticker !== "CASH" && /^[A-Z]{1,5}(?:[.-][A-Z])?$/.test(ticker);
           const unavailable = value === null;
+          const weightPct = !unavailable && totalValue && totalValue > 0 ? (value / totalValue) * 100 : null;
+          const gainPct = !holding.is_cash_equivalent ? computeHoldingGainPct(holding, value) : null;
           return (
             <li key={holding.client_id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 py-2.5 sm:gap-3">
               <SymbolAvatar
@@ -65,15 +91,41 @@ function HoldingsList({ positions, singleCurrency }: Pick<PortfolioView, "positi
               />
               <div className="min-w-0">
                 <p title={name} className="line-clamp-2 break-words ui-text-row-label-emphasized text-foreground">{name}</p>
-                {symbol ? <p title={symbol} className="truncate ui-text-row-description text-muted-foreground">{symbol}</p> : null}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {symbol ? <p title={symbol} className="truncate ui-text-row-description text-muted-foreground">{symbol}</p> : null}
+                  {weightPct !== null ? (
+                    <span className="text-[11px] tabular-nums text-muted-foreground">{weightPct.toFixed(1)}%</span>
+                  ) : null}
+                  {useCompanyLogo && onFollowUpPrompt ? (
+                    <button
+                      type="button"
+                      aria-label={`Analyze ${ticker}`}
+                      onClick={() => onFollowUpPrompt(`Run full stock analysis on ${ticker}`)}
+                      className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary transition-colors hover:bg-primary/20"
+                    >
+                      Analyze
+                    </button>
+                  ) : null}
+                </div>
               </div>
-              <span className={cn(
-                "whitespace-nowrap text-right tabular-nums",
-                unavailable ? "ui-text-row-description text-muted-foreground" : "ui-text-row-label-emphasized text-foreground",
-              )}>
-                {unavailable ? "Unavailable" : currency ? formatSavedPortfolioMoney(value, currency) :
-                  `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} (currency unknown)`}
-              </span>
+              <div className="text-right tabular-nums">
+                <span className={cn(
+                  "block whitespace-nowrap",
+                  unavailable ? "ui-text-row-description text-muted-foreground" : "ui-text-row-label-emphasized text-foreground",
+                )}>
+                  {unavailable ? "Unavailable" : currency ? formatSavedPortfolioMoney(value, currency) :
+                    `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} (currency unknown)`}
+                </span>
+                {gainPct !== null ? (
+                  <span className={cn(
+                    "inline-flex items-center justify-end gap-0.5 text-[11px] font-medium",
+                    gainPct >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400",
+                  )}>
+                    {gainPct >= 0 ? <TrendingUp aria-hidden="true" className="size-3" /> : <TrendingDown aria-hidden="true" className="size-3" />}
+                    {gainPct >= 0 ? "+" : ""}{gainPct.toFixed(1)}%
+                  </span>
+                ) : null}
+              </div>
             </li>
           );
         })}
@@ -91,7 +143,103 @@ function HoldingsList({ positions, singleCurrency }: Pick<PortfolioView, "positi
   );
 }
 
-function PortfolioContent({ section, conversationId }: { section: FinancePortfolioSection; conversationId?: string | null }) {
+function PortfolioConcentrationStrip({ view }: { view: PortfolioView }) {
+  const totalValue = view.performance.value;
+  if (!totalValue || totalValue <= 0) return null;
+  const nonCash = view.positions.filter(({ position, facts }) => !position.is_cash_equivalent && (facts.market_value ?? 0) > 0);
+  if (!nonCash.length) return null;
+  const largest = nonCash[0]!;
+  const largestWeight = ((largest.facts.market_value ?? 0) / totalValue) * 100;
+  const top5Weight = (nonCash.slice(0, 5).reduce((sum, item) => sum + (item.facts.market_value ?? 0), 0) / totalValue) * 100;
+  const cashShare = view.cash !== null && view.cash >= 0 ? (view.cash / totalValue) * 100 : null;
+  return (
+    <div className="grid grid-cols-3 gap-2" aria-label="Portfolio concentration metrics">
+      <SurfaceInset className="space-y-0.5 px-2.5 py-2">
+        <p className="text-[11px] text-muted-foreground">Largest</p>
+        <p className="truncate text-xs font-semibold tabular-nums text-foreground">
+          {largest.facts.ticker || largest.facts.name} · {largestWeight.toFixed(1)}%
+        </p>
+      </SurfaceInset>
+      <SurfaceInset className="space-y-0.5 px-2.5 py-2">
+        <p className="text-[11px] text-muted-foreground">Top 5 weight</p>
+        <p className="text-xs font-semibold tabular-nums text-foreground">{top5Weight.toFixed(1)}%</p>
+      </SurfaceInset>
+      <SurfaceInset className="space-y-0.5 px-2.5 py-2">
+        <p className="text-[11px] text-muted-foreground">Cash cushion</p>
+        <p className="text-xs font-semibold tabular-nums text-foreground">
+          {cashShare !== null ? `${cashShare.toFixed(1)}%` : "--"}
+        </p>
+      </SurfaceInset>
+    </div>
+  );
+}
+
+function PortfolioWinnersLosersStrip({ view }: { view: PortfolioView }) {
+  const currency = view.currency;
+  const stats = useMemo(() => {
+    const rows = view.positions
+      .filter(({ position }) => !position.is_cash_equivalent)
+      .map(({ position, facts }) => {
+        const gainPct = computeHoldingGainPct(position, facts.market_value);
+        const gainAmt =
+          typeof position.unrealized_gain_loss === "number" && Number.isFinite(position.unrealized_gain_loss)
+            ? position.unrealized_gain_loss
+            : typeof position.cost_basis === "number" && Number.isFinite(position.cost_basis) && facts.market_value !== null
+              ? facts.market_value - position.cost_basis
+              : null;
+        return {
+          label: facts.ticker || facts.name,
+          gainPct,
+          gainAmt,
+        };
+      })
+      .filter((row): row is { label: string; gainPct: number; gainAmt: number | null } => row.gainPct !== null);
+    if (!rows.length) return null;
+    const up = rows.filter(r => r.gainPct > 0.05).length;
+    const down = rows.filter(r => r.gainPct < -0.05).length;
+    const flat = rows.length - up - down;
+    const best = rows.reduce((a, b) => (b.gainPct > a.gainPct ? b : a));
+    const worst = rows.reduce((a, b) => (b.gainPct < a.gainPct ? b : a));
+    return { up, down, flat, best, worst: worst.label !== best.label ? worst : null };
+  }, [view.positions]);
+
+  if (!stats) return null;
+  const fmtAmt = (val: number | null) =>
+    val !== null && currency ? `${val >= 0 ? "+" : "-"}${formatSavedPortfolioMoney(Math.abs(val), currency)}` : null;
+
+  return (
+    <SurfaceInset className="space-y-2 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-foreground">Winners &amp; losers</p>
+        <p className="text-[11px] tabular-nums text-muted-foreground">
+          {stats.up} up · {stats.flat} flat · {stats.down} down
+        </p>
+      </div>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-500/[0.07] px-2.5 py-1.5 text-xs">
+          <span className="truncate font-medium text-foreground">Top · {stats.best.label}</span>
+          <span className="shrink-0 font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+            {fmtAmt(stats.best.gainAmt) ? `${fmtAmt(stats.best.gainAmt)} (${stats.best.gainPct >= 0 ? "+" : ""}${stats.best.gainPct.toFixed(1)}%)` : `${stats.best.gainPct >= 0 ? "+" : ""}${stats.best.gainPct.toFixed(1)}%`}
+          </span>
+        </div>
+        {stats.worst ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-rose-500/[0.07] px-2.5 py-1.5 text-xs">
+            <span className="truncate font-medium text-foreground">Lagging · {stats.worst.label}</span>
+            <span className="shrink-0 font-semibold tabular-nums text-rose-700 dark:text-rose-400">
+              {fmtAmt(stats.worst.gainAmt) ? `${fmtAmt(stats.worst.gainAmt)} (${stats.worst.gainPct >= 0 ? "+" : ""}${stats.worst.gainPct.toFixed(1)}%)` : `${stats.worst.gainPct >= 0 ? "+" : ""}${stats.worst.gainPct.toFixed(1)}%`}
+            </span>
+          </div>
+        ) : null}
+      </div>
+    </SurfaceInset>
+  );
+}
+
+function PortfolioContent({ section, conversationId, onFollowUpPrompt }: {
+  section: FinancePortfolioSection;
+  conversationId?: string | null;
+  onFollowUpPrompt?: (prompt: string) => void;
+}) {
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
@@ -105,18 +253,20 @@ function PortfolioContent({ section, conversationId }: { section: FinancePortfol
     return <p>Sign in and unlock your vault to view your portfolio.</p>;
   }
   return <OpenPortfolioSnapshot key={JSON.stringify([userId, conversationId, epoch, sourceRevision])}
-    {...{ section, conversationId, userId, vaultKey, vaultOwnerToken, epoch }} />;
+    {...{ section, conversationId, userId, vaultKey, vaultOwnerToken, epoch, onFollowUpPrompt }} />;
 }
 
-function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaultOwnerToken, epoch }: {
+function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaultOwnerToken, epoch, onFollowUpPrompt }: {
   section: FinancePortfolioSection;
   conversationId?: string | null;
   userId: string;
   vaultKey: string;
   vaultOwnerToken: string;
   epoch: number;
+  onFollowUpPrompt?: (prompt: string) => void;
 }) {
   const [data, setData] = useState<KaiFinancialResource | null>();
+  const [healthOpen, setHealthOpen] = useState(false);
   useEffect(() => {
     let mounted = true;
     const isCurrent = () => mounted && isVaultSessionEpochCurrent(epoch);
@@ -135,6 +285,22 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
       // A card can render when the device cannot capture a safe reference.
     });
   }, [conversationId, data, section]);
+  const dashboardModel = useMemo(
+    () => (section === "performance" && healthOpen && data?.activePortfolio
+      ? mapPortfolioToDashboardViewModel(data.activePortfolio)
+      : undefined),
+    [data, healthOpen, section],
+  );
+  const financeSource = useMemo<FinanceSource | undefined>(
+    () => (data?.activePortfolio
+      ? {
+          kind: data.activeSource,
+          snapshotId: data.activeSource === "statement" ? data.activeStatementSnapshotId : null,
+        }
+      : undefined),
+    [data],
+  );
+
   if (data === undefined) return <p role="status">Loading portfolio…</p>;
   if (!data) return <p role="status">Portfolio information is unavailable.</p>;
   if (section === "sources") {
@@ -154,16 +320,44 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
     .format(new Date(asOf)) : null;
   const period = asOfLabel ? `${view.date_kind === "last_synced" ? "Last synced" : "Statement date"} ${asOfLabel}` : "Saved portfolio";
   const formatValue = (value: number) => currency ? formatSavedPortfolioMoney(value, currency) : "Unavailable";
+
+  const quickActions =
+    section === "holdings"
+      ? [
+          { label: "Allocation & concentration", prompt: "Show my portfolio allocation and concentration" },
+          { label: "Performance & health score", prompt: "Review my portfolio performance, score, and risk" },
+          { label: "Find an advisor", prompt: "Recommend a verified financial advisor for my portfolio" },
+        ]
+      : section === "allocation"
+        ? [
+            { label: "Show holdings", prompt: "Show my portfolio holdings" },
+            { label: "Performance & health score", prompt: "Review my portfolio performance, score, and risk" },
+            { label: "Find an advisor", prompt: "Recommend a verified financial advisor for my portfolio" },
+          ]
+        : [
+            { label: "Show holdings", prompt: "Show my portfolio holdings" },
+            { label: "Show allocation", prompt: "Show my portfolio allocation" },
+            { label: "Find an advisor", prompt: "Recommend a verified financial advisor for my portfolio" },
+          ];
+
   return (
     <div className="space-y-3">
       <p className="ui-text-row-description text-muted-foreground">{source} · {period}{currency ? ` · ${currency}` : ""}</p>
       {section === "holdings" ? (
-        <HoldingsList positions={view.positions} singleCurrency={view.singleCurrency} />
+        <HoldingsList
+          positions={view.positions}
+          singleCurrency={view.singleCurrency}
+          totalValue={performance.value}
+          onFollowUpPrompt={onFollowUpPrompt}
+        />
       ) : null}
       {section === "allocation" ? (
-        allocation?.length && performance.value !== null
-          ? <SurfaceCard><PortfolioAllocationBar embedded data={allocation} totalValue={performance.value} formatValue={formatValue} /></SurfaceCard>
-          : <p>Allocation is unavailable for this snapshot.</p>
+        <>
+          {allocation?.length && performance.value !== null
+            ? <SurfaceCard><PortfolioAllocationBar embedded data={allocation} totalValue={performance.value} formatValue={formatValue} /></SurfaceCard>
+            : <p>Allocation is unavailable for this snapshot.</p>}
+          <PortfolioConcentrationStrip view={view} />
+        </>
       ) : null}
       {section === "performance" ? (
         <>
@@ -173,21 +367,58 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
           {gain && performance.covered < performance.eligible ? (
             <p className="text-sm">Unrealized gain or loss covers {performance.covered} of {performance.eligible} positions.</p>
           ) : null}
+          <PortfolioConcentrationStrip view={view} />
+          <PortfolioWinnersLosersStrip view={view} />
           {performance.history_available && currency
             ? <SurfaceCard><SurfaceCardContent className="p-4"><PortfolioHistoryChart data={view.history} height={220}
               currency={currency} formatValue={(value, compact) => formatSavedPortfolioMoney(value, currency, compact)} /></SurfaceCardContent></SurfaceCard>
             : <p className="text-sm">History is unavailable for this snapshot.</p>}
+          {financeSource ? (
+            <div className="space-y-2 border-t border-border/60 pt-2.5">
+              <Button
+                type="button"
+                variant={healthOpen ? "plain" : "muted"}
+                size="sm"
+                onClick={() => setHealthOpen(prev => !prev)}
+              >
+                {healthOpen ? "Hide health score & stress test" : "Open portfolio score, stress test & advisor match"}
+              </Button>
+              {healthOpen && dashboardModel ? (
+                <LazyAdvisorReviewHub source={financeSource} model={dashboardModel} />
+              ) : null}
+            </div>
+          ) : null}
         </>
+      ) : null}
+      {onFollowUpPrompt ? (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5" role="group" aria-label="Portfolio follow-up actions">
+          {quickActions.map((chip) => (
+            <Button
+              key={chip.label}
+              type="button"
+              variant="muted"
+              size="sm"
+              onClick={() => onFollowUpPrompt(chip.prompt)}
+            >
+              {chip.label}
+            </Button>
+          ))}
+        </div>
       ) : null}
     </div>
   );
 }
 
-export function FinancePortfolioCard({ section, conversationId }: { section: FinancePortfolioSection; conversationId?: string | null }) {
-  const [open, setOpen] = useState(false);
+export function FinancePortfolioCard({ section, conversationId, defaultOpen = false, onFollowUpPrompt }: {
+  section: FinancePortfolioSection;
+  conversationId?: string | null;
+  defaultOpen?: boolean;
+  onFollowUpPrompt?: (prompt: string) => void;
+}) {
+  const [open, setOpen] = useState(Boolean(defaultOpen));
   return (
     <SurfaceCard>
-      <details className="group" onToggle={event => setOpen(event.currentTarget.open)}>
+      <details className="group" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
         <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-[inherit] px-[var(--surface-card-content-px)] py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
           {section === "holdings" ? (
             <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -199,7 +430,7 @@ export function FinancePortfolioCard({ section, conversationId }: { section: Fin
         </summary>
         {open ? (
           <SurfaceCardContent>
-            <PortfolioContent section={section} conversationId={conversationId} />
+            <PortfolioContent section={section} conversationId={conversationId} onFollowUpPrompt={onFollowUpPrompt} />
           </SurfaceCardContent>
         ) : null}
       </details>

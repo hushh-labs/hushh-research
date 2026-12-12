@@ -98,6 +98,9 @@ class BrowserTaskRuntime:
         self._session_context_check = session_context_check
         self._session_mutations = session_mutations
         self._tasks: dict[str, _Task] = {}
+        self._max_concurrent_tasks = max(
+            1, min(6, int(os.getenv("HUSSH_MAX_CONCURRENT_BROWSER_TASKS", "4") or "4"))
+        )
         self._request_key = os.urandom(32)
         self._requests: dict[str, str] = {}
         self._recovered: dict[str, BrowserTaskSnapshot] = {}
@@ -208,6 +211,7 @@ class BrowserTaskRuntime:
             code=snapshot.code,
             review_id=snapshot.review.review_id if snapshot.review else None,
             review_purpose=snapshot.review.purpose if snapshot.review else None,
+            conversation_id=snapshot.conversation_id,
         )
 
     async def _access(self, access: BrowserOwnerAccess) -> None:
@@ -277,6 +281,7 @@ class BrowserTaskRuntime:
                 control_owner=resolved_control_owner,
             ),
             linked_request_id=task.request.linked_request_id if task.request is not None else None,
+            conversation_id=task.request.conversation_id if task.request is not None else None,
             downloads=control.downloads.offers if control and control.downloads else (),
             goal_completed=task.model_completed,
             credential_entry_active=bool(control and control._secret_entry),
@@ -494,14 +499,29 @@ class BrowserTaskRuntime:
                 if task.access is not None:
                     await task.access.check()
             else:
+                if len(self._tasks) >= 128:
+                    evictable = [
+                        tid
+                        for tid, item in self._tasks.items()
+                        if item.closed and item.phase in {"completed", "cancelled", "unavailable"}
+                    ]
+                    for tid in evictable[: max(1, len(self._tasks) - 96)]:
+                        self._tasks.pop(tid, None)
                 if len(self._tasks) >= 128 or len(self._requests) >= 10000:
                     raise BrowserRefused("BROWSER_TASK_LIMIT")
-                existing = next((item for item in self._tasks.values() if not item.closed), None)
-                if existing is not None:
-                    if self._can_continue_in_place(existing):
-                        continue_target = existing
-                    else:
-                        raise BrowserRefused("BROWSER_TASK_ACTIVE")
+                open_tasks = [item for item in self._tasks.values() if not item.closed]
+                if not request.spawn_new:
+                    req_conv = request.conversation_id
+                    for item in reversed(open_tasks):
+                        item_conv = (
+                            item.request.conversation_id if item.request is not None else None
+                        )
+                        same_conversation = req_conv == item_conv
+                        if same_conversation and self._can_continue_in_place(item):
+                            continue_target = item
+                            break
+                if continue_target is None and len(open_tasks) >= self._max_concurrent_tasks:
+                    raise BrowserRefused("BROWSER_TASK_ACTIVE")
                 if continue_target is None:
                     binding = BrowserBinding(
                         owner_id=self._owner,
@@ -728,6 +748,23 @@ class BrowserTaskRuntime:
         if frame is None:
             raise BrowserRefused("BROWSER_FRAME_NOT_READY")
         return self._snapshot(task), frame
+
+    async def screencast_state(self, access: BrowserOwnerAccess, task_id: str):
+        task = await self._metadata_task(access, task_id)
+        control = task.control
+        if task.closed or control is None or control.control_owner in {"stopped", "uncertain"}:
+            return None, None
+        return control.latest_screencast, getattr(control, "_screencast_observers", None)
+
+    async def probe_cursor(self, access: BrowserOwnerAccess, task_id: str, x: int, y: int):
+        task = await self._metadata_task(access, task_id)
+        control = task.control
+        if task.closed or control is None or control.control_owner != "owner":
+            return None
+        probe_fn = getattr(control, "probe_cursor", None)
+        if not callable(probe_fn):
+            return None
+        return await probe_fn(x, y)
 
     async def watch_events(
         self, access: BrowserOwnerAccess, task_id: str, *, heartbeat_seconds: float = 15.0

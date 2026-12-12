@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 from uuid import uuid4
@@ -16,22 +17,34 @@ from hushh_mcp.one_adk.file_schedule_proposal import (
     FILE_SCHEDULE_TOOL,
     file_schedule_proposal_from_result,
 )
-from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, goal_plan_proposal_from_result
+from hushh_mcp.one_adk.goal_plan_proposal import (
+    GOAL_PLAN_TOOL,
+    SAVED_GOALS_TOOL,
+    goal_plan_proposal_from_result,
+)
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
+    build_browser_live_preview_surface,
     build_calendar_proposal_surface,
     build_calendar_schedule_surface,
+    build_compact_activity_receipt_surface,
     build_connector_status_surface,
+    build_deliverable_preview_surface,
     build_drive_share_review_surface,
+    build_goal_plan_surface,
+    build_location_proposal_surface,
     build_mail_brief_surface,
     build_mail_draft_review_surface,
     build_plaid_cashflow_surface,
     build_schedule_proposal_surface,
     build_sensitive_code_surface,
+    build_vault_blob_release_surface,
     validate_surface_message,
 )
 from hushh_mcp.one_adk.pod_schedule_proposal import (
+    POD_SCHEDULE_CONTROL_TOOL,
     POD_SCHEDULE_TOOL,
+    pod_schedule_control_from_result,
     pod_schedule_proposal_from_result,
 )
 from hushh_mcp.services.chat_key import current_chat_key_markers
@@ -161,7 +174,22 @@ _CALENDAR_PROPOSAL_TOOLS = frozenset(
     {"propose_calendar_event", "propose_calendar_reschedule", "propose_calendar_cancellation"}
 )
 _DRIVE_SHARE_PROPOSAL_TOOLS = frozenset(
-    {"propose_drive_file_share", "propose_drive_share", "propose_drive_bulk_share"}
+    {
+        "propose_drive_file_share",
+        "propose_drive_share",
+        "propose_drive_bulk_share",
+        "propose_drive_trash",
+        "trash_drive_file",
+    }
+)
+_DELIVERABLE_STAGING_TOOLS = frozenset(
+    {
+        "generate_pod_file",
+        "compile_drive_notes",
+        "save_browser_download",
+        "finish_browser_task",
+        "stage_browser_deliverable",
+    }
 )
 _PROVIDER_BY_TOOL_PREFIX: tuple[tuple[str, str], ...] = (
     ("gmail_", "gmail"),
@@ -249,7 +277,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 else "connected"
                 if (
                     payload.get("connected") is True
-                    or status in {"ok", "api_available", "connected"}
+                    or status in {"ok", "api_available", "connected", "manage_available"}
+                    or (status == "setup_available" and bool(saved))
                 )
                 else "connect_required"
             )
@@ -267,16 +296,29 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
         # Any connector read that reports disconnected / expired / owner-cloud custody refusal:
         if status in {
             "connect_required",
+            "connection_required",
+            "not_connected",
             "permission_required",
             "reconnect_required",
+            "reconnect_needed",
             "owner_cloud_required",
+            "unsupported_custody",
         }:
             provider = _infer_provider_for_tool(tool_name, payload)
             if provider:
+                normalized_status = (
+                    "owner_cloud_required"
+                    if status in {"owner_cloud_required", "unsupported_custody"}
+                    else "reconnect_required"
+                    if status in {"reconnect_required", "reconnect_needed"}
+                    else "permission_required"
+                    if status == "permission_required"
+                    else "connect_required"
+                )
                 return [
                     build_connector_status_surface(
                         provider=provider,
-                        status=status,
+                        status=normalized_status,
                         note=str(payload.get("message") or "").strip() or None,
                     )
                 ]
@@ -334,9 +376,12 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
 
         if tool_name in _MAIL_DRAFT_TOOLS and status in {
             "ok",
+            "draft_opened",
             "draft_ready",
             "proposal_ready",
             "staged",
+            "confirmation_required",
+            "review_required",
         }:
             raw_draft = payload.get("draft")
             draft: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else payload
@@ -366,9 +411,28 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 )
             ]
 
-        if tool_name in _CALENDAR_PROPOSAL_TOOLS and status in {"ok", "proposal_ready", "staged"}:
-            raw_proposal = payload.get("proposal")
-            proposal: dict[str, Any] = raw_proposal if isinstance(raw_proposal, dict) else payload
+        if tool_name in _CALENDAR_PROPOSAL_TOOLS and status in {
+            "ok",
+            "confirmation_required",
+            "review_required",
+            "proposal_ready",
+            "staged",
+        }:
+            from hushh_mcp.one_adk.morphy_a2ui import format_human_a2ui_datetime
+
+            raw_directive = payload.get("directive")
+            raw_directive_payload = (
+                raw_directive.get("payload") if isinstance(raw_directive, dict) else None
+            )
+            directive_payload: dict[str, Any] = (
+                raw_directive_payload if isinstance(raw_directive_payload, dict) else {}
+            )
+            raw_proposal = payload.get("proposal") or payload.get("plan")
+            proposal: dict[str, Any] = raw_proposal if isinstance(raw_proposal, dict) else {}
+            raw_current_event = proposal.get("current_event")
+            current_event: dict[str, Any] = (
+                raw_current_event if isinstance(raw_current_event, dict) else {}
+            )
             action: Any = (
                 "cancel"
                 if "cancellation" in tool_name
@@ -376,23 +440,86 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 if "reschedule" in tool_name
                 else "create"
             )
-            ev_title = str(proposal.get("title") or proposal.get("summary") or "Calendar event")
+            ev_title = str(
+                directive_payload.get("title")
+                or proposal.get("title")
+                or proposal.get("summary")
+                or current_event.get("title")
+                or current_event.get("summary")
+                or "Calendar event"
+            )
+            start_source = (
+                directive_payload.get("startAt")
+                or proposal.get("start_at")
+                or proposal.get("start_date")
+                or proposal.get("start")
+                or current_event.get("local_start_at")
+                or current_event.get("start")
+            )
+            end_source = (
+                directive_payload.get("endAt")
+                or proposal.get("end_at")
+                or proposal.get("end_date")
+                or proposal.get("end")
+                or current_event.get("local_end_at")
+                or current_event.get("end")
+            )
+            all_day = bool(proposal.get("all_day") or directive_payload.get("allDay"))
+            formatted_start = format_human_a2ui_datetime(start_source, all_day_hint=all_day)
+            formatted_end = format_human_a2ui_datetime(end_source, all_day_hint=all_day)
+            if formatted_start and " · " in formatted_start:
+                s_date, s_time = formatted_start.split(" · ", 1)
+            else:
+                s_date, s_time = formatted_start or "", ""
+            e_time = (
+                formatted_end.split(" · ", 1)[1] if formatted_end and " · " in formatted_end else ""
+            )
             date_lbl = str(
                 proposal.get("date")
-                or proposal.get("start_date")
-                or str(proposal.get("start") or "")[:10]
+                or s_date
+                or format_human_a2ui_datetime(proposal.get("start_date"), all_day_hint=False)
                 or "Scheduled date"
             )
             window_lbl = str(
                 proposal.get("time_window")
                 or proposal.get("window")
-                or f"{proposal.get('start_time', '')} - {proposal.get('end_time', '')}".strip(" -")
-                or str(proposal.get("start") or "Scheduled time")[:25]
+                or (
+                    "All day"
+                    if all_day
+                    else f"{s_time} - {e_time}".strip(" -")
+                    if s_time
+                    else f"{proposal.get('start_time', '')} - {proposal.get('end_time', '')}".strip(
+                        " -"
+                    )
+                )
+                or "Scheduled time"
             )
-            dur_lbl = str(proposal.get("duration") or proposal.get("duration_label") or "Event")
-            guests = proposal.get("attendees") or proposal.get("guests")
+            dur_minutes = proposal.get("duration_minutes") or directive_payload.get(
+                "durationMinutes"
+            )
+            dur_lbl = str(
+                proposal.get("duration")
+                or proposal.get("duration_label")
+                or (
+                    f"{int(dur_minutes)} min"
+                    if isinstance(dur_minutes, (int, float)) and dur_minutes > 0
+                    else ""
+                )
+                or ("All day" if all_day else "Event")
+            )
+            guests = (
+                directive_payload.get("attendees")
+                or proposal.get("attendees")
+                or proposal.get("guests")
+            )
             guests_str = (
-                ", ".join(str(g) for g in guests if str(g).strip())
+                ", ".join(
+                    str(g.get("email") or g.get("displayName") or "" if isinstance(g, dict) else g)
+                    for g in guests
+                    if str(
+                        g.get("email") or g.get("displayName") or "" if isinstance(g, dict) else g
+                    ).strip()
+                )
                 if isinstance(guests, list)
                 else (str(guests) if guests else None)
             )
@@ -406,7 +533,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     duration_label=dur_lbl,
                     attendees_summary=guests_str,
                     location_or_meet=str(
-                        proposal.get("location")
+                        directive_payload.get("location")
+                        or proposal.get("location")
                         or (
                             "Google Meet"
                             if proposal.get("conference") or proposal.get("add_meet")
@@ -415,7 +543,12 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     )
                     or None,
                     conflict_summary=str(conflict) if conflict else None,
-                    proposal_id=str(proposal.get("proposal_id") or proposal.get("id") or "")
+                    proposal_id=str(
+                        directive_payload.get("proposalId")
+                        or proposal.get("proposal_id")
+                        or proposal.get("id")
+                        or ""
+                    )
                     or None,
                 )
             ]
@@ -448,7 +581,13 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 )
             ]
 
-        if tool_name in _DRIVE_SHARE_PROPOSAL_TOOLS and status in {"ok", "proposal_ready"}:
+        if tool_name in _DRIVE_SHARE_PROPOSAL_TOOLS and status in {
+            "ok",
+            "confirmation_required",
+            "review_required",
+            "proposal_ready",
+            "staged",
+        }:
             files = payload.get("files") if isinstance(payload.get("files"), list) else []
             first_name = (
                 str(files[0].get("name") or "Drive file")
@@ -473,11 +612,16 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name == POD_SCHEDULE_TOOL:
+            from hushh_mcp.one_adk.morphy_a2ui import format_human_a2ui_datetime
+
             sched = pod_schedule_proposal_from_result(payload)
             if sched:
                 cadence = str(sched["repeat"]).capitalize()
                 if sched.get("run_at"):
-                    cadence = f"{cadence} · {sched['run_at'][:16]}"
+                    human_run = (
+                        format_human_a2ui_datetime(sched["run_at"]) or str(sched["run_at"])[:16]
+                    )
+                    cadence = f"{cadence} · {human_run}"
                 return [
                     build_schedule_proposal_surface(
                         title=sched["title"],
@@ -486,9 +630,265 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                         timezone_label=sched["timezone"],
                     )
                 ]
+
+        if tool_name == GOAL_PLAN_TOOL:
+            goal = goal_plan_proposal_from_result(payload)
+            if goal:
+                approaches = [
+                    {
+                        "id": str(item.get("id") or f"opt_{idx}"),
+                        "label": str(item.get("label") or item.get("title") or "Option"),
+                        "detail": str(item.get("detail") or item.get("summary") or ""),
+                    }
+                    for idx, item in enumerate(goal.get("approaches") or [])
+                    if isinstance(item, dict)
+                ]
+                milestones = [
+                    str(m.get("title") if isinstance(m, dict) else m)
+                    for m in (goal.get("milestones") or goal.get("steps") or [])
+                    if str(m.get("title") if isinstance(m, dict) else m).strip()
+                ]
+                return [
+                    build_goal_plan_surface(
+                        title=str(goal.get("title") or "Goal plan"),
+                        target_date=str(goal.get("target_date") or goal.get("targetDate") or "")
+                        or None,
+                        approaches=approaches,
+                        milestones=milestones,
+                    )
+                ]
+
+        if tool_name == TOOL_NAME:
+            loc = location_chat_proposal_from_result(payload)
+            if loc:
+                recipients_raw = loc.get("recipients") or loc.get("people") or []
+                recipients = [
+                    str(r.get("displayName") if isinstance(r, dict) else r)
+                    for r in (recipients_raw if isinstance(recipients_raw, list) else [])
+                    if str(r.get("displayName") if isinstance(r, dict) else r).strip()
+                ] or ["Trusted contact"]
+                return [
+                    build_location_proposal_surface(
+                        action_label=str(
+                            loc.get("title") or loc.get("action") or "Share temporary location"
+                        ),
+                        recipients=recipients,
+                        duration_label=str(loc.get("durationLabel") or loc.get("duration") or "")
+                        or None,
+                        note=str(loc.get("note") or loc.get("summary") or "") or None,
+                    )
+                ]
+
+        if tool_name in {"start_browser_task", "inspect_browser_task", "resume_browser_task"}:
+            raw_binding = payload.get("binding")
+            binding: dict[str, Any] = raw_binding if isinstance(raw_binding, dict) else {}
+            task_id = str(payload.get("task_id") or binding.get("task_id") or "").strip()
+            if task_id and status in {"accepted", "ok", "running", "needs_owner", "completed"}:
+                raw_phase = str(payload.get("phase") or status).strip().lower()
+                phase: Any = (
+                    raw_phase
+                    if raw_phase in {"running", "needs_owner", "halted", "completed"}
+                    else "running"
+                )
+                surfaces_out: list[dict[str, Any]] = [
+                    build_browser_live_preview_surface(
+                        task_id=task_id,
+                        title=str(payload.get("title") or "Private Browser"),
+                        origin=str(
+                            payload.get("origin") or payload.get("url") or "Private session"
+                        ),
+                        phase=phase,
+                        status_text=str(
+                            payload.get("status_text")
+                            or payload.get("message")
+                            or "Browsing privately for you"
+                        ),
+                    )
+                ]
+                staged_files = payload.get("staged_deliverables") or payload.get("downloads")
+                if isinstance(staged_files, list):
+                    for item in staged_files[:10]:
+                        if not isinstance(item, dict) or not item.get("file_id"):
+                            continue
+                        surfaces_out.append(
+                            build_deliverable_preview_surface(
+                                file_id=str(item["file_id"]),
+                                file_name=str(
+                                    item.get("file_name") or item.get("filename") or "download.bin"
+                                ),
+                                mime_type=str(item.get("mime_type") or "application/octet-stream"),
+                                byte_size=max(0, int(item.get("byte_size") or 0)),
+                                summary=str(item.get("summary") or ""),
+                            )
+                        )
+                        if item.get("request_id") and item.get("requester_name"):
+                            surfaces_out.append(
+                                build_vault_blob_release_surface(
+                                    request_id=str(item["request_id"]),
+                                    requester_name=str(item["requester_name"]),
+                                    file_name=str(
+                                        item.get("file_name")
+                                        or item.get("filename")
+                                        or "download.bin"
+                                    ),
+                                    institution_name=str(
+                                        item.get("institution_name") or "Fetched document"
+                                    ),
+                                    offered_amount_cents=max(
+                                        0, int(item.get("offered_amount_cents") or 0)
+                                    ),
+                                )
+                            )
+                return surfaces_out
+
+        if tool_name in _DELIVERABLE_STAGING_TOOLS or isinstance(
+            payload.get("staged_deliverable"), dict
+        ):
+            raw_deliv = (
+                payload["staged_deliverable"]
+                if isinstance(payload.get("staged_deliverable"), dict)
+                else payload
+            )
+            file_id = str(raw_deliv.get("file_id") or raw_deliv.get("fileId") or "").strip()
+            if file_id and status in {"ok", "staged", "completed", "ready"}:
+                file_name = str(
+                    raw_deliv.get("file_name")
+                    or raw_deliv.get("fileName")
+                    or raw_deliv.get("filename")
+                    or "document.pdf"
+                )
+                out_surfaces = [
+                    build_deliverable_preview_surface(
+                        file_id=file_id,
+                        file_name=file_name,
+                        mime_type=str(
+                            raw_deliv.get("mime_type")
+                            or raw_deliv.get("mimeType")
+                            or "application/octet-stream"
+                        ),
+                        byte_size=max(
+                            0,
+                            int(raw_deliv.get("byte_size") or raw_deliv.get("byteSize") or 0),
+                        ),
+                        summary=str(raw_deliv.get("summary") or ""),
+                        promoted=bool(raw_deliv.get("promoted")),
+                    )
+                ]
+                req_id = str(
+                    raw_deliv.get("request_id") or raw_deliv.get("requestId") or ""
+                ).strip()
+                req_name = str(
+                    raw_deliv.get("requester_name") or raw_deliv.get("requesterName") or ""
+                ).strip()
+                if req_id and req_name:
+                    out_surfaces.append(
+                        build_vault_blob_release_surface(
+                            request_id=req_id,
+                            requester_name=req_name,
+                            file_name=file_name,
+                            institution_name=str(
+                                raw_deliv.get("institution_name") or "Your records"
+                            ),
+                            offered_amount_cents=max(
+                                0, int(raw_deliv.get("offered_amount_cents") or 0)
+                            ),
+                        )
+                    )
+                return out_surfaces
+
+        if tool_name == "propose_vault_blob_release" and status in {
+            "ok",
+            "proposal_ready",
+            "confirmation_required",
+            "review_required",
+        }:
+            req_id = str(payload.get("request_id") or payload.get("requestId") or "").strip()
+            if req_id:
+                return [
+                    build_vault_blob_release_surface(
+                        request_id=req_id,
+                        requester_name=str(
+                            payload.get("requester_name")
+                            or payload.get("requesterName")
+                            or "Requester"
+                        ),
+                        file_name=str(
+                            payload.get("file_name") or payload.get("fileName") or "Document"
+                        ),
+                        institution_name=str(payload.get("institution_name") or "Your records"),
+                        offered_amount_cents=max(0, int(payload.get("offered_amount_cents") or 0)),
+                    )
+                ]
+
+        if tool_name == "record_compact_activity_receipt" and payload.get("label"):
+            return [
+                build_compact_activity_receipt_surface(
+                    label=str(payload["label"]),
+                    status_label=str(payload.get("status_label") or "Completed"),
+                    capability_accent=str(payload.get("capability_accent") or "neutral"),
+                )
+            ]
     except ValueError:
         return []
 
+    return []
+
+
+_DURABLE_HISTORY_POST_TOOLS = frozenset(
+    {
+        "get_my_location",
+        "manage_connector",
+        "discover_workspace_tools",
+        "inspect_private_connectors",
+        "probe_private_connector",
+        "read_plaid_mirror",
+        "sync_plaid_connector",
+        "record_compact_activity_receipt",
+    }
+)
+
+
+def project_post_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
+    """Return validated post-tool Morphy-One A2UI v1.0 surfaces for live SSE projection."""
+    if not tool_name or tool_name == A2UI_TOOL_NAME:
+        return []
+    if tool_name == "ask_email_agent":
+        surface = _mail_brief_surface(raw_response)
+        if surface:
+            return [surface]
+    return _enriched_tool_a2ui_surfaces(tool_name, raw_response)
+
+
+def project_durable_post_tool_a2ui_surfaces(
+    tool_name: str, raw_response: Any
+) -> list[dict[str, Any]]:
+    """Return strictly PII-free structural A2UI surfaces safe for server-side ADK history.
+
+    Never retains email subjects, calendar titles, browser URLs, account emails, or draft bodies;
+    those travel over the live encrypted SSE turn and hydrate from the client's unlocked vault.
+    """
+    if tool_name not in _DURABLE_HISTORY_POST_TOOLS:
+        return []
+    payload = _unwrap_tool_dict(raw_response)
+    if payload is None:
+        return []
+    if tool_name in _CONNECTOR_STATUS_TOOLS:
+        redacted_payload = {
+            "provider": payload.get("provider") or payload.get("connector"),
+            "status": payload.get("status"),
+            "connected": payload.get("connected"),
+        }
+        return _enriched_tool_a2ui_surfaces(tool_name, redacted_payload)
+    if tool_name in {"read_plaid_mirror", "sync_plaid_connector"}:
+        redacted_plaid = {
+            "status": payload.get("status"),
+            "connected": payload.get("connected", True),
+        }
+        return _enriched_tool_a2ui_surfaces(tool_name, redacted_plaid)
+    if tool_name == "get_my_location":
+        return _enriched_tool_a2ui_surfaces(tool_name, {"status": payload.get("status")})
+    if tool_name == "record_compact_activity_receipt":
+        return _enriched_tool_a2ui_surfaces(tool_name, payload)
     return []
 
 
@@ -514,16 +914,41 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                     + json.dumps(receipt, allow_nan=False, separators=(",", ":"))
                     + "\n\n"
                 )
+            browser_surfaces = _enriched_tool_a2ui_surfaces(response.name, response.response)
+            if browser_surfaces:
+                parts.append(
+                    {
+                        "functionResponse": {
+                            "name": A2UI_TOOL_NAME,
+                            "response": {"validated_a2ui_json": browser_surfaces},
+                        }
+                    }
+                )
             continue
         if location_chat_review and response.name == TOOL_NAME:
             proposal = location_chat_proposal_from_result(response.response)
             if proposal:
                 parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
             continue
-        if response.name == GOAL_PLAN_TOOL:
-            proposal = goal_plan_proposal_from_result(response.response)
+        if response.name in (GOAL_PLAN_TOOL, SAVED_GOALS_TOOL):
+            proposal = goal_plan_proposal_from_result(
+                response.response, workspace=response.name == SAVED_GOALS_TOOL
+            )
             if proposal:
-                parts.append({"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}})
+                parts.append({"functionResponse": {"name": response.name, "response": proposal}})
+            continue
+        if (
+            response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL)
+            and os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+        ):
+            project = (
+                pod_schedule_control_from_result
+                if response.name == POD_SCHEDULE_CONTROL_TOOL
+                else pod_schedule_proposal_from_result
+            )
+            proposal = project(response.response)
+            if proposal:
+                parts.append({"functionResponse": {"name": response.name, "response": proposal}})
             continue
         if response.name == FILE_SCHEDULE_TOOL:
             schedule_proposal = file_schedule_proposal_from_result(response.response)

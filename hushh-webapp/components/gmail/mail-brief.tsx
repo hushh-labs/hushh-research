@@ -16,9 +16,12 @@ import {
 } from "@/components/icons";
 import type { PointerEvent, ReactNode } from "react";
 
+import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
+
 import type {
   AttentionItem,
   BriefEvidence,
+  BriefStage,
   MailBrief,
   Obligation,
   ScanWindowDays,
@@ -27,7 +30,9 @@ import type {
 import { cardBadge, cardNotes, firstName } from "@/lib/mail/mail-card-badge";
 import { askedLine, whyLines } from "@/lib/mail/mail-why-lines";
 import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
+import { foldAttentionRepeats, foldUpdateRepeats } from "@/lib/mail/mail-repeats";
 import {
+  briefStageLine,
   mailBriefFailureCopy,
   type MailFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
@@ -337,6 +342,7 @@ function UpdateRow({
   onWhy,
   onDraft,
   onDraftIntent,
+  onRemove,
 }: {
   item: UpdateItem;
   busy: boolean;
@@ -344,6 +350,8 @@ function UpdateRow({
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
   onDraftIntent?: (request: DraftRequest) => void;
+  /** Takes the update off the Overview. Given, the row can be held and moved, like a row of the Feed. */
+  onRemove?: (item: UpdateItem) => Promise<void>;
 }) {
   const Icon = UPDATE_ICON[item.kind];
   // The same single badge an attention card wears (Urgent, Important, Starred, Marked important, a reaction).
@@ -352,8 +360,8 @@ function UpdateRow({
   // The message the update is about, shown as the owner's own mail. The line above already says why.
   const source = item.evidence[0];
   const reason = [item.line, ...cardNotes(item.priority, item.signals)].join(" ");
-  return (
-    <li className={styles.row} data-testid="update-row">
+  const body = (
+    <>
       <span className={styles.rowIcon} data-kind={item.kind} aria-hidden="true">
         <Icon className="size-5" />
       </span>
@@ -416,7 +424,28 @@ function UpdateRow({
           </button>
         </div>
       ) : null}
-    </li>
+    </>
+  );
+  if (!onRemove) {
+    return (
+      <li className={styles.row} data-testid="update-row">
+        {body}
+      </li>
+    );
+  }
+  // Swipe one way to remove, the other to keep, or hold to confirm: the Feed's gesture. The buttons on the row keep their taps.
+  return (
+    <SwipeKeepRemoveRow
+      region
+      label={item.title}
+      confirmTitle="Remove this update?"
+      className={styles.rowShell}
+      surfaceClassName={styles.row}
+      testId="update-row"
+      onRemove={() => onRemove(item)}
+    >
+      {body}
+    </SwipeKeepRemoveRow>
   );
 }
 
@@ -475,6 +504,15 @@ export type MailBriefSectionsProps = {
    * it every card in the brief is shown.
    */
   attention?: AttentionItem[];
+  /**
+   * The Recent updates to show, already folded, with what the owner removed taken out. Without it every update in the
+   * brief is shown, a notice that came several times as one row.
+   */
+  updates?: UpdateItem[];
+  /** Removing a Recent update. Without it the rows cannot be held and moved. */
+  updateActions?: { remove: (item: UpdateItem) => Promise<void> };
+  /** The step the hub is on while the brief loads, so the wait says what is happening. */
+  stage?: BriefStage | null;
   /** The owner's "…" menu on each card. Without it a card has none. */
   cardActions?: CardActions;
   /** Reminders and what can be done with them. Without it there is no Reminders section. */
@@ -502,8 +540,9 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const failureOf = (part: BriefPart<unknown>) =>
     part.error ? mailBriefFailureCopy(part.error, { kept: Boolean(part.data) }) : null;
   const briefFailure = failureOf(brief);
-  const attention = props.attention ?? brief.data?.attention ?? [];
-  const updates = brief.data?.updates ?? [];
+  // The same ask or notice that came more than once is one row that says how many times.
+  const attention = props.attention ?? foldAttentionRepeats(brief.data?.attention ?? []);
+  const updates = props.updates ?? foldUpdateRepeats(brief.data?.updates ?? []);
   const [expanded, setExpanded] = useState(false);
   const [updatesShown, setUpdatesShown] = useState(UPDATES_PAGE_SIZE);
   const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
@@ -552,7 +591,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         </div>
         {brief.data?.scanInProgress && !briefFailure && !attention.length ? <p className={styles.state} role="status">{scanLine(brief.data)}</p> : null}
         {briefLoading ? (
-          <p className={styles.state} role="status" aria-label="Checking recent mail">Checking recent mail…</p>
+          <p className={styles.state} role="status" aria-label="Checking recent mail">{briefStageLine(props.stage ?? null)}</p>
         ) : null}
         {briefFailure && !brief.data ? <SectionState failure={briefFailure} {...state} /> : null}
         {briefFailure && brief.data ? (
@@ -629,7 +668,8 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                   failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                   onWhy={props.onWhy}
                   onDraft={props.onDraft}
-                onDraftIntent={props.onDraftIntent}
+                  onDraftIntent={props.onDraftIntent}
+                  {...(props.updateActions ? { onRemove: props.updateActions.remove } : {})}
                 />
               ))}
               {receiptUpdates.slice(0, Math.max(0, updatesVisible - updates.length)).map((update) => (

@@ -273,6 +273,8 @@ describe("the owner's decisions about the Overview", () => {
         openEmail: (row: unknown) => void;
       };
     };
+    updates: { id: string; title: string; repeatCount?: number }[];
+    updateActions?: { remove: (update: { id: string; title: string; evidence: { sourceId: string }[] }) => Promise<void> };
     cardActions: {
       snooze: (card: Card, when: Date) => Promise<void>;
       dismiss: (card: Card) => Promise<void>;
@@ -341,6 +343,58 @@ describe("the owner's decisions about the Overview", () => {
       status: "deleted",
     });
     expect(decide.mock.calls[0]![1]).not.toHaveProperty("remindAt");
+  });
+
+  it("takes a card off the list once its conversation is a Follow-up, in any column, and not before", () => {
+    const followup = (name: string, over: Record<string, unknown> = {}) => ({
+      id: `followup:${name}`, title: "Reply", type: "automatic", date: null, time: null, status: "pending", sourceAgent: "gmail", sourceId: source(name),
+      link: null, notes: null, createdAt: "", updatedAt: "", completedAt: null, deletedAt: null,
+      mailFollowup: { account: "acct", connection: "cred", source: source(name) }, ...over,
+    });
+    Object.assign(session, { brief: briefOf({ attention: [attentionOf("a"), attentionOf("b"), attentionOf("c")] }), mailItems: [] });
+    mount();
+    expect(view().attention.map((card) => card.id)).toEqual(["a", "b", "c"]);
+    cleanup();
+    Object.assign(session, { mailItems: [followup("a"), followup("b", { status: "done" }), followup("c", { status: "deleted" })] });
+    mount();
+    expect(view().attention.map((card) => card.id)).toEqual(["c"]);
+  });
+
+  it("shows a notice that came several times as one Recent update", () => {
+    const news = (id: string, title: string, line: string) => ({
+      id, kind: "confirmation", title, line, person: "Google", on: "2026-12-05", action: { kind: "none", sourceId: null, draft: null },
+      evidence: [{ ...evidence, from: "Google", sourceId: source(id) }],
+    });
+    Object.assign(session, {
+      brief: briefOf({
+        updates: [
+          news("g1", "Google Account access granted to Hushh", "Google reports that Hushh was allowed access to some of your Google Account data."),
+          news("g2", "Google Account access granted", "Google reports that Muse and Hushh were allowed access to some of your Google Account data."),
+        ],
+      }),
+    });
+    mount();
+    expect(view().updates).toHaveLength(1);
+    expect(view().updates[0]).toMatchObject({ id: "g1", repeatCount: 2 });
+  });
+
+  it("removes a Recent update as a private marker only, and offers removal only while the vault is open", async () => {
+    const update = {
+      id: "u1", kind: "received", title: "Invoice received", line: "Lakeview Print sent invoice LP-5301.", person: "Lakeview Print", on: "2026-12-05",
+      action: { kind: "none", sourceId: null, draft: null }, evidence: [{ ...evidence, sourceId: source("inv") }],
+    };
+    Object.assign(session, { brief: briefOf({ updates: [update] }) });
+    mount();
+    await view().updateActions!.remove(view().updates[0] as never);
+    expect(decide.mock.calls[0]![1]).toMatchObject({
+      meta: { subject: "update", item: "u1", state: "dismissed", stamp: source("inv") },
+      status: "deleted",
+    });
+    expect(decide.mock.calls[0]![1]).not.toHaveProperty("remindAt");
+    cleanup();
+    vault.unlocked = false;
+    mount();
+    expect(view().updateActions).toBeUndefined();
   });
 
   it("turns a card's due date into an ordinary reminder with a link to its email", async () => {

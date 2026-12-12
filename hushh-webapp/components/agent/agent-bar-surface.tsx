@@ -14,7 +14,7 @@ import { useNativeDockPorts } from "./native-dock-port";
  * Full 44x44px hit targets paint a crisp 36x36px (r=18px) inner circle.
  */
 export const AGENT_DOCK_ROW_CLASSNAME =
-  "flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center gap-2 px-[7px]";
+  "flex min-h-[calc(var(--agent-dock-resting-height,3rem)-2px)] w-full min-w-0 items-center gap-2 py-px px-[var(--agent-dock-inline-padding,0.25rem)]";
 export const AGENT_DOCK_TARGET_CLASSNAME =
   "group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 export const AGENT_DOCK_ORB_BASE_CLASSNAME =
@@ -124,7 +124,8 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
       style={embedded && nativeOwned ? { ...props.style, visibility: "hidden", height: native?.height } : props.style}
       className={cn(
         !embedded && !nativeOwned && "bottom-chrome-surface",
-        "pointer-events-auto relative flex min-h-12 items-center overflow-hidden rounded-full transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+        !embedded && "min-h-12",
+        "pointer-events-auto relative flex items-center overflow-hidden rounded-full transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
         dock && "min-h-[var(--agent-dock-resting-height)] rounded-[1.875rem]",
         BOTTOM_CHROME_COLUMN_CLASSNAME,
         className,

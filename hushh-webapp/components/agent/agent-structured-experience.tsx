@@ -138,6 +138,7 @@ export function AgentStructuredExperienceView(props: {
   onDownloadDriveNotes?: () => void;
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
+  onFollowUpPrompt?: (prompt: string) => void;
   onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
 }) {
   if (!props.experience || typeof props.experience.type !== "string") {
@@ -166,6 +167,7 @@ function AgentStructuredExperienceBody({
   onDownloadDriveNotes,
   driveCompilation,
   onMailQuickAction,
+  onFollowUpPrompt,
   onA2uiSurfaceAction,
 }: {
   experience: AgentStructuredExperience;
@@ -180,9 +182,11 @@ function AgentStructuredExperienceBody({
   onDownloadDriveNotes?: () => void;
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
+  onFollowUpPrompt?: (prompt: string) => void;
   onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
 }) {
   const selectPerson = useContext(AgentPersonSelectionContext);
+  const followUp = onFollowUpPrompt ?? onMailQuickAction;
   switch (experience.type) {
     case "one.a2ui_surface.v1":
       return (
@@ -193,7 +197,7 @@ function AgentStructuredExperienceBody({
           financeActionOfferId={allowPortfolioUpload ? experience.surfaceId : undefined}
           onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
           onSurfaceAction={onA2uiSurfaceAction}
-          onFollowUpPrompt={onMailQuickAction}
+          onFollowUpPrompt={followUp}
           portfolioConversationId={conversationId ?? undefined}
         />
       );
@@ -205,11 +209,32 @@ function AgentStructuredExperienceBody({
       if (experience.section === "switch") {
         return <FinancePortfolioSwitchCard allowSwitch={allowPortfolioUpload && !experience.historical} />;
       }
-      return <FinancePortfolioCard section={experience.section} conversationId={conversationId} />;
+      return (
+        <FinancePortfolioCard
+          section={experience.section}
+          conversationId={conversationId}
+          defaultOpen={experience.section !== "sources"}
+          onFollowUpPrompt={followUp}
+        />
+      );
     case "one.finance_portfolio_upload.v1":
-      return <FinancePortfolioUploadCard offerId={experience.offerId} allowUpload={allowPortfolioUpload && !experience.historical} />;
+      return (
+        <FinancePortfolioUploadCard
+          offerId={experience.offerId}
+          allowUpload={allowPortfolioUpload && !experience.historical}
+          onFollowUpPrompt={followUp}
+        />
+      );
     case "one.finance_stock_preview.v1":
-      return <FinanceStockPreviewCard ticker={experience.ticker} allowStart={allowFinancePreviewStart} onConfirm={onConfirmFinanceAnalysis} />;
+      return (
+        <FinanceStockPreviewCard
+          ticker={experience.ticker}
+          allowStart={allowFinancePreviewStart}
+          defaultOpen={allowFinancePreviewStart}
+          onConfirm={onConfirmFinanceAnalysis}
+          onFollowUpPrompt={followUp}
+        />
+      );
     case "one.shared_with_me_card.v1":
       return <div className="space-y-3">
         {experience.cards.map((card) => (

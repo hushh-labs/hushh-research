@@ -20,7 +20,7 @@ def boundary(monkeypatch, active_account_lifecycle):
     from hushh_mcp.services import owner_placement_guard
 
     async def shared_fixture(_user_id):
-        return "shared"
+        return "hussh_pods"
 
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", shared_fixture)
     service = create_autospec(GoogleConnectionService, instance=True)

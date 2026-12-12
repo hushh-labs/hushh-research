@@ -399,6 +399,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
             )
             self._credential(bound.credential_id)
             if proposal["action"] in EMAIL_ACTIONS:
+                if require_access is not None:
+                    await require_access()
                 result = await self._deliver(token, proposal)
             else:
                 outcome = await self._apply(

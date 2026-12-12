@@ -2,15 +2,23 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { Search } from "@/components/icons";
 import { FinanceSharingHistoryAction } from "@/components/kai/sharing/finance-sharing-history-action";
 import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
 import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
+import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import { Button } from "@/lib/morphy-ux/button";
 
 const FinanceShareFlow = dynamic(() =>
   import("@/components/kai/sharing/finance-share-flow").then(module => module.FinanceShareFlow),
+);
+const AdvisorRequestFlow = dynamic(() =>
+  import("@/components/kai/advisor/advisor-request-flow").then(module => module.AdvisorRequestFlow),
+);
+const AdvisorWorkspace = dynamic(() =>
+  import("@/components/kai/advisor/advisor-workspace").then(module => module.AdvisorWorkspace),
 );
 
 export function FinanceShareProposal({ audience }: { audience: "connection" | "verified_advisor" | "received" }) {
@@ -33,10 +41,19 @@ function ShareEntry({
   const generation = useRef(0);
   const pending = useRef(false);
   const [loading, setLoading] = useState(false);
+  const [findingAdvisor, setFindingAdvisor] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<{
     model: ReturnType<typeof mapPortfolioToDashboardViewModel>;
     source: FinanceSource;
+  } | null>(null);
+  const [advisorMatch, setAdvisorMatch] = useState<{
+    context: FinanceShareContext;
+    source: FinanceSource;
+  } | null>(null);
+  const [activeRequestId, setActiveRequestId] = useState<{
+    id: string;
+    context: FinanceShareContext;
   } | null>(null);
   useEffect(() => () => { generation.current += 1; }, []);
 
@@ -71,22 +88,96 @@ function ShareEntry({
     }
   }
 
+  async function openAdvisorDiscovery() {
+    const context = capture();
+    if (!ready || !context?.isCurrent() || pending.current) return;
+    const request = ++generation.current;
+    const current = () => generation.current === request && context.isCurrent();
+    pending.current = true;
+    setError(null);
+    setFindingAdvisor(true);
+    try {
+      const saved = await KaiFinancialResourceService.readForAnswer(context, current);
+      if (!current()) return;
+      const resource = saved?.resource;
+      const kind = resource?.activeSource ?? "statement";
+      const source: FinanceSource = {
+        kind,
+        snapshotId: kind === "statement" ? (resource?.activeStatementSnapshotId ?? null) : null,
+      };
+      setAdvisorMatch({ context, source });
+    } catch {
+      if (current()) setError("Couldn’t open advisor discovery right now. Try again.");
+    } finally {
+      if (generation.current === request) {
+        pending.current = false;
+        setFindingAdvisor(false);
+      }
+    }
+  }
+
   const verifiedAdvisorsOnly = audience === "verified_advisor";
   return (
-    <div className="space-y-2">
-      <p className="ui-text-row-label-emphasized">Share portfolio</p>
+    <div className="space-y-2.5">
+      <div className="space-y-0.5">
+        <p className="ui-text-row-label-emphasized">
+          {verifiedAdvisorsOnly ? "Find & connect with a verified advisor" : "Share portfolio"}
+        </p>
+        {verifiedAdvisorsOnly ? (
+          <p className="ui-text-row-description text-muted-foreground">
+            Browse verified advisors across your connections, nearby by ZIP or location, or get personalized recommendations right from Chat.
+          </p>
+        ) : null}
+      </div>
       {ready ? (
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="standard" variant="blue" disabled={loading} onClick={() => void openShare()}>
+          {verifiedAdvisorsOnly ? (
+            <Button
+              type="button"
+              size="standard"
+              variant="blue"
+              disabled={findingAdvisor || loading}
+              onClick={() => void openAdvisorDiscovery()}
+            >
+              <Search aria-hidden="true" className="size-4" />
+              {findingAdvisor ? "Opening advisors…" : "Find & recommend advisor"}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="standard"
+            variant={verifiedAdvisorsOnly ? "muted" : "blue"}
+            disabled={loading || findingAdvisor}
+            onClick={() => void openShare()}
+          >
             {loading ? "Opening portfolio…" : verifiedAdvisorsOnly ? "Choose a verified advisor" : "Choose connections"}
           </Button>
           <FinanceSharingHistoryAction label="Manage sharing" hasPortfolio={false} />
         </div>
-      ) : <p className="ui-text-row-description">Unlock your vault to share a portfolio.</p>}
+      ) : <p className="ui-text-row-description">Unlock your vault to {verifiedAdvisorsOnly ? "match with or share a portfolio with an advisor" : "share a portfolio"}.</p>}
       {error ? <p role="status" className="ui-text-row-description">{error}</p> : null}
       {opened && ready ? (
         <FinanceShareFlow {...opened} open requireActiveSource verifiedAdvisorsOnly={verifiedAdvisorsOnly}
           onOpenChange={open => { if (!open) setOpened(null); }} />
+      ) : null}
+      {advisorMatch && ready ? (
+        <AdvisorRequestFlow
+          context={advisorMatch.context}
+          source={advisorMatch.source}
+          onClose={() => setAdvisorMatch(null)}
+          onSent={(requestId) => {
+            const ctx = advisorMatch.context;
+            setAdvisorMatch(null);
+            setActiveRequestId({ id: requestId, context: ctx });
+          }}
+        />
+      ) : null}
+      {activeRequestId && ready ? (
+        <AdvisorWorkspace
+          id={activeRequestId.id}
+          context={activeRequestId.context}
+          onClose={() => setActiveRequestId(null)}
+        />
       ) : null}
     </div>
   );

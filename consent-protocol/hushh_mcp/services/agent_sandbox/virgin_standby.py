@@ -305,6 +305,7 @@ class VirginStandbyRuntime:
                             ("OWNER_FEED_ED25519_PUBLIC_KEYS",),
                         ),
                         ("ios_connector_client_id", ("GOOGLE_IOS_CONNECTOR_CLIENT_ID",)),
+                        ("android_connector_client_id", ("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID",)),
                         (
                             "private_meeting_files_enabled",
                             ("ONE_PRIVATE_MEETING_FILES_ENABLED",),

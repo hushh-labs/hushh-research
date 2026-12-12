@@ -56,11 +56,20 @@ PRE_SI_REGISTERED_REDIRECT_URIS = (
     "https://api.hussh.ai/api/connectors/oauth/native/callback",
     "https://api.hussh.ai/api/connectors/google_drive/picker/native/callback",
 )
-REGISTERED_REDIRECT_URIS = (
+PRE_STAGE_REGISTERED_REDIRECT_URIS = (
     *PRE_SI_REGISTERED_REDIRECT_URIS,
     "https://one.hussh.si/one/profile/connectors/oauth/return",
     "https://api.hussh.si/api/connectors/oauth/native/callback",
     "https://api.hussh.si/api/connectors/google_drive/picker/native/callback",
+)
+REGISTERED_REDIRECT_URIS = (
+    *PRE_STAGE_REGISTERED_REDIRECT_URIS,
+    "https://stage.one.hussh.si/one/profile/connectors/oauth/return",
+    "https://stage.one.hussh.ai/one/profile/connectors/oauth/return",
+    "https://stage.api.hussh.si/api/connectors/oauth/native/callback",
+    "https://stage.api.hussh.ai/api/connectors/oauth/native/callback",
+    "https://stage.api.hussh.si/api/connectors/google_drive/picker/native/callback",
+    "https://stage.api.hussh.ai/api/connectors/google_drive/picker/native/callback",
 )
 
 _LOAD_CONNECTOR_SQL = text(
@@ -326,7 +335,11 @@ class DriveProdRegistryProvisioner:
                 action = "activated"
             elif any(
                 _row_matches_policy(row, require_active=False, redirect_uris=prior)
-                for prior in (LEGACY_REGISTERED_REDIRECT_URIS, PRE_SI_REGISTERED_REDIRECT_URIS)
+                for prior in (
+                    LEGACY_REGISTERED_REDIRECT_URIS,
+                    PRE_SI_REGISTERED_REDIRECT_URIS,
+                    PRE_STAGE_REGISTERED_REDIRECT_URIS,
+                )
             ):
                 connection.execute(
                     text(

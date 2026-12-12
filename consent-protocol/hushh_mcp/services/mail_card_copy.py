@@ -141,6 +141,32 @@ def sole_amount(text: str) -> str | None:
     return every[0] if len(every) == 1 else None
 
 
+def has_amount(text: str) -> bool:
+    """True when the text states a sum of money."""
+    return bool(_AMOUNT.search(text or ""))
+
+
+# What an amount leaves hanging once it is cut out ("Pay the invoice of" after "Rs. 5,750").
+_DANGLING_AMOUNT_TAIL = re.compile(
+    r"(?:\s+(?:of|for|worth|at|to|by|is|are|was|were|and|or|the|a|an))+\s*$", re.IGNORECASE
+)
+
+
+def without_amount(text: str) -> str:
+    """The text with every sum of money taken out and nothing left hanging, or "" when none is left.
+
+    Used when a mail names several sums: none of them can be said to be the one owed, so a title does
+    not carry one. The words around it are kept: "Pay the Acme invoice".
+    """
+    cut = _AMOUNT.sub(" ", text or "")
+    cut = " ".join(cut.split())
+    cut = _DANGLING_AMOUNT_TAIL.sub("", cut)
+    cut = cut.strip(" \t-–—:;,.")
+    if len(cut) < 3:
+        return ""
+    return cut[:1].upper() + cut[1:]
+
+
 def day_label(value: date) -> str:
     return f"{value.day} {value.strftime('%B')}"
 
@@ -197,13 +223,21 @@ def summary_is_finished(
     person: str,
     amounts: list[str],
     due: date | None,
+    no_amount: bool = False,
 ) -> bool:
     """The model's line says who asked, carries the stated amount and the stated date, and no relative day.
 
-    Each part is required only when the mail has it: a mail with no amount needs no amount.
+    Each part is required only when the mail has it: a mail with no amount needs no amount. When the mail
+    names several sums (`no_amount`), the line states none of them: it cannot say which one is owed.
     """
     text = " ".join((summary or "").split())
     if not text or len(text) > SUMMARY_MAX or has_relative_day(text):
+        return False
+    if no_amount and has_amount(text):
+        return False
+    # A line cut off by the model ("Acme asks you to pay Rs. 8,400 by") or left without its full stop
+    # is not a sentence: it is written again here from the verified parts.
+    if text[-1] not in ".!?" or _DANGLING_TAIL.search(text.rstrip(".!? ")):
         return False
     low = text.casefold()
     name = _first_name(person)
@@ -228,10 +262,11 @@ def finished_summary(
     due_label: str | None,
     amounts: list[str],
     term: str | None,
+    no_amount: bool = False,
 ) -> tuple[str, bool]:
     """The summary to show and whether it is the model's own (True) or written here (False)."""
     text = " ".join(str(proposed or "").split())
-    if summary_is_finished(text, person=person, amounts=amounts, due=due):
+    if summary_is_finished(text, person=person, amounts=amounts, due=due, no_amount=no_amount):
         return text, True
     return compose_summary(
         person=person, kind=kind, due_label=due_label, amounts=amounts, term=term

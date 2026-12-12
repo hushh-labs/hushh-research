@@ -11,7 +11,7 @@ import {
   type GoalStatus,
 } from "@/lib/goals/goal-model";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
-import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import { PkmWriteCoordinator, PkmWriteReviewConflict } from "@/lib/services/pkm-write-coordinator";
 import {
   buildTodo,
   TODO_LIST_PKM_DOMAIN,
@@ -19,7 +19,7 @@ import {
   type TodoWriteParams,
 } from "@/lib/services/todo-list-pkm-service";
 
-type GoalWriteParams = TodoWriteParams & { confirmedByUser: true };
+type GoalWriteParams = TodoWriteParams & { confirmedByUser: true; isCurrent?: () => boolean };
 type GoalEditParams = GoalWriteParams & { goalId: string; expectedRevision: number };
 export type GoalPlanInput = GoalInput & { taskIds: string[]; steps?: string[] };
 
@@ -67,6 +67,12 @@ function writeGoals(
     domain: TODO_LIST_PKM_DOMAIN,
     confirmation: { confirmedByUser: true, surface: "web", source: "one_goals_owner_confirmed" },
     idempotencyScope: `one_goals:${operationId}`,
+    ...(params.isCurrent && {
+      beforeEffect: async () => {
+        if (!params.isCurrent?.()) throw new DOMException("Session changed", "AbortError");
+      },
+      mayPublish: params.isCurrent,
+    }),
     build: ({ currentDomainData }) => {
       const goals = readGoals(currentDomainData);
       const next = mutate(goals, currentDomainData, now);
@@ -105,12 +111,14 @@ function writeGoals(
       };
     },
   }).then((saved) => {
-    if (projectedDomain) {
+    if (projectedDomain && saved.success) {
       const snapshot = projectedDomain;
       void import("@/lib/services/pod-goals-plan-sync")
-        .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
-          syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot }),
-        )
+        .then(({ syncGoalsPlanToPodCustodyBestEffort }) => {
+          if (!params.isCurrent || params.isCurrent()) {
+            return syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot });
+          }
+        })
         .catch(() => undefined);
     }
     return saved;
@@ -127,6 +135,7 @@ function editGoal(
     const current = goals.find((goal) => goal.id === goalId);
     if (!current || current.status === "deleted" ||
       !Number.isSafeInteger(expectedRevision) || current.revision !== expectedRevision) {
+      if (params.isCurrent) throw new PkmWriteReviewConflict("This goal changed. Refresh it before trying again.");
       throw new GoalContractError("goal_conflict");
     }
     const next = update(current, domain, now);
@@ -150,8 +159,12 @@ export const GoalsPkmService = {
     return { goals: readGoals(await loadDomain(params)) };
   },
 
-  async loadWorkspace(params: TodoWriteParams) {
-    const domain = await loadDomain(params);
+  async loadWorkspace(params: TodoWriteParams, options?: { fresh: true }) {
+    const domain = options?.fresh
+      ? (await PersonalKnowledgeModelService.loadDomainSnapshot({
+          ...params, domain: TODO_LIST_PKM_DOMAIN, force: true,
+        })).data
+      : await loadDomain(params);
     return { goals: readGoals(domain), tasks: readTodoListState(domain).tasks };
   },
 

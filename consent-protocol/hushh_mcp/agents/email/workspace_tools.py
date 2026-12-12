@@ -332,6 +332,18 @@ async def gmail_manage_drafts(
             )
 
         if act == "list_scheduled":
+            from hushh_mcp.runtime_settings import pod_mode  # noqa: PLC0415
+            from hushh_mcp.services.pod_owner_cloud import (  # noqa: PLC0415
+                personal_sandbox_workspace_runtime,
+            )
+
+            if pod_mode() or personal_sandbox_workspace_runtime():
+                return {
+                    "status": "ok",
+                    "count": 0,
+                    "scheduled_sends": [],
+                    "message": "Scheduled sends are not stored on the shared hub inside your private agent. Check Gmail Drafts instead.",
+                }
             delivery = get_gmail_delivery_service()
             rows = await delivery.list_scheduled_sends(
                 user_id=user_id, limit=max(1, min(int(limit), 20))
@@ -351,6 +363,16 @@ async def gmail_manage_drafts(
             return {"status": "ok", "count": len(items), "scheduled_sends": items}
 
         if act == "cancel_scheduled":
+            from hushh_mcp.runtime_settings import pod_mode  # noqa: PLC0415
+            from hushh_mcp.services.pod_owner_cloud import (  # noqa: PLC0415
+                personal_sandbox_workspace_runtime,
+            )
+
+            if pod_mode() or personal_sandbox_workspace_runtime():
+                return {
+                    "status": "unavailable",
+                    "message": "Scheduled hub sends are not used inside your private agent.",
+                }
             offered_sched = tool_context.state.get(_STATE_SCHEDULED_OFFER)
             if not isinstance(offered_sched, list) or not offered_sched:
                 return {

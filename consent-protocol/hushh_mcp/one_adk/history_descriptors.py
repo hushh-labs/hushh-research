@@ -15,7 +15,11 @@ from hushh_mcp.one_adk.history_projection import (
     _safe_turn_location_permission_descriptor,
     _safe_workspace_connector_setup_descriptor,
 )
-from hushh_mcp.one_adk.morphy_a2ui_toolset import native_a2ui_history_descriptors
+from hushh_mcp.one_adk.morphy_a2ui_toolset import (
+    A2UI_HISTORY_SURFACE_TYPE,
+    native_a2ui_history_descriptors,
+    sanitize_a2ui_surfaces_for_history,
+)
 from hushh_mcp.one_adk.output_privacy import public_text as _event_text
 from hushh_mcp.one_adk.queued_input import QUEUED_INPUT_KIND
 from hushh_mcp.one_adk.shared_with_me_card import (
@@ -631,6 +635,30 @@ def _safe_agent_history_metadata(
         or _bounded_text(getattr(event, "invocation_id", None), 128)
         or "event"
     )
+    if getattr(event, "author", None) == "one" and isinstance(
+        presentation.get("a2uiHistorySurfaces"), list
+    ):
+        for m_idx, msg in enumerate(
+            sanitize_a2ui_surfaces_for_history(
+                {"a2uiHistorySurfaces": presentation["a2uiHistorySurfaces"]}
+            )
+        ):
+            create = msg.get("createSurface") or {}
+            surface_id = str(create.get("surfaceId") or "surface")[:100]
+            card_id = f"{event_identity}:meta:a2ui:{m_idx}"
+            if card_id not in seen:
+                seen.add(card_id)
+                descriptors.append(
+                    {
+                        "id": card_id,
+                        "activityType": A2UI_HISTORY_SURFACE_TYPE,
+                        "content": {
+                            "type": A2UI_HISTORY_SURFACE_TYPE,
+                            "surfaceId": surface_id,
+                            "message": msg,
+                        },
+                    }
+                )
     for index, part in enumerate(getattr(getattr(event, "content", None), "parts", None) or []):
         a2ui_descriptors = (
             native_a2ui_history_descriptors(part) if getattr(event, "author", None) == "one" else []

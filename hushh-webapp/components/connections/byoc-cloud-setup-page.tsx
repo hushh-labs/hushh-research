@@ -193,8 +193,6 @@ function OwnerCloudSetupPage({
   const [hosted, setHosted] = useState<Awaited<
     ReturnType<typeof ApiService.selectHostedCloud>
   > | null>(null);
-  const [sharedChosen, setSharedChosen] = useState(false);
-  const [sharedSaving, setSharedSaving] = useState(false);
   const [hostingMode, setHostingMode] = useState<HostingMode | null>(null);
   // Lifecycle state and the hub's typed org-policy blocker, for the direct path.
   const [agentState, setAgentState] = useState<string | null>(null);
@@ -388,16 +386,13 @@ function OwnerCloudSetupPage({
   useEffect(() => {
     if (
       !ownerId ||
-      (hostingMode !== "shared" &&
-        (hostingMode !== "byoc" ||
-          ownerProvider === "azure" ||
-          agentState === "connecting" ||
-          agentState === "provisioning" ||
-          agentState === "failed"))
+      hostingMode !== "byoc" ||
+      ownerProvider === "azure" ||
+      agentState === "connecting" ||
+      agentState === "provisioning" ||
+      agentState === "failed"
     )
       return;
-    // A saved Shared choice cannot conceal an interrupted own-cloud setup.
-    if (hostingMode === "shared" && (!setupStatusReadOk || job !== null)) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -405,10 +400,6 @@ function OwnerCloudSetupPage({
           PreVaultUserStateService.getCachedBootstrapState(ownerId) ??
           (await PreVaultUserStateService.bootstrapState(ownerId));
         if (cancelled || !PreVaultUserStateService.hasOneCloudProject(state)) {
-          return;
-        }
-        if (hostingMode === "shared") {
-          setSharedChosen(true);
           return;
         }
         const suggestion = await ApiService.suggestByocProject();
@@ -500,8 +491,14 @@ function OwnerCloudSetupPage({
     setError(null);
     setHostedSaving(true);
     try {
+      const sandboxChoiceEnabled =
+        !["0", "false"].includes(
+          String(process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED ?? "")
+            .trim()
+            .toLowerCase(),
+        );
       if (
-        isPooledSandboxSwitchAvailable() &&
+        sandboxChoiceEnabled &&
         typeof ApiService.adoptPooledSandbox === "function"
       ) {
         const adopted = await ApiService.adoptPooledSandbox({
@@ -551,30 +548,6 @@ function OwnerCloudSetupPage({
     }
   }, [ownerCurrent, ownerId]);
 
-  const chooseShared = useCallback(async () => {
-    if (!ownerCurrent()) return;
-    setError(null);
-    setSharedSaving(true);
-    try {
-      const result = await ApiService.selectSharedHosting();
-      if (!ownerCurrent()) return;
-      setHostingMode(result.hostingMode);
-      setSharedChosen(true);
-      setJob(null); // a begun setup's intent is cleared by the choice
-      if (ownerId) {
-        await PreVaultUserStateService.bootstrapState(ownerId, {
-          force: true,
-        }).catch(() => undefined);
-      }
-    } catch {
-      setError(
-        "We could not switch you to Hussh Shared. Your existing setup is unchanged; refresh and try again.",
-      );
-    } finally {
-      setSharedSaving(false);
-    }
-  }, [ownerCurrent, ownerId]);
-
   // A durable connected project or a selected hosting mode completes this step.
   const byocAssignedConnecting =
     hostingMode === "byoc" &&
@@ -591,19 +564,14 @@ function OwnerCloudSetupPage({
       job.projectId === reservedProjectId,
   );
   const pooledSwitchAvailable = isPooledSandboxSwitchAvailable();
-  // Shared is the confirmed default when the server says so or this session chose it (outside cutover lanes).
-  const sharedConfirmed =
-    !pooledSwitchAvailable && (hostingMode === "shared" || sharedChosen);
-  const selectedHosting: HostingChoice | null =
-    choice ?? (sharedConfirmed ? "shared" : null);
+  const selectedHosting: HostingChoice | null = choice;
   const selectedSandboxHosting: HostingChoice = choice === "own" ? "own" : "hosted";
   const authorized =
     connectedBefore ||
     recordedReservedProject ||
     hostedChosen ||
-    (!pooledSwitchAvailable && sharedChosen && selectedHosting === "shared" && hostingMode === "shared" && job === null) ||
     (hostingMode === "hussh_pods" && !(pooledSwitchAvailable && choice === "own"));
-  const hostingSaving = saving || sharedSaving || hostedSaving || azureSignIn.starting || finalizingSetup;
+  const hostingSaving = saving || hostedSaving || azureSignIn.starting || finalizingSetup;
   // One alert, whichever cloud's authorization refused.
   const shownError = error ?? azureSignIn.error;
   // Azure is named only on a build where it can actually be chosen.
@@ -646,32 +614,25 @@ function OwnerCloudSetupPage({
         </Button>
       </div>
     ) : null;
-  // The one commit under the cards. Shared keeps its two ids: the confirm on a
-  // confirmed Shared state, and the plain pick where Shared is not yet the default.
+  const sandboxChoiceEnabled =
+    !["0", "false"].includes(
+      String(process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED ?? "")
+        .trim()
+        .toLowerCase(),
+    );
   const hostingCommit =
-    selectedHosting === "shared" && !pooledSwitchAvailable
+    selectedHosting === "hosted" && (!hostedUnderMaintenance || sandboxChoiceEnabled)
       ? {
-          label: sharedChosen
-            ? "Hussh Shared selected"
-            : sharedSaving
-              ? "Saving…"
-              : "Continue with Hussh Shared",
-          onClick: () => void chooseShared(),
-          disabled: sharedSaving || sharedChosen,
-          testId: sharedConfirmed ? "cloud-tier-shared-continue" : "cloud-tier-shared",
+          label: hostedSaving
+            ? "Setting that up…"
+            : sandboxChoiceEnabled
+              ? "Start Hussh Confidential Sandbox"
+              : "Set up Hussh Pods",
+          onClick: () => void chooseHosted(),
+          disabled: hostedSaving,
+          testId: "cloud-tier-hosted-continue",
         }
-      : selectedHosting === "hosted" && !hostedUnderMaintenance
-        ? {
-            label: hostedSaving
-              ? "Setting that up…"
-              : pooledSwitchAvailable
-                ? "Start Hussh Confidential Sandbox"
-                : "Set up Hussh Pods",
-            onClick: () => void chooseHosted(),
-            disabled: hostedSaving,
-            testId: "cloud-tier-hosted-continue",
-          }
-        : null;
+      : null;
 
   // Guard mid-provisioning / mid-save transitions so accidental Back taps or
   // edge swipes cannot strand the owner before hosting placement commits.
@@ -931,10 +892,7 @@ function OwnerCloudSetupPage({
         ) : null}
         {hostingStatusChecked && !ownCloudAvailable && hostingMode !== "unknown" ? (
           <p role="status" className="text-sm text-[var(--app-text-secondary)]" data-testid="byoc-setup-unavailable">
-            Cloud setup is unavailable in this environment. Your existing setup is unchanged.
-            {!pooledSwitchAvailable && (hostingMode === "shared" || hostingMode === "unplaced")
-              ? " You can continue with Hussh Shared."
-              : " Your saved progress is kept."}
+            Cloud setup is unavailable in this environment. Your existing setup is unchanged. Your saved progress is kept.
           </p>
         ) : null}
         {reservedProjectId && job && job.projectId !== reservedProjectId ? (
@@ -990,11 +948,10 @@ function OwnerCloudSetupPage({
         ) : consentIntent && !authorized ? (
           <ConsentPendingCard
             entry={consentIntent}
-            busy={saving || azureSignIn.starting || sharedSaving || hostedSaving}
+            busy={saving || azureSignIn.starting || hostedSaving}
             onContinue={!ownCloudAvailable ? null : consentIntent.provider === "azure" ? () => void startAzureSetup()
               : consentIntent.project ? () => void handleProjectNamed(consentIntent.project) : null}
-            onChooseShared={pooledSwitchAvailable ? null : () => void chooseShared()}
-            onChooseSandbox={pooledSwitchAvailable ? () => void chooseHosted() : null}
+            onChooseSandbox={sandboxChoiceEnabled ? () => void chooseHosted() : null}
           />
         ) : (!checked || !hostingStatusChecked) && !checkTimedOut && !authorized ? (
           <p
@@ -1315,14 +1272,14 @@ function OwnerCloudSetupPage({
           // below it, so nothing is committed by a tap or an arrow key alone.
           <div
             className="space-y-4"
-            data-testid={sharedConfirmed ? "shared-hosting-selected" : "cloud-tier-choice"}
+            data-testid="cloud-tier-choice"
           >
             <HostingChoiceCards
               label="Where your agent runs"
               options={hostingOptions}
               value={selectedHosting}
               onChange={setChoice}
-              busy={sharedSaving || hostedSaving}
+              busy={hostedSaving}
             />
             {selectedHosting === "own" && ownCloudAvailable ? (
               <OwnerCloudProviderChoice

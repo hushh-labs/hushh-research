@@ -31,7 +31,7 @@ export async function ownerRequiresByocIsolation(): Promise<boolean> {
       const { ApiService } = await import("@/lib/services/api-service");
       if (typeof ApiService?.getPersonalAgentStatus !== "function") return true;
       const status = await ApiService.getPersonalAgentStatus();
-      if (status?.hostingMode === "hussh_pods" || status?.hostingMode === "shared") {
+      if (status?.hostingMode === "hussh_pods") {
         return false;
       }
     } catch {

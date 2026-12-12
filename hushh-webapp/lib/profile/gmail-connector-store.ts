@@ -17,6 +17,7 @@ import {
   sanitizeGmailUserMessage,
 } from "@/lib/profile/mail-flow";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
+import { knownConnectorCustody } from "@/lib/one/connector-custody";
 
 const STORAGE_KEY = "kai_gmail_connector_cache_v1";
 const STATUS_TTL_MS = 5 * 60 * 1000;
@@ -1398,6 +1399,22 @@ export function useGmailConnectorStatus(
     void refreshStatus({ force: false });
   }, [enabled, normalizedUserId, refreshKey, refreshStatus]);
 
+  useEffect(() => {
+    if (!enabled || !normalizedUserId || typeof window === "undefined") return;
+    const onPrivateGrantsChanged = (event: Event) => {
+      if (knownConnectorCustody(normalizedUserId) === true) return;
+      const detail = (event as CustomEvent<{ connector?: string }>).detail;
+      if (detail?.connector && detail.connector !== "gmail") return;
+      void refreshStatus({ force: true });
+    };
+    window.addEventListener("one:private-mail-grants-changed", onPrivateGrantsChanged);
+    window.addEventListener("one:private-google-connector-changed", onPrivateGrantsChanged);
+    return () => {
+      window.removeEventListener("one:private-mail-grants-changed", onPrivateGrantsChanged);
+      window.removeEventListener("one:private-google-connector-changed", onPrivateGrantsChanged);
+    };
+  }, [enabled, normalizedUserId, refreshStatus]);
+
   const presentation = useMemo(
     () =>
       resolveGmailConnectionPresentation({
@@ -1447,4 +1464,34 @@ if (typeof window !== "undefined") {
   for (const [userId, entry] of Object.entries(hydrated)) {
     entries.set(userId, entry);
   }
+  const invalidatePrivateGmailCache = (event: Event) => {
+    const detail = (event as CustomEvent<{ connector?: string }>).detail;
+    if (detail?.connector && detail.connector !== "gmail") return;
+    let mutated = false;
+    for (const [uid, entry] of entries.entries()) {
+      entries.set(uid, {
+        ...entry,
+        statusFetchedAt: null,
+        statusRetryNotBefore: null,
+      });
+      connectorViewCache.delete(uid);
+      mutated = true;
+    }
+    if (mutated) {
+      try {
+        setSessionItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            version: 1,
+            entries: Object.fromEntries(entries.entries()),
+          } satisfies PersistedGmailConnectorState),
+        );
+      } catch {
+        // Ignore session storage errors.
+      }
+      emit();
+    }
+  };
+  window.addEventListener("one:private-mail-grants-changed", invalidatePrivateGmailCache);
+  window.addEventListener("one:private-google-connector-changed", invalidatePrivateGmailCache);
 }

@@ -17,10 +17,8 @@ owner's projection, model credential or consent grant elsewhere.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
-from collections.abc import Mapping
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request
@@ -35,7 +33,7 @@ from api.routes.one.pod_memory_provider_grant import (
     router as memory_provider_grant_router,
 )
 from hushh_mcp.constants import ConsentScope
-from hushh_mcp.runtime_settings import personal_agent_enabled, pod_data_door_enabled
+from hushh_mcp.runtime_settings import personal_agent_enabled
 from hushh_mcp.services.compute_backend import is_owner_cloud_target
 from hushh_mcp.services.owner_placement_guard import hub_content_firebase
 from hushh_mcp.services.personal_agent_grant_service import PersonalAgentDisabledError
@@ -459,47 +457,14 @@ def _not_ready(status: str) -> HTTPException:
     )
 
 
-_STANDING_DATA_DOORS: tuple[tuple[str, ConsentScope, str, str], ...] = (
-    (
-        "marketplace",
-        ConsentScope.CAP_PKM_MARKETPLACE_VIEW,
-        "marketplace_view",
-        "Read publication metadata and potential marketplace earnings",
-    ),
-    (
-        "nav",
-        ConsentScope.AGENT_NAV_REVIEW,
-        "nav_review",
-        "Review your active and previous consent grants",
-    ),
-    (
-        "email",
-        ConsentScope.CAP_EMAIL_INBOX_VIEW,
-        "email_inbox_view",
-        "Read a summary of your inbox to answer email questions",
-    ),
-    (
-        "calendar",
-        ConsentScope.CAP_CALENDAR_EVENTS_VIEW,
-        "calendar_events_view",
-        "Read your upcoming calendar events to answer schedule questions",
-    ),
-    (
-        ConsentScope.CAP_LOCATION_LIVE_SHARE.value,
-        ConsentScope.CAP_LOCATION_LIVE_SHARE,
-        "location_live_share",
-        "Propose a public location link for your confirmation",
-    ),
-)
-
-
 async def issue_pod_data_door_grants(
     user_id: str,
     *,
     door_grants: Any = None,
     observed_row: dict[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Separate invocation/read grants shared by text and Live pod transports."""
+    """Hub data-door couriers are retired with Shared Hosting; Private Pods return empty."""
+    _ = door_grants
     if observed_row is not None:
         from hushh_mcp.services.personal_agent_hosting import resolve_observed_hosting_mode
 
@@ -512,68 +477,7 @@ async def issue_pod_data_door_grants(
         mode = await get_owner_hosting_mode(user_id)
     if mode in {"byoc", "pending", "unplaced", "hussh_pods"}:
         return {}
-    if mode != "shared":
-        raise HTTPException(503, detail={"code": "AGENT_HOSTING_UNAVAILABLE"})
-
-    door_enabled = bool(pod_data_door_enabled())
-    from hushh_mcp.services.personal_agent_grant_service import (
-        PersonalAgentGrantService,
-        get_cached_standing_door_grants,
-        set_cached_standing_door_grants,
-    )
-
-    if door_grants is None:
-        cached = get_cached_standing_door_grants(user_id, door_enabled=door_enabled)
-        if cached is not None:
-            return {str(k): str(v) for k, v in cached.items()}
-
-    service = PersonalAgentGrantService()
-    tasks: list[tuple[str, Any]] = [
-        (
-            "invoke",
-            service.issue_or_reuse_standing_scope(
-                user_id,
-                scope=ConsentScope.CAP_ONE_INVOKE,
-                grant_kind="one_invoke",
-                scope_description="Delegate your requests to the private agent's shared specialists",
-            ),
-        )
-    ]
-    if door_enabled:
-        door_issuer = door_grants or service.issue_or_reuse_standing_location_view
-        tasks.append(("location", door_issuer(user_id)))
-        for door_key, scope, grant_kind, scope_description in _STANDING_DATA_DOORS:
-            tasks.append(
-                (
-                    door_key,
-                    service.issue_or_reuse_standing_scope(
-                        user_id,
-                        scope=scope,
-                        grant_kind=grant_kind,
-                        scope_description=scope_description,
-                    ),
-                )
-            )
-
-    results = await asyncio.gather(*(coro for _, coro in tasks), return_exceptions=True)
-    data_door_grants: dict[str, str] = {}
-    for (door_key, _), outcome in zip(tasks, results, strict=True):
-        if isinstance(outcome, BaseException):
-            logger.info(
-                "pod_relay.data_door_grant_skipped door=%s %s",
-                door_key,
-                type(outcome).__name__,
-            )
-            continue
-        if not isinstance(outcome, Mapping):
-            continue
-        token = str(outcome.get("token") or "")
-        if token:
-            data_door_grants[door_key] = token
-
-    if door_grants is None and data_door_grants:
-        set_cached_standing_door_grants(user_id, door_enabled=door_enabled, grants=data_door_grants)
-    return data_door_grants
+    raise HTTPException(503, detail={"code": "AGENT_HOSTING_UNAVAILABLE"})
 
 
 async def relay_pod_turn(

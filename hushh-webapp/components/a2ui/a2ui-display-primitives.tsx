@@ -43,6 +43,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  humanizeA2uiCellValue,
+  humanizeA2uiCopy,
+  humanizeA2uiKeyLabel,
+  humanizeA2uiStatusLabel,
+} from "@/lib/a2ui/humanize-a2ui";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
 import { SurfaceDataTableShell } from "@/components/app-ui/surfaces";
@@ -161,7 +167,7 @@ function SurfaceTable({
                       numericCols[columnIndex] && "text-right font-semibold",
                     )}
                   >
-                    {cell ?? "Unavailable"}
+                    {humanizeA2uiCellValue(cell)}
                   </TableCell>
                 ))}
               </TableRow>
@@ -192,7 +198,8 @@ export function renderA2uiDisplayPrimitive(
 ): React.ReactNode | undefined {
   switch (node.component) {
     case "TextBlock": {
-      const text = readA2uiString(surface, node.text);
+      const rawText = readA2uiString(surface, node.text);
+      const text = node.emphasis === "code" ? rawText : humanizeA2uiCopy(rawText);
       if (text === null) return null;
       const roleClasses = node.semanticRole
         ? resolveSemanticRoleClasses(node.semanticRole).glyph
@@ -225,7 +232,7 @@ export function renderA2uiDisplayPrimitive(
       );
     }
     case "KeyValueList": {
-      const title = readA2uiString(surface, node.title);
+      const title = humanizeA2uiCopy(readA2uiString(surface, node.title));
       // Quiet Precision standard: flat single-layer <dl>, zero nested bordered box,
       // and zero forced single-line ellipsis truncation on money, dates, or questions.
       return (
@@ -237,14 +244,15 @@ export function renderA2uiDisplayPrimitive(
           ) : null}
           <dl className="min-w-0 divide-y divide-[color:var(--app-separator)]/55 border-y border-[color:var(--app-separator)]/45">
             {node.rows.map((row, index) => {
-              const val = readA2uiString(surface, row.value) ?? "";
-              const desc = readA2uiString(surface, row.description) ?? undefined;
+              const rowLabel = humanizeA2uiKeyLabel(row.label);
+              const val = humanizeA2uiCellValue(readA2uiString(surface, row.value) ?? "");
+              const desc = humanizeA2uiCopy(readA2uiString(surface, row.description)) ?? undefined;
               const roleClasses = row.semanticRole
                 ? resolveSemanticRoleClasses(row.semanticRole).glyph
                 : undefined;
               const isCompactInline =
                 val.length <= 18 &&
-                row.label.length <= 16 &&
+                rowLabel.length <= 16 &&
                 !val.includes("\n") &&
                 !desc;
               if (!isCompactInline) {
@@ -255,7 +263,7 @@ export function renderA2uiDisplayPrimitive(
                     className="min-w-0 space-y-1.5 py-3 first:pt-2.5 last:pb-2.5"
                   >
                     <dt className="text-[12px] font-normal leading-[1.35] text-muted-foreground">
-                      {row.label}
+                      {rowLabel}
                     </dt>
                     <dd
                       className={cn(
@@ -280,7 +288,7 @@ export function renderA2uiDisplayPrimitive(
                   className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5"
                 >
                   <dt className="shrink-0 text-[13px] font-normal leading-[1.35] text-muted-foreground">
-                    {row.label}
+                    {rowLabel}
                   </dt>
                   <dd
                     className={cn(
@@ -340,8 +348,9 @@ export function renderA2uiDisplayPrimitive(
       );
     }
     case "StatusBadge": {
-      const label = readA2uiString(surface, node.label);
-      if (label === null) return null;
+      const rawLabel = readA2uiString(surface, node.label);
+      if (rawLabel === null) return null;
+      const label = humanizeA2uiStatusLabel(rawLabel);
       const role = resolveSemanticRoleClasses(node.semanticRole);
       return (
         <Badge
@@ -550,8 +559,8 @@ export function renderA2uiDisplayPrimitive(
           className={cn("grid gap-3", gridColsClass)}
         >
           {node.items.map((item, idx) => {
-            const val = readA2uiString(surface, item.value) ?? "";
-            const delta = readA2uiString(surface, item.delta);
+            const val = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
+            const delta = humanizeA2uiCopy(readA2uiString(surface, item.delta));
             const role = item.semanticRole ? resolveSemanticRoleClasses(item.semanticRole) : null;
             return (
               <div
@@ -559,7 +568,7 @@ export function renderA2uiDisplayPrimitive(
                 className="min-w-0 rounded-[12px] bg-foreground/[0.03] p-3.5 dark:bg-white/[0.04]"
               >
                 <p className="text-[12px] font-normal leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
-                  {item.label}
+                  {humanizeA2uiKeyLabel(item.label)}
                 </p>
                 <div className="mt-1.5 text-[20px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums [overflow-wrap:anywhere]">
                   {val}
@@ -685,8 +694,12 @@ export function renderA2uiDisplayPrimitive(
       return bars ? <A2uiBars label={label} unit={node.unit} bars={bars} /> : null;
     }
     case "LivePreviewFrame": {
-      const title = readA2uiString(surface, node.title) ?? "Confidential Browser";
-      const statusText = readA2uiString(surface, node.statusText);
+      const title = humanizeA2uiCopy(readA2uiString(surface, node.title)) ?? "Private Browser";
+      const statusText = humanizeA2uiCopy(readA2uiString(surface, node.statusText));
+      const originLabel =
+        node.origin && !node.origin.includes("sandbox.local")
+          ? humanizeA2uiCopy(node.origin) ?? node.origin
+          : "Private session";
       const phaseRole = resolveSemanticRoleClasses(
         node.phase === "completed"
           ? "success"
@@ -716,7 +729,7 @@ export function renderA2uiDisplayPrimitive(
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[color:var(--app-card-border-standard)] bg-background/80 px-2.5 py-0.5 text-[11px] text-muted-foreground">
                   <Globe className="size-3 shrink-0" />
-                  <span className="truncate">{node.origin ?? "Isolated gVisor Sandbox"}</span>
+                  <span className="truncate">{originLabel}</span>
                 </span>
                 <Badge
                   variant="outline"
