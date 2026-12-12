@@ -14,7 +14,7 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { KaiFlow, type FlowState } from "@/components/kai/kai-flow";
+import type { FlowState } from "@/components/kai/kai-flow";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
@@ -32,6 +32,17 @@ import { resetKaiBottomChromeVisibility } from "@/lib/navigation/kai-bottom-chro
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import marketBriefingStyles from "@/components/kai/shared/market-briefing.module.css";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
+
+const LazyKaiFlow = dynamic(
+  () => import("@/components/kai/kai-flow").then((mod) => mod.KaiFlow),
+  {
+    loading: () => (
+      <div className="flex min-h-64 w-full items-center justify-center">
+        <HushhLoader variant="inline" label="Loading portfolio workspace..." />
+      </div>
+    ),
+  },
+);
 
 const LazyKaiAnalysisPageContent = dynamic(
   () => import("@/app/one/kai/analysis/page").then((mod) => mod.KaiAnalysisPageContent),
@@ -56,24 +67,31 @@ export function KaiMarketHubPage() {
   const searchParams = useSearchParams();
   const nativeFrame = useRef<HTMLDivElement | null>(null);
   const [initialized, setInitialized] = useState(false);
-  const [flowState, setFlowState] = useState<FlowState>("checking");
-
   const activeTab = resolveRegisteredTopShellTabValue(
     FINANCE_TAB_DEFINITION,
     searchParams.get(FINANCE_TAB_DEFINITION.queryParam),
   ) as PortfolioTab;
+  const [flowState, setFlowState] = useState<FlowState>(
+    activeTab === "portfolio" ? "checking" : "dashboard",
+  );
   const [visibleTab, setVisibleTab] = useState<PortfolioTab>(activeTab);
+  const [portfolioMounted, setPortfolioMounted] = useState<boolean>(activeTab === "portfolio");
   const [analysisMounted, setAnalysisMounted] = useState<boolean>(activeTab === "analysis");
 
   useEffect(() => {
+    if (visibleTab === "portfolio" || activeTab === "portfolio") {
+      setPortfolioMounted(true);
+    }
     if (visibleTab === "analysis" || activeTab === "analysis") {
       setAnalysisMounted(true);
-      return;
     }
-    if (analysisMounted || typeof window === "undefined") return;
-    const idleTimer = window.setTimeout(() => setAnalysisMounted(true), 1200);
+    if ((portfolioMounted && analysisMounted) || typeof window === "undefined") return;
+    const idleTimer = window.setTimeout(() => {
+      setPortfolioMounted(true);
+      setAnalysisMounted(true);
+    }, 1200);
     return () => window.clearTimeout(idleTimer);
-  }, [activeTab, analysisMounted, visibleTab]);
+  }, [activeTab, analysisMounted, portfolioMounted, visibleTab]);
 
   // The tab this page last asked the router for. A soft navigation reaches
   // `useSearchParams` a round trip AFTER the pane has moved, so `activeTab`
@@ -209,12 +227,14 @@ export function KaiMarketHubPage() {
         </div>
         <div className={`mx-auto w-full ${financeStyles.workspace}`}>
           <AppPageContentRegion>
-            <KaiFlow
-              userId={userId}
-              mode="dashboard"
-              vaultOwnerToken={vaultOwnerToken ?? ""}
-              onStateChange={setFlowState}
-            />
+            {portfolioMounted ? (
+              <LazyKaiFlow
+                userId={userId}
+                mode="dashboard"
+                vaultOwnerToken={vaultOwnerToken ?? ""}
+                onStateChange={setFlowState}
+              />
+            ) : null}
           </AppPageContentRegion>
         </div>
         <div className={`mx-auto w-full ${financeStyles.workspace}`}>

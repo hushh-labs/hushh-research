@@ -290,11 +290,20 @@ def test_one_root_carries_direct_market_tools_and_typed_chat_finance_avoids_voic
     root_tool_names = {
         getattr(t, "name", getattr(t, "__name__", type(t).__name__)) for t in one_agent.tools
     }
-    assert {"get_market_quotes", "get_ticker_news"} <= root_tool_names
+    assert {"get_market_quotes", "get_ticker_news", "get_cached_stock_verdict"} <= root_tool_names
 
-    typed_ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    typed_ctx = SimpleNamespace(
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            "hussh:user_id": "owner-1",
+        }
+    )
     typed_instr = agent_tree._finance_runtime_instruction(typed_ctx)
     assert "ignore the 40-word spoken limit above" in typed_instr
+
+    one_typed_instr = agent_tree._one_runtime_instruction(typed_ctx)
+    assert "LIVE MARKET & STOCK RESEARCH" in one_typed_instr
+    assert "get_cached_stock_verdict" in one_typed_instr
 
     voice_ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
     voice_instr = agent_tree._finance_runtime_instruction(voice_ctx)

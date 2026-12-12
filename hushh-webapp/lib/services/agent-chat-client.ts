@@ -763,6 +763,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Reading recent stock headlines.",
     activity: "Reading stock headlines",
   },
+  get_cached_stock_verdict: {
+    label: "Stock verdict",
+    message: "Checking stock thesis and valuation.",
+    activity: "Checking stock verdict",
+  },
   wallet: {
     label: "Wallet",
     message: "Checking your wallet.",
