@@ -52,8 +52,12 @@ export function GmailWorkspaceNavigation({
   );
 }
 
-/** The existing workspace owner handles taps and drags through one selection.
- * Retained inactive panes are inert and cannot publish voice actions. */
+/**
+ * The tabs change only when a tab is tapped, as in Calendar. A finger or mouse dragged sideways across a pane never
+ * turns the page: selecting text to copy it used to slide the whole screen to the next tab, and a row that is held and
+ * moved to keep or remove it needs that sideways drag for itself. Retained inactive panes are inert and cannot publish
+ * voice actions.
+ */
 export function GmailWorkspacePanels({
   value,
   onValueChange,
@@ -65,6 +69,7 @@ export function GmailWorkspacePanels({
 }) {
   return (
     <SwipeViews
+      disabled
       options={OPTIONS}
       tabSetId={TAB_SET_ID}
       activeValue={gmailWorkspaceTab(value)}
