@@ -20,6 +20,13 @@ get_secret() {
   gcloud secrets versions access latest --secret="$1" --project="$PROJECT_ID" 2>/dev/null || true
 }
 
+trim_ws() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
 require_value() {
   local name="$1"
   local value="$2"
@@ -54,9 +61,9 @@ FB_STORAGE="$(get_secret NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET)"; require_value NE
 FB_SENDER="$(get_secret NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID)"; require_value NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID "$FB_SENDER"
 FB_APP_ID="$(get_secret NEXT_PUBLIC_FIREBASE_APP_ID)"; require_value NEXT_PUBLIC_FIREBASE_APP_ID "$FB_APP_ID"
 FB_VAPID="$(get_secret NEXT_PUBLIC_FIREBASE_VAPID_KEY)"; require_value NEXT_PUBLIC_FIREBASE_VAPID_KEY "$FB_VAPID"
-FB_MEASUREMENT="$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
-[[ -n "$FB_MEASUREMENT" ]] || FB_MEASUREMENT="$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT)"
-[[ -n "$FB_MEASUREMENT" ]] || FB_MEASUREMENT="$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING)"
+FB_MEASUREMENT="$(trim_ws "$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT)")"
+[[ -n "$FB_MEASUREMENT" ]] || FB_MEASUREMENT="$(trim_ws "$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING)")"
+[[ -n "$FB_MEASUREMENT" ]] || FB_MEASUREMENT="$(trim_ws "$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)")"
 MAPS_IOS_KEY="$(get_secret NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY)"
 MAPS_BROWSER_KEY="$(get_secret NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"
 require_value NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY "$MAPS_IOS_KEY"
