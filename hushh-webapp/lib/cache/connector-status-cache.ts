@@ -13,10 +13,14 @@
  */
 
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
-import { privateGoogleStatus } from "@/lib/services/private-google-connections";
+import {
+  PRIVATE_GOOGLE_CONNECTOR_CHANGED,
+  PRIVATE_MAIL_GRANTS_CHANGED,
+  privateGoogleStatus,
+} from "@/lib/services/private-google-connections";
 
-const PRIVATE_GOOGLE_CONNECTOR_CHANGED_EVENT = "private-google-connector-changed";
-const PRIVATE_MAIL_GRANTS_CHANGED_EVENT = "private-mail-grants-changed";
+const PRIVATE_GOOGLE_CONNECTOR_CHANGED_EVENT = PRIVATE_GOOGLE_CONNECTOR_CHANGED;
+const PRIVATE_MAIL_GRANTS_CHANGED_EVENT = PRIVATE_MAIL_GRANTS_CHANGED;
 import { GOOGLE_CONNECTORS, type GoogleConnector } from "@/lib/one/connector-credential-seal";
 import {
   isVaultSessionEpochCurrent,

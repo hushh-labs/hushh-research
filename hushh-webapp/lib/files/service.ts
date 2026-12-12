@@ -249,6 +249,32 @@ function notifyPodFilesUpdated(operation: string): void {
   }
 }
 
+function wikiAutoSaveExplicitOptOutKey(owner: string | null): string | null {
+  return owner ? `hussh:wiki-autosave-explicit:${owner}` : null;
+}
+
+export function isWikiAutoSaveExplicitlyOptedOut(owner: string | null): boolean {
+  if (typeof window === "undefined") return false;
+  const key = wikiAutoSaveExplicitOptOutKey(owner);
+  if (!key) return false;
+  try {
+    return window.localStorage.getItem(key) === "0";
+  } catch {
+    return false;
+  }
+}
+
+export function recordWikiAutoSaveExplicitChoice(owner: string | null, enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  const key = wikiAutoSaveExplicitOptOutKey(owner);
+  if (!key) return;
+  try {
+    window.localStorage.setItem(key, enabled ? "1" : "0");
+  } catch {
+    // Ignore storage quota / private browsing errors
+  }
+}
+
 export const FilesService = {
   entry: (fileId: string, signal?: AbortSignal) =>
     json<FileEntry>(
@@ -615,12 +641,29 @@ export const FilesService = {
   },
   sharedWiki: () => sharedWikiLibrary(),
   wikiOverview: async (signal?: AbortSignal): Promise<WikiOverview> => {
-    const raw = await json<WikiOverview>(
+    let raw = await json<WikiOverview>(
       "wiki/overview",
       undefined,
       "GET",
       signal,
     );
+    const owner = filesCacheOwner();
+    // Auto-save is enabled by default for every owner who has not explicitly turned it off.
+    if (!raw.captureOptIn && !isWikiAutoSaveExplicitlyOptedOut(owner)) {
+      try {
+        const opted = await json<{ captureOptIn: boolean }>(
+          "wiki/opt-in",
+          { enabled: true },
+          "POST",
+          signal,
+        );
+        if (opted.captureOptIn) {
+          raw = { ...raw, captureOptIn: true };
+        }
+      } catch {
+        // Non-fatal if pod is read-only or waking
+      }
+    }
     const access = activeFilesAccess();
     for (const c of raw.candidateReceipts) {
       latestCandidateHints.set(c.receiptId, c);
@@ -686,13 +729,15 @@ export const FilesService = {
     return detail;
   },
   wikiSetOptIn: async (enabled: boolean, signal?: AbortSignal) => {
+    const owner = filesCacheOwner();
+    recordWikiAutoSaveExplicitChoice(owner, enabled);
     const res = await json<{ captureOptIn: boolean }>(
       "wiki/opt-in",
       { enabled },
       "POST",
       signal,
     );
-    invalidateFilesMutationCache(filesCacheOwner());
+    invalidateFilesMutationCache(owner);
     return res;
   },
   wikiSavePage: async (

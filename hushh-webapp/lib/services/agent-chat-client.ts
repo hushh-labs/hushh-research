@@ -2324,7 +2324,12 @@ async function streamAgentChatAttempt(input: {
     initialMessages: input.resumeMcpReview ? [] : [{
       id: input.messageId || crypto.randomUUID(),
       role: "user",
-      content: buildAgentUserMessageContent(input.message, input.attachments),
+      content: buildAgentUserMessageContent(
+        input.message.trim() || (input.attachments?.length ? input.message : input.mediaAttachments?.length
+          ? `Attached ${input.mediaAttachments.length} file(s): ${input.mediaAttachments.map((a) => a.name).join(", ")}`
+          : input.message),
+        input.attachments,
+      ),
     }],
     fetch: (_url, init) => liveness.fetch(init),
   });

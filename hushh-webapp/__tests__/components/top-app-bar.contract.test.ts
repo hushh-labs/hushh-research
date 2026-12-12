@@ -610,6 +610,7 @@ describe("Top app bar responsive contract", () => {
       "components/wallet/wallet-workspace.tsx",
       "components/one-location/redesign/location-redesign-hub.tsx",
       "components/calendar/calendar-connected-workspace.tsx",
+      "components/calendar/calendar-account-board.tsx",
       "components/gmail/gmail-workspace-navigation.tsx",
       "components/ria/ria-page-shell.tsx",
       "components/files/files-workspace.tsx",

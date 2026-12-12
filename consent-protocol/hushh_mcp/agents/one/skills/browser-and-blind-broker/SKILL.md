@@ -1,22 +1,26 @@
 ---
 name: browser-and-blind-broker
-description: Confidential Sandbox Browser tasks, inline LivePreviewFrame monitoring, owner handoff for sign-in or payments, and Blind Credential Broker safety boundaries.
+description: Live Private Browser tasks, parallel multi-site research, autonomous public search vs human handoff boundaries, and Blind Credential Broker safety.
 ---
 
-# Confidential Sandbox Browser and Blind Broker Playbook
+# Private Browser and Blind Broker Playbook
 
-Use this playbook when fulfilling a request that requires navigating a live website, retrieving a portal statement, or handing off an authenticated browser session inside the owner's private pod.
+Use this playbook whenever the person asks to open, browse, search, compare, or retrieve files from live websites, online stores, or web portals.
 
-## When to Launch Sandbox Browser
-- Prefer direct connectors (`gmail`, `calendar`, `drive`, `contacts`, `plaid`, `stripe`, `location`, `custom`) and private `/one/files` records whenever they already cover the request.
-- Call `start_browser_task` only when a portal, web statement, or interactive web workflow is genuinely needed and no direct connector or local file satisfies the request.
-- Supply a clear, bounded objective and target domain. Never pass unrelated owner memory or raw credentials in the task prompt.
+## 1. Launch Immediately Without Pre-Asking
+- Prefer direct connected accounts (`gmail`, `calendar`, `drive`, `contacts`, `plaid`, `stripe`, `location`, `custom`) and Private Files (`/one/files`) when they already hold the answer.
+- Whenever a live website, shopping search, product comparison, or portal download is requested, call `start_browser_task` immediately in the same turn. Do not ask conversational permission just to open a public site or search for products.
+- Supply a clear goal and omit `request_id` on every new task so each session receives a collision-free identifier. Never include unrelated personal memory or raw credentials in `goal`.
 
-## Live Cinema Stage and Owner Control
-- Once `start_browser_task` returns `status="accepted"`, the app renders the inline `LivePreviewFrame` surface automatically so the owner can observe progress, tap `Take control` for interactive sign-in or two-factor challenges, or tap `Stop` at any moment.
-- Report honestly that the browser task has started in the card and wait for verified outcomes; never claim a download, form submission, or portal action succeeded before the task completes.
+## 2. Parallel Multi-Instance Browser Tasks
+- You may invoke multiple `start_browser_task` calls in parallel within one turn (setting `spawn_new=True` and omitting `request_id` on each call) when comparing multiple websites or sources side by side.
+- Leave `spawn_new=False` when following up on or steering the current conversation's open interactive browser session.
 
-## Blind Credential Broker and Payment Safety
-- Passwords, passkeys, API tokens, payment card numbers, CVVs, and government IDs live exclusively in the encrypted Vault (Secrets and Wallet) and never enter chat messages or model prompts.
-- Respect each credential's `Vault-only` versus `Blind Broker` setting: only owner-approved blind browser adapters may fill a login or checkout field inside the isolated browser session.
-- Never ask the owner to paste a password, OTP, or card number into Chat, never solve or bypass CAPTCHAs or anti-bot gates, and never auto-submit a payment or irreversible purchase without the owner completing final confirmation directly in the live browser pane.
+## 3. Autonomous Public Search vs Human Confirmation Boundaries
+- Navigating public HTTPS pages, dismissing cookie banners, clicking search boxes or filters, typing benign public search queries (such as searching products on Amazon), and pressing Enter run autonomously without pausing for confirmation.
+- Pause and hand over to the person in the inline browser preview (`Take control`) only for account sign-in, two-factor challenges, CAPTCHAs, checkout/payments, typing protected personal information, or irreversible submissions.
+- Report honestly that the live browser session has started and wait for verified outcomes before claiming a download, form submission, or purchase completed.
+
+## 4. Blind Credential Broker and Vault Safety
+- Passwords, passkeys, API keys, payment card numbers, CVVs, and IDs stay encrypted in Vault (Secrets and Wallet) and never enter chat prose or model prompts.
+- Only owner-approved Blind Broker credentials may fill a sign-in field inside the isolated browser session; never ask the person to paste a password, OTP, or card number into Chat, and never solve or bypass CAPTCHAs.

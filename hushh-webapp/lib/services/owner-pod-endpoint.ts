@@ -338,6 +338,18 @@ async function fetchBinding(
   }
 }
 
+const REQUIRED_APP_BROWSER_SCOPES = [
+  "pkm.read",
+  "browser.invoke",
+  "browser.observe",
+  "browser.control",
+] as const;
+
+function hasCurrentAppScopes(scopes: unknown): boolean {
+  if (!Array.isArray(scopes)) return false;
+  return REQUIRED_APP_BROWSER_SCOPES.every((required) => scopes.includes(required));
+}
+
 async function fetchBindingUncached(
   subjectId: string,
   transport: OwnerPodTransport,
@@ -350,7 +362,8 @@ async function fetchBindingUncached(
   const existing = body.binding;
   const stale = existing && typeof existing === "object" && (
     (existing as Record<string, unknown>).pod_key_id !== endpoint.podKeyId ||
-    (existing as Record<string, unknown>).url !== endpoint.url
+    (existing as Record<string, unknown>).url !== endpoint.url ||
+    !hasCurrentAppScopes((existing as Record<string, unknown>).scopes)
   );
   if (response.status === 404 || stale || refreshGrant) {
     response = await transport.hub(path, {
@@ -579,6 +592,7 @@ async function renewPodSessionUnlocked(
 ): Promise<PodSessionRecord> {
   const pin = await readPin(userId);
   if (!pin.endpoint || !pin.session?.grantExpiresAt) return openPodSessionUnlocked(userId, transport);
+  if (!hasCurrentAppScopes(pin.session.scopes)) return openPodSessionUnlocked(userId, transport, true);
   const now = (transport.now ?? Date.now)();
   if (pin.session.grantExpiresAt <= now) return openPodSessionUnlocked(userId, transport);
   const response = await transport.direct(`${pin.endpoint.url}/api/one/pod/session/renew`, {
@@ -615,6 +629,9 @@ async function currentPodSessionUnlocked(
   const pin = await readPin(userId);
   const now = (transport.now ?? Date.now)();
   const session = pin.session;
+  if (session && !hasCurrentAppScopes(session.scopes)) {
+    return openPodSessionUnlocked(userId, transport, true);
+  }
   if (session && session.expiresAt - now > SESSION_RENEW_MARGIN_MS) return session;
   if (session && session.expiresAt - now > SESSION_USABLE_MARGIN_MS) {
     try {

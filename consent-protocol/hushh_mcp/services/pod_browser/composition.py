@@ -28,7 +28,7 @@ from .execution_authority import (
 )
 from .information import ScopedProjectionReader
 from .information_export import PodScopedExports
-from .inpod_launcher import InPodBrowserLauncher
+from .inpod_launcher import InPodBrowserLauncher, PooledInPodBrowserLauncher
 from .owner_model import resolve_owner_browser_model
 from .review_client import PodBrowserReviews
 from .session_erasure import SessionMutationState, browser_custody_key
@@ -73,11 +73,15 @@ class PodBrowserComposition:
         self._delivery = self._make_delivery()
         if self._delivery is not None:
             self._delivery.require_ready()
-        # Ordinary child in the same owner container, after custody/qualification.
-        self._launcher = InPodBrowserLauncher.from_container(
+        # Pooled supervisor slots in the same owner container, after custody/qualification.
+        self._launcher = PooledInPodBrowserLauncher(
             readiness=deployment.readiness,
             network_authority=self._network,
             open_public_web=deployment.public_policy.open_public_web,
+            max_concurrent=max(
+                1, min(6, int(os.getenv("HUSSH_MAX_CONCURRENT_BROWSER_TASKS", "4") or "4"))
+            ),
+            slot_factory=lambda **kw: InPodBrowserLauncher.from_container(**kw),
         )
 
     def _make_delivery(self):

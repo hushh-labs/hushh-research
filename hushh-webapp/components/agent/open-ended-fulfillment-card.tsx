@@ -196,7 +196,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
             ? `${formatHusshCoinAmount(offeredCents)} agreed`
             : offeredCents > 0
               ? `${formatHusshCoinAmount(offeredCents)} offered`
-              : "No fee ($0)",
+              : "No fee",
           semanticRole: offeredCents > 0 ? "success" : "neutral",
         },
         {
@@ -331,12 +331,12 @@ function buildClientReleaseSurface(
           id: "price_field",
           component: "CurrencyField",
           fieldName: "releasePriceUsd",
-          label: "Price (USD / hussh Coins)",
+          label: "Price (USD)",
           description: isAgreedPaid
             ? `Agreed price: ${formatHusshCoinAmount(offeredCents)}. Confirm to share.`
             : offeredCents > 0
               ? `${requester} offered ${formatHusshCoinAmount(offeredCents)}. Confirm, adjust, or set $0 to share free.`
-              : "Set $0 to share free, or enter $1 to $500 (100 hussh Coins = $1).",
+              : "Set $0 to share free, or enter $1 to $500.",
           currency: "USD",
           defaultAmount: Math.round(offeredCents) / 100,
           min: 0,
@@ -895,7 +895,7 @@ export function OpenEndedAskA2uiView({
     const offerLabel =
       sentReceipt.offeredAmountCents > 0
         ? `$${(sentReceipt.offeredAmountCents / 100).toFixed(2)} offer`
-        : "No upfront fee ($0)";
+        : "No upfront fee";
     const compactRecord = buildCompactActivityReceiptRecord({
       kind: "ask_sent",
       id: sentReceipt.requestId,
@@ -906,7 +906,7 @@ export function OpenEndedAskA2uiView({
     if (renderLiveRequest) {
       return (
         <div
-          className="one-card-swap-enter min-w-0 overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/65 bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(20,20,22,0.03),0_8px_24px_-16px_rgba(20,20,22,0.08)] dark:border-white/[0.09] dark:shadow-none"
+          className="one-card-swap-enter min-w-0 overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/65 bg-[color:var(--app-card-surface-default-solid)] dark:border-white/[0.09]"
           data-testid={`open-ended-sent-live-${sentReceipt.requestId}`}
           data-compact-receipt={JSON.stringify(compactRecord)}
         >
@@ -1089,6 +1089,15 @@ function buildInitialSettledReceipt(request: PendingAnswerRequest): SettledRecei
   return null;
 }
 
+type EngagedRequestStateSnapshot = {
+  stage: "fulfillment" | "release";
+  fulfillmentSurfaceMsg: unknown;
+  steeringPrompt: string;
+  institution?: string;
+};
+
+const ENGAGED_REQUEST_STATE_CACHE = new Map<string, EngagedRequestStateSnapshot>();
+
 export function OpenEndedOwnerFulfillmentCard({
   request,
   onEngaged,
@@ -1108,19 +1117,26 @@ export function OpenEndedOwnerFulfillmentCard({
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const initialSettled = useMemo(() => buildInitialSettledReceipt(request), [request]);
+  const cachedEngagement = ENGAGED_REQUEST_STATE_CACHE.get(request.requestId);
 
   const [stage, setStage] = useState<"arrival" | "fulfillment" | "release" | "done">(
     initialSettled
       ? "done"
       : request.vaultBlobRef
         ? "release"
-        : request.status === "awaiting_owner" || request.status === "pending_resolution"
-          ? "fulfillment"
-          : "arrival",
+        : cachedEngagement?.stage === "release"
+          ? "release"
+          : cachedEngagement?.stage === "fulfillment" ||
+              request.status === "awaiting_owner" ||
+              request.status === "pending_resolution"
+            ? "fulfillment"
+            : "arrival",
   );
-  const [fulfillmentSurfaceMsg, setFulfillmentSurfaceMsg] = useState<unknown>(null);
+  const [fulfillmentSurfaceMsg, setFulfillmentSurfaceMsg] = useState<unknown>(
+    () => cachedEngagement?.fulfillmentSurfaceMsg ?? null,
+  );
   const [institution, setInstitution] = useState<string>(() =>
-    normalizeInstitutionLabel(request.institutionName),
+    normalizeInstitutionLabel(cachedEngagement?.institution ?? request.institutionName),
   );
   const [recipientKey, setRecipientKey] = useState<RecipientPublicKeyInfo | null>(
     request.recipientKey ?? null,
@@ -1155,7 +1171,18 @@ export function OpenEndedOwnerFulfillmentCard({
       cancelled = true;
     };
   }, [stage]);
-  const [steeringPrompt, setSteeringPrompt] = useState<string>(request.steeringPrompt ?? "");
+  const [steeringPrompt, setSteeringPrompt] = useState<string>(
+    () => cachedEngagement?.steeringPrompt ?? request.steeringPrompt ?? "",
+  );
+  const [debouncedSteeringPrompt, setDebouncedSteeringPrompt] = useState<string>(
+    () => cachedEngagement?.steeringPrompt ?? request.steeringPrompt ?? "",
+  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSteeringPrompt(steeringPrompt);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [steeringPrompt]);
   const [negotiationState, setNegotiationState] = useState<AnswerNegotiationState>(
     request.negotiationState ?? (request.offeredAmountCents && request.offeredAmountCents > 0 ? "proposed" : "none"),
   );
@@ -1187,6 +1214,7 @@ export function OpenEndedOwnerFulfillmentCard({
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingIntent, setPendingIntent] = useState<string | null>(null);
   const prevNegotiationStateRef = useRef<AnswerNegotiationState>(negotiationState);
 
   useEffect(() => {
@@ -1241,13 +1269,31 @@ export function OpenEndedOwnerFulfillmentCard({
     ) {
       const next = buildInitialSettledReceipt(request);
       if (next) {
+        ENGAGED_REQUEST_STATE_CACHE.delete(request.requestId);
         setSettledReceipt(next);
         setStage("done");
         setConfirmReceiptRevoke(false);
       }
+      return;
+    }
+    if (request.vaultBlobRef && (stage === "arrival" || stage === "fulfillment")) {
+      setStagedBlob(request.vaultBlobRef);
+      setStage("release");
+    } else if (
+      stage === "arrival" &&
+      (request.status === "awaiting_owner" ||
+        request.status === "pending_resolution" ||
+        ENGAGED_REQUEST_STATE_CACHE.has(request.requestId))
+    ) {
+      const cached = ENGAGED_REQUEST_STATE_CACHE.get(request.requestId);
+      if (cached?.fulfillmentSurfaceMsg && !fulfillmentSurfaceMsg) {
+        setFulfillmentSurfaceMsg(cached.fulfillmentSurfaceMsg);
+      }
+      setStage("fulfillment");
     }
   }, [
     currentOfferCents,
+    fulfillmentSurfaceMsg,
     negotiationRound,
     negotiationState,
     recipientKey,
@@ -1255,6 +1301,7 @@ export function OpenEndedOwnerFulfillmentCard({
     settledReceipt?.compactRecord.status,
     showCounterForm,
     showNoteComposer,
+    stage,
   ]);
 
   useEffect(() => {
@@ -1266,17 +1313,25 @@ export function OpenEndedOwnerFulfillmentCard({
     };
   }, [localPreviewUrl]);
 
-  const refreshLocalVaultInspection = useCallback(async () => {
-    const result = await inspectLocalVaultStatements({
-      userId,
-      vaultKey,
-      vaultOwnerToken,
-      institution,
-      question: request.question,
-      steeringPrompt,
-    });
-    setVaultInspection(result);
-  }, [institution, request.question, steeringPrompt, userId, vaultKey, vaultOwnerToken]);
+  const inspectionSeqRef = useRef(0);
+  const refreshLocalVaultInspection = useCallback(
+    async (overrideInstitution?: string, overrideSteering?: string) => {
+      const seq = ++inspectionSeqRef.current;
+      const result = await inspectLocalVaultStatements({
+        userId,
+        vaultKey,
+        vaultOwnerToken,
+        institution: overrideInstitution ?? institution,
+        question: request.question,
+        steeringPrompt: overrideSteering ?? debouncedSteeringPrompt,
+      });
+      if (seq === inspectionSeqRef.current) {
+        setVaultInspection(result);
+      }
+      return result;
+    },
+    [debouncedSteeringPrompt, institution, request.question, userId, vaultKey, vaultOwnerToken],
+  );
 
   useEffect(() => {
     void refreshLocalVaultInspection();
@@ -1462,31 +1517,42 @@ export function OpenEndedOwnerFulfillmentCard({
 
       if (intent === "check_fulfillment_with_one") {
         setBusy(true);
-        onEngaged?.(request.requestId);
+        setPendingIntent("check_fulfillment_with_one");
         try {
+          const direction = steeringPrompt.trim();
+          let nextInstitution = institution;
+          let nextFulfillmentSurface = fulfillmentSurfaceMsg;
           if (request.status === "awaiting_owner_engagement") {
             const token = await AuthService.getIdToken();
             if (!token) throw new Error("Sign in to continue.");
             const engaged = await AnswerRequestService.engage(token, request.requestId, {
               requesterName: request.requesterDisplayName,
-              ...(steeringPrompt.trim() ? { steeringPrompt: steeringPrompt.trim() } : {}),
+              ...(direction ? { steeringPrompt: direction } : {}),
             });
             if (engaged.institutionName) {
-              setInstitution(normalizeInstitutionLabel(engaged.institutionName));
+              nextInstitution = normalizeInstitutionLabel(engaged.institutionName);
+              setInstitution(nextInstitution);
             }
             if (engaged.recipientKey) {
               setRecipientKey(engaged.recipientKey);
             }
-            setFulfillmentSurfaceMsg(engaged.fulfillmentSurface ?? null);
+            nextFulfillmentSurface = engaged.fulfillmentSurface ?? null;
+            setFulfillmentSurfaceMsg(nextFulfillmentSurface);
           }
+          ENGAGED_REQUEST_STATE_CACHE.set(request.requestId, {
+            stage: "fulfillment",
+            fulfillmentSurfaceMsg: nextFulfillmentSurface,
+            steeringPrompt,
+            institution: nextInstitution,
+          });
           setStage((current) => (current === "arrival" ? "fulfillment" : current));
-          void refreshLocalVaultInspection();
+          const freshInspection = await refreshLocalVaultInspection(nextInstitution, direction);
+          onEngaged?.(request.requestId);
           // Hand straight to rolling chat when the owner gave direction OR no matching
           // local file is ready yet, so One checks sources and retrieves public files via Browser.
-          const direction = steeringPrompt.trim();
-          if (onLaunchBrowserPrompt && (direction || vaultInspection.status !== "ready_in_vault")) {
+          if (onLaunchBrowserPrompt && (direction || freshInspection.status !== "ready_in_vault")) {
             const senderLabel = request.requesterDisplayName?.trim() || "my connection";
-            const missingInVault = vaultInspection.status === "not_in_vault";
+            const missingInVault = freshInspection.status === "not_in_vault";
             if (EXPLICIT_URL_PATTERN.test(direction)) {
               setBrowserFetchLaunched(true);
               onLaunchBrowserPrompt(
@@ -1507,6 +1573,7 @@ export function OpenEndedOwnerFulfillmentCard({
           setError(err instanceof Error ? err.message : "Could not start fulfillment review.");
         } finally {
           setBusy(false);
+          setPendingIntent(null);
         }
         return;
       }
@@ -1758,6 +1825,8 @@ export function OpenEndedOwnerFulfillmentCard({
     },
     [
       busy,
+      fulfillmentSurfaceMsg,
+      institution,
       isVaultUnlocked,
       onCompleted,
       onEngaged,
@@ -1943,10 +2012,10 @@ export function OpenEndedOwnerFulfillmentCard({
               data-testid="owner-offer-accepted-banner"
             >
               <div className="min-w-0">
-                <p className="text-[14px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                  <p className="text-[14px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                   {currentOfferCents > 0
                     ? `$${(currentOfferCents / 100).toFixed(2)} · Ready to share`
-                    : "Free ($0) · Ready to share"}
+                    : "No fee · Ready to share"}
                 </p>
                 {currentOfferCents > 0 ? (
                   <p className="mt-0.5 text-[12px] tabular-nums text-muted-foreground">
@@ -1986,7 +2055,7 @@ export function OpenEndedOwnerFulfillmentCard({
               {latestOwnerNote ? (
                 <p
                   data-testid="owner-counter-sent-note"
-                  className="border-l-2 border-[color:var(--app-accent)]/55 pl-2.5 text-[12.5px] leading-[1.45] text-muted-foreground"
+                  className="rounded-[12px] bg-foreground/[0.035] px-3 py-2 text-[12.5px] leading-[1.45] text-muted-foreground dark:bg-white/[0.045]"
                 >
                   &ldquo;{latestOwnerNote}&rdquo;
                 </p>
@@ -2001,7 +2070,7 @@ export function OpenEndedOwnerFulfillmentCard({
                       ? negotiationState === "countered_by_requester"
                         ? `Counter offer · $${(currentOfferCents / 100).toFixed(2)}`
                         : `$${(currentOfferCents / 100).toFixed(2)} offered`
-                      : "No fee ($0)"}
+                      : "No fee"}
                   </p>
                   {currentOfferCents > 0 ? (
                     <p className="mt-0.5 text-[12px] tabular-nums text-muted-foreground">
@@ -2029,7 +2098,7 @@ export function OpenEndedOwnerFulfillmentCard({
               {negotiationState === "countered_by_requester" && latestRequesterNote ? (
                 <p
                   data-testid="owner-counter-offer-note"
-                  className="border-l-2 border-[color:var(--app-accent)]/55 pl-2.5 text-[12.5px] leading-[1.45] text-foreground/90"
+                  className="rounded-[12px] bg-foreground/[0.035] px-3 py-2 text-[12.5px] leading-[1.45] text-foreground/90 dark:bg-white/[0.045]"
                 >
                   &ldquo;{latestRequesterNote}&rdquo;
                 </p>
@@ -2520,15 +2589,26 @@ export function OpenEndedOwnerFulfillmentCard({
                 type="button"
                 size="standard"
                 variant="default"
-                className="min-h-10 w-full rounded-full font-semibold"
+                className="min-h-10 w-full gap-1.5 rounded-full font-semibold"
                 disabled={busy}
+                aria-busy={pendingIntent === "check_fulfillment_with_one" || undefined}
                 onClick={() =>
                   void handleSurfaceAction(activeSurface.id, "check_fulfillment_with_one", {
                     fieldValues: {},
                   })
                 }
               >
-                {arrivalPartitioned?.checkLabel ?? "Check with One"}
+                {pendingIntent === "check_fulfillment_with_one" ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="inline-block size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
+                    />
+                    <span>Checking…</span>
+                  </>
+                ) : (
+                  arrivalPartitioned?.checkLabel ?? "Check with One"
+                )}
               </Button>
             </div>
           ) : onLaunchBrowserPrompt ? (
@@ -2640,9 +2720,17 @@ export function OpenEndedOwnerFulfillmentCard({
               Details
             </summary>
             <p className="mt-1 leading-relaxed text-muted-foreground/90">
-              Private arrival with zero background AI spend until you tap Check with One.
+              Your copy stays encrypted in Private Files until you review and confirm sharing.
               {vaultInspection.status !== "vault_locked"
-                ? ` Checked ${vaultInspection.foldersScanned ?? 1} Private Files folder(s)${vaultInspection.wikiPagesScanned ? ` and ${vaultInspection.wikiPagesScanned} wiki note(s)` : ""} locally.`
+                ? ` Checked ${vaultInspection.foldersScanned ?? 1} Private Files ${
+                    (vaultInspection.foldersScanned ?? 1) === 1 ? "folder" : "folders"
+                  }${
+                    vaultInspection.wikiPagesScanned
+                      ? ` and ${vaultInspection.wikiPagesScanned} wiki ${
+                          vaultInspection.wikiPagesScanned === 1 ? "note" : "notes"
+                        }`
+                      : ""
+                  } on this device.`
                 : ""}
             </p>
           </details>
@@ -3004,9 +3092,9 @@ export function DocumentRequestA2uiBridgeCard({
             id: "bounty_offer",
             component: "CurrencyField",
             fieldName: "offeredAmountUsd",
-            label: "Optional offer (USD / hussh Coins)",
+            label: "Optional offer (USD)",
             description:
-              "Leave at $0 for free sharing, or propose $1 to $500 (100 hussh Coins = $1).",
+              "Leave at $0 for free sharing, or propose $1 to $500.",
             currency: "USD",
             defaultAmount: 0,
             min: 0,
@@ -3181,7 +3269,7 @@ export function OpenEndedActionA2uiView({
             eyebrow: "Counter-offer sent",
             title: `Proposed ${formatHusshCoinAmount(amountCents)} to ${experience.counterpartName}`,
             detail: "Waiting for their reply. Nothing is released until agreed and sealed.",
-            badge: wholeUsd === 0 ? "Free ($0)" : `$${wholeUsd}`,
+            badge: wholeUsd === 0 ? "No fee" : `$${wholeUsd}`,
             status: "countered_by_owner",
             cents: amountCents,
           });

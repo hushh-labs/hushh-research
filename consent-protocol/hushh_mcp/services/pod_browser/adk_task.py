@@ -364,13 +364,15 @@ class NativeAdkBrowserModel:
             return
         if context.control.binding != binding:
             raise BrowserRefused("BROWSER_BINDING_REFUSED")
+        sibling_tasks_active = any(tid != binding.task_id for tid in self._tasks)
         try:
             async with asyncio.timeout(10):
                 await context.runner.close()
                 await context.sessions.delete_session(
                     app_name="pod_browser", user_id=binding.owner_id, session_id=context.session_id
                 )
-                await close_owned_adk_model(self._model)
+                if not sibling_tasks_active:
+                    await close_owned_adk_model(self._model)
         except BaseException:
             raise BrowserRefused("BROWSER_MODEL_STOP_UNCONFIRMED") from None
         self._tasks.pop(binding.task_id, None)
