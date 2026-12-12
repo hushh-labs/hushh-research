@@ -62,7 +62,16 @@ function knownOrigins(): string[] {
     .replace(/\/+$/, "");
   const origins = [
     configured,
+    "https://one.hussh.si",
+    "https://stage.one.hussh.si",
+    "https://uat.one.hussh.si",
+    "https://dev.one.hussh.si",
+    "https://one.hushh.si",
+    "https://stage.one.hushh.si",
+    "https://uat.one.hushh.si",
+    "https://dev.one.hushh.si",
     "https://one.hushh.ai",
+    "https://stage.one.hushh.ai",
     "https://uat.one.hushh.ai",
     "https://dev.one.hushh.ai",
     "https://one.hussh.ai",

@@ -11,7 +11,7 @@ const NATIVE_ERROR_CODES = [
   "POD_CHAT_BUSY", "POD_CHAT_UPDATING", "AGENT_ERROR", "PUPPY_NOT_CONFIGURED",
   "PUPPY_SESSION_UNAVAILABLE", "PUPPY_KEY_REFUSED", "PUPPY_UNAVAILABLE",
 ] as const;
-const NATIVE_EVENTS = new Set(["message", "start", "activity", "portfolio_context", "review", "done", "error", "browser_task"]);
+const NATIVE_EVENTS = new Set(["message", "start", "activity", "portfolio_context", "plaid_context", "review", "done", "error", "browser_task"]);
 type NativeErrorCode = typeof NATIVE_ERROR_CODES[number];
 
 export type NativeBrowserTaskReceipt = {
@@ -35,6 +35,7 @@ export type NativeAdkTurnOutput = {
   goalPlanProposal?: GoalPlanProposal;
   fileScheduleProposal?: FileScheduleProposal;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
+  plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
 };
 
 export function createNativeAdkTurnOutput(): NativeAdkTurnOutput {
@@ -143,6 +144,14 @@ export function consumeNativeAdkFrames(
         requestId: payload.requestId,
         request: payload.request,
         ...(payload.allocationValues === true ? { allocationValues: true } : {}),
+      } };
+    } else if (event === "plaid_context" && next.sessionId &&
+        typeof payload.requestId === "string" && /^[a-f0-9]{48}$/.test(payload.requestId) &&
+        (payload.tool === "read_plaid_mirror" || payload.tool === "sync_plaid_connector")) {
+      next = { ...next, plaidContext: {
+        requestId: payload.requestId,
+        tool: payload.tool,
+        request: payload.request,
       } };
     } else if (event === "done" && Object.keys(payload).length === 0) {
       next = { ...next, status: "complete", settledText: next.settledText + next.partialText, partialText: "" };

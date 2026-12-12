@@ -15,7 +15,7 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onExit }: {
   task: ScheduledTask;
   client: PodScheduledTasksClient;
-  vaultOwnerToken: string;
+  vaultOwnerToken: string | null;
   onExit: () => void;
 }) {
   const [review, setReview] = useState<ScheduledApprovalReview | null>(null);
@@ -76,6 +76,10 @@ export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onEx
           active.signal,
         );
       } else {
+        if (!vaultOwnerToken) {
+          setMessage("Unlock your vault to approve this external connector action.");
+          return;
+        }
         const approval = await ExternalConnectorService.confirmMcpCall({
           vaultOwnerToken,
           scheduled: true,

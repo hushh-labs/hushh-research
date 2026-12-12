@@ -87,28 +87,57 @@ def _person(raw: Any, *, emails_only: bool) -> dict[str, Any]:
     return result
 
 
-def contacts_grant_binding(level: str = "read") -> tuple[str, ...]:
-    """Identify the current Contacts account and grant, excluding token rotation."""
+def _connected_contacts_credentials(level: str = "read") -> list[credentials.ConnectorCredential]:
     if not (pod_mode() and owner_cloud_agent()):
         raise ContactsOutsideOwnerAgent("Contacts are available only in the owner's cloud")
     try:
-        held = credentials.active_connector_credential("contacts")
+        all_creds = list(credentials.connector_account_credentials("contacts"))
     except credentials.ConnectorCredentialsUnavailable:
         raise ContactsUnavailable("CREDENTIALS_UNAVAILABLE") from None
-    if held is None:
+    if not all_creds:
+        primary = credentials.active_connector_credential("contacts")
+        if primary is not None:
+            all_creds = [primary]
+    if not all_creds:
         raise ContactsUnavailable("NOT_CONNECTED")
-    if held.status != credentials.STATUS_CONNECTED:
+    connected = [item for item in all_creds if item.status == credentials.STATUS_CONNECTED]
+    if not connected:
         raise ContactsUnavailable("NEEDS_REAUTH")
-    try:
-        required_scopes("contacts", level, held.granted_scopes)
-    except ConnectorTokenError as exc:
-        raise ContactsUnavailable(exc.code) from None
-    return (
-        held.credential_id,
-        held.account_subject,
-        str(held.connected_at_ms),
-        *sorted(held.granted_scopes),
-    )
+    eligible: list[credentials.ConnectorCredential] = []
+    last_scope_err: str | None = None
+    for item in connected:
+        try:
+            required_scopes("contacts", level, item.granted_scopes)
+            eligible.append(item)
+        except ConnectorTokenError as exc:
+            last_scope_err = exc.code
+    if not eligible:
+        raise ContactsUnavailable(last_scope_err or "SCOPE_NOT_GRANTED")
+    return eligible
+
+
+def contacts_grant_binding(level: str = "read") -> tuple[str, ...]:
+    """Identify the current Contacts account(s) and grant(s), excluding token rotation."""
+    eligible = _connected_contacts_credentials(level)
+    if len(eligible) == 1:
+        held = eligible[0]
+        return (
+            held.credential_id,
+            held.account_subject,
+            str(held.connected_at_ms),
+            *sorted(held.granted_scopes),
+        )
+    parts: list[str] = []
+    for held in eligible:
+        parts.extend(
+            (
+                held.credential_id,
+                held.account_subject,
+                str(held.connected_at_ms),
+                *sorted(held.granted_scopes),
+            )
+        )
+    return tuple(parts)
 
 
 def _require_success(response: httpx.Response) -> None:
@@ -158,12 +187,9 @@ async def search_contacts(
     size = max(1, min(int(limit) if type(limit) is int else 10, MAX_PEOPLE))
     fields = _EMAIL_FIELDS if emails_only else _FIELDS
     level = "read_other" if other else "read"
+    eligible = _connected_contacts_credentials(level)
     binding = contacts_grant_binding(level)
     source = token_source if token_source is not None else google_token_source()
-    try:
-        token = str(await source.access_token("contacts", level))
-    except ConnectorTokenError as exc:
-        raise ContactsUnavailable(exc.code) from None
     discovery = _people_discovery()
     warmup_uri = None
     if clean:
@@ -189,32 +215,74 @@ async def search_contacts(
         warmup_uri and not warmup_uri.startswith(f"{_PEOPLE_ORIGIN}/v1/")
     ):
         raise ContactsUnavailable("PROVIDER_UNREACHABLE")
-    try:
-        # The query can contain a person's name, address or phone number.
-        with suppress_instrumentation():
-            async with (
-                asyncio.timeout(10),
-                httpx.AsyncClient(
-                    transport=transport, timeout=10, follow_redirects=False
-                ) as client,
-            ):
-                headers = {"Authorization": f"Bearer {token}", "Accept-Encoding": "identity"}
-                if warmup_uri:
-                    # People API search requires an empty-query warmup on the
-                    # search endpoint itself. The response is never used as evidence.
-                    async with client.stream("GET", warmup_uri, headers=headers) as warmup:
-                        _require_success(warmup)
-                if contacts_grant_binding(level) != binding:
-                    raise ContactsUnavailable("CONNECTION_CHANGED")
-                body = await _read_result(client, uri, headers)
-    except (httpx.HTTPError, TimeoutError):
-        raise ContactsUnavailable("PROVIDER_UNREACHABLE") from None
-    if contacts_grant_binding(level) != binding:
-        raise ContactsUnavailable("CONNECTION_CHANGED")
-    items = body.get(key, []) if isinstance(body, dict) else None
-    if not isinstance(items, list):
-        raise ContactsUnavailable("PROVIDER_UNREACHABLE")
-    return [_person(item, emails_only=emails_only) for item in items[:size]]
+
+    async def _query_one(cred: credentials.ConnectorCredential) -> list[dict[str, Any]]:
+        try:
+            if cred.account_id:
+                token = str(
+                    await source.access_token("contacts", level, account_id=cred.account_id)
+                )
+            else:
+                token = str(await source.access_token("contacts", level))
+        except ConnectorTokenError as exc:
+            raise ContactsUnavailable(exc.code) from None
+        try:
+            with suppress_instrumentation():
+                async with (
+                    asyncio.timeout(10),
+                    httpx.AsyncClient(
+                        transport=transport, timeout=10, follow_redirects=False
+                    ) as client,
+                ):
+                    headers = {"Authorization": f"Bearer {token}", "Accept-Encoding": "identity"}
+                    if warmup_uri:
+                        async with client.stream("GET", warmup_uri, headers=headers) as warmup:
+                            _require_success(warmup)
+                    if contacts_grant_binding(level) != binding:
+                        raise ContactsUnavailable("CONNECTION_CHANGED")
+                    body = await _read_result(client, uri, headers)
+        except (httpx.HTTPError, TimeoutError):
+            raise ContactsUnavailable("PROVIDER_UNREACHABLE") from None
+        if contacts_grant_binding(level) != binding:
+            raise ContactsUnavailable("CONNECTION_CHANGED")
+        items = body.get(key, []) if isinstance(body, dict) else None
+        if not isinstance(items, list):
+            raise ContactsUnavailable("PROVIDER_UNREACHABLE")
+        parsed = [_person(item, emails_only=emails_only) for item in items[:size]]
+        if len(eligible) > 1 and cred.account_email:
+            for p in parsed:
+                p["account_email"] = cred.account_email
+        return parsed
+
+    if len(eligible) == 1:
+        return await _query_one(eligible[0])
+
+    results = await asyncio.gather(*(_query_one(cred) for cred in eligible), return_exceptions=True)
+    merged: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    first_err: BaseException | None = None
+    any_ok = False
+    for res in results:
+        if isinstance(res, BaseException):
+            if first_err is None:
+                first_err = res
+            continue
+        any_ok = True
+        for person in res:
+            dedupe = (
+                "|".join(sorted(e.casefold() for e in person.get("emails", [])))
+                or person.get("name", "").casefold()
+            )
+            if dedupe and dedupe in seen_keys:
+                continue
+            if dedupe:
+                seen_keys.add(dedupe)
+            merged.append(person)
+            if len(merged) >= size:
+                return merged
+    if not any_ok and first_err is not None:
+        raise first_err
+    return merged
 
 
 __all__ = [

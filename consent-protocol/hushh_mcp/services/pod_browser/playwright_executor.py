@@ -25,8 +25,11 @@ if TYPE_CHECKING:
 
 from .contracts import (
     BrowserAction,
+    BrowserCursorKind,
     BrowserExecutionScope,
+    BrowserFocusedInput,
     BrowserFrame,
+    BrowserInteractiveRegion,
     BrowserRefused,
     BrowserRequest,
     BrowserResponse,
@@ -106,6 +109,128 @@ _WEBAUTHN_REJECT_INIT_SCRIPT = """
 """
 
 
+_UI_FEEDBACK_PROBE_JS = """
+([ptX, ptY]) => {
+  const classifyEditable = (el) => {
+    if (!el || typeof el.getBoundingClientRect !== "function") return null;
+    const tag = (el.tagName || "").toLowerCase();
+    let kind = null;
+    if (tag === "textarea") {
+      if (el.disabled || el.readOnly) return null;
+      kind = "textarea";
+    } else if (tag === "input") {
+      if (el.disabled || el.readOnly) return null;
+      const t = (el.getAttribute("type") || "text").toLowerCase();
+      if (["button", "submit", "reset", "checkbox", "radio", "range", "color", "file", "image", "hidden"].includes(t)) {
+        return null;
+      }
+      kind = t === "password" ? "password" : t === "search" ? "search" : "text";
+    } else if (el.isContentEditable) {
+      kind = "textarea";
+    }
+    if (!kind) return null;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width < 4 || r.height < 4) return null;
+    const vw = Math.max(320, Math.min(1920, window.innerWidth || 1280));
+    const vh = Math.max(240, Math.min(1080, window.innerHeight || 720));
+    const x = Math.max(0, Math.min(vw - 1, Math.round(r.left)));
+    const y = Math.max(0, Math.min(vh - 1, Math.round(r.top)));
+    const width = Math.max(1, Math.min(vw - x, Math.round(r.width)));
+    const height = Math.max(1, Math.min(vh - y, Math.round(r.height)));
+    return { x, y, width, height, kind };
+  };
+
+  const classifyCursor = (el) => {
+    let cur = el;
+    let depth = 0;
+    while (cur && depth < 6) {
+      const tag = (cur.tagName || "").toLowerCase();
+      if (cur.disabled || cur.getAttribute?.("aria-disabled") === "true") return "not-allowed";
+      if (classifyEditable(cur)) return "text";
+      if (
+        tag === "a" ||
+        tag === "button" ||
+        tag === "summary" ||
+        tag === "select" ||
+        tag === "label" ||
+        (tag === "input" && ["button", "submit", "reset", "checkbox", "radio", "file"].includes((cur.getAttribute("type") || "").toLowerCase())) ||
+        ["button", "link", "menuitem", "tab", "switch", "checkbox", "radio", "option"].includes((cur.getAttribute?.("role") || "").toLowerCase())
+      ) {
+        return "pointer";
+      }
+      cur = cur.parentElement;
+      depth += 1;
+    }
+    if (el && typeof window.getComputedStyle === "function") {
+      const css = (window.getComputedStyle(el).cursor || "").toLowerCase();
+      if (css.includes("pointer")) return "pointer";
+      if (css.includes("text")) return "text";
+      if (css.includes("not-allowed") || css.includes("no-drop")) return "not-allowed";
+      if (css.includes("grab")) return "grab";
+    }
+    return "default";
+  };
+
+  const active = document.activeElement;
+  const focused = classifyEditable(active);
+  let target = null;
+  if (typeof ptX === "number" && typeof ptY === "number" && Number.isFinite(ptX) && Number.isFinite(ptY)) {
+    target = document.elementFromPoint(ptX, ptY);
+  }
+  const cursor = target ? classifyCursor(target) : (focused ? "text" : "default");
+
+  const vw = Math.max(320, Math.min(1920, window.innerWidth || 1280));
+  const vh = Math.max(240, Math.min(1080, window.innerHeight || 720));
+  const candidates = document.querySelectorAll(
+    'input, textarea, [contenteditable="true"], [contenteditable=""], a[href], button, select, summary, label[for], [role="button"], [role="link"], [role="textbox"], [role="searchbox"], [role="combobox"], [role="tab"], [role="menuitem"], [role="switch"], [role="checkbox"], [role="option"]'
+  );
+  const rawRegions = [];
+  for (let i = 0; i < candidates.length && rawRegions.length < 160; i++) {
+    const el = candidates[i];
+    if (!el || typeof el.getBoundingClientRect !== "function") continue;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width < 6 || r.height < 6) continue;
+    if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) continue;
+    const style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(el) : null;
+    if (style && (style.visibility === "hidden" || style.display === "none" || style.pointerEvents === "none" || parseFloat(style.opacity || "1") < 0.05)) {
+      continue;
+    }
+    const editable = classifyEditable(el);
+    let regionCursor = editable ? "text" : "pointer";
+    if (el.disabled || el.getAttribute?.("aria-disabled") === "true") {
+      regionCursor = "not-allowed";
+    }
+    const x = Math.max(0, Math.min(vw - 1, Math.round(r.left)));
+    const y = Math.max(0, Math.min(vh - 1, Math.round(r.top)));
+    const width = Math.max(1, Math.min(vw - x, Math.round(r.width)));
+    const height = Math.max(1, Math.min(vh - y, Math.round(r.height)));
+    rawRegions.push({
+      x,
+      y,
+      width,
+      height,
+      cursor: regionCursor,
+      input_kind: editable ? editable.kind : null,
+      area: width * height,
+    });
+  }
+  rawRegions.sort((a, b) => {
+    if (Boolean(a.input_kind) !== Boolean(b.input_kind)) return a.input_kind ? -1 : 1;
+    return a.area - b.area;
+  });
+  const regions = rawRegions.slice(0, 64).map(({ x, y, width, height, cursor: c, input_kind }) => ({
+    x,
+    y,
+    width,
+    height,
+    cursor: c,
+    input_kind,
+  }));
+  return { cursor, focused, regions };
+}
+"""
+
+
 class PlaywrightExecutor:
     def __init__(
         self,
@@ -147,6 +272,17 @@ class PlaywrightExecutor:
         self._active_tab_id: str | None = None
         self._next_tab_num: int = 1
         self._popup_tasks: set[asyncio.Task] = set()
+        self._screencast_sink = None
+        self._screencast_seq: int = 0
+        self._screencast_active: bool = False
+        self._last_screencast_at: float = 0.0
+        self._pending_screencast: tuple[int, int, str] | None = None
+        self._screencast_flush_task: asyncio.Task | None = None
+        self._password_focused_live: bool = False
+        self._screencast_tabs: set[str] = set()
+
+    def bind_screencast_sink(self, sink) -> None:
+        self._screencast_sink = sink
 
     @staticmethod
     def _sanitize_tab_url(raw: str | None) -> str:
@@ -191,6 +327,96 @@ class PlaywrightExecutor:
         self._main_frame_id = self._main_frame_ids.get(tab_id)
         return page
 
+    async def _ensure_page_screencast(self, tab_id: str, cdp: CDPSession) -> None:
+        if self._closed or tab_id in self._screencast_tabs:
+            return
+        send_fn = getattr(cdp, "send", None)
+        on_fn = getattr(cdp, "on", None)
+        if not callable(send_fn) or not callable(on_fn):
+            return
+        try:
+            on_fn(
+                "Page.screencastFrame",
+                lambda event, _cdp=cdp, _tid=tab_id: self._on_screencast_frame(
+                    event, cdp=_cdp, tab_id=_tid
+                ),
+            )
+            vp = getattr(self._page, "viewport_size", None)
+            max_w = int(vp["width"]) if isinstance(vp, dict) and "width" in vp else 1280
+            max_h = int(vp["height"]) if isinstance(vp, dict) and "height" in vp else 720
+            await send_fn(
+                "Page.startScreencast",
+                {
+                    "format": "jpeg",
+                    "quality": 70,
+                    "maxWidth": max(320, min(1920, max_w)),
+                    "maxHeight": max(240, min(1080, max_h)),
+                    "everyNthFrame": 1,
+                },
+            )
+            self._screencast_tabs.add(tab_id)
+        except Exception:
+            pass
+
+    def _on_screencast_frame(self, event: object, *, cdp: CDPSession, tab_id: str) -> None:
+        if self._closed or not isinstance(event, dict):
+            return
+        session_id = event.get("sessionId")
+        send_fn = getattr(cdp, "send", None)
+        if isinstance(session_id, int) and callable(send_fn):
+            try:
+                ack = send_fn("Page.screencastFrameAck", {"sessionId": session_id})
+                if asyncio.iscoroutine(ack):
+                    task = asyncio.create_task(ack)
+                    self._popup_tasks.add(task)
+                    task.add_done_callback(self._popup_tasks.discard)
+            except Exception:
+                pass
+        if (
+            tab_id != self._active_tab_id
+            or self._password_focused_live
+            or self._credential_targets is not None
+            or self._screencast_sink is None
+        ):
+            return
+        data = event.get("data")
+        if not isinstance(data, str) or not (8 <= len(data) <= 2 * 1024 * 1024):
+            return
+        self._screencast_active = True
+        vp = getattr(self._page, "viewport_size", None)
+        width = int(vp["width"]) if isinstance(vp, dict) and "width" in vp else 1280
+        height = int(vp["height"]) if isinstance(vp, dict) and "height" in vp else 720
+        self._pending_screencast = (width, height, data)
+        if self._screencast_flush_task is None or self._screencast_flush_task.done():
+            self._screencast_flush_task = asyncio.create_task(self._flush_screencast())
+
+    async def _flush_screencast(self) -> None:
+        try:
+            while not self._closed and self._pending_screencast is not None:
+                elapsed = time.monotonic() - self._last_screencast_at
+                if elapsed < 0.050:
+                    await asyncio.sleep(0.050 - elapsed)
+                if (
+                    self._closed
+                    or self._password_focused_live
+                    or self._credential_targets is not None
+                    or self._screencast_sink is None
+                ):
+                    self._pending_screencast = None
+                    return
+                item = self._pending_screencast
+                self._pending_screencast = None
+                if item is None:
+                    return
+                width, height, b64_data = item
+                self._screencast_seq += 1
+                self._last_screencast_at = time.monotonic()
+                res = self._screencast_sink(self._screencast_seq, width, height, b64_data)
+                if asyncio.iscoroutine(res):
+                    await res
+        except (asyncio.CancelledError, Exception):
+            return
+
     def _drop_tab_state(self, tab_id: str) -> None:
         self._pages.pop(tab_id, None)
         self._cdp_sessions.pop(tab_id, None)
@@ -224,6 +450,8 @@ class PlaywrightExecutor:
         cdp.on("Network.loadingFinished", self._network_finished)
         cdp.on("Network.loadingFailed", lambda event: self._network_finished(event, failed=True))
         await cdp.send("Network.enable")
+        if self._screencast_sink is not None:
+            await self._ensure_page_screencast(tab_id, cdp)
         await cdp.send(
             "Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}
         )
@@ -541,6 +769,13 @@ class PlaywrightExecutor:
         page = self._page
         if page is None or page.is_closed():
             raise BrowserRefused("BROWSER_NOT_INITIALIZED")
+        if (
+            self._screencast_sink is not None
+            and self._active_tab_id is not None
+            and self._cdp is not None
+            and self._active_tab_id not in self._screencast_tabs
+        ):
+            await self._ensure_page_screencast(self._active_tab_id, self._cdp)
         if self._uncertain:
             raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
         try:
@@ -640,9 +875,12 @@ class PlaywrightExecutor:
                 except Exception:
                     pass
                 await asyncio.sleep(0.18)
-            elif action.operation in {"click", "keys"}:
+                await self._settle_requests()
+            elif not owner_scope and action.operation in {"click", "keys"}:
                 await asyncio.sleep(0.12)
-            await self._settle_requests()
+                await self._settle_requests()
+            elif self._requests:
+                await self._settle_requests()
             eval_fn = getattr(page, "evaluate", None)
             if callable(eval_fn) and action.operation in {
                 "navigate",
@@ -651,16 +889,22 @@ class PlaywrightExecutor:
                 "click",
             }:
                 try:
-                    await asyncio.wait_for(
-                        eval_fn(
-                            "() => Promise.race(["
-                            "  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve())"
-                            "    .then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))),"
-                            "  new Promise(r => setTimeout(r, 320))"
-                            "])"
-                        ),
-                        timeout=0.45,
-                    )
+                    if owner_scope and action.operation == "click" and not self._requests:
+                        await asyncio.wait_for(
+                            eval_fn("() => new Promise(r => requestAnimationFrame(r))"),
+                            timeout=0.05,
+                        )
+                    else:
+                        await asyncio.wait_for(
+                            eval_fn(
+                                "() => Promise.race(["
+                                "  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve())"
+                                "    .then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))),"
+                                "  new Promise(r => setTimeout(r, 320))"
+                                "])"
+                            ),
+                            timeout=0.45,
+                        )
                 except Exception:
                     pass
             if self._active_tab_id is not None:
@@ -675,6 +919,9 @@ class PlaywrightExecutor:
             password_focused = (
                 await self._inspect_owner_login(page, pre_action=False) if owner_scope else False
             )
+            self._password_focused_live = password_focused
+            if password_focused:
+                self._pending_screencast = None
             vp_width = _argument(page.viewport_size)["width"]
             vp_height = _argument(page.viewport_size)["height"]
             if password_focused:
@@ -686,6 +933,15 @@ class PlaywrightExecutor:
                     and self._last_safe_png[:2] == (vp_width, vp_height)
                     else SAFE_PAUSED_PNG
                 )
+            elif (
+                owner_scope
+                and self._screencast_active
+                and action.operation in {"type", "scroll", "hover"}
+                and not action.press_enter
+                and self._last_safe_png is not None
+                and self._last_safe_png[:2] == (vp_width, vp_height)
+            ):
+                png = self._last_safe_png[2]
             else:
                 png: bytes | None = None
                 last_shot_exc: Exception | None = None
@@ -739,17 +995,28 @@ class PlaywrightExecutor:
                         raise last_shot_exc
                     else:
                         raise BrowserRefused("BROWSER_ACTION_FAILED")
-            await self._settle_requests()
+            if self._requests or not owner_scope:
+                await self._settle_requests()
             if self._uncertain:
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
             if page.url != "about:blank":
                 public_origin(page.url.split("#", 1)[0])
+            ui_cursor: BrowserCursorKind = "default"
+            ui_focused: BrowserFocusedInput | None = None
+            ui_regions: tuple[BrowserInteractiveRegion, ...] = ()
+            if not password_focused:
+                ui_cursor, ui_focused, ui_regions = await self._inspect_ui_feedback(
+                    page, action.x, action.y
+                )
             return BrowserFrame(
                 sequence=action.sequence,
                 width=vp_width,
                 height=vp_height,
                 url=page.url,
                 png=png,
+                cursor=ui_cursor,
+                focused_input=ui_focused,
+                interactive_regions=ui_regions,
             )
         except asyncio.CancelledError:
             # A cancelled chain cannot be reused with cancelled successor
@@ -769,6 +1036,10 @@ class PlaywrightExecutor:
     async def close(self) -> None:
         self._closed = True
         self._active_operation = None
+        self._pending_screencast = None
+        self._screencast_tabs.clear()
+        if self._screencast_flush_task is not None and not self._screencast_flush_task.done():
+            self._screencast_flush_task.cancel()
         self._credential_requests.clear()
         self._last_safe_png = None
         if self._pending_owner_login is not None:
@@ -805,6 +1076,78 @@ class PlaywrightExecutor:
         finally:
             if playwright is not None:
                 await playwright.stop()
+
+    async def _inspect_ui_feedback(
+        self, page: Page, x: int | None = None, y: int | None = None
+    ) -> tuple[BrowserCursorKind, BrowserFocusedInput | None, tuple[BrowserInteractiveRegion, ...]]:
+        eval_fn = getattr(page, "evaluate", None)
+        if not callable(eval_fn):
+            return "default", None, ()
+        try:
+            raw = await asyncio.wait_for(
+                eval_fn(_UI_FEEDBACK_PROBE_JS, [x, y]),
+                timeout=0.06,
+            )
+            if not isinstance(raw, dict):
+                return "default", None, ()
+            raw_cursor = raw.get("cursor")
+            cursor: BrowserCursorKind = (
+                raw_cursor
+                if raw_cursor in {"default", "pointer", "text", "not-allowed", "grab"}
+                else "default"
+            )
+            raw_focused = raw.get("focused")
+            focused: BrowserFocusedInput | None = None
+            if isinstance(raw_focused, dict):
+                kind = raw_focused.get("kind")
+                if kind in {"text", "password", "textarea", "search"}:
+                    focused = BrowserFocusedInput(
+                        x=int(raw_focused["x"]),
+                        y=int(raw_focused["y"]),
+                        width=int(raw_focused["width"]),
+                        height=int(raw_focused["height"]),
+                        kind=kind,
+                    )
+            regions: list[BrowserInteractiveRegion] = []
+            raw_regions = raw.get("regions")
+            if isinstance(raw_regions, list):
+                for item in raw_regions[:64]:
+                    if not isinstance(item, dict):
+                        continue
+                    rc = item.get("cursor")
+                    ik = item.get("input_kind")
+                    if rc not in {"text", "pointer", "not-allowed", "grab"}:
+                        continue
+                    if ik is not None and ik not in {"text", "password", "textarea", "search"}:
+                        ik = None
+                    try:
+                        regions.append(
+                            BrowserInteractiveRegion(
+                                x=int(item["x"]),
+                                y=int(item["y"]),
+                                width=int(item["width"]),
+                                height=int(item["height"]),
+                                cursor=rc,
+                                input_kind=ik,
+                            )
+                        )
+                    except Exception:
+                        continue
+            return cursor, focused, tuple(regions)
+        except Exception:
+            return "default", None, ()
+
+    async def probe_hover_cursor(
+        self, x: int, y: int
+    ) -> tuple[BrowserCursorKind, BrowserFocusedInput | None]:
+        page = self._page
+        if self._closed or self._uncertain or self._active_operation is not None or page is None:
+            return "default", None
+        is_closed = getattr(page, "is_closed", None)
+        if callable(is_closed) and is_closed():
+            return "default", None
+        cursor, focused, _regions = await self._inspect_ui_feedback(page, x, y)
+        return cursor, focused
 
     def bind_scope_validator(self, check):
         binder = getattr(self._network, "bind_scope_validator", None)

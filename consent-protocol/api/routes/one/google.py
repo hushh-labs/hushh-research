@@ -302,6 +302,48 @@ async def broker_pod_google_access_token(
         return {**base, "accessToken": token, "expiresInS": 900}
 
     if payload.service == "gmail":
+        from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415
+            GmailApiError,
+            get_gmail_receipts_service,
+        )
+
+        gsvc = None
+        grow = None
+        if acct == "default":
+            gsvc = get_gmail_receipts_service()
+            grow = await asyncio.to_thread(gsvc._fetch_connection_row, user_id=owner_id)
+            gstatus_initial = str((grow or {}).get("status") or "").strip()
+            has_legacy_gmail = bool(
+                grow
+                and not grow.get("revoked")
+                and gstatus_initial in {"connected", "needs_reauth"}
+            )
+            if not has_legacy_gmail:
+                svc = get_google_connection_service()
+                cal_status = await svc.calendar_accounts_status(
+                    user_id=owner_id, include_pictures=False
+                )
+                fallback_reauth_acct: str | None = None
+                for item in cal_status.get("accounts", []):
+                    if not isinstance(item, dict) or item.get("account_id") == "default":
+                        continue
+                    if not item.get("gmail_read_enabled"):
+                        continue
+                    candidate_acct = str(item.get("account_id") or "").strip()
+                    if not candidate_acct:
+                        continue
+                    if item.get("connected"):
+                        acct = candidate_acct
+                        break
+                    if (
+                        fallback_reauth_acct is None
+                        and str(item.get("status") or "") == "needs_reauth"
+                    ):
+                        fallback_reauth_acct = candidate_acct
+                else:
+                    if fallback_reauth_acct:
+                        acct = fallback_reauth_acct
+
         if acct != "default":
             svc = get_google_connection_service()
             try:
@@ -360,13 +402,9 @@ async def broker_pod_google_access_token(
                 ) from None
             return {**base, "accessToken": token, "expiresInS": 900}
 
-        from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415
-            GmailApiError,
-            get_gmail_receipts_service,
-        )
-
-        gsvc = get_gmail_receipts_service()
-        grow = await asyncio.to_thread(gsvc._fetch_connection_row, user_id=owner_id)
+        if gsvc is None:
+            gsvc = get_gmail_receipts_service()
+            grow = await asyncio.to_thread(gsvc._fetch_connection_row, user_id=owner_id)
         if not grow:
             return {"status": "absent", "connected": False}
         gstatus = str(grow.get("status") or "").strip()

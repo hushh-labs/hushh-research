@@ -1,5 +1,6 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import type { PendingTextAttachment } from "@/lib/agent/large-text-attachment";
 import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache-service";
 
@@ -60,10 +61,43 @@ type DriveChatRecoveryMarker = {
   returnTo?: "connector_settings";
 };
 
+function isNativeShell(): boolean {
+  try {
+    return typeof Capacitor.isNativePlatform === "function" && Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+function writeMarkerStorage(key: string, serialized: string): void {
+  window.sessionStorage.setItem(key, serialized);
+  if (isNativeShell()) {
+    try {
+      window.localStorage.setItem(key, serialized);
+    } catch {
+      // Ignore secondary storage quota error if sessionStorage succeeded.
+    }
+  }
+}
+
+function removeMarkerStorage(key: string): void {
+  window.sessionStorage.removeItem(key);
+  if (isNativeShell()) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
 function readMarker(key: string): DriveChatRecoveryMarker | null {
   try {
-    const value = JSON.parse(window.sessionStorage.getItem(key) || "null") as
-      Partial<DriveChatRecoveryMarker> | null;
+    const raw =
+      window.sessionStorage.getItem(key) ||
+      (isNativeShell() ? window.localStorage.getItem(key) : null) ||
+      "null";
+    const value = JSON.parse(raw) as Partial<DriveChatRecoveryMarker> | null;
     if (
       !value || value.version !== 1 ||
       !ATTEMPT_ID.test(value.attemptId || "") ||
@@ -72,7 +106,12 @@ function readMarker(key: string): DriveChatRecoveryMarker | null {
       (value.expiresAt ?? 0) <= Date.now() || !validCustomReference(value.customConnector) ||
       !validCuratedReference(value.curatedConnector)
       || (value.returnTo !== undefined && value.returnTo !== "connector_settings")
-    ) return null;
+    ) {
+      if (value && (value.expiresAt ?? 0) <= Date.now()) {
+        removeMarkerStorage(key);
+      }
+      return null;
+    }
     return value as DriveChatRecoveryMarker;
   } catch {
     return null;
@@ -94,7 +133,7 @@ export function saveCustomConnectorSettingsHandoff(input: {
       !validCustomReference(input.customConnector)) {
     throw new Error("Invalid connector sign-in handoff.");
   }
-  window.sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({
+  writeMarkerStorage(HANDOFF_KEY, JSON.stringify({
     version: 1,
     ownerUserId: input.ownerUserId,
     attemptId: input.attemptId,
@@ -103,7 +142,7 @@ export function saveCustomConnectorSettingsHandoff(input: {
     customConnector: input.customConnector,
     returnTo: "connector_settings",
   } satisfies DriveChatRecoveryMarker));
-  window.sessionStorage.removeItem(RETURN_KEY);
+  removeMarkerStorage(RETURN_KEY);
 }
 
 /** A curated-connector sign-in started from Settings: correlation only, no Chat draft. */
@@ -116,7 +155,7 @@ export function saveCuratedConnectorSettingsHandoff(input: {
       !input.curatedConnector || !validCuratedReference(input.curatedConnector)) {
     throw new Error("Invalid connector sign-in handoff.");
   }
-  window.sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({
+  writeMarkerStorage(HANDOFF_KEY, JSON.stringify({
     version: 1,
     ownerUserId: input.ownerUserId,
     attemptId: input.attemptId,
@@ -125,7 +164,7 @@ export function saveCuratedConnectorSettingsHandoff(input: {
     curatedConnector: input.curatedConnector,
     returnTo: "connector_settings",
   } satisfies DriveChatRecoveryMarker));
-  window.sessionStorage.removeItem(RETURN_KEY);
+  removeMarkerStorage(RETURN_KEY);
 }
 
 /** Called only after an OAuth callback or native opaque return arrives. */
@@ -145,7 +184,7 @@ export function markDriveChatRecoveryReturned(input: {
     return false;
   const matchingHandoff = handoff?.attemptId === input.attemptId ? handoff : null;
   try {
-    window.sessionStorage.setItem(RETURN_KEY, JSON.stringify({
+    writeMarkerStorage(RETURN_KEY, JSON.stringify({
       version: 1,
       ownerUserId: matchingHandoff?.ownerUserId,
       attemptId: input.attemptId,
@@ -223,7 +262,7 @@ export async function saveDriveChatRecovery(input: {
     vaultKey: input.vaultKey,
   });
   try {
-    window.sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({
+    writeMarkerStorage(HANDOFF_KEY, JSON.stringify({
       version: 1,
       ownerUserId: input.ownerUserId,
       attemptId: input.attemptId,
@@ -231,7 +270,7 @@ export async function saveDriveChatRecovery(input: {
       expiresAt: capsule.expiresAt,
       ...(input.customConnector ? { customConnector: input.customConnector } : {}),
     } satisfies DriveChatRecoveryMarker));
-    window.sessionStorage.removeItem(RETURN_KEY);
+    removeMarkerStorage(RETURN_KEY);
   } catch {
     await SecureResourceCacheService.invalidateResource(input.ownerUserId, RESOURCE_KEY);
     throw new Error("Drive chat recovery marker is unavailable.");
@@ -246,7 +285,7 @@ export async function takeDriveChatRecovery(input: {
   if (!returned || (returned.ownerUserId && returned.ownerUserId !== input.ownerUserId)) {
     return null;
   }
-  try { window.sessionStorage.removeItem(RETURN_KEY); } catch { return null; }
+  try { removeMarkerStorage(RETURN_KEY); } catch { return null; }
   let capsule: DriveChatRecoveryCapsule | null;
   try {
     capsule = await SecureResourceCacheService.take<DriveChatRecoveryCapsule>({
@@ -282,8 +321,8 @@ export async function takeDriveChatRecovery(input: {
 
 export async function clearDriveChatRecovery(ownerUserId: string): Promise<void> {
   try {
-    window.sessionStorage.removeItem(HANDOFF_KEY);
-    window.sessionStorage.removeItem(RETURN_KEY);
+    removeMarkerStorage(HANDOFF_KEY);
+    removeMarkerStorage(RETURN_KEY);
   } catch {
     // The encrypted capsule is cleared independently below.
   }

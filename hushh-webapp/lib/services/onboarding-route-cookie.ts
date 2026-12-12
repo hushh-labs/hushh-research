@@ -27,15 +27,18 @@ function canUseDocumentCookie(): boolean {
   return typeof document !== "undefined" && typeof document.cookie === "string";
 }
 
+function cookieAttributes(): string {
+  const secure =
+    typeof window !== "undefined" && window.location?.protocol === "https:"
+      ? "; Secure"
+      : "";
+  return `${COOKIE_PATH}; ${COOKIE_SAME_SITE}; max-age=${COOKIE_MAX_AGE_SECONDS}${secure}`;
+}
+
 export function setOnboardingRequiredCookie(required: boolean): void {
   if (!canUseDocumentCookie()) return;
 
-  if (required) {
-    document.cookie = `${ONBOARDING_REQUIRED_COOKIE}=1; ${COOKIE_PATH}; ${COOKIE_SAME_SITE}; max-age=${COOKIE_MAX_AGE_SECONDS}`;
-    return;
-  }
-
-  document.cookie = `${ONBOARDING_REQUIRED_COOKIE}=0; ${COOKIE_PATH}; ${COOKIE_SAME_SITE}; max-age=${COOKIE_MAX_AGE_SECONDS}`;
+  document.cookie = `${ONBOARDING_REQUIRED_COOKIE}=${required ? "1" : "0"}; ${cookieAttributes()}`;
 }
 
 export function isOnboardingRequiredCookieEnabled(): boolean {
@@ -50,12 +53,7 @@ export function isOnboardingRequiredCookieEnabled(): boolean {
 export function setOnboardingFlowActiveCookie(active: boolean): void {
   if (!canUseDocumentCookie()) return;
 
-  if (active) {
-    document.cookie = `${ONBOARDING_FLOW_ACTIVE_COOKIE}=1; ${COOKIE_PATH}; ${COOKIE_SAME_SITE}; max-age=${COOKIE_MAX_AGE_SECONDS}`;
-    return;
-  }
-
-  document.cookie = `${ONBOARDING_FLOW_ACTIVE_COOKIE}=0; ${COOKIE_PATH}; ${COOKIE_SAME_SITE}; max-age=${COOKIE_MAX_AGE_SECONDS}`;
+  document.cookie = `${ONBOARDING_FLOW_ACTIVE_COOKIE}=${active ? "1" : "0"}; ${cookieAttributes()}`;
 }
 
 export function isOnboardingFlowActiveCookieEnabled(): boolean {

@@ -729,6 +729,23 @@ class BrowserTaskRuntime:
             raise BrowserRefused("BROWSER_FRAME_NOT_READY")
         return self._snapshot(task), frame
 
+    async def screencast_state(self, access: BrowserOwnerAccess, task_id: str):
+        task = await self._metadata_task(access, task_id)
+        control = task.control
+        if task.closed or control is None or control.control_owner in {"stopped", "uncertain"}:
+            return None, None
+        return control.latest_screencast, getattr(control, "_screencast_observers", None)
+
+    async def probe_cursor(self, access: BrowserOwnerAccess, task_id: str, x: int, y: int):
+        task = await self._metadata_task(access, task_id)
+        control = task.control
+        if task.closed or control is None or control.control_owner != "owner":
+            return None
+        probe_fn = getattr(control, "probe_cursor", None)
+        if not callable(probe_fn):
+            return None
+        return await probe_fn(x, y)
+
     async def watch_events(
         self, access: BrowserOwnerAccess, task_id: str, *, heartbeat_seconds: float = 15.0
     ) -> AsyncIterator[BrowserTaskSnapshot | None]:

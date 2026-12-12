@@ -128,6 +128,7 @@ _REAL = {
     "conversation_id": "conv-1",
     "user_id": "owner-a",
     "client_message_id": "client-msg-0001",
+    "bundle_id": "0b6f6a1e-2f4c-4d1a-9a59-5f1f3c1e2d3b",
     "command_id": "0b6f6a1e-2f4c-4d1a-9a59-5f1f3c1e2d3b",
 }
 
@@ -163,6 +164,7 @@ def test_every_agent_chat_route_is_named_on_the_app_surface(walled):
         "/api/one/pod/agent-chat/proposals/typed",
         "/api/one/pod/agent-chat/proposals/{command_id}",
         "/api/one/pod/agent-chat/proposals/{command_id}/settle",
+        "/api/one/pod/agent-chat/information-requests/{bundle_id}/conversation",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/catalog",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/oauth/begin",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/oauth/complete",
@@ -180,6 +182,7 @@ def test_agent_chat_app_surface_patterns_do_not_widen_to_neighbours(walled):
         "/api/one/pod/agent-chat/runs/conv-1/start",
         "/api/one/pod/agent-chat/runs/conv 1/stop",
         "/api/one/pod/agent-chat/proposals/not-a-uuid",
+        "/api/one/pod/agent-chat/information-requests/not-a-uuid/conversation",
         "/api/one/pod/agent-chat/proposals/0b6f6a1e-2f4c-4d1a-9a59-5f1f3c1e2d3b/execute",
         "/api/one/pod/agent-chat/proposals/typed/x",
         "/api/one/pod/agent-chat/feedback/export",

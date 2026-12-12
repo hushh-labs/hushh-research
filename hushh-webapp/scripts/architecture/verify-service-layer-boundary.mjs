@@ -40,13 +40,21 @@ function isAllowed(filePath) {
 
 const findings = [];
 
+function stripCommentsPreservingLines(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\r\n]/g, " "))
+    .replace(/^\s*\/\/.*$/gm, "");
+}
+
 for (const root of scanRoots) {
   const absRoot = path.join(repoRoot, root);
   if (!fs.existsSync(absRoot)) continue;
   for (const filePath of walk(absRoot)) {
     if (isAllowed(filePath)) continue;
     const rel = path.relative(repoRoot, filePath);
-    const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
+    const lines = stripCommentsPreservingLines(
+      fs.readFileSync(filePath, "utf8"),
+    ).split(/\r?\n/);
     lines.forEach((line, index) => {
       for (const rule of forbiddenPatterns) {
         if (rule.pattern.test(line)) {

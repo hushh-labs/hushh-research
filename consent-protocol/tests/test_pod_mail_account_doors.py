@@ -189,3 +189,146 @@ async def test_three_mailboxes_resolve_separate_refresh_grants_after_disconnect(
     assert pod_connector_credentials.active_mail_account(removed["accountId"]) is None
     await verify(addresses[0])
     await verify(addresses[2])
+
+
+async def test_multi_account_calendar_and_drive_keep_separate_custody_and_roster(request):
+    _log, google = request.getfixturevalue("pod")
+    client = _client()
+    issued = _now_ms() - 1000
+    for idx, (cid, scopes) in enumerate(
+        [
+            (
+                "calendar",
+                [
+                    "openid",
+                    "email",
+                    "https://www.googleapis.com/auth/calendar.events.readonly",
+                    "https://www.googleapis.com/auth/calendar.freebusy",
+                ],
+            ),
+            ("drive", ["openid", "email", "https://www.googleapis.com/auth/drive.readonly"]),
+        ]
+    ):
+        base_path = f"/api/one/pod/connectors/{cid}"
+        accounts_path = f"{base_path}/accounts"
+        for acct_idx, email in enumerate([f"work-{cid}@hussh.si", f"personal-{cid}@hussh.si"]):
+            google.token_answer[1]["id_token"] = _id_token(
+                sub=f"99{idx}{acct_idx}", email=email, email_verified=True
+            )
+            google.token_answer[1]["scope"] = " ".join(scopes)
+            google.token_answer[1]["refresh_token"] = f"refresh-{cid}-{acct_idx}"
+            sealed = seal_connector_credential(
+                {**VECTOR["plaintext"], "scopes": scopes, "mailAccount": {"mode": "add"}},
+                pod_public_key_raw=b64url_decode(VECTOR["podPublicKey"]),
+                aad={
+                    **VECTOR["aad"],
+                    "connectorId": cid,
+                    "issuedAtMs": issued + idx * 10 + acct_idx,
+                    "credentialId": str(uuid.uuid4()),
+                },
+            )
+            res = client.put(
+                base_path,
+                json={"envelope": sealed, "transition": TRANSITION},
+                headers=OWNER_SESSION,
+            )
+            assert res.status_code == 200, res.text
+        roster = client.get(accounts_path, headers=OWNER_SESSION).json()["accounts"]
+        assert [row["email"] for row in roster] == [
+            f"work-{cid}@hussh.si",
+            f"personal-{cid}@hussh.si",
+        ]
+        secondary = next(row for row in roster if not row["isDefault"])
+        del_res = client.delete(
+            f"{accounts_path}/{secondary['accountId']}",
+            params={"credential_id": secondary["credentialId"]},
+            headers=OWNER_SESSION,
+        )
+        assert del_res.status_code == 200 and del_res.json()["status"] == "absent"
+        remaining = client.get(accounts_path, headers=OWNER_SESSION).json()["accounts"]
+        assert [row["email"] for row in remaining] == [f"work-{cid}@hussh.si"]
+
+
+async def test_pod_adk_gmail_insights_and_workspace_tools_never_touch_hub_db(request, monkeypatch):
+    from types import SimpleNamespace
+
+    import db.connection as db_conn
+    import db.db_client as db_client
+    from hushh_mcp.agents.email import chat_tools, workspace_tools
+    from hushh_mcp.one_adk.request_secrets import store_request_secret
+
+    _log, google = request.getfixturevalue("pod")
+    client = _client()
+    issued = _now_ms() - 1000
+    accounts_path = PATH + "/accounts"
+
+    # Connect two Gmail accounts into the pod's sealed credential log.
+    assert (
+        client.put(
+            PATH, json=_mail_envelope(issued, {"mode": "add"}), headers=OWNER_SESSION
+        ).status_code
+        == 200
+    )
+    google.token_answer[1]["id_token"] = _id_token(
+        sub="777888999", email="secondary-pod@hussh.si", email_verified=True
+    )
+    google.token_answer[1]["refresh_token"] = "synthetic-secondary-refresh"
+    assert (
+        client.put(
+            PATH, json=_mail_envelope(issued + 1, {"mode": "add"}), headers=OWNER_SESSION
+        ).status_code
+        == 200
+    )
+
+    from hushh_mcp.services import pod_authority_store
+
+    def _forbid_hub_db(*_args, **_kwargs):
+        raise AssertionError("Private Pod ADK runtime must never touch Shared Hub Postgres")
+
+    fake_authority = SimpleNamespace(
+        trusted_subjects=lambda: [SimpleNamespace(binding={"hushh_id": OWNER, "user_id": OWNER})]
+    )
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_SANDBOX_PROFILE", "virgin_pool_v1")
+    monkeypatch.setenv("HUSSH_LEASE_ID", "lease-zero-db-fixture")
+    monkeypatch.setattr(pod_authority_store, "active_authority_store", lambda: fake_authority)
+    monkeypatch.setattr(db_conn, "get_pool", _forbid_hub_db)
+    monkeypatch.setattr(db_client, "get_db", _forbid_hub_db)
+
+    secret_ref = store_request_secret("pod-session:test-local-owner-token")
+    ctx = SimpleNamespace(
+        user_id=OWNER,
+        state={
+            "hussh:user_id": OWNER,
+            "hussh:conversation_id": "conv-pod-zero-db",
+            "hussh:consent_token": secret_ref,
+            "temp:one_execution_surface": "typed_chat",
+        },
+    )
+
+    status_res = await chat_tools.gmail_mailbox_insights(ctx, mode="status")
+    assert status_res["status"] == "ok", status_res
+    assert status_res["connected"] is True
+    emails = [a["google_email"] for a in status_res["accounts"]]
+    assert "secondary-pod@hussh.si" in emails
+    assert len(emails) == len(set(emails)), f"Duplicate accounts in status: {emails}"
+
+    sched_res = await workspace_tools.gmail_manage_drafts(ctx, action="list_scheduled")
+    assert sched_res["status"] == "ok" and sched_res["count"] == 0
+    cancel_res = await workspace_tools.gmail_manage_drafts(ctx, action="cancel_scheduled")
+    assert cancel_res["status"] == "unavailable"
+
+    # Disconnect the default slot and verify seamless fallback to the remaining connected account.
+    roster = client.get(accounts_path, headers=OWNER_SESSION).json()["accounts"]
+    default_acct = next(row for row in roster if row["isDefault"])
+    del_default = client.delete(
+        f"{accounts_path}/{default_acct['accountId']}",
+        params={"credential_id": default_acct["credentialId"]},
+        headers=OWNER_SESSION,
+    )
+    assert del_default.status_code == 200
+
+    after_del = await chat_tools.gmail_mailbox_insights(ctx, mode="status")
+    assert after_del["status"] == "ok"
+    assert after_del["connected"] is True
+    assert after_del["google_email"] == "secondary-pod@hussh.si"
