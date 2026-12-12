@@ -700,7 +700,10 @@ export function MailFollowupsScreen({
       // Words sent before whose outcome was never learned: settled first, never sent over.
       const words = attemptWords(reviewed.body, reviewed.attachments);
       const files = sentFiles(reviewed.attachments);
-      const earlier = recallAttempt(owner, mailbox.connection, source, words);
+      // A message for the person who must act is not in the original conversation: its outcome is
+      // never reconciled against that conversation's sent mail, and it is never recorded on the card.
+      const forSomeoneElse = reviewed.delegate === true;
+      const earlier = forSomeoneElse ? undefined : recallAttempt(owner, mailbox.connection, source, words);
       if (earlier) {
         const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since: earlier.since, files }, controller.signal)
           .catch(() => { throw new SendUnconfirmed(lost); });
@@ -726,6 +729,7 @@ export function MailFollowupsScreen({
             forgetAttempt(owner, mailbox.connection, source, words);
             throw cause;
           }
+          if (forSomeoneElse) throw new SendUnconfirmed(lost);
           const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since, files }, new AbortController().signal)
             .catch(() => null);
           if (found?.state === "sent") outcome = { source: found.source ?? null };
@@ -750,9 +754,11 @@ export function MailFollowupsScreen({
       // The email is out. Putting it on the card is bookkeeping, built from what is already known (no
       // model) and retried quietly. If it still cannot be saved the attempt stays on record, so the next
       // Send now finds the delivered email, records it and never sends it again.
-      const recorded = await recordQuietly(mailbox, reviewed, sent, controller.signal);
+      // A message for someone else leaves the card as it was: the sender's request is not answered by it.
+      const recorded = forSomeoneElse ? { saved: null, done: true } : await recordQuietly(mailbox, reviewed, sent, controller.signal);
       if (recorded.done) forgetAttempt(owner, mailbox.connection, source, words);
-      if (isVaultSessionEpochCurrent(epoch)) settled(recorded.saved, reviewed, wait ? "Sent. Waiting for their reply." : "Sent.");
+      if (isVaultSessionEpochCurrent(epoch))
+        settled(recorded.saved, reviewed, forSomeoneElse ? "Sent. This request stays open until you have what you need." : wait ? "Sent. Waiting for their reply." : "Sent.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "This reply could not be sent. Nothing was sent. Try again.");
     } finally {
@@ -1000,7 +1006,7 @@ export function MailFollowupsScreen({
           <div className={styles.letter}>
             <MailDraftRecipients draft={draft} replyAllCc={draftNotes.replyAllCc} onChange={editDraft}>
               <dl className={styles.draftEnvelope}>
-                <dt>To</dt><dd>{draft.to}</dd>
+                <dt>To</dt><dd>{draft.to || "No address yet"}</dd>
                 <dt>From</dt><dd>{box.address}</dd>
               </dl>
             </MailDraftRecipients>
@@ -1083,7 +1089,7 @@ export function MailFollowupsScreen({
             {activeTask && previousSend?.kind === "failed" && (
               <p className={ui.hint}>The last send did not go through. Check your Sent mail before sending again.</p>
             )}
-            {scheduleMode && activeTask ? (
+            {draft.delegate ? null : scheduleMode && activeTask ? (
               <button
                 type="button"
                 className={ui.cta}
@@ -1136,7 +1142,7 @@ export function MailFollowupsScreen({
             )}
             {showSendNow && (
               <>
-                {(activeTask ? activeTask.mailFollowup?.waiting_on === "owner" : !pendingDraft?.expectation.startsWith("Ask for this outstanding item")) && (
+                {!draft.delegate && (activeTask ? activeTask.mailFollowup?.waiting_on === "owner" : !pendingDraft?.expectation.startsWith("Ask for this outstanding item")) && (
                   <label className={ui.hint} style={{ display: "flex", gap: 8, alignItems: "center" }}>
                     <input type="checkbox" checked={keepOpen} onChange={(event) => setKeepOpen(event.target.checked)} disabled={sendingNow} />
                     Keep this open until they reply
@@ -1145,7 +1151,7 @@ export function MailFollowupsScreen({
                 <button
                   type="button"
                   className={ui.link}
-                  disabled={busy || sendingNow || attaching || !draft.body.trim()}
+                  disabled={busy || sendingNow || attaching || !draft.body.trim() || !draft.to}
                   aria-busy={sendingNow}
                   onClick={() => void sendNow()}
                 >

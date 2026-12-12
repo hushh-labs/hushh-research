@@ -104,10 +104,15 @@ export type KnownPromise = {
  * again, so reopening a card costs no model call. It lives only in memory, for ten minutes, and is
  * dropped once a reply to that email goes out.
  */
+/**
+ * What a draft writer returns, as the screen holds it. `delegate` marks a message for the person who
+ * must act (not a reply to the sender): it is composed to that person, never bound to the original email.
+ */
+type DraftShape = { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean; delegate?: boolean };
 const DRAFT_MEMORY_MS = 10 * 60_000;
 const DRAFT_MEMORY_MAX = 24;
 const draftMemory = (() => {
-  const held = new Map<string, { at: number; source: string; value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean }; notes: DraftNotes } }>();
+  const held = new Map<string, { at: number; source: string; value: { draft: DraftShape; notes: DraftNotes } }>();
   return {
     recall(key: string) {
       const entry = held.get(key);
@@ -115,7 +120,7 @@ const draftMemory = (() => {
       if (Date.now() - entry.at > DRAFT_MEMORY_MS) { held.delete(key); return undefined; }
       return { draft: { ...entry.value.draft }, notes: { ...entry.value.notes } };
     },
-    remember(key: string, source: string, value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean }; notes: DraftNotes }) {
+    remember(key: string, source: string, value: { draft: DraftShape; notes: DraftNotes }) {
       held.delete(key);
       held.set(key, { at: Date.now(), source, value });
       while (held.size > DRAFT_MEMORY_MAX) held.delete(held.keys().next().value as string);
@@ -134,7 +139,7 @@ type DraftExtra = {
   /** Ask the writer again even if the same draft was written a moment ago. */
   fresh?: boolean;
 };
-type WrittenDraft = { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean; handOver?: boolean }; notes: DraftNotes };
+type WrittenDraft = { draft: DraftShape; notes: DraftNotes };
 
 function draftKey(box: FollowupMailbox, source: string, expectation: string, extra: DraftExtra): string {
   return JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? ""]);
@@ -232,15 +237,20 @@ function mailFollowupsClient() {
       ...(extra.obligations?.length ? { obligations: extra.obligations } : {}),
       ...(extra.replyAll ? { reply_all: true } : {}),
       ...(extra.signer?.trim() ? { signer: extra.signer.trim().slice(0, 80) } : {}),
+      // "Write a new draft": the pod keeps what it wrote for a conversation and ask, and this replaces it.
+      ...(extra.fresh ? { fresh: true } : {}),
     };
     const answer = z.object({
-      to: z.string().email(),
+      // Empty only for a message to the person who must act whose address could not be found; the
+      // pod then says so in `missing` and nothing can be sent until the owner has an address.
+      to: z.string().email().or(z.literal("")),
       from: z.string().email().optional(),
       subject: z.string().max(998),
       body: z.string().max(12000),
       cc: z.array(z.string().email()).max(20).optional(),
       reply_all_cc: z.array(z.string().email()).max(20).optional(),
       hand_over: z.boolean().optional(),
+      delegate: z.object({ name: z.string().max(80), found: z.boolean() }).optional(),
       suggestions: z.array(z.object({ label: z.string().min(1).max(40), body: z.string().min(1).max(12000) })).max(3).optional(),
       missing: z.array(z.string().max(240)).max(3).optional(),
     });
@@ -255,15 +265,19 @@ function mailFollowupsClient() {
       result = await read("draft", { ...selection(box), source, expectation }, answer, signal);
     }
     const notes = { missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] };
-    const written = {
-      to: result.to,
-      subject: result.subject,
-      body: result.body,
-      ...(extra.replyAll ? { cc: result.cc ?? [], replyAll: true } : {}),
-      // The pod found that the owner is taking over: the reply goes to the person waiting, with the
-      // people already on the email, and is sent the same way.
-      ...(result.hand_over ? { cc: result.cc ?? [], handOver: true } : {}),
-    };
+    // The email asked the owner to pass this on: the message is for that person, composed to the address
+    // the pod found, and never a reply (so neither Reply all nor a hand-over applies to it).
+    const written: DraftShape = result.delegate
+      ? { to: result.to, subject: result.subject, body: result.body, cc: [], delegate: true }
+      : {
+          to: result.to,
+          subject: result.subject,
+          body: result.body,
+          ...(extra.replyAll ? { cc: result.cc ?? [], replyAll: true } : {}),
+          // The pod found that the owner is taking over: the reply goes to the person waiting, with the
+          // people already on the email, and is sent the same way.
+          ...(result.hand_over ? { cc: result.cc ?? [], handOver: true } : {}),
+        };
     draftMemory.remember(memoKey, source, { draft: written, notes });
     return { draft: written, notes };
   }
@@ -309,26 +323,38 @@ function mailFollowupsClient() {
   ): Promise<{ proposalId: string; source: string | null }> {
     const { draft } = input;
     const files = draft.attachments ?? [];
+    // A message for the person who must act is a new email to the address the owner reviewed. It is
+    // never bound to the email it was written about, so it can never reach that email's sender.
+    if (draft.delegate && !draft.to) throw new SendRefused("There is no address to send this to. Nothing was sent.");
+    if (draft.delegate && files.length)
+      throw new SendRefused("Files cannot be attached to a message for someone else yet. Remove them and try again. Nothing was sent.");
     const prepared = await ApiService.ownerPodRequest("actions/gmail/proposals", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
-      body: JSON.stringify({
-        action: "send_email",
-        draft: {
-          body: draft.body,
-          ...(draft.cc?.length ? { cc: draft.cc } : {}),
-          ...(draft.bcc?.length ? { bcc: draft.bcc } : {}),
-          ...(files.length ? { attachments: files.map(({ id, sha256, size }) => ({ id, sha256, size })) } : {}),
-        },
-        reply: {
-          account: box.account,
-          connection: box.connection,
-          source: input.source,
-          ...(draft.replyAll ? { reply_all: true } : {}),
-          ...(draft.handOver ? { hand_over: true } : {}),
-        },
-      }),
+      body: JSON.stringify(
+        draft.delegate
+          ? {
+              action: "send_email",
+              draft: { to: draft.to, cc: (draft.cc ?? []).join(", "), bcc: (draft.bcc ?? []).join(", "), subject: draft.subject, body: draft.body, html_body: "" },
+            }
+          : {
+              action: "send_email",
+              draft: {
+                body: draft.body,
+                ...(draft.cc?.length ? { cc: draft.cc } : {}),
+                ...(draft.bcc?.length ? { bcc: draft.bcc } : {}),
+                ...(files.length ? { attachments: files.map(({ id, sha256, size }) => ({ id, sha256, size })) } : {}),
+              },
+              reply: {
+                account: box.account,
+                connection: box.connection,
+                source: input.source,
+                ...(draft.replyAll ? { reply_all: true } : {}),
+                ...(draft.handOver ? { hand_over: true } : {}),
+              },
+            },
+      ),
     }).catch(() => { throw new SendRefused(NOT_SENT); });
     if (!prepared.ok) {
       const code = (await prepared.json().catch(() => null))?.detail?.code;

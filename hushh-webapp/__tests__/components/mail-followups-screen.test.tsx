@@ -147,6 +147,38 @@ describe("a draft the Overview asked for", () => {
     expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
   });
 
+  it("sends a message for the person who must act as itself, and leaves the sender's request open", async () => {
+    const mail = services();
+    mail.draft.mockResolvedValue({ to: "raj@example.test", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", delegate: true } as never);
+    mount(mail);
+    expect(await screen.findByRole("heading", { name: "Review draft" })).toBeVisible();
+    expect(screen.getByText("raj@example.test")).toBeVisible();
+    // Saving or scheduling would bind this message to the sender's email: neither is offered.
+    expect(screen.queryByRole("button", { name: "Save for review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve and schedule" })).toBeNull();
+    expect(screen.queryByLabelText("Keep this open until they reply")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent. This request stays open until you have what you need.")).toBeVisible());
+    expect(mail.sendReply.mock.calls[0]![1]).toMatchObject({ draft: expect.objectContaining({ to: "raj@example.test", delegate: true }) });
+    // The card is not recorded as answered, and the outcome is never looked for in the original thread.
+    expect(todos.updateMail).not.toHaveBeenCalled();
+    expect(mail.reconcileSend).not.toHaveBeenCalled();
+  });
+
+  it("cannot send a message for the person who must act when no address was found, and says why", async () => {
+    const mail = services();
+    mail.draft.mockImplementation((async (...args: unknown[]) => {
+      (args[4] as { onNotes?: (n: unknown) => void }).onNotes?.({ missing: ["I could not find Raj's email address in this conversation or your mailbox."], replyAllCc: [], suggestions: [] });
+      return { to: "", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", delegate: true };
+    }) as never);
+    mount(mail);
+    expect(await screen.findByRole("heading", { name: "Review draft" })).toBeVisible();
+    expect(screen.getByText("No address yet")).toBeVisible();
+    expect(screen.getByTestId("draft-missing")).toHaveTextContent("could not find Raj's email address");
+    expect(screen.getByRole("button", { name: "Send now" })).toBeDisabled();
+    expect(screen.getByLabelText("Message")).toHaveValue("Hi Raj,\n\nCould you share times with Frieda?");
+  });
+
   it("shows Sending… while it works and ignores a second click", async () => {
     const { mail } = mount();
     let confirm!: (value: { proposalId: string; source: string | null }) => void;
