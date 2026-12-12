@@ -414,18 +414,17 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             from hushh_mcp.one_adk.morphy_a2ui import format_human_a2ui_datetime
 
             raw_directive = payload.get("directive")
-            directive_payload = (
-                raw_directive.get("payload")
-                if isinstance(raw_directive, dict)
-                and isinstance(raw_directive.get("payload"), dict)
-                else {}
+            raw_directive_payload = (
+                raw_directive.get("payload") if isinstance(raw_directive, dict) else None
+            )
+            directive_payload: dict[str, Any] = (
+                raw_directive_payload if isinstance(raw_directive_payload, dict) else {}
             )
             raw_proposal = payload.get("proposal") or payload.get("plan")
             proposal: dict[str, Any] = raw_proposal if isinstance(raw_proposal, dict) else {}
-            current_event = (
-                proposal.get("current_event")
-                if isinstance(proposal.get("current_event"), dict)
-                else {}
+            raw_current_event = proposal.get("current_event")
+            current_event: dict[str, Any] = (
+                raw_current_event if isinstance(raw_current_event, dict) else {}
             )
             action: Any = (
                 "cancel"
