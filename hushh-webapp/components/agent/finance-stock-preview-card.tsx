@@ -43,8 +43,14 @@ function AnalysisDetailSection({ title, children }: { title: string; children: R
 }
 
 function FinanceDebateResult({
-  runId, userId, vaultOwnerToken, vaultKey,
-}: { runId: string; userId: string; vaultOwnerToken: string; vaultKey: string }) {
+  runId, userId, vaultOwnerToken, vaultKey, onFollowUpPrompt,
+}: {
+  runId: string;
+  userId: string;
+  vaultOwnerToken: string;
+  vaultKey: string;
+  onFollowUpPrompt?: (prompt: string) => void;
+}) {
   const [task, setTask] = useState<DebateRunTask | null>(null);
   const [progress, setProgress] = useState("Starting research…");
   const [detailOpen, setDetailOpen] = useState(false);
@@ -87,9 +93,31 @@ function FinanceDebateResult({
       {result ? (
         <>
           <AnalysisSummaryView entry={result} compact embedded showHeader={false} userId={userId} />
-          <Button ref={openAnalysisRef} type="button" size="sm" aria-haspopup="dialog" onClick={() => setDetailOpen(true)}>
-            Open analysis
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button ref={openAnalysisRef} type="button" size="sm" aria-haspopup="dialog" onClick={() => setDetailOpen(true)}>
+              Open analysis
+            </Button>
+            {onFollowUpPrompt ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="muted"
+                  onClick={() => onFollowUpPrompt(`What is the latest news moving ${result.ticker}?`)}
+                >
+                  Latest news
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="muted"
+                  onClick={() => onFollowUpPrompt(`How does ${result.ticker} fit into my current portfolio allocation and risk?`)}
+                >
+                  Portfolio fit
+                </Button>
+              </>
+            ) : null}
+          </div>
           <AdaptiveDetailSurface
             open={detailOpen}
             onOpenChange={setDetailOpen}
@@ -139,9 +167,18 @@ function FinanceStockReview({ preview }: { preview: KaiStockPreviewResponse }) {
   const source = preview.pick_sources?.find(item => item.id === preview.active_pick_source)?.label ||
     preview.list_match?.label;
   const hasPrice = quote?.price != null && quote.price > 0;
+  const changePct = typeof quote?.change_pct === "number" && Number.isFinite(quote.change_pct) ? quote.change_pct : null;
+  const tier = preview.list_match?.in_list && preview.list_match.tier ? preview.list_match.tier.trim().toUpperCase() : null;
   return (
     <SurfaceInset className="space-y-2 px-3 py-2.5">
-      {company && company !== preview.symbol ? <MediumRowLabel as="p">{company}</MediumRowLabel> : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {company && company !== preview.symbol ? <MediumRowLabel as="p">{company}</MediumRowLabel> : <span />}
+        {tier ? (
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+            Quality tier · {tier}
+          </span>
+        ) : null}
+      </div>
       <dl className="grid grid-cols-2 gap-3">
         <div className="min-w-0">
           <RowDescription as="dt">Debate source</RowDescription>
@@ -151,6 +188,11 @@ function FinanceStockReview({ preview }: { preview: KaiStockPreviewResponse }) {
           <RowDescription as="dt">{hasPrice ? "Market quote" : "Market status"}</RowDescription>
           <MediumRowLabel as="dd" className="tabular-nums">
             {hasPrice ? formatNativeCurrency(quote.price!, quote.currency ?? "USD") : "Quote pending"}
+            {changePct !== null ? (
+              <span className={changePct >= 0 ? "ml-1.5 text-xs text-emerald-600 dark:text-emerald-400" : "ml-1.5 text-xs text-rose-600 dark:text-rose-400"}>
+                {changePct >= 0 ? "+" : ""}{changePct.toFixed(2)}%
+              </span>
+            ) : null}
           </MediumRowLabel>
         </div>
       </dl>
@@ -158,10 +200,16 @@ function FinanceStockReview({ preview }: { preview: KaiStockPreviewResponse }) {
   );
 }
 
-export function FinanceStockPreviewCard({ ticker, allowStart = false, onConfirm }: { ticker: string; allowStart?: boolean; onConfirm?: (confirmation: string) => Promise<void> }) {
+export function FinanceStockPreviewCard({ ticker, allowStart = false, defaultOpen = false, onConfirm, onFollowUpPrompt }: {
+  ticker: string;
+  allowStart?: boolean;
+  defaultOpen?: boolean;
+  onConfirm?: (confirmation: string) => Promise<void>;
+  onFollowUpPrompt?: (prompt: string) => void;
+}) {
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(defaultOpen && allowStart));
   const [run, setRun] = useState<{ runId: string; userId: string; ticker: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [startAttempted, setStartAttempted] = useState(false);
@@ -267,7 +315,7 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, onConfirm 
 
   return (
     <SurfaceCard>
-      <details className="group" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <details className="group" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-[var(--surface-card-content-px)] py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
           <CardTitle as="span">{ticker} stock analysis</CardTitle>
           <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />
@@ -278,7 +326,7 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, onConfirm 
               <p className="text-sm text-muted-foreground">Sign in and unlock your vault to view the analysis.</p>
             ) : currentRun ? (
               <FinanceDebateResult key={currentRun.runId} runId={currentRun.runId} userId={userId}
-                vaultOwnerToken={ownerToken} vaultKey={vaultKey} />
+                vaultOwnerToken={ownerToken} vaultKey={vaultKey} onFollowUpPrompt={onFollowUpPrompt} />
             ) : (
               <>
                 {loading ? <p role="status" className="ui-text-row-description">Loading stock preview…</p> : null}
