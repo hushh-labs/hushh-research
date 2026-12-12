@@ -2357,6 +2357,6 @@ class GmailMetadataReader:
                 "size_bytes": payload.get("sizeEstimate"),
             }
             item["auth_security"] = parse_auth_and_security_headers(
-                headers, received_headers=received_hops
+                headers, received_headers=received_hops, raw_headers=raw_hdr_list
             )
         return item
