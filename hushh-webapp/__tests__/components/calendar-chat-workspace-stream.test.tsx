@@ -211,8 +211,9 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
   it.each([
     ["opening", "connecting", "Connecting"],
     ["done", "answering", "Done"],
+    ["milestone", "milestone", "Done"],
   ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, label) => {
-    fixture.presenceMoments = { opening: moment === "opening", done: moment === "done" };
+    fixture.presenceMoments = { opening: moment === "opening", done: moment === "done", milestone: moment === "milestone" };
     const view = workspace();
     const avatar = () => view.container.querySelector("[data-agent-chat-one-profile-trigger] [data-one-presence-state]");
     await waitFor(() => expect(avatar()).toHaveAttribute("data-one-presence-state", pose));

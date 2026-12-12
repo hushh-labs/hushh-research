@@ -312,7 +312,13 @@ import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/
 import { useEntryWelcome } from "@/lib/agent/use-entry-welcome";
 import { useChatOnboarding } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 import { parseOneRenameRequest } from "@/lib/agent/one-name-preference";
-import { useAppOpening, useCompletionHold } from "@/lib/agent/use-one-presence-moments";
+import {
+  emitOneMilestone,
+  oneMilestoneKindForOutcome,
+  useAppOpening,
+  useCompletionHold,
+  useMilestoneMoment,
+} from "@/lib/agent/use-one-presence-moments";
 import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import {
@@ -2344,10 +2350,12 @@ export function AgentChatWorkspace({
   const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0;
   const appOpening = useAppOpening();
   const replyJustFinished = useCompletionHold(isStreaming, hasResponseOutput);
+  const milestoneMoment = useMilestoneMoment();
   // Waiting on a helper (Google's sign-in) or on the person's confirmation.
   const waitingOnHelper = directiveConnectWaiting || activeActionRun?.phase === "awaiting_confirmation";
   const onePresenceState = resolveOnePresenceState({
     done: replyJustFinished,
+    milestone: milestoneMoment,
     waiting: waitingOnHelper,
     connecting: appOpening,
     drafting: isEmailDrafting,
@@ -2949,7 +2957,7 @@ export function AgentChatWorkspace({
     if (isChatLoading) return "Thinking";
     if (isStreaming) return "Streaming";
     if (chatWake.livePresence === "gone") return "Not responding";
-    if (replyJustFinished) return "Done";
+    if (milestoneMoment || replyJustFinished) return "Done";
     if (appOpening) return "Connecting";
     return "Ready";
   }, [
@@ -2959,6 +2967,7 @@ export function AgentChatWorkspace({
     appOpening,
     directiveConnectWaiting,
     replyJustFinished,
+    milestoneMoment,
     chatWake.isWaking,
     chatWake.isWarmingUp,
     chatWake.livePresence,
@@ -13192,6 +13201,10 @@ export function AgentChatWorkspace({
 
   function recordPlanningOutcome(review: { assistantId: string; ownerId: string; epoch: number }, outcome: ChatPlanningOutcome) {
     if (workspaceOwnerIdRef.current !== review.ownerId || !isVaultSessionEpochCurrent(review.epoch)) return;
+    // Something was built, or a run finished: the one place a milestone starts.
+    if (oneMilestoneKindForOutcome(outcome)) {
+      emitOneMilestone(`${review.assistantId}:${outcome.kind}:${"goalId" in outcome ? outcome.goalId : "taskId" in outcome ? outcome.taskId : ""}`);
+    }
     updateMessage(review.assistantId, message => {
       const previous = message.planningActivity;
       const outcomes = previous?.ownerId === review.ownerId && previous.epoch === review.epoch
