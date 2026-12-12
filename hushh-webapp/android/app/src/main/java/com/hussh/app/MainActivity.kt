@@ -309,6 +309,7 @@ class MainActivity : BridgeActivity() {
         }
 
         installAndroidPackagedRouting()
+        installSystemAppearanceBridge()
 
         installSessionPrivacyOverlay()
         if (sessionPrivacyShielded) {
@@ -372,8 +373,57 @@ class MainActivity : BridgeActivity() {
         }
         super.onResume()
         preferHighRefreshDisplayMode()
+        publishSystemAppearance()
         publishSessionPrivacyState()
         if (sessionPrivacyShielded) scheduleSessionPrivacyRecovery()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        publishSystemAppearance(config = newConfig)
+    }
+
+    private fun currentSystemAppearance(config: Configuration = resources.configuration): String {
+        val isDark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        return if (isDark) "dark" else "light"
+    }
+
+    private fun installSystemAppearanceBridge() {
+        val activeBridge = bridge ?: return
+        activeBridge.addWebViewListener(object : WebViewListener() {
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                publishSystemAppearance(targetWebView = view)
+            }
+
+            override fun onPageLoaded(webView: WebView) {
+                publishSystemAppearance(targetWebView = webView)
+            }
+        })
+        publishSystemAppearance(targetWebView = activeBridge.webView)
+    }
+
+    private fun publishSystemAppearance(
+        config: Configuration = resources.configuration,
+        targetWebView: WebView? = bridge?.webView,
+    ) {
+        val webView = targetWebView ?: return
+        val appearance = currentSystemAppearance(config)
+        val script = """
+            (function() {
+              try {
+                window.__HUSHH_NATIVE_SYSTEM_APPEARANCE__ = "$appearance";
+                window.dispatchEvent(new CustomEvent("hushh-native-system-appearance", {
+                  detail: { appearance: "$appearance" }
+                }));
+              } catch (_) {}
+            })();
+        """.trimIndent()
+        runOnUiThread {
+            if (!isDestroyed) {
+                webView.evaluateJavascript(script, null)
+            }
+        }
     }
 
     /**

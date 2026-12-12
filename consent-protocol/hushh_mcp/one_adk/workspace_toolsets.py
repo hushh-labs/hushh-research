@@ -188,11 +188,16 @@ class ContactsToolset(WorkspaceDomainToolset):
 
 
 def expand_declared_tool_names(tools: Iterable[Any]) -> set[str]:
-    """Return every declared tool name across flat tools and ``WorkspaceDomainToolset``s."""
+    """Return every declared tool name across flat tools and domain ``BaseToolset``s."""
     names: set[str] = set()
     for tool in tools:
-        if isinstance(tool, WorkspaceDomainToolset):
-            names.update(tool.declared_names)
+        declared = getattr(tool, "declared_names", None)
+        if isinstance(declared, (tuple, list, set, frozenset)):
+            names.update(str(item) for item in declared if item)
+            continue
+        exposed = getattr(tool, "exposed_tool_names", None)
+        if isinstance(exposed, (tuple, list, set, frozenset)):
+            names.update(str(item) for item in exposed if item)
             continue
         name = _tool_name(tool) or type(tool).__name__
         names.add(name)

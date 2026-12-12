@@ -84,6 +84,13 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     return { opened: false, sourcePlatform: "web" };
   }
 
+  async openNotificationSettings(): Promise<{
+    opened: boolean;
+    sourcePlatform: "web";
+  }> {
+    return { opened: false, sourcePlatform: "web" };
+  }
+
   async openLocationSettings(): Promise<{
     opened: boolean;
     sourcePlatform: "web";

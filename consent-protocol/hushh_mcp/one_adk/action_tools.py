@@ -6776,3 +6776,13 @@ async def read_my_profile_status(tool_context: ToolContext) -> dict[str, Any]:
             "message": "Could not check your profile status right now. Try again in a moment.",
         }
     return {"status": "ok", "result": result}
+
+
+from hushh_mcp.one_adk.preferences_tools import (  # noqa: E402, F401
+    PreferencesToolset,
+    check_or_enable_notifications,
+    set_accent_color,
+    set_agent_name,
+    set_reasoning_trace,
+    set_theme,
+)

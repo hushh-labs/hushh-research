@@ -202,6 +202,17 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
   cachedStates.set(target, { top, bottom, active, selfStage });
   target.style.setProperty("--infinity-top-edge", top);
   target.style.setProperty("--infinity-bottom-edge", bottom);
+  if (clientHeight > 0) {
+    const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
+    if (chatSplit) {
+      chatSplit.style.setProperty("--infinity-shell-top-edge", top);
+    } else if (!selfStage) {
+      const topMasks = document.querySelectorAll<HTMLElement>(".ambient-chrome-mask--top");
+      for (let i = 0; i < topMasks.length; i += 1) {
+        topMasks[i]!.style.setProperty("--infinity-shell-top-edge", top);
+      }
+    }
+  }
 
   if (selfStage) {
     if (target.getAttribute(INFINITY_SCROLL_SELF_ATTR) !== "true") {

@@ -384,13 +384,13 @@ it("holds the open location while the pane closes, so the exit is one motion", (
   const onOpenChange = vi.fn();
   const view = render(<ProfilePane open onOpenChange={onOpenChange} />);
   paintFirstFrames();
-  expect(screen.getByText("Appearance & preferences", { exact: true })).toBeTruthy();
+  expect(screen.getByText("Preferences", { exact: true })).toBeTruthy();
 
   url.query = "";
   view.rerender(
     <ProfilePane open onOpenChange={(nextOpen) => onOpenChange(nextOpen)} />,
   );
-  expect(screen.getByText("Appearance & preferences", { exact: true })).toBeTruthy();
+  expect(screen.getByText("Preferences", { exact: true })).toBeTruthy();
   expect(screen.queryByText("Profile", { selector: "h2" })).toBeNull();
   expect(screen.getByTestId("pane-body").dataset.panel).toBe("preferences");
 

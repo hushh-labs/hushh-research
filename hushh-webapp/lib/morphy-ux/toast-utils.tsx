@@ -158,6 +158,10 @@ interface ToastOptions {
   duration?: number;
   description?: string;
   className?: string;
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
 }
 
 const getToastVariantAccentClassName = (variant?: ColorVariant) => {
@@ -205,11 +209,11 @@ export const useMorphyToast = () => {
   const iconWeight = useIconWeight();
 
   const success = (message: string, options: ToastOptions = {}) => {
-    const { variant, duration = 3000, description, className } = options;
+    const { variant, duration = 3000, description, className, action } = options;
 
     return toast.success(joinToastText(message, description), {
       duration,
-      
+      action,
       icon: (
         <CheckCircleIcon
           className="h-4 w-4 text-current"
@@ -221,11 +225,11 @@ export const useMorphyToast = () => {
   };
 
   const error = (message: string, options: ToastOptions = {}) => {
-    const { variant, duration = 5000, description, className } = options;
+    const { variant, duration = 5000, description, className, action } = options;
 
     return toast.error(joinToastText(message, description), {
       duration,
-      
+      action,
       icon: (
         <WarningCircleIcon
           className="h-4 w-4 text-current"
@@ -358,51 +362,51 @@ export const useMorphyToast = () => {
 
 export const morphyToast = {
   success: (message: string, options?: ToastOptions) => {
-    const { variant, duration = 3000, description, className } = options || {};
+    const { variant, duration = 3000, description, className, action } = options || {};
 
     return toast.success(joinToastText(message, description), {
       duration,
-      
+      action,
       className: cn(getToastToneClassName("success", variant), className),
     });
   },
 
   error: (message: string, options?: ToastOptions) => {
-    const { variant, duration = 5000, description, className } = options || {};
+    const { variant, duration = 5000, description, className, action } = options || {};
 
     return toast.error(joinToastText(message, description), {
       duration,
-      
+      action,
       className: cn(getToastToneClassName("error", variant), className),
     });
   },
 
   danger: (message: string, options?: ToastOptions) => {
-    const { variant, duration = 5000, description, className } = options || {};
+    const { variant, duration = 5000, description, className, action } = options || {};
 
     return toast.error(joinToastText(message, description), {
       duration,
-      
+      action,
       className: cn(getToastToneClassName("danger", variant), className),
     });
   },
 
   warning: (message: string, options?: ToastOptions) => {
-    const { variant, duration = 4000, description, className } = options || {};
+    const { variant, duration = 4000, description, className, action } = options || {};
 
     return toast.warning(joinToastText(message, description), {
       duration,
-      
+      action,
       className: cn(getToastToneClassName("warning", variant), className),
     });
   },
 
   info: (message: string, options?: ToastOptions) => {
-    const { variant, duration = 4000, description, className } = options || {};
+    const { variant, duration = 4000, description, className, action } = options || {};
 
     return toast.info(joinToastText(message, description), {
       duration,
-      
+      action,
       className: cn(getToastToneClassName("info", variant), className),
     });
   },

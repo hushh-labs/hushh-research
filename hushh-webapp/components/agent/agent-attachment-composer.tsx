@@ -1097,6 +1097,8 @@ export type ComposerAttachmentChipProps = {
   action?: ReactNode;
   removeLabel: string;
   onRemove: () => void;
+  onClick?: () => void;
+  clickLabel?: string;
   ariaLabel?: string;
   testId?: string;
   status?: string;
@@ -1115,6 +1117,8 @@ export function ComposerAttachmentChip({
   action,
   removeLabel,
   onRemove,
+  onClick,
+  clickLabel,
   ariaLabel,
   testId,
   status,
@@ -1124,20 +1128,8 @@ export function ComposerAttachmentChip({
   const isError = tone === "error";
   const showProgress = typeof progress === "number" && Number.isFinite(progress);
 
-  return (
-    <div
-      data-testid={testId}
-      data-attachment-status={status}
-      data-attachment-lane={lane}
-      aria-label={ariaLabel}
-      className={cn(
-        "relative flex max-w-[260px] min-w-0 items-center gap-2.5 overflow-hidden rounded-[14px] border px-2.5 py-1.5 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)]",
-        isError
-          ? "border-destructive/35 bg-destructive/[0.08] text-foreground"
-          : "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-foreground",
-        className,
-      )}
-    >
+  const leadingAndText = (
+    <>
       {previewUrl ? (
         <Image
           src={previewUrl}
@@ -1156,7 +1148,7 @@ export function ComposerAttachmentChip({
           )}
         </span>
       )}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 text-left">
         <div className="truncate text-[13px] font-medium leading-[17px] text-foreground">
           {title}
         </div>
@@ -1166,6 +1158,35 @@ export function ComposerAttachmentChip({
           </div>
         ) : null}
       </div>
+    </>
+  );
+
+  return (
+    <div
+      data-testid={testId}
+      data-attachment-status={status}
+      data-attachment-lane={lane}
+      aria-label={ariaLabel}
+      className={cn(
+        "relative flex max-w-[260px] min-w-0 items-center gap-2.5 overflow-hidden rounded-[14px] border px-2.5 py-1.5 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)]",
+        isError
+          ? "border-destructive/35 bg-destructive/[0.08] text-foreground"
+          : "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-foreground",
+        className,
+      )}
+    >
+      {onClick ? (
+        <button
+          type="button"
+          aria-label={clickLabel ?? `Preview ${title}`}
+          onClick={onClick}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[10px] text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        >
+          {leadingAndText}
+        </button>
+      ) : (
+        leadingAndText
+      )}
       {action}
       <button
         type="button"
@@ -1204,12 +1225,16 @@ export function AgentAttachmentDraftTray({
   onRemove,
   onRetry,
   onPromote,
+  onUnpromote,
+  onPreview,
   onImportPortfolioFile,
 }: {
   attachments: readonly PendingChatAttachment[];
   onRemove: (localId: string) => void;
   onRetry?: (localId: string) => void;
   onPromote?: (localId: string) => void;
+  onUnpromote?: (localId: string) => void;
+  onPreview?: (item: PendingChatAttachment) => void;
   onImportPortfolioFile?: (localId: string, file: File) => void;
 }) {
   if (attachments.length === 0) return null;
@@ -1285,6 +1310,12 @@ export function AgentAttachmentDraftTray({
             progress={isBusy ? item.progress : null}
             tone={isError ? "error" : "default"}
             className="shrink-0"
+            onClick={
+              onPreview && !isError && (item.file || item.fileId)
+                ? () => onPreview(item)
+                : undefined
+            }
+            clickLabel={`Preview ${item.name}`}
             action={
               isError && onRetry ? (
                 <Button
@@ -1317,12 +1348,22 @@ export function AgentAttachmentDraftTray({
                       data-testid="agent-draft-attachment-save-to-files"
                       aria-label={
                         item.promoted
-                          ? `${item.name} saved to Files`
+                          ? `Undo saving ${item.name} to Files`
                           : `Save ${item.name} to Files`
                       }
-                      title={item.promoted ? "Saved in One Files" : "Save to Files"}
-                      disabled={Boolean(item.promoted || item.promoting)}
-                      onClick={() => onPromote?.(item.localId)}
+                      title={
+                        item.promoted
+                          ? "Saved in One Files (click to undo)"
+                          : "Save to Files"
+                      }
+                      disabled={Boolean(item.promoting || (item.promoted && !onUnpromote))}
+                      onClick={() => {
+                        if (item.promoted) {
+                          onUnpromote?.(item.localId);
+                        } else {
+                          onPromote?.(item.localId);
+                        }
+                      }}
                       className="relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground disabled:opacity-80"
                     >
                       {item.promoting ? (

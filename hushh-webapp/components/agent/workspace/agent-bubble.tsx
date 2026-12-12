@@ -62,6 +62,13 @@ import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
 import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
+import {
+  classifyMediaPreviewKind,
+  FilesMediaPreviewSheet,
+  type FilesMediaPreviewEntry,
+  type FilesMediaPreviewTarget,
+} from "@/components/files/files-media-preview-sheet";
+import { downloadChatAttachment, fetchChatAttachmentBytes } from "@/lib/agent/chat-attachments";
 import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
 import {
@@ -780,6 +787,8 @@ export const AgentBubble = memo(function AgentBubble({
 
   const [progressiveEditorReq, setProgressiveEditorReq] =
     useState<A2uiProgressiveEditorRequest | null>(null);
+  const [deliverablePreview, setDeliverablePreview] =
+    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
   const [ephemeralCode, setEphemeralCode] = useState<RevealedEphemeralCode | null>(null);
   const [inlineA2uiNotice, setInlineA2uiNotice] = useState<{
     tone: "ok" | "err";
@@ -879,6 +888,25 @@ export const AgentBubble = memo(function AgentBubble({
       onConfirmFinanceAnalysis,
       onOpenConnections,
       onOpenProgressiveEditor: setProgressiveEditorReq,
+      onPreviewDeliverable: async ({ fileId, fileName, mimeType }) => {
+        const loaded = await fetchChatAttachmentBytes({ fileId });
+        const resolvedMime =
+          loaded.mimeType !== "application/octet-stream" ? loaded.mimeType : mimeType;
+        const kind =
+          classifyMediaPreviewKind(fileName, resolvedMime, {
+            includeTextAndBinary: true,
+          }) ?? "binary";
+        setDeliverablePreview({
+          entry: {
+            id: fileId,
+            name: fileName,
+            mimeType: resolvedMime,
+            size: loaded.bytes.byteLength,
+          },
+          kind,
+          bytes: loaded.bytes,
+        });
+      },
       onRevealSecretCode: async (secretRef) => {
         if (!vaultOwnerToken) return false;
         const firebaseIdToken = await AuthService.getIdToken();
@@ -1203,6 +1231,21 @@ export const AgentBubble = memo(function AgentBubble({
           request={progressiveEditorReq}
           onClose={() => setProgressiveEditorReq(null)}
           onSubmit={handleProgressiveEditorSubmit}
+        />
+        <FilesMediaPreviewSheet
+          target={deliverablePreview}
+          onClose={() => setDeliverablePreview(null)}
+          onDownload={
+            deliverablePreview?.entry.id
+              ? (entry) => {
+                  void downloadChatAttachment({
+                    fileId: entry.id!,
+                    fileName: entry.name,
+                    download: true,
+                  });
+                }
+              : undefined
+          }
         />
       </div>
     </div>

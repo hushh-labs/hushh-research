@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
+import { openBytesInSystemViewer } from "@/lib/files/open-native-file-viewer";
 import { ApiService } from "@/lib/services/api-service";
 
 export const MAX_CHAT_ATTACHMENTS = 10;
@@ -534,6 +536,49 @@ export async function promoteChatAttachmentToFiles(input: {
   };
 }
 
+export async function unpromoteChatAttachmentFromFiles(input: {
+  fileId: string;
+}): Promise<{ fileId: string; promoted: boolean; alreadyUnpromoted: boolean }> {
+  const response = await podStagingRequest("files/chat-staging/unpromote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fileId: input.fileId,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error("Unable to remove file from One Files.");
+  }
+  const payload = (await response.json()) as {
+    id?: string;
+    promoted?: boolean;
+    alreadyUnpromoted?: boolean;
+  };
+  return {
+    fileId: payload.id ?? input.fileId,
+    promoted: Boolean(payload.promoted),
+    alreadyUnpromoted: Boolean(payload.alreadyUnpromoted),
+  };
+}
+
+export async function fetchChatAttachmentBytes(input: {
+  fileId: string;
+  signal?: AbortSignal;
+}): Promise<{ bytes: Uint8Array; mimeType: string }> {
+  const response = await podStagingRequest(
+    `files/chat-staging/content?file_id=${encodeURIComponent(input.fileId)}&download=false`,
+    { method: "GET", cache: "no-store", signal: input.signal },
+  );
+  if (!response.ok) {
+    throw new Error("Unable to load encrypted file preview.");
+  }
+  const mimeType =
+    response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ||
+    "application/octet-stream";
+  const buffer = await response.arrayBuffer();
+  return { bytes: new Uint8Array(buffer), mimeType };
+}
+
 export async function downloadChatAttachment(input: {
   fileId: string;
   fileName: string;
@@ -545,6 +590,18 @@ export async function downloadChatAttachment(input: {
   );
   if (!response.ok) {
     throw new Error("Unable to download encrypted file.");
+  }
+  if (Capacitor.isNativePlatform()) {
+    const mimeType =
+      response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ||
+      normalizeClientMimeType(undefined, input.fileName);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    await openBytesInSystemViewer({
+      bytes,
+      fileName: input.fileName || "attachment",
+      mimeType,
+    });
+    return;
   }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);

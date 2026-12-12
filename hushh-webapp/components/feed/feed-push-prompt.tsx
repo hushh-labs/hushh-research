@@ -169,7 +169,12 @@ function browserPermission(): BrowserPermission {
 export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   const { deliveryMode, deliveryDetail, retryPushRegistration, isRetryingPushRegistration } =
     useConsentNotificationState();
-  const [permission, setPermission] = useState<BrowserPermission>("unsupported");
+  const [permission, setPermission] = useState<BrowserPermission>(() => {
+    if (Capacitor.isNativePlatform()) {
+      return deliveryMode === "push_blocked" ? "denied" : "default";
+    }
+    return browserPermission();
+  });
   const [isRequestingPermission, setIsRequestingPermission] = useState(false);
   const alarmPermissionNeeded =
     Capacitor.isNativePlatform() && deliveryDetail === "native_emergency_alarm_not_authorized";
@@ -183,22 +188,46 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
 
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
-      if (deliveryMode === "push_blocked" || quietNative) {
-        setPermission("denied");
-      } else if (deliveryMode === "push_failed_fallback_active") {
-        setPermission("granted");
-      } else {
-        setPermission("default");
-      }
-    } else {
-      setPermission(browserPermission());
+      let active = true;
+      void import("@capacitor-firebase/messaging")
+        .then(({ FirebaseMessaging }) => FirebaseMessaging.checkPermissions())
+        .then((status) => {
+          if (!active) return;
+          if (status.receive === "denied" || deliveryMode === "push_blocked" || quietNative) {
+            setPermission("denied");
+          } else if (status.receive === "granted") {
+            setPermission("granted");
+          } else {
+            setPermission("default");
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          if (deliveryMode === "push_blocked" || quietNative) {
+            setPermission("denied");
+          } else if (deliveryMode === "push_active") {
+            setPermission("granted");
+          } else {
+            setPermission("default");
+          }
+        });
+      return () => {
+        active = false;
+      };
     }
+    setPermission(browserPermission());
+    return undefined;
   }, [deliveryMode, quietNative]);
 
   if (deliveryDetail && UNSUPPORTED_DELIVERY_DETAILS.has(deliveryDetail)) {
     return null;
   }
-  if (deliveryMode === "push_active" && !quietNative && !alarmPermissionNeeded) {
+  const activeSettingsState =
+    context === "settings" &&
+    deliveryMode === "push_active" &&
+    !quietNative &&
+    !alarmPermissionNeeded;
+  if (deliveryMode === "push_active" && !quietNative && !alarmPermissionNeeded && !activeSettingsState) {
     return null;
   }
   if (permission === "unsupported") return null;
@@ -207,6 +236,11 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
     setIsRequestingPermission(true);
     try {
       if (Capacitor.isNativePlatform()) {
+        if (activeSettingsState) {
+          const { NotificationSettingsService } = await import("@/lib/services/notification-settings-service");
+          await NotificationSettingsService.open();
+          return;
+        }
         if (alarmPermissionNeeded && permission !== "denied") {
           const { HushhNotifications } = await import("@/lib/capacitor");
           const result = await HushhNotifications.requestEmergencySmsAlarmPermission();
@@ -214,11 +248,35 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
           retryPushRegistration();
           return;
         }
-        if (permission === "denied") {
+        const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
+        const current = await FirebaseMessaging.checkPermissions().catch(() => ({
+          receive: permission === "denied" ? ("denied" as const) : ("prompt" as const),
+        }));
+        if (current.receive === "denied" || permission === "denied") {
+          setPermission("denied");
           const { NotificationSettingsService } = await import("@/lib/services/notification-settings-service");
           await NotificationSettingsService.open();
           return;
         }
+        if (current.receive !== "granted") {
+          const requested = await FirebaseMessaging.requestPermissions();
+          const nextPermission: BrowserPermission =
+            requested.receive === "granted"
+              ? "granted"
+              : requested.receive === "denied"
+                ? "denied"
+                : "default";
+          setPermission(nextPermission);
+          if (nextPermission !== "granted") {
+            return;
+          }
+        } else {
+          setPermission("granted");
+        }
+        retryPushRegistration();
+        return;
+      }
+      if (activeSettingsState) {
         retryPushRegistration();
         return;
       }
@@ -249,30 +307,37 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
           ? "reconnect"
           : "default";
 
-  const title = alarmPermissionNeeded
-    ? "Allow urgent alarms"
-    : quietNative
-      ? "Notifications are muted"
-      : permission === "denied"
-        ? "Notifications are off"
-        : permission === "granted"
-          ? "Reconnect notifications"
-          : "Allow notifications";
+  const title = activeSettingsState
+    ? "Notifications are on"
+    : alarmPermissionNeeded
+      ? "Allow urgent alarms"
+      : quietNative
+        ? "Notifications are muted"
+        : permission === "denied"
+          ? "Notifications are off"
+          : permission === "granted"
+            ? "Reconnect notifications"
+            : "Allow notifications";
 
-  const message = alarmPermissionNeeded
-    ? "Allow urgent alarms for critical alerts."
-    : quietNative
-      ? "Device alerts or sounds are off."
-      : permission === "denied"
-        ? Capacitor.isNativePlatform()
-          ? "Notifications are off in device settings."
-          : "Notifications are blocked for One in browser settings."
-        : permission === "granted"
-          ? "Notifications need to reconnect."
-          : "Notifications are off.";
+  const message = activeSettingsState
+    ? "Device alerts are active on this device."
+    : alarmPermissionNeeded
+      ? "Allow urgent alarms for critical alerts."
+      : quietNative
+        ? "Device alerts or sounds are off."
+        : permission === "denied"
+          ? Capacitor.isNativePlatform()
+            ? "Notifications are off in device settings."
+            : "Notifications are blocked for One in browser settings."
+          : permission === "granted"
+            ? "Notifications need to reconnect."
+            : "Notifications are off.";
 
-  const actionLabel =
-    permission === "denied"
+  const actionLabel = activeSettingsState
+    ? Capacitor.isNativePlatform()
+      ? "Settings"
+      : "Refresh"
+    : permission === "denied"
       ? "Open settings"
       : alarmPermissionNeeded
         ? "Allow alarms"

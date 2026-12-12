@@ -484,7 +484,7 @@ export function invalidateFilesMutationCache(
 }
 
 export function isPreviewableTextFilename(name: string): boolean {
-  return /\.(md|markdown|mdx|txt|json|ya?ml|csv|log|ts|tsx|js|jsx|py|sh|toml|ini|conf)$/i.test(
+  return /\.(md|markdown|mdx|txt|json|jsonl|ya?ml|log|ts|tsx|js|jsx|py|sh|toml|ini|conf|sql|go|rs|java|kt|swift|html|xml|css)$/i.test(
     name.trim(),
   );
 }

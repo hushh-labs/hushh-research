@@ -504,6 +504,17 @@ function parkedDirectiveDedupeKey(actionId: string, slots: Record<string, unknow
   return `${actionId}:${stableSerializeDirectiveValue(slots)}`;
 }
 
+const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "pkm.add": "Add to Memory",
+  "preferences.set_theme": "Switch theme",
+  "preferences.set_accent_color": "Switch accent color",
+  "preferences.set_agent_name": "Rename agent",
+  "preferences.set_reasoning_trace": "Toggle reasoning trace",
+  "preferences.enable_notifications": "Enable notifications",
+  "chat.switch_conversation": "Switch chat",
+  "chat.start_new": "Start new chat",
+};
+
 function parseStateActionDirective(
   path: string,
   value: unknown,
@@ -513,15 +524,21 @@ function parseStateActionDirective(
   if (!record || record.kind !== "action") return null;
   const payload = asRecord(record.payload);
   const actionId = String(payload?.actionId || "").trim();
-  const slots = asRecord(payload?.slots);
+  const explicitSlots = asRecord(payload?.slots);
   const action = getKaiActionById(actionId);
-  // `pkm.add` is a private-memory tool owned by the chat workspace, not a
-  // navigable Kai action. It intentionally is not generated into the route
-  // gateway, but its parked directive must still reach the local executor.
-  const localMemoryAction = actionId === "pkm.add";
-  if (!actionId || !slots || (!action && !localMemoryAction)) return null;
+  const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
+  if (!actionId || (!action && !localActionLabel)) return null;
+  const slots: Record<string, unknown> = explicitSlots
+    ? { ...explicitSlots }
+    : payload
+      ? { ...payload }
+      : {};
+  if (!explicitSlots && !localActionLabel) return null;
+  if (payload?.undo && typeof payload.undo === "object") {
+    slots.__undo = payload.undo;
+  }
 
-  const label = action?.label ?? "Add to Memory";
+  const label = action?.label ?? localActionLabel ?? "Run action";
 
   const needsConfirmation =
     payload?.needsConfirmation === true || action?.execution_policy === "confirm_required";

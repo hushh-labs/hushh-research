@@ -117,16 +117,11 @@ describe("Agent One chat workspace wiring contract", () => {
     );
   });
 
-  it("keeps the One connector catalog reachable before any provider is connected", () => {
-    expect(source).toContain("onOpenConnectors={!isPuppySurface");
-    expect(source).toContain("? openHistoryConnectors : undefined");
-    expect(source).toContain("openConnectors: openHistoryConnectors");
-    const historyConnectors = source.slice(source.indexOf("const openHistoryConnectors ="), source.indexOf("const [recoveryCheckedForUid,"));
-    expect(historyConnectors).toContain("openConnectorSurface(undefined,");
-    expect(historyConnectors).toContain("historyDrawerTriggerRef.current ?? historyDrawerFallbackRef.current");
+  it("keeps the One connector catalog owned by Profile Pane instead of duplicating it in Chat Sidebar", () => {
+    expect(source).not.toContain("onOpenConnectors={!isPuppySurface");
     expect(source).not.toContain("HistoryConnectorsPage");
     expect(source).not.toContain("connectionsAvailable");
-    // History, native History and inline Chat cards share Profile's destination.
+    // Inline Chat cards and Profile Pane share Profile's Connectors destination.
     expect(source).toContain("profileConnectorsLocation(");
   });
 

@@ -13,7 +13,9 @@ import { SettingsGroup, SettingsRow } from "./settings-ui";
 export function useExperimentalNativeInterface() {
   useInterfaceRevision();
   const [settings, updateSettings] = useSettings();
-  const [available, setAvailable] = useState(false);
+  const [available, setAvailable] = useState(() =>
+    typeof window !== "undefined" ? nativeInterfacePreferenceAvailable() : false,
+  );
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   useEffect(() => { setAvailable(nativeInterfacePreferenceAvailable()); }, []);

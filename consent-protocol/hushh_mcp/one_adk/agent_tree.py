@@ -1127,7 +1127,13 @@ def _compose_one_instruction_parts(
     # The owner's Settings choices: a trusted style channel, separate from the
     # recalled-memory packet above, rendered only from server templates.
     # ACCOUNT_INSTRUCTION is hoisted into static_prefix above for prefix caching.
-    style_instruction = owner_style_instruction(state_getter) + focus_instruction(state_getter)
+    from hushh_mcp.one_adk.core_files_tools import core_files_tail_instruction
+
+    style_instruction = (
+        owner_style_instruction(state_getter)
+        + core_files_tail_instruction(state_getter)
+        + focus_instruction(state_getter)
+    )
     voice_context = state_getter(STATE_VOICE_CONTEXT) if callable(state_getter) else None
     if not isinstance(voice_context, dict):
         dynamic_tail = (
@@ -3117,6 +3123,8 @@ def _one_roster_tools(
             browser_task_hand_available,
             start_browser_task,
         )
+        from hushh_mcp.one_adk.pod_chat_tools import ChatManagementToolset
+        from hushh_mcp.one_adk.tasks_feed_tools import TasksAndFeedToolset
         from hushh_mcp.one_adk.terminal_tools import (
             terminal_hand_available,
             terminal_poll,
@@ -3125,16 +3133,19 @@ def _one_roster_tools(
             terminal_write,
         )
 
+        tools.extend([ChatManagementToolset(), TasksAndFeedToolset()])
         if browser_task_hand_available():
             tools.append(start_browser_task)
         if terminal_hand_available():
             tools.extend([terminal_start, terminal_poll, terminal_write, terminal_stop])
+    from hushh_mcp.one_adk.core_files_tools import CoreFilesToolset
+    from hushh_mcp.one_adk.preferences_tools import PreferencesToolset
     from hushh_mcp.one_adk.skill_toolset import (
         OneSkillToolset,
     )
     from hushh_mcp.one_adk.tool_scoping import deduplicate_root_roster_tools
 
-    tools.append(OneSkillToolset())
+    tools.extend([CoreFilesToolset(), PreferencesToolset(), OneSkillToolset()])
     if allow_receipt_tools:
         from ag_ui_adk import AGUIToolset
 
