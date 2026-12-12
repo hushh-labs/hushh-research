@@ -707,6 +707,10 @@ export function locationWorkflowNotificationCopy(params: {
    * emergency lane; anything else is an ordinary share.
    */
   shareKind?: string | null;
+  /** Why a grant was revoked (for example `"replaced"` during a same-lane refresh). */
+  reason?: string | null;
+  /** Replacement grant id when an older grant was superseded on the same lane. */
+  replacedByGrantId?: string | null;
   /** Clock injected so a list of notifications agrees on "now". */
   nowMs?: number;
 }): { title: string; description: string } {
@@ -808,6 +812,21 @@ export function locationWorkflowNotificationCopy(params: {
         description: locationShareNotificationDescription(ownerLabel),
       };
     case "location_share_revoked":
+      if (
+        String(params.reason || "").trim().toLowerCase() === "replaced" ||
+        Boolean(String(params.replacedByGrantId || "").trim())
+      ) {
+        if (revokedViaSms) {
+          return {
+            title: "SMS location share updated",
+            description: `${ownerLabel} updated their SMS location share with you.`,
+          };
+        }
+        return {
+          title: "Location share updated",
+          description: `${ownerLabel} updated their location share with you.`,
+        };
+      }
       // "SMS location sharing" is what the recipient calls this -- an SMS alert
       // is how it reached them. Told only that "location access" was removed,
       // someone who has never opened an ordinary share is being informed about
