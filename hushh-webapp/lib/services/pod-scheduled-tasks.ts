@@ -683,8 +683,10 @@ export class PodScheduledTasksClient {
         !occurrenceId || !/^[a-f0-9]{32}$/.test(occurrenceId)) {
       throw new Error("SCHEDULE_REVIEW_UNAVAILABLE");
     }
+    // Reviewing rotates the approval receipt and persists a new revision.
     const body = await this.request("tasks/review", {
       method: "POST",
+      timeoutMs: scheduleWriteTimeoutMs(),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ schedule_id: task.id, revision: task.revision, occurrence_id: occurrenceId }),
     }, signal) as { review?: Record<string, unknown>; revision?: number; confirmation_id?: string } | null;

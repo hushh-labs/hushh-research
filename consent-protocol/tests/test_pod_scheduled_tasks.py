@@ -41,6 +41,24 @@ async def test_worker_refusal_is_identifiable_after_log_redaction(monkeypatch, c
     assert record.getMessage() == f"pod.schedule_worker_refused reason={label}"
 
 
+def test_resume_failure_keeps_wrapped_private_details_out_of_worker_logs(caplog):
+    from api.routes.one import pod_scheduled_tasks as route
+    from mcp_modules.log_redaction import SensitiveLogFilter
+
+    try:
+        try:
+            raise TimeoutError("private note content")
+        except TimeoutError as cause:
+            raise RuntimeError("private approval receipt") from cause
+    except RuntimeError as wrapped:
+        route._log_resume_failure(wrapped)
+
+    [record] = [r for r in caplog.records if r.name == route.logger.name]
+    SensitiveLogFilter().filter(record)
+    assert record.exc_info is None
+    assert record.getMessage() == "pod.schedule_resume_failed kind=TimeoutError site=unknown line=0"
+
+
 def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
     from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
         SandboxScheduleOffer,

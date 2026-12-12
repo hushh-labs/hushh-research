@@ -381,7 +381,9 @@ describe("TodoListPage row actions", () => {
   ])("shows scheduled runs on Tasks with native=$native and deepLink=$deepLink", async ({ native, deepLink }) => {
     mocks.native = native;
     const id = `schedule_${"a".repeat(32)}`;
-    mocks.search = deepLink ? `scheduled=${id}` : "";
+    mocks.search = deepLink ? `from=chat&scheduled=${id}` : "";
+    const directDetail = deepLink && !native;
+    mocks.unlocked = !directDetail;
     mocks.feedError = "Synthetic source refresh failure";
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     try {
@@ -400,11 +402,17 @@ describe("TodoListPage row actions", () => {
       });
       const control = vi.spyOn(PodScheduledTasksClient.prototype, "control")
         .mockImplementation(async task => ({ ...task, revision: task.revision + 1, run_now_pending: true }));
-      render(<TodoListPage />);
-      const panel = await screen.findByRole(native ? "dialog" : "region", { name: "Scheduled runs" });
+      const page = render(<TodoListPage />);
+      if (directDetail) {
+        mocks.unlocked = true;
+        page.rerender(<TodoListPage />);
+      }
+      const panel = await screen.findByRole(native ? "dialog" : "region", {
+        name: directDetail ? "Scheduled run details" : "Scheduled runs",
+      });
       expect(await within(panel).findByText("Organize Minutes.txt")).toBeVisible();
       let details = panel;
-      if (!native) {
+      if (!native && !directDetail) {
         expect(screen.queryByRole("dialog", { name: "Scheduled runs" })).not.toBeInTheDocument();
         expect(screen.getByText(/Some agent tasks couldn’t refresh/)).toBeVisible();
         expect(within(panel).getByRole("link", { name: "Schedule in Files" })).toHaveAttribute("href", "/one/files");
@@ -429,6 +437,9 @@ describe("TodoListPage row actions", () => {
         act(() => { expect(unwindBackLayer("/one/tasks")).toBe(true); });
         expect(within(await screen.findByRole("region", { name: "Scheduled runs" }))
           .getByRole("button", { name: /Organize Minutes.txt Scheduled run/ })).toBeVisible();
+        if (directDetail) {
+          expect(mocks.replace).toHaveBeenCalledWith("/one/tasks?from=chat", { scroll: false });
+        }
       }
     } finally {
       vi.unstubAllEnvs();

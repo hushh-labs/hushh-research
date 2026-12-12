@@ -1146,8 +1146,10 @@ async def test_first_party_scheduled_action_parks_rebinds_across_cold_restart_an
     pre_restart_revision = first_review["revision"]
 
     # Negative control 2: Cold restart advances epoch and invalidates pre-restart receipt.
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
     token, _claims = await _cold_restart(world)
-    monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
+    resumed = CheckpointModel(model._steps)
+    monkeypatch.setattr(ScheduledModel, "build", lambda _self: resumed)
     stale_continue = await _owner_request(
         world,
         token,
@@ -1199,7 +1201,29 @@ async def test_first_party_scheduled_action_parks_rebinds_across_cold_restart_an
             "receipt": rebound["review"]["receipt"],
         },
     }
-    done_res = await _owner_request(world, token, monkeypatch, "continue", continue_body)
+    # A full replay may take longer than a lease renewal. Simulate a concurrent
+    # append during every such replay, plus an unrelated tail before approval.
+    log = world.task.runtime.journal.log
+    replay = log.replay
+
+    async def slow_replay():
+        records = await replay()
+        await log.append("chat_turn_v1", {"text": "concurrent append"})
+        return records
+
+    from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
+
+    snapshot = PodActionProposalStore._snapshot
+
+    async def proposal_snapshot(store, source):
+        with monkeypatch.context() as active:
+            active.setattr(source, "replay", slow_replay)
+            return await snapshot(store, source)
+
+    await log.append("chat_turn_v1", {"text": "newer than the last proposal"})
+    with monkeypatch.context() as busy:
+        busy.setattr(PodActionProposalStore, "_snapshot", proposal_snapshot)
+        done_res = await _owner_request(world, token, monkeypatch, "continue", continue_body)
     assert done_res.status_code == 200, done_res.text
     settled = done_res.json()
     assert settled["state"] == "completed"
