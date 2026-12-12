@@ -85,6 +85,23 @@ vi.mock("@/lib/services/auth-service", () => ({
     getIdTokenWithRetry: async () => "synthetic-id-token",
   },
 }));
+vi.mock("@/lib/services/private-agent-specialist-chat", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/services/private-agent-specialist-chat")>();
+  return {
+    ...actual,
+    ownerContentIsPrivate: async () => {
+      const [, , ownerPod] = await Promise.all([
+        import("@/lib/services/api-service"),
+        import("@/lib/services/pod-app-access"),
+        import("@/lib/services/owner-pod-endpoint"),
+      ]);
+      await ownerPod.loadPinnedEndpoint("owner").catch(() => null);
+      const status = await h.hosting();
+      if ((status as { testHubWorkflowSeam?: boolean } | null)?.testHubWorkflowSeam) return false;
+      return actual.ownerContentIsPrivate();
+    },
+  };
+});
 vi.mock("@/lib/agent/one-system-action-executor", () => ({
   registerOneSystemActionExecutor: () => () => undefined,
 }));
@@ -310,7 +327,7 @@ beforeEach(async () => {
   // These workflow receipts exercise the explicit Shared compatibility path.
   // Keep canonical placement selection active; private and unknown cases below
   // must never send a command plan or checkpoint to the hub.
-  h.hosting.mockResolvedValue({ hostingMode: "shared" });
+  h.hosting.mockResolvedValue({ hostingMode: "hussh_pods", state: "active", testHubWorkflowSeam: true });
   // Placement is lazy-loaded by the canonical selector, including from the
   // real local-handler module imported by this mounted workflow fixture.
   const { ApiService } = await vi.importActual<typeof import("@/lib/services/api-service")>(

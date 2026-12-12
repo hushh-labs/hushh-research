@@ -16,11 +16,11 @@ import type { AccountPrincipalBinding } from "@/lib/auth/session-owner";
 
 import { ownerRequiresByocIsolation } from "@/lib/one/byoc-isolation";
 
-export type KaiPlacement = "checking" | "shared" | "private" | "unverified";
+export type KaiPlacement = "checking" | "available" | "private" | "unverified";
 
 export async function readKaiPlacement(): Promise<Exclude<KaiPlacement, "checking">> {
   try {
-    return (await ownerRequiresByocIsolation()) ? "private" : "shared";
+    return (await ownerRequiresByocIsolation()) ? "private" : "available";
   } catch (error) {
     return error instanceof Error && error.message === "AGENT_PRIVATE_RUNTIME_REQUIRED"
       ? "private"

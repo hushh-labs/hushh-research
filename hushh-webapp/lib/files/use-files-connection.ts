@@ -173,21 +173,19 @@ export function useFilesConnection(
           throw new Error("FILES_HOSTING_REQUIRED");
         }
         if (
-          status.hostingMode !== "shared" &&
           status.hostingMode !== "byoc" &&
           status.hostingMode !== "hussh_pods"
         ) {
           throw new Error("FILES_HOSTING_TRANSIENT");
         }
-        const resolvedHosting =
-          status.hostingMode === "shared" ? "shared" : "pod";
+        const resolvedHosting = "pod" as const;
         cachedHosting = resolvedHosting;
         const resolvedKey = `${userId}:${vaultKey}:${vaultOwnerToken}:${resolvedHosting}`;
         if (boundSessionKey.current !== resolvedKey || !activeRelease.current) {
           activeRelease.current?.();
           activeRelease.current = bindFilesConnection(
             { owner: userId, vaultKey, ownerToken: vaultOwnerToken, check },
-            resolvedHosting === "shared",
+            false,
           );
           boundSessionKey.current = resolvedKey;
         }
@@ -260,7 +258,6 @@ export async function withUnlockedFilesConnection<T>(
   });
   check();
   if (
-    status.hostingMode !== "shared" &&
     status.hostingMode !== "byoc" &&
     status.hostingMode !== "hussh_pods"
   ) {
@@ -273,10 +270,10 @@ export async function withUnlockedFilesConnection<T>(
       ownerToken: params.vaultOwnerToken,
       check,
     },
-    status.hostingMode === "shared",
+    false,
   );
   try {
-    return await run(status.hostingMode === "shared" ? "shared" : "pod");
+    return await run("pod");
   } finally {
     release();
   }

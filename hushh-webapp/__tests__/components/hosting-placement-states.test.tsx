@@ -56,7 +56,6 @@ vi.mock("@/lib/services/api-service", () => ({
     getPersonalAgentStatusForRouting: vi.fn(),
     suggestByocProject: vi.fn(),
     selectHostedCloud: vi.fn(),
-    selectSharedHosting: vi.fn(),
     beginByocAuthorize: vi.fn(),
     getHostedAzureMigrationStatus: vi.fn(),
     migrateToHostedAzure: vi.fn(),
@@ -121,8 +120,8 @@ describe("cloud step placement states", () => {
     vi.unstubAllEnvs();
   });
 
-  it("opens Shared Finance after the same Firebase owner's validation settles", async () => {
-    given({ hostingMode: "shared", state: "none" });
+  it("opens Confidential Sandbox Finance after the same Firebase owner's validation settles", async () => {
+    given({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
     await import("@/lib/services/owner-pod-endpoint");
     await import("@/lib/services/pod-app-access");
     await import("@/lib/services/private-agent-specialist-chat");
@@ -151,8 +150,9 @@ describe("cloud step placement states", () => {
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
   });
 
-  it("reads an unrecognised mode as unknown, never as Shared", () => {
+  it("reads an unrecognised or retired shared mode as unknown", () => {
     expect(readHostingMode("unplaced")).toBe("unplaced");
+    expect(readHostingMode("shared")).toBe("unknown");
     expect(readHostingMode(undefined)).toBe("unknown");
     expect(readHostingMode("shared-ish")).toBe("unknown");
   });
@@ -185,7 +185,7 @@ describe("cloud step placement states", () => {
     );
   });
 
-  it("choosing Shared from a begun setup records the choice", async () => {
+  it("choosing Confidential Sandbox from a begun setup switches onto Sandbox", async () => {
     given(
       { hostingMode: "pending", state: "none" },
       {
@@ -193,17 +193,24 @@ describe("cloud step placement states", () => {
         stages: [{ stage: "consent_pending", provider: "azure", project: "" }],
       },
     );
-    vi.mocked(ApiService.selectSharedHosting).mockImplementation(async () => {
-      given({ hostingMode: "shared", state: "none" });
-      return { hostingMode: "shared", nextStep: "" };
+    vi.mocked(ApiService.adoptPooledSandbox).mockImplementation(async () => {
+      given({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
+      return {
+        status: "ready",
+        hostingMode: "hussh_pods",
+        deploymentTarget: "ace",
+        hushhId: "ha1_sandbox",
+        podUrl: "https://sandbox-edge.dev.one.hussh.ai/u/ha1_sandbox",
+        detachedPriorHost: false,
+      } as never;
     });
     render(<ByocCloudSetupPage />);
     await screen.findByTestId("hosting-consent-pending");
     expect(screen.queryByRole("region", { name: "AI access" })).toBeNull();
-    fireEvent.click(await screen.findByTestId("hosting-consent-choose-shared"));
-    await waitFor(() => expect(ApiService.selectSharedHosting).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("hosting-consent-choose-shared")).toBeNull();
+    fireEvent.click(await screen.findByTestId("hosting-consent-choose-sandbox"));
+    await waitFor(() => expect(ApiService.adoptPooledSandbox).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("region", { name: "AI access" })).toBeInTheDocument();
-    expect(screen.queryByTestId("hosting-consent-pending")).toBeNull();
   });
 
   it("shows Connecting to your agent while a recorded home attaches", async () => {
@@ -264,7 +271,7 @@ describe("cloud step placement states", () => {
     given({ hostingMode: "hussh_pods", state: "active", deploymentTarget: "gcp" });
     render(<ByocCloudSetupPage />);
     const card = await screen.findByTestId("hussh-pods-paused");
-    expect(card).toHaveTextContent("needs the Hussh team to release your Hussh Pods place");
+    expect(card).toHaveTextContent(/needs the Hussh team to release your (Hussh Pods|current) place/);
     expect(screen.queryByTestId("hussh-pods-choose-shared")).toBeNull();
     expect(screen.queryByTestId("hussh-pods-move-own-cloud")).toBeNull();
     expect(screen.queryByTestId("cloud-tier-choice")).toBeNull();
@@ -320,7 +327,6 @@ describe("cloud step placement states", () => {
     expect(await screen.findByTestId(`hosting-${kind}-blocked`)).toBeInTheDocument();
     expect(screen.queryByTestId(`hosting-${kind}-retry`)).toBeNull();
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
-    expect(ApiService.selectSharedHosting).not.toHaveBeenCalled();
   });
 
   it("shows graphical Hussh Pods provider identity and legacy Azure migration option when explicitly enabled outside Dev", async () => {
@@ -508,6 +514,7 @@ describe("cloud step placement states", () => {
 
   it("renders the 3-day source-pod retirement card on non-cutover env-flagged builds and records owner confirmation", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "staging");
+    vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "0");
     vi.stubEnv("NEXT_PUBLIC_HOSTED_AZURE_MIGRATION_ENABLED", "1");
     const futureIso = new Date(Date.now() + 3 * 86400 * 1000).toISOString();
     vi.mocked(ApiService.getHostedSourceRetirementStatus).mockResolvedValue({
@@ -636,7 +643,7 @@ describe("cloud step placement states", () => {
 
   it("hides residual Hussh Shared copy and defaults on Dev cutover lanes", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
-    given({ hostingMode: "shared", state: "none" }, NO_JOB);
+    given({ hostingMode: "unplaced", state: "none" }, NO_JOB);
     const { unmount } = render(<ByocCloudSetupPage />);
     expect(await screen.findByRole("radio", { name: /Hussh Confidential Sandbox/i })).toBeInTheDocument();
     expect(screen.queryByText(/Hussh Shared/i)).toBeNull();

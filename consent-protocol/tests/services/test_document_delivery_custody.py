@@ -84,7 +84,7 @@ async def test_source_selection_is_owner_only_and_placement_fresh(
         assert refused.status_code == 409
         assert refused.json()["detail"]["code"] == "AGENT_PRIVATE_RUNTIME_REQUIRED"
         candidates.assert_not_called()
-        placement.return_value = "shared"
+        placement.return_value = "hussh_pods"
         selected = await client.get(path + "/source-selection", headers={"Authorization": "owner"})
         assert selected.status_code == 200
         assert selected.json()["requestId"] == request_id and selected.json()["revision"] == 0

@@ -41,21 +41,19 @@ export function useAiPlacement(
         const isPodMode =
           status.hostingMode === "byoc" || status.hostingMode === "hussh_pods";
         const nextPlacement: AiPlacement =
-          status.hostingMode === "shared"
-            ? "shared"
-            : isAceSandbox
-              ? status.state === "failed"
-                ? "unknown"
-                : "shared"
-              : isPodMode && provider
-                ? status.state === "active"
-                  ? provider
-                  : status.state === "failed"
-                    ? "unknown"
-                    : "pending"
-                : status.hostingMode === "pending"
-                  ? "pending"
-                  : "unknown";
+          isAceSandbox
+            ? status.state === "failed"
+              ? "unknown"
+              : "shared"
+            : isPodMode && provider
+              ? status.state === "active"
+                ? provider
+                : status.state === "failed"
+                  ? "unknown"
+                  : "pending"
+              : status.hostingMode === "pending"
+                ? "pending"
+                : "unknown";
         setObservation({
           visit: captureOwnerGuard,
           revision: refreshRevision,

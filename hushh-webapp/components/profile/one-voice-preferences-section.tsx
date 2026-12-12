@@ -27,7 +27,6 @@ import {
   useOneVoiceReadiness,
   type OneVoiceReadiness,
 } from "@/lib/one-voice/readiness";
-import { isPooledSandboxSwitchAvailable } from "@/lib/one/owner-cloud";
 
 // --- Speakerphone-safe preference ---------------------------------------------
 //
@@ -119,9 +118,8 @@ export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
       return {
         status: "unavailable",
         label: "Unavailable",
-        description: isPooledSandboxSwitchAvailable()
-          ? "Voice is not supported on Azure hosting yet. Switch to Confidential Sandbox or Google Cloud in Hosting to use voice."
-          : "Voice is not supported on Azure hosting yet. Switch to Confidential Sandbox, Google Cloud, or Shared in Hosting to use voice.",
+        description:
+          "Voice is not supported on Azure hosting yet. Switch to Confidential Sandbox or Google Cloud in Hosting to use voice.",
       };
     }
     return { status: "unavailable", label: "Unavailable", description: "Live voice needs an available agent connection. Use typed chat or check Hosting." };

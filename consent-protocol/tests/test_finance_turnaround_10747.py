@@ -308,3 +308,15 @@ def test_one_root_carries_direct_market_tools_and_typed_chat_finance_avoids_voic
     voice_ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
     voice_instr = agent_tree._finance_runtime_instruction(voice_ctx)
     assert "ignore the 40-word spoken limit above" not in voice_instr
+
+
+def test_production_sentinel_allows_keyless_public_market_and_news_hosts_without_wildcard():
+    from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
+        build_base_lease_rules_from_env,
+    )
+
+    prod_rules = build_base_lease_rules_from_env({"HUSHH_DEPLOY_ENV": "production"})
+    assert "*" not in prod_rules
+    assert prod_rules.get("query1.finance.yahoo.com") == "allow"
+    assert prod_rules.get("query2.finance.yahoo.com") == "allow"
+    assert prod_rules.get("news.google.com") == "allow"
