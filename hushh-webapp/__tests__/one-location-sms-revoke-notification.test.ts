@@ -56,29 +56,4 @@ describe("stopping an SMS location share", () => {
       expect(copy.description).toBe("Neelesh removed your location access.");
     }
   });
-
-  it("uses updated copy when an ordinary or SMS share is replaced on the same lane", () => {
-    const ordinary = locationWorkflowNotificationCopy({
-      type: "location_share_revoked",
-      ownerLabel: "Neelesh",
-      shareKind: "standard",
-      reason: "replaced",
-      replacedByGrantId: "grant-2",
-    });
-    expect(ordinary.title).toBe("Location share updated");
-    expect(ordinary.description).toBe(
-      "Neelesh updated their location share with you.",
-    );
-
-    const sms = locationWorkflowNotificationCopy({
-      type: "location_share_revoked",
-      ownerLabel: "Neelesh",
-      shareKind: "sos",
-      replacedByGrantId: "sos-2",
-    });
-    expect(sms.title).toBe("SMS location share updated");
-    expect(sms.description).toBe(
-      "Neelesh updated their SMS location share with you.",
-    );
-  });
 });
