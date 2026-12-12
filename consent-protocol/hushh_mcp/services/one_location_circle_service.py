@@ -4228,12 +4228,23 @@ class OneLocationCircleService:
                     if user_id not in direct_by_user_id
                 ]
                 if missing_connection:
-                    raise OneLocationCircleError(
-                        "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
-                        "Every selected person must still be a connection.",
-                        status_code=409,
-                    )
-                connection_ids = [str(row.get("connection_id") or "") for row in connection_rows]
+                    for user_id in missing_connection:
+                        blocked_reasons[user_id] = "direct_connection_required"
+                    cleaned_invitee_user_ids = [
+                        user_id
+                        for user_id in cleaned_invitee_user_ids
+                        if user_id in direct_by_user_id
+                    ]
+                    if not cleaned_invitee_user_ids:
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
+                            "Every selected person must still be a connection.",
+                            status_code=409,
+                        )
+                connection_ids = [
+                    str(direct_by_user_id[user_id].get("connection_id") or "")
+                    for user_id in cleaned_invitee_user_ids
+                ]
                 # Lock whatever provenance keeps each connection alive, of any
                 # kind, so a concurrent revoke or Circle-leave cannot slip
                 # between this check and the invite write. The kind no longer
@@ -4257,15 +4268,26 @@ class OneLocationCircleService:
                 live_origin_connection_ids = {
                     str(row.get("connection_id") or "") for row in live_origin_rows
                 }
-                if any(
-                    connection_id not in live_origin_connection_ids
-                    for connection_id in connection_ids
-                ):
-                    raise OneLocationCircleError(
-                        "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
-                        "Every selected person must still be a connection.",
-                        status_code=409,
-                    )
+                missing_origin = [
+                    user_id
+                    for user_id in cleaned_invitee_user_ids
+                    if str(direct_by_user_id[user_id].get("connection_id") or "")
+                    not in live_origin_connection_ids
+                ]
+                if missing_origin:
+                    for user_id in missing_origin:
+                        blocked_reasons[user_id] = "direct_connection_required"
+                    cleaned_invitee_user_ids = [
+                        user_id
+                        for user_id in cleaned_invitee_user_ids
+                        if user_id not in missing_origin
+                    ]
+                    if not cleaned_invitee_user_ids:
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
+                            "Every selected person must still be a connection.",
+                            status_code=409,
+                        )
                 existing_rows = _all(
                     conn.execute(
                         text(
@@ -4327,9 +4349,6 @@ class OneLocationCircleService:
                 # that invitation would have produced -- so the invitation is
                 # retired below instead of standing in the way of itself.
                 pending_invite_ids = [str(row.get("id") or "") for row in pending_rows]
-                # Everyone named here is an active direct connection of the
-                # actor; the check above requires it. So everyone named here is
-                # added, and nobody is left waiting.
                 new_user_ids = list(cleaned_invitee_user_ids)
                 cooldown_invite_rows = [
                     row
@@ -4338,21 +4357,40 @@ class OneLocationCircleService:
                     and str(row.get("status") or "") in {"declined", "cancelled", "expired"}
                 ]
                 if cooldown_invite_rows:
-                    now = datetime.now(timezone.utc)
-                    responded_at_values = [
-                        value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+                    cooldown_user_ids = {
+                        str(row.get("invitee_user_id") or "")
                         for row in cooldown_invite_rows
-                        if isinstance(value := row.get("updated_at"), datetime)
+                        if row.get("invitee_user_id")
+                    }
+                    for user_id in cooldown_user_ids:
+                        blocked_reasons[user_id] = "invite_cooldown"
+                    new_user_ids = [
+                        user_id for user_id in new_user_ids if user_id not in cooldown_user_ids
                     ]
-                    cooldown_until = max(responded_at_values, default=now) + timedelta(
-                        hours=CIRCLE_MEMBER_REINVITE_COOLDOWN_HOURS
-                    )
-                    retry_in = _format_cooldown_remaining((cooldown_until - now).total_seconds())
-                    raise OneLocationCircleError(
-                        "LOCATION_CIRCLE_INVITE_COOLDOWN",
-                        f"This person recently responded to a Circle invitation. Try again {retry_in}.",
-                        status_code=429,
-                    )
+                    pending_rows = [
+                        row
+                        for row in pending_rows
+                        if str(row.get("invitee_user_id") or "") in new_user_ids
+                    ]
+                    pending_invite_ids = [str(row.get("id") or "") for row in pending_rows]
+                    if not new_user_ids:
+                        now = datetime.now(timezone.utc)
+                        responded_at_values = [
+                            value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+                            for row in cooldown_invite_rows
+                            if isinstance(value := row.get("updated_at"), datetime)
+                        ]
+                        cooldown_until = max(responded_at_values, default=now) + timedelta(
+                            hours=CIRCLE_MEMBER_REINVITE_COOLDOWN_HOURS
+                        )
+                        retry_in = _format_cooldown_remaining(
+                            (cooldown_until - now).total_seconds()
+                        )
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_INVITE_COOLDOWN",
+                            f"This person recently responded to a Circle invitation. Try again {retry_in}.",
+                            status_code=429,
+                        )
                 capacity_row = _first(
                     conn.execute(
                         text(
