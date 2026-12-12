@@ -1083,8 +1083,6 @@ export function ConsentNotificationProvider({
         // because the grant is gone by the time this arrives -- the client
         // cannot look the kind up from a share that no longer exists.
         shareKind: data.share_kind || null,
-        reason: data.reason || null,
-        replacedByGrantId: data.replaced_by_grant_id || null,
       });
       const copy = {
         title:
