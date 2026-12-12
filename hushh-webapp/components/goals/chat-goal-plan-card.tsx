@@ -224,19 +224,25 @@ export function ChatGoalPlanCard({
             )}
           </div>
           {approaches && !submitted && (
-            <div role="group" aria-label="Goal approaches" className="flex flex-wrap gap-2">
+            <div role="group" aria-label="Goal approaches" className="grid min-w-0 gap-2">
               {approaches.map((approach, index) => (
                 <Button key={approach.label} type="button" variant="plain"
                   aria-pressed={selection === String(index)} disabled={inlineDisabled}
-                  className="h-auto min-h-11 max-w-full whitespace-normal break-words border border-border py-2 text-left aria-pressed:bg-muted"
+                  aria-labelledby={`${approachPickerId}-choice-${index}`}
+                  aria-describedby={`${approachPickerId}-effect-${index}`}
+                  className="h-auto min-h-11 w-full min-w-0 justify-start whitespace-normal rounded-xl border border-border px-3 py-2 text-left aria-pressed:bg-muted"
                   onClick={() => {
                     if (onAnswer) onAnswer(`I prefer ${approach.label}. Update the goal and tasks for that approach.`);
                     else setSelection(String(index));
-                  }}>{approach.label}</Button>
+                  }}>
+                  <span className="min-w-0 space-y-0.5 text-left [overflow-wrap:anywhere]">
+                    <span id={`${approachPickerId}-choice-${index}`} className="block text-sm font-medium">{approach.label}</span>
+                    <span id={`${approachPickerId}-effect-${index}`} className="block text-sm font-normal text-muted-foreground">{approach.tradeoff}</span>
+                  </span>
+                </Button>
               ))}
             </div>
           )}
-          {chosenApproach && !submitted && <p className="text-sm text-muted-foreground">{chosenApproach.tradeoff}</p>}
           {(!approaches || chosenApproach || submitted) && Boolean(shownPlan.steps?.length) && (
             <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
               {shownPlan.steps?.map(step => <li key={step}>{step}</li>)}

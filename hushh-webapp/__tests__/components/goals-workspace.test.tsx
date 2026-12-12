@@ -123,13 +123,18 @@ describe("Goals workspace", () => {
     expect(screen.getByLabelText("Goal name")).toHaveValue("Launch checklist reviewed");
     expect(mocks.savePlan).not.toHaveBeenCalled();
     const form = screen.getByRole("form", { name: "Edit goal" });
+    const revised = { ...secondGoal, title: "Launch checklist confirmed", revision: 5 };
+    fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: revised.title } });
+    mocks.loadWorkspace.mockResolvedValueOnce({ goals: [goal, revised], tasks: [readyTask] });
     fireEvent.submit(form);
     await screen.findByText("Goal updated.");
     expect(mocks.savePlan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       goalId: secondGoal.id, expectedRevision: 4, confirmedByUser: true,
-      plan: expect.objectContaining({ title: "Launch checklist reviewed" }),
+      plan: expect.objectContaining({ title: revised.title }),
     }));
     expect(mocks.create).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit goal" }));
+    expect(screen.getByLabelText("Goal name")).toHaveValue(revised.title);
 
     view.rerender(card({ target: "goal", intent: "complete", query: goal.title }));
     fireEvent.click(await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ }));
@@ -347,9 +352,17 @@ describe("Goals workspace", () => {
       title: "Set up a home office", outcome: "A comfortable place for focused work",
       category: "Home", steps: approaches[0].steps, approaches });
     expect(proposal?.approaches).toHaveLength(3);
-    render(<ChatGoalPlanCard conversational proposal={proposal!}
-      credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const onAnswer = vi.fn();
+    const view = render(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
+    for (const option of approaches) {
+      expect(screen.getByRole("button", { name: option.label })).toHaveAccessibleDescription(option.tradeoff);
+      expect(screen.getByText(option.tradeoff)).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(approaches[2].label));
     expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
+    view.rerender(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} />);
     fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
     expect(screen.getByRole("button", { name: approaches[2].label })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
