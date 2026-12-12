@@ -100,10 +100,14 @@ function ShareEntry({
       const saved = await KaiFinancialResourceService.readForAnswer(context, current);
       if (!current()) return;
       const resource = saved?.resource;
-      const kind = resource?.activeSource ?? "statement";
+      if (!saved?.isCurrent() || !resource?.activePortfolio) {
+        setError("Add a portfolio before matching with an advisor.");
+        return;
+      }
+      const kind = resource.activeSource;
       const source: FinanceSource = {
         kind,
-        snapshotId: kind === "statement" ? (resource?.activeStatementSnapshotId ?? null) : null,
+        snapshotId: kind === "statement" ? resource.activeStatementSnapshotId : null,
       };
       setAdvisorMatch({ context, source });
     } catch {

@@ -209,7 +209,8 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, defaultOpe
 }) {
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
-  const [open, setOpen] = useState(Boolean(defaultOpen && allowStart));
+  const [manualToggle, setManualToggle] = useState<{ ticker: string; open: boolean } | null>(null);
+  const open = manualToggle?.ticker === ticker ? manualToggle.open : Boolean(defaultOpen && allowStart);
   const [run, setRun] = useState<{ runId: string; userId: string; ticker: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [startAttempted, setStartAttempted] = useState(false);
@@ -315,7 +316,16 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, defaultOpe
 
   return (
     <SurfaceCard>
-      <details className="group" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <details
+        className="group"
+        open={open}
+        onToggle={(event) => {
+          const nextOpen = event.currentTarget.open;
+          if (nextOpen !== open) {
+            setManualToggle({ ticker, open: nextOpen });
+          }
+        }}
+      >
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-[var(--surface-card-content-px)] py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
           <CardTitle as="span">{ticker} stock analysis</CardTitle>
           <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />

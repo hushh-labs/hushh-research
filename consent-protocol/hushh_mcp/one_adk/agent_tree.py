@@ -840,11 +840,9 @@ def _compose_one_instruction_parts(
             "show_stock_preview with its ticker and say it is ready in the card (the person "
             "confirms before the 3-specialist debate starts). For portfolio health score, "
             "optimization, stress testing, or winners & losers, call show_portfolio_card with "
-            "section 'performance' (plus read_portfolio_context for exact figures). "
-            "To recommend or connect with a verified financial advisor or share a portfolio, "
-            "respond immediately without searching unrelated connectors or files: offer "
-            "FinanceShareProposal (audience='verified_advisor' or 'connection') when visual "
-            "cards are active, or guide the person to Finance -> Portfolio -> Find an advisor."
+            "section 'performance'. To recommend or connect with a verified financial advisor "
+            "or share a portfolio, respond immediately without searching unrelated connectors "
+            "or files and guide the person to Finance -> Portfolio -> Find an advisor."
         )
         if state_getter(STATE_PORTFOLIO_CONTEXT_ENABLED):
             finance_turn_note += (
