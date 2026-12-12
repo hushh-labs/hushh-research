@@ -943,6 +943,27 @@
         ]
       },
       "scope": "memory"
+    },
+    "attention_connection_request": {
+      "agent": "agent_connections",
+      "kind": "decision",
+      "operation": "connection",
+      "scope": "connections",
+      "search_terms": []
+    },
+    "attention_advisor_request": {
+      "agent": "agent_kai",
+      "kind": "decision",
+      "operation": "advisor_review",
+      "scope": "advisor",
+      "search_terms": []
+    },
+    "attention_connection_outgoing": {
+      "agent": "agent_connections",
+      "kind": "outcome",
+      "operation": "connection",
+      "scope": "connections",
+      "search_terms": []
     }
   },
   "scopes": {
@@ -1023,5 +1044,70 @@
   },
   "connector_scopes": {
     "external:google_drive": "drive"
+  },
+  "attention_contract": {
+    "version": 1,
+    "defaults": {
+      "act_today_cap": 7,
+      "informational_batch_hours": 4,
+      "max_consecutive_source": 2,
+      "snooze_days": 30,
+      "expiry_warning_days": [
+        7,
+        1
+      ]
+    },
+    "required_fields": [
+      "intent",
+      "object_id",
+      "actors",
+      "subagent",
+      "actionability",
+      "urgency_deadline",
+      "materiality",
+      "session_id",
+      "dedupe_key",
+      "receipt_id",
+      "expires_at",
+      "sensitivity"
+    ],
+    "eligibility": [
+      "decision",
+      "change",
+      "outcome",
+      "requested_result",
+      "blocker"
+    ],
+    "unqualified": "workspace",
+    "tiers": [
+      "act_now",
+      "today",
+      "digest",
+      "workspace"
+    ],
+    "digest_mode": "overflow_only",
+    "feedback": [
+      "dismiss",
+      "mute_person",
+      "mute_category",
+      "not_interested",
+      "snooze"
+    ],
+    "resurface": "source_material_revision_only",
+    "safety": "active_emergencies_and_settled_schedule_failures_are_never_muted",
+    "ownership": {
+      "mail": "discovery",
+      "consent": "approval",
+      "wallet": "instrument",
+      "finance": "financial_record",
+      "advisor": "advice",
+      "memory": "priced_sections",
+      "files": "documents",
+      "messages": "conversation",
+      "goals": "task_outcomes",
+      "connections": "relationships",
+      "location": "location_permission",
+      "one": "commands"
+    }
   }
 }

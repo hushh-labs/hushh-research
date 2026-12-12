@@ -18,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_NAME = "174_hushh_tech_uat_client_foundation.sql"
 DRIVE_RETIREMENT_MIGRATION_NAME = "360_uat_drive_collection_retirement.sql"
 MATRIX_REFERRAL_READER_MIGRATION_NAME = "483_one_matrix_referral_period_reader.sql"
+FEED_ATTENTION_MIGRATION_NAME = "488_feed_attention.sql"
+FEED_ATTENTION_TABLES = {
+    "feed_attention_case_state",
+    "feed_attention_preferences",
+    "feed_attention_runtime",
+}
 UAT_OVERLAY_NAMES = (
     MIGRATION_NAME,
     DRIVE_RETIREMENT_MIGRATION_NAME,
@@ -25,6 +31,7 @@ UAT_OVERLAY_NAMES = (
     "455_uat_account_cleanup_prior_drive_revocation.sql",
     "459_feed_request_realtime.sql",
     MATRIX_REFERRAL_READER_MIGRATION_NAME,
+    FEED_ATTENTION_MIGRATION_NAME,
 )
 ROLLBACK_NAME = "174_hushh_tech_uat_client_foundation.rollback.sql"
 MIGRATION = ROOT / "db" / "migrations" / MIGRATION_NAME
@@ -137,6 +144,7 @@ def test_migration_is_registered_only_in_the_uat_overlay() -> None:
     assert MIGRATION_NAME not in manifest["groups"]["iam"]
     assert DRIVE_RETIREMENT_MIGRATION_NAME not in ordered
     assert MATRIX_REFERRAL_READER_MIGRATION_NAME not in ordered
+    assert FEED_ATTENTION_MIGRATION_NAME not in ordered
     assert len(ordered) == len(set(ordered))
     assert "161_atomic_pkm_scope_exposure.sql" in ordered
     assert not set(ordered).intersection(overlay)
@@ -162,13 +170,16 @@ def test_contract_heads_follow_the_base_and_numeric_uat_merge() -> None:
     assert uat["expected_migration_version"] == uat_head
     for contract in (dev, prod):
         assert not set(EXPECTED_TABLES).intersection(contract["required_tables"])
+        assert not FEED_ATTENTION_TABLES.intersection(contract["required_tables"])
     for table, expected_columns in EXPECTED_TABLES.items():
         assert set(uat["required_tables"][table]) == expected_columns
 
     assert prod["migration_version_policy"] == "exact"
     assert uat["migration_version_policy"] == "exact"
     assert dev["migration_version_policy"] == "minimum"
-    assert set(uat["required_tables"]) - set(prod["required_tables"]) == set(EXPECTED_TABLES)
+    assert set(uat["required_tables"]) - set(prod["required_tables"]) == (
+        set(EXPECTED_TABLES) | FEED_ATTENTION_TABLES
+    )
 
 
 def test_release_runner_selects_the_safe_base_or_explicit_uat_overlay(
@@ -181,6 +192,7 @@ def test_release_runner_selects_the_safe_base_or_explicit_uat_overlay(
 
     assert production == migrate.BASE_RELEASE_MIGRATION_FILES
     assert MIGRATION_NAME not in production
+    assert FEED_ATTENTION_MIGRATION_NAME not in production
     assert uat == tuple(
         sorted(
             production + UAT_OVERLAY_NAMES,

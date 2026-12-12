@@ -25,6 +25,21 @@ beforeEach(() => {
   mocks.actionablesError = null;
   mocks.progressLoading = false;
   mocks.progressError = null;
+  mocks.attentionCapabilities.mockResolvedValue({ enabled: false, admitted: false, revision: "off", policy_revision: "test" });
+});
+
+it("never acknowledges a hidden legacy page while attention admission is pending or enabled", async () => {
+  let admit!: (value: { enabled: boolean; admitted: boolean; revision: string; policy_revision: string }) => void;
+  mocks.attentionCapabilities.mockReturnValueOnce(new Promise(resolve => { admit = resolve; }));
+  mocks.attentionPage.mockResolvedValue({ items: [], live: [], next_cursor: null, revision: "1", view: "for_you",
+    overflow_count: 0, needs_you_count: 0, unread_count: 0, covered_operation_keys: [], config: { snooze_days: 30 } });
+  mocks.markRead.mockClear();
+  render(<FeedPage />);
+  expect(mocks.markRead).not.toHaveBeenCalled();
+  await act(async () => { admit({ enabled: true, admitted: false, revision: "1", policy_revision: "test" }); });
+  expect(await screen.findByText("All clear")).toBeInTheDocument();
+  expect(screen.queryByText("row-5")).not.toBeInTheDocument();
+  expect(mocks.markRead).not.toHaveBeenCalled();
 });
 
 it("publishes a received request outcome while reading older Feed history", async () => {

@@ -72,6 +72,58 @@
           }
         ]
       }
+    },
+    {
+      "action_id": "feed.attention.view",
+      "label": "Choose Feed view",
+      "meaning": "Owner-operated Feed presentation control. Available only when the UAT attention view is enabled. Does not send, pay, share or approve.",
+      "aliases": [],
+      "search_keywords": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "low",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Requires the person to tap the visible Feed control.",
+        "intended_handler": "FeedAttentionView.setView"
+      },
+      "control_ids": [
+        "feed.attention.for_you",
+        "feed.attention.needs_you",
+        "feed.attention.all_activity",
+        "feed.attention.digest"
+      ],
+      "state_exposure": []
+    },
+    {
+      "action_id": "feed.attention.feedback",
+      "label": "Manage Feed presentation",
+      "meaning": "Owner-operated Feed presentation control. Available only when the UAT attention view is enabled. Does not send, pay, share or approve.",
+      "aliases": [],
+      "search_keywords": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "low",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Requires the person to tap the visible Feed control.",
+        "intended_handler": "FeedAttentionView.feedback"
+      },
+      "control_ids": [
+        "feed.attention.options",
+        "feed.attention.dismiss",
+        "feed.attention.mute_person",
+        "feed.attention.mute_category",
+        "feed.attention.not_interested",
+        "feed.attention.snooze"
+      ],
+      "state_exposure": []
     }
   ]
 }
