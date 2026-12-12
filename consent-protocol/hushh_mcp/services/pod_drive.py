@@ -66,12 +66,51 @@ class _HubOAuthRefused:
         raise HubDriveTableRefused(f"{name} reads {', '.join(HUB_TABLES_REFUSED[:2])}")
 
 
-def held_drive() -> Optional[store.ConnectorCredential]:
+def held_drive(account_id: str = "") -> Optional[store.ConnectorCredential]:
     """The agent's Drive login, or None. An unreadable store is ``reconnect_required``."""
     try:
-        return store.active_connector_credential(DRIVE)
+        if account_id:
+            return store.active_connector_account(DRIVE, account_id, include_hub_bridge=True)
+        primary = store.active_connector_credential(DRIVE)
+        if primary is not None:
+            return primary
+        all_creds = store.connector_account_credentials(DRIVE, include_hub_bridge=True)
+        return next(
+            (item for item in all_creds if item.status == store.STATUS_CONNECTED),
+            all_creds[0] if all_creds else None,
+        )
     except store.ConnectorCredentialsUnavailable:
         raise DriveOAuthError("connector_unavailable", status_code=503) from None
+
+
+def connected_drive_credentials(
+    account_hint: str = "",
+) -> list[store.ConnectorCredential]:
+    from hushh_mcp.services.pod_mail_accounts import public_account_id  # noqa: PLC0415
+
+    try:
+        all_creds = [
+            item
+            for item in store.connector_account_credentials(DRIVE, include_hub_bridge=True)
+            if item.status == store.STATUS_CONNECTED
+        ]
+    except store.ConnectorCredentialsUnavailable:
+        raise DriveOAuthError("connector_unavailable", status_code=503) from None
+    if not account_hint or not all_creds:
+        return all_creds
+    needle = account_hint.strip().casefold()
+    if needle in {"default", "primary", "main"}:
+        primary = next((item for item in all_creds if not item.account_id), all_creds[0])
+        return [primary]
+    matched = [
+        item
+        for item in all_creds
+        if public_account_id(item).casefold() == needle
+        or item.account_id.casefold() == needle
+        or (item.account_email and item.account_email.casefold() == needle)
+        or (item.account_email and needle in item.account_email.casefold())
+    ]
+    return matched
 
 
 def _token_error(exc: ConnectorTokenError) -> DriveOAuthError:
@@ -88,6 +127,57 @@ class PodDriveRestTransport(GoogleDriveRestTransport):
         self._owner = owner_user_id
         self._source = token_source
 
+    async def _run_for_credential(
+        self,
+        before: store.ConnectorCredential,
+        tool_name: str,
+        clean_args: dict[str, Any],
+        operations: dict[str, str],
+        *,
+        writes: bool,
+        expected_generation: int | None = None,
+    ) -> dict[str, Any]:
+        if before.status != store.STATUS_CONNECTED:
+            raise DriveOAuthError("reconnect_required", status_code=401)
+        if expected_generation is not None and before.generation != expected_generation:
+            raise DriveOAuthError("connection_changed", status_code=409)
+        source = self._source if self._source is not None else google_token_source()
+        try:
+            level = "manage" if writes else "read"
+            if before.account_id:
+                token = str(await source.access_token(DRIVE, level, account_id=before.account_id))
+            else:
+                token = str(await source.access_token(DRIVE, level))
+        except ConnectorTokenError as exc:
+            raise _token_error(exc) from None
+        ready = (
+            store.active_connector_credential(DRIVE, account_id=before.account_id)
+            if before.account_id
+            else held_drive()
+        )
+        if (
+            ready is None
+            or ready.status != store.STATUS_CONNECTED
+            or ready.credential_id != before.credential_id
+        ):
+            raise DriveOAuthError("connection_changed", status_code=409)
+        payload: dict[str, Any] = await getattr(self, operations[tool_name])(clean_args, token)
+        after = (
+            store.active_connector_credential(DRIVE, account_id=before.account_id)
+            if before.account_id
+            else held_drive()
+        )
+        if (
+            after is None
+            or after.status != store.STATUS_CONNECTED
+            or after.credential_id != before.credential_id
+        ):
+            if writes:
+                # Sent under the login that was current then: never "failed", never retried.
+                raise DriveWriteError("write_outcome_unknown", outcome_unknown=True)
+            raise DriveOAuthError("connection_changed", status_code=409)
+        return payload
+
     async def _fenced(
         self,
         user_id: str,
@@ -98,46 +188,125 @@ class PodDriveRestTransport(GoogleDriveRestTransport):
         *,
         expected_generation: int | None = None,
     ) -> ExternalMcpToolResult:
+        import asyncio  # noqa: PLC0415
+
+        from hushh_mcp.services.google_drive_adapter import DriveReadError  # noqa: PLC0415
+        from hushh_mcp.services.pod_mail_accounts import public_account_id  # noqa: PLC0415
+
         if not user_id or user_id != self._owner or tool_name not in operations:
             raise DriveOAuthError("connector_unavailable", status_code=403)
         if not isinstance(arguments, dict):
             raise DriveOAuthError("invalid_argument", status_code=400)
+        clean_args = dict(arguments)
+        raw_account_hint = clean_args.pop("account", None)
+        account_hint = str(raw_account_hint).strip() if isinstance(raw_account_hint, str) else ""
         try:
-            encoded = json.dumps(arguments, allow_nan=False, ensure_ascii=False).encode("utf-8")
+            encoded = json.dumps(clean_args, allow_nan=False, ensure_ascii=False).encode("utf-8")
         except (TypeError, ValueError, RecursionError):
             raise DriveOAuthError("invalid_argument", status_code=400) from None
         if len(encoded) > max_bytes:
             raise DriveOAuthError("invalid_argument", status_code=400)
         writes = operations is _WRITE_OPERATIONS
-        before = held_drive()
-        if before is None or before.status != store.STATUS_CONNECTED:
+
+        candidates = connected_drive_credentials(account_hint)
+        if account_hint and not candidates:
             raise DriveOAuthError("reconnect_required", status_code=401)
-        if expected_generation is not None and before.generation != expected_generation:
-            raise DriveOAuthError("connection_changed", status_code=409)
-        source = self._source if self._source is not None else google_token_source()
-        try:
-            token = str(await source.access_token(DRIVE, "manage" if writes else "read"))
-        except ConnectorTokenError as exc:
-            raise _token_error(exc) from None
-        ready = held_drive()
-        if (
-            ready is None
-            or ready.status != store.STATUS_CONNECTED
-            or ready.credential_id != before.credential_id
-        ):
-            raise DriveOAuthError("connection_changed", status_code=409)
-        payload: dict = await getattr(self, operations[tool_name])(arguments, token)
-        after = held_drive()
-        if (
-            after is None
-            or after.status != store.STATUS_CONNECTED
-            or after.credential_id != before.credential_id
-        ):
-            if writes:
-                # Sent under the login that was current then: never "failed", never retried.
-                raise DriveWriteError("write_outcome_unknown", outcome_unknown=True)
-            raise DriveOAuthError("connection_changed", status_code=409)
-        return ExternalMcpToolResult(is_error=False, payload=payload, truncated=False)
+        if len(candidates) <= 1 or writes or expected_generation is not None:
+            before = candidates[0] if candidates else held_drive()
+            if before is None or before.status != store.STATUS_CONNECTED:
+                raise DriveOAuthError("reconnect_required", status_code=401)
+            payload = await self._run_for_credential(
+                before,
+                tool_name,
+                clean_args,
+                operations,
+                writes=writes,
+                expected_generation=expected_generation,
+            )
+            return ExternalMcpToolResult(is_error=False, payload=payload, truncated=False)
+
+        # Multi-account read fan-out / fallback across all connected Drive accounts
+        listing_keys = {
+            "search_files": "files",
+            "list_recent_files": "files",
+            "list_shared_drives": "drives",
+        }
+        row_key = listing_keys.get(tool_name)
+        if row_key and not clean_args.get("pageToken"):
+            results = await asyncio.gather(
+                *(
+                    self._run_for_credential(
+                        cred, tool_name, dict(clean_args), operations, writes=False
+                    )
+                    for cred in candidates
+                ),
+                return_exceptions=True,
+            )
+            merged_rows: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            first_error: BaseException | None = None
+            any_ok = False
+            any_incomplete = False
+            any_over_limit = False
+            for cred, res in zip(candidates, results, strict=True):
+                if isinstance(res, BaseException):
+                    if first_error is None:
+                        first_error = res
+                    continue
+                any_ok = True
+                any_incomplete = any_incomplete or bool(res.get("incompleteSearch"))
+                any_over_limit = any_over_limit or bool(res.get("overLimit"))
+                acct_id = public_account_id(cred)
+                for row in res.get(row_key) or []:
+                    if not isinstance(row, dict):
+                        continue
+                    rid = str(row.get("id") or "")
+                    dedupe_key = f"{acct_id}:{rid}" if rid else ""
+                    if dedupe_key and dedupe_key in seen_ids:
+                        continue
+                    if dedupe_key:
+                        seen_ids.add(dedupe_key)
+                    tagged = dict(row)
+                    tagged["accountId"] = acct_id
+                    if cred.account_email:
+                        tagged["accountEmail"] = cred.account_email
+                    merged_rows.append(tagged)
+            if not any_ok and first_error is not None:
+                raise first_error
+            if row_key == "files":
+                merged_rows.sort(
+                    key=lambda item: str(item.get("modifiedTime") or item.get("createdTime") or ""),
+                    reverse=True,
+                )
+            merged_payload: dict[str, Any] = {
+                row_key: merged_rows[:25],
+                "nextPageToken": None,
+                "overLimit": any_over_limit or len(merged_rows) > 25,
+                "incompleteSearch": any_incomplete,
+            }
+            return ExternalMcpToolResult(is_error=False, payload=merged_payload, truncated=False)
+
+        last_not_found: DriveReadError | None = None
+        for cred in candidates:
+            try:
+                payload = await self._run_for_credential(
+                    cred, tool_name, dict(clean_args), operations, writes=False
+                )
+                if (
+                    cred.account_email
+                    and isinstance(payload, dict)
+                    and "accountEmail" not in payload
+                ):
+                    payload = {**payload, "accountEmail": cred.account_email}
+                return ExternalMcpToolResult(is_error=False, payload=payload, truncated=False)
+            except DriveReadError as err:
+                if err.code == "source_unavailable":
+                    last_not_found = err
+                    continue
+                raise
+        if last_not_found is not None:
+            raise last_not_found
+        raise DriveOAuthError("reconnect_required", status_code=401)
 
 
 def pod_drive_transport(owner_user_id: str) -> PodDriveRestTransport:

@@ -334,6 +334,11 @@ jobs:
           PROD_FB_VAPID="$(get NEXT_PUBLIC_FIREBASE_VAPID_KEY)";                  require NEXT_PUBLIC_FIREBASE_VAPID_KEY "$PROD_FB_VAPID"
           PROD_MAPS_BROWSER_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"; require NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY "$PROD_MAPS_BROWSER_KEY"
           PROD_MAPS_ANDROID_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY)"; require NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY "$PROD_MAPS_ANDROID_KEY"
+          PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID="$(get GOOGLE_ANDROID_CONNECTOR_CLIENT_ID)"
+          if [ -n "$PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID" ] && ! [[ "$PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID" =~ ^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$ ]]; then
+            echo "Refusing release: GOOGLE_ANDROID_CONNECTOR_CLIENT_ID in ${PROD_GCP_PROJECT_ID} is malformed." >&2
+            exit 1
+          fi
 
           for value in "$PROD_FB_API_KEY" "$PROD_FB_VAPID" "$PROD_MAPS_BROWSER_KEY" "$PROD_MAPS_ANDROID_KEY"; do
             [ -z "$value" ] || echo "::add-mask::$value"
@@ -411,6 +416,7 @@ jobs:
           [ -n "$PROD_FB_MEASUREMENT" ] && put PROD_FB_MEASUREMENT "$PROD_FB_MEASUREMENT"
           [ -n "$PROD_MAPS_BROWSER_KEY" ] && put PROD_MAPS_BROWSER_KEY "$PROD_MAPS_BROWSER_KEY"
           [ -n "$PROD_MAPS_ANDROID_KEY" ] && put PROD_MAPS_ANDROID_KEY "$PROD_MAPS_ANDROID_KEY"
+          [ -n "$PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID" ] && put PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID "$PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID"
           echo "Production Android routing contract read (target ${BACKEND_TARGET}, backend host ${PROD_BACKEND_HOST})."
 
       - name: Authenticate to Google Cloud (UAT)
@@ -484,6 +490,7 @@ jobs:
             FB_MEASUREMENT="${PROD_FB_MEASUREMENT:-}"
             MAPS_BROWSER_KEY="${PROD_MAPS_BROWSER_KEY:-}"
             MAPS_ANDROID_KEY="${PROD_MAPS_ANDROID_KEY:-}"
+            GOOGLE_ANDROID_CONNECTOR="${PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID:-}"
             RUNTIME_PROFILE="prod"
             APP_ENV="production"
             PASSKEY_RP_ID="one.hushh.ai"
@@ -502,6 +509,11 @@ jobs:
             FB_MEASUREMENT="$(get NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
             MAPS_BROWSER_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"; require NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY "$MAPS_BROWSER_KEY"
             MAPS_ANDROID_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY)"; require NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY "$MAPS_ANDROID_KEY"
+            GOOGLE_ANDROID_CONNECTOR="$(get GOOGLE_ANDROID_CONNECTOR_CLIENT_ID)"
+            if [ -n "$GOOGLE_ANDROID_CONNECTOR" ] && ! [[ "$GOOGLE_ANDROID_CONNECTOR" =~ ^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$ ]]; then
+              echo "Refusing release: GOOGLE_ANDROID_CONNECTOR_CLIENT_ID in ${GCP_PROJECT_ID} is malformed." >&2
+              exit 1
+            fi
             RUNTIME_PROFILE="uat"
             APP_ENV="uat"
             PASSKEY_RP_ID="uat.one.hushh.ai"
@@ -564,6 +576,9 @@ jobs:
           put NEXT_PUBLIC_APP_ENV "$APP_ENV"
           put NEXT_PUBLIC_BACKEND_URL "$BACKEND_URL"
           put NEXT_PUBLIC_APP_URL "$APP_URL"
+          put NEXT_PUBLIC_ANDROID_APP_ID "${ANDROID_PACKAGE_NAME:-com.hussh.app}"
+          put NEXT_PUBLIC_DRIVE_NATIVE_CALLBACK_ORIGIN "$BACKEND_URL"
+          [ -n "$GOOGLE_ANDROID_CONNECTOR" ] && put NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID "$GOOGLE_ANDROID_CONNECTOR"
           put NEXT_PUBLIC_PASSKEY_RP_ID "$PASSKEY_RP_ID"
           put NEXT_PUBLIC_FIREBASE_API_KEY "$FB_API_KEY"
           put NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$FB_AUTH_DOMAIN"

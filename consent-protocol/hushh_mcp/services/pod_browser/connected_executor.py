@@ -8,6 +8,7 @@ owns every request, revocation check and consequential network dispatch.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import socket
 from collections.abc import Awaitable, Callable
@@ -17,7 +18,9 @@ from .connected_transport import ConnectedBrowserTransport
 from .contracts import (
     BrowserAction,
     BrowserBinding,
+    BrowserCursorKind,
     BrowserExecutionScope,
+    BrowserFocusedInput,
     BrowserFrame,
     BrowserRefused,
     BrowserRequest,
@@ -47,7 +50,7 @@ _RECOVERABLE_CREDENTIAL_CHECK_ERRORS = frozenset(
         "BROWSER_CREDENTIAL_TARGET_CHANGED",
     }
 )
-_RECOVERABLE_NON_FATAL_OPERATIONS = frozenset({"list_tabs", "session_export"})
+_RECOVERABLE_NON_FATAL_OPERATIONS = frozenset({"list_tabs", "session_export", "probe_cursor"})
 _RECOVERABLE_TAB_ERRORS = frozenset(
     {"BROWSER_TAB_NOT_FOUND", "BROWSER_NAVIGATION_TIMEOUT", "BROWSER_NO_HISTORY"}
 )
@@ -91,6 +94,36 @@ class ConnectedBrowserExecutor:
         self._requests = 0
         self._scope: BrowserExecutionScope | None = None
         self._cached_tabs: tuple[BrowserTabInfo, ...] = ()
+        self._screencast_sink: Callable[[int, int, int, bytes], None] | None = None
+
+    def bind_screencast_sink(self, sink: Callable[[int, int, int, bytes], None] | None) -> None:
+        self._screencast_sink = sink
+
+    async def probe_hover_cursor(
+        self, x: int, y: int
+    ) -> tuple[BrowserCursorKind, BrowserFocusedInput | None] | None:
+        if (
+            self._shutdown is not None
+            or self._scope is not None
+            or not hasattr(self, "_channel")
+            or self._channel._closed
+            or self._channel._queued > 0
+        ):
+            return None
+        result = await self._call("probe_cursor", action=None, x=int(x), y=int(y), timeout=5)
+        raw_cursor = result.get("cursor")
+        cursor: BrowserCursorKind = (
+            raw_cursor
+            if raw_cursor in {"default", "pointer", "text", "not-allowed", "grab"}
+            else "default"
+        )
+        raw_focused = result.get("focused_input")
+        focused = (
+            BrowserFocusedInput.model_validate(raw_focused)
+            if isinstance(raw_focused, dict)
+            else None
+        )
+        return cursor, focused
 
     def list_tabs(self) -> tuple[BrowserTabInfo, ...]:
         return self._cached_tabs
@@ -136,6 +169,27 @@ class ConnectedBrowserExecutor:
 
     async def _fetch(self, payload: dict) -> dict:
         try:
+            if "screencast" in payload:
+                _bound(payload, self._binding, {"screencast"})
+                sc = payload["screencast"]
+                if (
+                    isinstance(sc, dict)
+                    and isinstance(sc.get("seq"), int)
+                    and isinstance(sc.get("width"), int)
+                    and isinstance(sc.get("height"), int)
+                    and isinstance(sc.get("jpeg_b64"), str)
+                    and 8 <= len(sc["jpeg_b64"]) <= 2 * 1024 * 1024
+                    and self._screencast_sink is not None
+                ):
+                    try:
+                        jpeg = base64.b64decode(sc["jpeg_b64"], validate=True)
+                        if jpeg.startswith(b"\xff\xd8\xff"):
+                            self._screencast_sink(
+                                int(sc["seq"]), int(sc["width"]), int(sc["height"]), jpeg
+                            )
+                    except Exception:
+                        pass
+                return {"ack": True}
             _bound(
                 payload,
                 self._binding,
@@ -454,6 +508,8 @@ class ConnectedBrowserWorker:
                     fields.add("scope")
                 elif payload.get("operation") == "login_harvest":
                     fields = {"operation", "action", "promote_pending"}
+                elif payload.get("operation") == "probe_cursor":
+                    fields = {"operation", "action", "x", "y"}
                 elif payload.get("operation") == "credential_fill":
                     fields = {"operation", "request", "envelope", "scope", "target"}
                 elif payload.get("operation") in {"credential_verify", "credential_prepare"}:
@@ -478,6 +534,32 @@ class ConnectedBrowserWorker:
 
         try:
             self._channel = await ConnectedBrowserTransport.connect(connection, command)
+            bind_sc = getattr(executor, "bind_screencast_sink", None)
+            if callable(bind_sc):
+
+                async def _forward_screencast(
+                    seq: int, width: int, height: int, b64_data: str
+                ) -> None:
+                    ch = self._channel
+                    if ch is None or ch._closed or ch._queued >= 2:
+                        return
+                    try:
+                        await ch.exchange(
+                            {
+                                "binding": self._binding.model_dump(mode="json"),
+                                "screencast": {
+                                    "seq": int(seq),
+                                    "width": int(width),
+                                    "height": int(height),
+                                    "jpeg_b64": b64_data,
+                                },
+                            },
+                            timeout=5,
+                        )
+                    except Exception:
+                        return
+
+                bind_sc(_forward_screencast)
             async with asyncio.timeout(20 * 60):
                 await self._channel.wait_closed()
         finally:
@@ -499,6 +581,24 @@ class ConnectedBrowserWorker:
                 fn = getattr(executor, "list_tabs", None)
                 tabs = tuple(fn()) if callable(fn) else ()
                 return {"tabs": [tab.model_dump(mode="json") for tab in tabs[:6]]}
+            case "probe_cursor" if (
+                payload["action"] is None
+                and type(payload.get("x")) is int
+                and type(payload.get("y")) is int
+                and 0 <= payload["x"] <= 1919
+                and 0 <= payload["y"] <= 1079
+            ):
+                probe_fn = getattr(executor, "probe_hover_cursor", None)
+                if not callable(probe_fn):
+                    return {"cursor": "default", "focused_input": None}
+                probed = await probe_fn(payload["x"], payload["y"])
+                if not probed:
+                    return {"cursor": "default", "focused_input": None}
+                c_kind, f_input = probed
+                return {
+                    "cursor": c_kind,
+                    "focused_input": f_input.model_dump(mode="json") if f_input else None,
+                }
             case "execute":
                 action = BrowserAction.model_validate_json(json.dumps(payload["action"]))
                 scope = (

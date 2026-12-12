@@ -201,6 +201,35 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             deploy_step["args"][1] = deploy_step["args"][1].replace(
                 mail_env_tail, 'MAIL_API_ENDPOINT=${_MAIL_API_ENDPOINT}${stage_backend_env}"'
             )
+            cmd_anchor = "cmd=(\n  gcloud run deploy"
+            min_parse_prefix = (
+                'if [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then\n'
+                '  frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"\n'
+                "  frontend_min_flags=(\n"
+                '    "--min=$${frontend_raw_min%%:*}"\n'
+                '    "--min-instances=$${frontend_raw_min#*:}"\n'
+                "  )\n"
+                "else\n"
+                "  frontend_min_flags=(\n"
+                '    "--min=${_CLOUD_RUN_MIN_INSTANCES}"\n'
+                '    "--min-instances=0"\n'
+                "  )\n"
+                "fi\n\n"
+            )
+            assert deploy_step["args"][1].count(cmd_anchor) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(
+                cmd_anchor, min_parse_prefix + cmd_anchor
+            )
+            old_min_block = (
+                '  "--min=${_CLOUD_RUN_MIN_INSTANCES}"\n'
+                '  "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"\n'
+                '  "--min-instances=0"\n'
+            )
+            new_min_block = (
+                '  "$${frontend_min_flags[@]}"\n  "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"\n'
+            )
+            assert deploy_step["args"][1].count(old_min_block) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(old_min_block, new_min_block)
         assert historical == reviewed
     assert changed == 3
 

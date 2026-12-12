@@ -1960,9 +1960,9 @@ async function streamAgentChatAttempt(input: {
   // keep their current transport until their native contracts are available.
   const nativeFreshTurn = (officialNative || devFinanceVisuals) &&
     Boolean(input.vaultKey && input.vaultOwnerToken) &&
-    !recovered && !input.attachments?.length && !input.consentContinuation && !input.financeShare &&
-    !input.feedAttention && !input.personSelectionHandle && !input.gmailInformationRequestWorkflowId &&
-    !input.driveSearchSelection && !input.pendingEmailDraft && !input.emailMemoryProjection &&
+    !recovered && !input.consentContinuation && !input.financeShare &&
+    !input.feedAttention && !input.gmailInformationRequestWorkflowId &&
+    !input.driveSearchSelection && !input.pendingEmailDraft &&
     !input.emailMemoryCommit;
   if (nativeResume || nativeFreshTurn) {
     const {
@@ -1978,7 +1978,16 @@ async function streamAgentChatAttempt(input: {
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
-      const [connectors, turnLocation] = await Promise.all([connectorProjection(), resolveTurnLocation()]);
+      const nativeFinancialPromise =
+        !nativeResume && input.vaultKey && input.vaultOwnerToken &&
+        (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance")
+          ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent).catch(() => ({ nwsReport: null, plaidPosture: "" }))
+          : Promise.resolve({ nwsReport: null, plaidPosture: "" });
+      const [connectors, turnLocation, nativeFin] = await Promise.all([
+        connectorProjection(),
+        resolveTurnLocation(),
+        nativeFinancialPromise,
+      ]);
       assertTurnSessionCurrent();
       const approval = recovered?.approval;
       const runId = crypto.randomUUID();
@@ -1986,23 +1995,51 @@ async function streamAgentChatAttempt(input: {
         !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
         : undefined;
+      const plaid = !recovered && input.vaultKey && input.vaultOwnerToken
+        ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
+        : undefined;
       const wireMediaAttachments = input.mediaAttachments?.length
         ? stripAttachmentPreviewUrls(input.mediaAttachments)
         : [];
+      const mergedUserText = input.attachments?.length
+        ? [
+            input.message.trim(),
+            ...input.attachments.map(
+              (att) => `--- ${att.name} (${att.mimeType}) ---\n${att.text}`,
+            ),
+          ]
+            .filter(Boolean)
+            .join("\n\n")
+        : input.message;
+      const mergedNativePkmContext = [
+        input.pkmContext?.trim(),
+        input.emailMemoryProjection?.markdown?.trim()
+          ? `# email_memory.md\n${input.emailMemoryProjection.markdown.trim()}`
+          : "",
+      ].filter(Boolean).join("\n\n") || undefined;
       const body = JSON.stringify({
         transport: NATIVE_CLOUD_CHAT_TRANSPORT,
         ...(visualMode ? { visualMode } : {}),
         ...(portfolio ? { portfolioContext: true } : {}),
+        ...(plaid ? { plaidContext: true } : {}),
         threadId,
         runId,
         ...(recovered ? { decision: { interruptId: recovered.interruptId, confirmed: Boolean(approval) } }
           : {
-              ...(input.message.trim() ? { message: input.message } : {}),
+              ...(mergedUserText.trim() ? { message: mergedUserText } : {}),
               ...(wireMediaAttachments.length ? { attachments: wireMediaAttachments } : {}),
             }),
         forwardedProps: {
           ...connectors, timezone, turnLocation, communicationPreferences, screenContext: input.screenContext,
           specialistFocus: input.specialistFocus, mainChat: input.mainChat,
+          emailDraftContract: 2,
+          calendarReviewContract: 1,
+          emailReadReceiptContract: 2,
+          portfolioSwitchContract: 1,
+          ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
+          ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
+          ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
+          ...(input.personSelectionHandle ? { personSelectionHandle: input.personSelectionHandle } : {}),
           ...(wireMediaAttachments.length ? { chatAttachments: wireMediaAttachments } : {}),
           ...(input.connectorContinuation ? { connectorContinuation: input.connectorContinuation } : {}),
           ...(!nativeResume ? locationReviewProps : {}),
@@ -2026,7 +2063,7 @@ async function streamAgentChatAttempt(input: {
       try {
         const output = await streamNativeCloudChat({
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers, portfolio,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers, portfolio, plaid,
           locationChatReview: !nativeResume && input.locationChatReview,
         });
         if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));

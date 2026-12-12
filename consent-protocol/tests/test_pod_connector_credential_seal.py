@@ -67,7 +67,7 @@ def _refused(envelope, code: str, **overrides) -> None:
     assert CODE not in str(refused.value) and refused.value.args == (code,)
 
 
-def test_mail_intent_is_authenticated_and_closed_to_gmail():
+def test_account_intent_is_authenticated_across_google_connectors_and_closed_to_non_oauth():
     intent = {
         "mode": "reconnect",
         "accountId": "a" * 32,
@@ -81,8 +81,23 @@ def test_mail_intent_is_authenticated_and_closed_to_gmail():
         {**intent, "accountId": "../gmail"},
     ]:
         _refused(_sealed(plaintext={**plaintext, "mailAccount": invalid}), core.BAD_ENVELOPE)
+    # Gmail scopes on Drive with mailAccount still fails scope check
     _refused(
-        _sealed(plaintext=plaintext, connectorId="drive"), core.BAD_ENVELOPE, connector_id="drive"
+        _sealed(plaintext=plaintext, connectorId="drive"),
+        seal.SCOPE_NOT_ALLOWED,
+        connector_id="drive",
+    )
+    # Non-OAuth kinds (owner_client) reject mailAccount with BAD_ENVELOPE
+    owner_client = {
+        "kind": "owner_client",
+        "clientId": VECTOR["plaintext"]["clientId"],
+        "clientSecret": "owner-secret",
+        "mailAccount": {"mode": "add"},
+    }
+    _refused(
+        _sealed(plaintext=owner_client, connectorId="google_owner_client"),
+        core.BAD_ENVELOPE,
+        connector_id="google_owner_client",
     )
 
 
@@ -252,21 +267,67 @@ def test_a_native_profile_is_pinned_to_the_configured_client_and_exact_callback(
     _refused(VECTOR["expectedEnvelope"], seal.CLIENT_PROFILE_UNSUPPORTED)
 
 
-def test_android_requires_the_configured_callback_and_dev_opt_in(monkeypatch):
-    monkeypatch.setenv("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID", VECTOR["plaintext"]["clientId"])
+def test_android_accepts_reversed_client_and_app_scheme_across_environments(monkeypatch):
+    client_id = VECTOR["plaintext"]["clientId"]
+    prefix = client_id.removesuffix(".apps.googleusercontent.com")
+    reversed_redirect = f"com.googleusercontent.apps.{prefix}:/oauth2redirect"
+    monkeypatch.setenv("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID", client_id)
+    monkeypatch.delenv("GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI", raising=False)
+    for env_name in ("dev", "uat", "prod", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", env_name)
+        for redirect_uri in (reversed_redirect, "com.hussh.app:/oauth2redirect"):
+            body = {
+                **VECTOR["plaintext"],
+                "clientProfile": "hussh_android",
+                "redirectUri": redirect_uri,
+            }
+            assert _open(_sealed(plaintext=body)).client_profile == "hussh_android"
+        for connector_id in ("gmail", "calendar", "drive", "contacts"):
+            scope = {
+                "gmail": "https://www.googleapis.com/auth/gmail.readonly",
+                "calendar": "https://www.googleapis.com/auth/calendar.events.readonly",
+                "drive": "https://www.googleapis.com/auth/drive.readonly",
+                "contacts": "https://www.googleapis.com/auth/contacts.readonly",
+            }[connector_id]
+            scopes = ["openid", "email", scope]
+            if connector_id == "calendar":
+                scopes.append("https://www.googleapis.com/auth/calendar.freebusy")
+            multi_body = {
+                **VECTOR["plaintext"],
+                "clientProfile": "hussh_android",
+                "redirectUri": reversed_redirect,
+                "scopes": scopes,
+                "mailAccount": {"mode": "add"},
+            }
+            opened = _open(
+                _sealed(connectorId=connector_id, plaintext=multi_body),
+                connector_id=connector_id,
+            )
+            assert opened.mail_account == {"mode": "add"}
+    # Explicit redirect override pins strictly to that callback and rejects others
     monkeypatch.setenv("GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI", "com.hussh.app:/oauth2redirect")
-    body = {
-        **VECTOR["plaintext"],
-        "clientProfile": "hussh_android",
-        "redirectUri": "com.hussh.app:/oauth2redirect",
-    }
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
-    monkeypatch.delenv("GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED", raising=False)
-    _refused(_sealed(plaintext=body), seal.CLIENT_PROFILE_UNSUPPORTED)
-    monkeypatch.setenv("GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED", "true")
-    assert _open(_sealed(plaintext=body)).client_profile == "hussh_android"
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "prod")
-    _refused(_sealed(plaintext=body), seal.CLIENT_PROFILE_UNSUPPORTED)
+    _refused(
+        _sealed(
+            plaintext={
+                **VECTOR["plaintext"],
+                "clientProfile": "hussh_android",
+                "redirectUri": reversed_redirect,
+            }
+        ),
+        seal.CLIENT_PROFILE_UNSUPPORTED,
+    )
+    # Unconfigured Android client is refused
+    monkeypatch.delenv("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID", raising=False)
+    _refused(
+        _sealed(
+            plaintext={
+                **VECTOR["plaintext"],
+                "clientProfile": "hussh_android",
+                "redirectUri": "com.hussh.app:/oauth2redirect",
+            }
+        ),
+        seal.CLIENT_PROFILE_UNSUPPORTED,
+    )
 
 
 def test_a_scope_outside_the_connector_is_refused():

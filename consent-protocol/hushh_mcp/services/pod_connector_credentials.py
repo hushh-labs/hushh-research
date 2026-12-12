@@ -179,10 +179,11 @@ async def _append_against_snapshot(log: Any, *, hushh_id: str, build: Build) -> 
         except MailAccountAlreadyConnected as exc:
             if projection_version != _ACTIVE_VERSION:
                 continue
-            existing = find_account(current, exc.account_id)
+            existing = find_account(current, exc.account_id, exc.connector_id)
             if existing is not None:
                 _refresh_active(
-                    connector=credential_key("gmail", existing.account_id), credential=existing
+                    connector=credential_key(existing.connector_id, existing.account_id),
+                    credential=existing,
                 )
             raise
         if kind is None or payload is None:
@@ -225,9 +226,10 @@ def _payload(hushh_id: str, credential: ConnectorCredential) -> dict[str, Any]:
 
 
 class MailAccountAlreadyConnected(ConnectorCredentialRefused):
-    def __init__(self, account_id: str):
+    def __init__(self, account_id: str, connector_id: str = "gmail"):
         super().__init__("MAIL_ACCOUNT_ALREADY_CONNECTED")
         self.account_id = account_id
+        self.connector_id = connector_id
 
 
 async def record_connector_credential(
@@ -253,9 +255,12 @@ async def record_connector_credential(
                 existing = next(
                     item
                     for item in current.values()
-                    if item.connector_id == "gmail" and item.account_subject == account_subject
+                    if item.connector_id == opened.connector_id
+                    and item.account_subject == account_subject
                 )
-                raise MailAccountAlreadyConnected(public_account_id(existing)) from None
+                raise MailAccountAlreadyConnected(
+                    public_account_id(existing), opened.connector_id
+                ) from None
             raise ConnectorCredentialRefused(str(exc)) from None
         credential = ConnectorCredential(
             credential_id=opened.credential_id,
@@ -479,16 +484,51 @@ def active_connector_credential(
     return _hub_bridged_credential(connector_id, account_id=account_id)
 
 
-def mail_account_credentials() -> tuple[ConnectorCredential, ...]:
+def connector_account_credentials(
+    connector_id: str, *, include_hub_bridge: bool = False
+) -> tuple[ConnectorCredential, ...]:
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
-    return tuple(item for item in _ACTIVE.values() if item.connector_id == "gmail")
+    primary = _ACTIVE.get(connector_id)
+    extras = [
+        item
+        for key, item in _ACTIVE.items()
+        if item.connector_id == connector_id and key != connector_id
+    ]
+    ordered = ([primary] if primary is not None else []) + extras
+    if not ordered and include_hub_bridge:
+        bridged = _hub_bridged_credential(connector_id)
+        if bridged is not None:
+            return (bridged,)
+    return tuple(ordered)
+
+
+def active_connector_account(
+    connector_id: str, account_id: str, *, include_hub_bridge: bool = False
+) -> Optional[ConnectorCredential]:
+    if _LOAD_FAILED:
+        raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
+    found = find_account(_ACTIVE, account_id, connector_id)
+    if found is not None:
+        return found
+    if account_id in {"", "default"}:
+        local = _ACTIVE.get(connector_id)
+        if local is not None:
+            return local
+        return _hub_bridged_credential(connector_id) if include_hub_bridge else None
+    return (
+        _hub_bridged_credential(connector_id, account_id=account_id) if include_hub_bridge else None
+    )
+
+
+def mail_account_credentials() -> tuple[ConnectorCredential, ...]:
+    return connector_account_credentials("gmail")
 
 
 def active_mail_account(account_id: str) -> Optional[ConnectorCredential]:
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
-    return find_account(_ACTIVE, account_id)
+    return find_account(_ACTIVE, account_id, "gmail")
 
 
 def held_connector_ids() -> tuple[str, ...]:
@@ -509,10 +549,16 @@ def connector_states() -> Optional[dict[str, str]]:
     """``connected|needs_reauth|absent`` per Google connector; None while unreadable."""
     if _LOAD_FAILED:
         return None
-    return {
-        name: (_ACTIVE[name].status if name in _ACTIVE else STATUS_ABSENT)
-        for name in GOOGLE_CONNECTORS
-    }
+    result: dict[str, str] = {}
+    for name in GOOGLE_CONNECTORS:
+        accounts = connector_account_credentials(name)
+        if any(item.status == STATUS_CONNECTED for item in accounts):
+            result[name] = STATUS_CONNECTED
+        elif any(item.status == STATUS_NEEDS_REAUTH for item in accounts):
+            result[name] = STATUS_NEEDS_REAUTH
+        else:
+            result[name] = STATUS_ABSENT
+    return result
 
 
 def connector_permissions(
@@ -587,9 +633,11 @@ __all__ = [
     "ConnectorCredential",
     "ConnectorCredentialsUnavailable",
     "ConnectorStoreMissing",
+    "active_connector_account",
     "active_connector_credential",
     "advance_credential",
     "clear_connector_credential",
+    "connector_account_credentials",
     "connector_states",
     "connector_permissions",
     "credentials_from_records",

@@ -2,6 +2,7 @@ import { readNativeAdkTurn } from "@/lib/a2ui/native-adk-visual-stream";
 import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
 import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/kai/portfolio-chat-context";
+import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/kai/plaid-vault/plaid-chat-client-tools";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
@@ -48,6 +49,7 @@ export async function streamNativeCloudChat(input: {
   handlers: AgentChatStreamHandlers;
   locationChatReview?: boolean;
   portfolio?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
+  plaid?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
 }) {
   const { request, conversationId, ownerId, isCurrent, handlers } = input;
   const watchdog = new AbortController();
@@ -72,6 +74,7 @@ export async function streamNativeCloudChat(input: {
   let fileScheduleDelivered = false;
   let podScheduleDelivered = false;
   let sentPortfolioResult = false;
+  const sentPlaidRequests = new Set<string>();
   liveness.start();
   try {
     const response = await liveness.fetch({ ...request, signal });
@@ -178,7 +181,7 @@ export async function streamNativeCloudChat(input: {
         handlers.onStart?.({ conversationId });
       }
       if (!started && output.status !== "error") throw new Error("POD_CHAT_REQUEST_INVALID");
-      const { portfolioContext, goalPlanProposal, fileScheduleProposal, podScheduleProposal, ...visible } = output;
+      const { portfolioContext, plaidContext, goalPlanProposal, fileScheduleProposal, podScheduleProposal, ...visible } = output;
       if (portfolioContext && input.portfolio && !sentPortfolioResult) {
         sentPortfolioResult = true;
         handlers.onReceiptPrivate?.("portfolio");
@@ -202,6 +205,38 @@ export async function streamNativeCloudChat(input: {
               await reply.body?.cancel().catch(() => undefined);
             }).catch(() => undefined); // The admitted tool has a bounded timeout.
         }
+      }
+      if (plaidContext && input.plaid && !sentPlaidRequests.has(plaidContext.requestId)) {
+        sentPlaidRequests.add(plaidContext.requestId);
+        const { userId, vaultKey, vaultOwnerToken, runId } = input.plaid;
+        const normalizedReq = normalizePlaidToolRequest(plaidContext.tool, plaidContext.request);
+        void (normalizedReq
+          ? executePlaidConnectorClientTool(plaidContext.tool, normalizedReq, {
+              userId,
+              vaultKey,
+              vaultOwnerToken,
+              signal,
+              isCurrent: active,
+            })
+          : Promise.resolve({ status: "unavailable" as const, code: "invalid_plaid_request" }))
+          .catch(() => ({ status: "unavailable" as const, code: "plaid_client_failed" }))
+          .then(async result => {
+            if (!active() || !admittedPod) return;
+            const reply = await ApiService.ownerPodRequest("agent-chat/plaid-context", {
+              method: "POST",
+              headers: request.headers,
+              signal,
+              cache: "no-store",
+              body: JSON.stringify({
+                threadId: conversationId,
+                runId,
+                requestId: plaidContext.requestId,
+                result,
+              }),
+            }, false, undefined, admittedPod, active);
+            await reply.body?.cancel().catch(() => undefined);
+          })
+          .catch(() => undefined);
       }
       handlers.onStreamHealth?.({ kind: "activity" });
       if (output.serverMessageId && output.serverMessageId !== lastMessageId) {

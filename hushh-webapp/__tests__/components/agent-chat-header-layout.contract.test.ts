@@ -133,4 +133,20 @@ describe("agent chat header layout", () => {
     const history = headerBlock().match(/<NativeHistoryOpener[\s\S]*?\/>/)?.[0];
     expect(history).toContain("eligible={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked}");
   });
+
+  it("keeps the Character drawer open when toggling Cloud (One) and Local (Puppy) and eliminates floating composer banners", () => {
+    const header = headerBlock();
+    const drawerSurfaceStart = header.indexOf('data-testid="character-surface-control"');
+    expect(drawerSurfaceStart).toBeGreaterThan(0);
+    const drawerSurfaceEnd = header.indexOf("modelControl=", drawerSurfaceStart);
+    expect(drawerSurfaceEnd).toBeGreaterThan(drawerSurfaceStart);
+    const drawerSurfaceBlock = header.slice(drawerSurfaceStart, drawerSurfaceEnd);
+    expect(drawerSurfaceBlock).toContain("enterPuppySurface()");
+    expect(drawerSurfaceBlock).toContain("setAgentSurface(surface)");
+    expect(drawerSurfaceBlock).not.toContain("setIsOneProfileOpen(false)");
+
+    expect(workspace).not.toContain('data-testid="browser-composer-review-bar"');
+    expect(workspace).not.toContain('data-testid="agent-chat-voice-unavailable-banner"');
+    expect(workspace).not.toContain('data-testid="agent-web-update-banner"');
+  });
 });

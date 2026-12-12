@@ -79,6 +79,50 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+describe("while the hub builds the brief", () => {
+  it("shows the step the hub is on and clears it once the brief is answered", async () => {
+    let finish!: (value: ReturnType<typeof briefOf>) => void;
+    let report!: (step: { stage: "connecting" | "reading" | "assessing"; messages: number | null }) => void;
+    client.fetchMailBrief.mockImplementationOnce(
+      (input: { onStage: typeof report }) =>
+        new Promise((resolve) => {
+          report = input.onStage;
+          finish = resolve;
+        }),
+    );
+    const { result } = mount();
+    await settle();
+    expect(result.current.stage).toBeNull();
+
+    act(() => report({ stage: "assessing", messages: 42 }));
+    expect(result.current.stage).toEqual({ stage: "assessing", messages: 42 });
+
+    await act(async () => {
+      finish(briefOf());
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.brief.status).toBe("ready");
+    expect(result.current.stage).toBeNull();
+  });
+
+  it("never shows a step from a read that another owner or mailbox has replaced", async () => {
+    let report!: (step: { stage: "connecting" | "reading" | "assessing"; messages: number | null }) => void;
+    client.fetchMailBrief.mockImplementationOnce((input: { onStage: typeof report }) => {
+      report = input.onStage;
+      return new Promise(() => undefined);
+    });
+    const view = mount();
+    await settle();
+    const stale = report;
+
+    view.rerender({ accountKey: "acct-2", expectedAccount: "acct-2" });
+    await settle();
+    act(() => stale({ stage: "reading", messages: null }));
+
+    expect(view.result.current.stage).toBeNull();
+  });
+});
+
 describe("when it reads", () => {
   it("reads both parts once for a connected mailbox that is showing", async () => {
     const { result } = mount();

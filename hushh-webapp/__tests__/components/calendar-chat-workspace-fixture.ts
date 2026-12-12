@@ -27,6 +27,7 @@ const fixture = vi.hoisted(() => {
   };
 });
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({ VaultUnlockDialog: () => null }));
+vi.mock("@/lib/firebase", () => ({ useAuth: () => ({ ...fixture.auth, userId: fixture.auth.user.uid }) }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ ...fixture.auth, userId: fixture.auth.user.uid }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => fixture.vault }));
 vi.mock("@/lib/persona/persona-context", () => ({ usePersonaState: () => fixture.persona }));
