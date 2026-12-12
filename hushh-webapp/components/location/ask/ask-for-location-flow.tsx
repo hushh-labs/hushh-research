@@ -419,7 +419,7 @@ export function AskForLocationFlow({
             </div>
           ) : currentRequest && currentRequest.status === "approved" ? (
             <div className="space-y-3" data-testid="ask-approved">
-              <p className={MUTED_TEXT}>{person.name} is sharing with you.</p>
+              <p className={MUTED_TEXT}>{person.name} approved your location request.</p>
               <Button asChild className="min-h-11">
                 <Link href={ROUTES.ONE_LOCATION_MAP}>Open the map</Link>
               </Button>

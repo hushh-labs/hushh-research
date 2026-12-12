@@ -2095,17 +2095,12 @@ class FourUserMemoryService(OneLocationAgentService):
         grant_params: dict,
     ) -> dict | None:
         """In-memory implementation of the production transaction seam."""
-        eligible, relationship_circle_id = self._resolve_location_peer_eligibility(
+        relationship_circle_id = self._lock_circle_share_eligibility(
+            None,
             owner_user_id=owner_user_id,
-            other_user_id=recipient_user_id,
-            source_circle_id=requested_circle_id,
+            recipient_user_id=recipient_user_id,
+            requested_circle_id=requested_circle_id,
         )
-        if not eligible:
-            raise OneLocationAgentError(
-                "LOCATION_RECIPIENT_NOT_CONNECTED",
-                "You can only share live location with a connection or active Circle member.",
-                status_code=403,
-            )
         params = {
             **grant_params,
             "source_circle_id": (
@@ -2229,8 +2224,29 @@ class FourUserMemoryService(OneLocationAgentService):
         *,
         owner_user_id: str,
         recipient_user_id: str,
+        lock_owner_settings: bool = False,
     ):
         yield
+
+    def _lock_circle_share_eligibility(
+        self,
+        conn,
+        *,
+        owner_user_id,
+        recipient_user_id,
+        requested_circle_id,
+        require_owned_person_circle=False,
+    ):
+        eligible, circle_id = self._resolve_location_peer_eligibility(
+            owner_user_id=owner_user_id,
+            other_user_id=recipient_user_id,
+            source_circle_id=requested_circle_id,
+        )
+        if not eligible:
+            raise OneLocationAgentError(
+                "LOCATION_RECIPIENT_NOT_CONNECTED", "No active relationship.", status_code=403
+            )
+        return requested_circle_id or circle_id
 
     @contextmanager
     def _event_bound_writer(self):
@@ -2922,6 +2938,8 @@ class FourUserMemoryService(OneLocationAgentService):
         params = params or {}
         if "pg_advisory_xact_lock" in sql:
             return {"locked": None}
+        if "FROM one_location_request_blocks" in sql:
+            return None
         if "FROM one_location_account_settings" in sql:
             # Owner-level sharing posture (migration 221). Tests that model an
             # explicit posture set ``self.account_settings[user_id]``; every

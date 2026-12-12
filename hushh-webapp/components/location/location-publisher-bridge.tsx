@@ -381,7 +381,11 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
       if (approval.expiresAt != null && !(Date.parse(approval.expiresAt) > Date.now())) return;
       running = true;
       try {
-        const current = await OneLocationService.getState(vaultOwnerToken);
+        // A server-approved ask may already have left the inbox. Refresh the
+        // publisher's grant list even when there are no pending requests.
+        const current = await OneLocationStateResource.load(uid, () =>
+          OneLocationService.getState(vaultOwnerToken),
+        );
         const rule = current.autoApprovePreference;
         if (!available()) return;
         if (!rule?.enabled || rule.ruleVersion !== ruleVersion) {

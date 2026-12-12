@@ -2290,6 +2290,8 @@ export class OneLocationService {
     clientOperationId?: string;
   }): Promise<OneLocationAccessRequest> {
     const durationHours = Number(params.requestedDurationHours);
+    const clientOperationId =
+      params.clientOperationId || newLocationMutationOperationId("loc_request");
     const response = await apiJsonWithRetry<{
       request: OneLocationAccessRequest;
     }>(
@@ -2299,7 +2301,7 @@ export class OneLocationService {
         headers: jsonAuthHeaders(params.vaultOwnerToken),
         body: JSON.stringify({
           ownerUserId: params.ownerUserId,
-          clientOperationId: params.clientOperationId,
+          clientOperationId,
           commandOperationId: params.commandOperationId,
           commandDirectiveId: params.commandDirectiveId,
           message: params.message,

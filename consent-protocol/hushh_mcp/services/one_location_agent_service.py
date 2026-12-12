@@ -1613,6 +1613,7 @@ class OneLocationAgentService:
         *,
         owner_user_id: str,
         recipient_user_id: str,
+        lock_owner_settings: bool = False,
     ) -> Iterator[None]:
         """Run a legacy key-bound writer in one locked transaction."""
 
@@ -1622,6 +1623,21 @@ class OneLocationAgentService:
             AccountDeletionLifecycleService.lock_user_writes_in_transaction(
                 connection, user_ids=(owner_user_id, recipient_user_id)
             )
+            if lock_owner_settings:
+                # Settings takes this row before revoking grants. Materialize the
+                # legacy default so switching off for the first time also serializes.
+                connection.execute(
+                    text("""INSERT INTO one_location_account_settings (user_id)
+                            SELECT user_id FROM actor_profiles WHERE user_id=:owner
+                            ON CONFLICT (user_id) DO NOTHING"""),
+                    {"owner": owner_user_id},
+                )
+                connection.execute(
+                    text(
+                        "SELECT user_id FROM one_location_account_settings WHERE user_id=:owner FOR SHARE"
+                    ),
+                    {"owner": owner_user_id},
+                )
             connection.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
                 {"lock_key": key_lock},
@@ -11031,6 +11047,7 @@ class OneLocationAgentService:
                     owner_user_id=owner_user_id,
                     recipient_user_id=str(row.get("recipient_user_id") or ""),
                     duration_hours=duration,
+                    **({"expires_at": expires_at} if _reviewed_expires_at is not None else {}),
                 )
                 updated_metadata["capability_token"] = capability["token"]
             previous_expires_at = row.get("expires_at")
@@ -11123,6 +11140,50 @@ class OneLocationAgentService:
         )
         return self._grant_payload(updated) or {}
 
+    @contextmanager
+    def _request_decision_writer(
+        self, *, owner: str, requester: str, direct_timed_request: bool
+    ) -> Iterator[int | None]:
+        with self._event_bound_writer():
+            if not direct_timed_request:
+                yield None
+                return
+            # Serialize arrival with enabling, changing or revoking the rule,
+            # even when the owner has never had a preference row.
+            with self._key_bound_writer_guard(
+                owner_user_id=owner, recipient_user_id=requester, lock_owner_settings=True
+            ):
+                self._execute_one(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))",
+                    {"lock_key": f"one-location-auto-approve:{owner}"},
+                )
+                rule = self.get_auto_approve_preference(user_id=owner)
+                yield int(rule["ruleVersion"]) if rule["enabled"] else None
+
+    def _apply_standing_location_rule(
+        self, request: dict[str, Any], *, version: int, notifications: list[_MetadataNotification]
+    ) -> dict[str, Any]:
+        connection = getattr(self, "_key_writer_connection", None)
+        try:
+            # A late expiry can reject an approval after the tentative grant
+            # write. Roll back that decision while retaining the original ask.
+            with connection.begin_nested() if connection is not None else nullcontext():
+                outcome = self.approve_request(
+                    owner_user_id=request["ownerUserId"],
+                    request_id=request["id"],
+                    approval_mode="automatic",
+                    duration_hours=None,
+                    auto_approve_rule_version=version,
+                    # This writer already holds the exact request row. For a
+                    # chat extension approve_request also reads its saved terms.
+                    _notification_outbox=notifications,
+                )
+                return cast(dict[str, Any], outcome["request"])
+        except OneLocationAgentError as error:
+            if error.status_code >= 500 or error.code == "LOCATION_REQUEST_BLOCKED":
+                raise
+            return request
+
     def request_access(
         self,
         *,
@@ -11149,10 +11210,8 @@ class OneLocationAgentService:
 
         A request now carries the amount of time the requester actually wants,
         and, when they are already being shared with, the grant that time would
-        be added to. Neither widens access by itself: this still writes nothing
-        but a pending row, and only ``approve_request`` mints a grant. What they
-        buy is that the owner is asked a question with a number in it, and the
-        requester finds out which number they were given.
+        be added to. For a direct ask, evaluate the owner's saved rule in the
+        same transaction. Only ``approve_request`` may mint the grant.
 
         When the requester is already inside a live share, the ask is an
         EXTENSION whether or not the caller says so -- detected from the grant,
@@ -11196,38 +11255,7 @@ class OneLocationAgentService:
         )
         expires_after_hours = None if _expires_after_hours is None else float(_expires_after_hours)
 
-        # Resolve which live share (if any) this ask is about. A client-supplied
-        # id is a hint that must be verified -- it is only honoured when the
-        # grant really is this owner's live share with this requester, so a
-        # crafted id cannot attach an ask to somebody else's grant. When it does
-        # not check out we fall back to the real active grant rather than
-        # failing: the person is asking for time either way.
-        # Scoped to the NORMAL-SHARE lane on purpose. An access request is an
-        # ask for ordinary visibility, and the only grant it can sensibly be an
-        # extension of is the ordinary one. Unscoped, this read returns the
-        # newest live grant -- so while the owner has an SOS share running with
-        # this same person, a client correctly naming the share it wants
-        # extended was silently redirected onto the SOS grant by the mismatch
-        # fallback below, and `remaining_label` then quoted the SOS grant's
-        # hours back at them. Nobody may extend an emergency share by asking.
-        active_grant = _reviewed_grant
-        if active_grant is None:
-            active_grant = self._active_grant_between(
-                owner_user_id=owner_user_id,
-                recipient_user_id=requester_user_id,
-                is_sos_lane=False,
-            )
-        active_grant_id = str(active_grant.get("id") or "") if active_grant else ""
         requested_grant_id = str(extends_grant_id or "").strip()
-        extends_grant_value = active_grant_id or None
-        if requested_grant_id and requested_grant_id != active_grant_id:
-            logger.info(
-                "one.location.extend_request_grant_mismatch owner=%s",
-                redact_log_field("user_id", owner_user_id),
-            )
-        remaining_label = _remaining_label(active_grant.get("expires_at")) if active_grant else ""
-        is_extension = bool(extends_grant_value)
-
         operation_id = str(client_operation_id or "").strip()[:160] or None
         operation_fingerprint = hashlib.sha256(
             json.dumps(
@@ -11259,7 +11287,13 @@ class OneLocationAgentService:
         value_epoch = (
             capture_value_epoch_sync(requester_user_id) if not command_operation_id else None
         )
-        with self._event_bound_writer():
+        approval_notifications: list[_MetadataNotification] = []
+        with self._request_decision_writer(
+            owner=owner_user_id,
+            requester=requester_user_id,
+            direct_timed_request=enforce_peer_eligibility
+            and not _is_until_stopped_share(duration_mode_value),
+        ) as rule_version:
             command = None
             command_prior = None
             from hushh_mcp.services.location_command_audience_receipts import (
@@ -11342,6 +11376,56 @@ class OneLocationAgentService:
                     if command and not command_prior:
                         command.save(str(prior["id"]))
                     return self._request_payload(prior) or {}
+            elif rule_version is not None:
+                # Older clients retry a lost response without an operation ID.
+                # An immediate replay must not turn the just-granted time into an extension.
+                prior = self._execute_one(
+                    """SELECT * FROM one_location_access_requests
+                       WHERE owner_user_id=:owner AND requester_user_id=:requester
+                         AND status='approved' AND resolved_at > clock_timestamp() - INTERVAL '1 minute'
+                         AND metadata->>'unkeyed_auto_request'=:fingerprint
+                       ORDER BY resolved_at DESC LIMIT 1""",
+                    {
+                        "owner": owner_user_id,
+                        "requester": requester_user_id,
+                        "fingerprint": operation_fingerprint,
+                    },
+                )
+                if prior:
+                    return self._request_payload(prior) or {}
+            # Resolve which live share (if any) this ask is about. A client-supplied
+            # id is a hint that must be verified -- it is only honoured when the
+            # grant really is this owner's live share with this requester, so a
+            # crafted id cannot attach an ask to somebody else's grant. When it does
+            # not check out we fall back to the real active grant rather than
+            # failing: the person is asking for time either way.
+            # Scoped to the NORMAL-SHARE lane on purpose. An access request is an
+            # ask for ordinary visibility, and the only grant it can sensibly be an
+            # extension of is the ordinary one. Unscoped, this read returns the
+            # newest live grant -- so while the owner has an SOS share running with
+            # this same person, a client correctly naming the share it wants
+            # extended was silently redirected onto the SOS grant by the mismatch
+            # fallback below, and `remaining_label` then quoted the SOS grant's
+            # hours back at them. Nobody may extend an emergency share by asking.
+            active_grant = _reviewed_grant
+            if active_grant is None:
+                active_grant = self._active_grant_between(
+                    owner_user_id=owner_user_id,
+                    recipient_user_id=requester_user_id,
+                    is_sos_lane=False,
+                )
+            active_grant_id = str(active_grant.get("id") or "") if active_grant else ""
+            extends_grant_value = active_grant_id or None
+            if requested_grant_id and requested_grant_id != active_grant_id:
+                logger.info(
+                    "one.location.extend_request_grant_mismatch owner=%s",
+                    redact_log_field("user_id", owner_user_id),
+                )
+            remaining_label = (
+                _remaining_label(active_grant.get("expires_at")) if active_grant else ""
+            )
+            is_extension = bool(extends_grant_value)
+
             if enforce_peer_eligibility:
                 # Direct authenticated Ask flows have the same relationship
                 # boundary as a private share. Lock that relationship inside
@@ -11563,6 +11647,24 @@ class OneLocationAgentService:
             # the live share's expiry from the grant we already read.
             if is_extension and active_grant is not None:
                 request["extendsGrantExpiresAt"] = _iso(active_grant.get("expires_at"))
+            if _reviewed_grant is not None:
+                # Bind the reviewed chat terms before either automatic or manual approval.
+                self._execute_one(
+                    """UPDATE one_location_access_requests SET metadata =
+                         COALESCE(metadata, '{}'::jsonb)
+                         || jsonb_build_object('chat_plan_binding', CAST(:binding AS JSONB))
+                       WHERE id=CAST(:id AS UUID)""",
+                    {
+                        "id": request["id"],
+                        "binding": _json_param(
+                            {
+                                "requestRevision": request["requestRevision"],
+                                "grantExpiresAt": _iso(_reviewed_grant.get("expires_at")),
+                                "circleId": _reviewed_circle_id,
+                            }
+                        ),
+                    },
+                )
             if transitioned:
                 requester_identity = self._identity_row(requester_user_id)
                 requester_label = _identity_notification_label(
@@ -11598,6 +11700,17 @@ class OneLocationAgentService:
 
             if command:
                 command.save(str(request["id"]))
+            if transitioned and rule_version is not None:
+                request = self._apply_standing_location_rule(
+                    request, version=rule_version, notifications=approval_notifications
+                )
+                if not operation_id and request["status"] == "approved":
+                    self._execute_one(
+                        """UPDATE one_location_access_requests
+                           SET metadata=metadata || jsonb_build_object('unkeyed_auto_request', CAST(:fp AS TEXT))
+                           WHERE id=CAST(:id AS UUID)""",
+                        {"id": request["id"], "fp": operation_fingerprint},
+                    )
 
         if transitioned and not command_operation_id and not command and request.get("id"):
             self._after_location_commit(
@@ -11608,7 +11721,9 @@ class OneLocationAgentService:
                     generation=value_epoch,
                 )
             )
-        if transitioned and notify_owner:
+        for approval_notification in approval_notifications:
+            self._send_metadata_notification(**approval_notification)
+        if transitioned and notify_owner and request["status"] == "pending":
             notification: _MetadataNotification = {
                 "user_id": owner_user_id,
                 "notification_type": "location_access_request",
@@ -11650,6 +11765,7 @@ class OneLocationAgentService:
         precision: str | None = None,
         _reviewed_extension: tuple[str, datetime, datetime] | None = None,
         _reviewed_circle_id: str | None = None,
+        _notification_outbox: list[_MetadataNotification] | None = None,
     ) -> dict[str, Any]:
         """Grant the requested access and resolve the ask in one transaction.
 
@@ -11755,8 +11871,35 @@ class OneLocationAgentService:
         with self._key_bound_writer_guard(
             owner_user_id=owner_user_id,
             recipient_user_id=expected_requester_user_id,
+            lock_owner_settings=automatic,
         ):
             connection = getattr(self, "_key_writer_connection", None)
+            if automatic:
+                settings = (
+                    self._execute_one(
+                        "SELECT *, clock_timestamp() AS checked_at FROM one_location_account_settings WHERE user_id=:user_id",
+                        {"user_id": owner_user_id},
+                    )
+                    or {}
+                )
+                if settings.get("sharing_state") == "off":
+                    raise OneLocationAgentError(
+                        "LOCATION_SHARING_OFF", "Location sharing is turned off.", status_code=409
+                    )
+                if settings.get("paused_until") and settings["paused_until"] > (
+                    settings.get("checked_at") or _utcnow()
+                ):
+                    raise OneLocationAgentError(
+                        "LOCATION_UPDATES_PAUSED", "Location updates are paused.", status_code=409
+                    )
+                if self._is_location_peer_blocked(
+                    owner_user_id=owner_user_id, requester_user_id=expected_requester_user_id
+                ):
+                    raise OneLocationAgentError(
+                        "LOCATION_REQUEST_BLOCKED",
+                        "Location requests from this person are blocked.",
+                        status_code=403,
+                    )
             if bound_circle_id and connection is not None:
                 self._lock_circle_share_eligibility(
                     connection,
@@ -11769,7 +11912,7 @@ class OneLocationAgentService:
             # row and exact expiry before locking the pending request.
             chat_extension_id = str(request_identity.get("extends_grant_id") or "")
             bound_expiry = request_binding.get("grantExpiresAt")
-            if _reviewed_extension is None and chat_extension_id and bound_expiry:
+            if not automatic and _reviewed_extension is None and chat_extension_id and bound_expiry:
                 expected_expiry = _parse_datetime(bound_expiry, field_name="extendsGrantExpiresAt")
                 active = self._execute_one(
                     """SELECT id FROM one_location_share_grants
@@ -11798,7 +11941,9 @@ class OneLocationAgentService:
                 workspace_extension = (chat_extension_id, expected_expiry)
             else:
                 workspace_extension = None
-            self._repair_legacy_direct_request_deadlines(owner_user_id)
+            self._repair_legacy_direct_request_deadlines(
+                owner_user_id, requester_user_id=expected_requester_user_id
+            )
             request_row = self._execute_one(
                 """
                 SELECT *,
@@ -11855,6 +12000,7 @@ class OneLocationAgentService:
                 and request_row.get("extends_grant_id")
                 and _reviewed_extension is None
                 and workspace_extension is None
+                and not (automatic and bound_expiry)
             ):
                 # Command receipts do not yet pin the mutable grant used by
                 # extension arithmetic. Keep those approvals on the authored
@@ -11875,6 +12021,14 @@ class OneLocationAgentService:
                 # carry across this closure's own `if automatic:` scope.
                 if auto_approve_rule_version is None:
                     raise AssertionError("automatic approval reached with no rule version")
+                if request_row.get("referred_by_user_id") or request_row.get("expires_at") is None:
+                    # Public phone matches and referrals have their own parent
+                    # workflow. They do not prove that the connection asked.
+                    raise OneLocationAgentError(
+                        "LOCATION_AUTO_APPROVE_REQUEST_OUT_OF_SCOPE",
+                        "This request needs approval.",
+                        status_code=403,
+                    )
                 automatic_preference = self._lock_current_auto_approve_preference(
                     user_id=owner_user_id,
                     expected_rule_version=int(auto_approve_rule_version),
@@ -11919,6 +12073,22 @@ class OneLocationAgentService:
                 duration_mode=request_row.get("requested_duration_mode"),
             )
             was_extension = bool(str(request_row.get("extends_grant_id") or "").strip())
+            if (
+                automatic_preference
+                and not was_extension
+                and self._active_grant_between(
+                    owner_user_id=owner_user_id,
+                    recipient_user_id=requester_user_id,
+                    is_sos_lane=False,
+                )
+            ):
+                # An older pending request may predate a separate share the
+                # owner granted later. It cannot replace that share's terms.
+                raise OneLocationAgentError(
+                    "LOCATION_AUTO_APPROVE_EXISTING_SHARE",
+                    "Review the existing share before changing it.",
+                    status_code=409,
+                )
             # Annotated rather than inferred. mypy takes the type from whichever
             # of the three branches below it sees first, and they disagree
             # (`float` vs `None`) -- the same inference trap `create_grant`
@@ -11976,8 +12146,58 @@ class OneLocationAgentService:
             # hit. Lane-scoped to the ordinary lane for the same reason
             # `request_access` is -- nobody extends an emergency share by
             # asking, and an SOS grant's hours must never enter this sum.
+            if automatic_preference and was_extension and resolved_hours is not None:
+                source_circle = self._lock_circle_share_eligibility(
+                    connection,
+                    owner_user_id=owner_user_id,
+                    recipient_user_id=requester_user_id,
+                    requested_circle_id=automatic_circle_id or bound_circle_id,
+                    require_owned_person_circle=automatic_scope in {"circle", "circles"},
+                )
+                current = self._execute_one(
+                    """SELECT * FROM one_location_share_grants
+                       WHERE id = CAST(:grant_id AS UUID) AND owner_user_id = :owner_user_id
+                         AND recipient_user_id = :recipient_user_id AND status='active'
+                         AND expires_at > clock_timestamp() FOR UPDATE""",
+                    {
+                        "grant_id": str(request_row["extends_grant_id"]),
+                        "owner_user_id": owner_user_id,
+                        "recipient_user_id": requester_user_id,
+                    },
+                )
+                if not current or str(current.get("source_circle_id") or "") != str(
+                    source_circle or ""
+                ):
+                    raise OneLocationAgentError(
+                        "LOCATION_EXTENSION_REVIEW_REQUIRED",
+                        "Review this share before extending it.",
+                        status_code=409,
+                    )
+                previous = _parse_datetime(current["expires_at"], field_name="expiresAt")
+                if bound_expiry and previous != _parse_datetime(
+                    bound_expiry, field_name="extendsGrantExpiresAt"
+                ):
+                    raise OneLocationAgentError(
+                        "LOCATION_CHAT_PLAN_CHANGED",
+                        "This share changed. Review it again.",
+                        status_code=409,
+                    )
+                target = min(
+                    previous + timedelta(hours=resolved_hours),
+                    _utcnow() + timedelta(hours=MAX_LOCATION_SHARE_HOURS),
+                )
+                if automatic_preference.get("expires_at"):
+                    target = min(target, automatic_preference["expires_at"])
+                if target <= previous:
+                    raise OneLocationAgentError(
+                        "LOCATION_AUTO_APPROVE_EXISTING_SHARE",
+                        "This share already lasts through the approval window.",
+                        status_code=409,
+                    )
+                # Keep the same grant, key, precision and encrypted location.
+                _reviewed_extension = (str(current["id"]), previous, target)
             if workspace_extension is not None:
-                if automatic or resolved_hours is None:
+                if resolved_hours is None:
                     raise OneLocationAgentError(
                         "LOCATION_EXTENSION_REVIEW_REQUIRED",
                         "Review this timed extension yourself.",
@@ -12159,7 +12379,7 @@ class OneLocationAgentService:
                 """
                 UPDATE one_location_access_requests
                 SET status = 'approved',
-                    resolved_at = NOW(),
+                    resolved_at = clock_timestamp(),
                     approved_grant_id = CAST(:grant_id AS UUID)
                 WHERE id = CAST(:request_id AS UUID)
                   AND owner_user_id = :owner_user_id
@@ -12274,11 +12494,13 @@ class OneLocationAgentService:
             # here would say "gave you 2 hours 20 min more" for a 30-minute
             # top-up.
             approved_body = f"{owner_label} gave you {added_label} more of their live location."
+        elif automatic and granted_label and not was_extension:
+            approved_body = f"{owner_label} approved your location request for {granted_label}."
         elif granted_label and not was_extension:
             approved_body = f"{owner_label} shared their live location with you {granted_label}."
         else:
             approved_body = f"{owner_label} approved your location request."
-        self._send_metadata_notification(
+        notification = _MetadataNotification(
             user_id=requester_user_id,
             notification_type="location_access_approved",
             title=("More location time approved" if was_extension else "Location request approved"),
@@ -12307,6 +12529,10 @@ class OneLocationAgentService:
                 "is_extension": "true" if was_extension else None,
             },
         )
+        if _notification_outbox is None:
+            self._send_metadata_notification(**notification)
+        else:
+            _notification_outbox.append(notification)
         return {
             "request": self._request_payload(resolved),
             "grant": grant,
@@ -12691,20 +12917,17 @@ class OneLocationAgentService:
         requester_user_id: str,
     ) -> bool:
         """True when owner explicitly blocked location requests from requester (US-037)."""
-        try:
-            row = self._execute_one(
-                """
-                SELECT 1 AS blocked
-                FROM one_location_request_blocks
-                WHERE owner_user_id = :owner_user_id
-                  AND blocked_user_id = :requester_user_id
-                LIMIT 1
-                """,
-                {"owner_user_id": owner_user_id, "requester_user_id": requester_user_id},
-            )
-            return bool(row)
-        except Exception:  # noqa: BLE001 - fail open only if table absent in legacy unit doubles
-            return False
+        row = self._execute_one(
+            """
+            SELECT 1 AS blocked
+            FROM one_location_request_blocks
+            WHERE owner_user_id = :owner_user_id
+              AND blocked_user_id = :requester_user_id
+            LIMIT 1
+            """,
+            {"owner_user_id": owner_user_id, "requester_user_id": requester_user_id},
+        )
+        return bool(row)
 
     def block_location_peer(
         self,
@@ -12721,44 +12944,46 @@ class OneLocationAgentService:
                 status_code=422,
             )
         cleaned_reason = str(reason or "removed_from_trusted_location_circle").strip()[:160] or None
-        self._execute_one(
-            """
-            INSERT INTO one_location_request_blocks (owner_user_id, blocked_user_id, reason, created_at)
-            VALUES (:owner_user_id, :blocked_user_id, :reason, clock_timestamp())
-            ON CONFLICT (owner_user_id, blocked_user_id)
-            DO UPDATE SET reason = EXCLUDED.reason
-            RETURNING owner_user_id, blocked_user_id, reason, created_at
-            """,
-            {
-                "owner_user_id": owner_user_id,
-                "blocked_user_id": blocked_user_id,
-                "reason": cleaned_reason,
-            },
-        )
-        # Revoke any active outgoing share grant to the blocked peer and decline pending requests.
-        revoked = self._execute_many(
-            """
-            UPDATE one_location_share_grants
-            SET status = 'revoked', revoked_at = clock_timestamp(), updated_at = clock_timestamp()
-            WHERE owner_user_id = :owner_user_id
-              AND recipient_user_id = :blocked_user_id
-              AND status = 'active'
-            RETURNING id
-            """,
-            {"owner_user_id": owner_user_id, "blocked_user_id": blocked_user_id},
-        )
-        self._execute_many(
-            """
-            UPDATE one_location_access_requests
-            SET status = 'denied', responded_at = clock_timestamp(), updated_at = clock_timestamp()
-            WHERE owner_user_id = :owner_user_id
-              AND requester_user_id = :blocked_user_id
-              AND status = 'pending'
-            RETURNING id
-            """,
-            {"owner_user_id": owner_user_id, "blocked_user_id": blocked_user_id},
-        )
-        try:
+        with self._key_bound_writer_guard(
+            owner_user_id=owner_user_id, recipient_user_id=blocked_user_id
+        ):
+            self._execute_one(
+                """
+                INSERT INTO one_location_request_blocks (owner_user_id, blocked_user_id, reason, created_at)
+                VALUES (:owner_user_id, :blocked_user_id, :reason, clock_timestamp())
+                ON CONFLICT (owner_user_id, blocked_user_id)
+                DO UPDATE SET reason = EXCLUDED.reason
+                RETURNING owner_user_id, blocked_user_id, reason, created_at
+                """,
+                {
+                    "owner_user_id": owner_user_id,
+                    "blocked_user_id": blocked_user_id,
+                    "reason": cleaned_reason,
+                },
+            )
+            # Revoke any active outgoing share grant to the blocked peer and decline pending requests.
+            revoked = self._execute_many(
+                """
+                UPDATE one_location_share_grants
+                SET status = 'revoked', revoked_at = clock_timestamp(), updated_at = clock_timestamp()
+                WHERE owner_user_id = :owner_user_id
+                  AND recipient_user_id = :blocked_user_id
+                  AND status = 'active'
+                RETURNING id
+                """,
+                {"owner_user_id": owner_user_id, "blocked_user_id": blocked_user_id},
+            )
+            self._execute_many(
+                """
+                UPDATE one_location_access_requests
+                SET status = 'denied', resolved_at = clock_timestamp()
+                WHERE owner_user_id = :owner_user_id
+                  AND requester_user_id = :blocked_user_id
+                  AND status = 'pending'
+                RETURNING id
+                """,
+                {"owner_user_id": owner_user_id, "blocked_user_id": blocked_user_id},
+            )
             self._insert_event(
                 owner_user_id=owner_user_id,
                 actor_user_id=owner_user_id,
@@ -12767,10 +12992,8 @@ class OneLocationAgentService:
                     "blocked_user_id": blocked_user_id,
                     "revoked_grant_count": len(revoked),
                 },
-                required=False,
+                required=True,
             )
-        except Exception:  # noqa: BLE001
-            logger.warning("one_location.peer_block.audit_failed")
         return {
             "blockedUserId": blocked_user_id,
             "blocked": True,
