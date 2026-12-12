@@ -5,6 +5,8 @@ import {
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
+  removeSosIncidentGrants,
+  replaceSosIncident,
   saveSosIncident,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
@@ -75,6 +77,108 @@ describe("sos-incident store", () => {
       "ownerUserId",
       "startedAt",
     ]);
+  });
+
+  it("merges overlapping SOS grants for the same owner instead of overwriting earlier ones", () => {
+    saveSosIncident({
+      grantIds: ["g1", "g2"],
+      startedAt: "2026-07-03T10:00:00.000Z",
+      ownerUserId: "owner-1",
+    });
+
+    const merged = saveSosIncident({
+      grantIds: ["g2", "g3"],
+      startedAt: "2026-07-03T10:10:00.000Z",
+      ownerUserId: "owner-1",
+    });
+
+    expect(merged).toEqual({
+      grantIds: ["g1", "g2", "g3"],
+      startedAt: "2026-07-03T10:10:00.000Z",
+      ownerUserId: "owner-1",
+    });
+    expect(loadSosIncident("owner-1")).toEqual(merged);
+    // A snapshot fetched between the two alerts must not prune the newly merged grant.
+    const betweenMs = Date.parse("2026-07-03T10:05:00.000Z");
+    expect(reconcileSosIncident(merged, ["g1", "g2"], betweenMs)).toBe(merged);
+  });
+
+  it("keeps the original startedAt when the same grant set is saved again", () => {
+    const first = saveSosIncident({
+      grantIds: ["g1", "g2"],
+      startedAt: "2026-07-03T10:00:00.000Z",
+      ownerUserId: "owner-1",
+    });
+
+    const replay = saveSosIncident({
+      grantIds: ["g2", "g1"],
+      startedAt: "2026-07-03T10:02:00.000Z",
+      ownerUserId: "owner-1",
+    });
+
+    expect(replay).toEqual(first);
+    expect(loadSosIncident("owner-1")).toEqual(first);
+  });
+
+  it("never merges grants across different owners or legacy/owner-scoped boundaries", () => {
+    saveSosIncident({
+      grantIds: ["g1"],
+      startedAt: "2026-07-03T10:00:00.000Z",
+      ownerUserId: "owner-1",
+    });
+
+    const secondOwner = saveSosIncident({
+      grantIds: ["g2"],
+      startedAt: "2026-07-03T10:05:00.000Z",
+      ownerUserId: "owner-2",
+    });
+    expect(secondOwner).toEqual({
+      grantIds: ["g2"],
+      startedAt: "2026-07-03T10:05:00.000Z",
+      ownerUserId: "owner-2",
+    });
+    expect(loadSosIncident("owner-2")).toEqual(secondOwner);
+    expect(loadSosIncident("owner-1")).toBeNull();
+  });
+
+  it("replaceSosIncident narrows the stored record for partial stops and reconciliation", () => {
+    saveSosIncident({
+      grantIds: ["g1", "g2", "g3"],
+      startedAt: "2026-07-03T10:00:00.000Z",
+      ownerUserId: "owner-1",
+    });
+
+    const narrowed = replaceSosIncident({
+      grantIds: ["g3"],
+      startedAt: "2026-07-03T10:00:00.000Z",
+      ownerUserId: "owner-1",
+    });
+    expect(narrowed.grantIds).toEqual(["g3"]);
+    expect(loadSosIncident("owner-1")).toEqual(narrowed);
+  });
+
+  it("removeSosIncidentGrants drops only revoked ids and preserves newer shares", () => {
+    saveSosIncident({
+      grantIds: ["g-alice"],
+      startedAt: "2026-07-03T10:00:00.000Z",
+      ownerUserId: "owner-1",
+    });
+    saveSosIncident({
+      grantIds: ["g-bob"],
+      startedAt: "2026-07-03T10:05:00.000Z",
+      ownerUserId: "owner-1",
+    });
+
+    const afterStopA = removeSosIncidentGrants("owner-1", ["g-alice"]);
+    expect(afterStopA).toEqual({
+      grantIds: ["g-bob"],
+      startedAt: "2026-07-03T10:05:00.000Z",
+      ownerUserId: "owner-1",
+    });
+    expect(loadSosIncident("owner-1")).toEqual(afterStopA);
+
+    expect(removeSosIncidentGrants("owner-1", ["g-bob"])).toBeNull();
+    expect(loadSosIncident("owner-1")).toBeNull();
   });
 
   it("reconcile keeps only still-active grant ids", () => {

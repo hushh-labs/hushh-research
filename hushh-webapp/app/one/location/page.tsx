@@ -335,6 +335,8 @@ import {
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
+  removeSosIncidentGrants,
+  replaceSosIncident,
   saveSosIncident,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
@@ -3909,7 +3911,7 @@ export function OneLocationAgentPageContent({
       : null;
     const reconciled = reconcileSosIncident(current, activeIds, stateLoadedAt);
     if (reconciled !== current) {
-      if (reconciled) saveSosIncident(reconciled);
+      if (reconciled) replaceSosIncident(reconciled);
       else clearSosIncident();
       setSosIncident(reconciled);
     }
@@ -6053,7 +6055,11 @@ export function OneLocationAgentPageContent({
           // callers. This screen can show the full per-contact partial result
           // and still run the authorized email fallback for created grants.
           if (error instanceof SosPanicError && error.partialIncident) {
-            return { ...error.partialIncident, delivery: error.delivery };
+            return {
+              ...error.partialIncident,
+              createdGrantIds: error.createdGrantIds,
+              delivery: error.delivery,
+            };
           }
           throw error;
         });
@@ -6093,7 +6099,7 @@ export function OneLocationAgentPageContent({
         // that was already accepted before this callback resumed.
         const mail = sendIntent.isCurrent() ? await OneLocationService.sendSosEmails({
           vaultOwnerToken,
-          grantIds: incident.grantIds,
+          grantIds: incident.createdGrantIds,
           latitude: point.latitude,
           longitude: point.longitude,
           accuracyM: point.accuracyM ?? null,
@@ -7561,29 +7567,19 @@ export function OneLocationAgentPageContent({
         revoke: (grantId) => OneLocationService.revokeGrant({ vaultOwnerToken, grantId }),
       });
       if (sosOwnerRef.current !== owner) return result;
-      // A record that changed underneath the stop (another tab, a re-arm) is
-      // left alone; only the record this stop covered is narrowed or cleared.
-      const current = sosIncidentRef.current;
-      if (recorded) {
-        if (!current || current.startedAt !== recorded.startedAt
-          || current.grantIds.some((id) => !grantIds.includes(id))) return result;
-      } else if (current && current.grantIds.some((id) => !grantIds.includes(id))) {
-        return result;
-      }
-      // Keep every unresolved share available to the same stop/review control.
-      // A failed refresh or notification cannot erase that pending work.
+      // Remove only shares confirmed stopped; preserve newer alerts and unresolved grants.
+      let next = removeSosIncidentGrants(owner, result.revoked);
       if (result.unresolved.length) {
-        const remaining: SosIncident = {
-          startedAt: recorded?.startedAt ?? new Date().toISOString(),
+        next = saveSosIncident({
+          startedAt: next?.startedAt ?? recorded?.startedAt ?? new Date().toISOString(),
           ownerUserId: owner,
           grantIds: result.unresolved,
-        };
-        saveSosIncident(remaining);
-        setSosIncident(remaining);
+        });
+        setSosIncident(next);
         toast.error(`${result.revoked.length} shares stopped; ${result.unresolved.length} still need review.`);
       } else {
-        clearSosIncident(); setSosIncident(null);
-        setSosDispatch(null);
+        setSosIncident(next);
+        if (!next) setSosDispatch(null);
         toast.success("SMS alert stopped.");
       }
       scheduleOneLocationStateRefresh("location_share_revoked");
