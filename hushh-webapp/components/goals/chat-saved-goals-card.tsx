@@ -54,6 +54,7 @@ export function ChatSavedGoalsCard({
   const [status, setStatus] = useState<"loading" | "ready" | "reload">("loading");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [updatesApplied, setUpdatesApplied] = useState(false);
   const inFlight = useRef(false);
 
   const reload = useCallback(async () => {
@@ -100,7 +101,10 @@ export function ChatSavedGoalsCard({
       if (!isCurrent()) return;
       setEditor(null);
       if (result.success) {
-        if (updatedTitle !== undefined) setQuery(updatedTitle);
+        if (updatedTitle !== undefined) {
+          setUpdatesApplied(true);
+          setQuery(updatedTitle);
+        }
         setSelectedId(itemId);
         setMessage(receipt);
         await reload();
@@ -168,7 +172,7 @@ export function ChatSavedGoalsCard({
         }}>Refresh saved items</Button>
       )}
       {status === "ready" && (editor ? (
-        <GoalEditor editing initial={{ ...editor.goal, ...offer.updates }} tasks={workspace?.tasks ?? []}
+        <GoalEditor editing initial={updatesApplied ? editor.goal : { ...editor.goal, ...offer.updates }} tasks={workspace?.tasks ?? []}
           owner={credentials} matchReview={editor.matchReview} error={null} saving={saving || busy}
           onSave={saveEdit} onCancel={closeEditor} />
       ) : (
