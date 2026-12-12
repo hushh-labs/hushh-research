@@ -28,6 +28,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import getaddresses, parseaddr
 from typing import Any, Awaitable, Callable
@@ -266,6 +267,8 @@ class ReplyDraft(BaseModel):
     closing: str = Field(default="", max_length=300)
     suggestions: list[ReplySuggestion] = Field(default_factory=list, max_length=3)
     missing_details: list[str] = Field(default_factory=list, max_length=3)
+    # Set only when the email asks the owner to pass the matter to someone else: that person's name.
+    delegate: str = Field(default="", max_length=80)
 
 
 def clean_person_name(value: Any) -> str | None:
@@ -396,6 +399,7 @@ def reply_parts(
         "body": body,
         "suggestions": suggestions,
         "missing": missing,
+        "delegate": parsed.delegate.strip(),
         "problems": problems,
         "_loose": loose,
     }
@@ -427,6 +431,18 @@ def _fix_for(problems: list[str]) -> str:
 Perspective = Callable[[str], list[str]]
 
 
+@dataclass(frozen=True)
+class Delegation:
+    """How a message written for someone other than the sender is judged, when the writer names one.
+
+    `named` turns the name the writer gave into the first name the conversation uses for that person
+    (None when it is not a person to follow); `faults` judges the finished message for that person.
+    """
+
+    named: Callable[[str], str | None]
+    faults: Callable[[str, str], list[str]]
+
+
 async def write_reply(
     prompt: dict[str, Any],
     write: Writer,
@@ -435,6 +451,7 @@ async def write_reply(
     perspective: Perspective | None = None,
     fallback: Callable[[], dict[str, str]] | None = None,
     greet: str | None = None,
+    delegation: Delegation | None = None,
 ) -> dict[str, Any]:
     """Ask the writer once, check the answer in code, and ask again once if it broke a rule.
 
@@ -452,10 +469,23 @@ async def write_reply(
     asks = bool(prompt.get("saved_intelligence"))
 
     def faults(parts: dict[str, Any]) -> list[str]:
+        if parts.get("delegate"):
+            first = delegation.named(parts["delegate"]) if delegation else None
+            if delegation is None or first is None:
+                return ["delegate_unknown"]
+            return delegation.faults(parts["body"], first)
         return perspective(parts["body"]) if perspective else []
 
     async def ask(asked: dict[str, Any]) -> dict[str, Any]:
         result = await write(asked)
+        # The message is for someone the conversation names: that person, by first name, is greeted.
+        named = (
+            delegation.named(str(result.get("delegate") or ""))
+            if delegation and isinstance(result, dict) and result.get("delegate")
+            else None
+        )
+        if named:
+            return {**result, "greeting": f"Hi {named},"}
         # The greeting is the first name of the person the reply goes to. Code sets it when the writer
         # greeted anyone else, so a reply is never addressed to the wrong person by name.
         if greet and isinstance(result, dict):
@@ -495,6 +525,9 @@ async def write_reply(
         answer = fallback()
         parts = reply_parts(answer, name=name, known="", answers_a_request=False)
         parts["suggestions"] = []
+    if parts.get("delegate") and delegation is not None:
+        # Kept only as the first name the conversation uses, so what the caller addresses is verified.
+        parts["delegate"] = delegation.named(parts["delegate"]) or ""
     if "placeholder" in parts["problems"]:
         raise ValueError("placeholder")
     if parts["_loose"]:
