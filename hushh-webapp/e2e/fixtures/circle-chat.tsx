@@ -65,6 +65,7 @@ function Workspace() {
       onInviteConnections={async (_id, userIds) => {
         circle.current = { ...circle.current, memberCount: circle.current.memberCount + userIds.length,
           members: [...circle.current.members, ...initial.members.filter((member) => userIds.includes(member.userId))] };
+        return userIds;
       }} onCancelMemberInvite={async () => {}} onLeave={async () => {}} onDelete={async () => {}}
       renderChat={(loaded, { active, readingBlocked }) => <CircleChat session={session} circleName={loaded.name} initialOpen active={active} readingBlocked={readingBlocked} collapsible={false} />}
     />
