@@ -983,6 +983,7 @@ async function apiFetch(
         method: string;
         headers?: Record<string, string>;
         data?: unknown;
+        dataType?: "file" | "formData";
         connectTimeout?: number;
         readTimeout?: number;
         responseType?: "arraybuffer";
@@ -1030,6 +1031,30 @@ async function apiFetch(
           }
         } else if (options.body instanceof URLSearchParams) {
           request.data = options.body.toString();
+        } else if (
+          options.body instanceof Blob ||
+          options.body instanceof ArrayBuffer ||
+          ArrayBuffer.isView(options.body)
+        ) {
+          // CapacitorHttp JSON-serializes raw Blob/ArrayBuffer objects to "{}" unless
+          // base64-encoded with `dataType: "file"` (decoded natively on both iOS & Android).
+          const rawBytes =
+            options.body instanceof Blob
+              ? new Uint8Array(await options.body.arrayBuffer())
+              : options.body instanceof ArrayBuffer
+                ? new Uint8Array(options.body)
+                : new Uint8Array(
+                    options.body.buffer,
+                    options.body.byteOffset,
+                    options.body.byteLength,
+                  );
+          const chunkSize = 0x8000;
+          let binaryStr = "";
+          for (let offset = 0; offset < rawBytes.length; offset += chunkSize) {
+            binaryStr += String.fromCharCode(...rawBytes.subarray(offset, offset + chunkSize));
+          }
+          request.data = btoa(binaryStr);
+          request.dataType = "file";
         } else {
           request.data = options.body as unknown;
         }

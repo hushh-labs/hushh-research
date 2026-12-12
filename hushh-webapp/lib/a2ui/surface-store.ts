@@ -343,6 +343,8 @@ function parseActionList(value: unknown, min: number, max: number): A2uiActionIt
   return out;
 }
 
+import { coerceA2uiDateObjectToString } from "./humanize-a2ui";
+
 export function readA2uiBinding(surface: A2uiSurface, value: A2uiJson | A2uiBinding): A2uiJson | undefined {
   if (!binding(value)) return value;
   let node: A2uiJson | undefined = surface.dataModel;
@@ -357,7 +359,9 @@ export function readA2uiBinding(surface: A2uiSurface, value: A2uiJson | A2uiBind
 export function readA2uiString(surface: A2uiSurface, value: A2uiDynamicString | undefined): string | null {
   if (value === undefined) return null;
   const resolved = readA2uiBinding(surface, value);
-  return typeof resolved === "string" ? resolved : null;
+  if (typeof resolved === "string") return resolved;
+  const coercedDate = coerceA2uiDateObjectToString(resolved);
+  return coercedDate;
 }
 
 export function a2uiTableRows(value: unknown, columnCount: number): A2uiTableCell[][] | null {
@@ -367,10 +371,17 @@ export function a2uiTableRows(value: unknown, columnCount: number): A2uiTableCel
     if (!Array.isArray(row) || row.length !== columnCount) return null;
     const cells: A2uiTableCell[] = [];
     for (const cell of row) {
-      if (cell === null || (typeof cell === "number" && Number.isFinite(cell)) || (typeof cell === "string" && cell.length <= 200)) {
+      if (cell === null || (typeof cell === "number" && Number.isFinite(cell))) {
         cells.push(cell);
+      } else if (typeof cell === "string") {
+        cells.push(cell.length <= 200 ? cell : `${cell.slice(0, 197)}…`);
       } else {
-        return null;
+        const coercedDate = coerceA2uiDateObjectToString(cell);
+        if (coercedDate !== null) {
+          cells.push(coercedDate.slice(0, 200));
+        } else {
+          return null;
+        }
       }
     }
     rows.push(cells);

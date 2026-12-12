@@ -37,7 +37,9 @@ class BrowserTaskRequest(StrictContract):
     allowed_origins: tuple[str, ...] = Field(default=(), max_length=20, repr=False)
     fields: tuple[InformationField, ...] = Field(default=(), max_length=16)
     start_paused: bool = False
+    spawn_new: bool = False
     linked_request_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{8,128}$")
+    conversation_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_.:-]{1,256}$")
 
     @model_validator(mode="after")
     def exact_selection(self):
@@ -94,6 +96,7 @@ class BrowserTaskSnapshot(StrictContract):
     login_capture: BrowserLoginCaptureOffer | None = Field(default=None, repr=False)
     pause_reason: PauseReason | None = None
     linked_request_id: str | None = Field(default=None, max_length=128)
+    conversation_id: str | None = Field(default=None, max_length=256)
 
     @field_validator("activity_receipt")
     @classmethod
@@ -114,6 +117,7 @@ class BrowserTaskReceipt(StrictContract):
     code: str | None = Field(default=None, max_length=128)
     review_id: str | None = Field(default=None, max_length=128)
     review_purpose: Purpose | None = None
+    conversation_id: str | None = Field(default=None, max_length=256)
 
 
 @dataclass(frozen=True)
@@ -125,6 +129,7 @@ class BrowserOwnerAccess:
     # Rechecks the exact session/subject, incarnation lease, and update fence.
     check: Callable[[], Awaitable[None]] = field(repr=False)
     environment: Literal["development", "uat"] = "development"
+    conversation_id: str | None = None
 
 
 class BrowserReviewAuthorityPort(BrowserConsentPort, Protocol):

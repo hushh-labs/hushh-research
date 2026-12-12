@@ -72,9 +72,10 @@ import { appHaptic } from "@/lib/capacitor/app-haptics";
 import {
   SIDE_PANE_SHEET_OVERLAY_CLASSNAME,
   SIDE_PANE_SHEET_SURFACE_CLASSNAME,
+  isCrossControlSidePaneGhostClick,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
-  nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
 } from "@/components/app-ui/side-pane-surface";
 import { cn } from "@/lib/utils";
 
@@ -857,13 +858,19 @@ function WebOneAgentProfile({
           aria-label="Close One profile"
           onPointerDown={(event) => {
             if (!isPrimarySidePanePointerDown(event)) return;
-            closePointerActivationRef.current = nowSidePaneTimestamp();
+            event.preventDefault();
+            event.stopPropagation();
+            closePointerActivationRef.current = recordSidePanePointerToggle("right");
             appHaptic("light");
             onOpenChange(false);
           }}
           onClick={(event) => {
-            if (isDuplicateSidePaneClick(event, closePointerActivationRef.current)) {
+            if (
+              isDuplicateSidePaneClick(event, closePointerActivationRef.current) ||
+              isCrossControlSidePaneGhostClick(event, "right")
+            ) {
               event.preventDefault();
+              event.stopPropagation();
               return;
             }
             appHaptic("light");

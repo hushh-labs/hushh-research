@@ -975,6 +975,7 @@ def create_sandbox_edge_gateway_app(
                 upstream_url,
                 additional_headers=forward_headers,
                 open_timeout=max(2.0, min(15.0, manager.proxy_connect_timeout_s * 2.0)),
+                max_size=5 * 1024 * 1024,
             ) as upstream_ws:
                 await websocket.accept()
 

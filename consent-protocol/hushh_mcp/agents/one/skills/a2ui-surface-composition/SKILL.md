@@ -10,11 +10,12 @@ Load this playbook whenever One composes, selects, or introduces an inline Morph
 ## Prose vs Surface Rule
 - Default to 1 to 2 calm sentences of plain prose for direct factual answers, short follow-ups, clarifications, and conversational turns where no structured decision, comparison, preview, or confirmation helps.
 - Emit a structured A2UI surface when the owner benefits from scanning, previewing, triaging, editing an amount, or tapping an explicit consent or financial commitment.
-- Never repeat fields, values, statuses, prices, or button labels already rendered inside an inline card. A one-line lead-in such as `"Review the request:"` is enough.
+- Never repeat fields, values, statuses, prices, event rows, or button labels already rendered inside an inline card. When a tool result carries `_ui_surface`, the card is already on screen: write only a 1 to 2 sentence takeaway or conflict highlight and do not call `send_a2ui_json_to_client` to duplicate it. A one-line lead-in such as `"Review the request:"` is enough.
+- Format every date and time on an A2UI surface in everyday human form (for example, `"Fri, Dec 12 · 10:00 AM - 10:30 AM"` or `"Fri, Dec 12 · All day"`), never raw ISO-8601 strings or serialized `dateTime` dictionaries.
 
 ## Seven Canonical Modular Archetypes
 1. **Ticket Pass** (consent, bounty, and `hussh Coins` exchange): single flat card with sender and one calm state indicator on the left, tabular USD and `hussh Coins` caption on the right, plain recipient-facing request line, optional compact file specimen, and one symmetric footer action row.
-2. **Live Cinema Stage** (Confidential Sandbox Browser): flush `16:10` live frame inside one rounded card, translucent domain pill with live dot, concise caption, and touch-safe controls (`Take control`, `Stop`).
+2. **Live Cinema Stage** (Private Browser): flush `16:10` live frame inside one rounded card, translucent domain pill with live dot, concise caption, and touch-safe controls (`Take control`, `Stop`).
 3. **Editorial Digest** (mail brief and triage): concise open heading plus timeframe; elevate only urgent items, keep routine updates compact, clamp table cells to `<= 200` characters, and never leak opaque `source_ref` IDs.
 4. **Visual Time-Block** (calendar proposal): date header and compact attendee initials above a proportional hour timeline event block, ending with primary `Add to calendar` and secondary `Not now`.
 5. **Editorial Ledger** (wallet and portfolio): calm tabular hero balance, single-line coin or delta subline, real-series sparkline only (never invented trends), one segmented allocation bar, and hairline breakdown rows.
@@ -44,4 +45,4 @@ Load this playbook whenever One composes, selects, or introduces an inline Morph
 ## Honest Closed Receipt Labels
 - Closed states use calm, truthful single labels: `"Declined"`, `"Not found"`, `"Access removed"`, `"Cancelled"`, or `"Expired"`.
 - Keep category eyebrows honest to what actually happened. Never pair contradictory terms such as `"Shared · Declined"` on a request whose information was never shared.
-- Never expose internal IDs (`request_id`, `thread_id`, `source_ref`), raw backend errors, or jargon (`PKM`, `scope`, `grant`, `manifest`).
+- Never expose internal IDs (`request_id`, `thread_id`, `source_ref`), raw backend errors, raw ISO timestamps, or jargon (`sandbox`, `pod`, `MCP`, `OAuth`, `datetime`, `PKM`, `scope`, `grant`, `manifest`).

@@ -62864,12 +62864,18 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:identity_verification.check_status",
+      "actions:identity_verification.continue",
+      "actions:identity_verification.leave",
+      "actions:identity_verification.open",
+      "screens:screen:/one/identity-verification"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "ce1aac9a7365b169",
     "migrated": [],
     "removed": []
   },

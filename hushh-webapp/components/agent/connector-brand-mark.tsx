@@ -1,3 +1,7 @@
+import {
+  ConnectedSystemsAgentIcon,
+  LocationAgentIcon,
+} from "@/components/icons/agents/agent-icons";
 import { ProfilePaneConnectorsIcon } from "@/components/profile/profile-pane-icons";
 import {
   CONNECTOR_ARTWORK,
@@ -115,6 +119,55 @@ export function ConnectorVectorGlyph({
         />
       ) : (
         <ProfilePaneConnectorsIcon size={22} />
+      )}
+    </span>
+  );
+}
+
+/**
+ * Universal connector brand/capability mark for Morphy-One A2UI connector cards.
+ * Resolves all 14 official product vector SVGs (Gmail, Calendar, Drive, Contacts,
+ * Plaid, Stripe, GitHub, Slack, Notion, Linear, HubSpot, Attio, LinkedIn, Instagram)
+ * and falls back cleanly to official Phosphor capability glyphs for Location & Custom.
+ */
+export function ConnectorBrandTile({
+  provider,
+  hintText,
+  className,
+}: {
+  provider: string;
+  hintText?: string | null;
+  className?: string;
+}) {
+  const normalized = provider.trim().toLowerCase();
+  const artworkKey =
+    connectorArtworkId(normalized) ??
+    resolveConnectorArtwork(normalized) ??
+    (hintText ? resolveConnectorArtwork(hintText) : null);
+  const artwork = artworkKey ? CONNECTOR_ARTWORK[artworkKey] : null;
+
+  return (
+    <span
+      aria-hidden="true"
+      data-slot="a2ui-connector-brand-tile"
+      data-connector-provider={artworkKey ?? (normalized || "custom")}
+      className={cn(
+        "flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-background/95 ring-1 ring-black/[0.06] shadow-xs dark:bg-white/[0.05] dark:ring-white/[0.10]",
+        className,
+      )}
+    >
+      {artwork ? (
+        // eslint-disable-next-line @next/next/no-img-element -- local pure-vector SVG asset
+        <img
+          src={`/icons/connectors/${artwork.file}`}
+          alt=""
+          data-connector-brand={artworkKey ?? normalized}
+          className={cn("size-[22px] shrink-0 object-contain", artwork.monochrome && "dark:invert")}
+        />
+      ) : normalized === "location" ? (
+        <LocationAgentIcon size={22} />
+      ) : (
+        <ConnectedSystemsAgentIcon size={22} />
       )}
     </span>
   );
