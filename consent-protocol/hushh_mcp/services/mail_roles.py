@@ -325,6 +325,9 @@ _HONORIFICS = frozenset(
 )
 
 
+HONORIFICS = _HONORIFICS
+
+
 def greeting_first(display: str) -> str | None:
     """The first name to greet, from a display name that is a real name; None when it is an address."""
     text = " ".join(str(display or "").split())
@@ -405,7 +408,26 @@ def check_reply(
     return problems
 
 
+def check_delegate(body: str, *, first: str) -> list[str]:
+    """What is wrong with a message written for the person who must act, not for the sender.
+
+    * `delegate_greeting`: it greets anyone but that person.
+    """
+    greeted = greeting_name(body)
+    if greeted and greeted.split()[0].casefold() != first.casefold():
+        return ["delegate_greeting"]
+    return []
+
+
 _FIXES = {
+    "delegate_greeting": (
+        "The message is for the delegate, not the sender. Greet only the delegate, by first name, and "
+        "write to them about what they have to do."
+    ),
+    "delegate_unknown": (
+        "The delegate is not a person this conversation names, or is the owner or the sender. Leave "
+        "delegate empty and write the reply to the person in recipients.to."
+    ),
     "to_is_owner": "The reply is addressed to the owner. Address it to the person in recipients.to.",
     "to_is_away": (
         "The reply goes to the person who handed the conversation over. Write to the person who is "

@@ -870,8 +870,9 @@ def _verify_obligation(
     # Nobody can answer a no-reply or notification address, so it never asks the owner for a reply.
     if kind == "reply" and mail_card_copy.is_automated_sender(primary.from_address):
         raise Reject("role_asker_is_automated")
-    title = _plain_clip(raw.get("title"), _TITLE_MAX)
-    reason = _plain_clip(raw.get("reason"), _REASON_MAX)
+    # A person is named as the owner knows them: "Meera", never "Dr. Meera Nair".
+    title = mail_card_copy.without_honorific(_plain_clip(raw.get("title"), _TITLE_MAX) or "")
+    reason = mail_card_copy.without_honorific(_plain_clip(raw.get("reason"), _REASON_MAX) or "")
     if not title or not reason:
         raise Reject("copy")
     # A title is read days after it was written: "tomorrow" and "overdue" are cut out of it, the same
@@ -959,9 +960,14 @@ def _verify_obligation(
             raise Reject("copy")
     due_day = date.fromisoformat(due_out["date"]) if due_out else None
     due_label = due_out["label"] if due_out else None
+    # What the message itself asks, from its own body: how repeats of this ask are recognised later
+    # (never from the subject or from how the model worded the title).
+    body_fingerprint = mail_repeats.body_digest(primary.subject, primary.text)
     # The model's own summary is used only when it is grounded and finished (who asked, the stated sum,
     # the stated date, no day-relative word); otherwise it is written here from the verified parts.
-    proposed = _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX)
+    proposed = mail_card_copy.without_honorific(
+        _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX) or ""
+    )
     if proposed and not (
         _numbers(proposed) <= (quoted | _numbers(primary.haystack))
         and _reason_is_supported(proposed, evidence)
@@ -1016,6 +1022,8 @@ def _verify_obligation(
         ),
         "_thread": thread,
         "_primary": primary,
+        "_body": body_fingerprint[0],
+        "_body_long": body_fingerprint[1],
         "_key": (due_out["date"] if due_out else _NO_DUE, -primary.at.timestamp()),
     }
 
@@ -1087,6 +1095,8 @@ def _card(
             _obligation_out(item, owner_user_id=owner_user_id, account=account) for item in ordered
         ],
         "_thread": thread,
+        "_body": lead["_body"],
+        "_body_long": lead["_body_long"],
         "_sort": lead["_key"],
         # Not shown and not stored: how far back the open requests reach, so a caller can tell
         # whether messages it did not show could have settled one.
@@ -1398,25 +1408,24 @@ def verify_items(
                 (item for item in items if item["status"] == "open"), key=lambda item: item["_key"]
             )["_primary"]
     # How many times each request was stated (a resend, a forwarded copy), counted from the mail
-    # itself. Shown only when it is more than once; never a claim, only a count.
+    # itself as distinct messages. Shown only when it is more than once; never a claim, only a count.
     carded = {card["_thread"] for card in attention}
-    # A copy in a conversation with no card of its own is counted by one card only, so two cards that
-    # merge later do not both count the same forward.
-    claimed: set[str] = set()
     for card in attention:
         lead = leads[card["_thread"]]
-        times = mail_repeats.count_occurrences(
-            quote=card["evidence"][0]["quote"],
-            primary_id=lead.message_id,
-            primary_thread=card["_thread"],
-            sender=norm(lead.from_address or lead.from_name),
+        proofs = mail_repeats.occurrences(
+            digest=card["_body"],
+            long=card["_body_long"],
+            primary=lead,
             messages=packet.messages,
             carded_threads=carded,
-            claimed=claimed,
-            words=norm,
+            identify=lambda message: seal(
+                owner_user_id=owner_user_id, account=account, message_id=message.message_id
+            ),
+            sender_of=lambda message: norm(message.from_address or message.from_name),
         )
-        if times > 1:
-            card["repeat_count"] = times
+        card["_proofs"] = sorted(proofs)
+        if len(proofs) > 1:
+            card["repeat_count"] = len(proofs)
     for card in attention:
         marks = signals_of(packet.thread(card["_thread"]))
         if marks:
@@ -1587,12 +1596,16 @@ def verify_brief(
     # The same ask in several conversations is one card here, read time only (see mail_repeats).
     attention = mail_repeats.merge_repeats(checked["attention"])
     updates = mail_repeats.merge_update_repeats(checked["updates"])
+    # A card with several open requests names all of them (see mail_card_copy.finish_card).
+    attention = [mail_card_copy.finish_card(card, today=packet.today) for card in attention]
     if len(attention) != len(checked["attention"]):
         attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
     for item in attention + updates:
         item.pop("_thread", None)
         item.pop("_sort", None)
         item.pop("_since", None)
+        for key in mail_repeats.PRIVATE_KEYS:
+            item.pop(key, None)
     return {
         "attention": attention,
         "updates": updates,

@@ -259,8 +259,20 @@ def test_the_reply_mode_follows_the_flag_and_never_applies_to_a_sent_email():
 # -- the draft the owner sees -----------------------------------------------------------------
 
 
-async def _draft(thread, selected, answers, *, selection=None):
+async def _draft(
+    thread,
+    selected,
+    answers,
+    *,
+    selection=None,
+    owner=OWNER,
+    signer="Jhumma Kumari",
+    lookup=None,
+    keep=False,
+):
     drafting.forget_voices()
+    if not keep:
+        drafting.forget_drafts()
     drafting.forget_identities()
     ids = tuple(f"m{n}" for n in range(len(thread)))
     chosen = thread[selected]
@@ -274,6 +286,7 @@ async def _draft(thread, selected, answers, *, selection=None):
         ),
         require_current=AsyncMock(),
         read=AsyncMock(return_value={}),
+        search_hybrid=lookup or AsyncMock(return_value={"untrusted_external_content": []}),
     )
     queue = list(answers)
     asked = []
@@ -302,13 +315,13 @@ async def _draft(thread, selected, answers, *, selection=None):
                 connection="slot-c",
                 source=source,
                 expectation="Reply",
-                signer="Jhumma Kumari",
+                signer=signer,
             ),
             owner="owner",
             new_reader=lambda: reader,
             credential_id="slot-c",
             key_resolver=lambda: KEY,
-            owner_address=lambda: OWNER,
+            owner_address=lambda: owner,
             consent_token=None,
             model_factory=lambda: object(),
         )
@@ -373,7 +386,7 @@ async def test_the_greeting_is_always_the_person_the_reply_goes_to():
     thread = [row("12-09", FRIEDA, JHUMMA, "Can you confirm Thursday for our call?", cc=ANOUSHKA)]
     wrong = {
         "greeting": "Hi Anoushka,",
-        "body": "Thursday at 11 works.",
+        "body": "Thursday works for me.",
         "closing": "Best regards,",
     }
     result, asked = await _draft(thread, 0, [wrong])
@@ -456,3 +469,203 @@ async def test_a_greeting_the_writer_left_without_its_comma_gets_one_from_code()
 
     parts = await drafting.write_reply({"input": {}}, write, name="Jhumma Kumari", greet="Lee")
     assert parts["body"].startswith("Hi Lee,\n\n")
+
+
+# -- the person who must act is not always the sender --------------------------------------------
+
+SHARUK = "sharuk@studio.test"
+SHARUK_FULL = f"Sharuk Khan <{SHARUK}>"
+ASK_TO_CHECK = (
+    "Hi Sharuk, Anoushka missed our call today and is on emergency leave. She said Raj would "
+    "reschedule it, but I have not heard from him. Could you check with Raj? Thanks, Frieda"
+)
+TO_RAJ = {
+    "greeting": "Hi Raj,",
+    "body": "Frieda asked who was meant to reschedule her missed call with Anoushka. Could you share times with her this week?",
+    "closing": "Thanks,",
+    "delegate": "Raj",
+}
+TO_FRIEDA = {
+    "greeting": "Hi Frieda,",
+    "body": "I'll check who is picking up your call and come back to you with a time today.",
+    "closing": "Thanks,",
+}
+
+
+def _asked_to_check(**over):
+    return [row("12-09", FRIEDA, SHARUK_FULL, ASK_TO_CHECK, subject="Re: Missed call", **over)]
+
+
+def _mailbox(*people):
+    return AsyncMock(
+        return_value={"untrusted_external_content": [{"sender": person} for person in people]}
+    )
+
+
+async def _delegated(answers, *, thread=None, lookup=None):
+    return await _draft(
+        thread or _asked_to_check(),
+        0,
+        answers,
+        owner=SHARUK,
+        signer="Sharuk Khan",
+        lookup=lookup,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_request_to_check_with_someone_is_drafted_to_that_person_at_the_address_code_found():
+    lookup = _mailbox("Raj Patel <raj@studio.test>", "Raj Patel <raj@studio.test>")
+    result, asked = await _delegated([TO_RAJ], lookup=lookup)
+    assert result["to"] == "raj@studio.test"
+    assert result["delegate"] == {"name": "Raj", "found": True}
+    assert result["body"].startswith("Hi Raj,") and "share times with her" in result["body"]
+    assert result["body"].rstrip().endswith("Sharuk Khan")
+    # A message to someone else is no reply in the sender's thread: no "Re:", nobody copied.
+    assert result["subject"] == "Application Update" and not result["subject"].startswith("Re:")
+    assert result["cc"] == [] and result["reply_all_cc"] == []
+    assert "frieda@client.test" not in json.dumps(result)
+    assert len(asked) == 1 and "missing" not in result
+    lookup.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_address_is_taken_from_the_conversation_when_it_names_the_person_in_its_headers():
+    thread = [
+        row(
+            "12-09",
+            FRIEDA,
+            SHARUK_FULL,
+            ASK_TO_CHECK,
+            cc="Raj Patel <raj@studio.test>",
+            subject="Re: Missed call",
+        )
+    ]
+    lookup = _mailbox()
+    result, _asked = await _delegated([TO_RAJ], thread=thread, lookup=lookup)
+    assert result["to"] == "raj@studio.test" and result["delegate"]["found"] is True
+    lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_with_no_address_the_draft_says_so_and_goes_to_nobody_never_to_the_sender():
+    result, _asked = await _delegated([TO_RAJ], lookup=_mailbox("Sam Lee <sam@studio.test>"))
+    assert result["to"] == "" and result["delegate"] == {"name": "Raj", "found": False}
+    assert result["body"].startswith("Hi Raj,")
+    note = " ".join(result["missing"])
+    assert "could not find Raj's email address" in note and "not addressed to Frieda" in note
+    assert "frieda@client.test" not in json.dumps(
+        {k: v for k, v in result.items() if k != "missing"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_two_different_people_with_that_first_name_are_never_guessed_between():
+    lookup = _mailbox("Raj Patel <raj@studio.test>", "Raj Rao <raj.rao@other.test>")
+    result, _asked = await _delegated([TO_RAJ], lookup=lookup)
+    assert result["to"] == "" and "More than one person" in result["missing"][0]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_mailbox_lookup_is_the_same_as_nothing_found():
+    lookup = AsyncMock(side_effect=RuntimeError("provider unavailable"))
+    result, _asked = await _delegated([TO_RAJ], lookup=lookup)
+    assert result["to"] == "" and result["delegate"]["found"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invented", ["Priya", "Frieda", "Sharuk", "Ms. Frieda Lang"])
+async def test_a_delegate_the_thread_does_not_name_or_who_is_the_sender_or_owner_is_never_followed(
+    invented,
+):
+    wrong = {**TO_RAJ, "greeting": f"Hi {invented},", "delegate": invented}
+    result, asked = await _delegated([wrong, TO_FRIEDA], lookup=_mailbox())
+    # Sent back once with the reason, then the reply to the sender stands.
+    assert len(asked) == 2 and "delegate" not in result
+    assert result["to"] == "frieda@client.test" and result["body"].startswith("Hi Frieda,")
+    assert "revision" in asked[1] and "delegate" in json.dumps(asked[1]["revision"]).lower()
+
+
+@pytest.mark.asyncio
+async def test_a_message_for_the_delegate_that_greets_someone_else_is_greeted_by_code():
+    off = {**TO_RAJ, "greeting": "Hi Frieda,"}
+    result, asked = await _delegated([off], lookup=_mailbox("Raj Patel <raj@studio.test>"))
+    assert result["body"].startswith("Hi Raj,") and len(asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_reply_is_unchanged_when_nobody_is_to_be_asked():
+    ordinary = [row("12-09", FRIEDA, SHARUK_FULL, "Can you confirm Thursday at 11? Thanks, Frieda")]
+    result, asked = await _delegated(
+        [{**TO_FRIEDA, "body": "Thursday at 11 works. I'll send the invite today."}],
+        thread=ordinary,
+    )
+    assert result["to"] == "frieda@client.test" and "delegate" not in result
+    assert result["subject"].startswith("Re:") and len(asked) == 1
+
+
+# -- opening the same card twice is the same draft ------------------------------------------------
+
+CONFIRM = {"greeting": "Hi Frieda,", "closing": "Thanks,"}
+
+
+def _confirm_thread(*extra):
+    return [
+        row("12-09", FRIEDA, JHUMMA, "Can you confirm Thursday for our call?", cc=ANOUSHKA),
+        *extra,
+    ]
+
+
+def _track(expectation="Reply", **over):
+    return mail.Track(
+        account="c",
+        connection="slot-c",
+        source=seal_source_id(key=KEY, owner_user_id="owner", account="slot-c", message_id="m0"),
+        expectation=expectation,
+        signer="Jhumma Kumari",
+        **over,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_same_conversation_and_ask_give_the_same_draft_without_asking_the_writer_again():
+    first, asked = await _draft(
+        _confirm_thread(), 0, [{**CONFIRM, "body": "Thursday works. I'll send the invite today."}]
+    )
+    again, asked_again = await _draft(
+        _confirm_thread(),
+        0,
+        [{**CONFIRM, "body": "Yes to Thursday. Expect an invite from me this afternoon."}],
+        keep=True,
+    )
+    assert asked and asked_again == []
+    assert again == first and again is not first
+
+
+@pytest.mark.asyncio
+async def test_a_new_message_another_ask_or_a_new_day_writes_a_new_draft():
+    first, _ = await _draft(
+        _confirm_thread(), 0, [{**CONFIRM, "body": "Thursday works. I'll send the invite today."}]
+    )
+    other = {**CONFIRM, "body": "Thursday works for me. The invite will follow shortly."}
+    later = row("12-10", FRIEDA, JHUMMA, "Also, can we make it 11?", cc=ANOUSHKA, labels=("INBOX",))
+    grown, asked = await _draft(_confirm_thread(later), 0, [other], keep=True)
+    assert asked and grown["body"] != first["body"]
+    changed_ask, asked = await _draft(
+        _confirm_thread(), 0, [other], selection=_track("Say yes"), keep=True
+    )
+    assert asked and changed_ask["body"] != first["body"]
+
+
+@pytest.mark.asyncio
+async def test_writing_a_new_one_replaces_what_was_kept():
+    first, _ = await _draft(
+        _confirm_thread(), 0, [{**CONFIRM, "body": "Thursday works. I'll send the invite today."}]
+    )
+    newer = {**CONFIRM, "body": "Thursday works for me. The invite will follow shortly."}
+    rewritten, asked = await _draft(
+        _confirm_thread(), 0, [newer], selection=_track(fresh=True), keep=True
+    )
+    assert asked and rewritten["body"] != first["body"]
+    kept, asked = await _draft(_confirm_thread(), 0, [CONFIRM], keep=True)
+    assert asked == [] and kept["body"] == rewritten["body"]

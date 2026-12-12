@@ -255,6 +255,35 @@ it("carries on by itself when a scan pauses to save its place, and calls repeate
   }
 });
 
+it("looks again soon when a conversation is still being verified, and not before the scheduled check otherwise", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    mocks.brief.mockReset();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+    mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+    mocks.tasks.mockResolvedValue({tasks: []});
+    const answer = (recovering: boolean) => ({account: "A", attention: [], updates: [], coverage: {messages: 1}, verification: {threads: 1, recovering}});
+    mocks.brief.mockResolvedValueOnce(answer(true)).mockResolvedValueOnce(answer(false)).mockResolvedValue(answer(false));
+    function Watch() { return <p>{"read:" + String(usePrivateMailSession()!.brief?.coverage.messages ?? "none")}</p>; }
+    render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    // The card that was rejected once is read again by the pod after 45 seconds; the screen asks just after.
+    await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(mocks.brief).toHaveBeenCalledTimes(2);
+    // Nothing is being verified now: the next check is the ordinary one, a minute after the last.
+    await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+    expect(mocks.brief).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(mocks.brief).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("counts only what is waiting on the owner: a snoozed or dismissed card is not counted", async () => {
   localStorage.clear();
   mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
