@@ -717,7 +717,7 @@ def _shown(item: dict) -> dict:
     return {
         key: value
         for key, value in item.items()
-        if key not in ("_sort", "_thread", "_since", "_at")
+        if key not in ("_sort", "_thread", "_since", "_at", *mail_repeats.PRIVATE_KEYS)
     }
 
 
