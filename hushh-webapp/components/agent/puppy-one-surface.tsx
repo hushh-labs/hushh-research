@@ -208,7 +208,8 @@ function PuppyChatSurface({
         // the keyboard inset on native), so a bare `pb-3` put Puppy's composer
         // underneath the navigation. The fallback covers a mount outside the
         // workspace, where the variable is not defined.
-        "flex min-h-0 flex-1 flex-col overflow-hidden pt-0",
+        "flex min-h-0 flex-1 flex-col overflow-hidden",
+        sharedDock ? "pt-[calc(var(--agent-chat-header-height,56px)+0.5rem)]" : "pt-0",
         localBridge ? "px-4 sm:px-6" : "px-3 sm:px-5",
         "pb-[var(--agent-chat-composer-bottom,0.75rem)] focus-within:pb-[var(--agent-chat-composer-focused-bottom,0.75rem)]",
         className,
