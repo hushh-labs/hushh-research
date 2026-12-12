@@ -190,9 +190,9 @@ _DRAFT_STREAM_SECONDS = 100
 
 def _error_code(exc: BaseException) -> str:
     if isinstance(exc, GmailMetadataError):
-        return "MAIL_" + exc.code.upper()
+        return "MAIL_" + str(exc.code).upper()
     if isinstance(exc, MailOverviewError):
-        return exc.code
+        return str(exc.code)
     if isinstance(exc, HTTPException) and exc.status_code in {401, 403, 409}:
         return "MAIL_CONNECTION_CHANGED"
     return "MAIL_FOLLOWUP_UNAVAILABLE"
@@ -220,7 +220,7 @@ async def draft_events(run):
     marks: dict[str, int] = {}
 
     def elapsed() -> int:
-        return round((time.monotonic() - started) * 1000)
+        return int(round((time.monotonic() - started) * 1000))
 
     task = asyncio.create_task(work())
     task.add_done_callback(lambda _: queue.put_nowait(("done", {})))
