@@ -674,7 +674,14 @@ async def _write_draft_reply(
             model=model,
             timeout_seconds=35,
             retry_on_failure=False,
+            # Only when the owner is watching: the words are reported as the model writes them.
+            on_partial_text=_watch_words if drafting.watching() else None,
         )
+
+    def _watch_words(raw: str) -> None:
+        text = drafting.partial_reply_text(raw)
+        if text:
+            drafting.report("text", text=text)
 
     sender_first = mail_roles.greeting_first(getattr(envelope, "recipient_display", ""))
     owner_first = mail_roles.greeting_first(str(voice["sender"].get("name") or ""))

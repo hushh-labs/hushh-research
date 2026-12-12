@@ -30,6 +30,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import getaddresses, parseaddr
@@ -445,6 +446,86 @@ class Delegation:
     faults: Callable[[str, str], list[str]]
 
 
+# --- watching a draft being written ---------------------------------------------------------------
+# A caller that wants the owner to see the wait (the stream route) binds a callback for the length of
+# one draft. It hears real events only: a stage when the work moves to it, and the words the writer
+# has produced so far. Nothing here changes what is written, checked or returned.
+_PROGRESS: ContextVar[Callable[[str, dict[str, Any]], None] | None] = ContextVar(
+    "mail_draft_progress", default=None
+)
+
+
+def bind_progress(callback: Callable[[str, dict[str, Any]], None]):
+    return _PROGRESS.set(callback)
+
+
+def release_progress(token) -> None:
+    _PROGRESS.reset(token)
+
+
+def watching() -> bool:
+    return _PROGRESS.get() is not None
+
+
+def report(kind: str, **data: Any) -> None:
+    callback = _PROGRESS.get()
+    if callback is None:
+        return
+    try:
+        callback(kind, data)
+    except Exception:  # noqa: BLE001 - watching a draft never breaks it
+        _logger.debug("mail_draft_progress_failed")
+
+
+_ESCAPES = {"n": "\n", "t": "\t", "r": "", "b": "", "f": "", "/": "/", "\\": "\\", '"': '"'}
+
+
+def _string_after(raw: str, key: str) -> str | None:
+    """The JSON string value of `key` as far as it has been written, or None before it starts."""
+    start = re.search(r'"' + re.escape(key) + r'"\s*:\s*"', raw)
+    if start is None:
+        return None
+    out: list[str] = []
+    i, n = start.end(), len(raw)
+    while i < n:
+        char = raw[i]
+        if char == '"':
+            break
+        if char != "\\":
+            out.append(char)
+            i += 1
+            continue
+        if i + 1 >= n:
+            break
+        escape = raw[i + 1]
+        if escape == "u":
+            digits = raw[i + 2 : i + 6]
+            if len(digits) < 4:
+                break
+            try:
+                out.append(chr(int(digits, 16)))
+            except ValueError:
+                pass
+            i += 6
+            continue
+        out.append(_ESCAPES.get(escape, escape))
+        i += 2
+    return "".join(out)
+
+
+def partial_reply_text(raw: str) -> str:
+    """The greeting and body the writer has produced so far, from its JSON answer as it grows.
+
+    This is what the owner watches appear. The sign-off, the checks and any repair come after it, so
+    the finished draft can differ; it replaces this text when it is ready.
+    """
+    body = _string_after(raw, "body")
+    if body is None:
+        return ""
+    greeting = (_string_after(raw, "greeting") or "").strip()
+    return f"{greeting}\n\n{body}" if greeting else body
+
+
 async def write_reply(
     prompt: dict[str, Any],
     write: Writer,
@@ -479,7 +560,9 @@ async def write_reply(
         return perspective(parts["body"]) if perspective else []
 
     async def ask(asked: dict[str, Any]) -> dict[str, Any]:
+        report("stage", stage="writing", again="revision" in asked)
         result = await write(asked)
+        report("stage", stage="reviewing")
         # The message is for someone the conversation names: that person, by first name, is greeted.
         named = (
             delegation.named(str(result.get("delegate") or ""))
