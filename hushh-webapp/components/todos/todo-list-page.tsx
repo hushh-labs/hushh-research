@@ -251,8 +251,13 @@ function OwnerTodoListPage({
     (writeReady || (coldPrivateAllowed && coldPodState.isPrivatePod)) &&
     areScheduledTasksAvailable();
   const inlineSchedules = schedulesEnabled && !customNativePresentationEnabled();
-  const occurrenceLink = selectedSchedule && isScheduleOccurrenceId(requestedOccurrence)
-    ? `${selectedSchedule}:${requestedOccurrence}` : null;
+  // Chat and Goals link to the schedule. Notifications also pin a specific run.
+  // A malformed occurrence must never fall back to the latest result.
+  const occurrenceLink = requestedOccurrence == null
+    ? selectedSchedule
+    : selectedSchedule && isScheduleOccurrenceId(requestedOccurrence)
+      ? `${selectedSchedule}:${requestedOccurrence}`
+      : null;
   const schedules = useScheduledTasksModel(
     schedulesEnabled ? userId ?? "" : "", ROUTES.ONE_TASKS, inlineSchedules && !detail, occurrenceLink,
   );

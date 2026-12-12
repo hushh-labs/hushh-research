@@ -222,11 +222,12 @@ describe("a refused schedule request", () => {
     expect(updated.state).toBe("scheduled");
     expect(updated.revision).toBe(5);
     expect(api.pod).toHaveBeenCalledTimes(2);
-    expect(api.pod.mock.calls[0][1].timeoutMs).toBeUndefined();
-    if (environment === "development") {
-      expect(api.pod.mock.calls[1][1].timeoutMs).toBeGreaterThan(187_000);
-    } else {
-      expect(api.pod.mock.calls[1][1].timeoutMs).toBeUndefined();
+    for (const [, request] of api.pod.mock.calls) {
+      if (environment === "development") {
+        expect(request.timeoutMs).toBeGreaterThan(187_000);
+      } else {
+        expect(request.timeoutMs).toBeUndefined();
+      }
     }
   });
 });

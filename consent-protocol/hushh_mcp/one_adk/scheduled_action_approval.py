@@ -106,13 +106,7 @@ class ScheduledActionPort:
         journal = getattr(storage, "journal", None)
         hushh_id = getattr(owner, "hushh_id", None)
         self.proposals = proposals or (
-            PodActionProposalStore(
-                log_resolver=lambda: journal.log,
-                clock=journal.clock,
-                hushh_id=hushh_id,
-            )
-            if journal is not None
-            else PodActionProposalStore(hushh_id=hushh_id)
+            journal.proposals if journal is not None else PodActionProposalStore(hushh_id=hushh_id)
         )
 
 
@@ -422,11 +416,7 @@ async def prepare_scheduled_pod_action_review(
     ) or terms.epoch > authority.epoch:
         raise ScheduleRefused("SCHEDULE_REVIEW_BINDING_REFUSED")
 
-    proposals = PodActionProposalStore(
-        log_resolver=lambda: review_owner.runtime.journal.log,
-        clock=review_owner.runtime.journal.clock,
-        hushh_id=review_owner.hushh_id,
-    )
+    proposals = review_owner.runtime.journal.proposals
     if (
         await proposals.peek(
             proposal_id=terms.proposalId,
