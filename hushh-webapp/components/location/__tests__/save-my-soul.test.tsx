@@ -25,6 +25,7 @@ const service = vi.hoisted(() => ({
   storeEnvelope: vi.fn(),
   sendSosEmails: vi.fn(),
   revokeGrant: vi.fn(),
+  stopEmergencySos: vi.fn(),
 }));
 const publisher = vi.hoisted(() => ({ publishPointToGrants: vi.fn() }));
 const sharing = vi.hoisted(() => ({
@@ -500,6 +501,137 @@ describe("SaveMySoul", () => {
     });
     await waitFor(() => expect(screen.queryByTestId("sos-active")).toBeNull());
     expect(screen.queryByTestId("sos-voice-state")).toBeNull();
+  });
+
+  it("stops SOS via the server-side emergency-stop endpoint even without localStorage incident state", async () => {
+    service.getState.mockResolvedValue(
+      stateWith({
+        ownerGrants: [
+          {
+            id: "grant-server-only",
+            ownerUserId: "user-1",
+            recipientUserId: "user-2",
+            recipientKeyId: "key-2",
+            status: "active",
+            consentScope: "location",
+            capabilityScopes: [],
+            durationHours: 8,
+            shareKind: "sos",
+            reason: "sos_panic",
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          },
+        ],
+      }),
+    );
+    service.stopEmergencySos.mockResolvedValueOnce({
+      status: "sos_stopped",
+      revokedCount: 1,
+      revokedGrantIds: ["grant-server-only"],
+      notifiedRecipients: 1,
+    });
+
+    render(<SaveMySoul />);
+    const stopBtn = await screen.findByTestId("sos-stop");
+    expect(loadSosIncident("user-1")).toBeNull();
+
+    fireEvent.click(stopBtn);
+    await waitFor(() =>
+      expect(service.stopEmergencySos).toHaveBeenCalledWith("owner-token"),
+    );
+    expect(service.revokeGrant).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith(
+      "Save My Soul stopped. Your live location is no longer shared.",
+    );
+  });
+
+  it("keeps the stored incident intact if server-side emergency-stop fails", async () => {
+    saveSosIncident({
+      grantIds: ["grant-live"],
+      startedAt: new Date().toISOString(),
+      ownerUserId: "user-1",
+    });
+    service.getState.mockResolvedValue(
+      stateWith({
+        ownerGrants: [
+          {
+            id: "grant-live",
+            ownerUserId: "user-1",
+            recipientUserId: "user-2",
+            recipientKeyId: "key-2",
+            status: "active",
+            consentScope: "location",
+            capabilityScopes: [],
+            durationHours: 8,
+            shareKind: "sos",
+            reason: "sos_panic",
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          },
+        ],
+      }),
+    );
+    service.stopEmergencySos.mockRejectedValueOnce(new Error("Network error"));
+
+    render(<SaveMySoul />);
+    const stopBtn = await screen.findByTestId("sos-stop");
+    fireEvent.click(stopBtn);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Network error"));
+    expect(loadSosIncident("user-1")?.grantIds).toEqual(["grant-live"]);
+  });
+
+  it("preserves a newer alert in storage when a late emergency-stop response finishes", async () => {
+    saveSosIncident({
+      grantIds: ["grant-alice"],
+      startedAt: new Date().toISOString(),
+      ownerUserId: "user-1",
+    });
+    const aliceGrant = {
+      id: "grant-alice",
+      ownerUserId: "user-1",
+      recipientUserId: "user-2",
+      recipientKeyId: "key-2",
+      status: "active" as const,
+      consentScope: "location",
+      capabilityScopes: [],
+      durationHours: 8,
+      shareKind: "sos",
+      reason: "sos_panic",
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    };
+    const bobGrant = { ...aliceGrant, id: "grant-bob", recipientUserId: "user-3" };
+    let finishStop!: (value: {
+      status: string;
+      revokedCount: number;
+      revokedGrantIds: string[];
+      notifiedRecipients: number;
+    }) => void;
+    service.getState.mockResolvedValueOnce(stateWith({ ownerGrants: [aliceGrant] }));
+    service.getState.mockResolvedValue(stateWith({ ownerGrants: [bobGrant] }));
+    service.stopEmergencySos.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishStop = resolve;
+      }),
+    );
+
+    render(<SaveMySoul />);
+    fireEvent.click(await screen.findByTestId("sos-stop"));
+    // A newer alert arrives while the stop response is still in flight.
+    saveSosIncident({
+      grantIds: ["grant-alice", "grant-bob"],
+      startedAt: new Date(Date.now() + 5_000).toISOString(),
+      ownerUserId: "user-1",
+    });
+    finishStop({
+      status: "sos_stopped",
+      revokedCount: 1,
+      revokedGrantIds: ["grant-alice"],
+      notifiedRecipients: 1,
+    });
+
+    await waitFor(() =>
+      expect(loadSosIncident("user-1")?.grantIds).toEqual(["grant-bob"]),
+    );
+    expect(screen.getByTestId("sos-stop")).toBeInTheDocument();
   });
 
   it("keeps the Location header contract", () => {

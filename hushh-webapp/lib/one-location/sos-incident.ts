@@ -104,6 +104,32 @@ export function saveSosIncident(incident: SosIncident): void {
   }
 }
 
+/** Remove only the grant ids confirmed stopped; preserves newer and unresolved grants. */
+export function removeSosIncidentGrants(
+  ownerUserId: string | null | undefined,
+  revokedGrantIds: readonly string[],
+): SosIncident | null {
+  const existing = loadSosIncident(ownerUserId);
+  if (!existing) return null;
+  const revoked = new Set(mergeSosGrantIds(null, revokedGrantIds));
+  if (!revoked.size) return existing;
+  const remaining = existing.grantIds.filter((id) => !revoked.has(id));
+  if (!remaining.length) {
+    clearSosIncident();
+    return null;
+  }
+  if (remaining.length === existing.grantIds.length) return existing;
+  const next: SosIncident = { ...existing, grantIds: remaining };
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      /* storage unavailable — banner degrades to session-only, sharing still works */
+    }
+  }
+  return next;
+}
+
 export function clearSosIncident(): void {
   if (typeof window === "undefined") return;
   try {
