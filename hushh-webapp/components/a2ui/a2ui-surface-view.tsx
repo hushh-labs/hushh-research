@@ -576,7 +576,7 @@ function SurfaceNode({
         <FinancePortfolioCard
           section={node.section}
           conversationId={portfolioConversationId}
-          defaultOpen={node.section !== "sources"}
+          defaultOpen={node.section !== "sources" && Boolean(financeActionOfferId)}
           onFollowUpPrompt={inputCtx.triggerFollowUp}
         />
       ) : (

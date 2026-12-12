@@ -97,8 +97,8 @@ import { type AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import { useChatAttachments } from "@/lib/agent/use-chat-attachments";
 import {
   readChatStatementImport,
-  startChatStatementImport,
   subscribeChatStatementImport,
+  tryStartAttachedPortfolioImport,
 } from "@/lib/kai/import/chat-statement-import";
 import {
   consumeRefreshComposerDraft,
@@ -2835,14 +2835,17 @@ export function AgentChatWorkspace({
         return;
       }
       setComposerImportDismissed(false);
-      handleRemoveMediaAttachment(localId);
-      void startChatStatementImport({
+      const outcome = tryStartAttachedPortfolioImport({
         offerId: COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
         userId: applicationOwnerId,
         file,
         vaultKey,
         vaultOwnerToken,
+        onStarted: () => handleRemoveMediaAttachment(localId),
       });
+      if (outcome.busy) {
+        toast.info("Another portfolio import is already in progress. Finish or cancel it first.");
+      }
     },
     [applicationOwnerId, handleRemoveMediaAttachment, isVaultUnlocked, vaultKey, vaultOwnerToken],
   );
@@ -11881,6 +11884,11 @@ export function AgentChatWorkspace({
       if (submittingResponseScope.current === responseScope) submittingResponseScope.current = null;
     });
   };
+  const submitSuggestedPromptRef = useRef(submitSuggestedPrompt);
+  submitSuggestedPromptRef.current = submitSuggestedPrompt;
+  const dispatchSuggestedPrompt = useCallback((prompt: string) => {
+    submitSuggestedPromptRef.current(prompt);
+  }, []);
   const handleWelcomePromptSelect = submitSuggestedPrompt;
   const renderOpenEndedTimelineGroup = (
     items: ReadonlyArray<(typeof openEndedTimelineRequests)[number]>,
@@ -14300,7 +14308,7 @@ export function AgentChatWorkspace({
                         !recoveryInspectionPending &&
                         !isVoiceConnecting &&
                         !voiceActive
-                          ? submitSuggestedPrompt
+                          ? dispatchSuggestedPrompt
                           : undefined
                       }
                       onMailQuickAction={
@@ -14310,7 +14318,7 @@ export function AgentChatWorkspace({
                         !recoveryInspectionPending &&
                         !isVoiceConnecting &&
                         !voiceActive
-                          ? submitSuggestedPrompt
+                          ? dispatchSuggestedPrompt
                           : undefined
                       }
                       gmailInformationRequestAttachment={
@@ -15834,7 +15842,7 @@ export function AgentChatWorkspace({
                         hasChatAccess && !responseActionBusy && !isVoiceConnecting && !voiceActive
                           ? (prompt) => {
                               setComposerImportDismissed(true);
-                              submitSuggestedPrompt(prompt);
+                              dispatchSuggestedPrompt(prompt);
                             }
                           : undefined
                       }

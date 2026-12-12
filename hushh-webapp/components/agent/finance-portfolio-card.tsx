@@ -23,8 +23,8 @@ import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const LazyAdvisorReviewHub = dynamic(
-  () => import("@/components/kai/advisor/advisor-review-hub").then(module => module.AdvisorReviewHub),
+const LazyFinancePortfolioReviewInline = dynamic(
+  () => import("@/components/agent/finance-portfolio-review-inline").then(module => module.FinancePortfolioReviewInline),
   { ssr: false },
 );
 
@@ -181,31 +181,62 @@ function PortfolioWinnersLosersStrip({ view }: { view: PortfolioView }) {
       .filter(({ position }) => !position.is_cash_equivalent)
       .map(({ position, facts }) => {
         const gainPct = computeHoldingGainPct(position, facts.market_value);
-        const gainAmt =
+        const hasCostBasisField = typeof position.cost_basis === "number" && Number.isFinite(position.cost_basis);
+        const hasPositiveCostBasis = hasCostBasisField && position.cost_basis! > 0;
+        const reportedGain =
           typeof position.unrealized_gain_loss === "number" && Number.isFinite(position.unrealized_gain_loss)
             ? position.unrealized_gain_loss
-            : typeof position.cost_basis === "number" && Number.isFinite(position.cost_basis) && facts.market_value !== null
-              ? facts.market_value - position.cost_basis
-              : null;
+            : null;
+        const gainAmt = hasPositiveCostBasis
+          ? reportedGain ?? (facts.market_value !== null ? facts.market_value - position.cost_basis! : null)
+          : !hasCostBasisField
+            ? reportedGain
+            : null;
         return {
+          key: position.client_id,
           label: facts.ticker || facts.name,
           gainPct,
           gainAmt,
         };
       })
-      .filter((row): row is { label: string; gainPct: number; gainAmt: number | null } => row.gainPct !== null);
+      .filter((row): row is { key: string; label: string; gainPct: number; gainAmt: number | null } => row.gainPct !== null);
     if (!rows.length) return null;
     const up = rows.filter(r => r.gainPct > 0.05).length;
     const down = rows.filter(r => r.gainPct < -0.05).length;
     const flat = rows.length - up - down;
     const best = rows.reduce((a, b) => (b.gainPct > a.gainPct ? b : a));
     const worst = rows.reduce((a, b) => (b.gainPct < a.gainPct ? b : a));
-    return { up, down, flat, best, worst: worst.label !== best.label ? worst : null };
+    return { up, down, flat, best, worst: worst.key !== best.key ? worst : null };
   }, [view.positions]);
 
   if (!stats) return null;
   const fmtAmt = (val: number | null) =>
     val !== null && currency ? `${val >= 0 ? "+" : "-"}${formatSavedPortfolioMoney(Math.abs(val), currency)}` : null;
+  const toneForGain = (gainPct: number) =>
+    gainPct > 0.05
+      ? {
+          container: "bg-emerald-500/[0.07]",
+          value: "text-emerald-700 dark:text-emerald-400",
+        }
+      : gainPct < -0.05
+        ? {
+            container: "bg-rose-500/[0.07]",
+            value: "text-rose-700 dark:text-rose-400",
+          }
+        : {
+            container: "bg-muted/60",
+            value: "text-muted-foreground",
+          };
+  const bestTone = toneForGain(stats.best.gainPct);
+  const bestPrefix = stats.best.gainPct > 0.05 ? "Top" : stats.best.gainPct < -0.05 ? "Least down" : "Flat";
+  const worstTone = stats.worst ? toneForGain(stats.worst.gainPct) : null;
+  const worstPrefix = stats.worst
+    ? stats.worst.gainPct < -0.05
+      ? "Lagging"
+      : stats.worst.gainPct > 0.05
+        ? "Smallest gain"
+        : "Flat"
+    : null;
 
   return (
     <SurfaceInset className="space-y-2 px-3 py-2.5">
@@ -216,16 +247,16 @@ function PortfolioWinnersLosersStrip({ view }: { view: PortfolioView }) {
         </p>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-500/[0.07] px-2.5 py-1.5 text-xs">
-          <span className="truncate font-medium text-foreground">Top · {stats.best.label}</span>
-          <span className="shrink-0 font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+        <div className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", bestTone.container)}>
+          <span className="truncate font-medium text-foreground">{bestPrefix} · {stats.best.label}</span>
+          <span className={cn("shrink-0 font-semibold tabular-nums", bestTone.value)}>
             {fmtAmt(stats.best.gainAmt) ? `${fmtAmt(stats.best.gainAmt)} (${stats.best.gainPct >= 0 ? "+" : ""}${stats.best.gainPct.toFixed(1)}%)` : `${stats.best.gainPct >= 0 ? "+" : ""}${stats.best.gainPct.toFixed(1)}%`}
           </span>
         </div>
-        {stats.worst ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg bg-rose-500/[0.07] px-2.5 py-1.5 text-xs">
-            <span className="truncate font-medium text-foreground">Lagging · {stats.worst.label}</span>
-            <span className="shrink-0 font-semibold tabular-nums text-rose-700 dark:text-rose-400">
+        {stats.worst && worstTone && worstPrefix ? (
+          <div className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", worstTone.container)}>
+            <span className="truncate font-medium text-foreground">{worstPrefix} · {stats.worst.label}</span>
+            <span className={cn("shrink-0 font-semibold tabular-nums", worstTone.value)}>
               {fmtAmt(stats.worst.gainAmt) ? `${fmtAmt(stats.worst.gainAmt)} (${stats.worst.gainPct >= 0 ? "+" : ""}${stats.worst.gainPct.toFixed(1)}%)` : `${stats.worst.gainPct >= 0 ? "+" : ""}${stats.worst.gainPct.toFixed(1)}%`}
             </span>
           </div>
@@ -384,7 +415,7 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
                 {healthOpen ? "Hide health score & stress test" : "Open portfolio score, stress test & advisor match"}
               </Button>
               {healthOpen && dashboardModel ? (
-                <LazyAdvisorReviewHub source={financeSource} model={dashboardModel} />
+                <LazyFinancePortfolioReviewInline source={financeSource} model={dashboardModel} />
               ) : null}
             </div>
           ) : null}
@@ -415,10 +446,20 @@ export function FinancePortfolioCard({ section, conversationId, defaultOpen = fa
   defaultOpen?: boolean;
   onFollowUpPrompt?: (prompt: string) => void;
 }) {
-  const [open, setOpen] = useState(Boolean(defaultOpen));
+  const [manualToggle, setManualToggle] = useState<{ section: FinancePortfolioSection; open: boolean } | null>(null);
+  const open = manualToggle?.section === section ? manualToggle.open : Boolean(defaultOpen);
   return (
     <SurfaceCard>
-      <details className="group" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <details
+        className="group"
+        open={open}
+        onToggle={(event) => {
+          const nextOpen = event.currentTarget.open;
+          if (nextOpen !== open) {
+            setManualToggle({ section, open: nextOpen });
+          }
+        }}
+      >
         <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-[inherit] px-[var(--surface-card-content-px)] py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
           {section === "holdings" ? (
             <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
