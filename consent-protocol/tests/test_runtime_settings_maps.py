@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from hushh_mcp import runtime_settings
+from hushh_mcp.calling_runtime_settings import CALLING_ENV_MAP, CALLING_FLAGS
+from hushh_mcp.services.direct_calls_service import DirectCallsService, release_available
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +35,39 @@ def test_google_maps_api_key_is_read_from_env(monkeypatch):
     settings = runtime_settings.get_core_security_settings()
     assert settings.google_maps_api_key == "test-maps-key"
     runtime_settings.get_core_security_settings.cache_clear()
+
+
+@pytest.mark.parametrize("value", [None, [], {}, 1, 0, "true", "yes", "enabled", " 1 "])
+def test_calling_hydration_refuses_ambiguous_qualification_and_keeps_explicit_rollback(
+    monkeypatch, value
+):
+    monkeypatch.setattr(runtime_settings.os, "environ", os.environ.copy())
+    for key in CALLING_ENV_MAP.values():
+        monkeypatch.delenv(key, raising=False)
+    policy = dict.fromkeys(CALLING_FLAGS, True)
+    policy["direct_calls_enabled"] = value
+    monkeypatch.setenv("BACKEND_RUNTIME_CONFIG_JSON", json.dumps(policy))
+    runtime_settings.hydrate_runtime_environment()
+    assert not release_available()
+
+    policy["direct_calls_enabled"] = True
+    monkeypatch.setenv("BACKEND_RUNTIME_CONFIG_JSON", json.dumps(policy))
+    for rollback in ("0", ""):
+        monkeypatch.setenv("DIRECT_CALLS_ENABLED", rollback)
+        runtime_settings.hydrate_runtime_environment()
+        assert os.environ["DIRECT_CALLS_ENABLED"] == rollback
+        assert not release_available()
+    monkeypatch.setenv("BACKEND_RUNTIME_CONFIG_JSON", "{}")
+    for key in CALLING_ENV_MAP.values():
+        monkeypatch.delenv(key, raising=False)
+    runtime_settings.hydrate_runtime_environment()
+    assert DirectCallsService.capabilities() == {
+        "available": False,
+        "iosAvailable": False,
+        "relayOnly": True,
+        "agentParticipation": False,
+        "reason": "Calling is awaiting release verification.",
+    }
 
 
 def test_auth_listener_isolation_runtime_flag_preserves_explicit_rollback(monkeypatch):

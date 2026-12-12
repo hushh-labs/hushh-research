@@ -11,7 +11,12 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-from hushh_mcp import one_feature_settings, runtime_environment, runtime_setting_records
+from hushh_mcp import (
+    calling_runtime_settings,
+    one_feature_settings,
+    runtime_environment,
+    runtime_setting_records,
+)
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
 # Local-only maintainer overlay. Developers keep the reviewer fixture
@@ -78,6 +83,7 @@ _WALLET_API_BASE_URL_DEFAULT = "https://hushh-wallet-api-fro3hygenq-uc.a.run.app
 BACKEND_RUNTIME_CONFIG_JSON_ENV = "BACKEND_RUNTIME_CONFIG_JSON"
 
 _BACKEND_RUNTIME_ENV_MAP: dict[str, str] = {
+    **calling_runtime_settings.CALLING_ENV_MAP,
     **runtime_environment.SCOPE_COMMERCE_ENV_MAP,
     "firebase_auth_project_id": FIREBASE_AUTH_PROJECT_ID_ENV,
     "auth_db_listener_isolation_enabled": "AUTH_DB_LISTENER_ISOLATION_ENABLED",
@@ -318,7 +324,14 @@ def hydrate_runtime_environment() -> None:
         value = config.get(key)
         if value is None:
             continue
-        rendered = runtime_environment.render_env_value(value)
+        if key in calling_runtime_settings.CALLING_ENV_MAP:
+            try:
+                rendered = calling_runtime_settings.calling_env_value(key, value)
+            except ValueError:
+                # Malformed optional calling policy must never open admission.
+                rendered = "0" if key in calling_runtime_settings.CALLING_FLAGS else ""
+        else:
+            rendered = runtime_environment.render_env_value(value)
         if rendered:
             os.environ.setdefault(env_name, rendered)
 

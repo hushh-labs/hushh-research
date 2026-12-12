@@ -6,7 +6,6 @@ VoIP pushes carry opaque admission hints, never signaling or relay credentials.
 from __future__ import annotations
 
 import os
-import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -17,6 +16,7 @@ import jwt
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 from sqlalchemy import text
 
+from hushh_mcp.calling_runtime_settings import calling_public_value_valid
 from hushh_mcp.services.direct_call_authority import CallAuthority
 from hushh_mcp.services.direct_call_policy import CallError
 
@@ -41,10 +41,15 @@ class APNSConfig:
             )
         )
         if (
-            not re.fullmatch(r"[A-Z0-9]{10}", config.team)
-            or not re.fullmatch(r"[A-Z0-9]{10}", config.key_id)
-            or not re.fullmatch(r"[A-Za-z0-9.-]{3,200}", config.bundle)
-            or config.environment not in {"sandbox", "production"}
+            not all(
+                calling_public_value_valid("direct_calls_apns_" + key, value)
+                for key, value in (
+                    ("team_id", config.team),
+                    ("key_id", config.key_id),
+                    ("bundle_id", config.bundle),
+                    ("environment", config.environment),
+                )
+            )
             or not config.private_key
         ):
             raise CallError(

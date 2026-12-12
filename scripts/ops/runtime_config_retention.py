@@ -3,9 +3,26 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import date
+from pathlib import Path
+from runpy import run_path
 from typing import Any
+
+_calling_source = (
+    Path(__file__).resolve().parents[2]
+    / "consent-protocol/hushh_mcp/calling_runtime_settings.py"
+)
+if _runner_temp := os.getenv("RUNNER_TEMP"):
+    _preserved_calling_source = (
+        Path(_runner_temp) / "release-tools/calling_runtime_settings.py"
+    )
+    if _preserved_calling_source.is_file():
+        # Main owns the restored writer's policy, including for older apps.
+        # Read the preserved dependency without overwriting application source.
+        _calling_source = _preserved_calling_source
+_calling_policy = run_path(str(_calling_source))
 
 
 def _retained_referral_config(
@@ -284,12 +301,17 @@ def retained_settings(
     existing: dict[str, Any], *, project: str, environment: str
 ) -> dict[str, Any]:
     retained: dict[str, Any] = {
+        **_calling_policy["retained_calling_policy"](
+            existing, project=project, environment=environment
+        ),
         **_retained_referral_config(existing, project=project, environment=environment),
         **_retained_plg_config(existing, project=project, environment=environment),
         **_retained_dev_inference_bridge(
             existing, project=project, environment=environment
         ),
-        **_retained_document_delivery(existing, project=project, environment=environment),
+        **_retained_document_delivery(
+            existing, project=project, environment=environment
+        ),
         **_retained_feature_observation_binding(
             existing, project=project, environment=environment
         ),

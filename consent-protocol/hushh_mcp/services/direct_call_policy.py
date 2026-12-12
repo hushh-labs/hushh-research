@@ -8,10 +8,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
-from urllib.parse import urlsplit
+
+from hushh_mcp.calling_runtime_settings import relay_host_valid
 
 CallState = Literal[
     "preparing", "ringing", "connecting", "active", "declined", "cancelled", "ended", "expired"
@@ -101,19 +101,12 @@ def transition(
 @dataclass(frozen=True)
 class RelayConfig:
     host: str
-    secret: str
+    secret: str = field(repr=False)
 
     def __post_init__(self):
         # Exactly one environment-qualified DNS name; never accept URLs, ports,
         # arbitrary ICE servers or a caller's origin as the credential audience.
-        if (
-            not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", self.host)
-            or "." not in self.host
-            or ".." in self.host
-            or len(self.secret) < 32
-        ):
-            raise CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
-        if urlsplit("//" + self.host).hostname != self.host:
+        if not relay_host_valid(self.host) or len(self.secret) < 32:
             raise CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
 
     def credentials(self, *, call_id: str, device_id: str, now: int, expires_at: int) -> dict:
